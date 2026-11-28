@@ -1,0 +1,12 @@
+- name: Install and start glusterd
+  when: inventory_hostname in gluster_hosts or inventory_hostname == tb_client_host
+  block:
+    - name: Install glusterfs-server
+      ansible.builtin.apt: { name: [glusterfs-server, glusterfs-client] }
+    - name: Start glusterd
+      ansible.builtin.systemd_service: { name: glusterd, state: started, enabled: true }
+- name: Probe peers
+  ansible.builtin.command: gluster peer probe {{ hostvars[item].tb_storage_ip }}
+  loop: "{{ gluster_hosts[1:] }}"
+  when: inventory_hostname == gluster_hosts[0]
+  changed_when: true

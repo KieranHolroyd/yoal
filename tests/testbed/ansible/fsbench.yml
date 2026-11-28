@@ -1,0 +1,31 @@
+# Filesystem bake-off. Each filesystem is installed, brought up fresh, benchmarked per profile,
+# optionally failure-tested, and always torn down, one at a time.
+#   ../tb <testbed> fsbench -e '{"fsb_filesystems": ["native", "moosefs"], "fsb_profiles": ["lan", "wan"], "fsb_fail": true}'
+- name: Filesystem benchmarks
+  hosts: testbed
+  become: true
+  gather_facts: true
+  # An unreachable host is dropped from the play, and the rest would benchmark without it:
+  # stop the whole run instead (rescued task failures are handled per filesystem).
+  max_fail_percentage: 0
+  tasks:
+    - name: Benchmark scripts present
+      ansible.builtin.include_role: { name: bench_tools }
+    - name: Clear netem a killed run may have left behind
+      ansible.builtin.include_role: { name: netem }
+      vars: { netem_state: absent }
+      when: inventory_hostname in tb_storage_hosts
+    - name: Each filesystem
+      ansible.builtin.include_tasks: tasks/bench-fs.yml
+      loop: "{{ fsb_filesystems }}"
+      loop_control: { loop_var: fsb_fs }
+    - name: Report
+      ansible.builtin.command: python3 {{ playbook_dir }}/../../../spikes/fs-bench/lib/report.py {{ tb_results_root }}/{{ testbed_name }}/{{ tb_run }}
+      delegate_to: localhost
+      become: false
+      run_once: true
+      register: fsb_report
+      changed_when: false
+    - name: Results
+      ansible.builtin.debug: { msg: "{{ fsb_report.stdout_lines }}" }
+      run_once: true

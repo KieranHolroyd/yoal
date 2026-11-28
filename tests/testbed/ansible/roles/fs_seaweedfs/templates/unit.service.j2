@@ -1,0 +1,8 @@
+[Unit]
+Description=fsb SeaweedFS {{ item.name }}
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/weed {{ item.args }}
+Restart=no
+LimitNOFILE=1048576

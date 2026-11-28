@@ -55,6 +55,12 @@ export interface ReleaseManifest {
 	 * by platform, for dashboard node updates (D99). Absent from releases that predate them.
 	 */
 	nodeArtifacts?: Record<string, ManifestArtifact>;
+	/**
+	 * Disk pool daemons (`yoal-pool-<v>-<platform>.tar.gz`: one static `yoal-pool`), keyed by
+	 * platform (D268). Installed by the helper only on nodes that are given a pool. Absent from
+	 * releases that predate disk pools.
+	 */
+	poolArtifacts?: Record<string, ManifestArtifact>;
 }
 
 export class SignatureError extends Error {}

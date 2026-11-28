@@ -1,13 +1,23 @@
 import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
-import { backupTargets, databaseBackups, databases } from '@yoal/db';
+import { appVolumes, appVolumeSnapshots, backupTargetDefaults, backupTargets, databaseBackups, databasePitr, databases, k8sBackups, k8sClusters } from '@yoal/db';
 import {
 	backupTargetCreateSchema,
 	backupTargetUpdateSchema,
 	objectStoreCredentialsSchema,
 	objectStoreKindIssue,
 	objectStoreTargetSchema,
+	backupDefaultServices,
+	backupServiceLabels,
+	backupServices,
+	backupTargetDefaultSetSchema,
+	type BackupDefaultService,
+	type BackupLocationsView,
+	type BackupService,
+	type BackupTargetChoiceView,
 	type BackupTargetCredentials,
+	type BackupTargetDefaultView,
 	type BackupTargetResolution,
+	type DatabasePitrRepository,
 	type BackupTargetTestResult,
 	type BackupTargetView,
 	type DatabaseBackupLocation,
@@ -23,8 +33,12 @@ import { LocalObjectStore, S3ObjectStore, type ObjectStore } from './object-stor
 import { newId, parseJson } from './util.ts';
 
 /**
- * Backup targets (plan 05, docs/BACKUPS.md). A target is a local directory or an S3-compatible
- * bucket that backups are written to. Resolution is resource → org → platform → local default.
+ * Backup targets (plan 05, docs/BACKUPS.md). A target is a local directory or an object store that
+ * backups are written to. Where the next backup of a service goes (D255) resolves as: the target a
+ * call names → the resource's own choice (database, volume, cluster) → the org's default for the
+ * service → the org's default for every service → the org's oldest target → the same three at
+ * platform level → the platform object store. PITR skips both "oldest" steps (it used the yoal.env
+ * repository before D255) and every target it cannot use (local, write-only, immutable).
  * Credentials are sealed with the org key and only returned once, on create or rotation.
  *
  * Resolution only decides where the NEXT backup goes. Each backup row records the target it was
@@ -59,9 +73,27 @@ export interface ResolvedStore {
 export interface BackupTargetDeleteOptions {
 	/**
 	 * Delete even though retained backups were written to this target. Those backups stay listed
-	 * but become unavailable until a target with the same location is added again.
+	 * but become unavailable until a target with the same location is added again. Defaults and
+	 * resource choices that name the target are cleared, so those follow the defaults again.
 	 */
 	force?: boolean;
+}
+
+/** What `resolveTarget` should resolve for, beyond an explicitly named target. */
+export interface BackupResolveOptions {
+	/** The service the backup belongs to; omitted means the pre-D255 rule (no service defaults). */
+	service?: BackupService;
+	/** The resource's own choice (`backup_target_id`); null or omitted follows the defaults. */
+	resourceTargetId?: string | null;
+}
+
+/** Everything that names a target and would change if it went away. */
+interface TargetReferences {
+	defaults: Array<{ orgId: string | null; service: string }>;
+	databases: string[];
+	volumes: string[];
+	clusters: string[];
+	pitr: string[];
 }
 
 /** Location snapshot stored in `database_backups.location_json`. Never holds credentials. */
@@ -108,6 +140,7 @@ export type RecordedStore =
 /** Backup statuses whose object Yoal may still need to read or delete. */
 const RETAINED_BACKUP_STATUSES = ['pending', 'running', 'ok'] as const;
 const PLATFORM_STORE_NAME = 'platform object store';
+const PITR_ENV_REPO_NAME = 'yoal.env PITR repository';
 
 export class BackupTargetService {
 	constructor(private readonly ctx: CoreContext) {}
@@ -307,10 +340,10 @@ export class BackupTargetService {
 			(field) => input[field] !== undefined && (input[field] ?? null) !== (row[field] ?? null),
 		);
 		if (moved.length > 0) {
-			const held = this.retainedBackups(id).total;
-			if (held > 0)
+			const held = this.retainedBackups(id);
+			if (held.total > 0)
 				throw new ConflictError(
-					`Backup target "${row.name}" holds ${countLabel(held, 'database backup')} at its current location, so its ${moved.join(', ')} cannot change. ` +
+					`Backup target "${row.name}" holds ${held.label} at its current location, so its ${moved.join(', ')} cannot change. ` +
 						'Add a new target for the new location instead; existing backups stay where they were written.',
 				);
 		}
@@ -341,8 +374,12 @@ export class BackupTargetService {
 		if (input.secretAccessKey !== undefined) patch.secretSealed = this.seal(row.orgId, input.secretAccessKey);
 		this.ctx.db.update(backupTargets).set(patch).where(eq(backupTargets.id, id)).run();
 		// Backups name their target in messages after it is gone; keep that name current.
-		if (input.name !== undefined && input.name !== row.name)
+		if (input.name !== undefined && input.name !== row.name) {
 			this.ctx.db.update(databaseBackups).set({ targetName: input.name }).where(eq(databaseBackups.targetId, id)).run();
+			this.ctx.db.update(appVolumeSnapshots).set({ targetName: input.name }).where(eq(appVolumeSnapshots.targetId, id)).run();
+			this.ctx.db.update(k8sBackups).set({ targetName: input.name }).where(eq(k8sBackups.targetId, id)).run();
+			this.ctx.db.update(databasePitr).set({ targetName: input.name }).where(eq(databasePitr.targetId, id)).run();
+		}
 		const view = this.toView(this.requireRow(id));
 		this.ctx.audit.record({
 			principal,
@@ -371,12 +408,17 @@ export class BackupTargetService {
 	delete(principal: Principal, id: string, options: BackupTargetDeleteOptions = {}): { unavailableBackups: number } {
 		this.requireMutationsEnabled();
 		const row = this.requireMutableRow(principal, id);
+		const refs = this.references(id);
+		if (refs.pitr.length > 0)
+			throw new ConflictError(
+				`Point-in-time recovery for ${listNames(refs.pitr)} keeps its repository on "${row.name}". Turn it off for ${refs.pitr.length === 1 ? 'that database' : 'those databases'} before deleting the target.`,
+			);
 		const held = this.retainedBackups(id);
 		if (held.total > 0) {
 			if (!options.force)
 				throw new ConflictError(
-					`Backup target "${row.name}" still holds ${countLabel(held.total, 'database backup')} that Yoal restores and prunes from it. ` +
-						'Deleting it would discard the only credentials for those objects. Delete the backups first (yoal db backup-delete), ' +
+					`Backup target "${row.name}" still holds ${held.label} that Yoal restores and prunes from it. ` +
+						'Deleting it would discard the only credentials for those objects. Delete the backups first (yoal db backup-delete, yoal volume snapshot-delete), ' +
 						`wait for retention to remove them, or force the delete (yoal backup-target remove ${row.id} --force) to keep them listed as unavailable.`,
 				);
 			if (held.inFlight > 0)
@@ -388,13 +430,28 @@ export class BackupTargetService {
 					`A database is being restored from a backup on "${row.name}". Wait for the restore to finish before deleting the target.`,
 				);
 		}
-		this.ctx.db.delete(backupTargets).where(eq(backupTargets.id, id)).run();
+		const uses = describeReferences(refs);
+		if (uses && !options.force)
+			throw new ConflictError(
+				`Backup target "${row.name}" is ${uses}. Choose another target there first, or force the delete (yoal backup-target remove ${row.id} --force) to clear those choices so they follow the defaults again.`,
+			);
+		this.ctx.sqlite.transaction(() => {
+			this.clearReferences(id);
+			this.ctx.db.delete(backupTargets).where(eq(backupTargets.id, id)).run();
+		})();
 		this.ctx.audit.record({
 			principal,
 			action: 'backup-target.delete',
 			resource: 'backupTarget',
 			resourceId: id,
-			args: { name: row.name, kind: row.kind, force: options.force === true, unavailableBackups: held.total },
+			args: {
+				name: row.name,
+				kind: row.kind,
+				force: options.force === true,
+				unavailableBackups: held.total,
+				clearedDefaults: refs.defaults.length,
+				clearedChoices: refs.databases.length + refs.volumes.length + refs.clusters.length,
+			},
 			result: 'ok',
 		});
 		return { unavailableBackups: held.total };
@@ -432,38 +489,241 @@ export class BackupTargetService {
 	// -------------------------------------------------------------- resolution
 
 	/**
-	 * Named target (when supplied) → the org's oldest target → the platform target → the local
-	 * default directory under the data dir. A named target may be the platform default.
+	 * Where the next backup goes (D255). A named target (`targetId`) wins and may be the platform
+	 * default; otherwise the resource's own choice, then the org's service default, the org's
+	 * every-service default and the org's oldest target, then the same at platform level, then the
+	 * local default (the platform object store, or for PITR the yoal.env repository).
 	 */
-	resolveTarget(orgId: string, targetId?: string): BackupTargetResolution {
+	resolveTarget(orgId: string, targetId?: string, options: BackupResolveOptions = {}): BackupTargetResolution {
 		if (targetId !== undefined) {
 			const row = this.ctx.db.select().from(backupTargets).where(eq(backupTargets.id, targetId)).get();
 			if (!row || (row.orgId !== null && row.orgId !== orgId)) throw new NotFoundError('Backup target');
-			return { target: this.toView(row), source: 'resource' };
+			return { target: this.toView(row), source: 'request' };
 		}
-		const org = this.ctx.db
-			.select()
-			.from(backupTargets)
-			.where(eq(backupTargets.orgId, orgId))
-			.orderBy(asc(backupTargets.createdAt))
-			.get();
-		if (org) return { target: this.toView(org), source: 'org' };
-		const platform = this.ctx.db
-			.select()
-			.from(backupTargets)
-			.where(isNull(backupTargets.orgId))
-			.orderBy(asc(backupTargets.createdAt))
-			.get();
-		if (platform) return { target: this.toView(platform), source: 'platform' };
+		const service = options.service;
+		const usable = (row: BackupTargetRow | undefined): row is BackupTargetRow =>
+			row !== undefined && (row.orgId === null || row.orgId === orgId) && (service !== 'pitr' || serviceProblem('pitr', this.toView(row)) === null);
+		if (options.resourceTargetId) {
+			const row = this.ctx.db.select().from(backupTargets).where(eq(backupTargets.id, options.resourceTargetId)).get();
+			if (usable(row)) return { target: this.toView(row), source: 'resource' };
+		}
+		const defaults = this.defaultRows(orgId);
+		for (const scope of ['org', 'platform'] as const) {
+			const scoped = defaults.filter((entry) => (scope === 'org' ? entry.orgId === orgId : entry.orgId === null));
+			for (const key of service ? [service, 'all'] : ['all']) {
+				const entry = scoped.find((candidate) => candidate.service === key);
+				if (!entry) continue;
+				const row = this.ctx.db.select().from(backupTargets).where(eq(backupTargets.id, entry.targetId)).get();
+				if (usable(row)) return { target: this.toView(row), source: `${scope}-${key === 'all' ? 'default' : 'service'}` };
+			}
+			// PITR never falls back to "oldest": it used the yoal.env repository before D255.
+			if (service === 'pitr') continue;
+			const oldest = this.ctx.db
+				.select()
+				.from(backupTargets)
+				.where(scope === 'org' ? eq(backupTargets.orgId, orgId) : isNull(backupTargets.orgId))
+				.orderBy(asc(backupTargets.createdAt))
+				.get();
+			if (oldest) return { target: this.toView(oldest), source: scope };
+		}
 		return { target: this.localDefault(), source: 'local' };
+	}
+
+	/** Where the next backup of a service (and optionally one resource) goes, as views show it. */
+	choiceFor(orgId: string, service: BackupService, resourceTargetId?: string | null): BackupTargetChoiceView {
+		const resolved = this.resolveTarget(orgId, undefined, { service, resourceTargetId });
+		if (resolved.source === 'local')
+			return {
+				targetId: null,
+				targetName: service === 'pitr' ? PITR_ENV_REPO_NAME : PLATFORM_STORE_NAME,
+				kind: 'platform',
+				source: 'local',
+			};
+		return { targetId: resolved.target.id, targetName: resolved.target.name, kind: resolved.target.kind, source: resolved.source };
+	}
+
+	/** Defaults visible to the org (its own and the platform's) and where each service goes now. */
+	locations(principal: Principal): BackupLocationsView {
+		this.ctx.iam.require(principal, 'database:read', { type: 'org' });
+		const names = new Map(
+			this.ctx.db
+				.select({ id: backupTargets.id, name: backupTargets.name })
+				.from(backupTargets)
+				.all()
+				.map((row) => [row.id, row.name] as const),
+		);
+		const order = (service: string) => backupDefaultServices.indexOf(service as BackupDefaultService);
+		const defaults: BackupTargetDefaultView[] = this.defaultRows(principal.orgId)
+			.filter((row) => (backupDefaultServices as readonly string[]).includes(row.service))
+			.sort((a, b) => (a.orgId === null ? 1 : 0) - (b.orgId === null ? 1 : 0) || order(a.service) - order(b.service))
+			.map((row) => ({
+				service: row.service as BackupDefaultService,
+				scope: row.orgId === null ? 'platform' : 'org',
+				targetId: row.targetId,
+				targetName: names.get(row.targetId) ?? null,
+				updatedAt: new Date(row.updatedAt).toISOString(),
+			}));
+		return {
+			defaults,
+			effective: backupServices.map((service) => ({ service, ...this.choiceFor(principal.orgId, service) })),
+		};
+	}
+
+	/**
+	 * Set or clear one default. An org default needs `database:update` and may name the org's own
+	 * targets or a platform target; a platform default needs a platform admin and a platform target.
+	 */
+	setDefault(principal: Principal, raw: unknown): BackupLocationsView {
+		this.requireMutationsEnabled();
+		const input = backupTargetDefaultSetSchema.parse(raw);
+		if (input.platform) this.requirePlatformAdmin(principal);
+		else this.ctx.iam.require(principal, 'database:update', { type: 'org' });
+		const orgId = input.platform ? null : principal.orgId;
+		const scopeWhere = and(orgId === null ? isNull(backupTargetDefaults.orgId) : eq(backupTargetDefaults.orgId, orgId), eq(backupTargetDefaults.service, input.service));
+		let target: BackupTargetView | null = null;
+		if (input.target !== null) {
+			target = this.toView(this.requireRef(principal.orgId, input.target));
+			if (orgId === null && target.orgId !== null)
+				throw new ValidationError(`"${target.name}" belongs to an organisation; a platform default must be a platform target.`);
+			const problem = input.service === 'all' ? null : serviceProblem(input.service, target);
+			if (problem) throw new ValidationError(problem);
+		}
+		const now = this.ctx.now();
+		this.ctx.sqlite.transaction(() => {
+			this.ctx.db.delete(backupTargetDefaults).where(scopeWhere).run();
+			if (target)
+				this.ctx.db
+					.insert(backupTargetDefaults)
+					.values({ orgId, service: input.service, targetId: target.id, updatedBy: principal.userId, updatedAt: now })
+					.run();
+		})();
+		this.ctx.audit.record({
+			principal,
+			action: target ? 'backup-target.default-set' : 'backup-target.default-clear',
+			resource: 'backupTarget',
+			resourceId: target?.id ?? input.service,
+			args: { service: input.service, platform: input.platform, target: target?.name ?? null },
+			result: 'ok',
+		});
+		return this.locations(principal);
+	}
+
+	/**
+	 * Check a resource's own choice and return the target id to store (null clears it). The target
+	 * must be the org's or the platform's, and usable by the service.
+	 */
+	resolveChoice(orgId: string, service: BackupService, ref: string | null): { id: string; name: string } | null {
+		if (ref === null) return null;
+		const target = this.toView(this.requireRef(orgId, ref));
+		const problem = serviceProblem(service, target);
+		if (problem) throw new ValidationError(problem);
+		return { id: target.id, name: target.name };
+	}
+
+	/**
+	 * A pgBackRest repository on a target, with its credentials (D255). Used only by the node
+	 * activation endpoint; never stored. The repository sits under `<prefix>/pitr` in the target so
+	 * it never mixes with dumps and snapshots.
+	 */
+	pitrRepository(targetId: string): DatabasePitrRepository {
+		const row = this.ctx.db.select().from(backupTargets).where(eq(backupTargets.id, targetId)).get();
+		if (!row)
+			throw new ConflictError(
+				`The backup target that holds this database's point-in-time recovery repository (${targetId}) has been deleted. Turn PITR off and on again to start a new repository.`,
+			);
+		const target = this.toView(row);
+		const problem = serviceProblem('pitr', target);
+		if (problem) throw new ConflictError(problem);
+		const pathPrefix = target.pathPrefix ? `${target.pathPrefix.replace(/\/+$/, '')}/pitr` : 'pitr';
+		if (target.kind === 'azure' || target.kind === 'gcs') {
+			if (!row.secretSealed || !target.store) throw new ConflictError(`Backup target "${target.name}" has no stored credentials.`);
+			const credentials = parseStoredCredentials(this.open(row.orgId, row.secretSealed));
+			return { store: { ...target.store, pathPrefix }, storeCredentials: credentials } as DatabasePitrRepository;
+		}
+		if (!row.accessKeySealed || !row.secretSealed || !target.bucket)
+			throw new ConflictError(`Backup target "${target.name}" has no stored credentials or bucket.`);
+		return {
+			kind: 's3',
+			endpoint: target.endpoint,
+			bucket: target.bucket,
+			region: target.region ?? 'us-east-1',
+			pathPrefix,
+			forcePathStyle: target.forcePathStyle,
+			accessKeyId: this.open(row.orgId, row.accessKeySealed),
+			secretAccessKey: this.open(row.orgId, row.secretSealed),
+		};
+	}
+
+	private defaultRows(orgId: string): Array<typeof backupTargetDefaults.$inferSelect> {
+		return this.ctx.db
+			.select()
+			.from(backupTargetDefaults)
+			.where(or(eq(backupTargetDefaults.orgId, orgId), isNull(backupTargetDefaults.orgId)))
+			.all();
+	}
+
+	/** A target by id or name, visible to the org; the org's own name wins over a platform one. */
+	private requireRef(orgId: string, ref: string): BackupTargetRow {
+		const byId = this.ctx.db.select().from(backupTargets).where(eq(backupTargets.id, ref)).get();
+		if (byId && (byId.orgId === null || byId.orgId === orgId)) return byId;
+		const rows = this.ctx.db
+			.select()
+			.from(backupTargets)
+			.where(and(eq(backupTargets.name, ref), or(eq(backupTargets.orgId, orgId), isNull(backupTargets.orgId))))
+			.all();
+		const row = rows.find((item) => item.orgId === orgId) ?? rows[0];
+		if (!row) throw new NotFoundError(`Backup target "${ref}"`);
+		return row;
+	}
+
+	private references(targetId: string): TargetReferences {
+		return {
+			defaults: this.ctx.db
+				.select({ orgId: backupTargetDefaults.orgId, service: backupTargetDefaults.service })
+				.from(backupTargetDefaults)
+				.where(eq(backupTargetDefaults.targetId, targetId))
+				.all(),
+			databases: this.ctx.db
+				.select({ name: databases.name })
+				.from(databases)
+				.where(and(eq(databases.backupTargetId, targetId), isNull(databases.deletedAt)))
+				.all()
+				.map((row) => row.name),
+			volumes: this.ctx.db
+				.select({ name: appVolumes.name })
+				.from(appVolumes)
+				.where(and(eq(appVolumes.backupTargetId, targetId), isNull(appVolumes.deletedAt)))
+				.all()
+				.map((row) => row.name),
+			clusters: this.ctx.db
+				.select({ name: k8sClusters.name })
+				.from(k8sClusters)
+				.where(eq(k8sClusters.backupTargetId, targetId))
+				.all()
+				.map((row) => row.name),
+			pitr: this.ctx.db
+				.select({ name: databases.name })
+				.from(databasePitr)
+				.innerJoin(databases, eq(databases.id, databasePitr.databaseId))
+				.where(and(eq(databasePitr.targetId, targetId), eq(databasePitr.enabled, true), isNull(databases.deletedAt)))
+				.all()
+				.map((row) => row.name),
+		};
+	}
+
+	private clearReferences(targetId: string): void {
+		this.ctx.db.delete(backupTargetDefaults).where(eq(backupTargetDefaults.targetId, targetId)).run();
+		this.ctx.db.update(databases).set({ backupTargetId: null }).where(eq(databases.backupTargetId, targetId)).run();
+		this.ctx.db.update(appVolumes).set({ backupTargetId: null }).where(eq(appVolumes.backupTargetId, targetId)).run();
+		this.ctx.db.update(k8sClusters).set({ backupTargetId: null }).where(eq(k8sClusters.backupTargetId, targetId)).run();
 	}
 
 	/**
 	 * Store for a resource. `source: 'local'` means no target is configured yet: return the
 	 * platform object store unchanged, so existing installs keep their current backup location.
 	 */
-	storeFor(orgId: string, targetId?: string): ResolvedStore {
-		const resolved = this.resolveTarget(orgId, targetId);
+	storeFor(orgId: string, targetId?: string, options: BackupResolveOptions = {}): ResolvedStore {
+		const resolved = this.resolveTarget(orgId, targetId, options);
 		return {
 			...resolved,
 			store: resolved.source === 'local' ? this.ctx.objectStore : this.objectStore(resolved.target),
@@ -521,8 +781,8 @@ export class BackupTargetService {
 	 * What a new backup records: the target that applies now (or the named one) and a snapshot of
 	 * its location.
 	 */
-	placementFor(orgId: string, targetId?: string): BackupPlacement {
-		const resolved = this.resolveTarget(orgId, targetId);
+	placementFor(orgId: string, targetId?: string, options: BackupResolveOptions = {}): BackupPlacement {
+		const resolved = this.resolveTarget(orgId, targetId, options);
 		if (resolved.source === 'local')
 			return { targetId: null, targetName: PLATFORM_STORE_NAME, locationJson: JSON.stringify({ kind: 'platform' }) };
 		return {
@@ -598,24 +858,50 @@ export class BackupTargetService {
 		};
 	}
 
-	/** Backups recorded on a target that Yoal may still need to read or delete. */
-	private retainedBackups(targetId: string): { total: number; inFlight: number; restoring: number } {
+	/**
+	 * Backups recorded on a target that Yoal may still need to read or delete: database dumps, app
+	 * volume snapshots and Kubernetes snapshots.
+	 */
+	private retainedBackups(targetId: string): { total: number; inFlight: number; restoring: number; label: string } {
+		const statuses = [...RETAINED_BACKUP_STATUSES];
 		const rows = this.ctx.db
 			.select({ id: databaseBackups.id, status: databaseBackups.status })
 			.from(databaseBackups)
-			.where(and(eq(databaseBackups.targetId, targetId), inArray(databaseBackups.status, [...RETAINED_BACKUP_STATUSES])))
+			.where(and(eq(databaseBackups.targetId, targetId), inArray(databaseBackups.status, statuses)))
 			.all();
-		if (rows.length === 0) return { total: 0, inFlight: 0, restoring: 0 };
+		const snapshots = this.ctx.db
+			.select({ status: appVolumeSnapshots.status })
+			.from(appVolumeSnapshots)
+			.where(and(eq(appVolumeSnapshots.targetId, targetId), inArray(appVolumeSnapshots.status, statuses)))
+			.all();
+		const clusters = this.ctx.db
+			.select({ status: k8sBackups.status })
+			.from(k8sBackups)
+			.where(and(eq(k8sBackups.targetId, targetId), inArray(k8sBackups.status, statuses)))
+			.all();
+		const others = [...snapshots, ...clusters];
+		const label = [
+			rows.length > 0 ? countLabel(rows.length, 'database backup') : null,
+			snapshots.length > 0 ? countLabel(snapshots.length, 'app volume snapshot') : null,
+			clusters.length > 0 ? countLabel(clusters.length, 'Kubernetes snapshot') : null,
+		]
+			.filter((part): part is string => part !== null)
+			.join(' and ');
+		if (rows.length === 0 && others.length === 0) return { total: 0, inFlight: 0, restoring: 0, label: '' };
 		const ids = rows.map((row) => row.id);
-		const restoring = this.ctx.db
-			.select({ count: sql<number>`count(*)` })
-			.from(databases)
-			.where(inArray(databases.pendingRestoreId, ids))
-			.get();
+		const restoring =
+			ids.length === 0
+				? { count: 0 }
+				: this.ctx.db
+						.select({ count: sql<number>`count(*)` })
+						.from(databases)
+						.where(inArray(databases.pendingRestoreId, ids))
+						.get();
 		return {
-			total: rows.length,
-			inFlight: rows.filter((row) => row.status !== 'ok').length,
+			total: rows.length + others.length,
+			inFlight: [...rows, ...others].filter((row) => row.status !== 'ok').length,
 			restoring: Number(restoring?.count ?? 0),
+			label,
 		};
 	}
 
@@ -625,38 +911,53 @@ export class BackupTargetService {
 	 * its own org's backups; a platform target only adopts backups written to a platform target.
 	 */
 	private reconnectOrphans(target: BackupTargetView): number {
-		const candidates = this.ctx.db
-			.select({
-				id: databaseBackups.id,
-				orgId: databaseBackups.orgId,
-				targetId: databaseBackups.targetId,
-				locationJson: databaseBackups.locationJson,
-			})
+		const want = locationIdentity(snapshotOf(target));
+		const matches = (row: { orgId: string; locationJson: string | null }) => {
+			if (target.orgId !== null && row.orgId !== target.orgId) return false;
+			const snapshot = parseJson<BackupLocationSnapshot | null>(row.locationJson, null);
+			if (!snapshot || (snapshot.orgId ?? null) !== target.orgId) return false;
+			return locationIdentity(snapshot) === want;
+		};
+		let total = 0;
+		// Database dumps, app volume snapshots and Kubernetes snapshots record a target the same way.
+		const dumps = this.ctx.db
+			.select({ id: databaseBackups.id, orgId: databaseBackups.orgId, locationJson: databaseBackups.locationJson })
 			.from(databaseBackups)
 			.leftJoin(backupTargets, eq(backupTargets.id, databaseBackups.targetId))
-			.where(
-				and(
-					sql`${databaseBackups.targetId} IS NOT NULL`,
-					isNull(backupTargets.id),
-					target.orgId === null ? undefined : eq(databaseBackups.orgId, target.orgId),
-				),
-			)
-			.all();
-		const want = locationIdentity(snapshotOf(target));
-		const ids = candidates
-			.filter((row) => {
-				const snapshot = parseJson<BackupLocationSnapshot | null>(row.locationJson, null);
-				if (!snapshot || (snapshot.orgId ?? null) !== target.orgId) return false;
-				return locationIdentity(snapshot) === want;
-			})
+			.where(and(sql`${databaseBackups.targetId} IS NOT NULL`, isNull(backupTargets.id)))
+			.all()
+			.filter(matches)
 			.map((row) => row.id);
-		if (ids.length === 0) return 0;
-		this.ctx.db
-			.update(databaseBackups)
-			.set({ targetId: target.id, targetName: target.name })
-			.where(inArray(databaseBackups.id, ids))
-			.run();
-		return ids.length;
+		if (dumps.length > 0)
+			this.ctx.db.update(databaseBackups).set({ targetId: target.id, targetName: target.name }).where(inArray(databaseBackups.id, dumps)).run();
+		total += dumps.length;
+		const snapshots = this.ctx.db
+			.select({ id: appVolumeSnapshots.id, orgId: appVolumeSnapshots.orgId, locationJson: appVolumeSnapshots.locationJson })
+			.from(appVolumeSnapshots)
+			.leftJoin(backupTargets, eq(backupTargets.id, appVolumeSnapshots.targetId))
+			.where(and(sql`${appVolumeSnapshots.targetId} IS NOT NULL`, isNull(backupTargets.id)))
+			.all()
+			.filter(matches)
+			.map((row) => row.id);
+		if (snapshots.length > 0)
+			this.ctx.db
+				.update(appVolumeSnapshots)
+				.set({ targetId: target.id, targetName: target.name })
+				.where(inArray(appVolumeSnapshots.id, snapshots))
+				.run();
+		total += snapshots.length;
+		const clusters = this.ctx.db
+			.select({ id: k8sBackups.id, orgId: k8sBackups.orgId, locationJson: k8sBackups.locationJson })
+			.from(k8sBackups)
+			.leftJoin(backupTargets, eq(backupTargets.id, k8sBackups.targetId))
+			.where(and(sql`${k8sBackups.targetId} IS NOT NULL`, isNull(backupTargets.id)))
+			.all()
+			.filter(matches)
+			.map((row) => row.id);
+		if (clusters.length > 0)
+			this.ctx.db.update(k8sBackups).set({ targetId: target.id, targetName: target.name }).where(inArray(k8sBackups.id, clusters)).run();
+		total += clusters.length;
+		return total;
 	}
 
 	/** Write-only targets keep PutObject/ListBucket; a delete must use a privileged path. */
@@ -847,6 +1148,42 @@ export class BackupTargetService {
 
 function countLabel(count: number, noun: string): string {
 	return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
+function listNames(names: string[]): string {
+	const quoted = names.slice(0, 5).map((name) => `"${name}"`);
+	return names.length > 5 ? `${quoted.join(', ')} and ${names.length - 5} more` : quoted.join(', ');
+}
+
+/** "the default for X and the choice of N databases", or null when nothing names the target. */
+function describeReferences(refs: TargetReferences): string | null {
+	const parts: string[] = [];
+	if (refs.defaults.length > 0)
+		parts.push(
+			`the ${refs.defaults.some((entry) => entry.orgId === null) ? 'platform ' : ''}default for ${refs.defaults
+				.map((entry) => backupServiceLabels[entry.service as BackupDefaultService]?.toLowerCase() ?? entry.service)
+				.join(', ')}`,
+		);
+	if (refs.databases.length > 0) parts.push(`the backup target of ${countLabel(refs.databases.length, 'database')} (${listNames(refs.databases)})`);
+	if (refs.volumes.length > 0) parts.push(`the snapshot target of ${countLabel(refs.volumes.length, 'app volume')} (${listNames(refs.volumes)})`);
+	if (refs.clusters.length > 0) parts.push(`the snapshot target of ${countLabel(refs.clusters.length, 'Kubernetes cluster')} (${listNames(refs.clusters)})`);
+	return parts.length === 0 ? null : parts.join(' and ');
+}
+
+/**
+ * Why a target cannot hold a service's backups, or null. PITR runs pgBackRest on the database's
+ * node: it needs an object store (a local target is a directory on the control plane), a key that
+ * can delete (expiry removes old backups and WAL) and no write-once lock for the same reason.
+ */
+export function serviceProblem(service: BackupService, target: BackupTargetView): string | null {
+	if (service !== 'pitr') return null;
+	if (target.kind === 'local')
+		return `"${target.name}" is a local directory on the control plane; point-in-time recovery needs an object store (S3, Azure or GCS) that the database's node can reach.`;
+	if (target.writeOnly)
+		return `"${target.name}" is write-only; point-in-time recovery expires old backups and WAL, so its key must be able to delete.`;
+	if (target.objectLock)
+		return `"${target.name}" is immutable (object lock or a retention policy); point-in-time recovery must be able to expire old backups and WAL.`;
+	return null;
 }
 
 function snapshotOf(target: BackupTargetView): BackupLocationSnapshot {

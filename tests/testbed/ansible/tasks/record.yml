@@ -1,0 +1,18 @@
+# Append JSON lines (tagged with fs, profile, testbed and run) to results/<testbed>/<run>/<file>.jsonl
+- name: Results directory
+  ansible.builtin.file: { path: "{{ tb_results_root }}/{{ testbed_name }}/{{ tb_run }}", state: directory, mode: "0755" }
+  delegate_to: localhost
+  run_once: true
+  become: false
+
+- name: Write {{ fsb_file }}.jsonl
+  ansible.builtin.copy:
+    dest: "{{ tb_results_root }}/{{ testbed_name }}/{{ tb_run }}/{{ fsb_file }}.jsonl"
+    content: |
+      {% for l in fsb_lines if l is string and l.startswith('{') %}
+      {{ (l | from_json) | combine({'fs': fsb_fs | default(''), 'profile': fsb_profile | default(''), 'testbed': testbed_name, 'run': tb_run}) | to_json }}
+      {% endfor %}
+    mode: "0644"
+  delegate_to: localhost
+  run_once: true
+  become: false

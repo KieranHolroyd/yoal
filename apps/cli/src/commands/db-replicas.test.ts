@@ -131,11 +131,24 @@ describe('yoal db replica', () => {
 		expect(result.stdout).toContain('Added replica dbr_1 of "main" on worker');
 	});
 
-	test('add without --node is a usage error before any request', async () => {
-		const seen = serve({});
+	test('add without --node lets the server place it, with an optional spread (D256)', async () => {
+		const seen = serve({ 'POST /api/v1/databases/main/replicas': { replica: replica({ status: 'pending' }) } });
 		const result = await cli('db', 'replica', 'add', 'main');
-		expect(result.code).toBe(1);
-		expect(result.stderr).toContain('--node');
+		expect(result.code).toBe(0);
+		expect(seen[0]).toMatchObject({ method: 'POST', body: {} });
+		expect(result.stdout).toContain('Added replica dbr_1 of "main" on worker');
+		await cli('db', 'replica', 'add', 'main', '--spread', 'zone');
+		expect(seen[1]).toMatchObject({ body: { spread: 'zone' } });
+	});
+
+	test('add refuses a bad or conflicting spread before any request', async () => {
+		const seen = serve({});
+		const bad = await cli('db', 'replica', 'add', 'main', '--spread', 'rack');
+		expect(bad.code).toBe(1);
+		expect(bad.stderr).toContain('--spread must be node or zone');
+		const both = await cli('db', 'replica', 'add', 'main', '--node', 'worker', '--spread', 'zone');
+		expect(both.code).toBe(1);
+		expect(both.stderr).toContain('not both');
 		expect(seen).toHaveLength(0);
 	});
 

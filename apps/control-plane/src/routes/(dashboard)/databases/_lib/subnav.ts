@@ -2,6 +2,7 @@ import { resolve } from '$app/paths';
 import ActivityIcon from '@lucide/svelte/icons/activity';
 import ArchiveIcon from '@lucide/svelte/icons/archive';
 import DatabaseIcon from '@lucide/svelte/icons/database';
+import LayersIcon from '@lucide/svelte/icons/layers';
 import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
 import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 import Settings2Icon from '@lucide/svelte/icons/settings-2';
@@ -14,13 +15,20 @@ import { DATABASE_DEFAULT_TAB, DATABASE_TABS, type DatabaseTab } from './databas
 
 export const databaseSubnavKey = (name: string) => `database:${name}`;
 
+/** Engines with streaming read replicas today (docs/DATABASES.md §18): PostgreSQL only. */
+export function databaseHasReplicas(db: Pick<DatabaseView, 'engine'>): boolean {
+	return db.engine === 'postgres';
+}
+
 /** A section the engine lacks (a stale `?tab=` link) falls back to the overview. */
 export function shownDatabaseTab(
 	tab: DatabaseTab,
-	caps: DatabaseView['capabilities']
+	caps: DatabaseView['capabilities'],
+	db?: Pick<DatabaseView, 'engine'>
 ): DatabaseTab {
 	return ((tab === 'metrics' || tab === 'insights') && !caps.metrics) ||
-		(tab === 'backups' && !caps.backups)
+		(tab === 'backups' && !caps.backups) ||
+		(tab === 'replicas' && db !== undefined && !databaseHasReplicas(db))
 		? 'overview'
 		: tab;
 }
@@ -51,6 +59,9 @@ export function databaseSubnav(
 	});
 	const items: SubnavItem[] = [
 		local('overview', 'Overview', LayoutDashboardIcon),
+		...(databaseHasReplicas(db)
+			? [local('replicas', 'Replicas', LayersIcon, db.replicaCount || undefined)]
+			: []),
 		...(caps.metrics ? [local('metrics', 'Metrics', ActivityIcon)] : []),
 		...(caps.backups ? [local('backups', 'Backups', ArchiveIcon, data.backups?.length)] : []),
 		...(caps.metrics
@@ -85,7 +96,8 @@ export function databaseSubnav(
 			route ??
 			shownDatabaseTab(
 				readTab(url.searchParams.get('tab'), DATABASE_TABS, DATABASE_DEFAULT_TAB),
-				caps
+				caps,
+				db
 			),
 		target: 'service.tab',
 		groups: [{ id: 'sections', items }]

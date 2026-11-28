@@ -1,0 +1,12 @@
+{"test": "seqwrite", "direct": false, "mbps": 997.3, "iops": 997, "lat_p50_us": 651, "lat_p99_us": 1090, "fs": "native", "profile": "lan", "target": "box"}
+{"test": "seqread", "direct": false, "mbps": 1481.9, "iops": 1482, "lat_p50_us": 383, "lat_p99_us": 5800, "fs": "native", "profile": "lan", "target": "box"}
+{"test": "randread", "direct": true, "mbps": 61, "iops": 15605, "lat_p50_us": 228, "lat_p99_us": 586, "fs": "native", "profile": "lan", "target": "box"}
+{"test": "randwrite", "direct": true, "mbps": 75.9, "iops": 19424, "lat_p50_us": 175, "lat_p99_us": 537, "fs": "native", "profile": "lan", "target": "box"}
+{"test": "syncwrite", "direct": false, "mbps": 1.7, "iops": 426, "lat_p50_us": 2310, "lat_p99_us": 3621, "fs": "native", "profile": "lan", "target": "box"}
+{"test": "meta_mkdir", "ops": 4852, "secs": 0.0, "fs": "native", "profile": "lan", "target": "box"}
+{"test": "meta_create", "ops": 7997, "secs": 1.25, "fs": "native", "profile": "lan", "target": "box"}
+{"test": "meta_stat", "ops": 28820, "secs": 0.35, "fs": "native", "profile": "lan", "target": "box"}
+{"test": "meta_read", "ops": 3778, "secs": 2.65, "fs": "native", "profile": "lan", "target": "box"}
+{"test": "meta_rename", "ops": 1010, "secs": 9.9, "fs": "native", "profile": "lan", "target": "box"}
+{"test": "meta_unlink", "ops": 18054, "secs": 0.55, "fs": "native", "profile": "lan", "target": "box"}
+{"test": "meta_create_fsync", "ops": 248, "lat_p50_ms": 3.85, "lat_p99_ms": 5.01, "fs": "native", "profile": "lan", "target": "box"}

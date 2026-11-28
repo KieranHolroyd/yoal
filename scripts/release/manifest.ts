@@ -60,6 +60,19 @@ for (const file of readdirSync(dir).sort()) {
 const missingNode = Object.keys(artifacts).filter((platform) => !nodeArtifacts[platform]);
 if (missingNode.length) throw new Error(`no node bundle for ${missingNode.join(', ')} (yoal-node-${version}-<platform>.tar.gz)`);
 
+// Disk pool daemons (D268): one static `yoal-pool` per platform, its own artifact so the node
+// bundle stays exactly two files.
+const poolArtifacts: NonNullable<ReleaseManifest['poolArtifacts']> = {};
+const poolPattern = new RegExp(`^yoal-pool-${version.replace(/\./g, '\\.')}-(linux-[a-z0-9]+)\\.tar\\.gz$`);
+for (const file of readdirSync(dir).sort()) {
+	const match = poolPattern.exec(file);
+	if (!match) continue;
+	const path = join(dir, file);
+	poolArtifacts[match[1]!] = { file, sha256: sha256File(path), size: statSync(path).size };
+}
+const missingPool = Object.keys(artifacts).filter((platform) => !poolArtifacts[platform]);
+if (missingPool.length) throw new Error(`no yoal-pool for ${missingPool.join(', ')} (yoal-pool-${version}-<platform>.tar.gz)`);
+
 const manifest: ReleaseManifest = {
 	schema: MANIFEST_SCHEMA,
 	version,
@@ -72,6 +85,7 @@ const manifest: ReleaseManifest = {
 	hookProtocol: HOOK_PROTOCOL,
 	artifacts,
 	nodeArtifacts,
+	poolArtifacts,
 };
 const bytes = new TextEncoder().encode(`${JSON.stringify(manifest, null, 2)}\n`);
 const signature = signManifest(bytes, key);
@@ -83,5 +97,5 @@ verifyManifest(bytes, signature, trusted);
 
 writeFileSync(join(dir, 'manifest.json'), bytes);
 writeFileSync(join(dir, 'manifest.json.sig'), `${signature}\n`);
-console.log(`signed manifest for ${version} (${Object.keys(artifacts).join(', ')}; node bundles ${Object.keys(nodeArtifacts).join(', ')})`);
+console.log(`signed manifest for ${version} (${Object.keys(artifacts).join(', ')}; node bundles ${Object.keys(nodeArtifacts).join(', ')}; yoal-pool ${Object.keys(poolArtifacts).join(', ')})`);
 console.log(readFileSync(join(dir, 'manifest.json'), 'utf8'));

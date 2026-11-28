@@ -1,0 +1,4 @@
+- name: Start the chunkserver
+  ansible.builtin.shell: systemctl reset-failed saunafs-chunkserver; systemctl start saunafs-chunkserver
+  when: inventory_hostname == fs_target_host
+  changed_when: true

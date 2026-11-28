@@ -1,0 +1,4 @@
+- name: Restart dead bricks
+  ansible.builtin.command: gluster --mode=script volume start {{ gluster_volume }} force
+  when: inventory_hostname == gluster_hosts[0]
+  changed_when: true

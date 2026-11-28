@@ -1,0 +1,22 @@
+- name: Brick directories
+  ansible.builtin.file: { path: "{{ fsb_data_dir }}/gluster/b", state: directory, mode: "0755" }
+  when: inventory_hostname in gluster_hosts
+- name: Create and start the volume
+  ansible.builtin.shell: |
+    gluster --mode=script volume create {{ gluster_volume }} replica 2 arbiter 1 {{ gluster_bricks }}
+    gluster --mode=script volume start {{ gluster_volume }}
+  vars:
+    gluster_bricks: >-
+      {{ gluster_hosts | map('extract', hostvars, 'tb_storage_ip')
+         | zip(gluster_hosts | map('extract', hostvars, 'fsb_data_dir'))
+         | map('join', ':') | map('regex_replace', '$', '/gluster/b') | join(' ') }}
+  when: inventory_hostname == gluster_hosts[0]
+  changed_when: true
+- name: Mount on the client
+  ansible.posix.mount:
+    path: /mnt/glusterfs
+    src: "{{ hostvars[gluster_hosts[0]].tb_storage_ip }}:/{{ gluster_volume }}"
+    fstype: glusterfs
+    opts: defaults,_netdev
+    state: ephemeral
+  when: inventory_hostname == tb_client_host

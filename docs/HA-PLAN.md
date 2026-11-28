@@ -830,6 +830,20 @@ yoal ha drill --all
 each with a default that preflight has already checked. Everything it sets is visible in
 **Settings → High availability** and reversible with `yoal ha init --profile single`.
 
+**The dashboard's form of step 3 (built, D257).** Settings → High availability opens on the same
+plan as six steps, one open at a time: Machines (two online holders of each of `ingress`,
+`compute`, `data` and `control`, in two zones; one click makes a node a full member, and a join
+command for a new one carries `--roles` and `--zone`), Shared storage (the object store and the
+arbiter), Traffic (the steering question), Turn on (the profile's flags), Checks (only what still
+blocks) and Finish (apply). The steps add no rule of their own: each preflight entry is shown in
+the step that fixes it, and `HaInitService.apply` refuses what it always did. Turn on queues the
+Settings → System `configure` request for the plan's `YOAL_FEATURE_*` keys instead of asking the
+operator to edit `yoal.env`, on the host where the root helper runs; any other control-plane host
+still gets the lines by hand. Shared storage comes before Turn on because `CONTROL_STANDBY`
+without an arbiter makes the control plane refuse every write (W9 fails closed), so the button and
+its action stay off until `arbiter-conditional-writes` passes. The object store is still chosen in
+`yoal.env`.
+
 The blueprint (new keys marked):
 
 ```yaml

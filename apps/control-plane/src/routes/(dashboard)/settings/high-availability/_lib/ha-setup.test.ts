@@ -3,21 +3,35 @@ import { HA_DRILL_CATALOGUE, haDrillScenario, type HaCheck } from '@yoal/contrac
 import { caStatus, failingChecks, migrationPlan, passingChecks, planView, regions } from './ha-fixtures.js';
 import {
 	CA_ROTATE_CONFIRM,
+	HA_MEMBER_ROLES,
 	MIGRATE_CONFIRM,
 	applyGate,
 	caRotateGate,
 	changedAnswers,
 	checkRowKey,
+	clearedByFlags,
+	currentStep,
 	databaseFailoverState,
 	drillConfirmValue,
 	drillGate,
 	formatRpo,
 	groupChecks,
+	machineNeeds,
 	migrationApplyProjects,
 	migrationGate,
+	missingMemberRoles,
 	regionsCard,
+	settingInWords,
 	setupSteps,
-	type DatabaseFailoverFacts
+	steeringChoice,
+	steeringChoices,
+	stepLabel,
+	stepRows,
+	suggestZone,
+	turnOnGate,
+	zoneIssue,
+	type DatabaseFailoverFacts,
+	type SetupMachine
 } from './ha-setup.js';
 
 const admin = { canApply: true };
@@ -228,20 +242,98 @@ describe('checks', () => {
 });
 
 describe('steps and answers', () => {
-	test('the stepper starts at the profile and reaches apply only when the gate opens', () => {
-		const empty = setupSteps({
-			chosen: null,
-			view: undefined,
-			gate: { enabled: false, reasons: [] }
-		});
-		expect(empty[0]).toEqual({ id: 'profile', state: 'current' });
+	const stateOf = (steps: ReturnType<typeof setupSteps>) =>
+		Object.fromEntries(steps.map((step) => [step.id, step.state]));
+
+	test('before the plan loads, the first step is current and nothing is done', () => {
+		const steps = setupSteps({ view: undefined, gate: { enabled: false, reasons: [] } });
+		expect(steps.map((step) => step.id)).toEqual(['machines', 'storage', 'traffic', 'features', 'checks', 'apply']);
+		expect(steps[0]!.state).toBe('current');
+		expect(steps.slice(1).every((step) => step.state === 'todo')).toBe(true);
+	});
+
+	test('a failing zones check keeps the setup on Machines; a later failure shows as blocked', () => {
 		const failing = planView('ha', { checks: failingChecks('ha') });
-		const blocked = setupSteps({ chosen: 'ha', view: failing, gate: applyGate(failing, admin) });
-		expect(blocked.find((step) => step.id === 'checks')!.state).toBe('blocked');
-		expect(blocked.find((step) => step.id === 'apply')!.state).toBe('todo');
+		const steps = stateOf(setupSteps({ view: failing, gate: applyGate(failing, admin), currentProfile: 'single' }));
+		// zones belongs to Machines; registry-storage to Shared storage, which shows as blocked.
+		expect(steps).toEqual({ machines: 'current', storage: 'blocked', traffic: 'done', features: 'done', checks: 'done', apply: 'todo' });
+	});
+
+	test('with the features off, Turn on is current and Checks waits rather than blocks', () => {
+		const checks = passingChecks('ha').map((check): HaCheck =>
+			check.id === 'steering'
+				? {
+						...check,
+						title: 'Steering is off',
+						status: 'fail',
+						evidence: ['The external-lb driver does nothing while STEERING is off.'],
+						fix: { kind: 'env', value: 'YOAL_FEATURE_STEERING=1' }
+					}
+				: check.id === 'backups'
+					? { ...check, status: 'fail', fix: { kind: 'manual', value: 'Take a backup.' } }
+					: check
+		);
+		const view = planView('ha', { checks, flagsSet: false });
+		const rows = stepRows(view);
+		// The steering entry waits for its flag, so Turn on owns it and Traffic is not blocked by it.
+		expect(rows.features.map((row) => row.check.id)).toEqual(['steering']);
+		expect(rows.traffic).toEqual([]);
+		expect(rows.checks.filter((row) => row.blocks).map((row) => row.check.id)).toEqual(['backups']);
+		const steps = stateOf(setupSteps({ view, gate: applyGate(view, admin), currentProfile: 'single' }));
+		expect(steps).toEqual({ machines: 'done', storage: 'done', traffic: 'done', features: 'current', checks: 'todo', apply: 'todo' });
+	});
+
+	test('the features wait for the arbiter: turning the standby on without one locks the dashboard', () => {
+		const withArbiter = (status: HaCheck['status']) =>
+			planView('ha', {
+				flagsSet: false,
+				checks: passingChecks('ha').map((check): HaCheck =>
+					check.id === 'arbiter-conditional-writes' ? { ...check, status } : check
+				)
+			});
+		expect(turnOnGate(withArbiter('pass'))).toEqual({ enabled: true, reason: null });
+		// A failed probe, and one that never ran, both keep the features off.
+		for (const status of ['fail', 'skip', 'warn'] as const) {
+			const gate = turnOnGate(withArbiter(status));
+			expect(gate.enabled).toBe(false);
+			expect(gate.reason).toContain('Shared storage');
+		}
+		const missing = planView('ha', {
+			flagsSet: false,
+			checks: passingChecks('ha').filter((check) => check.id !== 'arbiter-conditional-writes')
+		});
+		expect(turnOnGate(missing).enabled).toBe(false);
+		// Nothing left to turn on, or only turning features off: no arbiter is needed.
+		expect(turnOnGate(planView('ha')).enabled).toBe(true);
+		expect(turnOnGate(planView('single', { flagsSet: false })).enabled).toBe(true);
+		// The arbiter failing puts Shared storage ahead of Turn on in the steps.
+		const failing = withArbiter('fail');
+		const steps = stateOf(setupSteps({ view: failing, gate: applyGate(failing, admin), currentProfile: 'single' }));
+		expect(steps.storage).toBe('current');
+		expect(steps.features).toBe('blocked');
+	});
+
+	test('Finish is current only when apply may be pressed, and done once the profile is applied', () => {
 		const ready = planView('ha');
-		const steps = setupSteps({ chosen: 'ha', view: ready, gate: applyGate(ready, admin) });
-		expect(steps.find((step) => step.id === 'apply')!.state).toBe('current');
+		const steps = setupSteps({ view: ready, gate: applyGate(ready, admin), currentProfile: 'single' });
+		expect(stateOf(steps)).toEqual({ machines: 'done', storage: 'done', traffic: 'done', features: 'done', checks: 'done', apply: 'current' });
+		expect(currentStep(steps)).toBe('apply');
+		const notAdmin = setupSteps({ view: ready, gate: applyGate(ready, { canApply: false }), currentProfile: 'single' });
+		expect(stateOf(notAdmin).apply).toBe('todo');
+		// The install already runs this profile with these settings: nothing is left.
+		const same: typeof ready = { ...ready, settingsToChange: [], ready: false };
+		const done = setupSteps({ view: same, gate: applyGate(same, admin), currentProfile: 'ha' });
+		expect(stateOf(done).apply).toBe('done');
+		expect(currentStep(done)).toBe('apply');
+	});
+
+	test('the way back to single clears dependents first, then turns the features off', () => {
+		const back = planView('single', { flagsSet: false });
+		const steps = setupSteps({ view: back, gate: applyGate(back, admin), currentProfile: 'ha' });
+		expect(steps.map((step) => step.id)).toEqual(['checks', 'features', 'apply']);
+		expect(stateOf(steps)).toEqual({ checks: 'done', features: 'current', apply: 'todo' });
+		expect(stepLabel('features', 'single')).toBe('Turn off');
+		expect(stepLabel('features', 'ha')).toBe('Turn on');
 	});
 
 	test('only answers that differ from the default are sent', () => {
@@ -249,6 +341,102 @@ describe('steps and answers', () => {
 		expect(changedAnswers(view, { steering: 'external-lb', certificates: 'per-node' })).toEqual({
 			certificates: 'per-node'
 		});
+	});
+});
+
+describe('machines', () => {
+	const machine = (name: string, zone: string, roles: SetupMachine['roles'], online = true): SetupMachine => ({
+		id: `node_${name}`,
+		name,
+		status: online ? 'online' : 'offline',
+		online,
+		zone,
+		roles,
+		edge: name === 'a'
+	});
+	const all = [...HA_MEMBER_ROLES];
+	const met = (machines: SetupMachine[]) =>
+		Object.fromEntries(machineNeeds(machines).map((need) => [need.id, need.met]));
+
+	test('one machine meets nothing; two full members in two zones meet everything', () => {
+		expect(met([machine('a', 'default', all)])).toEqual({
+			ingress: false,
+			compute: false,
+			data: false,
+			control: false,
+			zones: false
+		});
+		expect(met([machine('a', 'zone-a', all), machine('b', 'zone-b', all)])).toEqual({
+			ingress: true,
+			compute: true,
+			data: true,
+			control: true,
+			zones: true
+		});
+	});
+
+	test('two members in one zone still need a second zone', () => {
+		const needs = machineNeeds([machine('a', 'default', all), machine('b', 'default', all)]);
+		expect(needs.find((need) => need.id === 'zones')).toMatchObject({ have: 1, need: 2, met: false });
+		expect(needs.filter((need) => need.id !== 'zones').every((need) => need.met)).toBe(true);
+	});
+
+	test('an offline machine does not count, and a worker lacks the member roles', () => {
+		const needs = machineNeeds([
+			machine('a', 'zone-a', all),
+			machine('b', 'zone-b', all, false),
+			machine('c', 'zone-c', ['compute', 'data'])
+		]);
+		const byId = Object.fromEntries(needs.map((need) => [need.id, need]));
+		expect(byId.compute).toMatchObject({ have: 2, met: true });
+		expect(byId.data).toMatchObject({ have: 2, met: true });
+		expect(byId.ingress).toMatchObject({ have: 1, met: false });
+		expect(byId.ingress!.missing).toContain('1 more online machine');
+		expect(byId.control).toMatchObject({ have: 1, met: false });
+		expect(missingMemberRoles(machine('c', 'zone-c', ['compute', 'data']))).toEqual(['ingress', 'control']);
+		expect(missingMemberRoles(machine('a', 'zone-a', all))).toEqual([]);
+	});
+
+	test('the next zone is one no machine uses, and zone names follow the installer rule', () => {
+		expect(suggestZone([])).toBe('zone-a');
+		expect(suggestZone([{ zone: 'default' }, { zone: 'zone-a' }])).toBe('zone-b');
+		expect(zoneIssue('zone-b')).toBeNull();
+		expect(zoneIssue('')).not.toBeNull();
+		expect(zoneIssue('Zone B')).not.toBeNull();
+		expect(zoneIssue('a--b')).not.toBeNull();
+		expect(zoneIssue('x'.repeat(33))).not.toBeNull();
+	});
+});
+
+describe('traffic and finish copy', () => {
+	test('every driver the plan can offer has a plain-words choice', () => {
+		const offered = planView('ha').plan.questions.find((question) => question.id === 'steering')!.options;
+		for (const id of offered) {
+			expect(steeringChoices.some((choice) => choice.id === id)).toBe(true);
+			expect(steeringChoice(id).summary).not.toBe('');
+		}
+		// An id this page does not know still renders, as itself.
+		expect(steeringChoice('future-driver')).toMatchObject({ id: 'future-driver', title: 'future-driver', common: false });
+	});
+
+	test('every setting a plan writes reads as a sentence, and an unknown one as path → value', () => {
+		for (const profile of ['ha', 'ha-dr', 'single'] as const)
+			for (const setting of planView(profile).plan.settings) {
+				const words = settingInWords(setting);
+				expect(words).not.toContain('→');
+				expect(words.endsWith('.')).toBe(true);
+			}
+		expect(settingInWords({ path: 'future.key', value: 3 })).toBe('future.key → 3');
+	});
+
+	test('an entry is cleared by flags only when its fix is a flag the plan still changes', () => {
+		const view = planView('ha', { flagsSet: false });
+		const check = (fix: HaCheck['fix']): HaCheck => ({ id: 'steering', title: 't', status: 'fail', evidence: [], fix, subject: null });
+		expect(clearedByFlags(check({ kind: 'env', value: 'YOAL_FEATURE_STEERING=1' }), view)).toBe(true);
+		expect(clearedByFlags(check({ kind: 'env', value: 'YOAL_OBJECT_STORE=s3://bucket' }), view)).toBe(false);
+		expect(clearedByFlags(check({ kind: 'manual', value: 'YOAL_FEATURE_STEERING=1' }), view)).toBe(false);
+		// Once the flags are on, the same failure is a real one.
+		expect(clearedByFlags(check({ kind: 'env', value: 'YOAL_FEATURE_STEERING=1' }), planView('ha'))).toBe(false);
 	});
 });
 

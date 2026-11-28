@@ -1,0 +1,5 @@
+# replica 2 + arbiter: full copies on the first two storage hosts, metadata only on the witness.
+gluster_data_hosts: "{{ tb_storage_hosts[:2] }}"
+gluster_arbiter_host: "{{ tb_witness_host if tb_witness_host not in gluster_data_hosts else tb_storage_hosts[2] }}"
+gluster_hosts: "{{ gluster_data_hosts + [gluster_arbiter_host] }}"
+gluster_volume: fsb

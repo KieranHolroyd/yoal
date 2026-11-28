@@ -7,6 +7,7 @@ import { WireguardManager } from './wireguard.ts';
 import { NetworkManager } from './network.ts';
 import { ShareMounter } from './shares.ts';
 import { DiskMounter } from './disks.ts';
+import { DEFAULT_POOL_PATHS, PoolInstaller, PoolManager } from './pools.ts';
 import { ContainerConsole } from './container-console.ts';
 import { DEFAULT_SUBID_FILES } from './userns.ts';
 import { JobDriver } from './jobs.ts';
@@ -133,6 +134,18 @@ export async function runHelper(options: RunHelperOptions = {}): Promise<void> {
 		},
 		shares: new ShareMounter(),
 		disks: new DiskMounter(),
+		// Disk pools (D268): the signed `yoal-pool` artifact, resolved and verified disks only.
+		pools: new PoolManager({
+			paths: { unitDir: config.unitDir, systemctl: config.systemctlPath },
+			installer: new PoolInstaller({
+				root: DEFAULT_POOL_PATHS.root,
+				override: process.env.YOAL_HELPER_POOL_BINARY?.trim() || null,
+				log: (level, message) => log(level, `pools: ${message}`),
+			}),
+			registry: () => driver.volumeRegistry(),
+			verify: (input) => driver.verifyVolume(input),
+			log: (level, message) => log(level, `pools: ${message}`),
+		}),
 		volumeProfiler: driver.volumeProfiler(),
 		containers,
 		appVolumes: driver.appVolumeData({ log: (level, message) => log(level, `app volumes: ${message}`) }),

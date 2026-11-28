@@ -1,0 +1,15 @@
+- name: Pool every data disk on the client
+  when: inventory_hostname == tb_client_host
+  block:
+    - name: Need at least two disks
+      ansible.builtin.assert:
+        that: (data_disks | default([]) | length) >= 2
+        fail_msg: mergerfs tests need two data disks on {{ inventory_hostname }}
+    - name: Make branch directories
+      ansible.builtin.file: { path: "/srv/d{{ item }}/mergerfs", state: directory, mode: "0755" }
+      loop: "{{ range(1, (data_disks | length) + 1) | list }}"
+    - name: Mount the pool
+      ansible.builtin.shell: >-
+        findmnt /mnt/mergerfs >/dev/null || { mkdir -p /mnt/mergerfs &&
+        mergerfs -o {{ mergerfs_opts }} {{ range(1, (data_disks | length) + 1) | map('regex_replace', '^(.*)$', '/srv/d\1/mergerfs') | join(':') }} /mnt/mergerfs; }
+      changed_when: true

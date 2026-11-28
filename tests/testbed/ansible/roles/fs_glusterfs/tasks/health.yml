@@ -1,0 +1,11 @@
+- name: Pending heals
+  ansible.builtin.shell: |
+    set -o pipefail
+    gluster volume heal {{ gluster_volume }} info summary | awk -F: '/Total Number of entries/{s+=$2} END{print s+0}'
+  args: { executable: /bin/bash }
+  register: fs_health_out
+  when: inventory_hostname == gluster_hosts[0]
+  changed_when: false
+- name: Healthy?
+  ansible.builtin.set_fact:
+    fs_healthy: "{{ hostvars[gluster_hosts[0]].fs_health_out.stdout | default('1') | int == 0 }}"

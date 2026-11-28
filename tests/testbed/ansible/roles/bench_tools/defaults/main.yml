@@ -1,0 +1,2 @@
+# The benchmark scripts are shared with the single-box harness in spikes/fs-bench.
+fsb_bench_src: "{{ playbook_dir }}/../../../spikes/fs-bench/bench"

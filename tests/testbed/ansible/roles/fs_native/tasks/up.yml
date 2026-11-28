@@ -1,0 +1,3 @@
+- name: Make the test directory on the client's data disk
+  ansible.builtin.file: { path: "{{ fsb_data_dir }}/native", state: directory, mode: "0755" }
+  when: inventory_hostname == tb_client_host

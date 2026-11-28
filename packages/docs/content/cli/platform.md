@@ -1,6 +1,6 @@
 ---
 title: Platform administration
-description: Reference for yoal ha, doctor, fleet, nodes and upgrade: HA setup and drills, failover status, capacity, node updates in waves, and upgrades.
+description: Reference for yoal ha, doctor, fleet, disk-pool, nodes and upgrade: HA setup and drills, failover status, capacity, disk pools, node updates in waves, and upgrades.
 ---
 
 These commands run the platform itself rather than an organisation's projects: the failover controller, the fleet's capacity and links, worker node updates, and upgrades of the control plane. For global options, environment variables and the general exit codes, see [the CLI overview](/clients/cli). Scaling a single app's copies is on [compute](/cli/compute#scale).
@@ -11,8 +11,8 @@ Most of these commands need a **platform admin**, an install-wide role separate 
 
 | Commands | Who can run them |
 | --- | --- |
-| `ha status`, `ha preflight`, `ha init` (until it applies), `ha drill` for scenarios that take nothing down, `doctor`, `ha attachments`, `ha migrate attachments` (without `--apply`), `ha ca`, `ha region` and the `ha region promote` plan, `nodes list`, `fleet status`, `fleet links`, `fleet rebalance` (preview), `nodes rollout plan`, `status` and `list`, `upgrade plan` | A platform admin, with any credential, including the API key the CLI uses. |
-| `ha init` when it applies, `ha drill` for a scenario that takes something down (such as `node-offline`), `ha migrate attachments --apply`, `ha ca rotate`, `ha region promote --confirm`, `fleet rebalance --apply`, `fleet link-test`, `nodes enrol`, `nodes set`, `nodes update`, `nodes rollout start`, `resume` and `cancel` | A platform admin signed in to the dashboard. By default an API key gets `403` for these, even a platform admin's; make the change from the dashboard instead. |
+| `ha status`, `ha preflight`, `ha init` (until it applies), `ha drill` for scenarios that take nothing down, `doctor`, `ha attachments`, `ha migrate attachments` (without `--apply`), `ha ca`, `ha region` and the `ha region promote` plan, `nodes list`, `fleet status`, `fleet links`, `fleet rebalance` (preview), `nodes rollout plan`, `status` and `list`, `disk-pool list` and `show`, `upgrade plan` | A platform admin, with any credential, including the API key the CLI uses. |
+| `ha init` when it applies, `ha drill` for a scenario that takes something down (such as `node-offline`), `ha migrate attachments --apply`, `ha ca rotate`, `ha region promote --confirm`, `fleet rebalance --apply`, `fleet link-test`, `nodes enrol`, `nodes set`, `nodes update`, `nodes rollout start`, `resume` and `cancel`, every other `disk-pool` command | A platform admin signed in to the dashboard. By default an API key gets `403` for these, even a platform admin's; make the change from the dashboard instead. |
 | `fleet move` | Anyone with `project:update` on the project. `--status` needs read access to the project. |
 | `upgrade apply`, `upgrade rollback` | Root on the Yoal host. No API credential can do this. |
 
@@ -299,6 +299,32 @@ Queues throughput tests. With neither `--from` nor `--to`, every pair is tested 
 
 ```sh
 yoal fleet link-test --from edge --to edge-b --seconds 10
+```
+
+## disk-pool
+
+```sh
+yoal disk-pool <list|show|create|add-disk|remove-disk|witness|bench|follow|upgrade|delete> [options]
+```
+
+Disk pools join disks on one or more nodes into one filesystem, with hot files kept on fast disks and optional copies on other nodes. They need **Disk pools** turned on in **Settings → System**. See [disk pools](/self-hosting/nodes-and-fleet#disk-pools). Nodes and disks are named by name or id. (`yoal pool` is a different command, for user pools.)
+
+| Command | What it does |
+| --- | --- |
+| `list`, `show <pool>` | Pools, their members and disks, replication lag, drains, the witness, and a pending failover. |
+| `create <name> --primary <node:disk,…>` | Creates a pool. Add `--replica <node:disk,…[:sync\|async][:private\|overlay]>` (repeat for more) and one witness: `--witness <node>` for a Yoal node, or `--external-witness <name@ip>` for a machine outside Yoal. `--tier fast\|bulk` and `--min-free-gb <n>` are optional. |
+| `add-disk <pool> <node> <disk…>` | Adds disks to a member. |
+| `remove-disk <pool> <node> <disk…> [-y]` | Drains disks out of the pool: their files move to the member's other disks first, then each disk leaves once it is empty. `show` reports progress. |
+| `witness <pool>` | Prints the install script for the external witness: download, token file, systemd unit. It contains the pool token, so keep it private. |
+| `witness <pool> --set <name@ip>`, `--remove` | Sets or removes the external witness. |
+| `bench <pool> [--net <from> <to>]` | Runs a speed test through the pool's mount, or between two members. |
+| `follow <pool> [-y]` | After a failover, moves the pool's disk and what is stored on it to the member that holds the lease. With automatic failover on, the failover controller does this by itself. |
+| `upgrade <pool> [-y]`, `delete <pool> [-y]` | Moves the pool to the control plane's yoal-pool, or stops it everywhere. Deleting keeps the files on each disk. |
+
+```sh
+yoal disk-pool create db --primary nas:nvme0 --replica edge:ssd0:sync:private --external-witness pi@192.168.1.9
+yoal disk-pool witness db > witness.sh   # then run it as root on the Pi
+yoal disk-pool remove-disk media nas hdd2
 ```
 
 ## nodes

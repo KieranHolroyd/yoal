@@ -25,7 +25,7 @@ A backup can only be restored into a database of the same engine. Yoal restores 
 
 Valkey and Redis keep accepting writes while the snapshot is taken. Before a Valkey or Redis backup is marked `ok`, the node checks the whole snapshot with `valkey-check-rdb` or `redis-check-rdb`.
 
-Backups go to the backup target that applies to the database's organisation. If you have not configured one, they go to the platform's built-in object store. See [backup targets](#backup-targets) to use your own bucket.
+Backups go to the database's own backup target if you chose one, else to your organisation's default for database backups. If you have not configured any target, they go to the platform's built-in object store. See [backup targets](#backup-targets) to use your own bucket, and [where each service's backups go](#where-each-services-backups-go) to choose one per service or per database.
 
 The path from a backup to a verified restore is shown below. A restore never writes to the source database:
 
@@ -123,16 +123,56 @@ Attach the restored database to an app only after you have confirmed the data, u
 
 ## Backup targets
 
-A backup target is where backups are written. You can use a directory on the control-plane host or any S3-compatible bucket, such as Cloudflare R2, AWS S3, MinIO, RustFS or Garage.
+A backup target is where backups are written. You can use a directory on the control-plane host or any S3-compatible bucket, such as Cloudflare R2, AWS S3, MinIO, RustFS or Garage. The same targets hold database dumps, point-in-time recovery repositories, [app volume snapshots](/compute/volumes#snapshots) and Kubernetes cluster snapshots.
 
-Open **Settings → Backup targets** to add, test and remove targets. Organisation targets need permission to update databases. The platform default is set by a platform admin and applies to every organisation that has no target of its own.
+Open **Settings → Backup targets** to add, test and remove targets. Organisation targets need permission to update databases. Platform targets are added by a platform admin and every organisation can see and use them.
 
-Yoal chooses a target for each database in this order:
+### Where each service's backups go
 
-1. A target named explicitly for the request.
-2. The organisation's oldest target.
-3. The platform default target.
-4. The built-in object store, if none of the above exists.
+You can send each kind of backup to a different target, for example database dumps offsite to R2 and volume snapshots to a NAS. There are four services:
+
+| Service | What it covers |
+|---|---|
+| `databases` | Scheduled and manual dumps, and the final dump when a database moves to another node |
+| `pitr` | The point-in-time recovery repository of a PostgreSQL 18 database |
+| `app-volumes` | Volume snapshots, and the copies made when an app with volumes moves |
+| `kubernetes` | Cluster datastore snapshots |
+
+Yoal picks the target for each new backup in this order, and uses the first that applies:
+
+1. A target named for this one request, such as `yoal volume snapshot data --target nas`.
+2. The resource's own choice: a database, volume or cluster can pick its target.
+3. Your organisation's default for that service.
+4. Your organisation's default for every service (`all`).
+5. Your organisation's oldest target.
+6. The same three at platform level: the platform's default for the service, for every service, then its oldest target.
+7. The built-in object store.
+
+If you set no defaults, steps 3, 4 and 6's defaults do nothing and backups go where they always did: your oldest target, then the platform's.
+
+Set defaults under **Where backups go** on **Settings → Backup targets**, or from the CLI:
+
+```sh
+yoal backup-target default all offsite-r2        # everything goes offsite by default
+yoal backup-target default app-volumes nas       # except volume snapshots
+yoal backup-target default kubernetes none       # clear a default
+yoal backup-target defaults                      # where each service goes now, and why
+```
+
+Choose a target for one resource:
+
+```sh
+yoal db backup-policy orders --target nas        # this database's dumps
+yoal db backup-policy orders --target default    # follow the organisation default again
+yoal volume update data --project api --backup-target nas
+yoal k8s update lab --backup-target offsite-r2
+```
+
+On a database's page, the **Backup schedule** dialog has the same choice.
+
+A platform admin sets platform defaults with `--platform`, or in the **Platform default** column of the same table. A platform default must be a platform target and applies to every organisation that has no default or target of its own for that service.
+
+Point-in-time recovery has three extra rules. Its target must be an object store whose key can delete, so local directories, write-only keys and object-locked buckets are not offered. If no PITR or every-service default fits, it uses the repository the platform admin configured in `yoal.env`, never your oldest target. And its target is fixed when you turn PITR on: see [turn it on for a database](#turn-it-on-for-a-database).
 
 For an S3 target, fill in these fields:
 
@@ -164,12 +204,14 @@ Add `--platform` to create the platform default. Only a platform admin can do th
 
 ### Changing targets
 
-The order above only decides where the next backup goes. Each backup records the target it was written to and its exact location, such as `s3://yoal/yoal/backups/database-backups/…/bkp_abc123.dump`. Restores, retention and `backup-delete` always use that record. Adding a target, or a change in which target applies, never moves an existing backup, and backups on the old target can still be restored. `yoal db backups orders` shows the target of each backup in the `TARGET` column, and `--json` shows the full location.
+The choices above only decide where the next backup goes. Each backup records the target it was written to and its exact location, such as `s3://yoal/yoal/backups/database-backups/…/bkp_abc123.dump`. Restores, retention and `backup-delete` always use that record. Adding a target, or a change in which target applies, never moves an existing backup, and backups on the old target can still be restored. `yoal db backups orders` shows the target of each backup in the `TARGET` column, and `--json` shows the full location.
 
 To protect those backups, Yoal refuses two changes to a target that still stores backups that are kept, pending or running:
 
 - Removing the target. Its sealed credentials are the only way Yoal can read or delete those backups. Delete the backups first with `yoal db backup-delete`, or wait for retention to remove them.
 - Changing its `path`, `endpoint`, `bucket` or `pathPrefix`. Add a new target for the new location instead. You can still rename the target, rotate its credentials and change its other settings.
+
+This covers database dumps, volume snapshots and Kubernetes snapshots alike. Yoal also refuses to remove a target that a default, database, volume or cluster has chosen; with `--force` those choices are cleared and they follow the defaults again. A target that holds a database's point-in-time recovery repository cannot be removed at all until PITR is turned off for that database.
 
 If you must remove a target that still stores backups, use `--force`:
 
@@ -179,7 +221,7 @@ yoal backup-target remove bt_abc123 --force
 
 The command is refused while a backup on that target is in progress or a database is being restored from it. Removing a target never deletes its objects. Its backups stay in the list marked as unavailable, with their location. They cannot be restored, and retention leaves them alone. `yoal db backup-delete` removes such a backup from the list but leaves its object in place. To reconnect them, add a target with the same location again: the same directory, or the same endpoint, bucket and prefix, in the same organisation or at the platform level.
 
-Backup targets can be managed over REST at `/api/v1/backup-targets`, and each target can be tested at `/api/v1/backup-targets/:id/test`. Creating, changing and deleting targets requires the `BACKUPS_RESTORE` feature, which is on by default. Setting `YOAL_FEATURE_BACKUPS_RESTORE=0` on the control plane blocks those changes.
+Backup targets can be managed over REST at `/api/v1/backup-targets`, and each target can be tested at `/api/v1/backup-targets/:id/test`. Defaults are read with `GET /api/v1/backup-targets/defaults` and set with `PUT /api/v1/backup-targets/defaults` and a body of `{ "service": "databases", "target": "nas" }` (`"target": null` clears it, `"platform": true` sets the platform default). Creating, changing and deleting targets requires the `BACKUPS_RESTORE` feature, which is on by default. Setting `YOAL_FEATURE_BACKUPS_RESTORE=0` on the control plane blocks those changes.
 
 ## Monitor backup health
 
@@ -205,12 +247,12 @@ Check that a target is still reachable with `yoal backup-target test <id>`, whic
 Point-in-time recovery restores a PostgreSQL database to a moment you choose, to the second, into a new database. Yoal uses [pgBackRest](https://pgbackrest.org): Postgres archives its write-ahead log (WAL) to an S3-compatible bucket continuously, at least once a minute, and the node takes base backups that the WAL is replayed on top of. PITR works alongside the scheduled dumps above and does not replace them.
 
 > [!IMPORTANT]
-> PITR is on by default, but the commands below are refused until a platform admin configures the PITR repository. See [turn PITR on for an install](#turn-pitr-on-for-an-install). A platform admin can turn it off with `YOAL_FEATURE_PITR=0`, which hides the dashboard panel.
+> PITR is on by default, but the commands below are refused until there is a repository for it: a backup target chosen for PITR, or the repository a platform admin configures in `yoal.env`. See [turn PITR on for an install](#turn-pitr-on-for-an-install). A platform admin can turn it off with `YOAL_FEATURE_PITR=0`, which hides the dashboard panel.
 
 PITR needs:
 
 - PostgreSQL 18 on the standard image. PostgreSQL 16 and 17, and the `postgis` and `pg_cron` variants, cannot use it yet. Upgrade first.
-- The pgBackRest repository configured on the control plane. See [point-in-time recovery repository](/self-hosting/configuration#point-in-time-recovery-repository).
+- A repository: a backup target your organisation or the platform chose for PITR (see [where each service's backups go](#where-each-services-backups-go)), or the pgBackRest repository configured on the control plane (see [point-in-time recovery repository](/self-hosting/configuration#point-in-time-recovery-repository)). On a target, the repository is written under the target's prefix plus `/pitr`.
 
 ### Turn it on for a database
 

@@ -54,7 +54,8 @@ Commands:
   upgrade <name> [--to <minor>]  Move to the next minor (one at a time; default: the next one)
   scale <name> --agents <n>      Add or remove agent machines (0–8); --memory/--cpus resize each
   update <name>                  Change --api, --allow, --memory, --cpus, --[no-]auto-patch, --production,
-                                 --backup-hours, --backup-retention, --[no-]shipper or --log-retention
+                                 --backup-hours, --backup-retention, --backup-target <t>|default,
+                                 --[no-]shipper or --log-retention
   ha <name>                      Make a production cluster highly available: three servers on embedded
                                  etcd (converts SQLite in place, then adds two servers)
   restart <name>                 Restart the cluster's machines (data is kept)
@@ -156,6 +157,7 @@ const updateFlags: FlagSpec = {
 	production: { type: 'boolean' },
 	'backup-hours': { type: 'string' },
 	'backup-retention': { type: 'string' },
+	'backup-target': { type: 'string' },
 	shipper: { type: 'boolean' },
 	'log-retention': { type: 'string' },
 };
@@ -419,6 +421,9 @@ async function updateCluster(argv: string[]): Promise<void> {
 	if (args.has('auto-patch')) patch.autoPatch = args.boolean('auto-patch');
 	if (args.boolean('production')) patch.purpose = 'production';
 	Object.assign(patch, backupAndLogs(args));
+	// D255: `default` follows the org's Kubernetes default again.
+	const backupTarget = args.string('backup-target');
+	if (backupTarget !== undefined) patch.backupTarget = backupTarget === 'default' ? null : backupTarget;
 	const logRetention = args.string('log-retention');
 	if (logRetention) patch.logRetentionDays = parseWholeNumber(logRetention, '--log-retention', 1, 90);
 	if (Object.keys(patch).length === 0)

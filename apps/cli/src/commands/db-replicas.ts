@@ -12,7 +12,11 @@ import { confirmOrRefuse } from './run-operation.ts';
 
 export const replicaUsage = `Usage:
   yoal db replica list <name>                 Replicas with status, lag and the promotion history
-  yoal db replica add <name> --node <node>    Add an async streaming replica on a node (id or name);
+  yoal db replica add <name> [--node <node>]  Add an async streaming replica. Without --node Yoal
+                                              picks an online data node that holds no copy yet;
+                                              --spread zone keeps it out of every member's zone.
+                                              --node <id|name> places it yourself (the primary's
+                                              own node adds read capacity only).
                                               --disk <where> system, fast, bulk or a disk on that
                                               node (default: the primary's kind of disk)
   yoal db replica remove <name> <replica-id>  Stop it; its node deletes the copy, the primary drops
@@ -33,7 +37,13 @@ reach is streaming or lagging. Reads may trail the primary by the lag; use <PREF
 read-your-writes. A replica on the primary's own node is for read scaling and cannot be promoted.`;
 
 const base: FlagSpec = { json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } };
-const addFlags: FlagSpec = { ...base, node: { type: 'string' }, disk: { type: 'string' }, volume: { type: 'string' } };
+const addFlags: FlagSpec = {
+	...base,
+	node: { type: 'string' },
+	spread: { type: 'string' },
+	disk: { type: 'string' },
+	volume: { type: 'string' },
+};
 const removeFlags: FlagSpec = { ...base, yes: { type: 'boolean', short: 'y' } };
 const promoteFlags: FlagSpec = { ...removeFlags, 'accept-data-loss': { type: 'boolean' } };
 
@@ -101,7 +111,7 @@ async function listReplicas(argv: string[]): Promise<void> {
 		printJson(result.raw);
 		return;
 	}
-	if (result.replicas.length === 0) console.log(`"${name}" has no replicas. Add one with \`yoal db replica add ${name} --node <node>\`.`);
+	if (result.replicas.length === 0) console.log(`"${name}" has no replicas. Add one with \`yoal db replica add ${name}\` (Yoal picks the node).`);
 	else console.log(replicaTable(result.replicas));
 	if (result.failovers.length > 0) {
 		console.log(`\nPromotions (primary generation ${result.primaryGeneration}):`);
@@ -110,14 +120,20 @@ async function listReplicas(argv: string[]): Promise<void> {
 }
 
 async function addReplica(argv: string[]): Promise<void> {
-	const args = parse(argv, addFlags, 1, 'Usage: yoal db replica add <name> --node <node> [--disk <where>]');
+	const args = parse(argv, addFlags, 1, 'Usage: yoal db replica add <name> [--node <node> | --spread node|zone] [--disk <where>]');
 	if (!args) return;
 	const name = requirePositional(args, 0, `database name.\n\n${replicaUsage}`);
 	const node = args.string('node');
-	if (!node) throw new UsageError(`Name the node: yoal db replica add ${name} --node <node>`);
+	const spread = args.string('spread');
+	if (spread !== undefined && spread !== 'node' && spread !== 'zone') throw new UsageError('--spread must be node or zone.');
+	if (node && spread) throw new UsageError('Pass --node or --spread, not both: --spread is for automatic placement.');
 	const disk = args.string('disk') ?? args.string('volume');
 	const client = await authenticatedClient();
-	const { replica, raw } = await client.addDatabaseReplica(name, { node, ...(disk ? { storage: disk } : {}) });
+	const { replica, raw } = await client.addDatabaseReplica(name, {
+		...(node ? { node } : {}),
+		...(spread ? { spread } : {}),
+		...(disk ? { storage: disk } : {}),
+	});
 	if (args.boolean('json')) {
 		printJson(raw);
 		return;

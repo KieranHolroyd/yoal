@@ -14,6 +14,7 @@ import {
 import * as z from 'zod';
 import {
 	backupTargetCreateSchema,
+	backupTargetDefaultSetSchema,
 	jobCommandSchema,
 	jobConcurrencyPolicies,
 	jobCreateSchema,
@@ -2920,7 +2921,9 @@ function buildServer(
 				'mongodb (8.0 or 9.0), valkey (9.1 or 8.1, Redis-compatible), redis (8.10 or 8.8) or clickhouse (26.8 or 26.3, ' +
 				'analytics; at least 1 GB memory, default 2 GB). Pooling, extensions, metrics and PITR are Postgres-only; every engine ' +
 				'has backups (its native dump format); ClickHouse has no studio yet. Pass `project` to attach it in the same call; ' +
-				`the database is then placed on that project's node. ${connectionNote}`,
+				"the database is then placed on that project's node. Postgres only: `replicas` (0–5) adds streaming read replicas in the " +
+				'same call, each on another data node (`spread: "zone"` for another zone); the create is refused when the fleet cannot hold ' +
+				`them all, and each replica reserves the database's memory. ${connectionNote}`,
 			inputSchema: databaseCreateSchema,
 			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
 			scopeChallenge: requiresWith(['database:create'], (args) => (args.project ? ['project:update'] : [])),
@@ -3007,6 +3010,37 @@ function buildServer(
 	);
 
 	tool(
+		'get_backup_locations',
+		{
+			title: 'Get backup locations',
+			description:
+				'Where each service\'s next backup goes (databases, pitr, app-volumes, kubernetes) and why, plus the org and ' +
+				'platform defaults that decide it. A database, volume or cluster can also choose its own target (see ' +
+				'get_database backups.target, list_volumes backupTarget, get_k8s_cluster backup.target). Credentials are never returned.',
+			inputSchema: z.object({}),
+			annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+			scopeChallenge: requires('database:read'),
+		},
+		async () => run(() => core.backupTargets.locations(principal)),
+	);
+
+	tool(
+		'set_backup_target_default',
+		{
+			title: 'Set backup target default',
+			description:
+				'Send a service\'s future backups to a backup target (id or name), or clear the default with `target: null`. ' +
+				'`service` is all, databases, pitr, app-volumes or kubernetes; a service default wins over `all`. PITR needs an ' +
+				'object store whose key can delete, and only applies when PITR is next turned on. Existing backups stay where ' +
+				'they were written. `platform: true` sets the platform default (platform admins, platform targets only).',
+			inputSchema: backupTargetDefaultSetSchema,
+			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+			scopeChallenge: requires('database:update'),
+		},
+		async (input) => run(() => core.backupTargets.setDefault(principal, input)),
+	);
+
+	tool(
 		'backup_database',
 		{
 			title: 'Back up database',
@@ -3059,8 +3093,9 @@ function buildServer(
 		{
 			title: 'Set database backup policy',
 			description:
-				'Change the schedule, retention or enabled flag for scheduled logical backups. The schedule is a five-field ' +
-				'UTC cron expression; retention never removes the newest good backup.',
+				'Change the schedule, retention, enabled flag or backup target for logical backups. The schedule is a five-field ' +
+				'UTC cron expression; retention never removes the newest good backup. `target` (id or name) sends this ' +
+				'database\'s next dumps there; `target: null` follows the org\'s database default again (get_backup_locations).',
 			inputSchema: databaseBackupPolicySchema.extend({ database: z.string().describe('Database name') }),
 			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
 			scopeChallenge: requires('database:update'),
@@ -3094,7 +3129,9 @@ function buildServer(
 			description:
 				'Enable or disable point-in-time recovery for a PostgreSQL 18 database on the standard image (needs YOAL_FEATURE_PITR ' +
 				'and a pgBackRest repository on the control plane). Enabling restarts the database on the PITR image and queues the ' +
-				'first full base backup; the recoverable window appears once the node reports it. Disabling stops WAL archiving.',
+				'first full base backup; the recoverable window appears once the node reports it. Disabling stops WAL archiving. ' +
+				'`target` (id or name, an object store) keeps the repository on that backup target; omitted uses the PITR default, ' +
+				'else the yoal.env repository. A repository cannot move while PITR is on.',
 			inputSchema: databasePitrPolicySchema.extend({ database: z.string().describe('Database name') }),
 			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
 			feature: 'PITR',
@@ -3324,10 +3361,11 @@ function buildServer(
 		{
 			title: 'Add a database replica',
 			description:
-				'Add an asynchronous streaming read replica of a Postgres database on a node (another node for protection from node loss, ' +
-				'or the same node for read scaling only). It reserves the database\'s memory on that node, copies the primary with ' +
-				'pg_basebackup on first start, then streams. Attached apps restart once it streams, to pick up <PREFIX>_READ_URL. ' +
-				'Synchronous replicas are not available.',
+				'Add an asynchronous streaming read replica of a Postgres database. Omit `node` and Yoal picks an online data node that ' +
+				'holds no copy of the database yet (`spread: "zone"` keeps it out of every member\'s zone); name a node to place it yourself ' +
+				'(the primary\'s own node adds read capacity only, with no protection from node loss). It reserves the database\'s memory on ' +
+				'that node, copies the primary with pg_basebackup on first start, then streams. Attached apps restart once it streams, to ' +
+				'pick up <PREFIX>_READ_URL. Synchronous replicas need SYNC_REPLICA and a sync database.',
 			inputSchema: databaseReplicaCreateSchema.extend({ database: z.string().describe('Database name') }),
 			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
 			scopeChallenge: requires('database:update'),
@@ -4089,7 +4127,8 @@ function buildServer(
 				'Upgrade a cluster one minor at a time (`version` = its upgradeTo; downgrades are refused), scale `agents` (0–8), ' +
 				'resize machines, or change API access (`apiAccess` public/private, `allowCidrs`), the maintenance `window` and `autoPatch`. ' +
 				'`servers: 3` makes a production single-server cluster highly available (SQLite → etcd in place, then two more servers; ' +
-				'never back down). Also `purpose`, `backupHours`, `backupRetentionDays`, `shipper` and `logRetentionDays`. ' +
+				'never back down). Also `purpose`, `backupHours`, `backupRetentionDays`, `backupTarget` (id or name; null follows ' +
+				'the Kubernetes default), `shipper` and `logRetentionDays`. ' +
 				'Machines restart as needed; the cluster keeps its data. A rollout shows in get_k8s_cluster as `upgrade`.',
 			inputSchema: kubernetesUpdateSchema.extend({ cluster: z.string().describe('Cluster name') }),
 			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },

@@ -480,7 +480,7 @@ the gap between the fullest and emptiest node, never a move that only swaps whic
 `pack` empties the lightest node onto the fullest that fit, whole or not at all. Sibling copies stay
 apart, capacity and CPU ceilings hold, and a copy that is already moving is not planned again.
 
-**Surfaces.** Dashboard → Fleet; `GET /scheduling`, `POST /scheduling/rebalance`,
+**Surfaces.** Dashboard → Nodes → Capacity & links (the Fleet page, `/fleet`); `GET /scheduling`, `POST /scheduling/rebalance`,
 `POST /projects/:slug/reschedule`; `yoal fleet status|rebalance|move`. `WORKLOAD_MOVES` (on by
 default) gates single-copy moves.
 
@@ -809,7 +809,7 @@ measures the links rather than the tests competing; a test nobody finishes fails
 and frees the queue. Throughput is measured by the agents in userspace, so on a very fast link it
 reports what a Bun process can move, which is also what an app would get.
 
-**Surfaces.** Dashboard → Fleet draws the map (line weight and dash are the path, colour is only
+**Surfaces.** Dashboard → Nodes → Capacity & links (the Fleet page) draws the map (line weight and dash are the path, colour is only
 loss or unreachable) with a table of the same links; `GET /links`, `POST /links/test`;
 `yoal fleet links|link-test`.
 

@@ -195,8 +195,8 @@ target. See [STORAGE.md](./STORAGE.md).
 |---|---|
 | REST | `GET/POST /api/v1/databases`, `GET/PATCH/DELETE /api/v1/databases/:name`, `POST …/:name/restore`, `GET …/:name/credentials`, `GET/POST …/:name/credentials/named`, `GET/DELETE …/:name/credentials/named/:id`, `POST …/:name/credentials/named/:id/rotate`, `GET …/:name/metrics`, `GET …/:name/logs`, `GET/POST …/:name/backups`, `GET/DELETE …/:name/backups/:id`, `POST …/:name/backups/:id/restore`, `GET/PATCH …/:name/backup-policy`, `GET/POST …/:name/rotate`, `POST …/:name/restart`, `GET/POST/DELETE …/:name/studio`, `GET/POST …/:name/replicas`, `DELETE …/:name/replicas/:id`, `POST …/:name/replicas/:id/promote` (`If-Match: <primaryGeneration>`), `GET/POST /api/v1/projects/:slug/databases`, `DELETE …/databases/:name` |
 | MCP | `list_databases`, `get_database`, `create_database`, `attach_database`, `detach_database`, `delete_database` (confirmed, soft), `list_database_backups`, `backup_database`, `restore_database`, `set_database_backup_policy`, `rotate_database_credentials`, `list_database_credentials`, `create_database_credential`, `rotate_database_credential`, `revoke_database_credential` (confirmed), `restart_database`, `update_database` (resize, pooler, extensions, forward version moves; the assistant asks first), `get_database_logs`, `list_database_replicas`, `create_database_replica` (the assistant asks first), `delete_database_replica` (confirmed); never promote |
-| CLI | `yoal db list\|create\|info\|update\|attach\|detach\|delete\|restore\|credentials [list\|create\|rotate\|revoke\|reveal]\|logs\|backups\|backup\|backup-delete\|restore-backup\|backup-policy\|rotate\|restart\|upgrade\|replica [list\|add\|remove\|promote]` |
-| Dashboard | Databases list + create, detail (status, connection, pooler, attached projects, charts, tables, extensions/slow queries, backups/restore, rotate, restart, logs), **Studio** tab (native studio, read-only by default), attach from a project |
+| CLI | `yoal db list\|create\|info\|update\|attach\|detach\|delete\|restore\|credentials [list\|create\|rotate\|revoke\|reveal]\|logs\|backups\|backup\|backup-delete\|restore-backup\|backup-policy\|rotate\|restart\|upgrade\|replica [list\|add\|remove\|promote]`; `create --replicas <n> [--spread node\|zone]`, `replica add [--node <node> \| --spread node\|zone]` (§18) |
+| Dashboard | Databases list (with each database's replica count) + create (read replicas and their spread, Postgres), detail (status, connection, pooler, attached projects, charts, tables, extensions/slow queries, backups/restore, rotate, restart, logs), **Replicas** tab (Postgres, §18), **Studio** tab (native studio, read-only by default), attach from a project |
 
 ## 8. Backups and restore (D83)
 
@@ -658,10 +658,31 @@ studio conformance suite against the same images (plan 22). ClickHouse is covere
 26.8 in production (D101); it has not yet been run under the database lockdown against the real
 image (first start, rotation reload).
 
-## 18. Read replicas (C7, [CLUSTERING.md §9.2–9.3](./CLUSTERING.md))
+## 18. Read replicas (C7, [CLUSTERING.md §9.2–9.3](./CLUSTERING.md), D256)
 
-Postgres only, `async` only (sync is refused: there is no downgrade path yet), at most
-`database.maxReplicas` (≤ 8) per database, none for a PITR database.
+Postgres only, at most `database.maxReplicas` per database (default 2, at most 5; Settings →
+Clustering). Replicas are `async` unless `SYNC_REPLICA` is on and the database's durability is
+`sync` (HA-PLAN H23); a PITR database needs `YOAL_FEATURE_PITR_REWIND` for replicas.
+
+- **Placement (D256).** A replica goes on the node its request names, or, with no node, where Yoal
+  puts it: an online `data` node that advertises `database-replicas`, has an overlay address, has
+  the database's memory free and a disk of the primary's kind with room for a copy, and is in a
+  failure domain no member of the database uses (`spread: node`, the default, or `zone`). Candidates
+  are tried in zone-then-name order, so the same fleet always gives the same node. The primary's own
+  node is never chosen automatically (it adds read capacity, not protection); name it to get one.
+  The same rule (`pickReplicaNodes`) places a blueprint's `replicas`.
+- **At create.** `replicas: <n>` (and `spread`) on `POST /api/v1/databases`, `create_database`,
+  `yoal db create --replicas <n>` and the create form add the replicas in the create's own
+  transaction. Every node is chosen first; if the fleet cannot hold them all (or `n` passes the
+  limit) the create is refused and nothing is written. The replicas copy the primary once it runs.
+- **Health at a glance.** `DatabaseView.replicaCount` and `replication` (`readable`: streaming or
+  lagging; `down`: lost, failed or stopped; the worst lag among readable replicas) feed the list's
+  `+n replicas` marker, the overview's *Read replicas* stat, `yoal db info` and `get_database`.
+- **Dashboard.** The database's **Replicas** tab lists each replica (node, zone, sync marker,
+  status, lag, replay LSN, report age) with *Switch over* (planned, lossless; only while
+  `SYNC_REPLICA` is on), *Promote* (failover, may lose commits beyond the budget) and *Remove*, an
+  add form (automatic or a named node, spread, storage target), the `<PREFIX>_READ_*` variables
+  for the attached apps' prefixes and the promotion and switchover history.
 
 - **Shape.** A replica is a row in `database_replicas` and its own container workload,
   `db_dbr_<hex>`, on its node: the database's image and limits, its own loopback host port (from the

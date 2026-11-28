@@ -39,6 +39,8 @@ env:
   CADDY_DNS_CLOUDFLARE_VERSION: 'v0.2.4'
   XCADDY_VERSION: 'v0.4.7'
   GO_VERSION: '1.24'
+  # yoal-pool (docs/POOLFS.md §7, D268).
+  RUST_VERSION: '1.100.1'
   GH_REPO: '${{ vars.GH_RELEASE_REPO }}'
   GHCR_OWNER: kieranholroyd
 
@@ -220,6 +222,29 @@ jobs:
           runas=""; [ "$(id -u)" = 0 ] || runas="sudo"
           $runas env BUN_BIN="$(command -v bun)" scripts/release/ci-canary.sh "$YOAL_WORKSPACE"
 
+      # Disk pools (D268): `yoal-pool` is its own signed artifact, never part of the node bundle.
+      # Static (musl), so one binary runs on any distribution. Built before the prune below only
+      # because it does not care; it reads nothing from node_modules.
+      - name: Build yoal-pool
+        run: |
+          set -euo pipefail
+          target="$(uname -m)-unknown-linux-musl"
+          if ! command -v rustup >/dev/null; then
+            curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$YOAL_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          command -v musl-gcc >/dev/null || { runas=""; [ "$(id -u)" = 0 ] || runas="sudo"; $runas apt-get install -y musl-tools; }
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target "$target"
+          ( cd crates && cargo +"$RUST_VERSION" test --locked --release --target "$target" --bins \
+            && cargo +"$RUST_VERSION" build --locked --release --target "$target" -p yoal-pool )
+          stage="$(mktemp -d)"
+          install -m 0755 "crates/target/$target/release/yoal-pool" "$stage/yoal-pool"
+          "$stage/yoal-pool" --version
+          tar -czf "$DIST/yoal-pool-${VERSION}-linux-${{ matrix.pkg }}.tar.gz" -C "$stage" yoal-pool
+          test "$(tar -tzf "$DIST/yoal-pool-${VERSION}-linux-${{ matrix.pkg }}.tar.gz")" = yoal-pool
+          rm -rf crates/target
+
       # Same layout hosts unpack: repo/ (this workspace), updater/, caddy/.
       - name: Package
         run: |
@@ -230,6 +255,7 @@ jobs:
           tar --use-compress-program="$gz" -cf "$DIST/yoal-${VERSION}-linux-${{ matrix.pkg }}.tar.gz" \
             --exclude="$base/.git" \
             --exclude="$base/.yoal/local" \
+            --exclude="$base/crates" \
             --exclude="$base/node_modules/.old_modules-*" \
             --exclude="$base/node_modules/.cache" \
             --transform "flags=rh;s,^$base,repo," \

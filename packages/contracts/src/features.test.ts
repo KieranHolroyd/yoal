@@ -57,7 +57,8 @@ describe('feature registry', () => {
 			'REGIONS',
 			'LOG_INDEX',
 			'EDGE_REQUEST_LOGS',
-			'OTLP_LOGS'
+			'OTLP_LOGS',
+			'DISK_POOLS'
 		]);
 		for (const name of FEATURE_FLAG_NAMES) {
 			expect(FEATURE_FLAGS[name].name).toBe(name);
@@ -131,7 +132,8 @@ describe('feature registry', () => {
 			'SLO_OBJECTS',
 			'EXTERNAL_PROBER',
 			'REGIONS',
-			'DB_PUBLIC_ANYWHERE'
+			'DB_PUBLIC_ANYWHERE',
+			'DISK_POOLS'
 		]);
 		expect(FEATURE_FLAGS.ENDPOINTS_GATEWAY.description).toContain('H24');
 		expect(FEATURE_FLAGS.RELEASE_PHASE.description).toContain('H25');

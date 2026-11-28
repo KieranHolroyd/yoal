@@ -2,7 +2,6 @@
 	import ActivityIcon from '@lucide/svelte/icons/activity';
 	import { browser } from '$app/env';
 	import { createQuery } from '@tanstack/svelte-query';
-	import { errorText } from '#lib/query.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import Panel from '../../_lib/Panel.svelte';
 	import { formatRelative } from '../../_lib/format.js';

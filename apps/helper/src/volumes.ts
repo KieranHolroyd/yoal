@@ -238,9 +238,19 @@ export function parseFindmnt(stdout: string): FindmntEntry[] {
 		return [];
 	}
 	const root = parsed as RawRecord;
-	const rows = array(field(root, 'filesystems', 'Filesystems')).length
+	const top = array(field(root, 'filesystems', 'Filesystems')).length
 		? array(field(root, 'filesystems', 'Filesystems'))
 		: array(parsed);
+	// Without `--list`, util-linux prints the mount tree: every mount but `/` sits in a `children`
+	// array below its parent. Walk it, so `/mnt/...` disks are seen whichever form arrives.
+	const rows: RawRecord[] = [];
+	const walk = (items: RawRecord[]) => {
+		for (const item of items) {
+			rows.push(item);
+			walk(array(field(item, 'children', 'Children')));
+		}
+	};
+	walk(top);
 	return rows.flatMap((row) => {
 		const mountPath = text(row, 'target', 'Target');
 		const source = text(row, 'source', 'Source');
@@ -351,6 +361,15 @@ export function classifyMount(
 		const match = /^\/\/([^/]+)\/(.+)$/.exec(entry.source);
 		if (!match) return null;
 		return { kind: 'cifs', sourceKey: `cifs:${match[1]}/${match[2]!.replace(/\/+$/, '')}` };
+	}
+	// A disk pool (docs/POOLFS.md §7, D268): the daemon mounts with `yoal-pool:<pool id>` as its
+	// source, so the pool is named by id, never by whatever path it is mounted at. The kernel shows
+	// the type as plain `fuse` (the pure mount path drops the subtype). Only a mount made by root
+	// counts: anyone may name a FUSE source, but `user_id=0` is set by the kernel from the mounter.
+	if (entry.fsType === 'fuse' || entry.fsType === 'fuse.yoal-pool') {
+		const pool = /^yoal-pool:(dpl_[a-f0-9]{24})$/.exec(entry.source);
+		const byRoot = /(?:^|,)user_id=0(?:,|$)/.test(entry.options);
+		return pool && byRoot ? { kind: 'filesystem', sourceKey: `pool:${pool[1]}` } : null;
 	}
 	if (!LOCAL_FS.has(entry.fsType)) return null;
 	if (entry.fsType === 'zfs') {

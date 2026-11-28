@@ -1,0 +1,55 @@
+- name: "{{ disk.name }}: resolve the device"
+  ansible.builtin.command: readlink -f {{ disk.device }}
+  register: dev
+  changed_when: false
+
+- name: "{{ disk.name }}: read its signature"
+  ansible.builtin.shell: |
+    set -o pipefail
+    printf '%s|%s|%s|%s\n' "$(blkid -o value -s TYPE {{ dev.stdout }} || true)" \
+      "$(blkid -o value -s LABEL {{ dev.stdout }} || true)" \
+      "$(lsblk -nro NAME {{ dev.stdout }} | wc -l)" "$(lsblk -nro MOUNTPOINTS {{ dev.stdout }} | tr -d '\n')"
+  args:
+    executable: /bin/bash
+  register: sig
+  changed_when: false
+
+- name: "{{ disk.name }}: decide"
+  ansible.builtin.set_fact:
+    disk_type: "{{ sig.stdout.split('|')[0] }}"
+    disk_label: "{{ sig.stdout.split('|')[1] }}"
+    disk_ours: "{{ sig.stdout.split('|')[1] == 'tb-' ~ disk.name }}"
+    disk_blank: "{{ sig.stdout.split('|')[0] == '' and sig.stdout.split('|')[2] | int == 1 }}"
+    disk_mounted_at: "{{ sig.stdout.split('|')[3] }}"
+
+- name: "{{ disk.name }}: refuse a disk that holds something else"
+  ansible.builtin.fail:
+    msg: >-
+      {{ disk.device }} ({{ dev.stdout }}) has {{ disk_type or 'partitions' }} labelled '{{ disk_label }}'
+      {{ ('mounted at ' ~ disk_mounted_at) if disk_mounted_at else '' }}. It was not created by this
+      testbed; set tb_force_wipe=true to format it anyway.
+  when: not (disk_ours | bool) and not (disk_blank | bool) and not (tb_force_wipe | bool)
+
+- name: "{{ disk.name }}: refuse to format a mounted disk"
+  ansible.builtin.fail:
+    msg: "{{ dev.stdout }} is mounted at {{ disk_mounted_at }}"
+  when: not (disk_ours | bool) and disk_mounted_at != ''
+
+- name: "{{ disk.name }}: make the filesystem"
+  ansible.builtin.command: mkfs.{{ tb_disk_fs }} -f -L tb-{{ disk.name }} {{ dev.stdout }}
+  when: not (disk_ours | bool)
+  changed_when: true
+
+- name: "{{ disk.name }}: mount at /srv/d{{ disk_idx + 1 }}"
+  ansible.posix.mount:
+    path: /srv/d{{ disk_idx + 1 }}
+    src: LABEL=tb-{{ disk.name }}
+    fstype: "{{ tb_disk_fs }}"
+    opts: "{{ tb_disk_mount_opts }}"
+    state: mounted
+
+- name: "{{ disk.name }}: name it /srv/{{ disk.name }}"
+  ansible.builtin.file:
+    src: /srv/d{{ disk_idx + 1 }}
+    dest: /srv/{{ disk.name }}
+    state: link

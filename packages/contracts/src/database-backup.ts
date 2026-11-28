@@ -1,5 +1,6 @@
 import * as z from 'zod';
 import { databaseEngines, databaseNameSchema, type DatabaseEngine } from './database.ts';
+import { backupTargetChoiceSchema, type BackupTargetChoiceView } from './backup-target.ts';
 
 /**
  * Managed database backups (docs/DATABASES.md §8). A backup is the engine's native dump (for
@@ -66,6 +67,11 @@ export const databaseBackupPolicySchema = z
 		schedule: cronSchema.default('0 3 * * *'),
 		/** Backups older than this are deleted; the newest backup is never pruned. */
 		retentionDays: z.number().int().min(1).max(365).default(7),
+		/**
+		 * Where this database's dumps go (D255): a backup target id or name, or null to follow the
+		 * org's database default again. Existing backups stay where they were written.
+		 */
+		target: backupTargetChoiceSchema,
 	})
 	.partial()
 	.refine((input) => Object.keys(input).length > 0, 'Nothing to update.');
@@ -142,6 +148,10 @@ export interface DatabaseBackupSummary {
 	lastBackupError: string | null;
 	lastVerifiedAt: string | null;
 	pendingRestoreId: string | null;
+	/** Where the next dump goes and why (D255). */
+	target?: BackupTargetChoiceView;
+	/** True when the database chose its own target; false when it follows the defaults. */
+	targetIsOwn?: boolean;
 }
 
 /** One unit of work handed to the node in desired state. */

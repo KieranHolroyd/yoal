@@ -1,0 +1,7 @@
+# Run one action of the current filesystem's role on every host in the play.
+#   vars: fsb_fs, fs_action, (fs_target_host)
+- name: "{{ fsb_fs }}: {{ fs_action }}"
+  ansible.builtin.include_role:
+    name: "{{ fsb_variants[fsb_fs].role }}"
+  vars:
+    fsb_opts: "{{ fsb_variants[fsb_fs].opts | default({}) }}"

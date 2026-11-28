@@ -38,6 +38,7 @@ import { auditCommand } from './commands/audit.ts';
 import { exportCommand } from './commands/export.ts';
 import { importCommand } from './commands/import.ts';
 import { volumeCommand } from './commands/volume.ts';
+import { diskPoolCommand } from './commands/disk-pool.ts';
 import { deployCommand } from './commands/deploy.ts';
 import { deploymentsCommand } from './commands/deployments.ts';
 import { docsCommand } from './commands/docs.ts';
@@ -157,6 +158,8 @@ const commands: Record<string, (argv: string[]) => Promise<void>> = {
 	import: importCommand,
 	volume: volumeCommand,
 	volumes: volumeCommand,
+	'disk-pool': diskPoolCommand,
+	'disk-pools': diskPoolCommand,
 	ha: haCommand,
 	doctor: doctorCommand,
 	fleet: fleetCommand,
@@ -232,6 +235,7 @@ Commands:
   export [--out <file>] [--project <slug>]   Write the org's configuration to one YAML/JSON file; no data, no secret values
   import <file> [--apply] [--secrets <f>]   Recreate an export's configuration here (create-only; plan by default)
   volume [list|show|snapshot|restore|…]      Persistent app volumes and their snapshots (\`yoal volume --help\`)
+  disk-pool [list|show|create|remove-disk|…]  Disks joined into one pooled filesystem, replicas, witness (\`yoal disk-pool --help\`)
   ha status                                  Failover controller: lease, lost nodes, recent failovers (platform admin)
   ha init --profile <ha|ha-dr|single>        Turn HA on or off as one profile, after its preflight (platform admin)
   ha preflight [--profile <p>]               Every HA check with the exact fix; changes nothing

@@ -45,6 +45,7 @@ import {
 import type { WireguardStatus } from './wireguard.ts';
 import type { ShareMount, ShareMountStatus } from './shares.ts';
 import type { DiskMountRequest, DiskMountStatus } from './disks.ts';
+import { parsePoolApply, parsePoolBench, type PoolManager } from './pools.ts';
 import type { VolumeProfileRequest, VolumeProfileResult } from './volume-profile.ts';
 import { CONSOLE_SHELLS, ConsoleError, type ConsoleShell, type ContainerConsole } from './container-console.ts';
 import { ContainerFileError } from './container-files.ts';
@@ -231,6 +232,8 @@ export interface HandlerOptions {
 		unmount(id: string): Promise<{ id: string; mounted: boolean; error: string | null }>;
 		status(ids: string[]): Promise<DiskMountStatus[]>;
 	};
+	/** Disk pool verbs (docs/POOLFS.md §7, D268); absent on a helper that predates them. */
+	pools?: Pick<PoolManager, 'apply' | 'status' | 'bench'>;
 	/** Container console verbs (D127); absent on a helper that predates them. */
 	containers?: ContainerConsole;
 	/** App-volume usage, purge, snapshot and restore (docs/VOLUMES.md); absent = 404. */
@@ -424,6 +427,26 @@ export function createHandler(
 				}
 				const id = assertString(body.id, 'id', { max: 100 });
 				return json({ ok: true, ...(await options.disks.unmount(id)) });
+			}
+
+			// --- disk pools (docs/POOLFS.md §7, D268): disk ids and validated addresses in, no paths --
+			if (path === '/v1/pool/apply' || path === '/v1/pool/status' || path === '/v1/pool/bench') {
+				if (method !== 'POST') return methodNotAllowed('POST');
+				if (!options.pools) return json({ error: 'disk pools are not available on this helper' }, 404);
+				const body = await readJson(request, maxBodyBytes);
+				if (path === '/v1/pool/apply') return json({ ok: true, pools: await options.pools.apply(parsePoolApply(body)) });
+				if (path === '/v1/pool/status') {
+					const record = assertRecord(body, 'request');
+					if (!Array.isArray(record.ids) || record.ids.length > 16) throw new ValidationError('ids must be an array of at most 16');
+					const ids = record.ids.map((id, index) => assertString(id, `ids[${index}]`, { max: 40 }));
+					return json({ ok: true, pools: await options.pools.status(ids) });
+				}
+				const { task, token } = parsePoolBench(body);
+				try {
+					return json({ ok: true, result: await options.pools.bench(task, token) });
+				} catch (error) {
+					return json({ ok: false, error: error instanceof Error ? error.message : String(error) });
+				}
 			}
 
 			// --- native database studio (plan 22): start/stop one fixed unit, nothing else -----
@@ -1084,7 +1107,7 @@ export interface RunningHelper {
 export async function startHelperServer(
 	config: HelperConfig,
 	runtime: HelperRuntime,
-	extras: Pick<HandlerOptions, 'nodeUpdate' | 'wireguard' | 'keepalived' | 'endpointGuard' | 'publicDb' | 'shares' | 'disks' | 'containers' | 'appVolumes' | 'jobs' | 'pipelineJobs' | 'volumeProfiler' | 'extraRoutes'> = {},
+	extras: Pick<HandlerOptions, 'nodeUpdate' | 'wireguard' | 'keepalived' | 'endpointGuard' | 'publicDb' | 'shares' | 'disks' | 'containers' | 'appVolumes' | 'jobs' | 'pipelineJobs' | 'volumeProfiler' | 'pools' | 'extraRoutes'> = {},
 ): Promise<RunningHelper> {
 	const directory = dirname(config.socketPath);
 	const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;

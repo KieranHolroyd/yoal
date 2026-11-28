@@ -20,6 +20,17 @@
 		}
 	}
 
+	/**
+	 * Where opening a session has got, for a parent that shows it (bind:connect): loading the
+	 * terminal, asking the node for a shell (`attempt` counts the tries, `error` is the last
+	 * refusal while another try is coming) or attaching to its output. Null once live or settled.
+	 */
+	export interface ConnectProgress {
+		step: 'terminal' | 'session' | 'attach';
+		attempt: number;
+		error: string | null;
+	}
+
 	function saveShell(slug: string, shell: StoredShell | null): void {
 		try {
 			if (shell) sessionStorage.setItem(storageKey(slug), JSON.stringify(shell));
@@ -57,7 +68,9 @@
 		note,
 		label = 'Container shell',
 		panel = false,
-		phase = $bindable<Phase>('loading')
+		phase = $bindable<Phase>('loading'),
+		connect = $bindable<ConnectProgress | null>(null),
+		retries = 0
 	}: {
 		slug: string;
 		replica?: number | null;
@@ -75,6 +88,14 @@
 		panel?: boolean;
 		/** The session's state, for a parent that shows it (bind:phase). */
 		phase?: Phase;
+		/** The step opening a session is on, for a parent that shows it (bind:connect). */
+		connect?: ConnectProgress | null;
+		/**
+		 * Try opening a session this many more times before failing (with backoff), and open a new
+		 * one when a session restored after a reload has gone. The cloud shell, which is opened
+		 * right after its container starts, uses this; a project's console asks first.
+		 */
+		retries?: number;
 	} = $props();
 
 	type Phase = 'loading' | 'idle' | 'opening' | 'live' | 'reconnecting' | 'ended' | 'error';
@@ -92,6 +113,7 @@
 	let pending: Uint8Array[] = [];
 	let flushTimer: ReturnType<typeof setTimeout> | null = null;
 	let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+	let retryTimer: ReturnType<typeof setTimeout> | null = null;
 	let sending: Promise<unknown> = Promise.resolve();
 
 	const base = $derived(baseOverride ?? `/projects/${encodeURIComponent(slug)}/container`);
@@ -134,6 +156,7 @@
 	onMount(() => {
 		let disposed = false;
 		let observer: ResizeObserver | null = null;
+		connect = { step: 'terminal', attempt: 1, error: null };
 		(async () => {
 			const [{ Terminal }, { FitAddon }, { WebLinksAddon }] = await Promise.all([
 				import('@xterm/xterm'),
@@ -179,11 +202,12 @@
 				shell = stored.shell as ContainerShell;
 				user = stored.user === 'root' ? 'root' : 'default';
 				replica = stored.replica;
-				attach(stored);
+				attach(stored, true);
 			} else {
 				await open();
 			}
 		})().catch((error: unknown) => {
+			connect = null;
 			phase = 'error';
 			message = error instanceof Error ? error.message : 'The terminal could not start.';
 		});
@@ -194,6 +218,7 @@
 			events = null;
 			if (flushTimer) clearTimeout(flushTimer);
 			if (resizeTimer) clearTimeout(resizeTimer);
+			if (retryTimer) clearTimeout(retryTimer);
 			term?.dispose();
 			term = null;
 			// The shell keeps running on the node; coming back re-attaches (it closes itself after
@@ -201,11 +226,18 @@
 		};
 	});
 
-	export async function open(): Promise<void> {
+	export function open(): Promise<void> {
+		return openSession(1);
+	}
+
+	async function openSession(attempt: number): Promise<void> {
 		if (!term) return;
+		if (retryTimer) clearTimeout(retryTimer);
+		retryTimer = null;
 		phase = 'opening';
 		message = null;
-		term.reset();
+		connect = { step: 'session', attempt, error: attempt > 1 ? (connect?.error ?? null) : null };
+		if (attempt === 1) term.reset();
 		try {
 			const response = await fetch(`${base}/exec${replicaQuery(replica)}`, {
 				method: 'POST',
@@ -228,22 +260,37 @@
 			attach(opened);
 			term.focus();
 		} catch (error) {
+			const text = error instanceof Error ? error.message : 'The shell could not be opened.';
+			if (attempt <= retries) {
+				// Right after a start the node's console can still be settling: try again shortly.
+				connect = { step: 'session', attempt: attempt + 1, error: text };
+				retryTimer = setTimeout(
+					() => void openSession(attempt + 1),
+					Math.min(8_000, 1_000 * 2 ** (attempt - 1))
+				);
+				return;
+			}
+			connect = null;
 			phase = 'error';
-			message = error instanceof Error ? error.message : 'The shell could not be opened.';
+			message = text;
 		}
 	}
 
-	function attach(session: StoredShell): void {
+	function attach(session: StoredShell, restored = false): void {
 		events?.close();
 		current = session;
 		phase = 'opening';
+		connect = { step: 'attach', attempt: 1, error: null };
+		let live = false;
 		const source = new EventSource(
 			`${base}/exec/${session.execId}/stream${replicaQuery(session.replica)}`
 		);
 		events = source;
 		source.onopen = () => {
 			if (events !== source) return;
+			live = true;
 			phase = 'live';
+			connect = null;
 			message = null;
 			term?.focus();
 		};
@@ -261,15 +308,24 @@
 			if (events !== source) return;
 			// EventSource retries on its own (resuming from Last-Event-ID); CLOSED means the server
 			// refused, which for a shell means it is gone.
-			if (source.readyState === EventSource.CLOSED)
+			if (source.readyState === EventSource.CLOSED) {
+				// A session saved before a reload that the node no longer has: start a new one.
+				if (restored && !live && retries > 0) {
+					source.close();
+					events = null;
+					saveShell(slug, null);
+					void openSession(1);
+					return;
+				}
 				finish('The shell session is no longer available.', null);
-			else phase = 'reconnecting';
+			} else phase = 'reconnecting';
 		};
 	}
 
 	function finish(reason: string | null, code: number | null): void {
 		events?.close();
 		events = null;
+		connect = null;
 		phase = 'ended';
 		message = reason;
 		saveShell(slug, null);

@@ -74,9 +74,10 @@ A volume lives on one node, and its project is tied to that node while the volum
 
 ## Resize a volume
 
-Volumes can only grow. Use the REST API to change the size, because the CLI and the dashboard do not offer resize:
+Volumes can only grow. Use `yoal volume update` or the REST API to change the size; the dashboard does not offer resize:
 
 ```sh
+yoal volume update app-data --project api --size 4G
 curl -X PATCH https://control.example.com/api/v1/projects/api/volumes/app-data \
   -H "Authorization: Bearer yoal_…" \
   -H "Content-Type: application/json" \
@@ -129,7 +130,7 @@ One snapshot runs per volume at a time. A snapshot that no node finishes within 
 
 ### Where snapshots are written
 
-A snapshot goes to the same place as database backups: the organisation's backup target, then the platform's, then the platform object store. Use `--target <name>` to pick a named target instead. The snapshot remembers its target, so changing the default later does not move existing snapshots. See [backup targets](/data/backups-and-pitr#backup-targets).
+A snapshot goes to the first of these that applies: a target named with `--target <name>`, the volume's own target, the organisation's default for app volumes, then the organisation's and platform's other defaults and targets, then the platform object store. Choose a volume's own target with `yoal volume update data --project api --backup-target nas` (`--backup-target default` clears it). `yoal volume show` prints where the next snapshot goes. The snapshot remembers its target, so changing a choice later does not move existing snapshots, and a move of the app keeps the volume's choice. See [where each service's backups go](/data/backups-and-pitr#where-each-services-backups-go).
 
 Snapshots are kept until you delete them or the volume is purged. There is no automatic retention for volume snapshots yet. `--pin` marks a snapshot as pinned for your own bookkeeping.
 
@@ -185,6 +186,7 @@ yoal volume <command> [options]
 | `list` (alias `ls`) | List a project's volumes. This is the default when no command is given. |
 | `show <name>` (alias `get`) | Show one volume's usage, attachments and latest snapshots. |
 | `create <name>` | Create a volume with a size quota. |
+| `update <name>` | Grow it (`--size`), rename it (`--name`) or choose its snapshot target (`--backup-target`). |
 | `attach <name>` | Mount a volume into the project's workload. |
 | `detach <name>` | Unmount a volume. The data is kept. |
 | `delete <name>` (alias `rm`) | Soft-delete a volume. |
@@ -196,7 +198,9 @@ yoal volume <command> [options]
 | Flag | Applies to | Meaning |
 | --- | --- | --- |
 | `-p`, `--project <slug>` | all | Project that owns the volume. Required. |
-| `--size <size>` | create | Quota, such as `512M` or `2G`. Default 1 GB. |
+| `--size <size>` | create, update | Quota, such as `512M` or `2G`. Default 1 GB. Update can only grow it. |
+| `--name <name>` | update | New name for the volume. |
+| `--backup-target <t>` | update | Backup target (id or name) for this volume's snapshots; `default` follows the organisation's defaults again. |
 | `--disk <where>` | create | `system`, `fast`, `bulk` or a disk name. Defaults to the **App volumes** default in **Settings → Storage**. |
 | `--[no-]single-writer` | create | Refuse a second read-write attachment. On by default. |
 | `-m`, `--mount <path>` | attach | Absolute path inside the app, such as `/var/lib/app`. Required. |
@@ -204,7 +208,7 @@ yoal volume <command> [options]
 | `--env <name>` | attach, detach | Environment label for the attachment. Default `production`. |
 | `--read-only` | attach | Mount read-only. |
 | `--label <text>` | snapshot | A note to recognise the snapshot by. Up to 120 characters. |
-| `--target <name>` | snapshot | Backup target to write to. Defaults to the organisation's, then the platform's. |
+| `--target <name>` | snapshot | Backup target for this one snapshot. Defaults to the volume's own target, then the organisation's and platform's defaults. |
 | `--pin` | snapshot | Mark the snapshot pinned. |
 | `--no-quiesce` | snapshot | Copy without pausing the app. The copy may be inconsistent. |
 | `--to <name>` | restore | Name of the new volume. Required. |
@@ -222,7 +226,7 @@ Every route is under `/api/v1/projects/{slug}` and takes `Authorization: Bearer 
 | `GET /volumes` | List volumes | | `{ "volumes": [...] }` |
 | `POST /volumes` | Create a volume | `name`, `sizeMb`, `storage`, `singleWriter` | The new volume, `201` |
 | `GET /volumes/{name}` | Get one volume | | `{ "volume": {...} }` |
-| `PATCH /volumes/{name}` | Rename, grow or change single-writer | `name`, `sizeMb`, `singleWriter` | `{ "volume": {...} }` |
+| `PATCH /volumes/{name}` | Rename, grow, change single-writer or the snapshot target | `name`, `sizeMb`, `singleWriter`, `backupTarget` (id or name; `null` follows the defaults) | `{ "volume": {...} }` |
 | `DELETE /volumes/{name}` | Soft-delete | | `{ "ok": true, "purgeAt": "…" }` |
 | `POST /volumes/{name}/attach` | Attach | `workload`, `environment`, `mountPath`, `readOnly` | The volume, `201` |
 | `DELETE /volumes/{name}/attach` | Detach | `workload`, `environment` | `{ "volume": {...} }` |

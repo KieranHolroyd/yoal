@@ -1,0 +1,24 @@
+[1m[14:52:43] moosefs-durable (lan): install[0m
+[1m[14:52:46] moosefs-durable: up[0m
+mfsmaster accepted connection with parameters: read-write,restricted_ip,admin ; root mapped to root:root ; sclass groups allowed: ALL
+(B[m
+storage class: /mnt/moosefs: 2CP
+[1m[14:52:54] moosefs-durable: fio seqwrite[0m
+{"test": "seqwrite", "direct": false, "mbps": 203.9, "iops": 204, "lat_p50_us": 3162, "lat_p99_us": 21889, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+[1m[14:53:17] moosefs-durable: fio seqread[0m
+{"test": "seqread", "direct": false, "mbps": 375.3, "iops": 375, "lat_p50_us": 1106, "lat_p99_us": 22675, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+[1m[14:53:31] moosefs-durable: fio randread[0m
+{"test": "randread", "direct": true, "mbps": 11.1, "iops": 2838, "lat_p50_us": 1286, "lat_p99_us": 4489, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+[1m[14:54:04] moosefs-durable: fio randwrite[0m
+{"test": "randwrite", "direct": true, "mbps": 3.3, "iops": 857, "lat_p50_us": 3064, "lat_p99_us": 23724, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+[1m[14:54:36] moosefs-durable: fio syncwrite[0m
+{"test": "syncwrite", "direct": false, "mbps": 1.2, "iops": 299, "lat_p50_us": 2474, "lat_p99_us": 8159, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+[1m[14:55:08] moosefs-durable: small files[0m
+{"test": "meta_mkdir", "ops": 893, "secs": 0.02, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+{"test": "meta_create", "ops": 182, "secs": 54.85, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+{"test": "meta_stat", "ops": 2456, "secs": 4.07, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+{"test": "meta_read", "ops": 497, "secs": 20.11, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+{"test": "meta_rename", "ops": 907, "secs": 11.03, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+{"test": "meta_unlink", "ops": 1318, "secs": 7.59, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+{"test": "meta_create_fsync", "ops": 186, "lat_p50_ms": 5.19, "lat_p99_ms": 10.98, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+[1m[14:56:49] teardown moosefs-durable[0m

@@ -108,6 +108,28 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
 		attention: 'info',
 		href: '/databases',
 		learnMore: 'https://github.com/yoal-dev/yoal/blob/main/docs/DATABASES.md'
+	},
+	{
+		id: 'backup-locations',
+		since: '0.16.27',
+		title: 'Choose where each service backs up to',
+		summary:
+			'Database dumps, point-in-time recovery, app volume snapshots and Kubernetes snapshots can now each go to their own backup target, and a database, volume or cluster can pick one for itself.',
+		body: 'Settings → Backup targets has a new Where backups go table: set an organisation default for every service and override it per service; platform admins set platform defaults the same way. Nothing changes until you set one: backups keep going to your oldest target, as before. Point-in-time recovery can now keep its repository on a backup target instead of the yoal.env one; the target is fixed while PITR is on. Existing backups never move. From the CLI: yoal backup-target defaults and yoal backup-target default <service> <target>.',
+		attention: 'info',
+		href: '/settings/backup-targets',
+		learnMore: 'https://github.com/yoal-dev/yoal/blob/main/docs/BACKUPS.md'
+	},
+	{
+		id: 'ha-guided-setup',
+		since: '0.16.27',
+		title: 'High availability in six guided steps, and one place for your machines',
+		summary:
+			'Settings → High availability now walks you from one machine to an install that keeps serving when one is lost. Fleet and Topology are tabs on Nodes.',
+		body: 'The setup opens on the first step that still needs something: machines (make one a full member or add one with a ready join command), shared storage, how traffic reaches a healthy machine, the features to turn on (one button for the owner, instead of editing yoal.env), what still blocks, and apply. The second profile, certificates and the way back are under Advanced options; status, drills, history and the controller internals each have their own tab. Nothing about an install that is already set up changes. In the sidebar, Infrastructure is now Nodes and High availability: Fleet is the Capacity & links tab on Nodes, and Topology the tab beside it. Add a machine asks what the machine is for, and Edit node keeps addresses, labels, limits and storage paths under Advanced.',
+		attention: 'info',
+		href: '/settings/high-availability',
+		learnMore: 'https://github.com/yoal-dev/yoal/blob/main/docs/CLUSTERING.md'
 	}
 ];
 

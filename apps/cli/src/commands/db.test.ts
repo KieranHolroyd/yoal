@@ -117,6 +117,34 @@ describe('yoal db', () => {
 		expect(result.stdout).not.toContain('yoal db attach');
 	});
 
+	test('create --replicas places read replicas with the database (D256)', async () => {
+		const seen = serve({
+			'POST /api/v1/databases': {
+				database: view({
+					status: 'pending',
+					replicaCount: 2,
+					replication: { readable: 0, down: 0, maxLagSeconds: null, maxLagBytes: null },
+				}),
+			},
+		});
+		const result = await cli('db', 'create', 'main', '--replicas', '2', '--spread', 'zone');
+		expect(result.code).toBe(0);
+		expect(seen[0]?.body).toEqual({ name: 'main', replicas: 2, spread: 'zone' });
+		expect(result.stdout).toContain('Added 2 read replicas');
+		expect(result.stdout).toContain('yoal db replica list main');
+	});
+
+	test('create checks --replicas and --spread before calling the server', async () => {
+		const seen = serve({});
+		const bad = await cli('db', 'create', 'main', '--replicas', 'two');
+		expect(bad.code).toBe(1);
+		expect(bad.stderr).toContain('--replicas must be a whole number');
+		const lone = await cli('db', 'create', 'main', '--spread', 'zone');
+		expect(lone.code).toBe(1);
+		expect(lone.stderr).toContain('pass --replicas');
+		expect(seen).toHaveLength(0);
+	});
+
 	test('create rejects --prefix without --project before calling the server', async () => {
 		const seen = serve({});
 		const result = await cli('db', 'create', 'main', '--prefix', 'DB');

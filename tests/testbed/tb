@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Testbed driver. A testbed is a named set of machines: GCP ones Terraform made, or any you list
+# in ansible/inventories/<name>.yml.
+#   ./tb <name> up [terraform args]        create or update the GCP testbed (workspace <name>)
+#   ./tb <name> down                       destroy it
+#   ./tb <name> plan                       terraform plan
+#   ./tb <name> <playbook> [ansible args]  run ansible/<playbook>.yml against it
+#                                          (prepare, fsbench, fs, netbench, netem, exec)
+#   ./tb <name> ssh <host> [cmd]           ssh to a host by inventory name
+#   ./tb <name> report [run]               results table (latest run by default)
+#   ./tb <name> hosts                      list hosts
+# Terraform settings shared by every testbed (project, admin_cidrs) go in
+# terraform/gcp/terraform.tfvars; per-testbed overrides in terraform/gcp/<name>.tfvars.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+name=${1:?testbed name}; cmd=${2:?command}; shift 2
+inv="$here/ansible/inventories/$name.yml"
+tf() {
+  cd "$here/terraform/gcp"
+  [ -d .terraform ] || terraform init -input=false >/dev/null
+  terraform workspace select -or-create "$name" >/dev/null
+  local extra=(); [ -f "$name.tfvars" ] && extra=(-var-file="$name.tfvars")
+  # Terraform needs an access token; reuse the gcloud login when no ADC is set up.
+  if [ -z "${GOOGLE_OAUTH_ACCESS_TOKEN:-}" ] && ! gcloud auth application-default print-access-token >/dev/null 2>&1; then
+    export GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token)
+  fi
+  terraform "$1" -var name="$name" ${extra[@]+"${extra[@]}"} "${@:2}"
+}
+case $cmd in
+  up)   tf apply "$@" ;;
+  plan) tf plan "$@" ;;
+  down) tf destroy "$@"; rm -f "$inv" ;;
+  ssh)
+    host=${1:?host}; shift
+    read -r addr user < <(ansible-inventory -i "$inv" --host "$host" | python3 -c 'import json,sys; h=json.load(sys.stdin); print(h.get("ansible_host"), h.get("ansible_user", "root"))')
+    exec ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=~/.ssh/known_hosts.testbed "$user@$addr" "$@" ;;
+  hosts) ansible-inventory -i "$inv" --graph ;;
+  report)
+    run=${1:-$(ls -1 "$here/results/$name" | sort | tail -1)}
+    python3 "$here/../../spikes/fs-bench/lib/report.py" "$here/results/$name/$run" ;;
+  *)
+    [ -f "$here/ansible/$cmd.yml" ] || { sed -n '2,15p' "$0"; exit 2; }
+    [ -f "$inv" ] || { echo "no inventory $inv (run ./tb $name up, or write one)" >&2; exit 1; }
+    cd "$here/ansible"
+    [ -d collections/ansible_collections/ansible/posix ] || ansible-galaxy collection install -r requirements.yml -p collections >/dev/null
+    exec ansible-playbook -i "$inv" "$cmd.yml" -e tb_run="${TB_RUN:-$(date +%Y%m%d-%H%M%S)}" "$@" ;;
+esac

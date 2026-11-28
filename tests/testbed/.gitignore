@@ -1,0 +1,9 @@
+ansible/collections/
+ansible/inventories/*.yml
+!ansible/inventories/example.yml
+results/
+terraform/gcp/.terraform/
+terraform/gcp/terraform.tfstate*
+terraform/gcp/terraform.tfstate.d/
+terraform/gcp/*.tfvars
+!terraform/gcp/example.tfvars

@@ -267,3 +267,27 @@ describe('volume-backed data dirs', () => {
 		await expect(fs.stat(stateTarget)).rejects.toThrow();
 	});
 });
+
+describe('findmnt tree output', () => {
+	test('mounts nested under / (util-linux without --list) are all read', () => {
+		const tree = JSON.stringify({
+			filesystems: [
+				{
+					target: '/',
+					source: '/dev/sda1',
+					fstype: 'ext4',
+					uuid: 'root-uuid',
+					label: null,
+					size: 100,
+					avail: 50,
+					options: 'rw',
+					children: [
+						{ target: '/mnt/data', source: '/dev/sdb1', fstype: 'xfs', uuid: 'data-uuid', label: null, size: 10, avail: 5, options: 'rw', children: [] },
+						{ target: '/boot', source: '/dev/sda2', fstype: 'ext4', uuid: 'boot-uuid', label: null, size: 1, avail: 1, options: 'rw' },
+					],
+				},
+			],
+		});
+		expect(parseFindmnt(tree).map((entry) => entry.mountPath)).toEqual(['/', '/mnt/data', '/boot']);
+	});
+});

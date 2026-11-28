@@ -37,6 +37,7 @@
 	import Panel from '../../_lib/Panel.svelte';
 	import { formatBytes } from '../../_lib/format.js';
 	import SettingsHeader from '../_lib/SettingsHeader.svelte';
+	import PoolsPanel from './_lib/PoolsPanel.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -239,6 +240,14 @@
 		</div>
 	</form>
 </Panel>
+
+<!-- Disk pools, only while the DISK_POOLS flag is on ---------------------------------- -->
+{#if data.pools}
+	<PoolsPanel
+		overview={data.pools}
+		disks={overview.nodes.flatMap((node) => node.disks)}
+	/>
+{/if}
 
 <!-- 2. Disks per node ------------------------------------------------------------------- -->
 <Panel

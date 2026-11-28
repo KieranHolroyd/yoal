@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Driver. Usage: ./fsb <target> <command> [args]
+#   prep                     install tools, format data disks (FORCE_WIPE=1 to format non-empty ones)
+#   sh <i>                   run stdin as root on node i
+#   bench <fs> [profile]     set up <fs>, run fio + small-file tests from node 1, tear down
+#                            profile: lan (default) | wan (adds WAN_MS each way between nodes)
+#   fail <fs>                node-loss test: stop node 3's storage mid-write, verify, restart
+#   net                      iperf3 + ping between every node pair on the storage IPs
+#   up|down <fs>             bring one filesystem up or down by hand
+#   report                   print results/<target>/*.jsonl as a markdown table
+set -euo pipefail
+cd "$(dirname "$0")"
+target=$1; cmd=$2; shift 2
+source "targets/$target.env"; source lib/common.sh
+export TARGET=$target
+RES="results/$target"; mkdir -p "$RES"
+case $cmd in
+  prep)
+    for i in 1 2 3; do
+      dv="DEV_$i"; d2v="DEV2_$i"
+      nsh "$i" DEV="${!dv}" DEV2="${!d2v:-}" FORCE_WIPE="${FORCE_WIPE:-0}" < bench/prep-node.sh &
+    done; wait
+    for i in 1 2 3; do for f in bench/fio.sh bench/meta.py; do npush "$i" "$f" "/opt/fsb/$(basename "$f")"; done; done
+    ;;
+  sh) nsh "$1" ;;
+  bench|fail|net) source lib/run.sh; "cmd_$cmd" "$@" ;;
+  up|down) source lib/run.sh; load_fs "$1"; [ "$cmd" = up ] && fs_install; "fs_$cmd" ;;   # for debugging
+  report) python3 lib/report.py "$RES" ;;
+  box) ssh -o BatchMode=yes "$BOX" "bash -s" ;;   # run stdin as root on the box itself
+  *) sed -n '2,12p' "$0"; exit 2 ;;
+esac

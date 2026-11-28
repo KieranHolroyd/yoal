@@ -1,0 +1,9 @@
+- name: Script directory
+  ansible.builtin.file: { path: /opt/fsb, state: directory, mode: "0755" }
+
+- name: Copy the benchmark scripts to /opt/fsb
+  ansible.builtin.copy:
+    src: "{{ fsb_bench_src }}/{{ item }}"
+    dest: /opt/fsb/{{ item }}
+    mode: "0755"
+  loop: [fio.sh, meta.py]

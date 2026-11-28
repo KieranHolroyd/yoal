@@ -1,0 +1,12 @@
+- name: Install mergerfs {{ mergerfs_version }} on the client
+  when: inventory_hostname == tb_client_host
+  block:
+    - name: Check the installed version
+      ansible.builtin.shell: mergerfs --version 2>/dev/null | head -1
+      register: mfs_ver
+      changed_when: false
+      failed_when: false
+    - name: Install the release package
+      ansible.builtin.apt:
+        deb: "https://github.com/trapexit/mergerfs/releases/download/{{ mergerfs_version }}/mergerfs_{{ mergerfs_version }}.{{ ansible_distribution | lower }}-{{ ansible_distribution_release }}_{{ 'amd64' if ansible_architecture == 'x86_64' else 'arm64' }}.deb"
+      when: mergerfs_version not in mfs_ver.stdout

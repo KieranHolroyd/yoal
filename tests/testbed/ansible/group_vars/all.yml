@@ -1,0 +1,55 @@
+# ---- who does what (override in the inventory or with -e) ----------------------------------
+tb_storage_hosts: "{{ groups['storage'] | default(groups['testbed']) }}"
+tb_client_host: "{{ tb_storage_hosts[0] }}"   # runs every benchmark, mounts every filesystem
+tb_meta_host: "{{ tb_storage_hosts[0] }}"     # MooseFS/SaunaFS master, SeaweedFS master+filer
+tb_witness_host: "{{ (groups['witness'] | default([]) | first) | default(tb_storage_hosts[-1], true) }}"
+# Address storage traffic uses between nodes. Set storage_ip per host to pin it to a private network.
+tb_storage_ip: "{{ storage_ip | default(ansible_default_ipv4.address) }}"
+
+# ---- base ----------------------------------------------------------------------------------
+tb_packages: [fio, xfsprogs, fuse3, iproute2, iperf3, python3, jq, curl, attr, rsync, gnupg, ethtool, sysstat, bc]
+tb_min_kernel: "6.9"          # FUSE passthrough; Ubuntu 24.04 gets the HWE kernel and one reboot
+tb_hwe_kernel: true
+tb_stop_unattended_upgrades: true   # apt runs in the background skew benchmarks
+
+# ---- data disks ----------------------------------------------------------------------------
+# Each host's data_disks list is formatted (blank disks only) and mounted at /srv/d1, /srv/d2, ...
+# in list order, with /srv/<name> as a symlink. A disk with any filesystem or partition table that
+# this testbed did not create is refused unless tb_force_wipe=true.
+tb_disk_fs: xfs
+tb_force_wipe: false
+tb_disk_mount_opts: noatime,nofail
+
+# ---- results -------------------------------------------------------------------------------
+tb_results_root: "{{ playbook_dir }}/../results"
+tb_run: manual                # the tb wrapper passes -e tb_run=<timestamp>; results go to results/<testbed>/<tb_run>/
+
+# ---- filesystem benchmarks (fsbench.yml) ---------------------------------------------------
+# Name -> role and options. Add a variant by adding a row.
+fsb_variants:
+  native:          { role: fs_native,    mount: "{{ fsb_data_dir }}/native" }
+  mergerfs:        { role: fs_mergerfs,  mount: /mnt/mergerfs }
+  mergerfs-pt:     { role: fs_mergerfs,  mount: /mnt/mergerfs, opts: { passthrough: true } }
+  moosefs:         { role: fs_moosefs,   mount: /mnt/moosefs }
+  moosefs-durable: { role: fs_moosefs,   mount: /mnt/moosefs, opts: { fsync: true } }
+  saunafs:         { role: fs_saunafs,   mount: /mnt/saunafs }
+  seaweedfs:       { role: fs_seaweedfs, mount: /mnt/seaweedfs }
+  glusterfs:       { role: fs_glusterfs, mount: /mnt/glusterfs }
+fsb_filesystems: [native, mergerfs, mergerfs-pt, moosefs, moosefs-durable, saunafs, seaweedfs, glusterfs]
+fsb_profiles: [lan]           # lan, wan (netem fsb_wan_ms each way between nodes)
+fsb_fail: false               # also run the node-loss test for filesystems that have a stop action
+fsb_copies: 2
+fsb_disk_tier: ssd            # distributed filesystems keep their data on this tier's disk
+fsb_data_dir: >-
+  {%- set tiers = data_disks | default([]) | map(attribute='tier') | list -%}
+  /srv/d{{ (tiers.index(fsb_disk_tier) + 1) if fsb_disk_tier in tiers else 1 }}
+fsb_tests_lan: [seqwrite, seqread, randread, randwrite, syncwrite]
+fsb_tests_wan: [seqwrite, seqread, syncwrite]
+fsb_size: 16G                 # fio file; bigger than the client's RAM is best
+fsb_runtime: 30
+fsb_meta_files: 20000
+fsb_fsync_files: 500
+fsb_wan_ms: 10
+fsb_fail_host: "{{ tb_storage_hosts[1] }}"
+fsb_fail_size: 2G
+fsb_heal_timeout: 300

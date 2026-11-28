@@ -77,6 +77,7 @@ import { NodeTaskService } from './node-tasks.ts';
 import { JobService } from './jobs.ts';
 import { ConnectedAppService } from './connected-apps.ts';
 import { DiskService } from './disks.ts';
+import { PoolService } from './pools.ts';
 import { AppVolumeService } from './app-volumes.ts';
 import { ServiceMoveService } from './service-moves.ts';
 import { StorageObjectsService } from './storage-objects.ts';
@@ -216,6 +217,7 @@ export * from './jobs.ts';
 export * from './connected-apps.ts';
 export * from './domain-reconcile.ts';
 export * from './disks.ts';
+export { PoolService, hostFor as poolHostFor } from './pools.ts';
 export * from './app-volumes.ts';
 export * from './app-volume-lifecycle.ts';
 export * from './service-moves.ts';
@@ -327,6 +329,7 @@ export interface Core {
 	connectedApps: ConnectedAppService;
 	/** Disks and default storage (docs/STORAGE.md, D169). */
 	disks: DiskService;
+	pools: PoolService;
 	appVolumes: AppVolumeService;
 	moves: ServiceMoveService;
 	storageObjects: StorageObjectsService;
@@ -542,6 +545,7 @@ export function createCore(options: CoreOptions): Core {
 	ctx.nodeTasks = new NodeTaskService(ctx);
 	ctx.jobs = new JobService(ctx);
 	ctx.disks = new DiskService(ctx);
+	ctx.pools = new PoolService(ctx, { version: options.version ?? '0.0.0' });
 	ctx.appVolumes = new AppVolumeService(ctx);
 	ctx.moves = new ServiceMoveService(ctx);
 	ctx.storageObjects = new StorageObjectsService(ctx);
@@ -663,6 +667,7 @@ export function createCore(options: CoreOptions): Core {
 		jobs: ctx.jobs,
 		connectedApps: new ConnectedAppService(ctx),
 		disks: ctx.disks,
+		pools: ctx.pools,
 		appVolumes: ctx.appVolumes,
 		moves: ctx.moves,
 		storageObjects: ctx.storageObjects,

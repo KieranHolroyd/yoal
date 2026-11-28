@@ -1,0 +1,8 @@
+{"test": "seqwrite", "direct": false, "mbps": 49.2, "iops": 49, "lat_p50_us": 20316, "lat_p99_us": 24248, "fs": "glusterfs", "profile": "wan", "target": "box"}
+{"test": "seqread", "direct": false, "mbps": 263.8, "iops": 264, "lat_p50_us": 3260, "lat_p99_us": 8356, "fs": "glusterfs", "profile": "wan", "target": "box"}
+{"test": "syncwrite", "direct": false, "mbps": 0.1, "iops": 21, "lat_p50_us": 46924, "lat_p99_us": 50594, "fs": "glusterfs", "profile": "wan", "target": "box"}
+{"test": "meta_mkdir", "ops": 14, "secs": 1.4, "fs": "glusterfs", "profile": "wan", "target": "box"}
+{"test": "meta_create", "ops": 6, "secs": 1544.51, "fs": "glusterfs", "profile": "wan", "target": "box"}
+{"test": "meta_stat", "ops": 36, "secs": 280.9, "fs": "glusterfs", "profile": "wan", "target": "box"}
+{"test": "meta_read", "ops": 36, "secs": 280.97, "fs": "glusterfs", "profile": "wan", "target": "box"}
+{"test": "meta_rename", "ops": 9, "secs": 1143.21, "fs": "glusterfs", "profile": "wan", "target": "box"}

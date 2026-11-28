@@ -1,0 +1,19 @@
+# Bring one filesystem up or down and leave it there, for other tests or poking around.
+#   ../tb <testbed> fs -e fsb_fs=moosefs -e fs_do=up      (install|up|down|stop|start|health)
+# (fs_do, not fs_action: an -e variable would override the action of every step below.)
+- name: Filesystem action
+  hosts: testbed
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Install first
+      ansible.builtin.include_tasks: tasks/fs-action.yml
+      vars: { fs_action: install }
+      when: fs_do == 'up'
+    - name: Action
+      ansible.builtin.include_tasks: tasks/fs-action.yml
+      vars: { fs_action: "{{ fs_do }}", fs_target_host: "{{ target | default(fsb_fail_host) }}" }
+    - name: Mounted at
+      ansible.builtin.debug: { msg: "{{ fsb_variants[fsb_fs].mount }} on {{ tb_client_host }}" }
+      run_once: true
+      when: fs_do == 'up'

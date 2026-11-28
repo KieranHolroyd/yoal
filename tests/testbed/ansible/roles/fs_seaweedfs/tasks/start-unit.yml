@@ -1,0 +1,6 @@
+- name: Start fsb-weed-{{ unit }}
+  ansible.builtin.systemd_service: { name: "fsb-weed-{{ unit }}", state: started }
+  when: unit in (seaweed_units | map(attribute='name'))
+- name: Give {{ unit }} time to register
+  ansible.builtin.pause: { seconds: 3 }
+  run_once: true

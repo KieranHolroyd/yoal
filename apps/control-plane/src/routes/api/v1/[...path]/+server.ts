@@ -33,6 +33,9 @@ import {
 	storageDefaultsSchema,
 	diskAddSchema,
 	diskUpdateSchema,
+	poolBenchRequestSchema,
+	poolCreateSchema,
+	poolUpdateSchema,
 	type ItemStatus,
 	type ItemVerdict,
 	type OperationKind,
@@ -358,6 +361,34 @@ const api: RequestHandler = async (event) => {
 				if (sub.length === 3) {
 					if (method === 'PATCH') return core.disks.update(principal, sub[2]!, await readJson(request, diskUpdateSchema));
 					if (method === 'DELETE') return core.disks.remove(principal, sub[2]!);
+					return json({ error: 'method_not_allowed' }, 405);
+				}
+			}
+			// Disk pools (docs/POOLFS.md §7, D268); every write refuses while DISK_POOLS is off.
+			if (sub[1] === 'pools') {
+				if (sub.length === 2) {
+					if (method === 'GET') return core.pools.overview(principal);
+					if (method === 'POST') return json(core.pools.create(principal, await readJson(request, poolCreateSchema)), 201);
+					return json({ error: 'method_not_allowed' }, 405);
+				}
+				if (sub.length === 4 && sub[3] === 'bench') {
+					if (method === 'POST') return json(core.pools.bench(principal, sub[2]!, await readJson(request, poolBenchRequestSchema)), 202);
+					return json({ error: 'method_not_allowed' }, 405);
+				}
+				// The external witness's install script carries the pool token: write permission, audited.
+				if (sub.length === 4 && sub[3] === 'witness') {
+					if (method === 'GET') return core.pools.witnessSetup(principal, sub[2]!);
+					return json({ error: 'method_not_allowed' }, 405);
+				}
+				// Move the pool's disk and what is stored on it to the member holding its lease (§7.6).
+				if (sub.length === 4 && sub[3] === 'follow') {
+					if (method === 'POST') return core.pools.follow(principal, sub[2]!);
+					return json({ error: 'method_not_allowed' }, 405);
+				}
+				if (sub.length === 3) {
+					if (method === 'GET') return core.pools.get(principal, sub[2]!);
+					if (method === 'PATCH') return core.pools.update(principal, sub[2]!, await readJson(request, poolUpdateSchema));
+					if (method === 'DELETE') return core.pools.remove(principal, sub[2]!);
 					return json({ error: 'method_not_allowed' }, 405);
 				}
 			}

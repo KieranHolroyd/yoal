@@ -59,9 +59,9 @@ Yoal does not mirror a node's disks. A failed drive loses that node's data unles
 
 ### Zones
 
-A zone is a failure domain: nodes in one zone share power, network and provider. Set a zone on each node so that replicas can be spread across zones. In **Nodes**, open **Actions for** the node, choose **Edit node** and set **Zone**, or run `yoal nodes set <node> --zone <zone>`. A node that never has a zone is in `default`. Zones can be grouped into regions; see [regions and disaster recovery](/self-hosting/regions).
+A zone is a failure domain: nodes in one zone share power, network and provider. Set a zone on each node so that replicas can be spread across zones. In **Nodes**, open **Actions for** the node, choose **Edit node** and set **Zone**, or run `yoal nodes set <node> --zone <zone>`. The high availability setup also lets you set each machine's zone in its first step. A node that never has a zone is in `default`. Zones can be grouped into regions; see [regions and disaster recovery](/self-hosting/regions).
 
-The **Topology** page shows each node's roles and its blast radius: what would be affected if that node were lost, computed from current placement.
+**Nodes → Topology** shows each node's roles and what would be affected if that node were lost, computed from current placement.
 
 ### Multi-node replicas
 
@@ -188,7 +188,7 @@ curl -fsSL https://raw.githubusercontent.com/KieranHolroyd/yoal/main/install.sh 
   --profile ha --platform-host control.example.com --content-domain apps.example.com \
   --zone uksouth-1 --object-store azure://my-platform
 
-# 2. Every other machine, with a token from Nodes → Enroll node
+# 2. Every other machine, with a token from Nodes → Add a machine
 sudo sh node.sh --token-file /root/join-token --name node-b --zone uksouth-2 --roles ingress,compute,data,control
 
 # 3. Turn it on. It refuses with every reason while something is missing.
@@ -203,9 +203,11 @@ yoal ha drill --all --database main:main-copy --project shop --yes
 - [`yoal ha preflight`](/cli/platform#ha-preflight) runs the same checks at any time and changes nothing; [`yoal doctor`](/cli/platform#doctor) checks the running install and every node.
 - [`yoal ha drill`](/cli/platform#ha-drill) runs one fault scenario on a resource you name; `--all` runs every scenario that is safe on a fleet.
 
+The dashboard walks the same setup in six guided steps: see [Settings → High availability](#settings--high-availability).
+
 ### Disaster drills
 
-A disaster drill takes one node off the control plane for a few minutes, so you can see the failover setup above work before a real outage. Start one from **Settings → High availability → Disaster drill**, or from the CLI:
+A disaster drill takes one node off the control plane for a few minutes, so you can see the failover setup above work before a real outage. Start one from **Settings → High availability → Drills → Disaster drill**, or from the CLI:
 
 ```sh
 yoal ha drill node-offline --confirm random --wait          # a random eligible node, 5 minutes, then the report
@@ -253,7 +255,7 @@ turning mesh mode on interrupts nothing. A pair whose direct path never answers 
 after 5 minutes, 15 minutes, then every hour. A direct path that stops answering goes back to the
 hub on its own.
 
-The panel shows each pair as **Direct**, **Probing** or **Via hub**, and the Fleet map labels
+The panel shows each pair as **Direct**, **Probing** or **Via hub**, and the map on **Nodes → Capacity & links** labels
 links the same way. Ingress nodes and nodes that share a private network are already direct and
 are not listed. Nodes need this release; a node on an older agent stays on the hubs.
 
@@ -282,7 +284,7 @@ yoal ha migrate attachments            # lists what would move and what cannot, 
 yoal ha migrate attachments --apply    # moves them; each app restarts once
 ```
 
-Anyone who can read the HA status can run the first command. `--apply` needs a platform admin, and with the default bindings an API key gets `403`: move them from **Settings → High availability → Move apps to their endpoints** instead, where the dry run is shown first and you type `move` to confirm.
+Anyone who can read the HA status can run the first command. `--apply` needs a platform admin, and with the default bindings an API key gets `403`: move them from **Settings → High availability → Advanced → Move apps to their endpoints** instead, where the dry run is shown first and you type `move` to confirm.
 
 An app listed as `blocked` runs a copy on a node whose agent does not support endpoints yet. Update
 that node, then run the command again.
@@ -309,7 +311,9 @@ dashboard keeps the button off until the count is 0.
 
 ## Settings → Clustering
 
-**Settings → Clustering** is a JSON editor for cluster tunables. It is available to platform owners only. The JSON is validated against the schema. An unknown section is rejected; an unknown key inside a section is ignored. Changes apply to the next join, placement, failover check or maintenance sweep.
+**Settings → Clustering** holds the cluster tunables. It is available to platform owners only, and most installs change nothing on it: the [high availability setup](#settings--high-availability) writes the settings it needs.
+
+The page has two panels with their own controls, **Overlay network** ([mesh mode](#mesh-mode)) and **Node updates** (how the fleet follows a new release), and a line saying whether failover is on. Everything else is under **Raw cluster configuration**, which is closed until you open it: a JSON editor for the whole document. The JSON is validated against the schema. An unknown section is rejected; an unknown key inside a section is ignored. Changes apply to the next join, placement, failover check or maintenance sweep.
 
 These are the keys that code reads today:
 
@@ -339,34 +343,48 @@ These are the keys that code reads today:
 
 ## Settings → High availability
 
-**Settings → High availability** is available to platform operators and admins. Applying a profile, running a drill, rotating the CA and moving apps need a platform admin. The page starts with a guided setup, the dashboard's form of `yoal ha init`. Before you choose a profile it shows where the install stands: every check against its current profile, the platform ones (object store, registry, identity, mail, telemetry spool, flags) and the ones for each node.
+**Settings → High availability** is also in the sidebar, under **Infrastructure**. It is available to platform operators and admins. Applying a profile, changing a machine, running a drill, rotating the CA and moving apps need a platform admin. The page has four tabs: **Overview**, **Drills**, **History** and **Advanced**.
 
-1. Choose a profile: **Single** (`single`), **HA** (`ha`) or **HA with disaster recovery** (`ha-dr`).
-2. Review the plan: the `YOAL_FEATURE_*` lines the profile needs and the cluster settings it changes. The dashboard never edits `yoal.env`, and flags are read from it only when the control plane starts: add the lines on every control-plane host and restart each control plane before you apply.
-3. Answer at most three questions (how traffic reaches the ingress nodes, where certificates come from and, for disaster recovery, the standby region). Each has a default. Changing an answer plans and checks again.
-4. Check the preflight: every check with its status, what was seen and the exact fix, the same list as `yoal ha preflight`. A check marked **Blocks apply** must pass first; warnings never block.
-5. Apply. The button stays off while a flag differs from the plan, a question has no answer or a required check fails, and says why. Applying writes the cluster settings in one change. Like any cluster setting, each is read at the next join, placement, failover check or maintenance sweep.
+### The guided setup
 
-To undo, choose **Single**. It sets the profile to `single` and puts back only the cluster settings an earlier apply recorded changing, at their earlier values; with no record, only the profile changes. It never edits `yoal.env`: once nothing depends on an HA feature it shows a `=0` line for each flag the earlier apply recorded, and the button stays off until the control plane runs with them. Keep any flag you had on before HA. Single is refused while anything still depends on an HA feature, such as a synchronous or armed database, an enrolled standby or a node in a named region, and each refusal names its own way back. Steering goes back to its earlier driver in the same change; after a driver that writes at a provider (`vip`, `dns-failover`, `webhook`), set steering to `direct` and withdraw what it wrote by hand first.
+**Overview** starts with the setup, the dashboard's form of `yoal ha init`. It walks one step at a time, opens on the first step that still needs something, and checks the install again every 30 seconds while it is open.
 
-Below the setup, **What is in force** shows the profile, the ingress nodes and steering driver, the arbiter and control-plane standby, databases with their durability and automatic failover state, regions and recent drills. Automatic database failover reads **Not available yet**, with the reason, until every data node can fence itself; until then the controller only reports which replica it would promote.
+1. **Machines.** High availability needs two online machines for each of four roles (serves traffic, runs apps, holds data, control plane), with the machines that serve traffic, hold data and run the control plane in at least two zones. The step shows each machine with its roles and zone. **Make a full member** gives a machine the roles it lacks, the **Zone** field moves it to another zone, and **Add a machine** creates a one-time join command with every member role and a zone no other machine uses. The page finds the new machine when it first checks in.
+2. **Shared storage.** One S3-compatible bucket that is on none of the machines. Yoal uses it to break ties when machines cannot see each other, so two never both take charge, and to hold the release files and images every machine needs. The store is chosen in `yoal.env` (`YOAL_OBJECT_STORE` and its keys; see [configuration](/self-hosting/configuration#object-store)), not from the dashboard, so the step shows what the control plane found and the exact lines to set.
+3. **Traffic.** How visitors reach a machine that is up: a load balancer in front, DNS failover or a floating IP, with a webhook and the drivers this release does not run yet under **More options**. See [load balancers](/self-hosting/load-balancers).
+4. **Turn on.** The profile needs features that are off on a new install. **Turn on … and restart** writes their `YOAL_FEATURE_*` lines to `yoal.env` and restarts the control plane, the same way **Settings → System** does; sites and apps keep serving. Only the owner sees the button, and only on an installed release. Otherwise, and for every other control-plane host, the step shows the lines to add by hand.
+5. **Checks.** Only what still blocks the profile, each with what was seen and the exact fix. **Check again** runs them at once. Things worth knowing that do not block, and **Every check** (the same list as `yoal ha preflight`), are one click away.
+6. **Finish.** What applying changes, in plain words, then **Apply**. It writes the cluster settings in one audited change, read at the next join, placement, failover check or maintenance sweep. The step then lists what to do next: give databases a replica, run apps in two or more copies, enrol a control-plane standby and run a drill.
 
-**Drills** lists every drill scenario, which runs on a fleet and which only in a lab, and what each measures. A platform admin can run a fleet scenario on a named resource; a destructive one needs the resource's name typed back, and the node that hosts the control plane needs **Allow the node that hosts the control plane** as well. Results show the measured recovery time and data loss against each scenario's bound, and refresh every 3 seconds while a drill runs.
+> [!WARNING]
+> Do not turn the features on before **Shared storage** passes. One of them, `YOAL_FEATURE_CONTROL_STANDBY`, makes the control plane accept changes only while it holds a lease in that store. Without a store that can break ties, it answers `503` to every change, signing in and agent requests included, until you remove the line from `yoal.env` and restart it. The dashboard keeps **Turn on** off until the store works; the same applies if you add the lines by hand.
 
-**Install CA** and **Move apps to their endpoints** are the dashboard controls for `yoal ha ca rotate` and `yoal ha migrate attachments --apply`. Anyone with HA access sees the status and the dry run; only a platform admin sees the controls. **Move and restart** moves exactly the apps the dry run on the page lists; **Run the dry run again** refreshes the list first.
+The default is the **HA** profile (`ha`) with a shared certificate. **Advanced options**, under the steps, has what a basic setup does not need: **With a standby region** (`ha-dr`) and its standby region, where certificates come from, the exact flags and cluster settings the profile sets with the equivalent commands, and the way back.
 
-The failover controller's state on the page refreshes every 10 seconds. The page also shows:
+To undo, open **Advanced options** and choose **Return to single**. The steps then run in the other order: first whatever still depends on an HA feature, such as a synchronous or armed database, an enrolled standby or a node in a named region, each with its own way back; then **Turn off**, which turns off each feature the earlier apply recorded; then the one change that sets the profile to `single` and puts back only the cluster settings an earlier apply recorded changing, at their earlier values. A feature you had on before HA goes off with the rest: turn it back on in **Settings → System**. Steering goes back to its earlier driver in the same change; after a driver that writes at a provider (`vip`, `dns-failover`, `webhook`), set steering to `direct` and withdraw what it wrote by hand first.
 
-- the failover controller: whether automatic failover is on, who holds the lease and at which epoch, when it last ran, and its limits
+### What the other tabs show
+
+Once a profile is applied, **Overview** also shows **What is in force**: the profile, the ingress nodes and steering driver, the arbiter and control-plane standby, databases with their durability and automatic failover state, regions and recent drills. Automatic database failover reads **Not available yet**, with the reason, until every data node can fence itself; until then the controller only reports which replica it would promote.
+
+**Drills** lists every drill scenario, which runs on a fleet and which only in a lab, and what each measures. A platform admin can run a fleet scenario on a named resource; a destructive one needs the resource's name typed back, and the node that hosts the control plane needs **Allow the node that hosts the control plane** as well. Results show the measured recovery time and data loss against each scenario's bound, and refresh every 3 seconds while a drill runs. The [disaster drill](#disaster-drills) is on the same tab: start one, follow it, and read the results of recent ones.
+
+**History** has the failover history (every move, ingress withdrawal or re-add, database decision and lease change, newest first) and the timeline of failovers, switchovers and drills with the measured time to writable.
+
+**Advanced** is everything a running install rarely needs to look at:
+
+- the failover controller: whether automatic failover is on, who holds the lease and at which epoch, when it last ran, and its limits. Its state refreshes every 10 seconds
 - every node, how long since its last heartbeat, how many replica copies it holds, and when they would move
 - databases with replicas, whether the primary is lost, and the replica a promotion would use
-- the ingress driver and the withdraw and re-add hold-downs, which are set on this page, and every node with the ingress role, whether it is ready and whether it is in the DNS record set
-- the [disaster drill](#disaster-drills): start one, follow it, and the results of recent ones
-- the failover history: every move, ingress withdrawal or re-add, database decision and lease change, newest first
+- the platform dependencies (object store, registry, identity, mail), with the controls that move identity and mail to another node
+- the HA level each project declares against the level it has
+- the ingress driver and the withdraw and re-add hold-downs, which are set here, and every node with the ingress role, whether it is ready and whether it is in the DNS record set
+- **Install CA** and **Move apps to their endpoints**, the dashboard controls for `yoal ha ca rotate` and `yoal ha migrate attachments --apply`. Anyone with HA access sees the status and the dry run; only a platform admin sees the controls. **Move and restart** moves exactly the apps the dry run on the page lists; **Run the dry run again** refreshes the list first
+- the external prober
 
-**Settings → Clustering** shows a short summary of the same state above the JSON editor.
+**Settings → Clustering** says whether failover is on and links here.
 
-The page is for status. Only the `direct` driver, which is today's single edge, changes traffic. The other drivers (`dns-failover`, `cloudflare-lb` and `cloudflare-tunnel`) can be selected, but they do not change DNS or probe nodes; with `dns-failover` and `cloudflare-lb`, the controller tells you which record to change.
+The steering driver decides what changes traffic. `direct`, today's single edge, changes nothing. `external-lb` leaves the decision to your balancer and serves it a health endpoint. The setup lists a driver this release cannot run yet as **Not in this release yet**, and it cannot be chosen.
 
 ## Planned, not built
 

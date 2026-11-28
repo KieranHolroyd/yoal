@@ -1,0 +1,5 @@
+# SaunaFS (Leil): x86_64 Ubuntu 22.04/24.04 packages only.
+saunafs_copies: "{{ fsb_copies | default(2) }}"
+saunafs_master_ip: "{{ hostvars[tb_meta_host].tb_storage_ip }}"
+saunafs_repo: https://repo.leil.io/repository/saunafs-ubuntu-{{ ansible_distribution_version }}/
+saunafs_key_id: "0xA80B96E2C79457D4"

@@ -1,0 +1,4 @@
+- name: Unmount and remove branches
+  ansible.builtin.shell: umount /mnt/mergerfs 2>/dev/null; rm -rf /srv/d*/mergerfs; true
+  when: inventory_hostname == tb_client_host
+  changed_when: true

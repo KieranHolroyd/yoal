@@ -1,0 +1,12 @@
+{"test": "seqwrite", "direct": false, "mbps": 311.6, "iops": 312, "lat_p50_us": 2507, "lat_p99_us": 10420, "fs": "yoal-pool-repl-sync", "profile": "lan", "target": "box-yp"}
+{"test": "seqread", "direct": false, "mbps": 454.7, "iops": 455, "lat_p50_us": 1319, "lat_p99_us": 8978, "fs": "yoal-pool-repl-sync", "profile": "lan", "target": "box-yp"}
+{"test": "randread", "direct": true, "mbps": 12.2, "iops": 3129, "lat_p50_us": 1028, "lat_p99_us": 6259, "fs": "yoal-pool-repl-sync", "profile": "lan", "target": "box-yp"}
+{"test": "randwrite", "direct": true, "mbps": 7.9, "iops": 2021, "lat_p50_us": 489, "lat_p99_us": 7963, "fs": "yoal-pool-repl-sync", "profile": "lan", "target": "box-yp"}
+{"test": "syncwrite", "direct": false, "mbps": 0.7, "iops": 169, "lat_p50_us": 5472, "lat_p99_us": 8978, "fs": "yoal-pool-repl-sync", "profile": "lan", "target": "box-yp"}
+{"test": "meta_mkdir", "ops": 940, "secs": 0.02, "fs": "yoal-pool-repl-sync", "profile": "lan", "target": "box-yp"}
+{"test": "meta_create", "ops": 603, "secs": 16.58, "fs": "yoal-pool-repl-sync", "profile": "lan", "target": "box-yp"}
+{"test": "meta_stat", "ops": 6554, "secs": 1.53, "fs": "yoal-pool-repl-sync", "profile": "lan", "target": "box-yp"}
+{"test": "meta_read", "ops": 1334, "secs": 7.5, "fs": "yoal-pool-repl-sync", "profile": "lan", "target": "box-yp"}
+{"test": "meta_rename", "ops": 969, "secs": 10.32, "fs": "yoal-pool-repl-sync", "profile": "lan", "target": "box-yp"}
+{"test": "meta_unlink", "ops": 1512, "secs": 6.61, "fs": "yoal-pool-repl-sync", "profile": "lan", "target": "box-yp"}
+{"test": "meta_create_fsync", "ops": 111, "lat_p50_ms": 8.92, "lat_p99_ms": 15.15, "fs": "yoal-pool-repl-sync", "profile": "lan", "target": "box-yp"}

@@ -626,7 +626,7 @@ export class NodeService {
 			this.ctx.brokers.applyHeartbeat(node.id, input.workloads);
 			this.ctx.kubernetes.applyHeartbeat(node.id, input.workloads);
 			this.ctx.registry.applyHeartbeat(node.id, input.workloads);
-			this.ctx.cloudShells.applyHeartbeat(node.id, input.workloads);
+			this.ctx.cloudShells.applyHeartbeat(node.id, input.workloads, input.actualStateVersion);
 			this.ctx.databaseReplicas.applyWorkloadReports(node.id, input.workloads);
 		}
 		// Release-phase reports (H25): an outcome closes a run's lease; the edge's own counters are
@@ -710,6 +710,9 @@ export class NodeService {
 		this.ctx.disks.applyMountReport(node.id, input.diskMounts, input.unmountedDisks);
 		this.ctx.shares.applyNodeReport(node.id, input.shareMounts, input.unmountedShares);
 		if (input.volumeProfileResults?.length) this.ctx.disks.applyProfileResults(node.id, input.volumeProfileResults);
+		// Disk pools (D268) after the inventory: a mounted pool registers as a disk once it shows there.
+		if (input.poolStatus?.length) this.ctx.pools.applyStatus(node.id, input.poolStatus);
+		if (input.poolBenchResults?.length) this.ctx.pools.applyBenchResults(node.id, input.poolBenchResults);
 		if (input.links?.length) this.ctx.links.applySamples(node.id, input.links);
 		if (input.linkTestResults?.length) this.ctx.links.applyTestResults(node.id, input.linkTestResults);
 		// Custom domains go `active` once an edge reports serving their certificate.
@@ -1402,6 +1405,14 @@ export class NodeService {
 			placeholders,
 			workloads: workloadRows,
 			...releaseState.volumes(),
+			// Disk pools (D268): only while DISK_POOLS is on and the agent has `disk-pools`, so every
+			// other payload stays byte-identical; absent tells the agent to leave pools alone.
+			...(() => {
+				const pools = this.ctx.pools.desiredForNode(node);
+				if (pools === undefined) return {};
+				const poolBenchTasks = this.ctx.pools.benchTasksForNode(node.id);
+				return poolBenchTasks.length > 0 ? { pools, poolBenchTasks } : { pools };
+			})(),
 			linkProbes: this.ctx.links.probesForNode(node.id),
 			linkTests: this.ctx.links.testsForNode(node.id),
 			...(await releaseState.appVolumes()),

@@ -1,0 +1,20 @@
+[1m[15:09:44] seaweedfs (wan): install[0m
+[1m[15:09:47] seaweedfs: up[0m
+TARGET         SOURCE                FSTYPE         OPTIONS
+/mnt/seaweedfs 10.244.201.131:8888:/ fuse.seaweedfs rw,nosuid,nodev,relatime,user_id=0,group_id=0,default_permissions,allow_other,max_read=1048576
+[1m[15:10:03] WAN: +10 ms each way between nodes[0m
+[1m[15:10:05] seaweedfs: fio seqwrite[0m
+{"test": "seqwrite", "direct": false, "mbps": 63.4, "iops": 63, "lat_p50_us": 7111, "lat_p99_us": 51642, "fs": "seaweedfs", "profile": "wan", "target": "box"}
+[1m[15:11:12] seaweedfs: fio seqread[0m
+{"test": "seqread", "direct": false, "mbps": 179.5, "iops": 179, "lat_p50_us": 1827, "lat_p99_us": 94896, "fs": "seaweedfs", "profile": "wan", "target": "box"}
+[1m[15:11:38] seaweedfs: fio syncwrite[0m
+{"test": "syncwrite", "direct": false, "mbps": 0, "iops": 7, "lat_p50_us": 135266, "lat_p99_us": 250610, "fs": "seaweedfs", "profile": "wan", "target": "box"}
+[1m[15:12:09] seaweedfs: small files[0m
+{"test": "meta_mkdir", "ops": 316, "secs": 0.06, "fs": "seaweedfs", "profile": "wan", "target": "box"}
+{"test": "meta_create", "ops": 22, "secs": 453.65, "fs": "seaweedfs", "profile": "wan", "target": "box"}
+{"test": "meta_stat", "ops": 3504, "secs": 2.85, "fs": "seaweedfs", "profile": "wan", "target": "box"}
+{"test": "meta_read", "ops": 70, "secs": 143.29, "fs": "seaweedfs", "profile": "wan", "target": "box"}
+{"test": "meta_rename", "ops": 263, "secs": 37.97, "fs": "seaweedfs", "profile": "wan", "target": "box"}
+{"test": "meta_unlink", "ops": 328, "secs": 30.5, "fs": "seaweedfs", "profile": "wan", "target": "box"}
+{"test": "meta_create_fsync", "ops": 22, "lat_p50_ms": 31.29, "lat_p99_ms": 81.94, "fs": "seaweedfs", "profile": "wan", "target": "box"}
+[1m[15:23:34] teardown seaweedfs[0m

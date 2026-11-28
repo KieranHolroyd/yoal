@@ -1,0 +1,4 @@
+- name: Kill the brick process
+  ansible.builtin.shell: pkill -9 glusterfsd; true
+  when: inventory_hostname == fs_target_host
+  changed_when: true

@@ -368,7 +368,7 @@ describe('the §8 blueprint', () => {
 		setFlags(true);
 		const found = await problems(section8NoStandby.replace('target: azure-uksouth', 'target: elsewhere'));
 		expect(found).toEqual(expect.arrayContaining([
-			'databases.main.backups.target: Backups of "main" go to "azure-uksouth" (the org target), not "elsewhere". A database has no backup target of its own: make "elsewhere" this organisation\'s first backup target in Settings → Backups.',
+			'databases.main.backups.target: Backups of "main" go to "azure-uksouth" (the organisation\'s oldest target), not "elsewhere". Choose it for this database (yoal db backup-policy main --target elsewhere) or as the organisation\'s database default (yoal backup-target default databases elsewhere).',
 		]));
 	});
 });

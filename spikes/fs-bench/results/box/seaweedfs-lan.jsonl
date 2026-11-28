@@ -1,0 +1,12 @@
+{"test": "seqwrite", "direct": false, "mbps": 96.3, "iops": 96, "lat_p50_us": 7766, "lat_p99_us": 35914, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+{"test": "seqread", "direct": false, "mbps": 306.4, "iops": 306, "lat_p50_us": 2040, "lat_p99_us": 21627, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+{"test": "randread", "direct": true, "mbps": 4.2, "iops": 1067, "lat_p50_us": 2408, "lat_p99_us": 18743, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+{"test": "randwrite", "error": "fio exit 1", "fs": "seaweedfs", "profile": "lan", "target": "box"}
+{"test": "syncwrite", "direct": false, "mbps": 0, "iops": 10, "lat_p50_us": 100139, "lat_p99_us": 133693, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+{"test": "meta_mkdir", "ops": 215, "secs": 0.09, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+{"test": "meta_create", "ops": 100, "secs": 100.31, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+{"test": "meta_stat", "ops": 3636, "secs": 2.75, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+{"test": "meta_read", "ops": 456, "secs": 21.91, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+{"test": "meta_rename", "ops": 265, "secs": 37.74, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+{"test": "meta_unlink", "ops": 301, "secs": 33.27, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+{"test": "meta_create_fsync", "ops": 102, "lat_p50_ms": 9.17, "lat_p99_ms": 18.56, "fs": "seaweedfs", "profile": "lan", "target": "box"}

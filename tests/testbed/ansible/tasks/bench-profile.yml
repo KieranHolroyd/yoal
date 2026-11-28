@@ -1,0 +1,41 @@
+- name: "WAN profile: +{{ fsb_wan_ms }} ms each way"
+  ansible.builtin.include_role: { name: netem }
+  vars: { netem_state: present, netem_delay_ms: "{{ fsb_wan_ms }}" }
+  when: fsb_profile == 'wan' and inventory_hostname in tb_storage_hosts
+
+- name: Test directory
+  ansible.builtin.file: { path: "{{ fsb_variants[fsb_fs].mount }}/fsb", state: directory, mode: "0755" }
+  when: inventory_hostname == tb_client_host
+
+- name: fio
+  ansible.builtin.include_tasks: bench-fio.yml
+  loop: "{{ fsb_tests_wan if fsb_profile == 'wan' else fsb_tests_lan }}"
+  loop_control: { loop_var: fsb_test }
+
+- name: Small files
+  ansible.builtin.command: python3 /opt/fsb/meta.py {{ fsb_variants[fsb_fs].mount }}/fsb {{ fsb_meta_files }} {{ fsb_fsync_files }}
+  register: fsb_meta
+  when: inventory_hostname == tb_client_host
+  async: 10800
+  poll: 15
+  changed_when: false
+  failed_when: false   # partial output still counts; the phases that finished are kept
+
+- name: Record
+  ansible.builtin.include_tasks: record.yml
+  vars:
+    fsb_lines: "{{ hostvars[tb_client_host].fsb_profile_lines | default([]) + (hostvars[tb_client_host].fsb_meta.stdout_lines | default([])) }}"
+    fsb_file: "{{ fsb_fs }}-{{ fsb_profile }}"
+
+- name: Remove the fio file and reset lines
+  ansible.builtin.shell: /opt/fsb/fio.sh {{ fsb_variants[fsb_fs].mount }}/fsb 0 0 clean; true
+  when: inventory_hostname == tb_client_host
+  changed_when: false
+
+- name: Reset collected lines
+  ansible.builtin.set_fact: { fsb_profile_lines: [] }
+
+- name: Remove netem
+  ansible.builtin.include_role: { name: netem }
+  vars: { netem_state: absent }
+  when: fsb_profile == 'wan' and inventory_hostname in tb_storage_hosts

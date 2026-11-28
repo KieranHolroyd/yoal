@@ -31,6 +31,8 @@ env:
   CADDY_DNS_CLOUDFLARE_VERSION: 'v0.2.4'
   XCADDY_VERSION: 'v0.4.7'
   GO_VERSION: '1.24'
+  # yoal-pool (docs/POOLFS.md §7, D268): a static musl build, so one binary runs on any glibc.
+  RUST_VERSION: '1.100.1'
 
 jobs:
   plan:
@@ -233,6 +235,7 @@ jobs:
             --exclude='repo/tests' \
             --exclude='repo/docker' \
             --exclude='repo/spikes' \
+            --exclude='repo/crates' \
             --exclude='repo/apps/docs' \
             --exclude='repo/apps/usage' \
             --exclude='repo/apps/control-plane/tests' \
@@ -261,6 +264,64 @@ jobs:
         with:
           name: yoal-${{ matrix.arch }}
           path: yoal-*.tar.gz
+          compression-level: 0
+          retention-days: 7
+
+  # Disk pools (D268, docs/POOLFS.md §7): `yoal-pool` ships as its own signed artifact, never in
+  # the node bundle (every deployed helper refuses a bundle that is not exactly yoal-agent and
+  # yoal-helper). The helper downloads it only on nodes that are given a pool. Static (musl), so
+  # one binary runs on any distribution; exactly one entry, no paths, like the node bundle.
+  pool:
+    name: yoal-pool (${{ matrix.arch }})
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    defaults:
+      run:
+        working-directory: crates
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          sudo apt-get install -y musl-tools
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target "${{ matrix.target }}"
+          rustup default "$RUST_VERSION"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/target
+          key: yoal-pool-release-${{ env.RUST_VERSION }}-${{ matrix.target }}-${{ hashFiles('crates/Cargo.lock') }}
+      - name: Unit tests
+        run: cargo test --locked --release --target "${{ matrix.target }}" --bins
+      - name: Build
+        run: cargo build --locked --release --target "${{ matrix.target }}" -p yoal-pool
+      - name: Package
+        run: |
+          stage="$(mktemp -d)"
+          install -m 0755 "target/${{ matrix.target }}/release/yoal-pool" "$stage/yoal-pool"
+          "$stage/yoal-pool" --version
+          file "$stage/yoal-pool" | grep -q 'static'
+          tar -czf "../yoal-pool-${VERSION}-linux-${{ matrix.arch }}.tar.gz" -C "$stage" yoal-pool
+          test "$(tar -tzf "../yoal-pool-${VERSION}-linux-${{ matrix.arch }}.tar.gz")" = yoal-pool
+          ls -l ../yoal-pool-*.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yoal-pool-${{ matrix.arch }}
+          path: yoal-pool-*.tar.gz
           compression-level: 0
           retention-days: 7
 
@@ -351,7 +412,7 @@ jobs:
 
   publish:
     name: Sign and publish v${{ needs.plan.outputs.version }}
-    needs: [plan, test, build, cloud-shell-image-manifest]
+    needs: [plan, test, build, pool, cloud-shell-image-manifest]
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.plan.outputs.version }}

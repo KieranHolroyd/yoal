@@ -391,6 +391,8 @@ export class DiskService {
 	/** What is stored on a disk, as short phrases; empty means it can be removed. */
 	holds(row: DiskRow): string[] {
 		const out: string[] = [];
+		const pool = this.ctx.pools?.poolOfBranch(row.id) ?? this.ctx.pools?.poolOfDisk(row.id);
+		if (pool) out.push(`the disk pool ${pool}`);
 		const named = (label: string, items: Array<{ name: string }>) => {
 			for (const item of items.map((entry) => entry.name).sort()) out.push(`${label} ${item}`);
 		};
@@ -485,6 +487,9 @@ export class DiskService {
 		if (rows.length === 0) throw new NotFoundError(`Disk "${storage}"`);
 		if (rows.length > 1)
 			throw new ValidationError(`Disk "${storage}" exists on more than one node; place the service on the node that owns it.`);
+		const pool = this.ctx.pools?.poolOfBranch(rows[0]!.id);
+		if (pool)
+			throw new ValidationError(`Disk "${storage}" is part of the pool "${pool}"; place the service on the pool's disk instead.`);
 		return { kind, target: 'disk', disk: rows[0]!, chosen: true };
 	}
 
@@ -725,6 +730,60 @@ export class DiskService {
 		});
 	}
 
+	/**
+	 * Register a mounted disk pool as a disk on its primary node (D268): the pool becomes a storage
+	 * target like any disk, with the pool's tier. Null while the inventory does not show it yet.
+	 */
+	registerPool(input: { nodeId: string; poolId: string; name: string; tier: StorageTier; sourceKey: string }): DiskRow | null {
+		const node = this.ctx.db.select().from(nodes).where(eq(nodes.id, input.nodeId)).get();
+		if (!node) return null;
+		const existing = this.rowsForNode(node.id).find((row) => row.sourceKey === input.sourceKey);
+		if (existing) return existing;
+		const mounted = parseInventory(node.diskInventoryJson)?.mounts.some((mount) => mount.sourceKey === input.sourceKey);
+		if (!mounted) return null;
+		const row = this.register({
+			nodeId: node.id,
+			name: this.freeName(node.id, `pool-${input.name}`.slice(0, 40)),
+			sourceKey: input.sourceKey,
+			createdBy: 'system',
+			auditArgs: { pool: input.poolId },
+		});
+		this.ctx.db.update(disks).set({ tier: input.tier, tierSet: true }).where(eq(disks.id, row.id)).run();
+		return this.byId(row.id);
+	}
+
+	/** Set the tier of a pool's disk row when the pool's tier changes. */
+	setPoolTier(diskId: string, tier: StorageTier): void {
+		this.ctx.db.update(disks).set({ tier, tierSet: true, updatedAt: this.ctx.now() }).where(eq(disks.id, diskId)).run();
+	}
+
+	/**
+	 * A replicated pool failed over (docs/POOLFS.md §7.6): its disk row moves to the node that now
+	 * holds the writable copy. The pool is mounted at the same path on every member, so only the
+	 * node changes (and the name, should that node already use it). The caller moves what is stored
+	 * on it.
+	 */
+	movePoolDisk(diskId: string, nodeId: string): void {
+		const row = this.byId(diskId);
+		if (!row || row.nodeId === nodeId) return;
+		const name = this.rowsForNode(nodeId).some((other) => other.name === row.name) ? this.freeName(nodeId, row.name) : row.name;
+		this.ctx.db.update(disks).set({ nodeId, name, updatedAt: this.ctx.now() }).where(eq(disks.id, diskId)).run();
+		this.ctx.audit.record({
+			action: 'storage.disk.pool.follow',
+			resource: 'disk',
+			resourceId: diskId,
+			args: { name, from: row.nodeId, to: nodeId },
+			result: 'ok',
+		});
+		this.ctx.nodes.bump();
+	}
+
+	/** Drop a deleted pool's disk row; the caller has checked nothing is stored on it. */
+	forgetPoolDisk(diskId: string): void {
+		this.deleteRow(diskId);
+		this.ctx.nodes.bump();
+	}
+
 	/** Heartbeat: mount results for disks Yoal mounts, and unmounts the node finished. */
 	applyMountReport(nodeId: string, reports: DiskMountReport[] | undefined, unmounted: string[] | undefined): void {
 		const now = this.ctx.now();
@@ -818,7 +877,10 @@ export class DiskService {
 	}
 
 	private bestDisk(tier: StorageTier, nodeId: string, storageMb: number, localOnly: boolean): DiskRow | null {
+		// A disk inside a pool (D268) is the pool's; services go on the pool's own disk row.
+		const branches = this.ctx.pools?.branchDiskIds() ?? new Set<string>();
 		const usable = this.rowsForNode(nodeId)
+			.filter((row) => !branches.has(row.id))
 			.filter((row) => row.tier === tier && row.status === 'ready' && (!localOnly || !row.remote))
 			.filter((row) => fits(row, storageMb));
 		const free = (row: DiskRow) => row.freeBytes ?? Number.MAX_SAFE_INTEGER;

@@ -163,7 +163,7 @@ describe('backup targets', () => {
 		});
 	});
 
-	test('resolves resource → org → platform → local default', () => {
+	test('resolves request → org → platform → local default', () => {
 		const localOrg = core.backupTargets.create(owner, { name: 'org-local', kind: 'local', path: join(dir, 'x') });
 		// Same name is allowed in another org.
 		const otherLocal = core.backupTargets.create(other, { name: 'org-local', kind: 'local', path: join(dir, 'y') });
@@ -172,7 +172,7 @@ describe('backup targets', () => {
 		// The oldest org target is the default; a caller can name a newer one.
 		expect(core.backupTargets.resolveTarget('org_1')).toMatchObject({ source: 'org', target: { id: named.id } });
 		expect(core.backupTargets.resolveTarget('org_1', localOrg.target.id)).toMatchObject({
-			source: 'resource',
+			source: 'request',
 			target: { id: localOrg.target.id },
 		});
 		expect(core.backupTargets.resolveTarget('org_2')).toMatchObject({ source: 'org', target: { id: otherLocal.target.id } });

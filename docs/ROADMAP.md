@@ -246,6 +246,7 @@ Execution plan for the unbuilt phases, the gaps beyond them and the agent lanes:
 - [ ] C5: every ingress node a full edge, `dns-failover` driver, distributed certificates
 - [ ] C6: control-plane warm standby, Litestream follow, lease + epoch fencing, manual promote
 - [ ] C7: Postgres streaming replicas, read URLs, lag, manual promote/switchover, replica-based moves
+- [x] Read replicas as a first-class database feature (D256): `replicas`/`spread` on create, automatic placement on `replica add`, replication health on every surface, a dashboard Replicas tab with switchover
 - [ ] C8: automatic failover (control plane, Postgres), self-fencing, failover drills, chaos harness
 - [ ] C9: RustFS bucket replication, Litestream for SQLite apps, app-volume snapshot shipping, Yoal-served NFS
 - [ ] C10: MongoDB replica sets, Valkey/Redis and MySQL/MariaDB replicas

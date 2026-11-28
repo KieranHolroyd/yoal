@@ -156,6 +156,8 @@ export const databasePitrStatusSchema = z.object({
 	recoverableFrom: z.string().nullable(),
 	recoverableTo: z.string().nullable(),
 	windowCheckedAt: z.string().nullable(),
+	/** D255: the backup target holding the repository; null is the yoal.env repository. */
+	target: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
 });
 export type DatabasePitrStatus = z.infer<typeof databasePitrStatusSchema>;
 
@@ -240,6 +242,12 @@ export type DatabasePitrBackup = z.input<typeof databasePitrBackupSchema>;
 /** Enable/disable the WAL-archive policy for one database. */
 export const databasePitrPolicySchema = z.object({
 	enabled: z.boolean(),
+	/**
+	 * D255: the backup target (id or name) to keep the repository on when PITR is turned on. Omitted
+	 * uses the org's PITR default, else the platform's, else the yoal.env repository. A repository
+	 * cannot move while PITR is on: turn it off first.
+	 */
+	target: z.string().trim().min(1).max(100).optional(),
 });
 export type DatabasePitrPolicy = z.infer<typeof databasePitrPolicySchema>;
 

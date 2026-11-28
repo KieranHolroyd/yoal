@@ -1,0 +1,11 @@
+- name: Chunks below goal
+  ansible.builtin.shell: |
+    # porcelain: "AVA <goal> <safe> <unsafe> <lost>", "REP <goal> <missing 0> <missing 1> ..."
+    leil-admin chunks-health {{ saunafs_master_ip }} 9421 --porcelain |
+      awk '$1=="AVA" {s+=$4+$5} $1=="REP" {for (i=4; i<=NF; i++) s+=$i} END {print s+0}'
+  register: fs_health_out
+  when: inventory_hostname == tb_meta_host
+  changed_when: false
+- name: Healthy?
+  ansible.builtin.set_fact:
+    fs_healthy: "{{ hostvars[tb_meta_host].fs_health_out.stdout | default('1') | int == 0 }}"

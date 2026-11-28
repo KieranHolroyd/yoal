@@ -3,6 +3,7 @@ import type { NodeView } from '@yoal/core';
 import type { DiskView, NodeCapacityView, NodeRole, NodeRolloutView } from '@yoal/contracts';
 import { canViewPlatform } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
+import { createJoinCommand, parseRoles } from './_join.server.js';
 import { rolloutActions } from './_rollout.server.js';
 import {
 	failStatus,
@@ -64,7 +65,9 @@ export const load: PageServerLoad = ({ locals }) => {
 		/** A node's own services' logs are `platform` scopes: platform admins only (docs/LOGS.md §10.5). */
 		canReadPlatformLogs: !denied && canViewPlatform(principal) && principal.permissions.has('logs:read'),
 		/** The node region field shows only while YOAL_FEATURE_REGIONS is on (HA-PLAN H26). */
-		regionsEnabled: core.regions.enabled()
+		regionsEnabled: core.regions.enabled(),
+		/** For the high availability summary: `single` is off. */
+		haProfile: core.cluster.get().ha.profile
 	};
 };
 
@@ -72,25 +75,19 @@ export const actions: Actions = {
 	createToken: async ({ request, locals }) => {
 		const principal = locals.principal!;
 		const data = await request.formData();
-		const managed = formString(data, 'networkMode') !== 'external';
 		try {
-			// The first node to join becomes the edge; later ones are workers and need an address
-			// the edge can proxy to (see /nodes/vpn for the WireGuard walkthrough).
-			const hasEdge = core.nodes.list(principal).some((node) => node.mode === 'edge');
 			// The roles a join with this token may take (HA Wave 5); none ticked allows none.
-			const roles = data.getAll('roles').filter((value): value is string => typeof value === 'string') as NodeRole[];
-			const token = core.nodes.createJoinToken(principal, hasEdge ? undefined : 'edge', { roles });
-			const roleFlag = roles.length > 0 ? ` --roles ${roles.join(',')}` : '';
-			const command = hasEdge
-				? managed
-					? `curl -fsSL ${core.ctx.config.platformOrigin}/install/node.sh | sudo sh -s -- --token ${token.token} --name <name>${roleFlag}`
-					: `sudo yoal-agent join ${core.ctx.config.platformOrigin} --token ${token.token} --name <name> --public-address <tunnel-ip>:<port>${roleFlag}`
-				: `sudo yoal-agent join ${core.ctx.config.platformOrigin} --token ${token.token} --name edge`;
+			const join = createJoinCommand(principal, {
+				networkMode: formString(data, 'networkMode') === 'external' ? 'external' : 'yoal',
+				roles: parseRoles(data.getAll('roles')),
+				zone: formString(data, 'zone'),
+				name: formString(data, 'name')
+			});
 			return {
 				success: 'Join token created. It is single-use and expires in one hour.',
-				token: token.token,
-				command,
-				expiresAt: token.expiresAt
+				token: join.token,
+				command: join.command,
+				expiresAt: join.expiresAt
 			};
 		} catch (error) {
 			return fail(failStatus(error), toFormFailure(error));

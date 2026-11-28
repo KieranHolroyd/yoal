@@ -1,0 +1,31 @@
+# Hand-written inventory for machines you booted yourself (Terraform writes <name>.yml for you).
+# Host order is the role order: the first storage host is the client and metadata server, the
+# last (or the first `witness` host) is the tiebreaker. storage_ip is the address storage traffic
+# uses (a private network); it defaults to the default-route address.
+all:
+  vars:
+    ansible_user: ubuntu
+    testbed_name: example
+  children:
+    storage:
+      hosts:
+        node1:
+        node2:
+        node3:
+    testbed:
+      hosts:
+        node1:
+          ansible_host: 203.0.113.11
+          storage_ip: 10.0.0.11
+          data_disks:
+            - { name: ssd, device: /dev/disk/by-id/nvme-EXAMPLE_SSD, tier: ssd }
+            - { name: hdd, device: /dev/disk/by-id/ata-EXAMPLE_HDD, tier: hdd }
+        node2:
+          ansible_host: 203.0.113.12
+          storage_ip: 10.0.0.12
+          data_disks:
+            - { name: ssd, device: /dev/disk/by-id/nvme-EXAMPLE_SSD2, tier: ssd }
+        node3:
+          ansible_host: 203.0.113.13
+          storage_ip: 10.0.0.13
+          data_disks: []

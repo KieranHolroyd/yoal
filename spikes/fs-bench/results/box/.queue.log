@@ -1,0 +1,11 @@
+[14:45:25] start bench glusterfs
+[14:52:39] end bench glusterfs rc=0
+[14:52:39] start bench saunafs
+[14:52:43] end bench saunafs rc=1
+[14:52:43] start bench moosefs-durable
+[14:56:57] end bench moosefs-durable rc=0
+[14:56:57] start bench moosefs wan
+[15:09:44] end bench moosefs wan rc=0
+[15:09:44] start bench seaweedfs wan
+[15:23:48] end bench seaweedfs wan rc=0
+[15:23:48] start bench glusterfs wan

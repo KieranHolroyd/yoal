@@ -31,6 +31,10 @@ import { REGIONS_DOWNGRADE_NOTE, nodeRegionSchema } from './region.ts';
  *   `ClusterConfigService.update(cluster)` call, with `ha.profile` and `ha.applied` inside it (not a
  *   separate `HaService.setProfile`), so the profile and its settings change together or not at all.
  * The installer's `--profile ha` (§8 step 1) writes the same lines into `yoal.env` at install time.
+ * The dashboard's guided setup (D257) can queue those lines through the Settings → System helper
+ * (`configure`, section `system`), which writes `yoal.env` and restarts this control plane: still
+ * one flag store, still nothing written by `ha init`. It refuses while the plan turns
+ * `CONTROL_STANDBY` on and the arbiter check does not pass.
  *
  * **What `single` reverses.** `ha.applied` (`haProfileAppliedSchema`) records the flags the applied
  * profile turns on and each setting it changed, with its value before the first profile. `single`

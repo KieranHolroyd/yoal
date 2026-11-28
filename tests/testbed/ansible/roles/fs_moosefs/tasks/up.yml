@@ -1,0 +1,53 @@
+- name: Master
+  when: inventory_hostname == tb_meta_host
+  block:
+    - name: Config files from samples
+      ansible.builtin.shell: cd /etc/mfs && for f in *.sample; do [ -f "${f%.sample}" ] || cp "$f" "${f%.sample}"; done
+      changed_when: false
+    - name: Empty metadata
+      ansible.builtin.copy: { src: /var/lib/mfs/metadata.mfs.empty, dest: /var/lib/mfs/metadata.mfs, remote_src: true, force: false, owner: mfs, group: mfs, mode: "0644" }
+    - name: Start the master
+      ansible.builtin.systemd_service: { name: moosefs-master, state: started }
+- name: Chunkservers
+  when: inventory_hostname in tb_storage_hosts
+  block:
+    - name: Config files from samples
+      ansible.builtin.shell: cd /etc/mfs && for f in *.sample; do [ -f "${f%.sample}" ] || cp "$f" "${f%.sample}"; done
+      changed_when: false
+    - name: Chunkserver settings
+      ansible.builtin.lineinfile:
+        path: /etc/mfs/mfschunkserver.cfg
+        regexp: "^{{ item.k }} ="
+        line: "{{ item.k }} = {{ item.v }}"
+      loop:
+        - { k: MASTER_HOST, v: "{{ moosefs_master_ip }}" }
+        - { k: BIND_HOST, v: "{{ tb_storage_ip }}" }
+        - { k: HDD_FSYNC_BEFORE_CLOSE, v: "{{ 1 if moosefs_fsync | bool else 0 }}" }
+    - name: Chunk directory
+      ansible.builtin.file: { path: "{{ fsb_data_dir }}/mfs", state: directory, owner: mfs, group: mfs, mode: "0755" }
+    - name: mfshdd.cfg
+      ansible.builtin.copy: { dest: /etc/mfs/mfshdd.cfg, content: "{{ fsb_data_dir }}/mfs\n", mode: "0644" }
+    - name: Start the chunkserver
+      ansible.builtin.systemd_service: { name: moosefs-chunkserver, state: started }
+- name: Mount on the client
+  when: inventory_hostname == tb_client_host
+  block:
+    - name: Mount
+      ansible.builtin.shell: findmnt /mnt/moosefs >/dev/null || { mkdir -p /mnt/moosefs && mfsmount /mnt/moosefs -H {{ moosefs_master_ip }}; }
+      changed_when: true
+    - name: Wait for every chunkserver to register
+      ansible.builtin.shell: |
+        out=$(mfscli -H {{ moosefs_master_ip }} -n -SCS 2>/dev/null)
+        for ip in {{ tb_storage_hosts | map('extract', hostvars, 'tb_storage_ip') | join(' ') }}; do
+          grep -q "$ip" <<<"$out" || exit 1
+        done
+      args: { executable: /bin/bash }
+      register: cs
+      until: cs.rc == 0
+      retries: 30
+      delay: 2
+      changed_when: false
+    - name: Copies
+      ansible.builtin.command: mfssetsclass -r {{ moosefs_copies }} /mnt/moosefs
+      changed_when: true
+      failed_when: false

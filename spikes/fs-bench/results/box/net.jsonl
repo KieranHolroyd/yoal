@@ -1,0 +1,6 @@
+{"test":"net","from":1,"to":2,"rtt_ms":0.073,"gbps":30.74}
+{"test":"net","from":1,"to":3,"rtt_ms":0.077,"gbps":30.6}
+{"test":"net","from":2,"to":1,"rtt_ms":0.086,"gbps":30.62}
+{"test":"net","from":2,"to":3,"rtt_ms":0.080,"gbps":30.32}
+{"test":"net","from":3,"to":1,"rtt_ms":0.080,"gbps":29.72}
+{"test":"net","from":3,"to":2,"rtt_ms":0.083,"gbps":30.6}

@@ -793,6 +793,93 @@ export const diskProfiles = sqliteTable(
 	(t) => [index('volume_profiles_volume_idx').on(t.diskId, t.createdAt), index('volume_profiles_node_status_idx').on(t.nodeId, t.status)],
 );
 
+/** Disk pools (docs/POOLFS.md §7, D268, 0145): one `yoal-pool` filesystem over several disks. */
+export const diskPools = sqliteTable(
+	'disk_pools',
+	{
+		id: text('id').primaryKey(),
+		name: text('name').notNull(),
+		/** The tier the mounted pool counts as when it is a storage target. */
+		tier: text('tier', { enum: ['fast', 'bulk'] }).notNull().default('fast'),
+		state: text('state', { enum: ['pending', 'ready', 'degraded', 'failed', 'removing'] }).notNull().default('pending'),
+		message: text('message'),
+		/** The `yoal-pool` release the pool runs; moved only by an explicit upgrade. */
+		version: text('version').notNull(),
+		/** Bumped by every change that needs the daemons restarted. */
+		generation: integer('generation').notNull().default(1),
+		tieringJson: text('tiering_json').notNull(),
+		minFreeGb: integer('min_free_gb').notNull().default(10),
+		leaseSeconds: integer('lease_seconds').notNull().default(10),
+		syncTimeoutSeconds: integer('sync_timeout_seconds').notNull().default(5),
+		/** Cluster port on every member, unique per install (19940–19999). */
+		port: integer('port').notNull(),
+		/** Sealed cluster token; only `/api/agent/pool-state` opens it. */
+		tokenSealed: text('token_sealed'),
+		/** The disk row the mounted pool is registered as on its primary node. */
+		diskId: text('disk_id'),
+		/** A witness outside Yoal (0146): its name and IP address; it listens on `port`. */
+		witnessName: text('witness_name'),
+		witnessHost: text('witness_host'),
+		/** The member whose daemon holds the lease after a failover (0146); null = the configured primary. */
+		actingNodeId: text('acting_node_id'),
+		createdBy: text('created_by').notNull(),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [uniqueIndex('disk_pools_name_idx').on(t.name), uniqueIndex('disk_pools_port_idx').on(t.port)],
+);
+
+export const diskPoolMembers = sqliteTable(
+	'disk_pool_members',
+	{
+		poolId: text('pool_id').notNull(),
+		nodeId: text('node_id').notNull(),
+		role: text('role', { enum: ['primary', 'replica', 'witness'] }).notNull(),
+		mode: text('mode', { enum: ['sync', 'async'] }).notNull().default('async'),
+		network: text('network', { enum: ['overlay', 'private'] }).notNull().default('overlay'),
+		/** The node's last `PoolStatus` for this pool. */
+		statusJson: text('status_json'),
+		statusAt: integer('status_at'),
+	},
+	(t) => [primaryKey({ columns: [t.poolId, t.nodeId] }), index('disk_pool_members_node_idx').on(t.nodeId)],
+);
+
+/** A disk is in at most one pool; while it is, nothing else is placed on it directly. */
+export const diskPoolBranches = sqliteTable(
+	'disk_pool_branches',
+	{
+		diskId: text('disk_id').primaryKey(),
+		poolId: text('pool_id').notNull(),
+		nodeId: text('node_id').notNull(),
+		/** Leaving the pool: the daemon empties it, then the row goes (0146). */
+		draining: integer('draining', { mode: 'boolean' }).notNull().default(false),
+	},
+	(t) => [index('disk_pool_branches_pool_idx').on(t.poolId)],
+);
+
+/** Pool speed tests (D264): `disk` through the mount, `net` between two members. */
+export const diskPoolBenches = sqliteTable(
+	'disk_pool_benches',
+	{
+		id: text('id').primaryKey(),
+		poolId: text('pool_id').notNull(),
+		kind: text('kind', { enum: ['disk', 'net'] }).notNull(),
+		/** Disk: the node tested. Net: the node that measures. */
+		fromNodeId: text('from_node_id').notNull(),
+		/** Net: the node that listens. */
+		toNodeId: text('to_node_id'),
+		status: text('status', { enum: ['queued', 'running', 'succeeded', 'failed'] }).notNull().default('queued'),
+		/** Net: the listener's status (`queued` until it reports `running`). */
+		serveStatus: text('serve_status', { enum: ['queued', 'running', 'succeeded', 'failed'] }),
+		resultJson: text('result_json'),
+		error: text('error'),
+		requestedBy: text('requested_by').notNull(),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		finishedAt: integer('finished_at'),
+	},
+	(t) => [index('disk_pool_benches_pool_idx').on(t.poolId, t.createdAt)],
+);
+
 /** Default storage target per kind of service: `system`, `fast` or `bulk` (0083). */
 export const storageDefaults = sqliteTable('storage_defaults', {
 	kind: text('kind').primaryKey(),
@@ -925,6 +1012,8 @@ export const appVolumes = sqliteTable(
 		purgeRequestedAt: integer('purge_requested_at'),
 		/** Snapshot being restored into this (new) volume; null once the restore settled. */
 		restoreSnapshotId: text('restore_snapshot_id'),
+		/** Where this volume's snapshots go (0144, D255); null follows the org/platform defaults. */
+		backupTargetId: text('backup_target_id'),
 	},
 	(t) => [
 		uniqueIndex('app_volumes_project_name_idx').on(t.projectId, t.name),
@@ -1438,6 +1527,8 @@ export const databases = sqliteTable(
 		lastBackupAt: integer('last_backup_at'),
 		lastBackupStatus: text('last_backup_status', { enum: ['pending', 'running', 'ok', 'failed'] }),
 		lastBackupError: text('last_backup_error'),
+		/** Where this database's dumps go (0144, D255); null follows the org/platform defaults. */
+		backupTargetId: text('backup_target_id'),
 		lastVerifiedAt: integer('last_verified_at'),
 		/** Backup being restored into this database; cleared when the node reports success. */
 		pendingRestoreId: text('pending_restore_id'),
@@ -2453,6 +2544,9 @@ export const databasePitr = sqliteTable(
 		recoverableFromAt: integer('recoverable_from_at'),
 		recoverableToAt: integer('recoverable_to_at'),
 		windowCheckedAt: integer('window_checked_at'),
+		/** Target holding the pgBackRest repository (0144, D255); null is the yoal.env repository. */
+		targetId: text('target_id'),
+		targetName: text('target_name'),
 		createdAt: integer('created_at').notNull().$defaultFn(now),
 		updatedAt: integer('updated_at').notNull().$defaultFn(now),
 	},
@@ -3185,6 +3279,8 @@ export const k8sClusters = sqliteTable(
 		nextBackupAt: integer('next_backup_at'),
 		lastBackupAt: integer('last_backup_at'),
 		lastBackupStatus: text('last_backup_status'),
+		/** Where this cluster's snapshots go (0144, D255); null follows the org/platform defaults. */
+		backupTargetId: text('backup_target_id'),
 		previousRelease: text('previous_release'),
 		upgradeStartedAt: integer('upgrade_started_at'),
 		upgradeMessage: text('upgrade_message'),
@@ -3790,4 +3886,22 @@ export const logArchiveDays = sqliteTable(
 		exportedAt: integer('exported_at').notNull(),
 	},
 	(t) => [primaryKey({ columns: [t.orgId, t.day] })],
+);
+
+/**
+ * Default backup target per service (0144, D255). A null `orgId` is the platform default; `service`
+ * is `all` or one of `backupServices` (@yoal/contracts). Resolution: request → resource → org
+ * service → org `all` → org oldest → platform service → platform `all` → platform oldest → platform
+ * object store.
+ */
+export const backupTargetDefaults = sqliteTable(
+	'backup_target_defaults',
+	{
+		orgId: text('org_id'),
+		service: text('service').notNull(),
+		targetId: text('target_id').notNull(),
+		updatedBy: text('updated_by'),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [index('backup_target_defaults_target_idx').on(t.targetId)],
 );

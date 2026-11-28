@@ -1,0 +1,22 @@
+[1m[15:23:48] glusterfs (wan): install[0m
+UUID					Hostname      	State
+0bc86560-1f09-4aac-a776-effdc566a0e1	10.244.201.201	Connected 
+4fadcd85-3d2e-4d15-95c4-9728f99765a3	10.244.201.41 	Connected 
+d4617b35-d24e-498b-98b6-1ed70493c883	localhost     	Connected 
+[1m[15:23:54] glusterfs: up[0m
+TARGET         SOURCE              FSTYPE         OPTIONS
+/mnt/glusterfs 10.244.201.131:/fsb fuse.glusterfs rw,relatime,user_id=0,group_id=0,default_permissions,allow_other,max_read=131072
+[1m[15:23:59] WAN: +10 ms each way between nodes[0m
+[1m[15:24:01] glusterfs: fio seqwrite[0m
+{"test": "seqwrite", "direct": false, "mbps": 49.2, "iops": 49, "lat_p50_us": 20316, "lat_p99_us": 24248, "fs": "glusterfs", "profile": "wan", "target": "box"}
+[1m[15:25:28] glusterfs: fio seqread[0m
+{"test": "seqread", "direct": false, "mbps": 263.8, "iops": 264, "lat_p50_us": 3260, "lat_p99_us": 8356, "fs": "glusterfs", "profile": "wan", "target": "box"}
+[1m[15:25:46] glusterfs: fio syncwrite[0m
+{"test": "syncwrite", "direct": false, "mbps": 0.1, "iops": 21, "lat_p50_us": 46924, "lat_p99_us": 50594, "fs": "glusterfs", "profile": "wan", "target": "box"}
+[1m[15:26:18] glusterfs: small files[0m
+{"test": "meta_mkdir", "ops": 14, "secs": 1.4, "fs": "glusterfs", "profile": "wan", "target": "box"}
+{"test": "meta_create", "ops": 6, "secs": 1544.51, "fs": "glusterfs", "profile": "wan", "target": "box"}
+{"test": "meta_stat", "ops": 36, "secs": 280.9, "fs": "glusterfs", "profile": "wan", "target": "box"}
+{"test": "meta_read", "ops": 36, "secs": 280.97, "fs": "glusterfs", "profile": "wan", "target": "box"}
+{"test": "meta_rename", "ops": 9, "secs": 1143.21, "fs": "glusterfs", "profile": "wan", "target": "box"}
+[1m[16:23:22] teardown glusterfs[0m

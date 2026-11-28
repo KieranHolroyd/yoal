@@ -34,6 +34,7 @@ import {
 	type DatabaseFailoverStage,
 	type DatabaseFailoverView,
 	type DatabaseReplicaCreate,
+	type DatabaseReplicaSpread,
 	type DatabaseReplicaLink,
 	type DatabaseReplicaMode,
 	type DatabaseReplicaPromote,
@@ -68,6 +69,7 @@ import type {
 	FailoverStageOutcome,
 } from './failover-service.ts';
 import { resolvePlacement } from './placement.ts';
+import { pickReplicaNodes, replicaFleet } from './database-replica-placement.ts';
 import { crossRegionPromotionRefusal, syncTargetRefusal } from './regions.ts';
 import { newId, parseJson, randomBytes, sha256Hex } from './util.ts';
 
@@ -144,9 +146,7 @@ export class DatabaseReplicaService {
 		this.ctx.moves.assertNotMoving(database);
 		if (this.activeFailover(database.id))
 			throw new ConflictError(`"${database.name}" is failing over; wait for the promotion to finish.`);
-		const node = this.ctx.db.select().from(nodes).where(eq(nodes.id, input.node)).get()
-			?? this.ctx.db.select().from(nodes).where(eq(nodes.name, input.node)).get();
-		if (!node) throw new NotFoundError('Node');
+		const node = input.node !== undefined ? this.namedNode(input.node) : this.autoNode(database, input);
 		if (node.status !== 'online') throw new ConflictError(`"${node.name}" is ${node.status}.`);
 		if (
 			this.pitrEnabled(database.id) &&
@@ -209,12 +209,52 @@ export class DatabaseReplicaService {
 			action: 'database.replica.add',
 			resource: 'database',
 			resourceId: database.id,
-			args: { name: database.name, replicaId: view.id, node: node.id, mode: input.mode, disk: disk?.name ?? null, sameNode },
+			args: {
+				name: database.name,
+				replicaId: view.id,
+				node: node.id,
+				mode: input.mode,
+				disk: disk?.name ?? null,
+				sameNode,
+				...(input.node === undefined ? { placed: input.spread ?? 'node' } : {}),
+			},
 			result: 'ok',
 		});
 		this.ctx.endpoints.reconcileForDatabase(database.id);
 		this.ctx.projects.bump(database.orgId);
 		return view;
+	}
+
+	private namedNode(ref: string): typeof nodes.$inferSelect {
+		const node = this.ctx.db.select().from(nodes).where(eq(nodes.id, ref)).get()
+			?? this.ctx.db.select().from(nodes).where(eq(nodes.name, ref)).get();
+		if (!node) throw new NotFoundError('Node');
+		return node;
+	}
+
+	/**
+	 * The node a replica goes on when none is named (D256): the shared placement rule, one replica,
+	 * never the primary's node. The refusal names what the fleet lacks.
+	 */
+	private autoNode(database: DatabaseRow, input: { spread?: DatabaseReplicaSpread; storage?: string }): typeof nodes.$inferSelect {
+		const all = this.rowsFor(database.id);
+		const picked = pickReplicaNodes(this.ctx, {
+			row: database,
+			nodes: replicaFleet(this.ctx),
+			liveReplicas: all.filter((row) => !row.removingAt).map((row) => row.nodeId),
+			removingOn: all.filter((row) => row.removingAt).map((row) => row.nodeId),
+			count: 1,
+			spread: input.spread,
+			memoryMb: database.memoryMb,
+			pitr: this.pitrEnabled(database.id),
+			...(input.storage !== undefined ? { storage: input.storage } : {}),
+		});
+		const chosen = picked.nodes[0];
+		if (!chosen)
+			throw new ValidationError(
+				`No node can take a replica of "${database.name}": ${picked.problem ?? 'no eligible node.'} Name one with \`node\` (the primary's own node adds read capacity only).`,
+			);
+		return this.namedNode(chosen.id);
 	}
 
 	/**

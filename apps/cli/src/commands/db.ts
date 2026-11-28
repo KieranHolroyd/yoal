@@ -51,7 +51,8 @@ Commands:
   backup <name>|--all          Take a backup now (--pin keeps it past retention); --all backs up every database
   backup-delete <name> <id>    Delete one backup artifact
   restore-backup <name> <id>   Restore a backup into a new database (--as <new-name>)
-  backup-policy <name>         Show or change the schedule and retention
+  backup-policy <name>         Show or change the schedule, retention and backup target
+                               (--schedule, --retention, --enable/--disable, --target <t>|default)
   pitr <name>                  Point-in-time recovery status; --enable / --disable (PostgreSQL 18)
   pitr-backup <name>           Take a PITR base backup now (--type full|diff|incr)
   restore-to <name>            Restore to a moment into a new database (--time <ISO> --as <new-name>)
@@ -83,6 +84,9 @@ Create options:
                                (repeatable; postgres only)
       --standby-region <name>  Keep an async replica in this region that is never promoted
                                automatically (postgres only; needs YOAL_FEATURE_REGIONS)
+      --replicas <n>           Add n streaming read replicas with the database, each on another
+                               data node (postgres only; nothing is created if they don't fit)
+      --spread <node|zone>     Put each replica on another node (default) or in another zone
 
 Update options:
       --memory <size>, --cpus <n>, --storage <size>
@@ -136,6 +140,8 @@ const createFlags: FlagSpec = {
 	pooler: { type: 'boolean' },
 	extension: { type: 'string', multiple: true },
 	'standby-region': { type: 'string' },
+	replicas: { type: 'string' },
+	spread: { type: 'string' },
 };
 
 const attachFlags: FlagSpec = {
@@ -175,6 +181,7 @@ const backupPolicyFlags: FlagSpec = {
 	retention: { type: 'string' },
 	enable: { type: 'boolean' },
 	disable: { type: 'boolean' },
+	target: { type: 'string' },
 };
 const rotateFlags: FlagSpec = { ...baseFlags, monitor: { type: 'boolean' } };
 const restartFlags: FlagSpec = { ...baseFlags, pooler: { type: 'boolean' }, all: { type: 'boolean' } };
@@ -320,6 +327,18 @@ async function createDatabase(argv: string[]): Promise<void> {
 	if (extensions.length > 0) input.extensions = extensions;
 	const standbyRegion = args.string('standby-region');
 	if (standbyRegion) input.standbyRegion = standbyRegion;
+	const replicas = args.string('replicas');
+	if (replicas !== undefined) {
+		const count = Number(replicas);
+		if (!Number.isInteger(count) || count < 0 || count > 5) throw new UsageError('--replicas must be a whole number from 0 to 5.');
+		input.replicas = count;
+	}
+	const spread = args.string('spread');
+	if (spread !== undefined) {
+		if (spread !== 'node' && spread !== 'zone') throw new UsageError('--spread must be node or zone.');
+		if (!input.replicas) throw new UsageError('--spread places read replicas; pass --replicas <n> too.');
+		input.spread = spread;
+	}
 
 	const client = await authenticatedClient();
 	const { database, raw } = await client.createDatabase(input);
@@ -333,8 +352,13 @@ async function createDatabase(argv: string[]): Promise<void> {
 		console.log(
 			`Attached to ${attached.projectSlug} as ${attached.envPrefix}: it receives ${attached.envNames.join(', ')} at its next activation.`,
 		);
+	if (database.replicaCount)
+		console.log(
+			`Added ${database.replicaCount} read replica${database.replicaCount === 1 ? '' : 's'}: each copies the primary once it is running, then streams.`,
+		);
 	const steps = [
 		`Follow it:    yoal db info ${database.name}`,
+		...(database.replicaCount ? [`Replicas:     yoal db replica list ${database.name}`] : []),
 		...(attached ? [] : [`Attach:       yoal db attach ${database.name} --project <slug>`]),
 		`Connect:      yoal db credentials ${database.name}`,
 	];
@@ -809,7 +833,10 @@ async function backupPolicy(argv: string[]): Promise<void> {
 	if (!parsed) return;
 	const { args, name } = parsed;
 	const retentionRaw = args.string('retention');
-	const patch: { enabled?: boolean; schedule?: string; retentionDays?: number } = {};
+	const patch: { enabled?: boolean; schedule?: string; retentionDays?: number; target?: string | null } = {};
+	// D255: `--target default` follows the org's database default again.
+	const target = args.string('target');
+	if (target !== undefined) patch.target = target === 'default' ? null : target;
 	const schedule = args.string('schedule');
 	if (schedule) patch.schedule = schedule;
 	if (retentionRaw) {

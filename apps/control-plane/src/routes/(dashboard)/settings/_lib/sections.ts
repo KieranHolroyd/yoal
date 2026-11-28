@@ -45,7 +45,8 @@ import type { Permission } from '@yoal/contracts';
  * - integrations: outside services this org connects to (GitHub, GitLab/Gitea/Forgejo, registries, backup targets);
  * - observability: where logs and metrics go (an org's drains, then the platform's stores);
  * - platform: install-wide services and policy (addresses, notifications, mail, assistant);
- * - infrastructure: how nodes cluster, fail over and store data;
+ * - infrastructure: how machines fail over and store data, most-used first (high availability,
+ *   storage) and the advanced cluster tunables last;
  * - operations: keeping the install healthy (backups, upgrades, clean-up).
  *
  * Visibility is per section, so a member who is not a platform admin simply sees fewer groups. The
@@ -468,31 +469,11 @@ export const SECTIONS: Section[] = [
 		ownerOnly: true
 	},
 	{
-		id: 'clustering',
-		group: 'infrastructure',
-		label: 'Clustering',
-		summary: 'Overlay addressing, endpoint ports, replica and failover limits, and share mounts.',
-		href: '/(dashboard)/settings/clustering',
-		path: '/settings/clustering',
-		icon: NetworkIcon,
-		platform: 'administer'
-	},
-	{
-		// docs/KUBERNETES.md §3: the optional node component and trusted-tier grants.
-		id: 'kubernetes',
-		group: 'infrastructure',
-		label: 'Kubernetes',
-		summary: 'Install the optional Kubernetes component on nodes, and grant orgs the trusted tier.',
-		href: '/(dashboard)/settings/kubernetes' as unknown as SectionHref,
-		path: '/settings/kubernetes',
-		icon: ShipWheelIcon,
-		platform: 'administer'
-	},
-	{
 		id: 'high-availability',
 		group: 'infrastructure',
 		label: 'High availability',
-		summary: 'Ingress driver, failover hold-downs and ingress-node readiness.',
+		summary:
+			'Keep serving when a machine is lost: a guided setup, what is in force, drills and failover history.',
 		href: '/(dashboard)/settings/high-availability',
 		path: '/settings/high-availability',
 		icon: WaypointsIcon,
@@ -519,6 +500,29 @@ export const SECTIONS: Section[] = [
 		path: '/settings/shares',
 		icon: FolderTreeIcon,
 		platform: 'storage'
+	},
+	{
+		// docs/KUBERNETES.md §3: the optional node component and trusted-tier grants.
+		id: 'kubernetes',
+		group: 'infrastructure',
+		label: 'Kubernetes',
+		summary: 'Install the optional Kubernetes component on nodes, and grant orgs the trusted tier.',
+		href: '/(dashboard)/settings/kubernetes' as unknown as SectionHref,
+		path: '/settings/kubernetes',
+		icon: ShipWheelIcon,
+		platform: 'administer'
+	},
+	{
+		// Tunables most installs never touch, so it sits last in its group.
+		id: 'clustering',
+		group: 'infrastructure',
+		label: 'Clustering',
+		summary:
+			'Advanced: how machines network with each other and follow new releases, and the raw cluster configuration.',
+		href: '/(dashboard)/settings/clustering',
+		path: '/settings/clustering',
+		icon: NetworkIcon,
+		platform: 'administer'
 	},
 	{
 		id: 'backups',

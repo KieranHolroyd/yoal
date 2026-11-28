@@ -1,0 +1,4 @@
+- name: Kill the volume server
+  ansible.builtin.command: systemctl kill -s KILL fsb-weed-volume
+  when: inventory_hostname == fs_target_host
+  changed_when: true

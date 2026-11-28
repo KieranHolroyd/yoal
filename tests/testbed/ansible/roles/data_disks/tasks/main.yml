@@ -1,0 +1,11 @@
+- name: Format and mount each data disk
+  ansible.builtin.include_tasks: disk.yml
+  loop: "{{ data_disks | default([]) }}"
+  loop_control:
+    loop_var: disk
+    index_var: disk_idx
+    label: "{{ disk.name }} -> /srv/d{{ disk_idx + 1 }}"
+
+- name: Record data mounts
+  ansible.builtin.set_fact:
+    tb_data_mounts: "{{ range(1, (data_disks | default([]) | length) + 1) | map('regex_replace', '^', '/srv/d') | list }}"

@@ -1,0 +1,23 @@
+[1m[14:22:42] seaweedfs (lan): install[0m
+[1m[14:22:44] seaweedfs: up[0m
+TARGET         SOURCE                FSTYPE         OPTIONS
+/mnt/seaweedfs 10.244.201.131:8888:/ fuse.seaweedfs rw,nosuid,nodev,relatime,user_id=0,group_id=0,default_permissions,allow_other,max_read=1048576
+[1m[14:23:01] seaweedfs: fio seqwrite[0m
+{"test": "seqwrite", "direct": false, "mbps": 96.3, "iops": 96, "lat_p50_us": 7766, "lat_p99_us": 35914, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+[1m[14:23:46] seaweedfs: fio seqread[0m
+{"test": "seqread", "direct": false, "mbps": 306.4, "iops": 306, "lat_p50_us": 2040, "lat_p99_us": 21627, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+[1m[14:24:02] seaweedfs: fio randread[0m
+{"test": "randread", "direct": true, "mbps": 4.2, "iops": 1067, "lat_p50_us": 2408, "lat_p99_us": 18743, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+[1m[14:24:36] seaweedfs: fio randwrite[0m
+{"test": "randwrite", "error": "fio exit 1", "fs": "seaweedfs", "profile": "lan", "target": "box"}
+[1m[14:41:30] seaweedfs: fio syncwrite[0m
+{"test": "syncwrite", "direct": false, "mbps": 0, "iops": 10, "lat_p50_us": 100139, "lat_p99_us": 133693, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+[1m[14:42:02] seaweedfs: small files[0m
+{"test": "meta_mkdir", "ops": 215, "secs": 0.09, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+{"test": "meta_create", "ops": 100, "secs": 100.31, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+{"test": "meta_stat", "ops": 3636, "secs": 2.75, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+{"test": "meta_read", "ops": 456, "secs": 21.91, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+{"test": "meta_rename", "ops": 265, "secs": 37.74, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+{"test": "meta_unlink", "ops": 301, "secs": 33.27, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+{"test": "meta_create_fsync", "ops": 102, "lat_p50_ms": 9.17, "lat_p99_ms": 18.56, "fs": "seaweedfs", "profile": "lan", "target": "box"}
+[1m[14:45:24] teardown seaweedfs[0m

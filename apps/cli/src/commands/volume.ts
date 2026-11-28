@@ -24,6 +24,8 @@ Commands:
   list                         List a project's volumes (the default)
   show <name>                  Usage, attachments and recent snapshots of one volume
   create <name>                Create a volume with a size quota
+  update <name>                Grow it (--size), rename it (--name) or choose where its snapshots go
+                               (--backup-target <t>, or \`default\` to follow the org's defaults)
   attach <name>                Mount a volume into the project's workload
   detach <name>                Unmount it; the data is untouched
   delete <name>                Soft-delete it (refused while attached; data kept 7 days)
@@ -50,7 +52,8 @@ Attach/detach options:
 Snapshot options:
   -p, --project <slug>         Project that owns the volume (required)
       --label <text>           A note to find it by later
-      --target <name>          Backup target (default: the org's, then the platform's)
+      --target <name>          Backup target (default: the volume's own, then the org's app-volume
+                               default, then the platform's; see \`yoal backup-target defaults\`)
       --pin                    Mark it pinned
       --no-quiesce             Copy without pausing the writer (may be inconsistent)
 
@@ -105,6 +108,12 @@ const detachFlags: FlagSpec = {
 };
 
 const deleteFlags: FlagSpec = { ...projectFlags, yes: { type: 'boolean', short: 'y' } };
+const updateFlags: FlagSpec = {
+	...projectFlags,
+	name: { type: 'string' },
+	size: { type: 'string' },
+	'backup-target': { type: 'string' },
+};
 
 const snapshotFlags: FlagSpec = {
 	...projectFlags,
@@ -122,6 +131,7 @@ const subcommands: Record<string, (argv: string[]) => Promise<void>> = {
 	show: showVolume,
 	get: showVolume,
 	create: createVolume,
+	update: updateVolume,
 	snapshot: snapshotVolume,
 	snapshots: listSnapshots,
 	restore: restoreVolume,
@@ -208,6 +218,28 @@ async function showVolume(argv: string[]): Promise<void> {
 	const project = projectOf(args);
 	const client = await authenticatedClient();
 	const { volume, raw } = await client.getVolume(project, name);
+	if (args.boolean('json')) {
+		printJson(raw);
+		return;
+	}
+	console.log(volumeDetails(volume));
+}
+
+async function updateVolume(argv: string[]): Promise<void> {
+	const parsed = parseNamed(argv, updateFlags, 'update');
+	if (!parsed) return;
+	const { args, name } = parsed;
+	const project = projectOf(args);
+	const input: { name?: string; sizeMb?: number; backupTarget?: string | null } = {};
+	const rename = args.string('name');
+	if (rename) input.name = rename;
+	const size = args.string('size');
+	if (size) input.sizeMb = parseMegabytes(size, '--size');
+	const target = args.string('backup-target');
+	if (target !== undefined) input.backupTarget = target === 'default' ? null : target;
+	if (Object.keys(input).length === 0) throw new UsageError('Nothing to update: pass --size, --name or --backup-target.');
+	const client = await authenticatedClient();
+	const { volume, raw } = await client.updateVolume(project, name, input);
 	if (args.boolean('json')) {
 		printJson(raw);
 		return;

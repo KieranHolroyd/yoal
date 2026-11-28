@@ -147,6 +147,8 @@ export interface KubernetesUpdateInput {
 	servers?: 3;
 	backupHours?: number;
 	backupRetentionDays?: number;
+	/** D255: a backup target id or name for snapshots; null follows the defaults. */
+	backupTarget?: string | null;
 	shipper?: boolean;
 	logRetentionDays?: number;
 }

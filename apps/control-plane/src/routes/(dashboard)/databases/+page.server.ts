@@ -58,6 +58,8 @@ export const load: PageServerLoad = ({ locals, url }) => {
 		trash: all.filter((database) => database.deletedAt),
 		capacity,
 		projects,
+		/** The create form offers up to this many read replicas (database.maxReplicas). */
+		maxReplicas: core.ctx.cluster.get().database.maxReplicas,
 		engine: databaseEngineRegistry.postgres,
 		/** Every engine the create form offers, in registry order (Postgres first). */
 		engines: databaseEngines.map((engine) => databaseEngineRegistry[engine]),
@@ -79,7 +81,9 @@ export const actions: Actions = {
 			storageMb: formString(data, 'storageMb'),
 			storage: formString(data, 'storage'),
 			project: formString(data, 'project'),
-			envPrefix: formString(data, 'envPrefix').toUpperCase()
+			envPrefix: formString(data, 'envPrefix').toUpperCase(),
+			replicas: formString(data, 'replicas'),
+			spread: formString(data, 'spread')
 		};
 
 		const engine = (databaseEngines as readonly string[]).includes(values.engine)
@@ -98,7 +102,14 @@ export const actions: Actions = {
 			storage: values.storage || undefined,
 			project: values.project || undefined,
 			// Empty: the engine's default prefix (DATABASE, MONGODB or REDIS).
-			envPrefix: values.project ? values.envPrefix || databaseEngineRegistry[engine].defaultEnvPrefix : undefined
+			envPrefix: values.project ? values.envPrefix || databaseEngineRegistry[engine].defaultEnvPrefix : undefined,
+			// D256: read replicas placed with the database (PostgreSQL only; the form hides them otherwise).
+			...(engine === 'postgres' && values.replicas && values.replicas !== '0'
+				? {
+						replicas: Number(values.replicas),
+						spread: values.spread === 'zone' ? ('zone' as const) : ('node' as const)
+					}
+				: {})
 		};
 		const parsed = databaseCreateSchema.safeParse(input);
 		if (!parsed.success) {

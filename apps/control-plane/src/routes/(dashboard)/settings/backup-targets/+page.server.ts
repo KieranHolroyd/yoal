@@ -10,6 +10,7 @@ export const load: PageServerLoad = ({ locals }) => {
 		error(403, 'You need permission to read databases to see backup targets.');
 	return {
 		targets: core.backupTargets.list(principal),
+		locations: core.backupTargets.locations(principal),
 		canEdit: hasPermission(principal, 'database:update'),
 		canPlatform: core.ctx.platformIam.canAdminister(principal)
 	};
@@ -73,13 +74,35 @@ export const actions: Actions = {
 		}
 	},
 
+	/** D255: set or clear one service's default (`target` empty clears it). */
+	setDefault: async ({ request, locals }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const target = string(data, 'target');
+		try {
+			core.backupTargets.setDefault(principal, {
+				service: string(data, 'service'),
+				target: target === '' ? null : target,
+				platform: data.get('platform') === '1'
+			});
+			return {
+				success:
+					target === ''
+						? 'Default cleared.'
+						: 'Default saved. The next backup goes there; existing backups stay put.'
+			};
+		} catch (cause) {
+			return fail(400, { message: (cause as Error).message });
+		}
+	},
+
 	remove: async ({ request, locals }) => {
 		const principal = locals.principal!;
 		const id = string(await request.formData(), 'id');
 		try {
 			core.backupTargets.delete(principal, id);
 			// Refused while backups were written to it; the CLI/REST `force` path is deliberate.
-			return { success: 'Backup target deleted. It held no backups.' };
+			return { success: 'Backup target deleted. It held no backups and nothing chose it.' };
 		} catch (cause) {
 			return fail(400, { message: (cause as Error).message });
 		}

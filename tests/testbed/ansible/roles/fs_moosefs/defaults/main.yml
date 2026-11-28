@@ -1,0 +1,5 @@
+# MooseFS 4 CE. moosefs_fsync sets HDD_FSYNC_BEFORE_CLOSE on the chunkservers (MooseFS ships 0:
+# a client fsync returns once the copies are in chunkserver memory).
+moosefs_fsync: "{{ fsb_opts.fsync | default(false) }}"
+moosefs_copies: "{{ fsb_copies | default(2) }}"
+moosefs_master_ip: "{{ hostvars[tb_meta_host].tb_storage_ip }}"

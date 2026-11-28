@@ -1,0 +1,69 @@
+# One filesystem: install, fresh up, every profile, optional node-loss test, always down.
+# Steps run on every host; a failure on any host stops the filesystem for all of them (a node that
+# drops out would otherwise leave the rest benchmarking without it).
+- name: "{{ fsb_fs }}: known?"
+  ansible.builtin.assert:
+    that: fsb_fs in fsb_variants
+    fail_msg: "unknown filesystem {{ fsb_fs }}; known: {{ fsb_variants.keys() | join(', ') }}"
+  run_once: true
+
+- name: "{{ fsb_fs }}: reset per-filesystem state"
+  ansible.builtin.set_fact:
+    fsb_step_error: ""
+    fsb_profile_lines: []
+    fsb_meta: {}
+
+- name: "{{ fsb_fs }}: set up"
+  block:
+    - name: Install
+      ansible.builtin.include_tasks: fs-action.yml
+      vars: { fs_action: install }
+    - name: Clear leftovers
+      ansible.builtin.include_tasks: fs-action.yml
+      vars: { fs_action: down }
+    - name: Up
+      ansible.builtin.include_tasks: fs-action.yml
+      vars: { fs_action: up }
+  rescue:
+    - name: Remember the failure
+      ansible.builtin.set_fact:
+        fsb_step_error: "setup: {{ ansible_failed_task.name | default('?') }} on {{ inventory_hostname }}: {{ ansible_failed_result.msg | default('failed') }}"
+
+- name: "{{ fsb_fs }}: did every host get through setup?"
+  ansible.builtin.set_fact:
+    fsb_errors: "{{ ansible_play_hosts | map('extract', hostvars, 'fsb_step_error') | select | list }}"
+
+- name: "{{ fsb_fs }}: benchmark"
+  when: fsb_errors | length == 0
+  block:
+    - name: Profiles
+      ansible.builtin.include_tasks: bench-profile.yml
+      loop: "{{ fsb_profiles }}"
+      loop_control: { loop_var: fsb_profile }
+    - name: Node-loss test
+      ansible.builtin.include_tasks: fail.yml
+      when: fsb_fail | bool and (playbook_dir ~ '/roles/' ~ fsb_variants[fsb_fs].role ~ '/tasks/stop.yml') is file
+  rescue:
+    - name: Remember the failure
+      ansible.builtin.set_fact:
+        fsb_errors: "{{ ['run: ' ~ (ansible_failed_task.name | default('?')) ~ ' on ' ~ inventory_hostname ~ ': ' ~ (ansible_failed_result.msg | default('failed'))] }}"
+
+- name: "{{ fsb_fs }}: record errors"
+  ansible.builtin.include_tasks: record.yml
+  vars:
+    fsb_lines: "{{ ansible_play_hosts | map('extract', hostvars, 'fsb_errors') | flatten | unique | map('community.general.dict_kv', 'error') | map('combine', {'test': 'setup'}) | map('to_json') | list }}"
+    fsb_file: "{{ fsb_fs }}-error"
+  when: ansible_play_hosts | map('extract', hostvars, 'fsb_errors') | flatten | length > 0
+
+- name: "{{ fsb_fs }}: tear down"
+  block:
+    - name: Remove netem
+      ansible.builtin.include_role: { name: netem }
+      vars: { netem_state: absent }
+      when: inventory_hostname in tb_storage_hosts
+    - name: Down
+      ansible.builtin.include_tasks: fs-action.yml
+      vars: { fs_action: down }
+  rescue:
+    - name: Teardown failed
+      ansible.builtin.debug: { msg: "teardown of {{ fsb_fs }} failed on {{ inventory_hostname }}; the next filesystem may find leftovers" }

@@ -373,6 +373,18 @@ export const FEATURE_FLAGS = {
 		area: 'workloads',
 		description:
 			'OTLP logs: the agent receives OTLP/HTTP JSON logs on loopback and apps get OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_SERVICE_NAME unless they set their own (docs/LOGS.md LP7). Set 0 to close the receiver.'
+	},
+	DISK_POOLS: {
+		name: 'DISK_POOLS',
+		// docs/POOLFS.md §7 (D268): opt-in. A pool mounts a FUSE filesystem over a node's disks and,
+		// with replicas, moves file data between nodes; off until it has run on real fleets. Off
+		// hides the Pool surfaces, refuses pool changes and leaves `pools` out of every desired
+		// state. An agent only reconciles pools when the field is present, so a pool that already
+		// runs (and the apps whose data is on it) keeps running untouched.
+		default: false,
+		area: 'storage',
+		description:
+			'Disk pools: join a node\'s disks into one tiered filesystem that moves hot files to fast disks, optionally replicated to other nodes, with built-in disk and network speed tests (docs/POOLFS.md). Set 0 to hide pools and refuse changes; running pools are left as they are.'
 	}
 } as const satisfies Record<string, FeatureFlagDefinition>;
 
@@ -391,6 +403,8 @@ export type FeatureName = keyof typeof FEATURE_FLAGS;
  *   proven until lane B passes its lab; off until then (docs/build-plan/HA-WAVE-4.md).
  * - `REGIONS`: region promotion moves writes across regions with RPO = lag; off until W13 passes
  *   its weekly cloud drill (HA-PLAN H26, docs/build-plan/HA-WAVE-5.md).
+ * - `DISK_POOLS`: a FUSE daemon over operators' disks that moves and replicates file data; off
+ *   until pools have run on real fleets (docs/POOLFS.md §7, D268).
  */
 export const OPT_IN_FEATURES: ReadonlySet<FeatureName> = new Set<FeatureName>([
 	'DB_AUTO_PROMOTE',
@@ -407,7 +421,8 @@ export const OPT_IN_FEATURES: ReadonlySet<FeatureName> = new Set<FeatureName>([
 	'SLO_OBJECTS',
 	'EXTERNAL_PROBER',
 	'REGIONS',
-	'DB_PUBLIC_ANYWHERE'
+	'DB_PUBLIC_ANYWHERE',
+	'DISK_POOLS'
 ]);
 
 export type FeatureFlags = {

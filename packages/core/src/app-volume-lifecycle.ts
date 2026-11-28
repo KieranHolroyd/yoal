@@ -105,7 +105,10 @@ export class AppVolumeLifecycle {
 			.get();
 		if (busy) throw new ConflictError(`A snapshot of "${name}" is already running (${busy.id}).`);
 		const targetId = input.target === undefined ? undefined : this.targetIdByName(principal.orgId, input.target);
-		const placement = this.ctx.backupTargets.placementFor(principal.orgId, targetId);
+		const placement = this.ctx.backupTargets.placementFor(principal.orgId, targetId, {
+			service: 'app-volumes',
+			resourceTargetId: row.backupTargetId,
+		});
 
 		const now = this.ctx.now();
 		const id = newId(APP_VOLUME_SNAPSHOT_ID_PREFIX);

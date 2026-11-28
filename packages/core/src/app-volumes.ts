@@ -335,6 +335,9 @@ export class AppVolumeService {
 				.get();
 			if (clash) throw new ConflictError(`Volume "${input.name}" already exists in this project.`);
 		}
+		// D255: the volume's own snapshot target; null follows the org's app-volume default again.
+		const backupTarget =
+			input.backupTarget === undefined ? undefined : this.ctx.backupTargets.resolveChoice(row.orgId, 'app-volumes', input.backupTarget);
 		const now = this.ctx.now();
 		this.ctx.db
 			.update(appVolumes)
@@ -342,6 +345,7 @@ export class AppVolumeService {
 				...(input.name !== undefined ? { name: input.name } : {}),
 				...(input.sizeMb !== undefined ? { sizeMb: input.sizeMb } : {}),
 				...(input.singleWriter !== undefined ? { singleWriter: input.singleWriter } : {}),
+				...(backupTarget !== undefined ? { backupTargetId: backupTarget?.id ?? null } : {}),
 				updatedAt: now,
 			})
 			.where(eq(appVolumes.id, row.id))
@@ -351,7 +355,7 @@ export class AppVolumeService {
 			action: 'appVolume.update',
 			resource: 'appVolume',
 			resourceId: row.id,
-			args: { project: project.slug, name, ...input },
+			args: { project: project.slug, name, ...input, ...(backupTarget !== undefined ? { backupTarget: backupTarget?.name ?? null } : {}) },
 			result: 'ok',
 		});
 		return this.toView(this.requireRow(principal, project, input.name ?? name), project);
@@ -647,6 +651,8 @@ export class AppVolumeService {
 			writer: writer ? { workloadId: writer.workloadId, environment: writer.environment } : null,
 			attachments: attachments.map((item) => this.attachmentView(item, row)),
 			snapshots: this.snapshots(row.id),
+			backupTarget: this.ctx.backupTargets.choiceFor(row.orgId, 'app-volumes', row.backupTargetId),
+			backupTargetIsOwn: row.backupTargetId !== null,
 			createdAt: new Date(row.createdAt).toISOString(),
 			updatedAt: new Date(row.updatedAt).toISOString(),
 			deletedAt: row.deletedAt ? new Date(row.deletedAt).toISOString() : null,

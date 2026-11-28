@@ -138,6 +138,27 @@ export const cloudShellPendingNeeds = ['start', 'restart', 'reset', 'node-update
 export type CloudShellPendingNeed = (typeof cloudShellPendingNeeds)[number];
 export type CloudShellStatus = (typeof cloudShellStatuses)[number];
 
+/**
+ * How far a start has got, from what the shell's node has fetched and reported: `queued` until
+ * the node picks the start up, `preparing` while it creates or mounts the home disk, pulls the
+ * image and writes the unit, and `booting` once it reports a container that is not up yet (or
+ * keeps restarting). Best effort: after a control-plane restart a start shows `preparing`.
+ */
+export const cloudShellProgressStages = ['queued', 'preparing', 'booting'] as const;
+export type CloudShellProgressStage = (typeof cloudShellProgressStages)[number];
+
+export const cloudShellProgressSchema = z.object({
+	stage: z.enum(cloudShellProgressStages),
+	/** When the node fetched this start (began preparing it); null before, or when unknown. */
+	pickedUpAt: z.string().nullable(),
+	/** The node's last heartbeat: a node that stopped reporting will not finish the start. */
+	nodeSeenAt: z.string().nullable(),
+	/** Times this start's container has restarted; the start fails at `restartLimit`. */
+	restarts: z.number().int(),
+	restartLimit: z.number().int(),
+});
+export type CloudShellProgress = z.infer<typeof cloudShellProgressSchema>;
+
 /** `GET /api/v1/cloud-shell`: the caller's own shell, or `shell: null` before the first start. */
 export const cloudShellViewSchema = z.object({
 	id: z.string(),
@@ -160,6 +181,8 @@ export const cloudShellViewSchema = z.object({
 	message: z.string().nullable(),
 	/** Saved settings that differ from this shell, and what makes them apply. */
 	pending: z.array(z.object({ message: z.string(), needs: z.enum(cloudShellPendingNeeds) })),
+	/** While `starting`: how far the start has got. Null in every other status. */
+	progress: cloudShellProgressSchema.nullable(),
 	createdAt: z.string(),
 });
 export type CloudShellView = z.infer<typeof cloudShellViewSchema>;

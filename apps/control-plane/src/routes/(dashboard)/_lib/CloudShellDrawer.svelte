@@ -21,16 +21,22 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { cloudShell, diskLabel, DRAWER_MIN_HEIGHT } from '#lib/cloud-shell/cloud-shell.svelte.js';
-	import ContainerShell from '../projects/[slug]/_components/ContainerShell.svelte';
+	import ContainerShell, {
+		type ConnectProgress
+	} from '../projects/[slug]/_components/ContainerShell.svelte';
+	import CloudShellProgress from './CloudShellProgress.svelte';
 	import CloudShellSettingsDialog from './CloudShellSettingsDialog.svelte';
 
 	type Phase = 'loading' | 'idle' | 'opening' | 'live' | 'reconnecting' | 'ended' | 'error';
 
 	/** Space kept above the drawer for the sticky page header (h-14) and the inset's margin. */
 	const TOP_GAP = 72;
+	/** Extra tries at opening a session: the node's console can lag the container by a moment. */
+	const CONNECT_RETRIES = 3;
 
 	let terminal = $state<ReturnType<typeof ContainerShell> | null>(null);
 	let phase = $state<Phase>('loading');
+	let connect = $state<ConnectProgress | null>(null);
 	let section = $state<HTMLElement | null>(null);
 	let drawerHeight = $state(0);
 	let confirmReset = $state(false);
@@ -48,6 +54,10 @@
 	/** Saved settings that need something from the person (`start` ones apply by themselves). */
 	const waiting = $derived((shell?.pending ?? []).filter((item) => item.needs !== 'start'));
 	const showTerminal = $derived(opened && cloudShell.running);
+	/** The terminal is mounted but has no live session yet: keep showing the steps over it. */
+	const connecting = $derived(
+		showTerminal && (connect !== null || phase === 'loading' || phase === 'opening')
+	);
 
 	onMount(() => {
 		cloudShell.init();
@@ -145,11 +155,22 @@
 	const pill = $derived.by((): { label: string; dot: string } => {
 		if (!cloudShell.state) return { label: 'Loading', dot: 'bg-muted-foreground' };
 		if (cloudShell.busy === 'stop') return { label: 'Stopping', dot: 'bg-warning animate-pulse' };
-		if (cloudShell.starting) return { label: 'Starting', dot: 'bg-warning animate-pulse' };
+		if (cloudShell.starting) {
+			const stage = cloudShell.shell?.progress?.stage;
+			const label =
+				stage === 'preparing'
+					? 'Preparing'
+					: stage === 'booting'
+						? 'Starting container'
+						: 'Starting';
+			return { label, dot: 'bg-warning animate-pulse' };
+		}
 		if (cloudShell.running) {
 			if (!showTerminal || phase === 'live') return { label: 'Running', dot: 'bg-success' };
 			if (phase === 'ended') return { label: 'Session ended', dot: 'bg-muted-foreground' };
 			if (phase === 'error') return { label: 'Not connected', dot: 'bg-destructive' };
+			if (phase === 'reconnecting')
+				return { label: 'Reconnecting', dot: 'bg-warning animate-pulse' };
 			return { label: 'Connecting', dot: 'bg-warning animate-pulse' };
 		}
 		if (cloudShell.failed) return { label: 'Failed to start', dot: 'bg-destructive' };
@@ -349,6 +370,8 @@
 				<ContainerShell
 					bind:this={terminal}
 					bind:phase
+					bind:connect
+					retries={CONNECT_RETRIES}
 					slug="~cloud-shell"
 					base="/cloud-shell/console"
 					simple
@@ -356,18 +379,26 @@
 					label="Cloud shell terminal"
 				/>
 			{/key}
+			{#if connecting}
+				<!-- Over the terminal, which stays mounted underneath so it can size the session. -->
+				<div class="absolute inset-0 z-10 flex items-center justify-center bg-[#0b0d10] p-6">
+					<CloudShellProgress {connect} retries={CONNECT_RETRIES} />
+				</div>
+			{:else if phase === 'reconnecting'}
+				<div
+					class="absolute inset-x-0 top-0 z-10 flex items-center gap-2 border-b border-white/10 bg-[#1d2026] px-3 py-1.5 text-xs text-[#ffcc66]"
+					role="status"
+				>
+					<Spinner class="size-3" />
+					The connection to your shell dropped. Reconnecting…
+				</div>
+			{/if}
 		{:else}
 			<div class="flex size-full items-center justify-center p-6 text-center text-sm">
 				{#if cloudShell.state && !cloudShell.state.enabled}
 					<p class="text-[#9aa1ab]">The cloud shell is turned off on this install.</p>
 				{:else if cloudShell.starting}
-					<div class="flex flex-col items-center gap-3">
-						<Spinner class="size-5" />
-						<p>Starting your cloud shell{shell?.node ? ` on ${shell.node.name}` : ''}…</p>
-						<p class="text-xs text-[#9aa1ab]">
-							The first start downloads the shell's image and can take a minute.
-						</p>
-					</div>
+					<CloudShellProgress />
 				{:else if cloudShell.failed}
 					<div class="flex max-w-xl flex-col items-center gap-3">
 						<CircleAlertIcon class="size-5 text-[#f2777a]" />

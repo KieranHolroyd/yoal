@@ -13,15 +13,17 @@ import {
 	type HaInitAnswers,
 	type HaInitPlanView,
 	type HaProfile,
+	type NodeRole,
 	type RegionPromotionView,
 	type RegionsView
 } from '@yoal/contracts';
+import { nodeRoleCopy } from '../../../_lib/node-roles.js';
 
 /**
- * The guided setup on Settings → High availability, as pure functions: which step is current,
- * whether apply may be pressed, how each check and its fix read, the drill gates and the honest
- * database failover state. The Svelte components only render what these return, so the tests
- * here cover the rules the page enforces.
+ * The guided setup on Settings → High availability, as pure functions: what the machines still
+ * lack, which step is current, whether apply may be pressed, how each check and its fix read, the
+ * drill gates and the honest database failover state. The Svelte components only render what these
+ * return, so the tests here cover the rules the page enforces.
  */
 
 // ------------------------------------------------------------------ profiles
@@ -41,7 +43,7 @@ export const profileChoices: ReadonlyArray<{ id: HaProfile; label: string; summa
 		id: 'single',
 		label: profileLabel.single,
 		summary:
-			'One edge and manual recovery. After HA, it puts back the cluster settings HA changed; you turn the flags off in yoal.env.'
+			'One edge and manual recovery. After HA, it puts back the cluster settings HA changed and turns its features off.'
 	},
 	{
 		id: 'ha',
@@ -59,12 +61,13 @@ export const profileChoices: ReadonlyArray<{ id: HaProfile; label: string; summa
 
 /**
  * What returning to `single` does and does not undo, as `ha init --profile single` behaves
- * (`haInitPlan`'s single plan and `HaInitService`). One sentence each, for the page to list.
+ * (`haInitPlan`'s single plan and `HaInitService`), in the order the setup walks it: dependents
+ * first, then the features, then the one settings change. For the page to list.
  */
 export const undoFacts: readonly string[] = [
 	'It sets the profile to single and puts back each cluster setting an earlier HA apply recorded changing, at its earlier value. A setting nothing recorded is left as it is.',
-	'It never edits yoal.env. Once nothing depends on an HA feature, it shows a YOAL_FEATURE_…=0 line for each flag the earlier apply recorded. Set them on every control-plane host (keep any flag you had on before HA) and restart; apply stays off until the running flags match.',
 	'It is refused while anything still depends on an HA feature, such as a synchronous or armed database, an enrolled standby or a node in a named region. Each refusal names its own way back.',
+	'Once nothing depends on them, the Turn off step turns off each feature the earlier apply recorded and restarts the control plane. A feature you had on before HA goes off with the rest: turn it back on in Settings → System. With more than one control-plane host, set the same YOAL_FEATURE_…=0 lines in yoal.env on each.',
 	'Steering goes back to the driver it had before, usually direct, in the same change. After a driver that writes at a provider (a floating IP, DNS records, a webhook target), set steering to direct and withdraw what it wrote by hand first: the way back is refused until then.'
 ];
 
@@ -75,7 +78,7 @@ const OPTION_LABELS: Readonly<Record<string, string>> = {
 	'dns-failover': 'DNS failover records (dns-failover)',
 	vip: 'A floating IP between nodes (vip)',
 	webhook: 'A webhook that updates your balancer (webhook)',
-	'cloudflare-lb': 'Cloudflare Load Balancing (cloudflare-lb)',
+	'cloud-lb': 'A cloud load balancer Yoal manages (cloud-lb)',
 	'cloudflare-tunnel': 'A Cloudflare Tunnel (cloudflare-tunnel)',
 	shared: 'One certificate on every ingress (shared)',
 	'per-node': 'Each node issues its own (per-node)'
@@ -290,47 +293,434 @@ export function planIsNoop(view: HaInitPlanView, currentProfile: HaProfile): boo
 	);
 }
 
-// ------------------------------------------------------------------ steps
+// ------------------------------------------------------------------ machines
 
-export const setupStepIds = ['profile', 'plan', 'questions', 'checks', 'apply'] as const;
-export type SetupStepId = (typeof setupStepIds)[number];
-export type SetupStepState = 'done' | 'current' | 'todo' | 'blocked';
+/** The roles one machine holds to be a full member of a basic HA install. */
+export const HA_MEMBER_ROLES = ['ingress', 'compute', 'data', 'control'] as const satisfies readonly NodeRole[];
+export type HaMemberRole = (typeof HA_MEMBER_ROLES)[number];
 
-/** The state of each step, for the stepper at the top of the guided setup. */
-export function setupSteps(input: {
-	chosen: HaProfile | null;
-	view: HaInitPlanView | undefined;
-	gate: ApplyGate;
-}): Array<{ id: SetupStepId; state: SetupStepState }> {
-	const { chosen, view, gate } = input;
-	if (!chosen)
-		return setupStepIds.map((id, index) => ({ id, state: index === 0 ? 'current' : 'todo' }));
-	if (!view)
-		return setupStepIds.map((id, index) => ({
-			id,
-			state: index === 0 ? 'done' : index === 1 ? 'current' : 'todo'
-		}));
-	const questionsDone = view.plan.unanswered.length === 0;
-	const checksDone = groupChecks(view.plan.profile, view.preflight.checks, view.blockers).every((group) =>
-		group.rows.every((row) => !row.blocks)
-	);
-	const flagsDone = view.flagsToChange.length === 0;
-	return [
-		{ id: 'profile', state: 'done' },
-		{ id: 'plan', state: flagsDone ? 'done' : 'blocked' },
-		{ id: 'questions', state: questionsDone ? 'done' : 'current' },
-		{ id: 'checks', state: checksDone ? 'done' : 'blocked' },
-		{ id: 'apply', state: gate.enabled ? 'current' : 'todo' }
-	];
+/** What having a second machine with the role buys, to finish "… more machines, so …". */
+const MEMBER_ROLE_GAIN: Readonly<Record<HaMemberRole, string>> = {
+	ingress: 'visitors have a second machine to reach',
+	compute: 'app copies have a second machine to run on',
+	data: 'a database has a replica on another machine',
+	control: 'the control plane has a standby'
+};
+
+/** Each member role in plain words (the names every infrastructure page uses), and what a second one buys. */
+export const memberRoleInfo: Readonly<Record<HaMemberRole, { label: string; does: string; lost: string }>> =
+	Object.fromEntries(
+		HA_MEMBER_ROLES.map((role) => [role, { ...nodeRoleCopy[role], lost: MEMBER_ROLE_GAIN[role] }])
+	) as Record<HaMemberRole, { label: string; does: string; lost: string }>;
+
+/** A node as the setup needs it: where it is, whether it answers, and what it may run. */
+export interface SetupMachine {
+	id: string;
+	name: string;
+	status: string;
+	online: boolean;
+	zone: string;
+	roles: readonly NodeRole[];
+	/** The node that holds the control plane today. */
+	edge: boolean;
 }
 
-export const stepLabel: Readonly<Record<SetupStepId, string>> = {
-	profile: 'Choose a profile',
-	plan: 'Review the plan',
-	questions: 'Answer the questions',
-	checks: 'Pass the checks',
-	apply: 'Apply'
+/** How many machines each member role needs (`HaDoctorService`'s `nodes` and `zones` checks). */
+export const HA_MACHINES_PER_ROLE = 2;
+export const HA_MIN_ZONES = 2;
+
+export interface MachineNeed {
+	id: HaMemberRole | 'zones';
+	label: string;
+	have: number;
+	need: number;
+	met: boolean;
+	/** What is still missing, one sentence; empty when met. */
+	missing: string;
+}
+
+/** The member roles `machine` does not hold yet. */
+export function missingMemberRoles(machine: Pick<SetupMachine, 'roles'>): HaMemberRole[] {
+	return HA_MEMBER_ROLES.filter((role) => !machine.roles.includes(role));
+}
+
+/**
+ * What the machines still lack for HA, as the page shows it before the server's checks say the
+ * same: two online machines for each member role, and the ingress, data and control machines in
+ * two zones. The `nodes` and `zones` checks stay the rule; this only explains it in advance.
+ */
+export function machineNeeds(machines: readonly SetupMachine[]): MachineNeed[] {
+	const online = machines.filter((machine) => machine.online);
+	const holders = (role: NodeRole) => online.filter((machine) => machine.roles.includes(role));
+	const needs: MachineNeed[] = HA_MEMBER_ROLES.map((role) => {
+		const have = holders(role).length;
+		const short = HA_MACHINES_PER_ROLE - have;
+		return {
+			id: role,
+			label: memberRoleInfo[role].label,
+			have,
+			need: HA_MACHINES_PER_ROLE,
+			met: short <= 0,
+			missing:
+				short <= 0
+					? ''
+					: `${short} more online machine${short === 1 ? '' : 's'}, so ${memberRoleInfo[role].lost}.`
+		};
+	});
+	// The zone rule covers the roles a zone loss would take away entirely: ingress, data, control.
+	const spans = (['ingress', 'data', 'control'] as const).map(
+		(role) => new Set(holders(role).map((machine) => machine.zone)).size
+	);
+	const zones = Math.min(...spans);
+	needs.push({
+		id: 'zones',
+		label: 'Zones',
+		have: zones,
+		need: HA_MIN_ZONES,
+		met: zones >= HA_MIN_ZONES,
+		missing:
+			zones >= HA_MIN_ZONES
+				? ''
+				: 'Machines that share power, network and provider belong in one zone. Put the members in at least two, so losing one zone leaves the other serving.'
+	});
+	return needs;
+}
+
+/** A zone name no machine uses yet, for the next machine: `zone-a`, `zone-b`, … */
+export function suggestZone(machines: readonly Pick<SetupMachine, 'zone'>[]): string {
+	const used = new Set(machines.map((machine) => machine.zone));
+	for (const letter of 'abcdefghijklmnopqrstuvwxyz') if (!used.has(`zone-${letter}`)) return `zone-${letter}`;
+	return `zone-${used.size + 1}`;
+}
+
+/** A zone name as `node.sh --zone` and the node editor accept it. */
+export function zoneIssue(zone: string): string | null {
+	const value = zone.trim();
+	if (!value) return 'Give the zone a name.';
+	if (value.length > 32) return 'A zone name has at most 32 characters.';
+	if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(value))
+		return 'Use lowercase letters, digits and single hyphens.';
+	return null;
+}
+
+// ------------------------------------------------------------------ traffic
+
+export interface SteeringChoice {
+	id: string;
+	title: string;
+	summary: string;
+	/** What the operator sets up outside Yoal. */
+	youDo: string;
+	/** Shown first; the rest sit under "More options". */
+	common: boolean;
+}
+
+/** The steering drivers in plain words, in the order the setup offers them. */
+export const steeringChoices: readonly SteeringChoice[] = [
+	{
+		id: 'external-lb',
+		title: 'A load balancer in front',
+		summary:
+			'A cloud load balancer or your own HAProxy sends visitors to whichever machines are healthy. Yoal changes nothing at the provider.',
+		youDo: 'Point the balancer at every ingress machine and probe /.well-known/yoal/health.',
+		common: true
+	},
+	{
+		id: 'dns-failover',
+		title: 'DNS failover',
+		summary:
+			'Yoal keeps one DNS record per healthy machine and removes a machine’s record when it stops answering. Nothing extra to run; slower than a balancer.',
+		youDo: 'Yoal needs a Cloudflare API token for your DNS zone (Settings → Domains).',
+		common: true
+	},
+	{
+		id: 'vip',
+		title: 'A floating IP',
+		summary:
+			'One address moves between machines on the same network (keepalived). For bare metal and home labs where every machine shares a LAN.',
+		youDo: 'Reserve one free address on that network for Yoal to move between machines.',
+		common: true
+	},
+	{
+		id: 'webhook',
+		title: 'A webhook',
+		summary: 'Yoal calls a URL you own whenever the set of healthy machines changes.',
+		youDo: 'Run an endpoint that updates your balancer.',
+		common: false
+	},
+	{
+		id: 'cloud-lb',
+		title: 'A cloud balancer Yoal manages',
+		summary: 'Yoal creates and updates the provider’s balancer for you.',
+		youDo: 'Give Yoal credentials for the provider.',
+		common: false
+	},
+	{
+		id: 'cloudflare-tunnel',
+		title: 'A Cloudflare Tunnel',
+		summary: 'Every machine dials out to Cloudflare; no inbound ports.',
+		youDo: 'Create the tunnel in Cloudflare.',
+		common: false
+	}
+];
+
+/** The choice for a driver id; an id this page does not know reads as itself. */
+export function steeringChoice(id: string): SteeringChoice {
+	return (
+		steeringChoices.find((choice) => choice.id === id) ?? {
+			id,
+			title: id,
+			summary: '',
+			youDo: '',
+			common: false
+		}
+	);
+}
+
+// ------------------------------------------------------------------ steps
+
+export const setupStepIds = ['machines', 'storage', 'traffic', 'features', 'checks', 'apply'] as const;
+export type SetupStepId = (typeof setupStepIds)[number];
+export type SetupStepState = 'done' | 'current' | 'blocked' | 'todo';
+
+const STEP_LABELS: Readonly<Record<SetupStepId, string>> = {
+	machines: 'Machines',
+	storage: 'Shared storage',
+	traffic: 'Traffic',
+	features: 'Turn on',
+	checks: 'Checks',
+	apply: 'Finish'
 };
+
+/** A step's name. On the way back to `single` the features are turned off, not on. */
+export function stepLabel(id: SetupStepId, profile: HaProfile = 'ha'): string {
+	if (profile !== 'single') return STEP_LABELS[id];
+	return id === 'features' ? 'Turn off' : id === 'checks' ? 'What still depends on it' : STEP_LABELS[id];
+}
+
+/**
+ * The steps a profile walks through, in order. Turning HA on: machines, shared storage, traffic,
+ * features, checks, finish. Shared storage comes before the features on purpose: one of them
+ * (`CONTROL_STANDBY`) makes the control plane refuse every change until it has a store to break
+ * ties with (`turnOnGate`). Back to `single` there is nothing to add or steer, and the order flips:
+ * whatever still depends on an HA feature is cleared first, because the flags to turn off are only
+ * shown after.
+ */
+export function stepOrder(profile: HaProfile): SetupStepId[] {
+	return profile === 'single'
+		? ['checks', 'features', 'apply']
+		: ['machines', 'storage', 'traffic', 'features', 'checks', 'apply'];
+}
+
+/** Checks the Machines step owns: enough machines per role, in enough zones. */
+const MACHINE_CHECKS: readonly string[] = ['nodes', 'zones'];
+
+/**
+ * Checks the Shared storage step owns: the platform object store is off the machines, it can
+ * break ties (the arbiter), and registry images are on it rather than on one machine's disk.
+ */
+const STORAGE_CHECKS: readonly string[] = ['platform-store', 'arbiter-conditional-writes', 'registry-storage'];
+
+export interface TurnOnGate {
+	enabled: boolean;
+	/** Why the features must not be turned on yet; null when they may be. */
+	reason: string | null;
+}
+
+/**
+ * Whether the plan's features may be turned on now. `CONTROL_STANDBY` makes the control plane
+ * serve changes only while it holds a lease in the arbiter (W9: it fails closed). Turned on before
+ * the object store can do conditional writes, every write is refused with 503, sign-in and agent
+ * requests included, and the only way back is to remove the line from `yoal.env` by hand. So the
+ * features wait for the arbiter check to pass; a check that did not run is not a pass. The server
+ * action applies the same rule.
+ */
+export function turnOnGate(view: Pick<HaInitPlanView, 'flagsToChange' | 'preflight'>): TurnOnGate {
+	const needsArbiter = view.flagsToChange.some((flag) => flag.value && flag.name === 'CONTROL_STANDBY');
+	if (!needsArbiter) return { enabled: true, reason: null };
+	const arbiter = view.preflight.checks.filter((check) => check.id === 'arbiter-conditional-writes');
+	if (arbiter.length > 0 && arbiter.every((check) => check.status === 'pass'))
+		return { enabled: true, reason: null };
+	return {
+		enabled: false,
+		reason:
+			'Finish Shared storage first. One of these features (the control-plane standby) makes this control plane accept changes only while it holds a lease in that store. Turned on without it, the dashboard would refuse every change, signing in included, until the line is removed from yoal.env by hand.'
+	};
+}
+
+/**
+ * True for a failing entry that turning the plan's flags on clears: its fix is the `yoal.env` line
+ * of a flag the plan still has to change. The Turn on step owns these, so the Checks step does not
+ * list the same thing twice.
+ */
+export function clearedByFlags(check: HaCheck, view: Pick<HaInitPlanView, 'flagsToChange'>): boolean {
+	const fix = check.fix;
+	if (!fix || fix.kind !== 'env') return false;
+	return view.flagsToChange.some((flag) => fix.value.includes(flag.env));
+}
+
+export interface SetupStepRows {
+	machines: CheckRow[];
+	storage: CheckRow[];
+	traffic: CheckRow[];
+	/** Entries that pass once the features are on. */
+	features: CheckRow[];
+	/** Everything else, worst first. */
+	checks: CheckRow[];
+}
+
+/**
+ * Every check row of the plan, given to the step that fixes it: `nodes` and `zones` to Machines,
+ * the object store, arbiter and registry entries to Shared storage, `steering` to Traffic (unless
+ * the flag is what it waits for), flag-dependent entries to Turn on, the rest to Checks.
+ */
+export function stepRows(view: HaInitPlanView): SetupStepRows {
+	const rows = groupChecks(view.plan.profile, view.preflight.checks, view.blockers).flatMap(
+		(group) => group.rows
+	);
+	const out: SetupStepRows = { machines: [], storage: [], traffic: [], features: [], checks: [] };
+	for (const row of rows) {
+		if (row.check.status !== 'pass' && clearedByFlags(row.check, view)) out.features.push(row);
+		else if (MACHINE_CHECKS.includes(row.check.id)) out.machines.push(row);
+		else if (STORAGE_CHECKS.includes(row.check.id)) out.storage.push(row);
+		else if (row.check.id === 'steering') out.traffic.push(row);
+		else out.checks.push(row);
+	}
+	out.checks.sort((a, b) => statusOrder[a.check.status] - statusOrder[b.check.status]);
+	return out;
+}
+
+export interface SetupStep {
+	id: SetupStepId;
+	state: SetupStepState;
+	/** One line beside the step's name: what is done or what is left. */
+	summary: string;
+}
+
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * The state of each step. A step is `done` when nothing it owns stops apply; the first step that
+ * is not done is `current`; a later one with a known failure is `blocked`, so the operator sees it
+ * coming; the rest are `todo`. Finish is current only when apply may be pressed, and done when
+ * the plan changes nothing from the profile the install already runs.
+ */
+export function setupSteps(input: {
+	view: HaInitPlanView | undefined;
+	gate: ApplyGate;
+	/** The profile the install runs now: a plan that changes nothing from it is already applied. */
+	currentProfile?: HaProfile;
+}): SetupStep[] {
+	const { view, gate } = input;
+	if (!view)
+		return stepOrder('ha').map((id, index) => ({
+			id,
+			state: index === 0 ? 'current' : 'todo',
+			summary: index === 0 ? 'Checking…' : ''
+		}));
+	const profile = view.plan.profile;
+	const rows = stepRows(view);
+	const blocking = (list: CheckRow[]) => list.filter((row) => row.blocks).length;
+	const flags = view.flagsToChange.length;
+	const steering = view.plan.questions.find((question) => question.id === 'steering');
+	const facts: Record<Exclude<SetupStepId, 'apply'>, { ok: boolean; known: boolean; summary: string }> = {
+		machines: {
+			ok: blocking(rows.machines) === 0,
+			known: true,
+			summary:
+				blocking(rows.machines) === 0
+					? 'Enough machines, in enough zones'
+					: 'More machines or zones needed'
+		},
+		storage: {
+			ok: blocking(rows.storage) === 0,
+			known: true,
+			summary:
+				blocking(rows.storage) === 0
+					? 'A store outside the machines, able to break ties'
+					: 'An S3-compatible bucket is needed'
+		},
+		traffic: {
+			ok: blocking(rows.traffic) === 0 && !view.plan.unanswered.includes('steering'),
+			known: true,
+			summary: steering?.value ? steeringChoice(steering.value).title : 'Choose how visitors arrive'
+		},
+		features: {
+			ok: flags === 0,
+			known: true,
+			summary:
+				flags === 0
+					? 'Features match'
+					: `${count(flags, 'feature')} to turn ${profile === 'single' ? 'off' : 'on'}`
+		},
+		checks: {
+			ok: blocking(rows.checks) === 0,
+			// Turning HA on, a check can fail only because its feature is still off.
+			known: profile === 'single' || flags === 0,
+			summary:
+				blocking(rows.checks) === 0
+					? 'Nothing is blocking'
+					: `${count(blocking(rows.checks), 'thing')} to fix`
+		}
+	};
+	const order = stepOrder(profile).filter((id): id is Exclude<SetupStepId, 'apply'> => id !== 'apply');
+	const firstOpen = order.findIndex((id) => !facts[id].ok);
+	const steps: SetupStep[] = order.map((id, index) => ({
+		id,
+		state: facts[id].ok
+			? 'done'
+			: index === firstOpen
+				? 'current'
+				: facts[id].known
+					? 'blocked'
+					: 'todo',
+		summary: facts[id].summary
+	}));
+	const applied = input.currentProfile !== undefined && planIsNoop(view, input.currentProfile);
+	steps.push({
+		id: 'apply',
+		state: applied ? 'done' : gate.enabled ? 'current' : 'todo',
+		summary: applied ? 'Applied' : gate.enabled ? 'Ready to apply' : 'After the steps above'
+	});
+	return steps;
+}
+
+/**
+ * One cluster setting the plan writes, in plain words, for the Finish step. A setting this page
+ * does not know reads as `path → value`, so nothing a plan changes is ever left out.
+ */
+export function settingInWords(setting: { path: string; value: unknown }): string {
+	const value = Array.isArray(setting.value) ? setting.value.join(', ') : String(setting.value);
+	switch (setting.path) {
+		case 'ha.profile':
+			return setting.value === 'single'
+				? 'The install goes back to the single profile: one edge, recovery by hand.'
+				: `The install runs the ${profileLabel[setting.value as HaProfile] ?? value} profile.`;
+		case 'steering.driver':
+			return setting.value === 'direct'
+				? 'Traffic goes straight to one machine again; nothing steers it.'
+				: `Traffic is steered by: ${steeringChoice(value).title.toLowerCase()}.`;
+		case 'steering.stacked':
+			return value
+				? `Between regions, traffic is also steered by: ${value}.`
+				: 'No second steering layer between regions.';
+		case 'failover.enabled':
+			return setting.value
+				? 'The failover controller is on: copies on a lost machine move to a healthy one.'
+				: 'The failover controller is off: a lost machine is reported, not acted on.';
+		case 'replicas.spread':
+			return setting.value === 'zone'
+				? 'Copies of an app or database are spread across zones.'
+				: `Copies are spread by ${value}.`;
+		default:
+			return `${setting.path} → ${value || '(empty)'}`;
+	}
+}
+
+/** The step the setup opens on: the first that is not done, else the last. */
+export function currentStep(steps: readonly SetupStep[]): SetupStepId {
+	return (steps.find((step) => step.state !== 'done') ?? steps[steps.length - 1]!).id;
+}
 
 // ------------------------------------------------------------------ drills
 

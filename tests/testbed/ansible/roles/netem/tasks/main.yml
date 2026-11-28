@@ -1,0 +1,25 @@
+- name: Find the storage interface
+  ansible.builtin.shell: |
+    set -o pipefail
+    peer={{ hostvars[(tb_storage_hosts | reject('equalto', inventory_hostname) | first)].tb_storage_ip }}
+    ip -o route get "$peer" | sed -n 's/.* dev \([^ ]*\).*/\1/p'
+  args:
+    executable: /bin/bash
+  register: netem_if
+  changed_when: false
+
+- name: Apply netem
+  ansible.builtin.command: >-
+    tc qdisc replace dev {{ netem_if.stdout }} root netem
+    delay {{ netem_delay_ms }}ms{{ (' ' ~ netem_jitter_ms ~ 'ms') if netem_jitter_ms | int > 0 else '' }}
+    {{ ('loss ' ~ netem_loss_pct ~ '%') if netem_loss_pct | float > 0 else '' }}
+    {{ ('rate ' ~ netem_rate) if netem_rate else '' }}
+  when: netem_state == 'present'
+  changed_when: true
+
+- name: Remove netem
+  ansible.builtin.command: tc qdisc del dev {{ netem_if.stdout }} root
+  when: netem_state == 'absent'
+  register: netem_del
+  failed_when: netem_del.rc != 0 and 'No such file' not in netem_del.stderr and 'Cannot delete' not in netem_del.stderr
+  changed_when: netem_del.rc == 0

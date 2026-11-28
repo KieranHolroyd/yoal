@@ -1,0 +1,7 @@
+- name: Stop units and wipe
+  ansible.builtin.shell: |
+    umount -l /mnt/seaweedfs 2>/dev/null
+    systemctl stop fsb-weed-mount fsb-weed-filer fsb-weed-volume fsb-weed-master 2>/dev/null
+    rm -rf {{ fsb_data_dir }}/weed
+    true
+  changed_when: true

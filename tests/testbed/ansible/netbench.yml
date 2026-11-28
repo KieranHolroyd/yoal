@@ -1,0 +1,38 @@
+# Every ordered pair of hosts, one pair at a time: RTT, the largest unfragmented packet (MTU), and
+# iperf3 throughput, on the storage address and (when different) the default-route address.
+#   ../tb <testbed> netbench [-e net_seconds=10 -e net_streams=8]
+- name: Network mesh test
+  hosts: testbed
+  become: true
+  gather_facts: true
+  vars:
+    net_seconds: 5
+    net_streams: 4
+  tasks:
+    - name: iperf3 servers
+      ansible.builtin.shell: pkill iperf3; sleep 0.3; iperf3 -s -D
+      changed_when: true
+    - name: Measure each pair
+      ansible.builtin.shell: |
+        set -o pipefail
+        peer={{ hostvars[item[1]].tb_storage_ip }}
+        rtt=$(ping -c 5 -q "$peer" | sed -n 's|.*= [0-9.]*/\([0-9.]*\)/.*|\1|p')
+        mtu=0; for s in 8972 8872 4072 1472 1432 1372 1272; do ping -c1 -W1 -M do -s $s "$peer" >/dev/null 2>&1 && { mtu=$((s+28)); break; }; done
+        gbps=$(iperf3 -c "$peer" -t {{ net_seconds }} -P {{ net_streams }} -J | jq '.end.sum_received.bits_per_second/1e9*100|round/100')
+        echo "{\"test\":\"net\",\"from\":\"{{ item[0] }}\",\"to\":\"{{ item[1] }}\",\"addr\":\"$peer\",\"rtt_ms\":${rtt:-null},\"mtu\":$mtu,\"gbps\":${gbps:-null}}"
+      args: { executable: /bin/bash }
+      delegate_to: "{{ item[0] }}"
+      run_once: true
+      loop: "{{ groups['testbed'] | product(groups['testbed']) | list }}"
+      when: item[0] != item[1]
+      register: net_out
+      changed_when: false
+    - name: Stop iperf3
+      ansible.builtin.command: pkill iperf3
+      changed_when: true
+      failed_when: false
+    - name: Record
+      ansible.builtin.include_tasks: tasks/record.yml
+      vars:
+        fsb_lines: "{{ net_out.results | selectattr('stdout', 'defined') | map(attribute='stdout') | list }}"
+        fsb_file: net

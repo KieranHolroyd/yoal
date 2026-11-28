@@ -1,0 +1,30 @@
+- name: Supported here?
+  ansible.builtin.assert:
+    that: [ansible_distribution == 'Ubuntu', ansible_architecture == 'x86_64']
+    fail_msg: SaunaFS publishes Ubuntu x86_64 packages only
+- name: Signing key (dearmored, so apt can read it)
+  ansible.builtin.shell: |
+    set -o pipefail
+    tmp=$(mktemp)
+    curl -fsSL 'https://keyserver.ubuntu.com/pks/lookup?op=get&search={{ saunafs_key_id }}' | gpg --dearmor > "$tmp"
+    gpg --show-keys --with-colons "$tmp" | grep -q "{{ saunafs_key_id[2:] }}" || { rm -f "$tmp"; echo "key {{ saunafs_key_id }} not found" >&2; exit 1; }
+    install -m 0644 "$tmp" /etc/apt/keyrings/saunafs.gpg; rm -f "$tmp"
+  args:
+    executable: /bin/bash
+  changed_when: true
+- name: Repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/saunafs.list
+    content: "deb [signed-by=/etc/apt/keyrings/saunafs.gpg] {{ saunafs_repo }} {{ ansible_distribution_release }} main\n"
+    mode: "0644"
+- name: Packages
+  ansible.builtin.apt:
+    update_cache: true
+    name: >-
+      {{ (['saunafs-chunkserver'] if inventory_hostname in tb_storage_hosts else [])
+         + (['saunafs-master', 'saunafs-adm'] if inventory_hostname == tb_meta_host else [])
+         + (['saunafs-client'] if inventory_hostname == tb_client_host else []) }}
+- name: Keep services off until up
+  ansible.builtin.systemd_service: { name: "{{ item }}", state: stopped, enabled: false }
+  loop: [saunafs-master, saunafs-chunkserver]
+  failed_when: false

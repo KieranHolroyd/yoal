@@ -107,8 +107,12 @@ import {
 	type WorkloadDesired,
 	type WorkloadRuntime,
 	type WorkloadStatus,
+	DATABASE_REPLICATION_MAX_SLOTS,
+	databaseReplicaReadable,
+	type DatabaseReplicaSpread,
 } from '@yoal/contracts';
 import { featureEnabled } from './config.ts';
+import { pickReplicaNodes, replicaFleet } from './database-replica-placement.ts';
 import { nodeHasCapability } from './capability-gate.ts';
 import { pitrActivationFor, pitrStoreProblem } from './pitr-store-gate.ts';
 import type { CoreContext } from './context.ts';
@@ -366,6 +370,7 @@ export class DatabaseService {
 			input.standbyRegion !== undefined
 				? this.ctx.regions.standbyTarget({ primaryNodeId: decision.nodeId, region: input.standbyRegion, memoryMb })
 				: null;
+		const replicaNodes = this.planCreateReplicas(input, { nodeId: decision.nodeId, diskId: disk?.id ?? null, memoryMb, standbyNodeId: standby?.nodeId ?? null });
 
 		const id = newId('db_');
 		const now = this.ctx.now();
@@ -410,6 +415,8 @@ export class DatabaseService {
 				this.insertAttachment(principal, id, project, input.envPrefix ?? info.defaultEnvPrefix);
 			if (standby && !standby.existing)
 				this.ctx.databaseReplicas.add(principal, input.name, { node: standby.nodeId, mode: 'async' });
+			// D256: the replicas asked for at create, on the nodes planned above; any refusal rolls the whole create back.
+			for (const nodeId of replicaNodes) this.ctx.databaseReplicas.add(principal, input.name, { node: nodeId, mode: 'async' });
 		})();
 		this.ctx.audit.record({
 			principal,
@@ -425,6 +432,7 @@ export class DatabaseService {
 				memoryMb,
 				...(disk ? { disk: disk.name } : {}),
 				...(project ? { project: project.slug } : {}),
+				...(replicaNodes.length ? { replicas: replicaNodes.length } : {}),
 			},
 			result: 'ok',
 		});
@@ -433,6 +441,35 @@ export class DatabaseService {
 		if (info.capabilities.console) this.ctx.databaseStudio.principals.ensure(id, 'create');
 		this.ctx.projects.bump(principal.orgId);
 		return this.toView(this.requireRow(principal, input.name));
+	}
+
+	/**
+	 * Nodes for the replicas a create asks for (D256), chosen before anything is written so a fleet
+	 * that cannot hold them refuses the create instead of leaving a database without its replicas.
+	 */
+	private planCreateReplicas(
+		input: { name: string; replicas: number; spread?: DatabaseReplicaSpread; storageMb: number },
+		primary: { nodeId: string; diskId: string | null; memoryMb: number; standbyNodeId: string | null },
+	): string[] {
+		if (input.replicas === 0) return [];
+		const max = Math.min(this.ctx.cluster.get().database.maxReplicas, DATABASE_REPLICATION_MAX_SLOTS);
+		const total = input.replicas + (primary.standbyNodeId ? 1 : 0);
+		if (total > max)
+			throw new ValidationError(
+				`This install allows at most ${max} replica(s) per database${primary.standbyNodeId ? ' (the standby region holds one)' : ''}; raise database.maxReplicas in Settings → Clustering or ask for fewer.`,
+			);
+		const picked = pickReplicaNodes(this.ctx, {
+			row: { nodeId: primary.nodeId, diskId: primary.diskId, storageMb: input.storageMb, name: input.name },
+			nodes: replicaFleet(this.ctx),
+			liveReplicas: primary.standbyNodeId ? [primary.standbyNodeId] : [],
+			removingOn: [],
+			count: input.replicas,
+			spread: input.spread,
+			memoryMb: primary.memoryMb,
+			pitr: false,
+		});
+		if (picked.problem) throw new ValidationError(`"${input.name}" cannot have ${input.replicas} replica(s) yet: ${picked.problem}`);
+		return picked.nodes.map((node) => node.id);
 	}
 
 	update(principal: Principal, name: string, raw: DatabaseUpdate): DatabaseView {
@@ -1619,6 +1656,8 @@ export class DatabaseService {
 			lastBackupError: row.lastBackupError,
 			lastVerifiedAt: row.lastVerifiedAt ? new Date(row.lastVerifiedAt).toISOString() : null,
 			pendingRestoreId: row.pendingRestoreId,
+			target: this.ctx.backupTargets.choiceFor(row.orgId, 'databases', row.backupTargetId),
+			targetIsOwn: row.backupTargetId !== null,
 		};
 	}
 
@@ -1640,6 +1679,8 @@ export class DatabaseService {
 			if (next === null)
 				throw new ValidationError(`Backup schedule "${schedule}" never fires; check the cron fields.`);
 		}
+		// D255: the database's own target; null follows the org's database default again.
+		const target = patch.target === undefined ? undefined : this.ctx.backupTargets.resolveChoice(row.orgId, 'databases', patch.target);
 		const now = this.ctx.now();
 		this.ctx.db
 			.update(databases)
@@ -1647,6 +1688,7 @@ export class DatabaseService {
 				backupEnabled: enabled,
 				backupSchedule: schedule,
 				...(patch.retentionDays !== undefined ? { backupRetentionDays: patch.retentionDays } : {}),
+				...(target !== undefined ? { backupTargetId: target?.id ?? null } : {}),
 				nextBackupAt: enabled ? nextCronTime(schedule, now) : null,
 				updatedAt: now,
 			})
@@ -1657,7 +1699,7 @@ export class DatabaseService {
 			action: 'database.backup-policy',
 			resource: 'database',
 			resourceId: row.id,
-			args: { name, ...patch },
+			args: { name, ...patch, ...(target !== undefined ? { target: target?.name ?? null } : {}) },
 			result: 'ok',
 		});
 		return this.backupSummary(this.requireRow(principal, name));
@@ -1711,7 +1753,7 @@ export class DatabaseService {
 				kind: 'manual',
 				status: 'pending',
 				objectKey: backupObjectKey(db.orgId, db.id, id),
-				...this.ctx.backupTargets.placementFor(db.orgId),
+				...this.ctx.backupTargets.placementFor(db.orgId, undefined, { service: 'databases', resourceTargetId: db.backupTargetId }),
 				pinned: input.pinned,
 				createdBy: principal.userId,
 				createdAt: now,
@@ -1895,7 +1937,7 @@ export class DatabaseService {
 						kind: 'scheduled',
 						status: 'pending',
 						objectKey: backupObjectKey(db.orgId, db.id, id),
-						...this.ctx.backupTargets.placementFor(db.orgId),
+						...this.ctx.backupTargets.placementFor(db.orgId, undefined, { service: 'databases', resourceTargetId: db.backupTargetId }),
 						createdBy: 'system',
 						createdAt: now,
 						expiresAt: now + db.backupRetentionDays * DAY_MS,
@@ -2168,13 +2210,11 @@ export class DatabaseService {
 		const state = this.ctx.db.select().from(databasePitr).where(eq(databasePitr.databaseId, row.id)).get();
 		let repo: DatabasePitrStatus['repo'];
 		if (state) {
-			try {
-				repo = parseJson<DatabasePitrStatus['repo']>(state.repoJson, this.pitrRepoView());
-			} catch {
-				repo = this.pitrRepoView();
-			}
+			// The fallback is only built when the stored view is unreadable: it needs a repository.
+			const stored = parseJson<DatabasePitrStatus['repo'] | null>(state.repoJson, null);
+			repo = stored ?? this.pitrRepoView(state.targetId);
 		} else {
-			repo = this.pitrRepoView();
+			repo = this.pitrRepoView(this.pitrDefaultTarget(row.orgId)?.id ?? null);
 		}
 		const toIso = (value: number | null | undefined) => (value ? new Date(value).toISOString() : null);
 		return {
@@ -2197,6 +2237,7 @@ export class DatabaseService {
 			recoverableFrom: toIso(state?.recoverableFromAt),
 			recoverableTo: toIso(state?.recoverableToAt),
 			windowCheckedAt: toIso(state?.windowCheckedAt),
+			target: state?.targetId ? { id: state.targetId, name: state.targetName ?? state.targetId } : null,
 		};
 	}
 
@@ -2208,8 +2249,29 @@ export class DatabaseService {
 		const input = databasePitrPolicySchema.parse(raw);
 		this.ctx.moves.assertNotMoving(row);
 		this.requireCapability(row, 'pitr', 'Point-in-time recovery');
-		if (input.enabled && this.ctx.config.pitrRepository) {
-			const storeProblem = pitrStoreProblem(this.ctx, this.ctx.config.pitrRepository, row.nodeId);
+		const current = this.ctx.db.select().from(databasePitr).where(eq(databasePitr.databaseId, row.id)).get();
+		// D255: a stanza stays on the repository it was created on while PITR is on; turning PITR on
+		// picks the named target, else the org/platform PITR default, else the yoal.env repository.
+		let pitrTarget: { id: string; name: string } | null;
+		if (current?.enabled) {
+			pitrTarget = current.targetId ? { id: current.targetId, name: current.targetName ?? current.targetId } : null;
+			if (input.target !== undefined) {
+				const asked = this.ctx.backupTargets.resolveChoice(row.orgId, 'pitr', input.target);
+				if (asked?.id !== pitrTarget?.id)
+					throw new ConflictError(
+						`Point-in-time recovery for "${row.name}" keeps its repository on ${pitrTarget ? `"${pitrTarget.name}"` : 'the yoal.env repository'}. Turn it off first to start a new repository elsewhere.`,
+					);
+			}
+		} else if (!input.enabled) {
+			pitrTarget = current?.targetId ? { id: current.targetId, name: current.targetName ?? current.targetId } : null;
+		} else if (input.target !== undefined) {
+			pitrTarget = this.ctx.backupTargets.resolveChoice(row.orgId, 'pitr', input.target);
+		} else {
+			pitrTarget = this.pitrDefaultTarget(row.orgId);
+		}
+		const pitrRepo = pitrTarget ? this.ctx.backupTargets.pitrRepository(pitrTarget.id) : this.ctx.config.pitrRepository;
+		if (input.enabled && pitrRepo) {
+			const storeProblem = pitrStoreProblem(this.ctx, pitrRepo, row.nodeId);
 			if (storeProblem) throw new ValidationError(storeProblem);
 		}
 		if (input.enabled) {
@@ -2230,12 +2292,8 @@ export class DatabaseService {
 			}
 		}
 		const now = this.ctx.now();
-		const existing = this.ctx.db
-			.select()
-			.from(databasePitr)
-			.where(eq(databasePitr.databaseId, row.id))
-			.get();
-		const repo = this.pitrRepoView();
+		const existing = current;
+		const repo = this.pitrRepoView(pitrTarget?.id ?? null);
 		let nextFullAt: number | null = null;
 		let nextDiffAt: number | null = null;
 		if (input.enabled) {
@@ -2250,6 +2308,8 @@ export class DatabaseService {
 				.set({
 					enabled: input.enabled,
 					repoJson: JSON.stringify(repo),
+					targetId: pitrTarget?.id ?? null,
+					targetName: pitrTarget?.name ?? null,
 					status: input.enabled ? 'pending' : existing.status,
 					nextFullAt,
 					nextDiffAt,
@@ -2267,6 +2327,8 @@ export class DatabaseService {
 					enabled: input.enabled,
 					stanza: pitrStanzaFor(row.id),
 					repoJson: JSON.stringify(repo),
+					targetId: pitrTarget?.id ?? null,
+					targetName: pitrTarget?.name ?? null,
 					status: input.enabled ? 'pending' : 'paused',
 					nextFullAt,
 					nextDiffAt,
@@ -2297,7 +2359,12 @@ export class DatabaseService {
 			action: 'database.pitr-policy',
 			resource: 'database',
 			resourceId: row.id,
-			args: { name, enabled: input.enabled, ...(firstBackup ? { firstBackupTaskId: firstBackup } : {}) },
+			args: {
+				name,
+				enabled: input.enabled,
+				target: pitrTarget?.name ?? null,
+				...(firstBackup ? { firstBackupTaskId: firstBackup } : {}),
+			},
 			result: 'ok',
 		});
 		this.ctx.projects.bump(principal.orgId);
@@ -2471,7 +2538,8 @@ export class DatabaseService {
 		// two-host `pg1`/`pg2` pgBackRest configuration exists.
 		if (row.db.nodeId !== nodeId)
 			throw new CoreError('forbidden', 'This PITR task belongs to another node.', 403);
-		const repo = this.ctx.config.pitrRepository;
+		// D255: the repository is the one the stanza was created on, never today's default.
+		const repo = row.state?.targetId ? this.ctx.backupTargets.pitrRepository(row.state.targetId) : this.ctx.config.pitrRepository;
 		if (!repo) throw new ValidationError(this.pitrRepoMissingMessage());
 		const storeProblem = pitrStoreProblem(this.ctx, repo, nodeId);
 		if (storeProblem) throw new ConflictError(storeProblem);
@@ -2730,13 +2798,20 @@ export class DatabaseService {
 	}
 
 	private pitrRepoMissingMessage(): string {
-		return 'PITR is enabled but no pgBackRest repository is configured; set YOAL_PITR_REPO_BUCKET, YOAL_PITR_ACCESS_KEY_ID and YOAL_PITR_SECRET_ACCESS_KEY.';
+		return 'PITR is enabled but no pgBackRest repository is configured; choose a backup target for point-in-time recovery (yoal backup-target default pitr <target>) or set YOAL_PITR_REPO_BUCKET, YOAL_PITR_ACCESS_KEY_ID and YOAL_PITR_SECRET_ACCESS_KEY.';
 	}
 
-	private pitrRepoView(): DatabasePitrStatus['repo'] {
-		const repo = this.ctx.config.pitrRepository;
+	/** The credential-free view of a target's repository, or of the yoal.env one (`targetId` null). */
+	private pitrRepoView(targetId: string | null = null): DatabasePitrStatus['repo'] {
+		const repo = targetId ? this.ctx.backupTargets.pitrRepository(targetId) : this.ctx.config.pitrRepository;
 		if (!repo) throw new ValidationError(this.pitrRepoMissingMessage());
 		return pitrRepositoryView(repo);
+	}
+
+	/** The PITR default target for an org (D255); null means the yoal.env repository. */
+	pitrDefaultTarget(orgId: string): { id: string; name: string } | null {
+		const choice = this.ctx.backupTargets.choiceFor(orgId, 'pitr');
+		return choice.targetId ? { id: choice.targetId, name: choice.targetName } : null;
 	}
 
 	/**
@@ -3891,6 +3966,25 @@ export class DatabaseService {
 		};
 	}
 
+	/** `replicaCount` and the at-a-glance replication health (D256). */
+	private replicaSummary(databaseId: string): Pick<DatabaseView, 'replicaCount' | 'replication'> {
+		const live = this.ctx.databaseReplicas.rowsFor(databaseId).filter((replica) => !replica.removingAt);
+		const readable = live.filter((replica) => databaseReplicaReadable(replica.status));
+		const worst = (values: Array<number | null>): number | null => {
+			const known = values.filter((value): value is number => value !== null);
+			return known.length ? Math.max(...known) : null;
+		};
+		return {
+			replicaCount: live.length,
+			replication: {
+				readable: readable.length,
+				down: live.filter((replica) => replica.status === 'lost' || replica.status === 'failed' || replica.status === 'stopped').length,
+				maxLagSeconds: worst(readable.map((replica) => replica.lagSeconds)),
+				maxLagBytes: worst(readable.map((replica) => replica.lagBytes)),
+			},
+		};
+	}
+
 	private toView(row: DatabaseRow): DatabaseView {
 		const info = databaseEngineRegistry[row.engine];
 		const node = this.ctx.db.select({ name: nodes.name }).from(nodes).where(eq(nodes.id, row.nodeId)).get();
@@ -3909,7 +4003,7 @@ export class DatabaseService {
 			nodeId: row.nodeId,
 			nodeName: node?.name ?? null,
 			primaryGeneration: row.primaryGeneration,
-			replicaCount: this.ctx.databaseReplicas.rowsFor(row.id).filter((replica) => !replica.removingAt).length,
+			...this.replicaSummary(row.id),
 			standbyRegion: row.standbyRegion ?? null,
 			durability: {
 				configured: row.durability,

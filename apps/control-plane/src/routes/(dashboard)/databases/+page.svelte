@@ -59,6 +59,7 @@
 	);
 	const engine = $derived(data.engines.find((item) => item.engine === engineId) ?? data.engines[0]!);
 	let versionId = $state('');
+	let replicaCount = $state('0');
 	const selectedVersion = $derived(engine.versions.includes(versionId) ? versionId : engine.defaultVersion);
 	// Image variants (D126): only versions with a PostGIS / pg_cron image offer more than standard.
 	const variantChoices = $derived(databaseVariantsFor(engine.engine, selectedVersion));
@@ -530,6 +531,39 @@
 			</div>
 			<StorageSelect choices={data.storageChoices} id="database-storage" value={(form as { values?: { storage?: string } } | null)?.values?.storage ?? ''} />
 
+			{#if engine.engine === 'postgres'}
+				<div class="grid gap-4 sm:grid-cols-2">
+					<Field.Field data-invalid={errors.replicas ? true : undefined}>
+						<Field.Label for="database-replicas">
+							Read replicas <span class="font-normal text-muted-foreground">optional</span>
+						</Field.Label>
+						<NativeSelect.Root id="database-replicas" name="replicas" class="w-full" bind:value={replicaCount}>
+							{#each Array.from({ length: data.maxReplicas + 1 }, (_, index) => index) as count (count)}
+								<NativeSelect.Option value={String(count)}>
+									{count === 0 ? 'None' : `${count} replica${count === 1 ? '' : 's'}`}
+								</NativeSelect.Option>
+							{/each}
+						</NativeSelect.Root>
+						<Field.Description
+							>Streaming copies on other data nodes: a hot standby and a read URL for attached apps.
+							Each reserves the same memory.</Field.Description
+						>
+						{#if errors.replicas}<Field.Error>{errors.replicas}</Field.Error>{/if}
+					</Field.Field>
+					{#if replicaCount !== '0'}
+						<Field.Field data-invalid={errors.spread ? true : undefined}>
+							<Field.Label for="database-spread">Spread replicas</Field.Label>
+							<NativeSelect.Root id="database-spread" name="spread" value="node" class="w-full">
+								<NativeSelect.Option value="node">Each on another node</NativeSelect.Option>
+								<NativeSelect.Option value="zone">Each in another zone</NativeSelect.Option>
+							</NativeSelect.Root>
+							<Field.Description>Nothing is created if the fleet cannot hold them all.</Field.Description>
+							{#if errors.spread}<Field.Error>{errors.spread}</Field.Error>{/if}
+						</Field.Field>
+					{/if}
+				</div>
+			{/if}
+
 			{#if data.projects.length > 0}
 				<div class="grid gap-4 sm:grid-cols-2">
 					<Field.Field data-invalid={errors.project ? true : undefined}>
@@ -605,6 +639,18 @@
 
 {#snippet nodeCell(database: Row)}
 	{nodeOf(database)}
+	{#if database.replicaCount > 0}
+		<span
+			class="ml-1 rounded border px-1 py-px text-[10px] {database.replication.down > 0
+				? 'border-destructive/40 text-destructive'
+				: 'text-muted-foreground'}"
+			title="{database.replication.readable} of {database.replicaCount} read replica{database.replicaCount === 1
+				? ''
+				: 's'} serving reads{database.replication.down > 0 ? `, ${database.replication.down} down` : ''}"
+		>
+			+{database.replicaCount} replica{database.replicaCount === 1 ? '' : 's'}
+		</span>
+	{/if}
 {/snippet}
 
 {#snippet storageCell(database: Row)}

@@ -227,6 +227,7 @@ the default below (on). Set `0` to turn a feature off, then restart
 | `YOAL_FEATURE_PLATFORM_LOGS` | **on** | platform | Ship the journald output of Yoal's own units to the admin-only `platform` log scope (D247). Read by the control plane, which then discards platform batches and tells agents to back off to a probe once a minute; an agent with `0` in its own environment stops reading too. |
 | `YOAL_FEATURE_EDGE_REQUEST_LOGS` | **on** | platform | Edge request logs (D248): Caddy injects and echoes `X-Request-Id`, and the agent ships every non-2xx/3xx access line plus a sample of the rest. **Read by the agent from its own environment**: set it in each node's `/etc/yoal/yoal.env` (a worker's own file, not only the control plane's) and restart `yoal-agent`. Traffic aggregates are unaffected. |
 | `YOAL_FEATURE_OTLP_LOGS` | **on** | workloads | OTLP logs (D249): the agent's loopback OTLP/HTTP JSON logs receiver and the `OTEL_*` variables apps get at the next apply. **Read by the agent from its own environment**, like `EDGE_REQUEST_LOGS`. `0` answers 404 on the receiver and stops injecting the variables. |
+| `YOAL_FEATURE_DISK_POOLS` | off | storage | Disk pools ([POOLFS.md](./POOLFS.md) §7, D268): join a node's disks into one tiered `yoal-pool` filesystem, optionally replicated to other nodes, with disk and network speed tests. Opt-in. `0` hides the Pool card, refuses pool changes and leaves pools out of desired state; agents only reconcile pools when desired state lists them, so a running pool (and anything stored on it) is left alone. To stop a pool, delete it with the flag on. |
 
 `YOAL_FEATURE_DB_CONSOLE` (the DBGate studio, D60) is retired. It is ignored if still set, and
 the control plane logs a warning at startup; remove it from `yoal.env`. An unknown
@@ -1993,6 +1994,9 @@ from §2.5 plus `YOAL_OWNER_2FA`, `YOAL_OPEN_SIGNUP` and `YOAL_MCP_ALLOW_DCR`, D
 `/etc/yoal/yoal.env` without SSH. **Settings → Domains** (§3.7) also rewrites the edge agent's
 `/etc/yoal/agent.env` and restarts the agent, and verifies the new address before keeping it. **Settings → Telemetry** installs or removes the optional
 ClickHouse store (§3.6) the same way; installing takes a few minutes (a ~240 MB download).
+**Settings → High availability → Turn on** (D257) queues the same `system` request as Settings →
+System, for the `YOAL_FEATURE_*` flags the chosen HA profile still needs, and is refused while
+that would turn `CONTROL_STANDBY` on before the arbiter works.
 
 These tabs are **owner-only**: you must be a platform admin (§6.2 of DESIGN, the admin-plugin role)
 *and* the owner of the org you're signed in to, in your own dashboard session. Org admins, platform

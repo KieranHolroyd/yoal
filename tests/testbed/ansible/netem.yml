@@ -1,0 +1,8 @@
+# Add or remove emulated distance between storage hosts.
+#   ../tb <testbed> netem -e netem_delay_ms=20 [-e netem_loss_pct=0.1 -e netem_rate=1gbit]
+#   ../tb <testbed> netem -e netem_state=absent
+- name: netem
+  hosts: "{{ tb_storage_hosts | default('storage') }}"
+  become: true
+  gather_facts: false
+  roles: [netem]

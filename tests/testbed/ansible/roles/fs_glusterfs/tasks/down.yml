@@ -1,0 +1,14 @@
+- name: Unmount
+  ansible.builtin.shell: umount -l /mnt/glusterfs 2>/dev/null; true
+  when: inventory_hostname == tb_client_host
+  changed_when: true
+- name: Delete the volume
+  ansible.builtin.shell: |
+    gluster --mode=script volume stop {{ gluster_volume }} force
+    gluster --mode=script volume delete {{ gluster_volume }}
+    true
+  when: inventory_hostname == gluster_hosts[0]
+  changed_when: true
+- name: Remove bricks
+  ansible.builtin.file: { path: "{{ fsb_data_dir }}/gluster", state: absent }
+  when: inventory_hostname in gluster_hosts

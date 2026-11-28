@@ -7,6 +7,7 @@ import {
 	cloudShellSettingsInputSchema,
 	cloudShellSettingsSchema,
 	type CloudShellNodeOption,
+	type CloudShellProgress,
 	type CloudShellSettings,
 	CLOUD_SHELL_HOME,
 	CLOUD_SHELL_ID_PREFIX,
@@ -19,6 +20,7 @@ import {
 	type Principal,
 	type WorkloadActivation,
 	type WorkloadDesired,
+	type WorkloadStatus,
 } from '@yoal/contracts';
 import { nodeHasCapability } from './capability-gate.ts';
 import { featureEnabled } from './config.ts';
@@ -40,6 +42,29 @@ const SHELL_PORT = 8080;
 const DISK_HEADROOM_MB = 1024;
 
 const MIB = 1024 * 1024;
+
+/**
+ * A node that fetched a shell's activation this long ago and says it runs is believed even
+ * before it reports converging (a stuck Caddy reload, say, holds its converged version back).
+ */
+const RUNNING_TRUST_MS = 2 * 60_000;
+
+/**
+ * What the control plane has seen of one start, for the progress the dashboard shows and to tell
+ * this start's container from the last one's. Kept in memory: after a restart of the control
+ * plane a start has no record, its progress is a best guess and any `running` report counts.
+ */
+interface StartRecord {
+	/** The shell's generation this start made. */
+	generation: number;
+	/** The first desired-state version that carries this start. */
+	version: number;
+	/** When the node fetched this start's activation, i.e. began applying it. */
+	pickedUpAt: number | null;
+	/** The last container status the node reported after picking it up. */
+	reported: WorkloadStatus | null;
+	restarts: number;
+}
 
 function diskLabel(mb: number): string {
 	return mb >= 1024 && mb % 1024 === 0 ? `${mb / 1024} GiB` : `${mb} MiB`;
@@ -64,6 +89,9 @@ export interface CloudShellConsoleTarget {
  * (`cloudShellPurges`); the row goes once the node reports it gone.
  */
 export class CloudShellService {
+	/** Starts in flight on this control plane, by shell id (see `StartRecord`). */
+	private readonly starts = new Map<string, StartRecord>();
+
 	constructor(private readonly ctx: CoreContext) {}
 
 	enabled(): boolean {
@@ -286,6 +314,13 @@ export class CloudShellService {
 			result: 'ok',
 		});
 		this.ctx.projects.bump(principal.orgId);
+		this.starts.set(row.id, {
+			generation: row.generation + 1,
+			version: this.ctx.projects.stateVersion(),
+			pickedUpAt: null,
+			reported: null,
+			restarts: 0,
+		});
 		return this.view(this.row(row.id)!);
 	}
 
@@ -471,22 +506,44 @@ export class CloudShellService {
 	 * A starting shell is running once its node says its container is. One whose container failed,
 	 * or keeps exiting (an image that cannot be pulled, say), is stopped with the reason, instead
 	 * of saying "starting" until the idle timer gives up on it.
+	 *
+	 * Reports about the previous container do not count: until the node has fetched this start's
+	 * activation, or converged to a desired state that carries it, a `running` or `failed` report
+	 * can be the last run's (a restart, or "Try again" right after a failure).
 	 */
-	applyHeartbeat(nodeId: string, reports: Array<{ id: string; status: string; restarts?: number }>): void {
+	applyHeartbeat(
+		nodeId: string,
+		reports: Array<{ id: string; status: string; restarts?: number }>,
+		actualStateVersion?: number,
+	): void {
+		const now = this.ctx.now();
 		for (const report of reports) {
 			if (!this.isShellId(report.id)) continue;
-			if (report.status === 'running') {
-				this.ctx.db
-					.update(cloudShells)
-					.set({ status: 'running', updatedAt: this.ctx.now() })
-					.where(and(eq(cloudShells.id, report.id), eq(cloudShells.nodeId, nodeId), eq(cloudShells.status, 'starting')))
-					.run();
-				continue;
-			}
-			const restarts = report.restarts ?? 0;
-			if (report.status !== 'failed' && restarts < cloudShellLimits.startRestartLimit) continue;
 			const row = this.row(report.id);
 			if (!row || row.nodeId !== nodeId || row.status !== 'starting') continue;
+			const start = this.startRecord(row);
+			const restarts = report.restarts ?? 0;
+			if (start && start.pickedUpAt !== null) {
+				start.reported = report.status as WorkloadStatus;
+				start.restarts = restarts;
+			}
+			if (report.status === 'running') {
+				const current =
+					!start ||
+					actualStateVersion === undefined ||
+					actualStateVersion >= start.version ||
+					(start.pickedUpAt !== null && now - start.pickedUpAt >= RUNNING_TRUST_MS);
+				if (!current) continue;
+				this.ctx.db
+					.update(cloudShells)
+					.set({ status: 'running', updatedAt: now })
+					.where(and(eq(cloudShells.id, report.id), eq(cloudShells.nodeId, nodeId), eq(cloudShells.status, 'starting')))
+					.run();
+				this.starts.delete(row.id);
+				continue;
+			}
+			if (report.status !== 'failed' && restarts < cloudShellLimits.startRestartLimit) continue;
+			if (start && start.pickedUpAt === null) continue;
 			const node = this.node(nodeId);
 			this.stopRow(
 				row,
@@ -514,6 +571,8 @@ export class CloudShellService {
 		const row = this.row(id);
 		if (!row || !ACTIVE.includes(row.status)) throw new NotFoundError('Cloud shell');
 		if (row.nodeId !== nodeId) throw new CoreError('forbidden', 'This cloud shell is placed on another node.', 403);
+		const start = this.startRecord(row);
+		if (start && start.pickedUpAt === null) start.pickedUpAt = this.ctx.now();
 		const token = row.accessKeySealed ? this.ctx.secrets.open(row.orgId, row.accessKeySealed) : null;
 		return {
 			workloadId: id,
@@ -548,6 +607,7 @@ export class CloudShellService {
 			.set({ status: 'stopped', accessKeyId: null, accessKeySealed: null, message, updatedAt: this.ctx.now() })
 			.where(eq(cloudShells.id, row.id))
 			.run();
+		this.starts.delete(row.id);
 		this.ctx.audit.record({
 			principal: actor,
 			action: 'cloud_shell.stop',
@@ -732,7 +792,30 @@ export class CloudShellService {
 			stopsAt: iso(stopsAt),
 			message: row.message ?? null,
 			pending: row.status === 'deleting' ? [] : this.pending(row, node),
+			progress: row.status === 'starting' ? this.progress(row, node) : null,
 			createdAt: new Date(row.createdAt).toISOString(),
+		};
+	}
+
+	/** This start's record, when this control plane made it (not the last run's). */
+	private startRecord(row: CloudShellRow): StartRecord | undefined {
+		const start = this.starts.get(row.id);
+		return start && start.generation === row.generation ? start : undefined;
+	}
+
+	/** How far a starting shell has got, from what its node has fetched and reported. */
+	private progress(row: CloudShellRow, node: NodeRow | undefined): CloudShellProgress {
+		const start = this.startRecord(row);
+		const iso = (value: number | null | undefined) => (value == null ? null : new Date(value).toISOString());
+		const booting =
+			start?.pickedUpAt != null &&
+			(start.restarts > 0 || (start.reported !== null && start.reported !== 'running'));
+		return {
+			stage: start && start.pickedUpAt === null ? 'queued' : booting ? 'booting' : 'preparing',
+			pickedUpAt: iso(start?.pickedUpAt),
+			nodeSeenAt: iso(node?.lastHeartbeatAt),
+			restarts: start?.restarts ?? 0,
+			restartLimit: cloudShellLimits.startRestartLimit,
 		};
 	}
 

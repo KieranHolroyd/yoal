@@ -68,6 +68,9 @@ export interface AppVolumeView {
 	createdAt: string;
 	updatedAt: string;
 	deletedAt: string | null;
+	/** D255: where the next snapshot goes and why. */
+	backupTarget?: { targetId: string | null; targetName: string; source: string };
+	backupTargetIsOwn?: boolean;
 }
 
 export function volumeQuota(view: Pick<AppVolumeView, 'usedBytes' | 'sizeMb'>): string {
@@ -161,6 +164,8 @@ export function volumeDetails(view: AppVolumeView): string {
 	field('Used', `${volumeQuota(view)}${view.usedAt ? `, measured ${formatTime(view.usedAt)}` : ''}`);
 	if (view.restoringFrom) field('Restoring', `from snapshot ${view.restoringFrom}; attachable once it finishes`);
 	field('Writer', view.writer ? `${view.writer.environment} (single-writer)` : 'none');
+	if (view.backupTarget)
+		field('Backups to', `${view.backupTarget.targetName}${view.backupTargetIsOwn ? ' (this volume)' : ' (default)'}`);
 	field('Created', formatTime(view.createdAt));
 	if (view.deletedAt) field('Deleted', formatTime(view.deletedAt));
 	if (view.attachments.length === 0) {

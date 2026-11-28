@@ -1,0 +1,24 @@
+# Poll the role's health action until fs_healthy or fsb_heal_timeout. include_tasks cannot loop
+# with until, so recurse with a counter.
+- name: Health
+  ansible.builtin.include_tasks: fs-action.yml
+  vars: { fs_action: health }
+
+- name: Healed
+  ansible.builtin.set_fact:
+    fsb_healed_after: "{{ (now(utc=true).timestamp() | int) - (fsb_heal_t0 | int) }} s"
+  when: fs_healthy | bool and not fsb_healed_after
+
+- name: Out of time
+  ansible.builtin.set_fact:
+    fsb_healed_after: "not within {{ fsb_heal_timeout }} s"
+  when: not fsb_healed_after and ((now(utc=true).timestamp() | int) - (fsb_heal_t0 | int)) > (fsb_heal_timeout | int)
+
+- name: Wait and check again
+  when: not fsb_healed_after
+  block:
+    - name: Pause
+      ansible.builtin.pause: { seconds: 10 }
+      run_once: true
+    - name: Again
+      ansible.builtin.include_tasks: heal-wait.yml

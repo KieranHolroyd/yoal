@@ -471,6 +471,10 @@ export class KubernetesService {
 		if (patch.traefik !== undefined) set.traefik = patch.traefik;
 		if (patch.backupHours !== undefined) set.backupHours = patch.backupHours;
 		if (patch.backupRetentionDays !== undefined) set.backupRetentionDays = patch.backupRetentionDays;
+		// D255: the cluster's own snapshot target; null follows the org's Kubernetes default again.
+		const backupTarget =
+			patch.backupTarget === undefined ? undefined : this.ctx.backupTargets.resolveChoice(row.orgId, 'kubernetes', patch.backupTarget);
+		if (backupTarget !== undefined) set.backupTargetId = backupTarget?.id ?? null;
 		if (patch.logRetentionDays !== undefined) set.logRetentionDays = patch.logRetentionDays;
 		if (patch.shipper !== undefined && patch.shipper !== row.shipper) {
 			set.shipper = patch.shipper;
@@ -520,7 +524,7 @@ export class KubernetesService {
 			action: 'kubernetes.update',
 			resource: 'kubernetes',
 			resourceId: row.id,
-			args: { name, ...patch },
+			args: { name, ...patch, ...(backupTarget !== undefined ? { backupTarget: backupTarget?.name ?? null } : {}) },
 			result: 'ok',
 		});
 		this.ctx.projects.bump(principal.orgId);
@@ -563,6 +567,8 @@ export class KubernetesService {
 			tokenSecret: string;
 			restoreBackupId: string | null;
 			datastore?: 'sqlite' | 'etcd';
+			/** D255: the cluster's own snapshot target (a restore keeps its source's). */
+			backupTargetId?: string | null;
 		},
 	): string {
 		const { layout } = input;
@@ -599,6 +605,7 @@ export class KubernetesService {
 					traefik: input.traefik,
 					backupHours: input.backupHours,
 					backupRetentionDays: input.backupRetentionDays,
+					backupTargetId: input.backupTargetId ?? null,
 					nextBackupAt: now + input.backupHours * HOUR_MS,
 					shipper: input.shipper,
 					shipperTokenSecret: shipperToken ? this.ctx.secrets.seal(principal.orgId, shipperToken) : null,
@@ -1558,6 +1565,7 @@ export class KubernetesService {
 			tokenSecret: this.ctx.secrets.seal(principal.orgId, this.ctx.secrets.open(backup.orgId, backup.tokenSecret)),
 			restoreBackupId: backup.id,
 			datastore: backup.datastore,
+			backupTargetId: source && source.orgId === principal.orgId ? source.backupTargetId : null,
 		});
 		this.systemLog(id, principal.orgId, layout.machines[0]!.nodeId, `Restoring from ${backup.id} (${backup.clusterName}, ${backup.release}).`);
 		this.ctx.audit.record({
@@ -1701,7 +1709,7 @@ export class KubernetesService {
 				datastore: cluster.datastore,
 				status: 'pending',
 				objectKey: `k8s/${cluster.orgId}/${cluster.id}/${id}.tar.gz`,
-				...this.ctx.backupTargets.placementFor(cluster.orgId),
+				...this.ctx.backupTargets.placementFor(cluster.orgId, undefined, { service: 'kubernetes', resourceTargetId: cluster.backupTargetId }),
 				minor: cluster.minor,
 				release: this.liveMachines(cluster.id).find((machine) => machine.role === 'server')?.release ?? cluster.release,
 				tokenSecret: cluster.tokenSecret,
@@ -2663,6 +2671,8 @@ export class KubernetesService {
 			backup: {
 				hours: row.backupHours,
 				retentionDays: row.backupRetentionDays,
+				target: this.ctx.backupTargets.choiceFor(row.orgId, 'kubernetes', row.backupTargetId),
+				targetIsOwn: row.backupTargetId !== null,
 				nextAt: row.nextBackupAt ? iso(row.nextBackupAt) : null,
 				lastAt: row.lastBackupAt ? iso(row.lastBackupAt) : null,
 				lastStatus: row.lastBackupStatus,

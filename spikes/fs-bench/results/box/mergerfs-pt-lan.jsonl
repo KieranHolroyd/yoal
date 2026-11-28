@@ -1,0 +1,12 @@
+{"test": "seqwrite", "direct": false, "mbps": 1003.9, "iops": 1004, "lat_p50_us": 569, "lat_p99_us": 1204, "fs": "mergerfs-pt", "profile": "lan", "target": "box"}
+{"test": "seqread", "direct": false, "mbps": 1352.7, "iops": 1353, "lat_p50_us": 362, "lat_p99_us": 4014, "fs": "mergerfs-pt", "profile": "lan", "target": "box"}
+{"test": "randread", "direct": true, "mbps": 59.2, "iops": 15167, "lat_p50_us": 234, "lat_p99_us": 627, "fs": "mergerfs-pt", "profile": "lan", "target": "box"}
+{"test": "randwrite", "direct": true, "mbps": 25.5, "iops": 6518, "lat_p50_us": 138, "lat_p99_us": 5341, "fs": "mergerfs-pt", "profile": "lan", "target": "box"}
+{"test": "syncwrite", "direct": false, "mbps": 1.6, "iops": 407, "lat_p50_us": 2376, "lat_p99_us": 3686, "fs": "mergerfs-pt", "profile": "lan", "target": "box"}
+{"test": "meta_mkdir", "ops": 1401, "secs": 0.01, "fs": "mergerfs-pt", "profile": "lan", "target": "box"}
+{"test": "meta_create", "ops": 1237, "secs": 8.09, "fs": "mergerfs-pt", "profile": "lan", "target": "box"}
+{"test": "meta_stat", "ops": 6605, "secs": 1.51, "fs": "mergerfs-pt", "profile": "lan", "target": "box"}
+{"test": "meta_read", "ops": 1674, "secs": 5.97, "fs": "mergerfs-pt", "profile": "lan", "target": "box"}
+{"test": "meta_rename", "ops": 2116, "secs": 4.73, "fs": "mergerfs-pt", "profile": "lan", "target": "box"}
+{"test": "meta_unlink", "ops": 2408, "secs": 4.15, "fs": "mergerfs-pt", "profile": "lan", "target": "box"}
+{"test": "meta_create_fsync", "ops": 207, "lat_p50_ms": 4.61, "lat_p99_ms": 9.8, "fs": "mergerfs-pt", "profile": "lan", "target": "box"}

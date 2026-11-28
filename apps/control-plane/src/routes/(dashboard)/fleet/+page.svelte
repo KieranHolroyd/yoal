@@ -11,6 +11,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import EmptyState from '../_lib/EmptyState.svelte';
+	import InfraTabs from '../_lib/InfraTabs.svelte';
 	import PageHeader from '../_lib/PageHeader.svelte';
 	import { formatBps, formatRtt, layoutNodes, pairEdges, pathLabels, sparkline, type MapEdge } from './_links.js';
 	import type { PageProps } from './$types';
@@ -90,15 +91,25 @@
 	});
 </script>
 
+<svelte:head>
+	<title>Capacity & links · Yoal</title>
+</svelte:head>
+
 <PageHeader
-	title="Fleet"
-	description="How full each node is, what could move to even it out, and how well the nodes are connected."
+	eyebrow="Infrastructure"
+	title="Capacity & links"
+	description="How full each machine is, what could move to even it out, and how well the machines are connected."
+	bordered={false}
 >
 	{#if scheduling}
 		<Badge variant="outline"><GaugeIcon class="size-3.5" /> {scheduling.strategy}</Badge>
 		{#if scheduling.autoRebalance}<Badge variant="success">Automatic rebalance on</Badge>{/if}
 	{/if}
 </PageHeader>
+
+{#if !data.denied}
+	<div class="mb-6"><InfraTabs /></div>
+{/if}
 
 {#if data.denied}
 	<EmptyState

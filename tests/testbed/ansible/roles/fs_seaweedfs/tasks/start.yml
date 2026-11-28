@@ -1,0 +1,4 @@
+- name: Start the volume server
+  ansible.builtin.shell: systemctl reset-failed fsb-weed-volume; systemctl start fsb-weed-volume
+  when: inventory_hostname == fs_target_host
+  changed_when: true

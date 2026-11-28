@@ -74,7 +74,7 @@
 	import { formatBytes, formatDate, formatDateTime, formatDuration } from '../../_lib/format.js';
 	import { purgeCountdown } from '../../_lib/operations/copy.js';
 	import DatabaseHeader from '../_lib/DatabaseHeader.svelte';
-	import { databaseSubnavKey, shownDatabaseTab } from '../_lib/subnav.js';
+	import { databaseHasReplicas, databaseSubnavKey, shownDatabaseTab } from '../_lib/subnav.js';
 	import { useSubnavLocal } from '#lib/nav/subnav-local.svelte.js';
 	import StorageMeter from '../_lib/StorageMeter.svelte';
 	import CredentialsPanel from '../_lib/CredentialsPanel.svelte';
@@ -105,7 +105,8 @@
 		databaseEnvNames(enginePrefix, {
 			pooler: db.pooler.enabled,
 			tls: db.tls.enabled,
-			engine: db.engine
+			engine: db.engine,
+			replicas: db.replicaCount > 0
 		})
 	);
 
@@ -116,7 +117,7 @@
 	);
 
 	/** A section the engine lacks (a stale `?tab=` link) falls back to the overview. */
-	const shown = $derived<DatabaseTab>(shownDatabaseTab(tab, caps));
+	const shown = $derived<DatabaseTab>(shownDatabaseTab(tab, caps, db));
 
 	/** Switch sections in place (no reload), keeping `?tab=` deep-linkable. */
 	function setTab(next: DatabaseTab) {
@@ -415,6 +416,11 @@
 	);
 	const sizeBytes = $derived(totals.latestSizeBytes ?? db.sizeBytes);
 
+	function replicaLag(seconds: number, bytes: number | null): string {
+		const time = seconds < 10 ? `${seconds.toFixed(1)} s` : `${Math.round(seconds)} s`;
+		return bytes === null ? time : `${time} · ${formatBytes(bytes)}`;
+	}
+
 	const overviewStats = $derived<Stat[]>([
 		{
 			label: 'Storage',
@@ -438,6 +444,24 @@
 			value: totals.cacheHitRatio === null ? '—' : percent(totals.cacheHitRatio),
 			caption: `Last ${data.range.label}`
 		},
+		...(databaseHasReplicas(db)
+			? [
+					{
+						label: 'Read replicas',
+						icon: LayersIcon,
+						value: db.replicaCount === 0 ? 'None' : String(db.replication.readable),
+						unit: db.replicaCount === 0 ? undefined : `/ ${db.replicaCount} serving reads`,
+						caption:
+							db.replicaCount === 0
+								? 'Add one on the Replicas tab'
+								: db.replication.down > 0
+									? `${db.replication.down} down`
+									: db.replication.maxLagSeconds !== null
+										? `Worst lag ${replicaLag(db.replication.maxLagSeconds, db.replication.maxLagBytes)}`
+										: 'Waiting for the first lag report'
+					} satisfies Stat
+				]
+			: []),
 		{
 			label: 'Last backup',
 			icon: ArchiveIcon,
@@ -567,14 +591,6 @@
 	{#if shown === 'overview'}
 		<!-- Overview ------------------------------------------------------------------------------ -->
 		<StatStrip label="Database summary" stats={overviewStats} />
-
-		<ReplicasPanel
-			{db}
-			replicas={data.replicas}
-			failovers={data.failovers}
-			targets={data.replicaTargets}
-			canUpdate={can.update}
-		/>
 
 		<div class="grid items-start gap-5 xl:grid-cols-5">
 			<Panel
@@ -855,6 +871,20 @@
 		{#if caps.namedCredentials}
 			<CredentialsPanel {db} credentials={data.credentials} {can} fieldErrors={errors} />
 		{/if}
+	{:else if shown === 'replicas'}
+		<!-- Replicas ------------------------------------------------------------------------------ -->
+		<ReplicasPanel
+			{db}
+			replicas={data.replicas}
+			failovers={data.failovers}
+			targets={data.replicaTargets}
+			storageChoices={data.replicaStorageChoices}
+			switchoverEnabled={data.switchoverEnabled}
+			maxReplicas={data.maxReplicas}
+			envPrefixes={db.attachments.map((item) => item.envPrefix)}
+			defaultEnvPrefix={enginePrefix}
+			canUpdate={can.update}
+		/>
 	{:else if shown === 'metrics'}
 		<!-- Metrics ------------------------------------------------------------------------------- -->
 		<div class="flex flex-wrap items-end justify-between gap-3">
@@ -1044,6 +1074,13 @@
 					}
 				]}
 			/>
+			{#if policy.target}
+				<p class="text-muted-foreground text-xs">
+					Next dump goes to <span class="font-mono">{policy.target.targetName}</span>
+					({policy.targetIsOwn ? 'chosen for this database' : 'the organisation default'}). Change it in the
+					backup schedule or under Settings → Backup targets.
+				</p>
+			{/if}
 			{#if policy.lastBackupError}
 				<Notice tone="danger" title="The last backup failed">{policy.lastBackupError}</Notice>
 			{/if}
@@ -1248,6 +1285,10 @@
 					{#if pitr.error}
 						<Notice tone="danger" title="Point-in-time recovery needs attention">{pitr.error}</Notice>
 					{/if}
+					<p class="text-muted-foreground mt-3 text-xs">
+						Repository on {pitr.target ? pitr.target.name : 'the yoal.env repository'}; it stays there while
+						point-in-time recovery is on.
+					</p>
 					{#if pitr.verifiedAt}
 						<p class="text-muted-foreground mt-3 text-xs">
 							Last verified restore {ago(pitr.verifiedAt)}{pitr.lastRestoreTargetAt
@@ -1869,6 +1910,26 @@
 						{#if errors.retentionDays}<Field.Error>{errors.retentionDays}</Field.Error>{/if}
 					</Field.Field>
 				</div>
+				{#if data.backupTargets.length > 0}
+					<Field.Field>
+						<Field.Label for="policy-target">Backup target</Field.Label>
+						<NativeSelect.Root
+							id="policy-target"
+							name="target"
+							value={policy.targetIsOwn ? (policy.target?.targetId ?? '') : ''}
+						>
+							<NativeSelect.Option value="">Organisation default</NativeSelect.Option>
+							{#each data.backupTargets as target (target.id)}
+								<NativeSelect.Option value={target.id}
+									>{target.name}{target.platform ? ' (platform)' : ''}</NativeSelect.Option
+								>
+							{/each}
+						</NativeSelect.Root>
+						<Field.Description>
+							Where new dumps go. Existing backups stay where they were written.
+						</Field.Description>
+					</Field.Field>
+				{/if}
 			</Field.Group>
 		</FormDialog>
 	{/if}

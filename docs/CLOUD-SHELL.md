@@ -72,6 +72,21 @@ revoked, the stop is audited as an error with reason `start failed`, and the row
 page does not auto-start a shell whose last start failed; the next start clears the message. The
 usual cause is an image the node cannot pull.
 
+**Start progress.** While `starting`, the view carries `progress` (`cloudShellProgressSchema`):
+`queued` until the node fetches the start's activation, `preparing` while it mounts the disk, pulls
+the image and writes the unit, and `booting` once it reports a container that is not up yet, with
+its restart count against the limit and the node's last heartbeat. The control plane keeps one
+in-memory record per start (its generation, the first desired-state version carrying it, when the
+node fetched the activation), so a report about the *previous* container does not count: a
+`running` report only moves the shell to `running` once the node has converged to that version, or
+fetched the activation at least two minutes ago; a `failed` report only fails it once the node has
+fetched the activation. This keeps Restart and "Try again" from connecting to, or failing on, the
+old container. After a control-plane restart a start has no record: progress shows `preparing` and
+any `running` report counts, as before. The drawer shows these steps, then the terminal's own
+(loading, opening a session with up to three retries, attaching), with timers and a warning when the
+node stops reporting; a session saved before a reload that the node no longer has is replaced by a
+new one instead of ending.
+
 **Stop** (button, idle sweep, session limit, or the feature flag turned off). The maintenance loop
 (every 60 s) stops idle and over-long shells. Stopping revokes the CLI key and takes the workload out
 of desired state; the agent removes the unit and the helper unmounts the disk. The disk image stays

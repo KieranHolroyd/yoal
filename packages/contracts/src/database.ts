@@ -2,6 +2,7 @@ import * as z from 'zod';
 import type { DatabasePublicAccessSummary } from './database-public-access.ts';
 import { SLUG_PATTERN } from './slugs.ts';
 import { nodeZoneSchema } from './cluster.ts';
+import { databaseReplicaSpreads } from './database-replica-input.ts';
 import type { DatabaseBackupSummary } from './database-backup.ts';
 import { storageTargetSchema, type DiskSummary } from './disk.ts';
 import type { DatabaseDurability, SyncLossPolicy, SyncState } from './database-member.ts';
@@ -774,11 +775,24 @@ export const databaseCreateSchema = z
 		 * only; refused while `REGIONS` is off. W13 lane A places the replica.
 		 */
 		standbyRegion: nodeZoneSchema.optional(),
+		/**
+		 * Streaming read replicas to add with the database (docs/DATABASES.md §18, D256), placed
+		 * like `replica add` without a node: each on another online data node, in a new failure
+		 * domain under `spread`. PostgreSQL only; refused before anything is written when the fleet
+		 * cannot hold them all.
+		 */
+		replicas: z.number().int().min(0).max(5).default(0),
+		/** How those replicas spread: `node` (default) or `zone`. */
+		spread: z.enum(databaseReplicaSpreads).optional(),
 	})
 	.superRefine((input, ctx) => {
 		const info = databaseEngineRegistry[input.engine];
 		if (input.standbyRegion !== undefined && input.engine !== 'postgres')
 			ctx.addIssue({ code: 'custom', path: ['standbyRegion'], message: 'A standby region is only available for PostgreSQL.' });
+		if (input.replicas > 0 && input.engine !== 'postgres')
+			ctx.addIssue({ code: 'custom', path: ['replicas'], message: `${info.label} has no read replicas yet; they are PostgreSQL only.` });
+		if (input.spread !== undefined && input.replicas === 0)
+			ctx.addIssue({ code: 'custom', path: ['spread'], message: 'spread places read replicas; ask for at least one.' });
 		if (input.version && !info.versions.includes(input.version))
 			ctx.addIssue({
 				code: 'custom',
@@ -1057,6 +1071,17 @@ export interface DatabaseTableStat {
 	lastAutoanalyze: string | null;
 }
 
+/** A database's read replicas at a glance (D256); the list, detail page, CLI and MCP all show it. */
+export interface DatabaseReplicationSummary {
+	/** Replicas serving reads now (`streaming` or `lagging`). */
+	readable: number;
+	/** Replicas that are `lost`, `failed` or `stopped`. */
+	down: number;
+	/** Worst replay lag among the readable replicas, or null when none reported one. */
+	maxLagSeconds: number | null;
+	maxLagBytes: number | null;
+}
+
 export interface DatabaseView {
 	id: string;
 	name: string;
@@ -1075,6 +1100,11 @@ export interface DatabaseView {
 	primaryGeneration: number;
 	/** Read replicas not being removed (docs/CLUSTERING.md §9.2). */
 	replicaCount: number;
+	/**
+	 * How those replicas are doing, from the primary's latest slot sample (docs/DATABASES.md §18):
+	 * how many serve reads (`streaming` or `lagging`) and the worst lag among them.
+	 */
+	replication: DatabaseReplicationSummary;
 	/** The standby region (HA-PLAN H26), or null. Its replica is async and never auto-promotes. */
 	standbyRegion: string | null;
 	/** Requested durability and what the lease says is in force (HA-PLAN H23, W10). */

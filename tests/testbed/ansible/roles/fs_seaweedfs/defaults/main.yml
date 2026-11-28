@@ -1,0 +1,6 @@
+seaweed_version: "4.55"
+# 010 = one extra copy on another rack; every storage host is its own rack.
+seaweed_replication: "{{ '0' ~ ((fsb_copies | default(2) | int) - 1) ~ '0' }}"
+seaweed_volume_size_mb: 1024
+seaweed_master_ip: "{{ hostvars[tb_meta_host].tb_storage_ip }}"
+seaweed_mount_args: ""     # e.g. -cacheCapacityMB=0 -concurrentWriters=32

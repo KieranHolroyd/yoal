@@ -1,0 +1,49 @@
+name: yoal-pool
+
+# The Rust pooled filesystem (docs/POOLFS.md, crates/yoal-pool).
+on:
+  pull_request:
+    paths: ["crates/**", ".github/workflows/yoal-pool.yml"]
+  push:
+    branches: [main]
+    paths: ["crates/**", ".github/workflows/yoal-pool.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yoal-pool-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: fmt, clippy, unit and mount tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crates
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/target
+          key: yoal-pool-${{ runner.os }}-${{ hashFiles('crates/**/Cargo.lock', 'crates/**/Cargo.toml') }}
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Unit tests
+        run: cargo test --bins
+      - name: Mount and cluster tests (root, FUSE, tmpfs)
+        # The runner's kernel may predate passthrough (6.9); the tests then check the daemon-I/O path.
+        run: |
+          sudo apt-get install -y fuse3
+          cargo test --tests --no-run
+          sudo -E env "PATH=$PATH" cargo test --test mount --test cluster --test failover --test sync

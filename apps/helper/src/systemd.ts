@@ -555,6 +555,11 @@ export class SystemdDriver {
 		return this.volumeRegistryOverride ?? readVolumeRegistry(this.volumeRegistryFile);
 	}
 
+	/** The disk registry the control plane last synced (D76), for disk pools (D268). */
+	volumeRegistry(): Promise<VolumeRegistry> {
+		return this.registry();
+	}
+
 	/** App-volume data verbs (docs/VOLUMES.md), resolving paths exactly like the mounts below. */
 	appVolumeData(options: Pick<AppVolumeDataOptions, 'log' | 'maxPauseMs'> = {}): AppVolumeData {
 		return new AppVolumeData({

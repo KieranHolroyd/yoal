@@ -1,5 +1,5 @@
 import * as z from 'zod';
-import { backupTargetNameSchema } from './backup-target.ts';
+import { backupTargetChoiceSchema, backupTargetChoiceViewSchema, backupTargetNameSchema } from './backup-target.ts';
 import { volumeNameSchema } from './volume.ts';
 
 /**
@@ -137,6 +137,8 @@ export const appVolumeUpdateSchema = z
 		/** Grow only; shrinking is rejected by the service. */
 		sizeMb: z.number().int().min(1).max(1_048_576).optional(),
 		singleWriter: z.boolean().optional(),
+		/** Where this volume's snapshots go (D255): a backup target id or name; null follows the defaults. */
+		backupTarget: backupTargetChoiceSchema.optional(),
 	})
 	.refine((input) => Object.keys(input).length > 0, 'Nothing to update.');
 export type AppVolumeUpdate = z.infer<typeof appVolumeUpdateSchema>;
@@ -270,6 +272,10 @@ export const appVolumeViewSchema = z.strictObject({
 	writer: z.strictObject({ workloadId: z.string(), environment: z.string() }).nullable(),
 	attachments: z.array(appVolumeAttachmentViewSchema).max(100),
 	snapshots: z.array(appVolumeSnapshotViewSchema).max(100),
+	/** Where the next snapshot goes and why (D255). */
+	backupTarget: backupTargetChoiceViewSchema.optional(),
+	/** True when the volume chose its own target; false when it follows the defaults. */
+	backupTargetIsOwn: z.boolean().optional(),
 	createdAt: z.string(),
 	updatedAt: z.string(),
 	deletedAt: z.string().nullable(),

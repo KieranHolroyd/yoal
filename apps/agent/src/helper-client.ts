@@ -24,12 +24,15 @@ import {
 	type WorkloadDesired,
 	type WorkloadStatus,
 	type PlatformLogUnit,
+	poolBenchResultSchema,
+	poolStatusSchema,
 } from '@yoal/contracts';
 import type { HelperNodeUpdateApi, HelperNodeUpdateRollback } from './node-update.ts';
 import type { HelperMailApi } from './mail-bridge.ts';
 import type { HelperShareApi } from './share-mounts.ts';
 import type { HelperDiskApi } from './disk-mounts.ts';
 import type { HelperVolumeProfileApi } from './volume-profiles.ts';
+import type { HelperPoolApi } from './pools.ts';
 import type { HelperJobApi, HelperJobStatus } from './jobs.ts';
 
 /**
@@ -242,7 +245,8 @@ export class HelperClient
 		HelperAppVolumeApi,
 		HelperShareApi,
 		HelperDiskApi,
-		HelperVolumeProfileApi
+		HelperVolumeProfileApi,
+		HelperPoolApi
 {
 	constructor(
 		readonly socketPath: string,
@@ -830,6 +834,40 @@ export class HelperClient
 			direct: typeof profile.direct === 'boolean' ? profile.direct : null,
 			notes: Array.isArray(profile.notes) ? profile.notes.filter((note): note is string => typeof note === 'string').map((note) => note.slice(0, 300)).slice(0, 10) : [],
 		};
+	}
+
+	/**
+	 * Converge this node's disk pools (docs/POOLFS.md §7). The first apply of a new release
+	 * downloads and verifies `yoal-pool`, and a restart waits for the daemon to unmount.
+	 */
+	async applyPools(
+		input: Parameters<HelperPoolApi['applyPools']>[0],
+		signal?: AbortSignal,
+	): Promise<Awaited<ReturnType<HelperPoolApi['applyPools']>>> {
+		const body = asRecord(await this.request('POST', '/v1/pool/apply', input, 10 * 60_000, signal));
+		return poolStatusSchema.array().parse(body.pools ?? []);
+	}
+
+	async poolStatus(ids: string[], signal?: AbortSignal): Promise<Awaited<ReturnType<HelperPoolApi['poolStatus']>>> {
+		const body = asRecord(await this.request('POST', '/v1/pool/status', { ids }, 60_000, signal));
+		return poolStatusSchema.array().parse(body.pools ?? []);
+	}
+
+	/** One pool speed test (D264); a network listener runs for its whole window. */
+	async poolBench(
+		task: Parameters<HelperPoolApi['poolBench']>[0],
+		token: string | null,
+		signal?: AbortSignal,
+	): Promise<Awaited<ReturnType<HelperPoolApi['poolBench']>>> {
+		const seconds = task.seconds;
+		const timeoutMs = (task.kind === 'disk' ? seconds * 6 + 180 : seconds * 3 + 60) * 1000;
+		const body = asRecord(
+			await this.request('POST', '/v1/pool/bench', token ? { task, token } : { task }, timeoutMs, signal),
+		);
+		if (body.ok !== true) throw new Error(typeof body.error === 'string' ? body.error : 'pool speed test failed');
+		const parsed = poolBenchResultSchema.parse({ ...asRecord(body.result), taskId: task.id, status: 'succeeded' });
+		const { taskId: _taskId, status: _status, ...result } = parsed;
+		return result;
 	}
 
 	/** Replace the helper's disk registry (`volumes`) from desired state (D76). */

@@ -1,11 +1,9 @@
 import { eq } from 'drizzle-orm';
 import { databasePitr, nodes as nodesTable } from '@yoal/db';
 import {
-	DATABASE_REPLICAS_CAPABILITY,
+	type BackupTargetSource,
 	DATABASE_REPLICATION_MAX_SLOTS,
-	DB_MEMBER_CAPABILITY,
 	DB_MEMBER_SELF_FENCING_CAPABILITY,
-	PITR_REWIND_CAPABILITY,
 	databaseEngineRegistry,
 	pitrUnsupportedReason,
 	regionOf,
@@ -30,6 +28,7 @@ import type { CoreContext } from './context.ts';
 import type { DatabaseRow } from './databases.ts';
 import { ConflictError, CoreError, NotFoundError } from './errors.ts';
 import type { NodeView } from './nodes.ts';
+import { pickReplicaNodes } from './database-replica-placement.ts';
 import type { ItemResult } from './operations/types.ts';
 import { pitrStoreProblem } from './pitr-store-gate.ts';
 import type { ProjectRow } from './projects.ts';
@@ -571,20 +570,31 @@ function databaseStep(
 		? (ctx.db.select({ enabled: databasePitr.enabled }).from(databasePitr).where(eq(databasePitr.databaseId, row.id)).get()?.enabled ?? false)
 		: false;
 	const pitrAfter = database.pitr ?? pitrLive;
+	// D255: the repository the database's PITR uses: its recorded target, else the PITR default
+	// target, else the yoal.env repository (`setPitrPolicy`'s order).
+	const pitrRepo = (() => {
+		const recorded = row ? ctx.db.select({ targetId: databasePitr.targetId, enabled: databasePitr.enabled }).from(databasePitr).where(eq(databasePitr.databaseId, row.id)).get() : undefined;
+		const targetId = recorded?.enabled ? recorded.targetId : (recorded?.targetId ?? ctx.backupTargets.choiceFor(principal.orgId, 'pitr').targetId);
+		try {
+			return targetId ? ctx.backupTargets.pitrRepository(targetId) : ctx.config.pitrRepository;
+		} catch {
+			return undefined;
+		}
+	})();
 	if (database.pitr !== undefined && database.pitr !== pitrLive) {
 		changes.push({ path: 'pitr', from: String(pitrLive), to: String(database.pitr) });
 		writes.pitr = database.pitr;
 		// `setPitrPolicy`'s checks, in its order. It reads the repository in both directions, so
 		// turning PITR off without one is refused as well.
 		if (!featureEnabled(ctx.config, 'PITR')) refuse('pitr', 'PITR is disabled on this control plane (YOAL_FEATURE_PITR).');
-		else if (!ctx.config.pitrRepository)
+		else if (!pitrRepo)
 			refuse(
 				'pitr',
-				'PITR is enabled but no pgBackRest repository is configured; set YOAL_PITR_REPO_BUCKET, YOAL_PITR_ACCESS_KEY_ID and YOAL_PITR_SECRET_ACCESS_KEY.',
+				'PITR is enabled but no pgBackRest repository is configured; choose a backup target for point-in-time recovery (yoal backup-target default pitr <target>) or set YOAL_PITR_REPO_BUCKET, YOAL_PITR_ACCESS_KEY_ID and YOAL_PITR_SECRET_ACCESS_KEY.',
 			);
 		else if (database.pitr) {
 			const info = databaseEngineRegistry[database.engine];
-			refuse('pitr', pitrStoreProblem(ctx, ctx.config.pitrRepository, row?.nodeId ?? null));
+			refuse('pitr', pitrStoreProblem(ctx, pitrRepo, row?.nodeId ?? null));
 			refuse(
 				'pitr',
 				pitrUnsupportedReason(database.engine, row?.version ?? database.version ?? info.defaultVersion, row?.variant ?? database.variant ?? 'standard'),
@@ -711,11 +721,14 @@ function databaseStep(
 
 	// ---- backups (assertions: where this database's backups go)
 	if (database.backups) {
-		const resolved = ctx.backupTargets.resolveTarget(principal.orgId);
+		const resolved = ctx.backupTargets.resolveTarget(principal.orgId, undefined, {
+			service: 'databases',
+			resourceTargetId: row?.backupTargetId ?? null,
+		});
 		if (database.backups.target !== undefined && resolved.target.name !== database.backups.target)
 			refuse(
 				'backups.target',
-				`Backups of "${name}" go to "${resolved.target.name}" (the ${resolved.source} target), not "${database.backups.target}". A database has no backup target of its own: make "${database.backups.target}" this organisation's first backup target in Settings → Backups.`,
+				`Backups of "${name}" go to "${resolved.target.name}" (${backupSourceLabel(resolved.source)}), not "${database.backups.target}". Choose it for this database (yoal db backup-policy ${name} --target ${database.backups.target}) or as the organisation's database default (yoal backup-target default databases ${database.backups.target}).`,
 			);
 		if (database.backups.immutable === true && !resolved.target.objectLock)
 			refuse(
@@ -740,81 +753,26 @@ function databaseStep(
 	};
 }
 
-/**
- * Nodes for new replicas: online data nodes whose agent runs replicas and that have an overlay
- * address, never the primary's node or one that already holds a replica, each in a new failure
- * domain under `spread` (`node`, the default, or `zone`), with room for a full copy. Chosen in a
- * stable order (zone, then name), so the same live state always plans the same nodes.
- */
-function pickReplicaNodes(
-	ctx: CoreContext,
-	input: {
-		row: DatabaseRow | undefined;
-		nodes: NodeView[];
-		liveReplicas: string[];
-		/** Nodes whose previous replica is still being removed: `add` refuses them. */
-		removingOn: string[];
-		count: number;
-		spread: ReplicaSpread | undefined;
-		memoryMb: number;
-		pitr: boolean;
-	},
-): { nodes: NodeView[]; problem: string | null } {
-	const spread = input.spread === 'zone' || input.spread === 'region' ? 'zone' : 'node';
-	const free = new Map(ctx.workloads.placementCandidates().map((candidate) => [candidate.id, candidate.sliceMemoryMb - candidate.reservedMemoryMb]));
-	const eligible = input.nodes
-		.filter(
-			(node) =>
-				node.status === 'online' &&
-				node.roles.includes('data') &&
-				node.capabilities.includes(DATABASE_REPLICAS_CAPABILITY) &&
-				node.privateAddress !== null &&
-				(free.get(node.id) ?? 0) >= input.memoryMb &&
-				// `pitrRewindForNode`'s capability rule; the PITR_REWIND flag is refused on its own.
-				(!input.pitr || node.capabilities.includes(PITR_REWIND_CAPABILITY) || node.capabilities.includes(DB_MEMBER_CAPABILITY)),
-		)
-		.sort((a, b) => a.zone.localeCompare(b.zone) || a.name.localeCompare(b.name));
-	const domain = (node: Pick<NodeView, 'id' | 'zone'>) => (spread === 'zone' ? node.zone : node.id);
-	const byId = new Map(input.nodes.map((node) => [node.id, node]));
-	const need = `${plural(input.count, 'more replica')} with spread: ${spread}`;
-	const rule = `an online data node that advertises "${DATABASE_REPLICAS_CAPABILITY}"${input.pitr ? ' and "pitr-rewind"' : ''}, has an overlay address and ${input.memoryMb} MB free`;
-	if (!input.row) {
-		// The primary's node is chosen when the database is created; the replicas need their own domains besides it.
-		const domains = new Set(eligible.map(domain)).size;
-		if (domains < input.count + 1)
-			return {
-				nodes: [],
-				problem: `The primary and ${need} need ${input.count + 1} different ${spread === 'zone' ? 'zones' : 'nodes'}, each with ${rule}; the fleet has ${domains}.`,
-			};
-		return { nodes: [], problem: null };
+/** How a resolved backup target was chosen, for messages (D255). */
+function backupSourceLabel(source: BackupTargetSource): string {
+	switch (source) {
+		case 'request':
+			return 'named by the request';
+		case 'resource':
+			return "the database's own choice";
+		case 'org-service':
+			return "the organisation's database default";
+		case 'org-default':
+			return "the organisation's default for every service";
+		case 'org':
+			return "the organisation's oldest target";
+		case 'platform-service':
+			return "the platform's database default";
+		case 'platform-default':
+			return "the platform's default for every service";
+		case 'platform':
+			return "the platform's oldest target";
+		case 'local':
+			return 'the platform object store';
 	}
-	const primary = byId.get(input.row.nodeId);
-	if (!primary?.capabilities.includes(DATABASE_REPLICAS_CAPABILITY))
-		return { nodes: [], problem: `The agent on "${primary?.name ?? input.row.nodeId}" is too old to run database replicas (it does not advertise "${DATABASE_REPLICAS_CAPABILITY}"). Update it first.` };
-	if (!primary.privateAddress)
-		return { nodes: [], problem: `The primary's node "${primary.name}" has no managed overlay address, so a replica on another node cannot reach it.` };
-	const row = input.row;
-	const members = [row.nodeId, ...input.liveReplicas];
-	const taken = new Set([...members, ...input.removingOn]);
-	const used = new Set(members.map((id) => domain(byId.get(id) ?? { id, zone: id })));
-	const chosen: NodeView[] = [];
-	const unusable: string[] = [];
-	for (const node of eligible) {
-		if (chosen.length === input.count) break;
-		if (taken.has(node.id) || used.has(domain(node))) continue;
-		// The disk `add` would pick on that node: the primary's kind of disk, with room for a copy.
-		const disk = refusalOf(() => ctx.disks.pick(ctx.disks.plan('databases', ctx.disks.targetOf(row.diskId), node.id), node.id, row.storageMb));
-		if (disk) {
-			unusable.push(disk);
-			continue;
-		}
-		chosen.push(node);
-		used.add(domain(node));
-	}
-	if (chosen.length < input.count)
-		return {
-			nodes: [],
-			problem: `${need} need${input.count === 1 ? 's' : ''} ${input.count} ${spread === 'zone' ? 'zones' : 'nodes'} not yet used by "${row.name}", each with ${rule}; ${chosen.length} ${chosen.length === 1 ? 'is' : 'are'} available.${unusable.length ? ` Not usable: ${unusable.join(' ')}` : ''}`,
-		};
-	return { nodes: chosen, problem: null };
 }

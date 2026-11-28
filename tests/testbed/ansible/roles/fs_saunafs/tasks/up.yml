@@ -1,0 +1,42 @@
+# 5.12 runs the LeilFS-named daemons (leil-master, leil-chunkserver), which read leil-*.cfg;
+# the packages ship those only as examples.
+- name: Config files from the shipped examples
+  ansible.builtin.shell: |
+    mkdir -p /etc/saunafs
+    for f in /usr/share/doc/saunafs-*/examples/leil-*.cfg; do
+      [ -e "$f" ] || continue; t=/etc/saunafs/$(basename "$f"); [ -f "$t" ] || cp "$f" "$t"
+    done
+  changed_when: false
+- name: Master
+  when: inventory_hostname == tb_meta_host
+  block:
+    - name: Empty metadata
+      ansible.builtin.shell: |
+        d=/var/lib/saunafs; [ -f $d/metadata.sfs ] || cp $d/metadata.sfs.empty $d/metadata.sfs
+        chown -R "$(stat -c %U $d):" $d
+      changed_when: true
+    - name: Start the master
+      ansible.builtin.systemd_service: { name: saunafs-master, state: started }
+- name: Chunkservers
+  when: inventory_hostname in tb_storage_hosts
+  block:
+    - name: Point at the master
+      ansible.builtin.lineinfile: { path: /etc/saunafs/leil-chunkserver.cfg, regexp: '^MASTER_HOST', line: "MASTER_HOST = {{ saunafs_master_ip }}", create: true, mode: "0644" }
+    - name: Chunk directory
+      ansible.builtin.shell: |
+        u=$(stat -c %U /var/lib/saunafs); mkdir -p {{ fsb_data_dir }}/sfs; chown "$u:" {{ fsb_data_dir }}/sfs
+        echo {{ fsb_data_dir }}/sfs > /etc/saunafs/leil-hdd.cfg
+      changed_when: true
+    - name: Start the chunkserver
+      ansible.builtin.systemd_service: { name: saunafs-chunkserver, state: started }
+- name: Mount on the client
+  when: inventory_hostname == tb_client_host
+  block:
+    - name: Mount
+      ansible.builtin.shell: findmnt /mnt/saunafs >/dev/null || { mkdir -p /mnt/saunafs && leil-mount /mnt/saunafs -H {{ saunafs_master_ip }}; }
+      changed_when: true
+    - name: Let chunkservers register
+      ansible.builtin.pause: { seconds: 8 }
+    - name: Goal
+      ansible.builtin.command: saunafs setgoal -r {{ saunafs_copies }} /mnt/saunafs
+      changed_when: true

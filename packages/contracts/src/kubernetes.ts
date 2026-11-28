@@ -1,6 +1,7 @@
 import * as z from 'zod';
 import { SLUG_PATTERN } from './slugs.ts';
 import { storageTargetSchema } from './disk.ts';
+import { backupTargetChoiceSchema, type BackupTargetChoiceView } from './backup-target.ts';
 
 /**
  * Managed Kubernetes (docs/KUBERNETES.md).
@@ -258,6 +259,8 @@ export const kubernetesUpdateSchema = z.object({
 	servers: z.literal(3).optional(),
 	backupHours: z.number().int().min(1).max(168).optional(),
 	backupRetentionDays: z.number().int().min(1).max(90).optional(),
+	/** Where snapshots go (D255): a backup target id or name; null follows the defaults again. */
+	backupTarget: backupTargetChoiceSchema.optional(),
 	shipper: z.boolean().optional(),
 	logRetentionDays: z.number().int().min(1).max(90).optional(),
 });
@@ -404,7 +407,17 @@ export interface KubernetesClusterView {
 	datastore: 'sqlite' | 'etcd';
 	/** Machines run on more than one node (K6). */
 	multiNode: boolean;
-	backup: { hours: number; retentionDays: number; nextAt: string | null; lastAt: string | null; lastStatus: string | null };
+	backup: {
+		hours: number;
+		retentionDays: number;
+		nextAt: string | null;
+		lastAt: string | null;
+		lastStatus: string | null;
+		/** Where the next snapshot goes and why (D255). */
+		target?: BackupTargetChoiceView;
+		/** True when the cluster chose its own target. */
+		targetIsOwn?: boolean;
+	};
 	/** A rollout in progress (patch, minor or HA conversion), else null. */
 	upgrade: { from: string; to: string; startedAt: string; message: string | null } | null;
 	/** Deprecated APIs still in use, from the newest status sample. */

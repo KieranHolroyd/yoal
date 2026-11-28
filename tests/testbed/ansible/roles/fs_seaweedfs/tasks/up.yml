@@ -1,0 +1,20 @@
+- name: Data directories
+  ansible.builtin.file: { path: "{{ fsb_data_dir }}/weed/{{ item }}", state: directory, mode: "0755" }
+  loop: [m, v, f]
+  when: inventory_hostname in tb_storage_hosts or inventory_hostname == tb_meta_host
+- name: Mount point
+  ansible.builtin.file: { path: /mnt/seaweedfs, state: directory, mode: "0755" }
+  when: inventory_hostname == tb_client_host
+# Start in dependency order across hosts: master, volumes, filer, mount.
+- name: Start {{ item }}
+  ansible.builtin.include_tasks: start-unit.yml
+  loop: [master, volume, filer, mount]
+  loop_control: { loop_var: unit }
+- name: Wait for the mount
+  ansible.builtin.command: findmnt /mnt/seaweedfs
+  register: m
+  until: m.rc == 0
+  retries: 30
+  delay: 1
+  changed_when: false
+  when: inventory_hostname == tb_client_host

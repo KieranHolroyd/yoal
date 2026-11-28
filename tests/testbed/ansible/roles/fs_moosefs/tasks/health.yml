@@ -1,0 +1,9 @@
+- name: Chunks below their copy goal
+  ansible.builtin.shell: |
+    mfscli -H {{ moosefs_master_ip }} -n -SIC 2>/dev/null | awk -F'\t' '/undergoal|endangered|missing/ {for(i=2;i<=NF;i++) s+=$i} END{print s+0}'
+  register: fs_health_out
+  when: inventory_hostname == tb_meta_host
+  changed_when: false
+- name: Healthy?
+  ansible.builtin.set_fact:
+    fs_healthy: "{{ hostvars[tb_meta_host].fs_health_out.stdout | default('1') | int == 0 }}"

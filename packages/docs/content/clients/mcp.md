@@ -179,7 +179,7 @@ You don't need to name tools. Ask in plain language and the agent picks them. Th
 
 ## Tool catalogue
 
-There are 242 tools. The permission column lists every scope a call checks, and a note in parentheses says when a second one applies. Tools that ask you to confirm are marked as such. Some tools appear only while their feature is on: Email, Jobs, point-in-time recovery, Blueprints, the container console and Kubernetes are on by default, and SLOs are off by default (see [configuration](/self-hosting/configuration)).
+There are 244 tools. The permission column lists every scope a call checks, and a note in parentheses says when a second one applies. Tools that ask you to confirm are marked as such. Some tools appear only while their feature is on: Email, Jobs, point-in-time recovery, Blueprints, the container console and Kubernetes are on by default, and SLOs are off by default (see [configuration](/self-hosting/configuration)).
 
 ### Documentation
 
@@ -326,7 +326,7 @@ Creating, editing and deleting a job also needs `deployment:create`, and reading
 | `backup_all_databases` | Queue a backup for every live database that is not already backing up | `database:update` |
 | `list_database_backups` | List a database's backups with size, checksum, age and whether a restore was verified | `database:read` |
 | `restore_database` | Restore a backup into a new database, never in place | `database:create` (and `project:update` with `project`) |
-| `set_database_backup_policy` | Change the schedule (a UTC cron expression), retention or enabled flag | `database:update` |
+| `set_database_backup_policy` | Change the schedule (a UTC cron expression), retention, enabled flag or the database's own backup target | `database:update` |
 | `get_database_pitr` | Point-in-time recovery status: WAL archive health, last base backup and the recoverable window. Only while the `PITR` feature is on | `database:read` |
 | `set_database_pitr` | Turn point-in-time recovery on or off for a PostgreSQL 18 database. Turning it on restarts the database and takes a first full base backup. Only while the `PITR` feature is on | `database:update` |
 | `backup_database_pitr` | Queue a full, differential or incremental PITR base backup. Only while the `PITR` feature is on | `database:update` |
@@ -334,6 +334,8 @@ Creating, editing and deleting a job also needs `deployment:create`, and reading
 | `list_backup_targets` | List local and S3-compatible backup targets. Credentials are never returned | `database:read` |
 | `create_backup_target` | Create a local or S3-compatible backup target. Credentials are sealed | `database:update` |
 | `test_backup_target` | Probe a backup target and record its status | `database:update` |
+| `get_backup_locations` | Where each service's next backup goes, and the org and platform defaults that decide it | `database:read` |
+| `set_backup_target_default` | Send a service's future backups (or every service's) to a backup target, or clear the default | `database:update` (platform defaults: platform admin) |
 | `restart_services` | Restart all databases, all storage instances, or both | `database:update`, `storage:update` |
 
 ### Queues and brokers

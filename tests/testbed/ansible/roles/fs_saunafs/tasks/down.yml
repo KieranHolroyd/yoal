@@ -1,0 +1,11 @@
+- name: Unmount
+  ansible.builtin.shell: umount -l /mnt/saunafs 2>/dev/null; true
+  when: inventory_hostname == tb_client_host
+  changed_when: true
+- name: Stop and wipe
+  ansible.builtin.shell: |
+    systemctl stop saunafs-chunkserver saunafs-master 2>/dev/null
+    rm -rf {{ fsb_data_dir }}/sfs
+    rm -f /var/lib/saunafs/metadata.sfs /var/lib/saunafs/metadata.sfs.back* /var/lib/saunafs/changelog* /var/lib/saunafs/chunkserverid.sfs
+    true
+  changed_when: true

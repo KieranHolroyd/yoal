@@ -1,0 +1,20 @@
+- name: MooseFS apt repository
+  ansible.builtin.deb822_repository:
+    name: moosefs
+    uris: https://repository.moosefs.com/moosefs-4/apt/{{ ansible_distribution | lower }}/{{ ansible_distribution_release }}
+    suites: "{{ ansible_distribution_release }}"
+    components: main
+    signed_by: https://repository.moosefs.com/moosefs.key
+  when: inventory_hostname in tb_storage_hosts or inventory_hostname in [tb_meta_host, tb_client_host]
+- name: Packages
+  ansible.builtin.apt:
+    update_cache: true
+    name: >-
+      {{ (['moosefs-chunkserver'] if inventory_hostname in tb_storage_hosts else [])
+         + (['moosefs-master', 'moosefs-cli'] if inventory_hostname == tb_meta_host else [])
+         + (['moosefs-client'] if inventory_hostname == tb_client_host else []) }}
+  when: inventory_hostname in tb_storage_hosts or inventory_hostname in [tb_meta_host, tb_client_host]
+- name: Keep services off until up
+  ansible.builtin.systemd_service: { name: "{{ item }}", state: stopped, enabled: false }
+  loop: [moosefs-master, moosefs-chunkserver]
+  failed_when: false

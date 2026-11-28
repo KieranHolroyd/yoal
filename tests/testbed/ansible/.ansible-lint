@@ -1,0 +1,11 @@
+# Test infrastructure: role-prefixed variable names and run_once warnings add noise, not safety.
+skip_list:
+  - var-naming[no-role-prefix]
+  - run-once[task]
+  - name[casing]
+  - name[template]
+  - yaml[line-length]
+  - command-instead-of-shell
+  - risky-shell-pipe      # pipes in tolerant probes are deliberate
+  - command-instead-of-module
+offline: true

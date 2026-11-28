@@ -868,7 +868,7 @@ export class ServiceMoveService {
 					kind: 'manual',
 					status: 'pending',
 					objectKey: backupObjectKey(db.orgId, db.id, backupId),
-					...this.ctx.backupTargets.placementFor(db.orgId),
+					...this.ctx.backupTargets.placementFor(db.orgId, undefined, { service: 'databases', resourceTargetId: db.backupTargetId }),
 					createdBy: row.createdBy,
 					createdAt: now,
 					expiresAt: now + db.backupRetentionDays * DAY_MS,

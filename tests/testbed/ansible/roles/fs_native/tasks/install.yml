@@ -1,0 +1,2 @@
+- name: Nothing to install
+  ansible.builtin.meta: noop

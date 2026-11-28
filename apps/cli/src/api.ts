@@ -60,6 +60,7 @@ import type {
 	BrokerUpdateInput,
 	BrokerView,
 } from './brokers.ts';
+import type { PoolMoveReport, PoolOverview, PoolView, PoolWitnessSetup } from './disk-pools.ts';
 import type {
 	KubernetesAccessKeySecret,
 	KubernetesAccessKeyView,
@@ -247,6 +248,19 @@ export interface BackupTargetView {
 	lastError: string | null;
 	createdAt: string;
 	updatedAt: string;
+}
+
+/** Where the next backup of a service or resource goes (D255). */
+export interface BackupTargetChoiceView {
+	targetId: string | null;
+	targetName: string;
+	kind: string;
+	source: string;
+}
+
+export interface BackupLocationsView {
+	defaults: Array<{ service: string; scope: 'org' | 'platform'; targetId: string; targetName: string | null; updatedAt: string }>;
+	effective: Array<BackupTargetChoiceView & { service: string }>;
 }
 
 export type BackupTargetCreateInput =
@@ -1471,6 +1485,20 @@ export class ApiClient {
 		return { volume: asRecord(raw)?.volume as unknown as AppVolumeView, raw };
 	}
 
+	/** Rename, grow, change single-writer or the snapshot target (`backupTarget`, D255; null = defaults). */
+	async updateVolume(
+		project: string,
+		name: string,
+		input: { name?: string; sizeMb?: number; singleWriter?: boolean; backupTarget?: string | null },
+	): Promise<{ volume: AppVolumeView; raw: unknown }> {
+		const raw = await this.request(
+			'PATCH',
+			`/api/v1/projects/${encodeURIComponent(project)}/volumes/${encodeURIComponent(name)}`,
+			{ body: input },
+		);
+		return { volume: (asRecord(raw)?.volume ?? raw) as unknown as AppVolumeView, raw };
+	}
+
 	async createVolume(
 		project: string,
 		input: {
@@ -1638,7 +1666,7 @@ export class ApiClient {
 
 	async addDatabaseReplica(
 		name: string,
-		input: { node: string; storage?: string },
+		input: { node?: string; spread?: 'node' | 'zone'; storage?: string },
 	): Promise<{ replica: DatabaseReplicaView; raw: unknown }> {
 		const raw = await this.request('POST', `/api/v1/databases/${encodeURIComponent(name)}/replicas`, { body: input });
 		return { replica: asRecord(raw)?.replica as unknown as DatabaseReplicaView, raw };
@@ -1736,8 +1764,10 @@ export class ApiClient {
 		return { pitr: asRecord(raw)?.pitr as unknown as DatabasePitrView, raw };
 	}
 
-	async setDatabasePitr(name: string, enabled: boolean): Promise<{ pitr: DatabasePitrView; raw: unknown }> {
-		const raw = await this.request('PATCH', `/api/v1/databases/${encodeURIComponent(name)}/pitr`, { body: { enabled } });
+	async setDatabasePitr(name: string, enabled: boolean, target?: string): Promise<{ pitr: DatabasePitrView; raw: unknown }> {
+		const raw = await this.request('PATCH', `/api/v1/databases/${encodeURIComponent(name)}/pitr`, {
+			body: { enabled, ...(target !== undefined ? { target } : {}) },
+		});
 		return { pitr: asRecord(raw)?.pitr as unknown as DatabasePitrView, raw };
 	}
 
@@ -1856,6 +1886,22 @@ export class ApiClient {
 		return { result: asRecord(asRecord(raw)?.result) as unknown as BackupTargetTestResult, raw };
 	}
 
+	/** Defaults per service and where each service's next backup goes (D255). */
+	async backupLocations(): Promise<{ locations: BackupLocationsView; raw: unknown }> {
+		const raw = await this.request('GET', '/api/v1/backup-targets/defaults');
+		return { locations: raw as BackupLocationsView, raw };
+	}
+
+	/** Set (`target`) or clear (`null`) one default; `platform` sets the platform default. */
+	async setBackupDefault(input: {
+		service: string;
+		target: string | null;
+		platform?: boolean;
+	}): Promise<{ locations: BackupLocationsView; raw: unknown }> {
+		const raw = await this.request('PUT', '/api/v1/backup-targets/defaults', { body: input });
+		return { locations: raw as BackupLocationsView, raw };
+	}
+
 	/** `force` deletes a target that still holds backups; they stay listed as unavailable. */
 	async deleteBackupTarget(id: string, options: { force?: boolean } = {}): Promise<unknown> {
 		const query = options.force ? '?force=1' : '';
@@ -1917,7 +1963,10 @@ export class ApiClient {
 		return { policy: asRecord(raw)?.backup, raw };
 	}
 
-	async setDatabaseBackupPolicy(name: string, input: { enabled?: boolean; schedule?: string; retentionDays?: number }): Promise<unknown> {
+	async setDatabaseBackupPolicy(
+		name: string,
+		input: { enabled?: boolean; schedule?: string; retentionDays?: number; target?: string | null },
+	): Promise<unknown> {
 		return this.request('PATCH', `/api/v1/databases/${encodeURIComponent(name)}/backup-policy`, { body: input });
 	}
 
@@ -3243,6 +3292,42 @@ export class ApiClient {
 				},
 			},
 		)) as { url: string; method: string; expiresIn: number };
+	}
+
+	// ------------------------------------------------------------------ disk pools (POOLFS §7)
+
+	async diskPools(): Promise<{ overview: PoolOverview; raw: unknown }> {
+		const raw = await this.request('GET', '/api/v1/platform/storage/pools');
+		return { overview: raw as PoolOverview, raw };
+	}
+
+	async createDiskPool(input: Record<string, unknown>): Promise<{ pool: PoolView; raw: unknown }> {
+		const raw = await this.request('POST', '/api/v1/platform/storage/pools', { body: input });
+		return { pool: raw as PoolView, raw };
+	}
+
+	async updateDiskPool(id: string, input: Record<string, unknown>): Promise<{ pool: PoolView; raw: unknown }> {
+		const raw = await this.request('PATCH', `/api/v1/platform/storage/pools/${encodeURIComponent(id)}`, { body: input });
+		return { pool: raw as PoolView, raw };
+	}
+
+	async deleteDiskPool(id: string): Promise<{ filesKeptAt: string; raw: unknown }> {
+		const raw = await this.request('DELETE', `/api/v1/platform/storage/pools/${encodeURIComponent(id)}`);
+		return { filesKeptAt: String(asRecord(raw)?.filesKeptAt ?? ''), raw };
+	}
+
+	async benchDiskPool(id: string, input: { kind: 'disk' } | { kind: 'net'; fromNodeId: string; toNodeId: string }): Promise<unknown> {
+		return this.request('POST', `/api/v1/platform/storage/pools/${encodeURIComponent(id)}/bench`, { body: input });
+	}
+
+	async diskPoolWitness(id: string): Promise<{ setup: PoolWitnessSetup; raw: unknown }> {
+		const raw = await this.request('GET', `/api/v1/platform/storage/pools/${encodeURIComponent(id)}/witness`);
+		return { setup: raw as PoolWitnessSetup, raw };
+	}
+
+	async followDiskPool(id: string): Promise<{ report: PoolMoveReport; raw: unknown }> {
+		const raw = await this.request('POST', `/api/v1/platform/storage/pools/${encodeURIComponent(id)}/follow`);
+		return { report: raw as PoolMoveReport, raw };
 	}
 
 	private async binaryRequest(

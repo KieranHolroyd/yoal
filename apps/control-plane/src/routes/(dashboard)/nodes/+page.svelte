@@ -2,7 +2,6 @@
 	import DetailList from '#lib/components/yoal/DetailList.svelte';
 	import { resolve } from '$app/paths';
 	import type { NodeView } from '@yoal/core';
-	import type { NodeRole } from '@yoal/contracts';
 	import { NODE_STORAGE_DEFAULTS, compareSemver, parseSemver } from '@yoal/contracts';
 	import { logExplorerHref, nodeLogLink } from '@yoal/contracts';
 	import { goto, invalidateAll } from '$app/navigation';
@@ -15,9 +14,8 @@
 	import CirclePlayIcon from '@lucide/svelte/icons/circle-play';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import HammerIcon from '@lucide/svelte/icons/hammer';
-	import InfoIcon from '@lucide/svelte/icons/info';
-	import NetworkIcon from '@lucide/svelte/icons/network';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
+	import WaypointsIcon from '@lucide/svelte/icons/waypoints';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
@@ -28,27 +26,23 @@
 	import { toast } from 'svelte-sonner';
 	import { runAction } from '#lib/actions.js';
 	import { askConfirm } from '#lib/confirm.svelte.js';
-	import FormDialog from '#lib/components/yoal/FormDialog.svelte';
 	import SecretDialog from '#lib/components/yoal/SecretDialog.svelte';
 	import StatusBadge from '#lib/components/yoal/StatusBadge.svelte';
 	import StatusDot from '#lib/components/yoal/StatusDot.svelte';
-	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import * as Collapsible from '#lib/components/ui/collapsible/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
-	import * as Field from '#lib/components/ui/field/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
-	import { Textarea } from '#lib/components/ui/textarea/index.js';
-	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import EmptyState from '../_lib/EmptyState.svelte';
+	import InfraTabs from '../_lib/InfraTabs.svelte';
 	import NodeStats from '../_lib/NodeStats.svelte';
 	import PageHeader from '../_lib/PageHeader.svelte';
 	import RowMenu from '../_lib/RowMenu.svelte';
-	import { formatBytes, formatDateTime } from '../_lib/format.js';
+	import { formatBytes, formatDateTime, formatRelative } from '../_lib/format.js';
+	import { NODE_ROLE_ORDER, nodeRoleCopy } from '../_lib/node-roles.js';
+	import AddNodeDialog from './_components/AddNodeDialog.svelte';
+	import EditNodeDialog from './_components/EditNodeDialog.svelte';
 	import RecentRollouts from './_components/RecentRollouts.svelte';
 	import RolloutPanel from './_components/RolloutPanel.svelte';
 	import UpdateFleetDialog from './_components/UpdateFleetDialog.svelte';
@@ -69,45 +63,14 @@
 	let tokenOpen = $state(false);
 
 	let editOpen = $state(false);
-	let editing = $state<NodeView | null>(null);
-	let editName = $state('');
-	let editAddress = $state('');
-	let editSliceMemory = $state(1024);
-	let editCpuWeight = $state(200);
-	let editCanBuild = $state(false);
-	let editZone = $state('default');
-	let editRegion = $state('default');
-	let editRoles = $state<NodeRole[]>([]);
-	let editLabels = $state('');
-	let editLan = $state('');
-	let editPrivateNetwork = $state('');
-	let editCpuBudget = $state('');
-	let editDataDir = $state('');
-	let editBuildDir = $state('');
-	const storageChanging = $derived(
-		editing !== null &&
-			((editDataDir.trim() || null) !== editing.storage.dataDir ||
-				(editBuildDir.trim() || null) !== editing.storage.buildDir)
+	let editingId = $state<string | null>(null);
+	// Read from the live list, so the dialog shows what the last save left.
+	const editing = $derived(
+		data.denied ? undefined : data.nodes.find((node) => node.id === editingId)
 	);
 
 	function edit(node: NodeView) {
-		editing = node;
-		editName = node.name;
-		editAddress = node.publicAddress ?? '';
-		editSliceMemory = node.sliceMemoryMb;
-		editCpuWeight = node.sliceCpuWeight;
-		editCanBuild = node.canBuild;
-		editZone = node.zone;
-		editRegion = node.region ?? 'default';
-		editRoles = [...node.roles];
-		editLabels = Object.entries(node.labels)
-			.map(([key, value]) => `${key}=${value}`)
-			.join('\n');
-		editLan = node.lanEndpoint ?? '';
-		editPrivateNetwork = node.privateNetwork ?? '';
-		editCpuBudget = node.cpuBudgetMillis === null ? '' : String(node.cpuBudgetMillis);
-		editDataDir = node.storage.dataDir ?? '';
-		editBuildDir = node.storage.buildDir ?? '';
+		editingId = node.id;
 		editOpen = true;
 	}
 
@@ -141,9 +104,11 @@
 		data.denied ? undefined : data.nodes.find((node) => node.id === result?.nodeId)
 	);
 	const capacityByNode = $derived(new Map(data.capacity.map((item) => [item.nodeId, item])));
-	const editReserved = $derived(
-		editing ? (capacityByNode.get(editing.id)?.reservedMemoryMb ?? 0) : 0
+	/** Zones only matter once there is more than one machine or one has been named. */
+	const showZones = $derived(
+		!data.denied && (data.nodes.length > 1 || data.nodes.some((node) => node.zone !== 'default'))
 	);
+	const haLabel: Record<string, string> = { ha: 'HA', 'ha-dr': 'HA with disaster recovery' };
 
 	function rotate(node: { id: string; name: string }) {
 		askConfirm({
@@ -279,14 +244,11 @@
 		target="page.nodes"
 		eyebrow="Infrastructure"
 		title="Nodes"
-		description="Edge and worker machines running the Yoal agent. Agents pull desired state; the control plane never pushes. App workloads are admitted against each node's workload slice, and a Builder node runs git builds."
+		description="The machines that run your sites, apps and databases. Each one checks in for its work, so it needs no inbound ports."
+		bordered={false}
 	>
 		{#if !data.denied}
-			<Button href={resolve('/(dashboard)/nodes/vpn')} variant="outline">
-				<NetworkIcon />
-				Worker over WireGuard
-			</Button>
-			{#if data.canUpdateFleet && data.nodes.length > 0}
+			{#if data.canUpdateFleet && data.nodes.length > 0 && (behind > 0 || data.activeRollout)}
 				<span title={fleetBlocked || undefined}>
 					<Button variant="outline" disabled={fleetBlocked !== ''} onclick={() => (fleetOpen = true)}>
 						<CircleArrowUpIcon />
@@ -296,10 +258,14 @@
 			{/if}
 			<Button onclick={() => (addOpen = true)}>
 				<PlusIcon />
-				Add node
+				Add a machine
 			</Button>
 		{/if}
 	</PageHeader>
+
+	{#if !data.denied}
+		<InfraTabs />
+	{/if}
 
 	{#if data.denied}
 		<EmptyState
@@ -317,22 +283,59 @@
 	{:else if data.nodes.length === 0}
 		<EmptyState
 			icon={ServerIcon}
-			title="No nodes enrolled"
-			description="Generate a single-use join command, run it on the machine, and it appears here after its first heartbeat."
+			title="No machines yet"
+			description="Create a one-time join command, run it on the machine, and it appears here after its first check-in."
 		>
-			<Button size="sm" onclick={() => (addOpen = true)}><PlusIcon />Add node</Button>
+			<Button size="sm" onclick={() => (addOpen = true)}><PlusIcon />Add a machine</Button>
 		</EmptyState>
 	{:else}
 		{#if data.activeRollout}
 			<RolloutPanel rollout={data.activeRollout} canUpdate={data.canUpdateFleet} />
 		{/if}
+
+		{#if data.can.manageHa}
+			<!-- The one thing most installs with a second machine want next. -->
+			<div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-4 py-3">
+				<div class="flex min-w-0 items-start gap-3">
+					<WaypointsIcon class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+					<div class="min-w-0">
+						<p class="flex flex-wrap items-center gap-2 text-sm font-medium">
+							High availability
+							<Badge variant={data.haProfile === 'single' ? 'neutral' : 'success'}>
+								{data.haProfile === 'single' ? 'Off' : `On · ${haLabel[data.haProfile] ?? data.haProfile}`}
+							</Badge>
+						</p>
+						<p class="text-xs text-muted-foreground">
+							{#if data.haProfile !== 'single'}
+								The install keeps serving when a machine is lost. Status, drills and history are one click away.
+							{:else if data.nodes.length < 2}
+								With a second machine in another zone, Yoal can keep serving when one is lost. Add one to start.
+							{:else}
+								You have {data.nodes.length} machines. Five guided steps make the install keep serving when one is lost.
+							{/if}
+						</p>
+					</div>
+				</div>
+				<Button
+					href={resolve('/(dashboard)/settings/high-availability')}
+					variant={data.haProfile === 'single' && data.nodes.length > 1 ? 'default' : 'outline'}
+					size="sm"
+				>
+					{data.haProfile === 'single' ? 'Set up' : 'Open'}
+				</Button>
+			</div>
+		{/if}
+
 		<p class="text-sm text-muted-foreground">
 			<span class="font-mono text-foreground tabular-nums">{online}/{data.nodes.length}</span>
-			nodes online
+			online
 		</p>
 		<div class="grid gap-4 lg:grid-cols-2">
 			{#each data.nodes as node (node.id)}
 				{@const capacity = capacityByNode.get(node.id)}
+				{@const update = updateState(node)}
+				{@const storage = storageState(node)}
+				{@const nodeDisks = data.disksByNode[node.id] ?? []}
 				<Card.Root class="gap-4">
 					<Card.Header>
 						<div class="flex items-start gap-3">
@@ -342,40 +345,31 @@
 								<ServerIcon class="size-[18px] text-muted-foreground" />
 								<StatusDot status={node.status} class="absolute -top-0.5 -right-0.5" />
 							</span>
-							<div class="min-w-0 space-y-1">
+							<div class="min-w-0 space-y-1.5">
 								<Card.Title class="flex flex-wrap items-center gap-2">
 									{node.name}
-									<Badge variant="secondary" class="capitalize">{node.mode}</Badge>
-									<Badge variant="outline" class="font-mono text-[11px]">{node.zone}</Badge>
-									{#if node.region && node.region !== 'default'}
-										<Badge variant="outline" class="font-mono text-[11px]" title="Region"
-											>{node.region}</Badge
-										>
+									<StatusBadge status={node.status} />
+									{#if node.mode === 'edge'}
+										<Badge variant="secondary" title="Runs the control plane and is the first machine to serve traffic">Edge</Badge>
 									{/if}
-									{#if node.networkMode === 'yoal'}
-										<Badge variant="outline" class="font-mono text-[11px]">
-											{node.privateAddress ?? 'overlay'}
+								</Card.Title>
+								<div class="flex flex-wrap items-center gap-1" aria-label="What {node.name} runs">
+									{#each NODE_ROLE_ORDER.filter((role) => node.roles.includes(role)) as role (role)}
+										<Badge variant="outline" class="text-[11px] font-normal" title={nodeRoleCopy[role].does}>
+											{nodeRoleCopy[role].label}
 										</Badge>
-									{/if}
+									{/each}
 									{#if node.canBuild}
-										<Badge variant="brand" class="gap-1">
+										<Badge variant="brand" class="gap-1 text-[11px]">
 											<HammerIcon class="size-3" />Builder
 										</Badge>
 									{/if}
-									<StatusBadge status={node.status} />
-								</Card.Title>
-								<Card.Description class="truncate font-mono text-xs" title={node.id}>
-									{node.id}
-								</Card.Description>
-								{#if node.networkMode === 'yoal' && node.wireguardStatus}
-									<p class="text-xs text-muted-foreground">
-										{node.wireguardStatus.peers.length} overlay peer
-										{node.wireguardStatus.peers.length === 1 ? '' : 's'}
-										{#if node.wireguardStatus.peers[0]?.latestHandshakeAt}
-											· last handshake {formatDateTime(node.wireguardStatus.peers[0]!.latestHandshakeAt)}
-										{/if}
-									</p>
-								{/if}
+									{#if showZones}
+										<Badge variant="outline" class="font-mono text-[11px] font-normal" title="Zone: machines that fail together">
+											{node.zone}{node.region && node.region !== 'default' ? ` · ${node.region}` : ''}
+										</Badge>
+									{/if}
+								</div>
 							</div>
 						</div>
 						<Card.Action>
@@ -396,9 +390,11 @@
 										<CirclePauseIcon />Drain node
 									{/if}
 								</DropdownMenu.Item>
-								<DropdownMenu.Item onSelect={() => copy(node.id)}>
-									<CopyIcon />Copy node ID
-								</DropdownMenu.Item>
+								{#if (update.kind === 'available' && update.selfUpdate) || update.kind === 'failed'}
+									<DropdownMenu.Item onSelect={() => updateAgent(node, update.target)}>
+										<CircleArrowUpIcon />{update.kind === 'failed' ? 'Retry update' : 'Update node'}
+									</DropdownMenu.Item>
+								{/if}
 								{#if data.canReadPlatformLogs}
 									<!-- The node's own services (agent, helper, Caddy…) in the Logs Explorer (§9.3). -->
 									<DropdownMenu.Item
@@ -409,26 +405,23 @@
 										<ScrollTextIcon />Platform logs
 									</DropdownMenu.Item>
 								{/if}
-								{@const nodeUpdate = updateState(node)}
-								{#if (nodeUpdate.kind === 'available' && nodeUpdate.selfUpdate) || nodeUpdate.kind === 'failed'}
-									<DropdownMenu.Item onSelect={() => updateAgent(node, nodeUpdate.target)}>
-										<CircleArrowUpIcon />{nodeUpdate.kind === 'failed' ? 'Retry update' : 'Update node'}
-									</DropdownMenu.Item>
-								{/if}
 								<DropdownMenu.Separator />
 								<DropdownMenu.Item onSelect={() => setBuilder(node)}>
 									<HammerIcon />
 									{node.canBuild ? 'Remove Builder role' : 'Make this a Builder'}
-								</DropdownMenu.Item>
-								<DropdownMenu.Separator />
-								<DropdownMenu.Item variant="destructive" onSelect={() => rotate(node)}>
-									<RefreshCwIcon />Rotate token
 								</DropdownMenu.Item>
 								{#if node.mode !== 'edge' && node.status === 'online'}
 									<DropdownMenu.Item onSelect={() => makeEdge(node)}>
 										<SignpostIcon />Make this the edge
 									</DropdownMenu.Item>
 								{/if}
+								<DropdownMenu.Item onSelect={() => copy(node.id)}>
+									<CopyIcon />Copy node ID
+								</DropdownMenu.Item>
+								<DropdownMenu.Separator />
+								<DropdownMenu.Item variant="destructive" onSelect={() => rotate(node)}>
+									<RefreshCwIcon />Rotate token
+								</DropdownMenu.Item>
 								{#if node.mode !== 'edge'}
 									<DropdownMenu.Item variant="destructive" onSelect={() => removeNode(node)}>
 										<Trash2Icon />Remove node
@@ -439,34 +432,11 @@
 					</Card.Header>
 
 					<Card.Content class="space-y-4">
-						{#if capacity}
-							{@const used = capacity.sliceMemoryMb - capacity.freeMemoryMb}
-							{@const pct = capacity.sliceMemoryMb > 0 ? (used / capacity.sliceMemoryMb) * 100 : 0}
-							<div class="space-y-1.5">
-								<div class="flex flex-wrap items-baseline justify-between gap-2 text-xs">
-									<span class="text-muted-foreground">
-										Workload slice
-										<span class="ml-1 font-mono text-xs text-foreground"
-											>{capacity.reservedMemoryMb} / {capacity.sliceMemoryMb} MB</span
-										>
-									</span>
-									<span class="font-mono text-xs text-muted-foreground tabular-nums"
-										>{capacity.freeMemoryMb} MB free · {capacity.workloadCount} workloads</span
-									>
-								</div>
-								<Progress
-									value={Math.min(100, Math.max(0, pct))}
-									aria-label="Reserved workload slice memory on {node.name}"
-									class="h-1.5"
-								/>
-							</div>
-						{/if}
-						{@const update = updateState(node)}
 						{#if update.kind === 'pending'}
 							<p class="flex items-start gap-1.5 text-xs text-muted-foreground">
 								{#if update.stale}
 									<TriangleAlertIcon class="mt-px size-3.5 shrink-0 text-warning" />
-									No answer from the node about {update.target} yet. Check
+									No answer from the machine about {update.target} yet. Check
 									<code class="font-mono">journalctl -u yoal-agent -u yoal-helper</code> on it.
 								{:else}
 									<LoaderCircleIcon class="mt-px size-3.5 shrink-0 animate-spin" />
@@ -484,7 +454,7 @@
 								<span class="flex items-center gap-1.5">
 									<CircleArrowUpIcon class="size-3.5 shrink-0 text-brand" />
 									{#if update.selfUpdate}
-										Version {update.target} is available for this node.
+										Version {update.target} is available.
 									{:else}
 										This agent predates dashboard updates. Update it to {update.target} by hand once
 										(docs/OPS.md, “Updating worker nodes”); later updates work from here.
@@ -497,7 +467,6 @@
 								{/if}
 							</div>
 						{/if}
-						{@const storage = storageState(node)}
 						{#if storage}
 							<p
 								class="flex items-start gap-1.5 text-xs {storage.tone === 'failed'
@@ -507,81 +476,123 @@
 								<HardDriveIcon class="mt-px size-3.5 shrink-0" />{storage.text}
 							</p>
 						{/if}
-						<NodeStats stats={node.stats} />
-						<DetailList class="border-t">
-							<dt>Agent</dt>
-							<dd class="flex flex-wrap items-center gap-1.5 font-mono text-xs">
-								{node.agentVersion ?? node.version ?? 'not reported'}
-								{#if update.kind === 'available'}
-									<Badge variant="brand">{update.target} available</Badge>
-								{:else if update.kind === 'pending'}
-									<Badge variant="info">updating to {update.target}</Badge>
-								{:else if update.kind === 'failed'}
-									<Badge variant="danger">update failed</Badge>
-								{/if}
-							</dd>
-							<dt>Address</dt>
-							<dd class="font-mono text-xs">{node.publicAddress ?? 'not reported'}</dd>
-							<dt>Data</dt>
-							<dd class="truncate font-mono text-xs" title="Release cache and agent state">
-								{node.storage.status?.dataDir ??
-									node.storage.dataDir ??
-									NODE_STORAGE_DEFAULTS.dataDir}
-							</dd>
-							<dt>Heartbeat</dt>
-							<dd class="text-sm">
-								{#if node.lastHeartbeatAt}
-									<time datetime={node.lastHeartbeatAt}>{formatDateTime(node.lastHeartbeatAt)}</time
+
+						{#if capacity}
+							{@const used = capacity.sliceMemoryMb - capacity.freeMemoryMb}
+							{@const pct = capacity.sliceMemoryMb > 0 ? (used / capacity.sliceMemoryMb) * 100 : 0}
+							<div class="space-y-1.5">
+								<div class="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+									<span class="text-muted-foreground">
+										Reserved by {capacity.workloadCount}
+										{capacity.workloadCount === 1 ? 'workload' : 'workloads'}
+									</span>
+									<span class="font-mono text-xs tabular-nums"
+										>{capacity.reservedMemoryMb} / {capacity.sliceMemoryMb} MB</span
 									>
-								{:else}
-									<span class="text-muted-foreground">never</span>
-								{/if}
-							</dd>
-							<dt>Enrolled</dt>
-							<dd class="text-sm">
-								<time datetime={node.createdAt}>{formatDateTime(node.createdAt)}</time>
-							</dd>
-						</DetailList>
-						{@const nodeDisks = data.disksByNode[node.id] ?? []}
-						<div class="space-y-2 border-t pt-3">
-							<div class="flex items-center justify-between gap-2">
-								<span class="text-xs font-medium">Disks</span>
-								<a class="text-xs text-muted-foreground underline-offset-2 hover:underline" href={resolve('/(dashboard)/settings/storage')}>
-									Manage in Settings → Storage
-								</a>
-							</div>
-							{#each nodeDisks as disk (disk.id)}
-								<div class="flex flex-wrap items-center gap-1.5 text-xs">
-									<span class="font-medium">{disk.name}</span>
-									<Badge variant="outline" class="text-[10px]">{disk.tier}</Badge>
-									{#if disk.remote}<Badge variant="outline" class="text-[10px]">Network</Badge>{/if}
-									{#if disk.status !== 'ready'}<StatusBadge status={disk.status} />{/if}
-									<span class="text-muted-foreground">{formatBytes(disk.freeBytes)} free of {formatBytes(disk.sizeBytes)}</span>
 								</div>
-							{:else}
-								<p class="text-xs text-muted-foreground">Only the system disk.</p>
-							{/each}
-						</div>
-						{#if node.stats}
-							<Collapsible.Root>
-								<Collapsible.Trigger
-									class="group inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-								>
-									<ChevronRightIcon
-										class="size-3 transition-transform group-data-[state=open]:rotate-90"
-									/>
-									Raw heartbeat stats
-								</Collapsible.Trigger>
-								<Collapsible.Content>
-									<pre
-										class="mt-1.5 max-h-56 overflow-auto rounded-md border bg-muted p-3 font-mono text-xs leading-relaxed">{JSON.stringify(
-											node.stats,
-											null,
-											2
-										)}</pre>
-								</Collapsible.Content>
-							</Collapsible.Root>
+								<Progress
+									value={Math.min(100, Math.max(0, pct))}
+									aria-label="Memory reserved by workloads on {node.name}"
+									class="h-1.5"
+								/>
+							</div>
 						{/if}
+						<NodeStats stats={node.stats} />
+
+						<details class="group border-t pt-3">
+							<summary
+								class="flex cursor-pointer list-none items-center gap-1 text-xs text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden"
+							>
+								<ChevronRightIcon class="size-3 transition-transform group-open:rotate-90" />
+								Details
+								<span class="ml-auto font-mono">
+									{node.agentVersion ?? node.version ?? 'version not reported'}
+									{#if node.lastHeartbeatAt}· seen {formatRelative(node.lastHeartbeatAt)}{/if}
+								</span>
+							</summary>
+							<div class="mt-2 space-y-3">
+								<DetailList>
+									<dt>ID</dt>
+									<dd class="truncate font-mono text-xs" title={node.id}>{node.id}</dd>
+									<dt>Agent</dt>
+									<dd class="flex flex-wrap items-center justify-end gap-1.5 font-mono text-xs">
+										{node.agentVersion ?? node.version ?? 'not reported'}
+										{#if update.kind === 'available'}
+											<Badge variant="brand">{update.target} available</Badge>
+										{:else if update.kind === 'pending'}
+											<Badge variant="info">updating to {update.target}</Badge>
+										{:else if update.kind === 'failed'}
+											<Badge variant="danger">update failed</Badge>
+										{/if}
+									</dd>
+									<dt>Address</dt>
+									<dd class="font-mono text-xs">{node.publicAddress ?? 'not reported'}</dd>
+									{#if node.networkMode === 'yoal'}
+										<dt>Private network</dt>
+										<dd class="font-mono text-xs">
+											{node.privateAddress ?? 'overlay'}
+											{#if node.wireguardStatus}
+												· {node.wireguardStatus.peers.length} peer{node.wireguardStatus.peers.length === 1 ? '' : 's'}
+											{/if}
+										</dd>
+									{/if}
+									<dt>Data</dt>
+									<dd class="truncate font-mono text-xs" title="Release cache and agent state">
+										{node.storage.status?.dataDir ??
+											node.storage.dataDir ??
+											NODE_STORAGE_DEFAULTS.dataDir}
+									</dd>
+									<dt>Last check-in</dt>
+									<dd class="text-sm">
+										{#if node.lastHeartbeatAt}
+											<time datetime={node.lastHeartbeatAt}>{formatDateTime(node.lastHeartbeatAt)}</time
+											>
+										{:else}
+											<span class="text-muted-foreground">never</span>
+										{/if}
+									</dd>
+									<dt>Added</dt>
+									<dd class="text-sm">
+										<time datetime={node.createdAt}>{formatDateTime(node.createdAt)}</time>
+									</dd>
+								</DetailList>
+								<div class="space-y-2">
+									<div class="flex items-center justify-between gap-2">
+										<span class="text-xs font-medium">Disks</span>
+										<a class="text-xs text-muted-foreground underline-offset-2 hover:underline" href={resolve('/(dashboard)/settings/storage')}>
+											Manage in Settings → Storage
+										</a>
+									</div>
+									{#each nodeDisks as disk (disk.id)}
+										<div class="flex flex-wrap items-center gap-1.5 text-xs">
+											<span class="font-medium">{disk.name}</span>
+											<Badge variant="outline" class="text-[10px]">{disk.tier}</Badge>
+											{#if disk.remote}<Badge variant="outline" class="text-[10px]">Network</Badge>{/if}
+											{#if disk.status !== 'ready'}<StatusBadge status={disk.status} />{/if}
+											<span class="text-muted-foreground">{formatBytes(disk.freeBytes)} free of {formatBytes(disk.sizeBytes)}</span>
+										</div>
+									{:else}
+										<p class="text-xs text-muted-foreground">Only the system disk.</p>
+									{/each}
+								</div>
+								{#if node.stats}
+									<details class="group/raw">
+										<summary
+											class="flex cursor-pointer list-none items-center gap-1 text-xs text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden"
+										>
+											<ChevronRightIcon class="size-3 transition-transform group-open/raw:rotate-90" />
+											Raw check-in data
+										</summary>
+										<pre
+											class="mt-1.5 max-h-56 overflow-auto rounded-md border bg-muted p-3 font-mono text-xs leading-relaxed">{JSON.stringify(
+												node.stats,
+												null,
+												2
+											)}</pre>
+									</details>
+								{/if}
+							</div>
+						</details>
 					</Card.Content>
 				</Card.Root>
 			{/each}
@@ -591,89 +602,16 @@
 			<RecentRollouts rollouts={recentRollouts.slice(0, 5)} />
 		{/if}
 
-		<Alert.Root>
-			<InfoIcon />
-			<Alert.Description>
-				An agent is marked offline after 30 seconds without a heartbeat and alerts after {data.policies.nodeAlertMinutes}
-				{data.policies.nodeAlertMinutes === 1 ? 'minute' : 'minutes'} (Alerts → System alerts).
-				Draining stops new placements but keeps existing sites and workloads serving. App workloads
-				run in <code class="font-mono">yoal-workloads.slice</code>. Any node can be a Builder: its
-				<code class="font-mono">yoal-builder.service</code> claims one git build at a time and idles
-				while the role is off.
-			</Alert.Description>
-		</Alert.Root>
+		<p class="text-xs text-muted-foreground">
+			A machine shows offline after 30 seconds without a check-in, and alerts after {data.policies.nodeAlertMinutes}
+			{data.policies.nodeAlertMinutes === 1 ? 'minute' : 'minutes'} (Alerts → System alerts).
+			Draining stops new placements; what already runs there keeps serving.
+		</p>
 	{/if}
 </div>
 
 {#if !data.denied}
-	<FormDialog
-		bind:open={addOpen}
-		icon={ServerIcon}
-		title="Add a node"
-		description="Generate a single-use join command for the machine you want to enrol."
-		action="?/createToken"
-		submitLabel="Generate join command"
-	>
-		<Field.Field>
-			<Field.Label>Network</Field.Label>
-			<div class="space-y-2">
-				<label class="flex items-start gap-2 text-sm">
-					<input type="radio" name="networkMode" value="yoal" checked class="mt-1 size-4 accent-brand" />
-					<span>
-						<span class="font-medium">Yoal network (recommended)</span>
-						<span class="block text-xs text-muted-foreground">
-							The node generates its key locally and dials out; no inbound ports, no IP planning.
-						</span>
-					</span>
-				</label>
-				<label class="flex items-start gap-2 text-sm">
-					<input type="radio" name="networkMode" value="external" class="mt-1 size-4 accent-brand" />
-					<span>
-						<span class="font-medium">Existing private network</span>
-						<span class="block text-xs text-muted-foreground">
-							Use an address the edge already reaches (Tailscale, VPC or LAN); host-provisioned.
-						</span>
-					</span>
-				</label>
-			</div>
-		</Field.Field>
-
-		<Field.Field>
-			<Field.Label>Roles the node may take</Field.Label>
-			<div class="flex flex-wrap gap-x-4 gap-y-2">
-				{#each ['ingress', 'control', 'compute', 'data', 'build'] as role (role)}
-					<label class="flex items-center gap-2 text-sm">
-						<input type="checkbox" name="roles" value={role} class="size-4 accent-brand" />
-						<span>{role}</span>
-					</label>
-				{/each}
-			</div>
-			<p class="text-xs text-muted-foreground">
-				The join command can ask for these and no others. With none ticked the node joins as compute and data. An
-				ingress gets the shared certificate and session secrets, so only tick it for a machine you trust with them.
-			</p>
-		</Field.Field>
-
-		<ol class="space-y-3 text-sm">
-			{#each ['Generate a join command. It works once and expires after one hour.', 'Run it on the new machine, where yoal-agent is installed. It registers the agent with this control plane.', 'The node appears on this page after its first heartbeat, usually within seconds.'] as step, i (i)}
-				<li class="flex gap-3">
-					<span
-						class="grid size-6 shrink-0 place-items-center rounded-full bg-muted font-mono text-xs font-medium"
-						>{i + 1}</span
-					>
-					<span class="pt-0.5 text-muted-foreground">{step}</span>
-				</li>
-			{/each}
-		</ol>
-		<p class="text-sm text-muted-foreground">
-			Adding a machine behind NAT, like a homelab?
-			<a
-				href={resolve('/(dashboard)/nodes/vpn')}
-				class="font-medium text-foreground underline underline-offset-4"
-				>Follow the WireGuard worker guide</a
-			>. It sets up the tunnel and generates a join command with the right address.
-		</p>
-	</FormDialog>
+	<AddNodeDialog bind:open={addOpen} />
 {/if}
 
 {#if !data.denied && data.canUpdateFleet}
@@ -685,254 +623,27 @@
 {/if}
 
 {#if !data.denied && editing}
-	<FormDialog
+	<EditNodeDialog
 		bind:open={editOpen}
-		icon={PencilIcon}
-		title="Edit {editing.name}"
-		description="Changes reach the agent with its next desired-state pull, usually within seconds."
-		action="?/updateNode"
-		submitLabel="Save node"
-		size="lg"
-	>
-		<input type="hidden" name="nodeId" value={editing.id} />
-		<Field.Group>
-			<div class="grid gap-4 sm:grid-cols-2">
-				<Field.Field>
-					<Field.Label for="node-name">Name</Field.Label>
-					<Input id="node-name" name="name" bind:value={editName} maxlength={120} required />
-				</Field.Field>
-				<Field.Field>
-					<Field.Label for="node-address">Address</Field.Label>
-					<Input
-						id="node-address"
-						name="publicAddress"
-						bind:value={editAddress}
-						placeholder="10.8.0.2:80"
-						class="font-mono text-sm"
-					/>
-					<Field.Description>
-						{editing.mode === 'edge'
-							? 'Informational on the edge.'
-							: 'host:port the edge proxies to, usually the WireGuard address.'}
-					</Field.Description>
-				</Field.Field>
-			</div>
-
-			<div class="grid gap-4 sm:grid-cols-2">
-				<Field.Field>
-					<Field.Label for="node-zone">Zone</Field.Label>
-					<Input id="node-zone" name="zone" bind:value={editZone} placeholder="home" maxlength={32} />
-					<Field.Description>
-						The failure domain: nodes in one zone share power, uplink and provider fate.
-					</Field.Description>
-				</Field.Field>
-				{#if data.regionsEnabled}
-					<Field.Field>
-						<Field.Label for="node-region">Region</Field.Label>
-						<Input
-							id="node-region"
-							name="region"
-							bind:value={editRegion}
-							placeholder="default"
-							maxlength={32}
-						/>
-						<Field.Description>
-							The region this zone belongs to. Every node in one zone names the same region.
-						</Field.Description>
-					</Field.Field>
-				{/if}
-				<Field.Field>
-					<Field.Label for="node-lan-endpoint">LAN endpoint</Field.Label>
-					<Input
-						id="node-lan-endpoint"
-						name="lanEndpoint"
-						bind:value={editLan}
-						placeholder="192.168.1.20:51820"
-						class="font-mono text-sm"
-					/>
-					<Field.Description>
-						This node's WireGuard address on its LAN or provider private network. Nodes that can
-						reach each other there peer directly on it instead of over the public internet.
-					</Field.Description>
-				</Field.Field>
-				<Field.Field>
-					<Field.Label for="node-private-network">Private network</Field.Label>
-					<Input
-						id="node-private-network"
-						name="privateNetwork"
-						bind:value={editPrivateNetwork}
-						placeholder="hetzner-vswitch"
-						maxlength={32}
-						class="font-mono text-sm"
-					/>
-					<Field.Description>
-						A name shared by every node on the same private network (a VPC, a vSwitch, a home
-						LAN). Nodes with the same name use each other's private endpoint, across zones.
-						Leave blank to treat one zone as one LAN.
-					</Field.Description>
-				</Field.Field>
-			</div>
-
-			<Field.Field>
-				<Field.Label>Roles</Field.Label>
-				<div class="flex flex-wrap gap-x-5 gap-y-2">
-					{#each ['ingress', 'control', 'compute', 'data', 'build'] as const as role (role)}
-						<label class="flex items-center gap-2 text-sm">
-							<input
-								type="checkbox"
-								name="roles"
-								value={role}
-								bind:group={editRoles}
-								class="size-4 accent-brand"
-							/>
-							{role}
-						</label>
-					{/each}
-				</div>
-				<Field.Description>
-					What this node may run. Removing a role is refused while a workload, database or
-					storage instance still uses it.
-				</Field.Description>
-			</Field.Field>
-
-			<div class="grid gap-4 sm:grid-cols-2">
-				<Field.Field>
-					<Field.Label for="node-labels">Labels</Field.Label>
-					<Textarea
-						id="node-labels"
-						name="labels"
-						bind:value={editLabels}
-						rows={3}
-						placeholder={'tier=critical\nowner=media'}
-						class="font-mono text-sm"
-					/>
-					<Field.Description>
-						One key=value per line. Placement constraints can match them; yoal.io/ is reserved.
-					</Field.Description>
-				</Field.Field>
-				<Field.Field>
-					<Field.Label for="node-cpu-budget">CPU budget (millis)</Field.Label>
-					<Input
-						id="node-cpu-budget"
-						name="cpuBudgetMillis"
-						type="number"
-						min="100"
-						max="1000000"
-						bind:value={editCpuBudget}
-						placeholder="No explicit cap"
-					/>
-					<Field.Description>
-						Optional reservation ceiling for this node's workloads. Blank leaves it uncapped.
-					</Field.Description>
-				</Field.Field>
-			</div>
-
-			<div class="grid gap-4 sm:grid-cols-2">
-				<Field.Field>
-					<Field.Label for="node-slice-memory">Workload slice memory (MB)</Field.Label>
-					<Input
-						id="node-slice-memory"
-						name="sliceMemoryMb"
-						type="number"
-						min={Math.max(32, editReserved)}
-						max="65536"
-						bind:value={editSliceMemory}
-					/>
-					<Field.Description>
-						MemoryMax for <code class="font-mono">yoal-workloads.slice</code> and the admission
-						budget. {editReserved} MB is reserved by workloads now, so you cannot go below that.
-					</Field.Description>
-				</Field.Field>
-				<Field.Field>
-					<Field.Label for="node-cpu-weight">Workload slice CPU weight</Field.Label>
-					<Input
-						id="node-cpu-weight"
-						name="sliceCpuWeight"
-						type="number"
-						min="1"
-						max="10000"
-						bind:value={editCpuWeight}
-					/>
-					<Field.Description>
-						CPUWeight relative to the other slices (systemd default 100). Lower it so the platform
-						services win under contention.
-					</Field.Description>
-				</Field.Field>
-			</div>
-
-			<Field.Field orientation="horizontal" class="gap-2">
-				<Checkbox id="node-can-build" name="canBuild" value="1" bind:checked={editCanBuild} />
-				<Field.Label for="node-can-build" class="font-normal">
-					Builder: claim git builds on this node, one at a time
-				</Field.Label>
-			</Field.Field>
-			<Field.Separator />
-			<Field.Set>
-				<Field.Legend variant="label">Storage</Field.Legend>
-				<Field.Description>
-					Move this node's data to another disk or partition. Leave a field blank for the default.
-					The node copies the data, restarts the agent, then deletes the old copy. Sites keep
-					serving throughout.
-				</Field.Description>
-				<div class="grid gap-4 sm:grid-cols-2">
-					<Field.Field>
-						<Field.Label for="node-data-dir">Release cache and agent state</Field.Label>
-						<Input
-							id="node-data-dir"
-							name="dataDir"
-							bind:value={editDataDir}
-							placeholder={NODE_STORAGE_DEFAULTS.dataDir}
-							class="font-mono text-sm"
-						/>
-						<Field.Description>
-							What Caddy serves sites from. Use an empty or new directory.
-						</Field.Description>
-					</Field.Field>
-					<Field.Field>
-						<Field.Label for="node-build-dir">Build scratch</Field.Label>
-						<Input
-							id="node-build-dir"
-							name="buildDir"
-							bind:value={editBuildDir}
-							placeholder={NODE_STORAGE_DEFAULTS.buildDir}
-							class="font-mono text-sm"
-						/>
-						<Field.Description>One checkout per running build; nothing is copied.</Field.Description
-						>
-					</Field.Field>
-				</div>
-				{#if storageChanging}
-					<p class="text-xs text-muted-foreground">
-						Every parent directory must be reachable by the <code class="font-mono">yoal</code>
-						user. A move waits for any running build to finish. Needs
-						<code class="font-mono">yoal-storage.path</code> on the node.
-					</p>
-				{/if}
-			</Field.Set>
-
-			{#if editCanBuild && editing.mode === 'edge'}
-				<p class="text-xs text-muted-foreground">
-					Builds on the edge share its CPU and memory with ingress. Each build is capped at 2 GB and
-					200% CPU, but a small VPS may still slow down while one runs.
-				</p>
-			{/if}
-		</Field.Group>
-	</FormDialog>
+		node={editing}
+		reservedMemoryMb={capacityByNode.get(editing.id)?.reservedMemoryMb ?? 0}
+		regionsEnabled={data.regionsEnabled}
+	/>
 {/if}
 
 {#if result?.command}
 	<SecretDialog
 		bind:open={commandOpen}
 		title="Join command"
-		description="Run this on the machine you are enrolling."
+		description="Run this on the machine you are adding, as root."
 		value={result.command}
 		multiline
 	>
 		{#if result.expiresAt}
 			<p class="text-xs text-muted-foreground">
-				Single-use. Expires <time datetime={result.expiresAt}
+				Works once. Expires <time datetime={result.expiresAt}
 					>{formatDateTime(result.expiresAt)}</time
-				>.
+				>. The machine appears on this page within seconds of running it.
 			</p>
 		{/if}
 	</SecretDialog>

@@ -96,7 +96,8 @@ export class RelocationService {
 		// Fail now, not after the app is down, when either node cannot do its part or nothing can hold the archive.
 		this.ctx.appVolumes.lifecycle.assertNodeCapable(workload.nodeId, 'snapshot');
 		this.ctx.appVolumes.lifecycle.assertNodeCapable(plan.nodeId, 'restore');
-		this.ctx.backupTargets.placementFor(project.orgId, undefined);
+		for (const volume of volumes)
+			this.ctx.backupTargets.placementFor(project.orgId, undefined, { service: 'app-volumes', resourceTargetId: volume.backupTargetId });
 		const room = this.ctx.workloads.placementCandidates().find((candidate) => candidate.id === plan.nodeId);
 		const needBytes = volumes.reduce((sum, volume) => sum + volume.sizeMb, 0) * 1024 * 1024;
 		if (room?.diskFreeBytes != null && room.diskFreeBytes - (room.reservedDiskBytes ?? 0) < needBytes)
@@ -289,7 +290,13 @@ export class RelocationService {
 					.where(eq(appVolumes.id, step.volumeId))
 					.run();
 				this.ctx.db.update(appVolumeAttachments).set({ volumeId: step.newVolumeId! }).where(eq(appVolumeAttachments.volumeId, step.volumeId)).run();
-				this.ctx.db.update(appVolumes).set({ name: step.name, message: null, updatedAt: now }).where(eq(appVolumes.id, step.newVolumeId!)).run();
+				// The copy keeps the original's snapshot target (D255).
+				const own = this.ctx.db.select({ backupTargetId: appVolumes.backupTargetId }).from(appVolumes).where(eq(appVolumes.id, step.volumeId)).get();
+				this.ctx.db
+					.update(appVolumes)
+					.set({ name: step.name, message: null, backupTargetId: own?.backupTargetId ?? null, updatedAt: now })
+					.where(eq(appVolumes.id, step.newVolumeId!))
+					.run();
 				// The archive did its job; it is an ordinary snapshot of the retired volume from here on.
 				if (step.snapshotId) this.ctx.db.update(appVolumeSnapshots).set({ pinned: false }).where(eq(appVolumeSnapshots.id, step.snapshotId)).run();
 			}

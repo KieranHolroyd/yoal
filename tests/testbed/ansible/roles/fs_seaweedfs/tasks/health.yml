@@ -1,0 +1,14 @@
+# SeaweedFS does not re-replicate on its own (volume.fix.replication is an admin command), so
+# "healthy" here means every volume is back to its replica count after the node returns.
+- name: Volumes below their replica count
+  ansible.builtin.shell: |
+    set -o pipefail
+    echo "volume.list" | weed shell -master={{ seaweed_master_ip }}:9333 2>/dev/null |
+      python3 -c 'import re,sys,collections; c=collections.Counter(re.findall(r"volume id:(\d+)", sys.stdin.read(), re.I)); print(sum(1 for v in c.values() if v < {{ fsb_copies | default(2) }}))'
+  args: { executable: /bin/bash }
+  register: fs_health_out
+  when: inventory_hostname == tb_meta_host
+  changed_when: false
+- name: Healthy?
+  ansible.builtin.set_fact:
+    fs_healthy: "{{ hostvars[tb_meta_host].fs_health_out.stdout | default('1') | int == 0 }}"

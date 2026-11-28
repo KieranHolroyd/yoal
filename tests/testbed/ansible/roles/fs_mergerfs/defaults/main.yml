@@ -1,0 +1,9 @@
+mergerfs_version: "2.42.0"
+mergerfs_passthrough: "{{ fsb_opts.passthrough | default(false) }}"
+# ff = first branch with room. Branches follow data_disks order, so with an SSD first this is the
+# Unraid "cache first" layout and the numbers compare with native on the same SSD.
+mergerfs_create_policy: ff
+mergerfs_opts_base: category.create={{ mergerfs_create_policy }},moveonenospc=true
+mergerfs_opts: >-
+  {{ mergerfs_opts_base }},{{ 'cache.files=full,passthrough.io=rw' if mergerfs_passthrough | bool
+  else 'cache.files=partial,func.getattr=newest' }}

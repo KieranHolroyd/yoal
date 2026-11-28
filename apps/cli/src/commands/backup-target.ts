@@ -3,7 +3,7 @@ import { UsageError } from '../errors.ts';
 import { formatTime, renderTable } from '../output.ts';
 import { authenticatedClient } from './common.ts';
 import { confirmOrRefuse } from './run-operation.ts';
-import type { BackupTargetCreateInput, BackupTargetView } from '../api.ts';
+import type { BackupLocationsView, BackupTargetCreateInput, BackupTargetView } from '../api.ts';
 
 /** Backup targets (plan 05, docs/BACKUPS.md). Checks live on the server; this is a thin client. */
 
@@ -14,6 +14,9 @@ Commands:
   add <name>                   Add a local or S3-compatible target
   test <id>                    Probe a target and show the result
   remove <id>                  Delete a target that holds no retained backups (--force to override)
+  defaults                     Where each service's backups go, and the defaults that decide it
+  default <service> <target>   Send a service's backups to a target (id or name); \`none\` clears it.
+                               Services: all, databases, pitr, app-volumes, kubernetes
 
 Add options:
       --kind <local|s3>        Target kind (default s3)
@@ -28,6 +31,9 @@ Add options:
       --object-lock            The bucket has object lock enabled
       --platform               Create the platform default (platform admins only)
 
+Default options:
+      --platform               Set the platform default (platform admins only; platform targets)
+
 Remove options:
       --force                  Delete even though backups were written to the target. They stay
                                listed but cannot be restored until a target with the same location
@@ -39,17 +45,28 @@ Options:
   -h, --help                   Show this help
 
 Secrets are sealed with the org key. \`add\` prints them once when they were supplied; list and
-test never return them. A target is used by the next backup after it becomes the one that
-applies (the org's oldest target, else the platform default). Existing backups stay where they
-were written: each backup records its target and exact location, and restore and retention use
-that record. So a target that still holds retained backups cannot be removed (without --force)
-or have its path, endpoint, bucket or prefix changed.
+test never return them.
+
+Where the next backup goes: a target the command names (\`yoal volume snapshot --target\`), else the
+resource's own choice (\`yoal db backup-policy --target\`, \`yoal volume update --backup-target\`,
+\`yoal k8s update --backup-target\`), else the org's default for that service, else the org's default
+for all services, else the org's oldest target, then the same at platform level, then the platform
+object store. Point-in-time recovery skips the "oldest" steps and falls back to the yoal.env
+repository; it needs an object store whose key can delete.
+
+Existing backups stay where they were written: each backup records its target and exact location,
+and restore and retention use that record. So a target that still holds retained backups cannot be
+removed (without --force) or have its path, endpoint, bucket or prefix changed. A target that is a
+default or a resource's choice is refused too; --force clears those choices.
 
 Examples:
   yoal backup-target add local --kind local --path /var/lib/yoal/backups
   yoal backup-target add garage --kind s3 --endpoint https://s3.internal:3900 --bucket yoal \\
     --access-key "$KEY" --secret-key "$SECRET" --write-only
-  yoal backup-target test bt_abc123`;
+  yoal backup-target test bt_abc123
+  yoal backup-target default all garage
+  yoal backup-target default pitr garage
+  yoal backup-target default kubernetes none`;
 
 const baseFlags: FlagSpec = {
 	json: { type: 'boolean' },
@@ -70,6 +87,8 @@ const addFlags: FlagSpec = {
 	'object-lock': { type: 'boolean' },
 	platform: { type: 'boolean' },
 };
+
+const defaultFlags: FlagSpec = { ...baseFlags, platform: { type: 'boolean' } };
 
 const removeFlags: FlagSpec = { ...baseFlags, yes: { type: 'boolean', short: 'y' }, force: { type: 'boolean' } };
 
@@ -93,7 +112,87 @@ const subcommands: Record<string, (argv: string[]) => Promise<void>> = {
 	remove: removeTarget,
 	rm: removeTarget,
 	delete: removeTarget,
+	defaults: showDefaults,
+	default: setDefault,
 };
+
+const SERVICES = ['all', 'databases', 'pitr', 'app-volumes', 'kubernetes'];
+
+async function showDefaults(argv: string[]): Promise<void> {
+	const args = parseArgs(argv, baseFlags);
+	if (args.boolean('help')) {
+		console.log(usage);
+		return;
+	}
+	rejectExtraPositionals(args, 0, 'Usage: yoal backup-target defaults [--json]');
+	const client = await authenticatedClient();
+	const { locations, raw } = await client.backupLocations();
+	if (args.boolean('json')) {
+		console.log(JSON.stringify(raw ?? null, null, 2));
+		return;
+	}
+	printLocations(locations);
+}
+
+async function setDefault(argv: string[]): Promise<void> {
+	const args = parseArgs(argv, defaultFlags);
+	if (args.boolean('help')) {
+		console.log(usage);
+		return;
+	}
+	rejectExtraPositionals(args, 2, 'Usage: yoal backup-target default <service> <target|none> [--platform]');
+	const service = requirePositional(args, 0, `service (${SERVICES.join(', ')}).\n\n${usage}`);
+	if (!SERVICES.includes(service)) throw new UsageError(`Unknown service "${service}". Use one of: ${SERVICES.join(', ')}.`);
+	const ref = requirePositional(args, 1, 'backup target id or name, or none to clear the default.');
+	const client = await authenticatedClient();
+	const { locations, raw } = await client.setBackupDefault({
+		service,
+		target: ref === 'none' ? null : ref,
+		...(args.boolean('platform') ? { platform: true } : {}),
+	});
+	if (args.boolean('json')) {
+		console.log(JSON.stringify(raw ?? null, null, 2));
+		return;
+	}
+	const scope = args.boolean('platform') ? 'Platform' : 'Organisation';
+	console.log(ref === 'none' ? `${scope} default for ${service} cleared.` : `${scope} default for ${service} is now ${ref}.`);
+	console.log('Existing backups stay where they were written; the next backup uses the new location.');
+	console.log('');
+	printLocations(locations);
+}
+
+const SOURCE_LABELS: Record<string, string> = {
+	request: 'named by the request',
+	resource: "the resource's own choice",
+	'org-service': 'org default for this service',
+	'org-default': 'org default for all services',
+	org: "org's oldest target",
+	'platform-service': 'platform default for this service',
+	'platform-default': 'platform default for all services',
+	platform: "platform's oldest target",
+	local: 'nothing configured',
+};
+
+function printLocations(locations: BackupLocationsView): void {
+	console.log(
+		renderTable(
+			['SERVICE', 'GOES TO', 'BECAUSE'],
+			locations.effective.map((row) => [row.service, row.targetId ? `${row.targetName} (${row.targetId})` : row.targetName, SOURCE_LABELS[row.source] ?? row.source]),
+		),
+	);
+	if (locations.defaults.length === 0) {
+		console.log('');
+		console.log('No defaults set. Set one with: yoal backup-target default <service> <target>');
+		return;
+	}
+	console.log('');
+	console.log(
+		renderTable(
+			['SCOPE', 'SERVICE', 'TARGET'],
+			locations.defaults.map((row) => [row.scope, row.service, row.targetName ? `${row.targetName} (${row.targetId})` : `${row.targetId} (deleted)`]),
+		),
+	);
+}
 
 async function listTargets(argv: string[]): Promise<void> {
 	const args = parseArgs(argv, baseFlags);

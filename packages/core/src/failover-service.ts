@@ -237,6 +237,16 @@ export class FailoverService {
 			const facts = this.#nodeFacts(now, config);
 			this.#markOffline(now, facts);
 			try {
+				// Before copies move: an app whose data is on a disk pool follows the pool's lease
+				// holder, not wherever the replica tick would put it (POOLFS §7.6).
+				alerts.push(
+					...this.ctx.pools.failoverTick({
+						now,
+						lost: (nodeId) => facts.get(nodeId)?.lost ?? true,
+						automatic: config.failover.enabled,
+						fenced: (write) => this.#fenced(fence, write),
+					}),
+				);
 				this.#replicaTick(now, config, fence, facts, report, alerts);
 				// Release-command leases first: a rollout reads their gates this tick (H25, I16).
 				this.ctx.releaseCommands.tick(now);
@@ -245,6 +255,7 @@ export class FailoverService {
 				alerts.push(...this.ctx.workloads.rolloutTick(now));
 				alerts.push(...(await this.ctx.scaling.autoscaleTick(now)));
 				alerts.push(...this.ctx.links.alerts(now));
+				alerts.push(...this.ctx.pools.alerts(now));
 				alerts.push(...this.ctx.relocations.tick(now));
 				this.ctx.scheduling.autoTick(now, config, [...facts.values()].some((fact) => fact.unreachable || fact.status !== 'online'));
 				this.#ingressTick(now, fence, facts, report, alerts);

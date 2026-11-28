@@ -1,0 +1,8 @@
+# Emulate distance between nodes on the storage path: netem on the interface each node uses to
+# reach the others. Applies to all traffic on that interface, so keep SSH on another NIC when
+# delays are large (the GCP storage_network option does that).
+netem_state: present      # present | absent
+netem_delay_ms: 10        # each way, so RTT = 2x
+netem_jitter_ms: 0
+netem_loss_pct: 0
+netem_rate: ""            # e.g. 1gbit; empty = unlimited

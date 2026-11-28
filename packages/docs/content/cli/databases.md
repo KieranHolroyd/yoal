@@ -468,28 +468,33 @@ Shows a database's backup policy, or changes it when you pass a flag. The policy
 | `--retention <days>` | Days to keep each backup, a whole number from 1 to 365. Applies to backups taken after the change. |
 | `--enable` | Turn scheduled backups on. |
 | `--disable` | Turn scheduled backups off. Wins if you also pass `--enable`. |
+| `--target <target>` | Backup target (id or name) for this database's dumps. `default` follows the organisation's database default again. Existing backups stay where they were written. |
+
+The printed policy includes `target`, where the next dump goes and why, and `targetIsOwn`, whether the database chose it.
 
 ```sh
 yoal db backup-policy main
 yoal db backup-policy main --schedule "0 */6 * * *" --retention 14
+yoal db backup-policy main --target offsite-r2
 yoal db backup-policy main --disable
 ```
 
 ### db pitr
 
 ```sh
-yoal db pitr <name> [--enable | --disable [--yes]]
+yoal db pitr <name> [--enable [--target <target>] | --disable [--yes]]
 ```
 
-Shows or changes point-in-time recovery for a database. With no flag, it shows whether PITR is on, the repository, WAL archive health, the last base backup, the recoverable window, the next full and differential backups, the last verified restore and any problem. PostgreSQL 18 on the standard image only, and only once a platform admin has configured the PITR repository. Showing needs `database:read`; changing needs `database:update`. See [point-in-time recovery](/data/backups-and-pitr#point-in-time-recovery).
+Shows or changes point-in-time recovery for a database. With no flag, it shows whether PITR is on, the repository, WAL archive health, the last base backup, the recoverable window, the next full and differential backups, the last verified restore and any problem. PostgreSQL 18 on the standard image only, and only once there is a repository: a backup target chosen for PITR, or the one a platform admin configured in `yoal.env`. Showing needs `database:read`; changing needs `database:update`. See [point-in-time recovery](/data/backups-and-pitr#point-in-time-recovery).
 
 | Flag | Description |
 | --- | --- |
 | `--enable` | Turn PITR on. The database restarts on the PITR image, then the node takes the first full backup; the recoverable window appears once that backup is reported. Doesn't ask. |
 | `--disable` | Stop archiving WAL. Point-in-time restores stop at this moment until you enable it again; existing backups stay in the repository. Asks `[y/N]` first. |
+| `--target <target>` | With `--enable`: keep the repository on this backup target (id or name). It must be an object store whose key can delete. Without it, the organisation's or platform's PITR default is used, else the `yoal.env` repository. Refused while PITR is already on with another repository. |
 | `-y`, `--yes` | Skip the `--disable` confirmation. Required with `--disable` off a terminal. |
 
-Passing both `--enable` and `--disable` is an error.
+Passing both `--enable` and `--disable` is an error. The status shows `Backup target`, the target holding the repository.
 
 ```sh
 yoal db pitr main
@@ -601,13 +606,13 @@ yoal db replica promote main dbr_abc123 --accept-data-loss --yes
 yoal backup-target <command> [options]
 ```
 
-Configures where database backups are written: a directory on the control-plane host, or an S3-compatible bucket such as Cloudflare R2, AWS S3, MinIO, RustFS or Garage. With no command, or with only flags, it runs [`backup-target list`](#backup-target-list). See [backup targets](/data/backups-and-pitr#backup-targets).
+Configures where backups are written: a directory on the control-plane host, or an S3-compatible bucket such as Cloudflare R2, AWS S3, MinIO, RustFS or Garage. The same targets hold database dumps, PITR repositories, app volume snapshots and Kubernetes snapshots. With no command, or with only flags, it runs [`backup-target list`](#backup-target-list). See [backup targets](/data/backups-and-pitr#backup-targets).
 
 Aliases: `backupTargets`.
 
-A target is used by the next backup once it is the one that applies: the organisation's oldest target, otherwise the platform default. Existing backups stay where they were written, because each backup records its target and exact location, and restores and retention use that record.
+Each new backup goes to the first of: a target named for the request, the resource's own choice, the organisation's default for that service, its default for every service, its oldest target, then the same at platform level, then the platform object store. Set defaults with [`backup-target default`](#backup-target-default). Existing backups stay where they were written, because each backup records its target and exact location, and restores and retention use that record.
 
-Listing needs `database:read` on the organisation. Adding, testing and removing an organisation target need `database:update`; doing the same to a platform target needs a platform admin. Adding, testing and removing are refused when a platform admin has turned backup management off.
+Listing needs `database:read` on the organisation. Adding, testing and removing an organisation target, and setting organisation defaults, need `database:update`; doing the same to a platform target or default needs a platform admin. Those changes are refused when a platform admin has turned backup management off.
 
 ### backup-target list
 
@@ -664,13 +669,45 @@ Probes a target and prints `OK` or `FAILED` with a message, and for S3 whether t
 yoal backup-target test bt_abc123
 ```
 
+### backup-target defaults
+
+```sh
+yoal backup-target defaults [--json]
+```
+
+Prints where each service's next backup goes and why (`databases`, `pitr`, `app-volumes`, `kubernetes`), then the organisation and platform defaults that are set.
+
+```sh
+yoal backup-target defaults
+```
+
+### backup-target default
+
+```sh
+yoal backup-target default <service> <target|none> [--platform] [--json]
+```
+
+Sends a service's future backups to a target (id or name), or clears the default with `none`. `<service>` is `all`, `databases`, `pitr`, `app-volumes` or `kubernetes`; a service's own default wins over `all`. A PITR default must be an object store whose key can delete and no write-once lock, and only applies when PITR is next turned on for a database. Existing backups do not move. Prints the new locations.
+
+| Flag | Description |
+| --- | --- |
+| `--platform` | Set the platform default instead. Platform admins only; the target must be a platform target. |
+
+```sh
+yoal backup-target default all offsite-r2
+yoal backup-target default app-volumes nas
+yoal backup-target default pitr offsite-r2
+yoal backup-target default kubernetes none
+yoal backup-target default databases fleet-r2 --platform
+```
+
 ### backup-target remove
 
 ```sh
 yoal backup-target remove <id> [--force] [--yes]
 ```
 
-Deletes a target. Refused while it holds backups that are still retained, because its sealed credentials are the only way Yoal can restore or prune them: delete those backups first with [`db backup-delete`](#db-backup-delete), wait for retention, or use `--force`. Even with `--force`, it is refused while a backup to the target is running or a database is being restored from it. Objects in the target are never deleted. Asks for confirmation first; answering no prints `Cancelled.` and exits `0`. Also available as `rm` and `delete`.
+Deletes a target. Refused while it holds backups that are still retained (database dumps, volume snapshots or Kubernetes snapshots), because its sealed credentials are the only way Yoal can restore or prune them: delete those backups first with [`db backup-delete`](#db-backup-delete), wait for retention, or use `--force`. Also refused while a default, database, volume or cluster chose it; `--force` clears those choices. Refused, even with `--force`, while it holds a database's PITR repository and PITR is on. Even with `--force`, it is refused while a backup to the target is running or a database is being restored from it. Objects in the target are never deleted. Asks for confirmation first; answering no prints `Cancelled.` and exits `0`. Also available as `rm` and `delete`.
 
 | Flag | Description |
 | --- | --- |

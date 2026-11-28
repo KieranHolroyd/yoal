@@ -1,0 +1,25 @@
+- name: Check the installed version
+  ansible.builtin.shell: /usr/local/bin/weed version 2>/dev/null | head -1
+  register: weed_ver
+  changed_when: false
+  failed_when: false
+- name: Install weed {{ seaweed_version }}
+  ansible.builtin.unarchive:
+    src: https://github.com/seaweedfs/seaweedfs/releases/download/{{ seaweed_version }}/linux_{{ 'amd64' if ansible_architecture == 'x86_64' else 'arm64' }}.tar.gz
+    dest: /usr/local/bin
+    remote_src: true
+    include: [weed]
+  when: seaweed_version not in weed_ver.stdout
+- name: Units this host runs
+  ansible.builtin.set_fact:
+    seaweed_units: >-
+      {{ ([{'name': 'master', 'args': '-logtostderr master -mdir=' ~ fsb_data_dir ~ '/weed/m -ip=' ~ tb_storage_ip ~ ' -defaultReplication=' ~ seaweed_replication ~ ' -volumeSizeLimitMB=' ~ seaweed_volume_size_mb}] if inventory_hostname == tb_meta_host else [])
+       + ([{'name': 'volume', 'args': '-logtostderr volume -dir=' ~ fsb_data_dir ~ '/weed/v -max=0 -mserver=' ~ seaweed_master_ip ~ ':9333 -ip=' ~ tb_storage_ip ~ ' -dataCenter=dc1 -rack=' ~ inventory_hostname}] if inventory_hostname in tb_storage_hosts else [])
+       + ([{'name': 'filer', 'args': '-logtostderr filer -master=' ~ seaweed_master_ip ~ ':9333 -ip=' ~ tb_storage_ip ~ ' -defaultStoreDir=' ~ fsb_data_dir ~ '/weed/f'}] if inventory_hostname == tb_meta_host else [])
+       + ([{'name': 'mount', 'args': '-logtostderr mount -filer=' ~ seaweed_master_ip ~ ':8888 -dir=/mnt/seaweedfs -replication=' ~ seaweed_replication ~ ' ' ~ seaweed_mount_args}] if inventory_hostname == tb_client_host else []) }}
+- name: Unit files
+  ansible.builtin.template: { src: unit.service.j2, dest: "/etc/systemd/system/fsb-weed-{{ item.name }}.service", mode: "0644" }
+  loop: "{{ seaweed_units }}"
+  loop_control: { label: "{{ item.name }}" }
+- name: Reload systemd
+  ansible.builtin.systemd_service: { daemon_reload: true }

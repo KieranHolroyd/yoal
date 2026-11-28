@@ -1,0 +1,21 @@
+[1m[14:56:57] moosefs (wan): install[0m
+[1m[14:57:01] moosefs: up[0m
+mfsmaster accepted connection with parameters: read-write,restricted_ip,admin ; root mapped to root:root ; sclass groups allowed: ALL
+(B[m
+storage class: /mnt/moosefs: 2CP
+[1m[14:57:09] WAN: +10 ms each way between nodes[0m
+[1m[14:57:10] moosefs: fio seqwrite[0m
+{"test": "seqwrite", "direct": false, "mbps": 163.1, "iops": 163, "lat_p50_us": 3555, "lat_p99_us": 24510, "fs": "moosefs", "profile": "wan", "target": "box"}
+[1m[14:57:53] moosefs: fio seqread[0m
+{"test": "seqread", "direct": false, "mbps": 271, "iops": 271, "lat_p50_us": 1106, "lat_p99_us": 92799, "fs": "moosefs", "profile": "wan", "target": "box"}
+[1m[14:58:11] moosefs: fio syncwrite[0m
+{"test": "syncwrite", "direct": false, "mbps": 0.1, "iops": 31, "lat_p50_us": 25559, "lat_p99_us": 51118, "fs": "moosefs", "profile": "wan", "target": "box"}
+[1m[14:58:42] moosefs: small files[0m
+{"test": "meta_mkdir", "ops": 781, "secs": 0.03, "fs": "moosefs", "profile": "wan", "target": "box"}
+{"test": "meta_create", "ops": 19, "secs": 521.76, "fs": "moosefs", "profile": "wan", "target": "box"}
+{"test": "meta_stat", "ops": 2674, "secs": 3.74, "fs": "moosefs", "profile": "wan", "target": "box"}
+{"test": "meta_read", "ops": 109, "secs": 92.14, "fs": "moosefs", "profile": "wan", "target": "box"}
+{"test": "meta_rename", "ops": 899, "secs": 11.13, "fs": "moosefs", "profile": "wan", "target": "box"}
+{"test": "meta_unlink", "ops": 1339, "secs": 7.47, "fs": "moosefs", "profile": "wan", "target": "box"}
+{"test": "meta_create_fsync", "ops": 19, "lat_p50_ms": 45.46, "lat_p99_ms": 68.46, "fs": "moosefs", "profile": "wan", "target": "box"}
+[1m[15:09:36] teardown moosefs[0m

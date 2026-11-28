@@ -17,8 +17,7 @@
 	import InboxIcon from '@lucide/svelte/icons/inbox';
 	import MailIcon from '@lucide/svelte/icons/mail';
 	import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
-	import NetworkIcon from '@lucide/svelte/icons/network';
-	import ActivityIcon from '@lucide/svelte/icons/activity';
+	import WaypointsIcon from '@lucide/svelte/icons/waypoints';
 	import PackageIcon from '@lucide/svelte/icons/package';
 	import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
 	import LogOutIcon from '@lucide/svelte/icons/log-out';
@@ -99,6 +98,7 @@
 			| '/(dashboard)/nodes'
 			| '/(dashboard)/audit'
 			| '/(dashboard)/settings'
+			| '/(dashboard)/settings/high-availability'
 			| '/(dashboard)/docs';
 		path: string;
 		icon: typeof LayoutDashboardIcon;
@@ -106,6 +106,10 @@
 		feature?: keyof LayoutProps['data']['features'];
 		/** Hidden unless the viewer holds this permission. */
 		permission?: string;
+		/** Hidden unless the viewer has this platform capability. */
+		can?: keyof LayoutProps['data']['can'];
+		/** Sibling pages shown as tabs of this one: the item stays active on them, and leads their breadcrumb. */
+		also?: Array<{ path: string; label: string }>;
 	};
 
 	/** Sidebar groups; the first is unlabelled so Overview sits on its own at the top. */
@@ -210,11 +214,27 @@
 			]
 		},
 		{
+			// One entry for the machines: capacity, links and topology are tabs on it (InfraTabs).
 			label: 'Infrastructure',
 			items: [
-				{ label: 'Nodes', href: '/(dashboard)/nodes', path: '/nodes', icon: ServerIcon },
-				{ label: 'Topology', href: '/(dashboard)/topology', path: '/topology', icon: NetworkIcon },
-				{ label: 'Fleet', href: '/(dashboard)/fleet', path: '/fleet', icon: ActivityIcon }
+				{
+					label: 'Nodes',
+					href: '/(dashboard)/nodes',
+					path: '/nodes',
+					icon: ServerIcon,
+					also: [
+						{ path: '/fleet', label: 'Capacity & links' },
+						{ path: '/topology', label: 'Topology' }
+					]
+				},
+				{
+					// Lives in Settings (it is platform configuration); listed here because it is about the machines.
+					label: 'High availability',
+					href: '/(dashboard)/settings/high-availability',
+					path: '/settings/high-availability',
+					icon: WaypointsIcon,
+					can: 'manageHa'
+				}
 			]
 		},
 		{
@@ -266,12 +286,15 @@
 		const current = page.url.pathname;
 		if (item.path === '/projects' && (current === '/new' || current.startsWith('/new/')))
 			return true;
-		return current === item.path || current.startsWith(`${item.path}/`);
+		return [item.path, ...(item.also ?? []).map((tab) => tab.path)].some(
+			(path) => current === path || current.startsWith(`${path}/`)
+		);
 	}
 
 	function visible(item: NavItem): boolean {
 		if (item.permission && !(data.permissions as readonly string[]).includes(item.permission))
 			return false;
+		if (item.can && !data.can[item.can]) return false;
 		return !item.feature || data.features[item.feature];
 	}
 
@@ -304,6 +327,11 @@
 		const out: { label: string; route?: CrumbRoute; mono?: boolean }[] = [];
 		// The cloud shell lives in the header and its drawer, not the sidebar.
 		if (segments[0] === 'cloud-shell') return [{ label: 'Cloud shell' }];
+		// A page that is a tab of a sidebar entry (Capacity & links under Nodes) sits below it.
+		for (const item of nav) {
+			const tab = item.also?.find((entry) => entry.path === `/${segments[0] ?? ''}`);
+			if (tab) return [{ label: item.label, route: item.href }, { label: tab.label }];
+		}
 		if (top) out.push({ label: top.label, route: segments.length > 1 ? top.href : undefined });
 		// Registry repositories are paths (`org/name`): one crumb, not one per segment.
 		if (top?.path === '/registry' && segments.length > 1) {

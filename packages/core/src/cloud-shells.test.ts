@@ -138,10 +138,16 @@ describe('cloud shell', () => {
 		expect(failure(() => core.cloudShells.activation('node_other', shell.id)).status).toBe(403);
 	});
 
-	test('a running report moves it to running; starting again is a no-op', () => {
+	test('a running report from a node that converged moves it to running; starting again is a no-op', () => {
 		const id = core.cloudShells.state(owner).shell!.id;
-		heartbeat(['node-tasks', 'container-console', 'cloud-shell'], { workloads: [{ id, status: 'running', restarts: 0 }] });
-		expect(core.cloudShells.state(owner).shell!.status).toBe('running');
+		// The node fetched the activation (the test above) and is preparing the shell.
+		expect(core.cloudShells.state(owner).shell!.progress).toMatchObject({ stage: 'preparing', restarts: 0 });
+		heartbeat(['node-tasks', 'container-console', 'cloud-shell'], {
+			workloads: [{ id, status: 'running', restarts: 0 }],
+			actualStateVersion: core.nodes.stateVersion(),
+		});
+		const shell = core.cloudShells.state(owner).shell!;
+		expect(shell).toMatchObject({ status: 'running', progress: null });
 		expect(core.cloudShells.start(owner)).toMatchObject({ id, status: 'running' });
 	});
 
@@ -230,11 +236,37 @@ describe('cloud shell', () => {
 		}
 	});
 
+	test('progress follows the node: queued, preparing once it fetches the start, booting while it restarts', async () => {
+		const caps = ['node-tasks', 'container-console', 'cloud-shell'];
+		const started = core.cloudShells.start(owner);
+		expect(started.progress).toMatchObject({ stage: 'queued', pickedUpAt: null, restarts: 0, restartLimit: cloudShellLimits.startRestartLimit });
+		expect(started.progress!.nodeSeenAt).not.toBeNull();
+		// The last run's container still reports: neither its `running` nor its `failed` counts.
+		heartbeat(caps, { workloads: [{ id: started.id, status: 'running', restarts: 0 }] });
+		heartbeat(caps, { workloads: [{ id: started.id, status: 'failed', restarts: 0 }] });
+		expect(core.cloudShells.state(owner).shell).toMatchObject({ status: 'starting', message: null, progress: { stage: 'queued' } });
+
+		await core.workloads.activationFor(edgeId, started.id);
+		expect(core.cloudShells.state(owner).shell!.progress).toMatchObject({ stage: 'preparing', pickedUpAt: new Date(clock).toISOString() });
+		// Still the old container until the node converges (or has had the start for a while).
+		heartbeat(caps, { workloads: [{ id: started.id, status: 'running', restarts: 0 }] });
+		expect(core.cloudShells.state(owner).shell!.status).toBe('starting');
+		clock += 2 * 60_000;
+		heartbeat(caps, { workloads: [{ id: started.id, status: 'running', restarts: 0 }] });
+		expect(core.cloudShells.state(owner).shell!.status).toBe('running');
+		core.cloudShells.stop(owner);
+	});
+
 	test('a container that keeps exiting stops the start with the reason, until the next start', async () => {
 		const caps = ['node-tasks', 'container-console', 'cloud-shell'];
 		const id = core.cloudShells.start(owner).id;
+		await core.workloads.activationFor(edgeId, id);
 		heartbeat(caps, { workloads: [{ id, status: 'starting', restarts: 2 }] });
-		expect(core.cloudShells.state(owner).shell).toMatchObject({ status: 'starting', message: null });
+		expect(core.cloudShells.state(owner).shell).toMatchObject({
+			status: 'starting',
+			message: null,
+			progress: { stage: 'booting', restarts: 2 },
+		});
 		heartbeat(caps, { workloads: [{ id, status: 'starting', restarts: cloudShellLimits.startRestartLimit }] });
 		const failed = core.cloudShells.state(owner).shell!;
 		expect(failed).toMatchObject({ status: 'stopped', cliSignedIn: false });

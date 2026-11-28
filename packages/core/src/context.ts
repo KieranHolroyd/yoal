@@ -110,6 +110,7 @@ import type { AppErrorService } from './app-errors.ts';
 import type { SentryService } from './sentry.ts';
 import type { UsageAnalyticsService } from './usage-analytics.ts';
 import type { WhatsNewService } from './whats-new.ts';
+import type { PoolService } from './pools.ts';
 
 /**
  * Shared dependency object. Service instances are attached after construction (in `createCore`)
@@ -171,6 +172,8 @@ export interface CoreContext {
 	storageObjects: StorageObjectsService;
 	/** Disks and default storage (docs/STORAGE.md, D169). */
 	disks: DiskService;
+	/** Disk pools: `yoal-pool` filesystems over several disks (docs/POOLFS.md §7, D268). */
+	pools: PoolService;
 	appVolumes: AppVolumeService;
 	moves: ServiceMoveService;
 	domains: DomainService;

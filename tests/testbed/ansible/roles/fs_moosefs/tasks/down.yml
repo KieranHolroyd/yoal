@@ -1,0 +1,12 @@
+- name: Unmount
+  ansible.builtin.shell: umount -l /mnt/moosefs 2>/dev/null; true
+  when: inventory_hostname == tb_client_host
+  changed_when: true
+- name: Stop and wipe
+  ansible.builtin.shell: |
+    systemctl stop moosefs-chunkserver moosefs-master 2>/dev/null
+    rm -rf {{ fsb_data_dir }}/mfs
+    # chunkserverid.mfs pins a chunkserver to one master instance; a fresh master is refused without this
+    rm -f /var/lib/mfs/metadata.mfs /var/lib/mfs/metadata.mfs.back* /var/lib/mfs/changelog* /var/lib/mfs/*.mfs.tmp /var/lib/mfs/chunkserverid.mfs
+    true
+  changed_when: true

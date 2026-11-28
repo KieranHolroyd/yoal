@@ -6,7 +6,15 @@
 	import PlugZapIcon from '@lucide/svelte/icons/plug-zap';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import TrashIcon from '@lucide/svelte/icons/trash';
-	import type { BackupTargetView } from '@yoal/contracts';
+	import RouteIcon from '@lucide/svelte/icons/route';
+	import {
+		backupDefaultServices,
+		backupServiceLabels,
+		type BackupDefaultService,
+		type BackupTargetSource,
+		type BackupTargetView
+	} from '@yoal/contracts';
+	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import { runAction } from '#lib/actions.js';
 	import { askConfirm } from '#lib/confirm.svelte.js';
 	import FormDialog from '#lib/components/yoal/FormDialog.svelte';
@@ -31,10 +39,61 @@
 	let addOpen = $state(false);
 	let kind = $state<'local' | 's3'>('s3');
 
-	const platformTarget = $derived(data.targets.find((target) => target.orgId === null) ?? null);
-	const orgTarget = $derived(data.targets.find((target) => target.orgId !== null) ?? null);
-	/** The org's oldest target, then the platform default, then the built-in store (`resolveTarget`). */
-	const effective = $derived(orgTarget ?? platformTarget);
+	/** Targets some service's next backup goes to (`locations.effective`, D255). */
+	const inUse = $derived(
+		new Set(
+			data.locations.effective.map((row) => row.targetId).filter((id): id is string => id !== null)
+		)
+	);
+	const platformTargets = $derived(data.targets.filter((target) => target.orgId === null));
+
+	function defaultFor(service: BackupDefaultService, scope: 'org' | 'platform'): string {
+		return (
+			data.locations.defaults.find((row) => row.service === service && row.scope === scope)
+				?.targetId ?? ''
+		);
+	}
+
+	function effectiveFor(service: BackupDefaultService) {
+		return service === 'all'
+			? null
+			: (data.locations.effective.find((row) => row.service === service) ?? null);
+	}
+
+	const sourceLabels: Record<BackupTargetSource, string> = {
+		request: 'named by the request',
+		resource: 'chosen by the resource',
+		'org-service': 'organisation default for this service',
+		'org-default': 'organisation default for every service',
+		org: 'oldest organisation target',
+		'platform-service': 'platform default for this service',
+		'platform-default': 'platform default for every service',
+		platform: 'oldest platform target',
+		local: 'nothing configured'
+	};
+
+	/** PITR needs an object store whose key can delete (`serviceProblem` in core). */
+	function eligible(service: BackupDefaultService, target: BackupTargetView): boolean {
+		return (
+			service !== 'pitr' || (target.kind !== 'local' && !target.writeOnly && !target.objectLock)
+		);
+	}
+
+	let saving = $state<string | null>(null);
+
+	async function saveDefault(
+		service: BackupDefaultService,
+		scope: 'org' | 'platform',
+		target: string
+	) {
+		saving = `${scope}:${service}`;
+		await runAction('?/setDefault', {
+			service,
+			target,
+			platform: scope === 'platform' ? '1' : '0'
+		});
+		saving = null;
+	}
 
 	function openAdd() {
 		kind = 's3';
@@ -60,10 +119,10 @@
 		askConfirm({
 			title: `Remove ${target.name}?`,
 			description:
-				(target === effective
-					? 'New backups fall back to the next target in line (the platform default, then the built-in object store). '
+				(inUse.has(target.id)
+					? 'New backups fall back to the next target in line for each service that uses it. '
 					: 'Yoal stops using it. ') +
-				'A target that still holds backups cannot be removed: restores and retention read each backup from the target it was written to. Delete those backups first, or let them expire.',
+				'A target that still holds backups, or that a default, database, volume or cluster chose, cannot be removed here: restores and retention read each backup from the target it was written to. Delete those backups first or let them expire, and choose another target where this one is chosen.',
 			confirmLabel: 'Remove target',
 			tone: 'danger',
 			action: '?/remove',
@@ -77,11 +136,107 @@
 <SettingsHeader id="backup-targets" />
 
 <div class="space-y-6">
+	{#if data.targets.length > 0}
+		<Panel
+			title="Where backups go"
+			icon={RouteIcon}
+			description="Choose a target per service. A database, volume or cluster can still pick its own on its page."
+			flush
+		>
+			<Table.Root>
+				<Table.Header class="bg-muted/45">
+					<Table.Row>
+						<Table.Head class="pl-4">Service</Table.Head>
+						<Table.Head>Organisation default</Table.Head>
+						{#if data.canPlatform}
+							<Table.Head class="hidden lg:table-cell">Platform default</Table.Head>
+						{/if}
+						<Table.Head class="hidden pr-4 md:table-cell">Next backup goes to</Table.Head>
+					</Table.Row>
+				</Table.Header>
+				<Table.Body>
+					{#each backupDefaultServices as service (service)}
+						{@const now = effectiveFor(service)}
+						<Table.Row>
+							<Table.Cell class="pl-4">
+								<p class="text-sm font-medium">{backupServiceLabels[service]}</p>
+								{#if service === 'all'}
+									<p class="text-xs text-muted-foreground">Used when a service has no default</p>
+								{:else if service === 'pitr'}
+									<p class="text-xs text-muted-foreground">
+										Object stores only; applies when PITR is turned on
+									</p>
+								{/if}
+							</Table.Cell>
+							<Table.Cell>
+								<NativeSelect.Root
+									aria-label="Organisation default for {backupServiceLabels[service]}"
+									value={defaultFor(service, 'org')}
+									disabled={!data.canEdit || saving !== null}
+									onchange={(event) =>
+										saveDefault(service, 'org', (event.currentTarget as HTMLSelectElement).value)}
+									class="min-w-44"
+								>
+									<NativeSelect.Option value=""
+										>{service === 'all'
+											? 'No default'
+											: 'Follow every-service default'}</NativeSelect.Option
+									>
+									{#each data.targets.filter( (target) => eligible(service, target) ) as target (target.id)}
+										<NativeSelect.Option value={target.id}>
+											{target.name}{target.orgId === null ? ' (platform)' : ''}
+										</NativeSelect.Option>
+									{/each}
+								</NativeSelect.Root>
+							</Table.Cell>
+							{#if data.canPlatform}
+								<Table.Cell class="hidden lg:table-cell">
+									<NativeSelect.Root
+										aria-label="Platform default for {backupServiceLabels[service]}"
+										value={defaultFor(service, 'platform')}
+										disabled={saving !== null || platformTargets.length === 0}
+										onchange={(event) =>
+											saveDefault(
+												service,
+												'platform',
+												(event.currentTarget as HTMLSelectElement).value
+											)}
+										class="min-w-44"
+									>
+										<NativeSelect.Option value="">None</NativeSelect.Option>
+										{#each platformTargets.filter( (target) => eligible(service, target) ) as target (target.id)}
+											<NativeSelect.Option value={target.id}>{target.name}</NativeSelect.Option>
+										{/each}
+									</NativeSelect.Root>
+								</Table.Cell>
+							{/if}
+							<Table.Cell class="hidden pr-4 md:table-cell">
+								{#if now}
+									<p class="font-mono text-sm">{now.targetName}</p>
+									<p class="text-xs text-muted-foreground">{sourceLabels[now.source]}</p>
+								{:else}
+									<span class="text-xs text-muted-foreground">—</span>
+								{/if}
+							</Table.Cell>
+						</Table.Row>
+					{/each}
+				</Table.Body>
+			</Table.Root>
+			{#snippet footer()}
+				<span>
+					Order: the resource's own choice, the organisation default for the service, then for every
+					service, then the oldest organisation target, then the same at platform level. Existing
+					backups never move.
+				</span>
+			{/snippet}
+		</Panel>
+	{/if}
+
 	<Panel
 		title="Backup targets"
 		icon={DatabaseBackupIcon}
 		count={data.targets.length}
-		description="Where database backups are written: a local directory or any S3-compatible bucket."
+		description="Where database dumps, PITR repositories, volume snapshots and Kubernetes snapshots are written: a local directory or an object store."
 		flush
 	>
 		{#snippet actions()}
@@ -127,7 +282,7 @@
 									<div class="min-w-0 space-y-0.5">
 										<p class="flex flex-wrap items-center gap-1.5">
 											<span class="font-mono text-sm font-medium">{target.name}</span>
-											{#if target === effective}
+											{#if inUse.has(target.id)}
 												<Badge variant="success">In use</Badge>
 											{/if}
 											<Badge variant="outline">
@@ -196,8 +351,9 @@
 
 		{#snippet footer()}
 			<span>
-				Precedence: an organisation target, then the platform default, then the built-in object
-				store. Credentials are sealed with the org key and never shown again.
+				With no defaults, backups go to the oldest organisation target, then the oldest platform
+				target, then the built-in object store. Credentials are sealed with the org key and never
+				shown again.
 			</span>
 		{/snippet}
 	</Panel>
@@ -370,7 +526,8 @@
 							<Field.Content>
 								<Field.Label for="target-platform">Platform default</Field.Label>
 								<Field.Description>
-									Used by every organisation that has no target of its own.
+									Visible to every organisation; used by those with no target or default of their
+									own.
 								</Field.Description>
 							</Field.Content>
 						</Field.Field>

@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import type { BlastRadiusView, TopologyNodeView, TopologyView } from '@yoal/contracts';
-	import NetworkIcon from '@lucide/svelte/icons/network';
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-	import { Separator } from '#lib/components/ui/separator/index.js';
 	import EmptyState from '../_lib/EmptyState.svelte';
+	import InfraTabs from '../_lib/InfraTabs.svelte';
+	import { nodeRoleCopy } from '../_lib/node-roles.js';
 	import PageHeader from '../_lib/PageHeader.svelte';
 	import { formatBytes } from '../_lib/format.js';
 	import type { PageProps } from './$types';
@@ -33,12 +33,20 @@
 	}
 </script>
 
+<svelte:head>
+	<title>Topology · Yoal</title>
+</svelte:head>
+
 <PageHeader
+	eyebrow="Infrastructure"
 	title="Topology"
-	description="Failure domains, node roles and hardware, and what an outage of each node would take down."
->
-	<Badge variant="outline"><NetworkIcon class="size-3.5" /> C0 read-only</Badge>
-</PageHeader>
+	description="Which machines fail together, what each one may run, and what losing each would take down."
+	bordered={false}
+/>
+
+{#if !data.denied}
+	<div class="mb-6"><InfraTabs /></div>
+{/if}
 
 {#if data.denied}
 	<EmptyState
@@ -56,7 +64,7 @@
 							<span class="font-mono">{zone.zone}</span>
 							<Badge variant="secondary">{zone.nodes.length} node{zone.nodes.length === 1 ? '' : 's'}</Badge>
 						</Card.Title>
-						<Card.Description>What this zone would take down before failover.</Card.Description>
+						<Card.Description>What losing this zone takes down, before anything fails over.</Card.Description>
 					</Card.Header>
 					<Card.Content class="text-sm">
 						<dl class="grid grid-cols-3 gap-2 text-center">
@@ -82,7 +90,8 @@
 			<Card.Header>
 				<Card.Title>Nodes</Card.Title>
 				<Card.Description>
-					Roles are what a node may run; the blast radius is computed from current placement.
+					What each machine may run, and what is on it now: the last column is what an outage of
+					that machine alone would take down.
 				</Card.Description>
 			</Card.Header>
 			<Card.Content class="overflow-x-auto">
@@ -94,7 +103,7 @@
 							<th class="px-2 py-2">Roles</th>
 							<th class="px-2 py-2">Hardware</th>
 							<th class="px-2 py-2">Disks</th>
-							<th class="px-2 py-2">Blast radius</th>
+							<th class="px-2 py-2">If it is lost</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -110,7 +119,9 @@
 								<td class="px-2 py-3">
 									<div class="flex flex-wrap gap-1">
 										{#each node.roles as role (role)}
-											<Badge variant="outline" class="font-mono text-[11px]">{role}</Badge>
+											<Badge variant="outline" class="text-[11px] font-normal" title={nodeRoleCopy[role].does}>
+												{nodeRoleCopy[role].label}
+											</Badge>
 										{/each}
 									</div>
 								</td>
@@ -142,10 +153,11 @@
 			</Card.Content>
 		</Card.Root>
 
-		<Separator />
 		<p class="text-xs text-muted-foreground">
-			Read-only in C0. Zones, roles and labels are edited on the node; placement constraints arrive
-			with the placement API. Managed instances are <span class="font-mono">L0</span> today.
+			This page only reads. Change a machine's zone, roles and labels under
+			<a class="underline underline-offset-4" href={resolve('/(dashboard)/nodes')}>Machines</a> → Edit; spread
+			copies across zones with
+			<a class="underline underline-offset-4" href={resolve('/(dashboard)/settings/high-availability')}>High availability</a>.
 		</p>
 	</div>
 {/if}

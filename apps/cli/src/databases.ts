@@ -173,6 +173,9 @@ export interface DatabaseView {
 	extensions?: string[];
 	/** The standby region (HA-PLAN H26), or null; absent from older control planes. */
 	standbyRegion?: string | null;
+	/** Read replicas not being removed, and how they are doing (D256); absent from older control planes. */
+	replicaCount?: number;
+	replication?: { readable: number; down: number; maxLagSeconds: number | null; maxLagBytes: number | null };
 	slowQueries?: Array<{
 		queryId: string;
 		query: string;
@@ -235,6 +238,10 @@ export interface DatabaseCreateInput {
 	pooler?: boolean;
 	/** A region for an async standby replica that never auto-promotes (HA-PLAN H26). */
 	standbyRegion?: string;
+	/** Read replicas placed with the database (D256); postgres only. */
+	replicas?: number;
+	/** How those replicas spread: `node` (default) or `zone`. */
+	spread?: string;
 }
 
 /** `PATCH /api/v1/databases/:name`: any subset; the server checks it against the engine. */
@@ -317,6 +324,16 @@ export function topTables(tables: DatabaseTableStat[], limit = 10): DatabaseTabl
 }
 
 /** The `yoal db info` report. */
+/** `2 (2 serving reads, worst lag 0.4 s)`: the read replicas at a glance (D256). */
+export function replicaSummary(count: number, replication: DatabaseView['replication']): string {
+	if (!replication) return String(count);
+	const parts = [`${replication.readable} serving reads`];
+	if (replication.down > 0) parts.push(`${replication.down} down`);
+	if (replication.maxLagSeconds !== null)
+		parts.push(`worst lag ${replication.maxLagSeconds < 10 ? replication.maxLagSeconds.toFixed(1) : Math.round(replication.maxLagSeconds)} s`);
+	return `${count} (${parts.join(', ')})`;
+}
+
 export function databaseDetails(view: DatabaseView, options: { now?: number; tables?: number } = {}): string {
 	const lines: string[] = [];
 	const field = (label: string, value: string) => lines.push(`${label.padEnd(10)}  ${value}`);
@@ -335,6 +352,7 @@ export function databaseDetails(view: DatabaseView, options: { now?: number; tab
 		);
 	if (view.extensions?.length) field('Extensions', view.extensions.join(', '));
 	if (view.standbyRegion) field('Standby', `region ${view.standbyRegion} (async replica, never promoted automatically)`);
+	if (view.replicaCount) field('Replicas', replicaSummary(view.replicaCount, view.replication));
 	field('Created', formatTime(view.createdAt));
 	if (view.deletedAt) {
 		field('Deleted', formatTime(view.deletedAt));
@@ -525,6 +543,8 @@ export interface DatabasePitrView {
 	recoverableFrom: string | null;
 	recoverableTo: string | null;
 	windowCheckedAt: string | null;
+	/** D255: the backup target holding the repository; null is the yoal.env repository. */
+	target?: { id: string; name: string } | null;
 }
 
 /** A queued PITR node task (base backup). */

@@ -1,0 +1,12 @@
+{"test": "seqwrite", "direct": false, "mbps": 203.9, "iops": 204, "lat_p50_us": 3162, "lat_p99_us": 21889, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+{"test": "seqread", "direct": false, "mbps": 375.3, "iops": 375, "lat_p50_us": 1106, "lat_p99_us": 22675, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+{"test": "randread", "direct": true, "mbps": 11.1, "iops": 2838, "lat_p50_us": 1286, "lat_p99_us": 4489, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+{"test": "randwrite", "direct": true, "mbps": 3.3, "iops": 857, "lat_p50_us": 3064, "lat_p99_us": 23724, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+{"test": "syncwrite", "direct": false, "mbps": 1.2, "iops": 299, "lat_p50_us": 2474, "lat_p99_us": 8159, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+{"test": "meta_mkdir", "ops": 893, "secs": 0.02, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+{"test": "meta_create", "ops": 182, "secs": 54.85, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+{"test": "meta_stat", "ops": 2456, "secs": 4.07, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+{"test": "meta_read", "ops": 497, "secs": 20.11, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+{"test": "meta_rename", "ops": 907, "secs": 11.03, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+{"test": "meta_unlink", "ops": 1318, "secs": 7.59, "fs": "moosefs-durable", "profile": "lan", "target": "box"}
+{"test": "meta_create_fsync", "ops": 186, "lat_p50_ms": 5.19, "lat_p99_ms": 10.98, "fs": "moosefs-durable", "profile": "lan", "target": "box"}

@@ -268,9 +268,94 @@ export interface BackupTargetCredentials {
 	note: string;
 }
 
-/** Resolution order for a resource that does not name a target explicitly (plan 05). */
-export const backupTargetSources = ['resource', 'org', 'platform', 'local'] as const;
+/**
+ * Why a target applies (D255). In resolution order: `request` (named by this call), `resource`
+ * (the database, volume or cluster's own choice), `org-service` / `org-default` (the org's default
+ * for this service / for every service), `org` (the org's oldest target, the rule before D255),
+ * then the same three at platform level, and `local` (no target: the platform object store).
+ */
+export const backupTargetSources = [
+	'request',
+	'resource',
+	'org-service',
+	'org-default',
+	'org',
+	'platform-service',
+	'platform-default',
+	'platform',
+	'local',
+] as const;
 export type BackupTargetSource = (typeof backupTargetSources)[number];
+
+/**
+ * The services whose backups go to a backup target (D255). `databases`: logical dumps (and the final
+ * dump of a move). `pitr`: pgBackRest repositories, object stores only. `app-volumes`: volume
+ * snapshots (and relocation copies). `kubernetes`: cluster datastore snapshots. The control plane's
+ * own database is replicated by Litestream to the bucket in Settings → Backups, not to a target.
+ */
+export const backupServices = ['databases', 'pitr', 'app-volumes', 'kubernetes'] as const;
+export type BackupService = (typeof backupServices)[number];
+
+/** A default applies to one service, or to every service (`all`). */
+export const backupDefaultServices = ['all', ...backupServices] as const;
+export type BackupDefaultService = (typeof backupDefaultServices)[number];
+
+export const backupServiceLabels: Record<BackupDefaultService, string> = {
+	all: 'Every service',
+	databases: 'Database backups',
+	pitr: 'Point-in-time recovery',
+	'app-volumes': 'App volume snapshots',
+	kubernetes: 'Kubernetes snapshots',
+};
+
+/** A target named by id (`bt_…`) or name. */
+export const backupTargetRefSchema = z.string().trim().min(1).max(100);
+
+/** Set (`target`) or clear (`target: null`) one default. `platform` sets the platform default. */
+export const backupTargetDefaultSetSchema = z.strictObject({
+	service: z.enum(backupDefaultServices),
+	target: backupTargetRefSchema.nullable(),
+	platform: z.boolean().default(false),
+});
+export type BackupTargetDefaultSet = z.input<typeof backupTargetDefaultSetSchema>;
+
+export interface BackupTargetDefaultView {
+	service: BackupDefaultService;
+	scope: 'org' | 'platform';
+	targetId: string;
+	/** Null when the target was deleted (a forced delete clears defaults, so only a race shows this). */
+	targetName: string | null;
+	updatedAt: string;
+}
+
+/**
+ * Where the next backup of a service or resource goes. `targetId` null is the platform object store
+ * (no target configured anywhere), or for PITR the yoal.env repository.
+ */
+export const backupTargetChoiceViewSchema = z.strictObject({
+	targetId: z.string().nullable(),
+	targetName: z.string(),
+	kind: z.enum([...backupTargetKinds, 'platform']),
+	source: z.enum(backupTargetSources),
+});
+export type BackupTargetChoiceView = z.infer<typeof backupTargetChoiceViewSchema>;
+
+/** One service's effective location for this org. */
+export interface BackupServiceLocationView extends BackupTargetChoiceView {
+	service: BackupService;
+}
+
+/** `GET /api/v1/backup-targets/defaults`. */
+export interface BackupLocationsView {
+	defaults: BackupTargetDefaultView[];
+	effective: BackupServiceLocationView[];
+}
+
+/**
+ * A resource's own choice: a target id or name, or null to follow the defaults again. Used by the
+ * database backup policy, the app-volume update and the cluster update.
+ */
+export const backupTargetChoiceSchema = backupTargetRefSchema.nullable();
 
 export interface BackupTargetResolution {
 	target: BackupTargetView;

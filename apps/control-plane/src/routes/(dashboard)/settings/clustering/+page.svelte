@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import CircleArrowUpIcon from '@lucide/svelte/icons/circle-arrow-up';
 	import NetworkIcon from '@lucide/svelte/icons/network';
 	import WaypointsIcon from '@lucide/svelte/icons/waypoints';
@@ -7,7 +8,6 @@
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import { nodeRolloutLimits, nodeRolloutStrategies } from '@yoal/contracts';
-	import StatusBadge from '#lib/components/yoal/StatusBadge.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
@@ -24,6 +24,11 @@
 	// svelte-ignore state_referenced_locally -- the page intentionally seeds the editor once
 	let text = $state(JSON.stringify(data.config, null, 2));
 	const result = $derived(form as { success?: string; message?: string; section?: string } | null);
+	// Open after a JSON save, so its result (or its validation error) is on screen.
+	let rawOpen = $state(false);
+	$effect(() => {
+		if (result && !result.section) rawOpen = true;
+	});
 
 	// Saving a section refreshes `data.config`: refresh the JSON too unless it has unsaved edits,
 	// so a later JSON save does not put the old values back.
@@ -62,45 +67,28 @@
 
 <SettingsHeader
 	id="clustering"
-	description="Advanced cluster tunables. Changes apply to the next join, placement, lease cycle or maintenance sweep."
+	description="How machines network with each other and follow new releases. Most installs change nothing here: the high availability setup writes the settings it needs."
 />
 
-<Panel
-	title="Failover"
-	icon={ShieldCheckIcon}
-	description="The failover controller as the keys below configure it right now."
-	class="mb-5"
->
-	{#snippet actions()}
-		<Button variant="outline" size="sm" href={resolve('/(dashboard)/settings/high-availability')}>Open high availability</Button>
-	{/snippet}
-	<div class="flex flex-wrap items-center gap-2 text-sm">
-		<Badge variant={data.failover.enabled ? 'success' : 'neutral'}>
-			Automatic failover {data.failover.enabled ? 'on' : 'off'}
-		</Badge>
-		<StatusBadge status={data.failover.lease.state} label="Lease {data.failover.lease.state}" />
-		{#if data.failover.lease.epoch}<span class="font-mono text-xs text-muted-foreground">epoch {data.failover.lease.epoch}</span>{/if}
-		<span class="text-muted-foreground">
-			· {data.failover.counts.inProgress} in progress · {data.failover.counts.queued} waiting
-		</span>
+<!-- Failover has its own page; this one only says where it is and whether it is on. -->
+<div class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-4 py-3">
+	<div class="flex min-w-0 items-start gap-3">
+		<ShieldCheckIcon class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+		<div class="min-w-0">
+			<p class="flex flex-wrap items-center gap-2 text-sm font-medium">
+				Failover
+				<Badge variant={data.failover.enabled ? 'success' : 'neutral'}>{data.failover.enabled ? 'On' : 'Off'}</Badge>
+			</p>
+			<p class="text-xs text-muted-foreground">
+				{data.failover.enabled
+					? `Copies on a machine silent for ${data.failover.policy.replicaGraceSeconds}s move to another one.`
+					: 'A lost machine is reported, not acted on. The high availability setup turns this on.'}
+				Its status, history and drills are on the High availability page.
+			</p>
+		</div>
 	</div>
-	<p class="mt-2 text-xs text-muted-foreground">
-		{data.failover.enabled
-			? `Copies on a node silent for ${data.failover.policy.replicaGraceSeconds}s move to another node, at most ${data.failover.policy.maxPerMinute} a minute.`
-			: 'A lost node is reported, not acted on. Set "failover": { "enabled": true } to move replica copies automatically; a drain moves them either way.'}
-	</p>
-	{#if data.failover.recent.length}
-		<ul class="mt-3 space-y-1 text-xs">
-			{#each data.failover.recent.slice(0, 5) as event (event.id)}
-				<li class="flex gap-2">
-					<span class="w-20 shrink-0 text-muted-foreground">{formatRelative(event.detectedAt)}</span>
-					<span class="shrink-0 font-medium">{event.kind} · {event.status}</span>
-					<span class="truncate text-muted-foreground" title={event.reason}>{event.reason}</span>
-				</li>
-			{/each}
-		</ul>
-	{/if}
-</Panel>
+	<Button variant="outline" size="sm" href={resolve('/(dashboard)/settings/high-availability')}>Open high availability</Button>
+</div>
 
 <form
 	method="POST"
@@ -280,19 +268,38 @@
 	</Panel>
 </form>
 
-<form method="POST" action="?/save" class="space-y-5">
-	<Panel title="Cluster configuration" icon={NetworkIcon} description="Validated against the ClusterConfig schema; unknown keys are rejected.">
+<!-- Every other tunable, as the schema stores it. Closed unless someone means to edit it. -->
+<details class="group rounded-lg border" bind:open={rawOpen}>
+	<summary
+		class="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-medium [&::-webkit-details-marker]:hidden"
+	>
+		<ChevronRightIcon class="size-4 text-muted-foreground transition-transform group-open:rotate-90" />
+		<NetworkIcon class="size-4 text-muted-foreground" />
+		Raw cluster configuration
+		<Badge variant="neutral" class="ml-1">Advanced</Badge>
+		<span class="ml-auto hidden text-xs font-normal text-muted-foreground sm:inline">
+			Ports, limits, lease timing, scheduling
+		</span>
+	</summary>
+	<form method="POST" action="?/save" class="space-y-4 border-t px-4 py-4">
+		<p class="text-xs text-muted-foreground">
+			Everything above and on the High availability page is stored here, with the tunables that
+			have no control of their own: the overlay CIDR, MTU and port, the endpoint port range and
+			mTLS, replica limits and spread, health-check interval and failover grace, database replica
+			and promotion lag limits, storage targets, the failover controller's lease timing, scheduling
+			(packing strategy, overcommit, the memory-pressure limit, automatic rebalance, rolling and
+			surge deploys, automatic rollback, run leases) and the share mount root. A wrong value here
+			can stop failover or placement, so change one key at a time.
+		</p>
 		<Field.Field>
 			<Field.Label for="cluster-config">JSON</Field.Label>
 			<Textarea id="cluster-config" name="config" bind:value={text} rows={26} class="font-mono text-xs" spellcheck="false" />
-			<Field.Description>
-				Overlay CIDR/MTU/port and mode, endpoint port range and mTLS, replica limits, spread, health-check interval and failover grace, database replica limits and promotion lag limits, storage targets, the failover controller's lease timing, automatic failover, scheduling (packing strategy, memory and CPU overcommit and the memory-pressure limit, automatic rebalance, rolling and surge deploys, automatic rollback, run leases for single workers) and the share mount root.
-			</Field.Description>
+			<Field.Description>Validated against the ClusterConfig schema; unknown keys are rejected.</Field.Description>
 		</Field.Field>
 		{#if !result?.section && result?.message}<p class="text-sm text-destructive">{result.message}</p>{/if}
 		{#if !result?.section && result?.success}<p class="text-sm text-success">{result.success}</p>{/if}
-	</Panel>
-	<div class="flex justify-end">
-		<Button type="submit">Save configuration</Button>
-	</div>
-</form>
+		<div class="flex justify-end">
+			<Button type="submit" variant="outline">Save configuration</Button>
+		</div>
+	</form>
+</details>

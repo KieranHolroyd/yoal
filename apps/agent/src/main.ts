@@ -48,6 +48,7 @@ import { AppVolumeRunner } from './app-volumes.ts';
 import { ShareMountRunner } from './share-mounts.ts';
 import { DiskMountRunner } from './disk-mounts.ts';
 import { VolumeProfileRunner } from './volume-profiles.ts';
+import { PoolRunner } from './pools.ts';
 import { LinkTestRunner } from './link-tests.ts';
 import { ControlEndpoints } from './control-endpoints.ts';
 import { readControlReport } from './control-report.ts';
@@ -195,6 +196,7 @@ class AgentRuntime {
 	private readonly diskMounts: DiskMountRunner;
 	/** Disk benchmarks (docs/STORAGE.md §5.1). */
 	private readonly volumeProfiles: VolumeProfileRunner;
+	private readonly pools: PoolRunner;
 	private readonly linkTests: LinkTestRunner;
 	private readonly runLease: RunLeaseClock;
 	/** The leased workloads this node was last holding back, so a change triggers one converge. */
@@ -438,6 +440,13 @@ class AgentRuntime {
 		this.databaseBackups = new DatabaseBackupRunner({ helper: this.helper, log });
 		this.appVolumes = new AppVolumeRunner({ helper: this.helper, log });
 		this.volumeProfiles = new VolumeProfileRunner({ helper: this.helper, log });
+		this.pools = new PoolRunner({
+			helper: this.helper,
+			nodeId: () => config.nodeId,
+			controlUrl: config.controlUrl,
+			nodeToken: () => config.nodeToken,
+			log,
+		});
 		this.linkTests = new LinkTestRunner({ log });
 		this.shareMounts = new ShareMountRunner({
 			controlUrl: config.controlUrl,
@@ -731,6 +740,7 @@ class AgentRuntime {
 			this.appVolumeLoop(),
 			this.shareMountLoop(),
 			this.volumeProfileLoop(),
+			this.poolLoop(),
 			this.linkTestLoop(),
 			this.runLeaseLoop(),
 			this.ingressHealthLoop(),
@@ -1447,6 +1457,24 @@ class AgentRuntime {
 		}
 	}
 
+	/**
+	 * Disk pools (docs/POOLFS.md §7): converge through the helper, refresh status for the
+	 * heartbeat, and start the next speed test. Nothing happens while `pools` is absent.
+	 */
+	private async poolLoop(): Promise<void> {
+		while (this.running) {
+			await sleep(10_000, this.shutdownController.signal).catch(() => undefined);
+			if (!this.running) break;
+			const state = this.desired;
+			if (!state || state.pools === undefined) continue;
+			// A disk that is not mounted yet fails its pool's apply; the next round retries it.
+			await this.pools.reconcile(state, this.shutdownController.signal);
+			void this.pools.runBench(state, this.shutdownController.signal)?.catch((error) => {
+				log('warn', `Pool speed test failed: ${errorText(error)}`);
+			});
+		}
+	}
+
 	/** Starts the next storage benchmark; it runs in the background and reports in the heartbeat. */
 	private async volumeProfileLoop(): Promise<void> {
 		while (this.running) {
@@ -1918,6 +1946,8 @@ class AgentRuntime {
 		const shareMountReport = this.shareMounts.report();
 		const diskMountReport = this.diskMounts.report();
 		const volumeProfileResults = this.volumeProfiles.results();
+		const poolStatus = this.pools.statuses(this.desired);
+		const poolBenchResults = this.pools.benchResults();
 		const linkSamples = this.linkTests.links();
 		const linkTestResults = this.linkTests.results();
 		const volumeInventory = await this.volumeInventoryForHeartbeat();
@@ -2020,6 +2050,8 @@ class AgentRuntime {
 			...(diskMountReport.diskMounts.length > 0 ? { diskMounts: diskMountReport.diskMounts } : {}),
 			...(diskMountReport.unmountedDisks.length > 0 ? { unmountedDisks: diskMountReport.unmountedDisks } : {}),
 			...(volumeProfileResults.length > 0 ? { volumeProfileResults } : {}),
+			...(poolStatus ? { poolStatus } : {}),
+			...(poolBenchResults.length > 0 ? { poolBenchResults } : {}),
 			...(linkSamples.length > 0 ? { links: linkSamples } : {}),
 			...(linkTestResults.length > 0 ? { linkTestResults } : {}),
 			...(this.poolIdentity.isActive ? { identityStatus: this.poolIdentity.status() } : {}),
@@ -2074,6 +2106,7 @@ class AgentRuntime {
 		this.shareMounts.acknowledgeUnmounted(shareMountReport.unmountedShares);
 		this.diskMounts.acknowledgeUnmounted(diskMountReport.unmountedDisks);
 		this.volumeProfiles.acknowledge(volumeProfileResults);
+		this.pools.acknowledgeBench(poolBenchResults);
 		this.linkTests.acknowledge(linkTestResults);
 		this.storageAdmin.acknowledgeBucketDeletions(storageBucketDeletions);
 		this.storageAdmin.acknowledgeBucketConfigs(storageBucketConfigs);

@@ -17,19 +17,19 @@ Every node has a mode (`edge` or `worker`) and a set of roles that say what it m
 | `data` | Runs managed databases and storage instances. Every node has it by default. |
 | `build` | Claims git builds. Off by default; see [Builders](#builders). |
 
-Roles are set per node on the **Nodes** page (**Edit node**). You cannot remove a role that is still in use: removing `compute` is refused while the node runs app workloads, and removing `data` is refused while it holds databases or storage instances.
+Roles are set per node on the **Nodes** page (**Edit node**). The dashboard shows each role in plain words beside its id: **Serves traffic** (`ingress`), **Control plane** (`control`), **Runs apps** (`compute`), **Holds data** (`data`) and **Builds** (`build`). You cannot remove a role that is still in use: removing `compute` is refused while the node runs app workloads, and removing `data` is refused while it holds databases or storage instances.
 
 ## Adding a node
 
 Adding a node takes three steps: generate a join token, run one command on the new machine, and wait for the node to appear.
 
 1. Install the signed Yoal release bundle (`yoal-agent` and `yoal-helper`) on the new machine. See [installation](/self-hosting/installation).
-2. In the dashboard, go to **Nodes → Add node**. Choose a network (below), tick the roles the node may take, and select **Generate join command**. Or run [`yoal nodes enrol`](/cli/platform#nodes-enrol) from a dashboard session.
+2. In the dashboard, go to **Nodes → Add a machine**. Say what the machine is for, optionally give it a name and a [zone](/self-hosting/clustering#zones), and select **Create join command**. Or run [`yoal nodes enrol`](/cli/platform#nodes-enrol) from a dashboard session.
 3. Run the command on the new machine as root. The node appears on the **Nodes** page after its first heartbeat, usually within seconds.
 
 A join token is single-use and expires one hour after you create it. Only a platform admin can create one, from their dashboard session.
 
-A token also says which roles its join may take. `--roles` on the join command can ask for those or fewer; asking for more is refused, and the token stays unused. A token created with no roles ticked allows none, and the node joins as `compute` and `data`. An ingress receives the shared certificate and session secrets, so only allow `ingress` for a machine you trust with them.
+A token also says which roles its join may take, and **What is this machine for?** sets them. **Run apps and databases** allows none, so the node joins as `compute` and `data`. **A full member, for high availability** allows `ingress`, `compute`, `data` and `control`. **Choose the roles** lets you tick each one. `--roles` on the join command can ask for the token's roles or fewer; asking for more is refused, and the token stays unused. A name and a zone given in the dialog are written into the command as `--name` and `--zone`. The network (below) is under **Advanced: network** and defaults to the Yoal network. An ingress receives the shared certificate and session secrets, so only allow `ingress` for a machine you trust with them.
 
 A join token works once. Using it a second time is refused with a message that names the node the first join created. This happens even when the first attempt failed after the control plane accepted it. To try again, create a new join token. If that node never sent a heartbeat, remove it on the **Nodes** page first. The node's own credentials don't change, so a copied or leaked token can't take over a node. A join is also refused if another node already holds its WireGuard key, and that message names the node. The token is not used up in that case. To join that machine again, first remove the node on the **Nodes** page.
 
@@ -86,7 +86,7 @@ Use this when the edge already reaches the machine over an address you manage, s
 sudo yoal-agent join https://control.example.com --token <token> --name <name> --public-address <tunnel-ip>:<port>
 ```
 
-Redirect the output to `/etc/yoal/agent.env` as the install script does. For a NAT'd homelab machine, the dashboard's WireGuard worker guide (**Nodes → Add node → Existing private network**) walks through the tunnel and gives you the right `--public-address`.
+Redirect the output to `/etc/yoal/agent.env` as the install script does. For a NAT'd homelab machine, the dashboard's WireGuard worker guide (**Nodes → Add a machine → Advanced: network → Existing private network**) walks through the tunnel and gives you the right `--public-address`.
 
 ### yoal-agent join
 
@@ -159,9 +159,9 @@ Each node has a memory budget for its workloads, applied to the systemd slice `y
 
 | Setting | Default | Range | Where |
 | --- | --- | --- | --- |
-| Workload slice memory | 1024 MB | 32 to 65,536 MB | **Edit node** |
-| Slice CPU weight | 200 | 1 to 10,000 | **Edit node** |
-| CPU budget | none | millicores | **Edit node** |
+| Workload slice memory | 1024 MB | 32 to 65,536 MB | **Edit node → Advanced** |
+| Slice CPU weight | 200 | 1 to 10,000 | **Edit node → Advanced** |
+| CPU budget | none | millicores | **Edit node → Advanced** |
 
 The budget cannot be lowered below the memory that workloads on the node already reserve. The **Nodes** page shows reserved and free memory for each node.
 
@@ -249,6 +249,18 @@ Changing a default never moves anything that already exists. A service stays on 
 
 To see how fast a disk really is, select **Benchmark** on it. Yoal measures sequential read and write speed, random 4 KiB read and write IOPS, and the latency of a synced write, which is what a database commit waits for. A run takes about a minute and works the disk hard, so pick a quiet moment. The IOPS figures come from `fio`. The installer installs it, and nodes installed earlier get it when they next update. On a node without it you still get sequential speed and synced-write latency. Use the result to check the disk's tier.
 
+## Disk pools
+
+With **Disk pools** turned on in **Settings → System**, **Settings → Storage** can join disks into a **disk pool**. A pool is one filesystem at `/mnt/yoal-pools/<name>`. It shows up as a disk you can store services on. Nothing is formatted: every file stays whole, as a plain file, on one of the pool's disks, so a disk taken out still reads on its own. Hot files move to fast disks.
+
+- **One node, or several.** A pool has a **primary** node, the one that writes. It may also have **replicas** on other nodes, each keeping a full copy on its own disks. A sync replica must share a [private network](#private-networking) with the primary; there, every `fsync` waits for it. An async replica works across the internet: its lag is what a lost primary would lose, and the pool's card shows it.
+- **A witness.** Two storage nodes need a third vote to fail over safely. That can be a Yoal node, or a small machine outside Yoal such as a Raspberry Pi: add an **external witness** with its IP address, then run the **Install script** from its card as root on that machine. The card shows when the primary last heard from it.
+- **Failover.** If the primary is lost, a replica takes over the pool. With automatic failover on (Settings → High availability), what is stored on the pool moves to that node by itself: databases, object storage, queues, app volumes and the apps that use them. Otherwise the card shows **Move apps to <node>**. Nothing is copied, because the replica already has the files.
+- **Removing a disk.** Untick it in **Edit**. The pool first moves the disk's files to the node's other disks. The card shows what is left, and the disk leaves the pool once it is empty.
+- **Speed tests.** **Test pool speed** measures through the pool's mount. **Test network** measures between two members over the pool's own addresses.
+
+The same is in the CLI as [`yoal disk-pool`](/cli/platform#disk-pool).
+
 ## Network shares
 
 A NAS or file server can give a node more storage. Yoal mounts an NFS export or SMB share on the nodes you choose. A read-write share then becomes a **bulk** disk on that node, marked *network*, and databases, storage instances and app volumes can be stored on it like any other disk. A read-only share is mounted for reading only and does not become a disk.
@@ -272,7 +284,7 @@ The node mounts the share at `/mnt/yoal-shares/<share name>`. About a minute lat
 Every action on a node is in the **Actions** menu on the **Nodes** page. Each one needs a platform admin.
 
 - **Drain node** stops new placements on the node and moves what can move to other nodes: copies of multi-copy apps, single-copy HTTP apps (with no downtime) and workers. Static sites, databases, and apps pinned by their data stay and keep serving; a pinned app is reported as blocked. On a one-node install there is nowhere to move anything, so a drain only stops new placements. Draining is an operator decision: the agent's heartbeats do not clear it. **Resume placements** undoes it; nothing moves back on its own.
-- **Edit node** changes the name, the address the edge proxies to, the zone, roles, labels, slice budget and storage paths.
+- **Edit node** changes the name, the zone (and the region, once regions are on) and the roles. The address the edge proxies to, the LAN endpoint and private network, labels, the CPU budget, the slice budget and the storage paths are under **Advanced** in the same dialog, which is closed until you open it.
 - **Make this the edge** moves ingress to another online node. The new edge takes over every static site and the old edge becomes a worker that keeps what it hosts. Yoal does not move your DNS records or TLS for you, so point DNS at the new address yourself. Yoal refuses the change when `YOAL_EDGE_NODE_ID` pins the edge in the control plane's environment.
 - **Rotate token** issues a new node token and shows it once. Put it in `YOAL_NODE_TOKEN` in `/etc/yoal/agent.env` and restart `yoal-agent`. The old token stops working at once.
 - **Remove node** forgets a worker. Its token stops working, its disk registrations go, and any builds it had claimed return to the queue. Deployment and audit history keep the node's id. Removal is refused while the node still hosts projects, workloads, databases, storage instances, app volumes or a database move, and the error lists them. Removal never moves or deletes data. Move or delete those first. The edge cannot be removed. Removing a node changes nothing on the machine itself, so uninstall the agent there.
@@ -283,17 +295,19 @@ Any node can be a Builder, which gives it the `build` role. Its `yoal-builder.se
 
 ## Topology
 
+The **Nodes** page has three tabs: **Machines** (the nodes themselves), **Capacity & links** and **Topology**.
+
 **Topology** shows the fleet as a platform-level view. It is for platform admins only, because it names every node, zone and workload.
 
 - **Zones** group nodes that share power, uplink and provider fate. Set a node's zone under **Edit node**. Nodes default to the `default` zone.
 - **Nodes** lists each node's status, mode, roles, labels, hardware, disks, and its addresses on the public and overlay networks.
-- **Blast radius** counts what an outage of that node would take down: apps, databases, storage instances and disks. The counts come from current placement, so they change when workloads move.
+- **If it is lost** counts what an outage of that node would take down (its blast radius): apps, databases, storage instances and disks. The counts come from current placement, so they change when workloads move.
 
-Topology is read-only. To change roles, zones or labels, use **Edit node** on the **Nodes** page.
+Topology is read-only. To change roles, zones or labels, use **Edit node** on the **Machines** tab.
 
 ## Fleet: capacity, rebalancing and links
 
-**Fleet** shows how the nodes are used and how well they are connected. It is for platform admins.
+**Nodes → Capacity & links** (the Fleet page, at `/fleet`) shows how the nodes are used and how well they are connected. It is for platform admins.
 
 ### Capacity and rebalancing
 
@@ -330,11 +344,11 @@ Turning on `scheduling.workerRunLeases` changes that. Each node then stops its s
 
 ### Private networks
 
-Nodes that share a private network (a provider VPC, a vSwitch, a home LAN) can use it between themselves instead of their public addresses. Under **Edit node**, give each of them the same **Private network** name and its own **LAN endpoint** (its address and WireGuard port on that network). Traffic is still encrypted by WireGuard; it travels over the faster link. Nodes that are not on the network keep reaching the others through the hub.
+Nodes that share a private network (a provider VPC, a vSwitch, a home LAN) can use it between themselves instead of their public addresses. Under **Edit node → Advanced**, give each of them the same **Private network** name and its own **LAN endpoint** (its address and WireGuard port on that network). Traffic is still encrypted by WireGuard; it travels over the faster link. Nodes that are not on the network keep reaching the others through the hub.
 
 ### Links
 
-The map on **Fleet** draws every pair of nodes. A thick line is a private network, a thin line a public endpoint, and a dashed line a pair that talks through a hub. Each link shows its latency, sampled about twice a minute, and selecting one shows the last hour.
+The map on **Capacity & links** draws every pair of nodes. A thick line is a private network, a thin line a public endpoint, and a dashed line a pair that talks through a hub. Each link shows its latency, sampled about twice a minute, and selecting one shows the last hour.
 
 **Test every link** measures throughput as well: for a few seconds in each direction one node pushes data to the other. A test loads the link while it runs, and each node takes part in one test at a time.
 

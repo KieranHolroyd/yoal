@@ -1,0 +1,30 @@
+[1m[14:45:25] glusterfs (lan): install[0m
+Created symlink /etc/systemd/system/multi-user.target.wants/glusterd.service → /usr/lib/systemd/system/glusterd.service.
+Created symlink /etc/systemd/system/multi-user.target.wants/glusterd.service → /usr/lib/systemd/system/glusterd.service.
+Created symlink /etc/systemd/system/multi-user.target.wants/glusterd.service → /usr/lib/systemd/system/glusterd.service.
+UUID					Hostname      	State
+0bc86560-1f09-4aac-a776-effdc566a0e1	10.244.201.201	Connected 
+4fadcd85-3d2e-4d15-95c4-9728f99765a3	10.244.201.41 	Connected 
+d4617b35-d24e-498b-98b6-1ed70493c883	localhost     	Connected 
+[1m[14:46:05] glusterfs: up[0m
+TARGET         SOURCE              FSTYPE         OPTIONS
+/mnt/glusterfs 10.244.201.131:/fsb fuse.glusterfs rw,relatime,user_id=0,group_id=0,default_permissions,allow_other,max_read=131072
+[1m[14:46:10] glusterfs: fio seqwrite[0m
+{"test": "seqwrite", "direct": false, "mbps": 131.1, "iops": 131, "lat_p50_us": 6717, "lat_p99_us": 16187, "fs": "glusterfs", "profile": "lan", "target": "box"}
+[1m[14:46:44] glusterfs: fio seqread[0m
+{"test": "seqread", "direct": false, "mbps": 269, "iops": 269, "lat_p50_us": 3195, "lat_p99_us": 8225, "fs": "glusterfs", "profile": "lan", "target": "box"}
+[1m[14:47:02] glusterfs: fio randread[0m
+{"test": "randread", "direct": true, "mbps": 13.2, "iops": 3378, "lat_p50_us": 1073, "lat_p99_us": 3031, "fs": "glusterfs", "profile": "lan", "target": "box"}
+[1m[14:47:34] glusterfs: fio randwrite[0m
+{"test": "randwrite", "direct": true, "mbps": 4.8, "iops": 1229, "lat_p50_us": 1237, "lat_p99_us": 11993, "fs": "glusterfs", "profile": "lan", "target": "box"}
+[1m[14:48:06] glusterfs: fio syncwrite[0m
+{"test": "syncwrite", "direct": false, "mbps": 0.5, "iops": 127, "lat_p50_us": 7242, "lat_p99_us": 12386, "fs": "glusterfs", "profile": "lan", "target": "box"}
+[1m[14:48:38] glusterfs: small files[0m
+{"test": "meta_mkdir", "ops": 283, "secs": 0.07, "fs": "glusterfs", "profile": "lan", "target": "box"}
+{"test": "meta_create", "ops": 126, "secs": 79.36, "fs": "glusterfs", "profile": "lan", "target": "box"}
+{"test": "meta_stat", "ops": 502, "secs": 19.91, "fs": "glusterfs", "profile": "lan", "target": "box"}
+{"test": "meta_read", "ops": 585, "secs": 17.09, "fs": "glusterfs", "profile": "lan", "target": "box"}
+{"test": "meta_rename", "ops": 133, "secs": 75.23, "fs": "glusterfs", "profile": "lan", "target": "box"}
+{"test": "meta_unlink", "ops": 287, "secs": 34.78, "fs": "glusterfs", "profile": "lan", "target": "box"}
+{"test": "meta_create_fsync", "ops": 60, "lat_p50_ms": 16.2, "lat_p99_ms": 24.89, "fs": "glusterfs", "profile": "lan", "target": "box"}
+[1m[14:52:32] teardown glusterfs[0m

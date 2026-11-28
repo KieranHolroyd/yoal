@@ -150,9 +150,16 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		replicas,
 		failovers,
 		replicaTargets,
+		/** Storage targets a new replica may use; blank keeps the primary's kind of disk. */
+		replicaStorageChoices: database.engine === 'postgres' ? core.disks.choices('databases') : null,
+		/** Planned switchover (HA-PLAN W10) rides the SYNC_REPLICA flag. */
+		switchoverEnabled: featureEnabled(core.ctx.config, 'SYNC_REPLICA'),
+		maxReplicas: core.ctx.cluster.get().database.maxReplicas,
 		move,
 		moveTargets,
 		backups: core.databases.listBackups(principal, params.name, { includeDeleted: true }),
+		/** D255: targets this database's dumps may go to (its own choice in the backup dialog). */
+		backupTargets: core.backupTargets.list(principal).map((target) => ({ id: target.id, name: target.name, platform: target.orgId === null })),
 		metrics,
 		telemetryAvailable: (await core.ctx.telemetry?.ready()) ?? false,
 		telemetryInstalled: core.ctx.telemetry?.installed ?? false,
@@ -175,11 +182,39 @@ export const actions: Actions = {
 		const principal = locals.principal!;
 		const data = await request.formData();
 		try {
-			core.databaseReplicas.add(principal, params.name, { node: formString(data, 'node') });
+			// Blank node: Yoal places it (D256), spread over nodes or zones.
+			const node = formString(data, 'node');
+			const spread = formString(data, 'spread');
+			const storage = formString(data, 'storage');
+			const replica = core.databaseReplicas.add(principal, params.name, {
+				...(node ? { node } : { spread: spread === 'zone' ? 'zone' : 'node' }),
+				...(storage ? { storage } : {})
+			});
+			return {
+				success: `Replica added on ${replica.nodeName ?? replica.nodeId}. It copies the primary first, then streams.`
+			};
 		} catch (caught) {
 			return fail(failStatus(caught), toFormFailure(caught));
 		}
-		return { success: 'Replica added. It copies the primary first, then streams.' };
+	},
+
+	switchoverReplica: async ({ request, locals, params }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const generation = Number(formString(data, 'generation'));
+		try {
+			const started = await core.databaseMembers.switchover(
+				principal,
+				params.name,
+				{ replicaId: formString(data, 'id'), confirm: true },
+				{ ifMatch: Number.isInteger(generation) ? generation : null }
+			);
+			return {
+				success: `Switchover to generation ${started.generation} started: writes pause for a moment while the replica replays the last commit, then it takes over. A gap refuses it and writes resume.`
+			};
+		} catch (caught) {
+			return fail(failStatus(caught), toFormFailure(caught));
+		}
 	},
 
 	promoteReplica: async ({ request, locals, params }) => {
@@ -480,10 +515,13 @@ export const actions: Actions = {
 				fieldErrors: { retentionDays: '1–365 days.' }
 			});
 		try {
+			// D255: an empty choice follows the organisation's database default again.
+			const target = data.has('target') ? formString(data, 'target') || null : undefined;
 			core.databases.setBackupPolicy(principal, params.name, {
 				enabled: formString(data, 'enabled') === 'on',
 				schedule: formString(data, 'schedule') || undefined,
-				...(retentionDays === undefined ? {} : { retentionDays })
+				...(retentionDays === undefined ? {} : { retentionDays }),
+				...(target === undefined ? {} : { target })
 			});
 			return { success: 'Backup policy saved.' };
 		} catch (caught) {

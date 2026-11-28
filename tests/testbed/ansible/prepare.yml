@@ -1,0 +1,10 @@
+# Base OS, kernel, data disks and benchmark tools on every testbed host.
+#   ../tb <testbed> prepare [-e tb_force_wipe=true]
+- name: Prepare testbed hosts
+  hosts: testbed
+  become: true
+  gather_facts: true
+  roles:
+    - base
+    - data_disks
+    - bench_tools

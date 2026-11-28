@@ -12,8 +12,11 @@ import { confirmOrRefuse } from './run-operation.ts';
 
 export const pitrUsage = `Usage:
   yoal db pitr <name>                       Show WAL archiving, base backups and the recoverable window
-  yoal db pitr <name> --enable              Turn PITR on (PostgreSQL 18, standard image); restarts the
-                                            database on the PITR image and takes the first full backup
+  yoal db pitr <name> --enable [--target <t>]
+                                            Turn PITR on (PostgreSQL 18, standard image); restarts the
+                                            database on the PITR image and takes the first full backup.
+                                            --target keeps the repository on that backup target (an
+                                            object store); default: the PITR default, else yoal.env
   yoal db pitr <name> --disable [--yes]     Stop archiving WAL; existing backups stay in the repository
   yoal db pitr-backup <name> [--type full|diff|incr]
                                             Take a base backup now (default full)
@@ -25,8 +28,9 @@ Options:
       --json                   JSON output
   -h, --help                   Show this help
 
-The control plane must run with YOAL_FEATURE_PITR=on and a pgBackRest repository
-(YOAL_PITR_REPO_BUCKET, …). --time needs an offset or Z, e.g. 2026-11-05T09:30:00Z, and must be
+The control plane must run with YOAL_FEATURE_PITR=on and a pgBackRest repository: a backup target
+chosen for PITR (\`yoal backup-target default pitr <target>\`) or YOAL_PITR_REPO_BUCKET, …. A
+repository stays where it was created while PITR is on. --time needs an offset or Z, e.g. 2026-11-05T09:30:00Z, and must be
 inside the recoverable window \`yoal db pitr <name>\` shows.`;
 
 const base: FlagSpec = { json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } };
@@ -34,6 +38,7 @@ const pitrFlags: FlagSpec = {
 	...base,
 	enable: { type: 'boolean' },
 	disable: { type: 'boolean' },
+	target: { type: 'string' },
 	yes: { type: 'boolean', short: 'y' },
 };
 const backupFlags: FlagSpec = { ...base, type: { type: 'string' } };
@@ -55,6 +60,7 @@ export function describePitr(pitr: DatabasePitrView): string[] {
 	const lines = [
 		`PITR:              ${pitr.enabled ? 'enabled' : 'off'} (${pitr.status})`,
 		`Repository:        s3://${pitr.repo.bucket}/${[pitr.repo.pathPrefix, pitr.stanza].filter(Boolean).join('/')}${pitr.repo.endpoint ? ` at ${pitr.repo.endpoint}` : ''}`,
+		`Backup target:     ${pitr.target ? `${pitr.target.name} (${pitr.target.id})` : 'yoal.env repository'}`,
 		`WAL archive:       ${pitr.archiveStatus ?? 'not checked yet'}${pitr.archiveAt ? ` (checked ${formatTime(pitr.archiveAt)})` : ''}`,
 		`Last base backup:  ${pitr.lastBaseBackupAt ? `${formatTime(pitr.lastBaseBackupAt)} (${pitr.lastBaseBackupType})` : '—'}`,
 		`Recoverable:       ${
@@ -79,7 +85,7 @@ export async function pitrCommand(argv: string[]): Promise<void> {
 	const client = await authenticatedClient();
 	let result: Awaited<ReturnType<typeof client.databasePitr>>;
 	if (enable) {
-		result = await client.setDatabasePitr(name, true);
+		result = await client.setDatabasePitr(name, true, args.string('target'));
 	} else if (disable) {
 		const confirmed = await confirmOrRefuse(
 			`Stop archiving WAL for "${name}"? Point-in-time restores stop at this moment until you enable it again. [y/N] `,

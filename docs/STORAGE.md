@@ -185,6 +185,18 @@ the helper (`YOAL_HELPER_STORAGE_TOOLS=0` turns that off; Debian/Ubuntu only).
 - Node-level kinds skip network disks, so Caddy and the builder never depend on a share.
 - Health and capacity ride the heartbeat (D80): a disk that disappears is `missing`.
 
+### 7.1 Disk pools
+
+With the opt-in `DISK_POOLS` flag, disks can be joined into a **disk pool**: one `yoal-pool`
+filesystem at `/mnt/yoal-pools/<name>` that keeps hot files on fast disks and can mirror to other
+nodes ([POOLFS.md](./POOLFS.md) §7, D268). A mounted pool is registered as a disk on its primary
+node (`pool-<name>`), so it is a storage target like any other. The disks inside a pool are the
+pool's: nothing new is placed on them directly, they cannot be a named target, and they cannot be
+removed while the pool exists. To take one out, drain it out of the pool first: its files move to
+the member's other disks (POOLFS §7.6). Each one keeps its own **Benchmark**. After a failover of
+a replicated pool its disk row, and everything stored on it, moves to the member that holds the
+pool's lease; nothing is copied or purged, because the pool already holds the files there.
+
 ## 8. Later
 
 - `images` (podman `graphroot`) and `backups` (local backup target) as kinds; capacity alerts per

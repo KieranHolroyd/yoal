@@ -1,0 +1,86 @@
+# Node loss: write fsb_fail_size of random data, SIGKILL fsb_fail_host's storage daemon two seconds
+# in, then check the write finished, the file reads back identical while degraded, a new write
+# works, and how long healing takes once the daemon is back.
+- name: Reset results from any earlier filesystem
+  ansible.builtin.set_fact:
+    fsb_write: {}
+    fsb_degraded: {}
+    fsb_healed_after: ""
+
+- name: Source file and checksum on the client
+  ansible.builtin.shell: |
+    head -c {{ fsb_fail_size }} /dev/urandom > /root/fsb-src
+    sha256sum /root/fsb-src | cut -d' ' -f1
+    rm -f {{ fsb_variants[fsb_fs].mount }}/fsb/f {{ fsb_variants[fsb_fs].mount }}/fsb/g
+  register: fsb_src_sha
+  when: inventory_hostname == tb_client_host
+  changed_when: true
+
+- name: Start the write
+  ansible.builtin.shell: |
+    s=$(date +%s%N)
+    timeout 600 dd if=/root/fsb-src of={{ fsb_variants[fsb_fs].mount }}/fsb/f bs=1M conv=fsync status=none
+    rc=$?; echo "rc=$rc ms=$(( ($(date +%s%N) - s) / 1000000 ))"
+  async: 700
+  poll: 0
+  register: fsb_write_job
+  when: inventory_hostname == tb_client_host
+  changed_when: true
+
+- name: Let it run
+  ansible.builtin.pause: { seconds: 2 }
+  run_once: true
+
+- name: Kill {{ fsb_fail_host }}'s storage
+  ansible.builtin.include_tasks: fs-action.yml
+  vars: { fs_action: stop, fs_target_host: "{{ fsb_fail_host }}" }
+
+- name: Wait for the write
+  ansible.builtin.async_status: { jid: "{{ fsb_write_job.ansible_job_id }}" }
+  register: fsb_write
+  until: fsb_write.finished
+  retries: 140
+  delay: 5
+  when: inventory_hostname == tb_client_host
+  failed_when: false   # a write that never finishes is recorded, not fatal
+
+- name: Degraded checks
+  ansible.builtin.shell: |
+    sync; echo 3 > /proc/sys/vm/drop_caches
+    got=$(timeout 300 sha256sum {{ fsb_variants[fsb_fs].mount }}/fsb/f | cut -d' ' -f1)
+    [ "$got" = "{{ fsb_src_sha.stdout_lines[0] }}" ] && echo identical || echo "DIFFERENT-or-unreadable"
+    s=$(date +%s%N)
+    if timeout 120 dd if=/root/fsb-src of={{ fsb_variants[fsb_fs].mount }}/fsb/g bs=1M count=64 conv=fsync status=none
+    then echo "ok ms=$(( ($(date +%s%N) - s) / 1000000 ))"; else echo failed; fi
+  register: fsb_degraded
+  when: inventory_hostname == tb_client_host
+  changed_when: false
+  failed_when: false
+
+- name: Bring {{ fsb_fail_host }} back
+  ansible.builtin.include_tasks: fs-action.yml
+  vars: { fs_action: start, fs_target_host: "{{ fsb_fail_host }}" }
+
+- name: Heal start time
+  ansible.builtin.set_fact: { fsb_heal_t0: "{{ now(utc=true).timestamp() | int }}" }
+
+- name: Wait for healing
+  ansible.builtin.include_tasks: heal-wait.yml
+  when: (playbook_dir ~ '/roles/' ~ fsb_variants[fsb_fs].role ~ '/tasks/health.yml') is file
+
+- name: Record
+  ansible.builtin.include_tasks: record.yml
+  vars:
+    fsb_c: "{{ hostvars[tb_client_host] }}"
+    fsb_lines:
+      - >-
+        {{ {'test': 'node_loss', 'victim': fsb_fail_host, 'size': fsb_fail_size,
+            'write': fsb_c.fsb_write.stdout | default('') | trim,
+            'readback': (fsb_c.fsb_degraded.stdout_lines | default(['?']))[0],
+            'degraded_write': (fsb_c.fsb_degraded.stdout_lines | default(['?', '?']))[1] | default('?'),
+            'healed': fsb_healed_after or 'n/a'} | to_json }}
+    fsb_file: "{{ fsb_fs }}-fail"
+
+- name: Remove the source file
+  ansible.builtin.file: { path: /root/fsb-src, state: absent }
+  when: inventory_hostname == tb_client_host

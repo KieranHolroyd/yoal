@@ -608,7 +608,8 @@ signals, and Traefik on a hostPort.
   route under `*.k8s.<contentDomain>`, allowlists, private mode, MCP read tools.
 - **K4**: routes, attachments, the manifest channel (helper `/v1/kubernetes/<id>/manifests`).
 - **K5** (D230, D231): datastore snapshots (SQLite online copy or etcd snapshot, plus token, TLS,
-  credentials and `storage/`, the local-path volumes) to the backup target on a schedule (24 h lab,
+  credentials and `storage/`, the local-path volumes) to the backup target on a schedule (the
+  cluster's own `backupTarget`, else the `kubernetes` default, [BACKUPS.md](./BACKUPS.md), D255; 24 h lab,
   1 h production; 7-day retention, the newest good one always kept). Restore into a new cluster,
   which waits for its snapshot and keeps the source's join token. The status sample prunes nodes of
   removed machines and of the restored cluster. Rollouts move one machine at a time (servers first)

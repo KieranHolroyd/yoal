@@ -1,0 +1,4 @@
+[1m[14:52:39] saunafs (lan): install[0m
+[1m[14:52:41] saunafs: up[0m
+bash: line 2: cd: /etc/saunafs: No such file or directory
+[1m[14:52:41] teardown saunafs[0m

@@ -96,6 +96,7 @@ import {
 } from './volume.ts';
 import { shareMountDesiredSchema, shareMountReportSchema, shareUnmountDesiredSchema } from './share.ts';
 import { volumeProfileResultSchema, volumeProfileTaskSchema } from './disk.ts';
+import { POOL_CAPABILITY, poolBenchResultSchema, poolBenchTaskSchema, poolDesiredSchema, poolStatusSchema } from './pool.ts';
 import { LINK_TESTS_CAPABILITY, linkProbeTargetSchema, linkSampleSchema, linkTestResultSchema, linkTestTaskSchema } from './link.ts';
 import {
 	appVolumeNodeRefSchema,
@@ -326,6 +327,14 @@ export const desiredStateSchema = z.object({
 	diskUnmounts: z.array(diskUnmountDesiredSchema).default([]),
 	/** Disk benchmarks to run, one at a time (docs/STORAGE.md §5.1). */
 	volumeProfileTasks: z.array(volumeProfileTaskSchema).default([]),
+	/**
+	 * Disk pools on this node (docs/POOLFS.md §7, D268). Present only while `DISK_POOLS` is on and
+	 * only to an agent with `disk-pools`; absent means "leave pools alone", so turning the flag off
+	 * never stops a pool something is stored on. An empty array means "this node runs no pool".
+	 */
+	pools: z.array(poolDesiredSchema).max(16).optional(),
+	/** Pool speed tests (D264): one at a time, through the helper. Absent while there are none. */
+	poolBenchTasks: z.array(poolBenchTaskSchema).max(16).optional(),
 	/** The other overlay nodes, to sample a round trip to on every cycle (CLUSTERING §4.6, D216). */
 	linkProbes: z.array(linkProbeTargetSchema).default([]),
 	/** Link tests this node takes part in, as the listener or the prober. */
@@ -488,6 +497,7 @@ export type DesiredState = z.infer<typeof desiredStateSchema>;
  *   reach for its TTL, and keeps it removed until contact returns (docs/CLUSTERING.md §8.4).
  * - `storage-sts`: understands temporary RustFS STS credentials in an activation
  *   (`storageSts`) instead of only sealed attachment keys (docs/IAM.md §7.4).
+ * - `disk-pools`: applies `pools`, runs `poolBenchTasks`, reports `poolStatus` (docs/POOLFS.md §7).
  */
 /** The agent capability that says a build fences leased workloads by itself. */
 export const RUN_LEASES_CAPABILITY = 'run-leases';
@@ -552,6 +562,8 @@ export const nodeCapabilities = [
 	CLOUD_SHELL_RESIZE_CAPABILITY,
 	// Public database listeners, the `inet yoal-public-db` firewall and the `*.db` TLS copy (D241).
 	PUBLIC_DB_CAPABILITY,
+	// Applies `pools` through the helper, runs `poolBenchTasks` and reports `poolStatus` (D268).
+	POOL_CAPABILITY,
 ] as const;
 export type NodeCapability = (typeof nodeCapabilities)[number];
 
@@ -654,6 +666,10 @@ export const heartbeatSchema = z.object({
 	links: z.array(linkSampleSchema).max(64).optional(),
 	/** Progress and results of the `linkTests` this node probes. */
 	linkTestResults: z.array(linkTestResultSchema).max(32).optional(),
+	/** Each pool's daemon on this node, while `pools` is in desired state (D268). */
+	poolStatus: z.array(poolStatusSchema).max(16).optional(),
+	/** Pool speed-test results (D264). */
+	poolBenchResults: z.array(poolBenchResultSchema).max(16).optional(),
 	/** Actual workload state, so the fleet view reflects restart loops and OOM kills (DESIGN §9). */
 	workloads: z.array(z.object({
 		id: z.string(),

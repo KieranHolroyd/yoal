@@ -1,0 +1,43 @@
+- name: Stop background apt runs
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: [unattended-upgrades, apt-daily.timer, apt-daily-upgrade.timer]
+  failed_when: false
+  when: tb_stop_unattended_upgrades | bool
+
+- name: Install packages
+  ansible.builtin.apt:
+    name: "{{ tb_packages }}"
+    update_cache: true
+    cache_valid_time: 3600
+  register: tb_apt
+  retries: 5
+  delay: 10
+  until: tb_apt is succeeded   # cloud-init's own apt run can hold the lock for a minute
+
+- name: Allow other users on FUSE mounts
+  ansible.builtin.lineinfile:
+    path: /etc/fuse.conf
+    line: user_allow_other
+
+- name: Move Ubuntu to the HWE kernel when the running one is older than {{ tb_min_kernel }}
+  when:
+    - tb_hwe_kernel | bool
+    - ansible_distribution == 'Ubuntu'
+    - ansible_kernel is version(tb_min_kernel, '<')
+  block:
+    - name: Install linux-generic-hwe-{{ ansible_distribution_version }}
+      ansible.builtin.apt:
+        name: "linux-generic-hwe-{{ ansible_distribution_version }}"
+    - name: Reboot into it
+      ansible.builtin.reboot:
+        reboot_timeout: 600
+    - name: Re-read the kernel version
+      ansible.builtin.setup:
+        gather_subset: [min]
+
+- name: Report the node
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }}: {{ ansible_kernel }}, {{ ansible_processor_vcpus }} vCPU, {{ (ansible_memtotal_mb / 1024) | round(1) }} GiB, storage {{ tb_storage_ip }}"

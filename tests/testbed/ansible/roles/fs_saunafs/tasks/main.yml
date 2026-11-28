@@ -1,0 +1,3 @@
+- name: "fs_saunafs: {{ fs_action }}"
+  ansible.builtin.include_tasks: "{{ fs_action }}.yml"
+  when: (role_path ~ '/tasks/' ~ fs_action ~ '.yml') is file

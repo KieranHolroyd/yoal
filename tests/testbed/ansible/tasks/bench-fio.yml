@@ -1,0 +1,28 @@
+- name: Drop page caches everywhere before {{ fsb_test }}
+  ansible.builtin.shell: sync; echo 3 > /proc/sys/vm/drop_caches
+  when: fsb_test != 'seqwrite'
+  changed_when: false
+
+- name: fio {{ fsb_test }}
+  ansible.builtin.command: /opt/fsb/fio.sh {{ fsb_variants[fsb_fs].mount }}/fsb {{ fsb_size }} {{ fsb_runtime }} {{ fsb_test }}
+  register: fsb_fio
+  when: inventory_hostname == tb_client_host
+  # detached on the node and polled, so a dropped SSH session does not kill the test
+  async: "{{ (fsb_runtime | int) * 3 + 600 }}"
+  poll: 15
+  changed_when: false
+  # A failed or hung test is a result, not a reason to drop the client from the play.
+  failed_when: false
+
+- name: Kill fio workers a hung test left behind
+  # [f]io: the pattern must not match this shell's own command line, or pkill kills itself
+  ansible.builtin.shell: pkill -9 -f '[f]io --name={{ fsb_test }} ' || true
+  when: inventory_hostname == tb_client_host and (fsb_fio.msg | default('')) is search('Timeout')
+  changed_when: true
+
+- name: Keep the result
+  ansible.builtin.set_fact:
+    fsb_profile_lines: >-
+      {{ fsb_profile_lines | default([]) + ((fsb_fio.stdout_lines | default([]) | select('match', '^\{') | list)
+         or [{'test': fsb_test, 'error': (fsb_fio.msg | default('no output')) ~ ' (Ansible limit ' ~ ((fsb_runtime | int) * 3 + 600) ~ ' s)'} | to_json]) }}
+  when: inventory_hostname == tb_client_host
