@@ -24,7 +24,7 @@ export interface HaDependencyView {
 	nodeId?: string | null;
 	nodeName?: string | null;
 	online?: boolean;
-	/** False when no operator action can move it (the platform store is set in yoal.env). */
+	/** False: the platform store is switched in Settings → High availability, not moved like a service. */
 	movable: boolean;
 }
 
@@ -206,8 +206,8 @@ export class HaService {
 					movable: false,
 					detail:
 						store && store.kind !== 'local'
-							? `External ${store.kind} store${store.s3 ? ` (bucket ${store.s3.bucket})` : ''}; set in yoal.env.`
-							: 'Local disk on the control host. Set YOAL_OBJECT_STORE and its credentials in yoal.env.',
+							? `External ${store.kind} store${store.s3 ? ` (bucket ${store.s3.bucket})` : ''}; switched in Settings → High availability → Store and steering.`
+							: 'Local disk on the control host. Switch to an external store in Settings → High availability → Store and steering.',
 				},
 				registry: {
 					enabled: this.ctx.registry.enabled(),

@@ -616,9 +616,9 @@ export class HaDoctorService {
 			status: 'fail',
 			evidence: [detail],
 			fix: {
-				kind: 'env',
+				kind: 'setting',
 				value:
-					'In yoal.env: YOAL_OBJECT_STORE=r2 with R2_ENDPOINT, R2_REGION, R2_BUCKET and its keys (any S3 store), or azure or gcs with YOAL_FEATURE_OBJECT_STORE_AZURE=1 / _GCS=1 and their keys, on a store that honours If-None-Match and If-Match; then restart the control plane.',
+					'In Settings → High availability → Store and steering, switch to an external S3, Azure or GCS store that honours If-None-Match and If-Match (the switch tests it and reports whether it does).',
 			},
 			subject: null,
 		});
@@ -969,8 +969,8 @@ export class HaDoctorService {
 					(item) => `${item.flag}: ${Object.entries(item.values).map(([host, value]) => `${host} ${value === null ? 'unset' : value ? 'on' : 'off'}`).join(', ')}`,
 				),
 				fix: {
-					kind: 'env',
-					value: `Make ${drift.differences.map((item) => featureEnvKey(item.flag as never)).join(', ')} the same in yoal.env on every control-plane host, then restart each control plane.`,
+					kind: 'setting',
+					value: `A standby takes the primary's settings by itself within a minute of starting; if ${drift.differences.map((item) => featureEnvKey(item.flag as never)).join(', ')} still differ, the standby could not start with them — check its control-plane journal, then save Settings → System on the primary again.`,
 				},
 				subject: null,
 			};

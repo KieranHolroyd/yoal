@@ -378,7 +378,8 @@ acceptance criteria.
 Lifecycle: join → verify → label → admit → drain → decommission. Schema has `pending`,
 `online`, `offline` and `draining`; `draining` is a cordon flag beside the status, so a draining node
 stays `online` for heartbeat, reporting and everything else, and only stops receiving placements
-(§8.5). Drain moves nothing today.
+(§8.5). As built (D214, D271): a drain moves app copies (§3.10), replaces read replicas and switches
+Postgres primaries over; the modes, builds, studio sessions, shares and the deadline below are not built.
 
 | State | Meaning | Enters when |
 |---|---|---|
@@ -414,6 +415,17 @@ get their 10-minute cap and no new claims, a studio session
 closes, and a share unmounts when no local workload uses it. An app volume cannot move today, so it
 blocks a clean drain and is listed. The 30-minute deadline leaves the node `draining` with blockers
 shown; nothing is force-stopped, and `POST /nodes/:id/resume` cancels it idempotently.
+
+**As built (D271).** The failover controller runs the drain on every tick. App copies move as in
+§3.10. Each read replica on the node gets a replacement on another node, placed like an unnamed
+`replica add` (`database_replicas.replaces_id`, at most 2 copying at once, one over `maxReplicas`
+while both exist); the old one is removed once the replacement streams. A Postgres primary switches
+over (needs `SYNC_REPLICA`) to the least-lagged streaming replica on an online node; the old primary
+comes back as a replica there and is then replaced like any other. A failed switchover is retried
+after 10 minutes. A primary with no replica elsewhere, a non-Postgres primary, storage, app volumes
+and pinned projects stay, and `GET /nodes/:id/drain` and the node card list them as `blocked` with
+what to do; everything else shows as `moving` or `waiting`. Resume stops the drain; a replacement
+already added stays as an ordinary replica.
 
 **Decommission.** A node may hold the lease, an ingress certificate lease, a
 `synchronous_standby_names` slot, a replica, a share server and a valid CA-issued certificate, so

@@ -283,6 +283,13 @@ const handler: RequestHandler = async (event) => {
 			return json(core.shares.credentialsFor(node.id, shareCredential[1]!), 200, { 'cache-control': 'no-store' });
 		}
 
+		// The dashboard's agent.env settings for this node (node-settings.ts); desired state has only the digest.
+		if (action === 'node-env') {
+			if (method !== 'GET') return json({ error: 'method_not_allowed' }, 405);
+			const node = core.nodes.authenticate(token);
+			return json(core.nodeEnv.payload(node.id), 200, { 'cache-control': 'no-store' });
+		}
+
 		// Disk pool cluster tokens (D268); never in desired state.
 		if (action === 'pool-state') {
 			if (method !== 'GET') return json({ error: 'method_not_allowed' }, 405);

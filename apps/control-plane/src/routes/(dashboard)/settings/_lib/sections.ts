@@ -31,6 +31,7 @@ import PackageIcon from '@lucide/svelte/icons/package';
 import WaypointsIcon from '@lucide/svelte/icons/waypoints';
 import WrenchIcon from '@lucide/svelte/icons/wrench';
 import ShipWheelIcon from '@lucide/svelte/icons/ship-wheel';
+import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
 import ToggleRightIcon from '@lucide/svelte/icons/toggle-right';
 import type { Permission } from '@yoal/contracts';
 
@@ -91,7 +92,8 @@ export type SectionId =
 	| 'maintenance'
 	| 'updates'
 	| 'usage-analytics'
-	| 'system';
+	| 'system'
+	| 'platform-settings';
 
 export type SectionGroup =
 	| 'you'
@@ -413,6 +415,17 @@ export const SECTIONS: Section[] = [
 		href: '/(dashboard)/settings/system' as unknown as SectionHref,
 		path: '/settings/system',
 		icon: ToggleRightIcon,
+		ownerOnly: true
+	},
+	{
+		id: 'platform-settings',
+		group: 'platform',
+		label: 'Server',
+		summary:
+			'Every other value in the server environment: sign-in apps, certificates and DNS, the edge node, limits, releases and control-plane addresses.',
+		href: '/(dashboard)/settings/platform' as unknown as SectionHref,
+		path: '/settings/platform',
+		icon: SlidersHorizontalIcon,
 		ownerOnly: true
 	},
 	{

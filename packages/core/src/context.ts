@@ -111,6 +111,8 @@ import type { SentryService } from './sentry.ts';
 import type { UsageAnalyticsService } from './usage-analytics.ts';
 import type { WhatsNewService } from './whats-new.ts';
 import type { PoolService } from './pools.ts';
+import type { NodeEnvService } from './node-env.ts';
+import type { NodeDrainService } from './node-drain.ts';
 
 /**
  * Shared dependency object. Service instances are attached after construction (in `createCore`)
@@ -174,6 +176,10 @@ export interface CoreContext {
 	disks: DiskService;
 	/** Disk pools: `yoal-pool` filesystems over several disks (docs/POOLFS.md §7, D268). */
 	pools: PoolService;
+	/** Dashboard settings for each node's agent.env (node-settings.ts). */
+	nodeEnv: NodeEnvService;
+	/** Moves database replicas and primaries off draining nodes (D271). */
+	nodeDrain: NodeDrainService;
 	appVolumes: AppVolumeService;
 	moves: ServiceMoveService;
 	domains: DomainService;

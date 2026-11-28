@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { PlatformConfigStatus } from '../../packages/contracts/src/platform-config.ts';
+import { parsePlatformConfigRequest, type PlatformConfigRequest, type PlatformConfigStatus } from '../../packages/contracts/src/platform-config.ts';
 import { readEnvFile } from '../install/env-file.ts';
 import { BACKUP_UNITS, LITESTREAM_SHA256, PlatformConfigHelper, claimRequest, litestreamAsset, type Host, type Layout } from './helper.ts';
 
@@ -453,5 +453,87 @@ describe('push-keys', () => {
 		const status = await new PlatformConfigHelper(layout, host).applyRequestFile();
 		expect(status?.outcome).toBe('reverted');
 		expect(readEnvFile(layout.envFile).has('YOAL_VAPID_PUBLIC_KEY')).toBe(false);
+	});
+});
+
+/** Parse like the helper does, without the request file (claimRequest refuses root-owned files). */
+let next: PlatformConfigRequest | null = null;
+function direct(body: Record<string, unknown>) {
+	const parsed = parsePlatformConfigRequest({ id: 'req_0123456789', requestedAt: new Date().toISOString(), by: 'user_1', ...body });
+	next = parsed.ok ? parsed.request : null;
+	if (!parsed.ok) throw new Error(parsed.error);
+}
+
+describe('object-store', () => {
+	function switchAnswers(host: FakeHost, ...answers: unknown[]) {
+		const run = host.run.bind(host);
+		host.run = (cmd, options) => {
+			if (cmd[1]?.endsWith('object-store-switch.ts')) {
+				host.commands.push(cmd);
+				return { code: 0, stdout: `${JSON.stringify(answers.shift() ?? { ok: true })}\n`, stderr: '' };
+			}
+			return run(cmd, options);
+		};
+	}
+
+	test('tests and copies first, then writes yoal.env and restarts; the job file is gone', async () => {
+		const host = fakeHost();
+		switchAnswers(
+			host,
+			{ ok: true, kind: 'r2', test: { ok: true, conditionalWrites: 'supported' }, copy: { copied: 3, skipped: 1, bytes: 2048 } },
+			{ ok: true, kind: 'r2', copy: { copied: 0, skipped: 4, bytes: 0 } },
+		);
+		direct({ action: 'object-store', kind: 'r2', copy: true, set: { ...R2 } });
+		const status = (await new PlatformConfigHelper(layout, host).apply(next!));
+		expect(status).toMatchObject({ outcome: 'applied', action: 'object-store' });
+		expect(status.message).toContain('Copied 3 object(s)');
+		expect(status.message).toContain('conditional writes the HA arbiter needs');
+		const env = readEnvFile(layout.envFile);
+		expect(env.get('YOAL_OBJECT_STORE')).toBe('r2');
+		expect(env.get('R2_BUCKET')).toBe('yoal-prod');
+		expect(env.get('BETTER_AUTH_SECRET')).toBe('keep-me');
+		const jobs = host.commands.filter((cmd) => cmd[1]?.endsWith('object-store-switch.ts'));
+		expect(jobs).toHaveLength(2); // the copy, then the catch-up pass after the restart
+		expect(existsSync(jobs[0]![2]!)).toBe(false);
+	});
+
+	test('a store that fails its check changes nothing', async () => {
+		const host = fakeHost();
+		switchAnswers(host, { ok: false, kind: 'r2', test: null, error: 'access denied' });
+		direct({ action: 'object-store', kind: 'r2', copy: false, set: { ...R2 } });
+		const before = readFileSync(layout.envFile, 'utf8');
+		const status = (await new PlatformConfigHelper(layout, host).apply(next!));
+		expect(status).toMatchObject({ outcome: 'rejected' });
+		expect(status.message).toContain('Access denied');
+		expect(readFileSync(layout.envFile, 'utf8')).toBe(before);
+	});
+
+	test('a control plane that does not come up on the new store gets the old settings back', async () => {
+		const host = fakeHost();
+		switchAnswers(host, { ok: true, kind: 'r2', test: { ok: true } });
+		// 60 failed polls on the new store, then healthy again on the old one.
+		host.healthy = [...Array(60).fill(false), true];
+		direct({ action: 'object-store', kind: 'r2', copy: false, set: { ...R2 } });
+		const before = readFileSync(layout.envFile, 'utf8');
+		const status = (await new PlatformConfigHelper(layout, host).apply(next!));
+		expect(status.outcome).toBe('reverted');
+		expect(readFileSync(layout.envFile, 'utf8')).toBe(before);
+	});
+});
+
+describe('sync (a standby takes the primary’s settings)', () => {
+	test('applies the difference and restarts; the same again changes nothing', async () => {
+		const host = fakeHost();
+		direct({ action: 'sync', digest: 'c'.repeat(64), set: { YOAL_SMTP_HOST: 'smtp.example.com', YOAL_FEATURE_DISK_POOLS: '1' }, unset: [] });
+		const status = (await new PlatformConfigHelper(layout, host).apply(next!));
+		expect(status).toMatchObject({ outcome: 'applied', action: 'sync' });
+		expect(readEnvFile(layout.envFile).get('YOAL_SMTP_HOST')).toBe('smtp.example.com');
+		direct({ action: 'sync', digest: 'c'.repeat(64), set: { YOAL_SMTP_HOST: 'smtp.example.com', YOAL_FEATURE_DISK_POOLS: '1' }, unset: [] });
+		expect((await new PlatformConfigHelper(layout, host).apply(next!)).outcome).toBe('unchanged');
+	});
+
+	test('never writes a key the dashboard does not manage', () => {
+		expect(() => direct({ action: 'sync', digest: 'c'.repeat(64), set: { BETTER_AUTH_SECRET: 'stolen' }, unset: [] })).toThrow('not a dashboard setting');
+		expect(readEnvFile(layout.envFile).get('BETTER_AUTH_SECRET')).toBe('keep-me');
 	});
 });

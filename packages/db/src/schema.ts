@@ -558,6 +558,8 @@ export const databaseReplicas = sqliteTable(
 		/** The helper could not rewind and deleted the dir; the replica bootstraps instead. */
 		rewindFallback: integer('rewind_fallback', { mode: 'boolean' }).notNull().default(false),
 		rewindError: text('rewind_error'),
+		/** Added by a node drain to take over from this replica id on the draining node (0147). */
+		replacesId: text('replaces_id'),
 		createdAt: integer('created_at').notNull().$defaultFn(now),
 		updatedAt: integer('updated_at').notNull().$defaultFn(now),
 	},

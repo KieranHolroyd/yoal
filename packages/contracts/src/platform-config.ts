@@ -16,6 +16,7 @@
 
 import { validCloudflareToken, validateDomainSettings, type DomainSettings } from './platform-domains.ts';
 import { SYSTEM_TOGGLE_KEYS, isSystemToggleKey } from './system-settings.ts';
+import { PLATFORM_SETTING_PAIRS, platformSetting, platformSettingKeys, validatePlatformSetting } from './platform-settings.ts';
 
 export const PLATFORM_CONFIG_DEFAULTS = {
 	/** Written by the control plane (yoal-owned directory). */
@@ -67,7 +68,17 @@ export const PLATFORM_OBJECT_STORE_SECRET_KEYS: ReadonlySet<string> = new Set([
 /** Litestream release the helper installs when the host has none (sha256 pinned in the helper). */
 export const LITESTREAM_VERSION = '0.3.13';
 
-export type PlatformConfigSection = 'backups' | 'email' | 'sms' | 'alerts' | 'assistant' | 'system';
+export type PlatformConfigSection =
+	| 'backups'
+	| 'email'
+	| 'sms'
+	| 'alerts'
+	| 'assistant'
+	| 'system'
+	| 'signin'
+	| 'certificates'
+	| 'platform'
+	| 'ha';
 
 /**
  * The only environment keys the dashboard can change, per section. The assistant is optional: it
@@ -107,9 +118,26 @@ export const PLATFORM_CONFIG_SECTIONS = {
 	],
 	/** Settings → System: every on/off setting in yoal.env (system-settings.ts). Values are `0` or `1`. */
 	system: SYSTEM_TOGGLE_KEYS,
+	/** The valued settings of platform-settings.ts, one section per dashboard card. */
+	signin: platformSettingKeys('signin'),
+	certificates: platformSettingKeys('certificates'),
+	platform: platformSettingKeys('platform'),
+	ha: platformSettingKeys('ha'),
 } as const satisfies Record<PlatformConfigSection, readonly string[]>;
 
 export type PlatformConfigKey = (typeof PLATFORM_CONFIG_SECTIONS)[PlatformConfigSection][number];
+
+/**
+* Every yoal.env key the dashboard manages — each section's, plus the platform object store's —
+* and so the keys a standby control plane takes from the primary (`sync`). Domains are not here:
+* they belong to the edge host.
+*/
+export function platformManagedEnvKeys(): string[] {
+	const keys = new Set<string>(['YOAL_OBJECT_STORE']);
+	for (const list of Object.values(PLATFORM_CONFIG_SECTIONS)) for (const key of list as readonly string[]) keys.add(key);
+	for (const list of Object.values(PLATFORM_OBJECT_STORE_ENV)) for (const key of list as readonly string[]) keys.add(key);
+	return [...keys].sort();
+}
 
 /** Never sent back to the browser; an empty form field means "keep the current value". */
 export const PLATFORM_CONFIG_SECRET_KEYS: ReadonlySet<string> = new Set([
@@ -123,6 +151,8 @@ export const PLATFORM_CONFIG_SECRET_KEYS: ReadonlySet<string> = new Set([
 	'YOAL_ALERT_TELEGRAM_BOT_TOKEN',
 	'YOAL_ALERT_NTFY_TOKEN',
 	'YOAL_ASSISTANT_API_KEY',
+	'GITHUB_CLIENT_SECRET',
+	'GITLAB_CLIENT_SECRET',
 ]);
 
 /** Keys that must be present once a section is configured. */
@@ -133,6 +163,10 @@ export const PLATFORM_CONFIG_REQUIRED: Record<PlatformConfigSection, readonly Pl
 	alerts: [],
 	assistant: ['YOAL_ASSISTANT_BASE_URL', 'YOAL_ASSISTANT_MODEL'],
 	system: [],
+	signin: [],
+	certificates: [],
+	platform: [],
+	ha: [],
 };
 
 const HOSTNAME = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
@@ -166,6 +200,9 @@ function validUrl(value: string, protocols: string[]): boolean {
 export function validatePlatformConfigValue(key: PlatformConfigKey, value: string): string | null {
 	if (/[\r\n\0]/.test(value)) return 'must be a single line';
 	if (isSystemToggleKey(key)) return value === '0' || value === '1' ? null : 'must be 0 or 1';
+	if (platformSetting(key)) return validatePlatformSetting(key, value);
+	const store = validateObjectStoreValue(key, value);
+	if (store !== undefined) return store;
 	switch (key) {
 		case 'R2_ACCOUNT_ID':
 			return /^[a-f0-9]{32}$/i.test(value) ? null : 'must be the 32-character Cloudflare account ID';
@@ -267,11 +304,61 @@ export function validatePlatformConfigValue(key: PlatformConfigKey, value: strin
 			return PRINTABLE.test(value) && value.length >= 8 && value.length <= 512
 				? null
 				: 'must be printable ASCII, 8–512 characters';
+		default:
+			return 'is not a setting the dashboard can change';
 	}
 }
 
 /**
- * ClickHouse's memory ceiling, `max_server_memory_usage` in MiB (`YOAL_CLICKHOUSE_MEMORY_MB`).
+* The platform store keys that only the `object-store` action writes (the `R2_*` ones are shared
+* with Backups and checked above). Undefined for any other key.
+*/
+export function validateObjectStoreValue(key: string, value: string): string | null | undefined {
+	switch (key) {
+		case 'YOAL_OBJECT_STORE':
+			return parsePlatformObjectStoreKind(value) && value.trim() === value ? null : 'must be local, r2, azure or gcs';
+		case 'R2_REGION':
+			return /^[a-z0-9-]{1,32}$/.test(value) ? null : 'must be a region such as auto or us-east-1';
+		case 'R2_PATH_STYLE':
+			return value === '0' || value === '1' ? null : 'must be 0 or 1';
+		case 'YOAL_AZURE_ACCOUNT':
+			return /^[a-z0-9]{3,24}$/.test(value) ? null : 'must be the storage account name: 3–24 lowercase letters or digits';
+		case 'YOAL_AZURE_CONTAINER':
+			return /^(?!.*--)[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(value) ? null : 'must be a container name: 3–63 lowercase letters, digits or single hyphens';
+		case 'YOAL_AZURE_ACCOUNT_KEY':
+			return /^[A-Za-z0-9+/]{20,200}={0,2}$/.test(value) ? null : 'must be the account key (base64)';
+		case 'YOAL_AZURE_SAS_TOKEN':
+			return /^[\x21-\x7e]{8,2048}$/.test(value) && !value.startsWith('?') ? null : 'must be the SAS token without the leading ?';
+		case 'YOAL_AZURE_ENDPOINT':
+		case 'YOAL_GCS_ENDPOINT':
+			return value.length <= 2048 && validUrl(value, ['https:', 'http:']) ? null : 'must be an http(s) URL without credentials';
+		case 'YOAL_GCS_BUCKET':
+			return /^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$/.test(value) ? null : 'must be a bucket name';
+		case 'YOAL_GCS_CREDENTIALS_FILE':
+			return /^\/etc\/yoal\/[A-Za-z0-9._-]{1,100}\.json$/.test(value) ? null : 'must be a JSON file in /etc/yoal';
+		default:
+			return undefined;
+	}
+}
+
+/** Null when `json` is a Google service-account key file; otherwise why not. */
+export function validateGcsServiceAccount(json: string): string | null {
+	if (json.length > 32_768) return 'is larger than a service-account key file';
+	try {
+		const parsed = JSON.parse(json) as Record<string, unknown>;
+		if (parsed.type !== 'service_account') return 'must be a service-account key file ("type": "service_account")';
+		if (typeof parsed.client_email !== 'string' || typeof parsed.private_key !== 'string') return 'is missing client_email or private_key';
+		return null;
+	} catch {
+		return 'must be the JSON key file Google Cloud downloaded';
+	}
+}
+
+/** Where the helper keeps the GCS key it was given (root:yoal 0640). */
+export const GCS_CREDENTIALS_PATH = '/etc/yoal/gcs-credentials.json';
+
+/**
+* ClickHouse's memory ceiling, `max_server_memory_usage` in MiB (`YOAL_CLICKHOUSE_MEMORY_MB`).
  * Per-query limits, the merge limit and the unit's MemoryMax (4/3 of it) are derived from it
  * (scripts/systemd/clickhouse.ts). Below `min` the server spends its budget on caches and pools.
  */
@@ -331,6 +418,28 @@ export type PlatformConfigRequest = RequestBase &
 		 * `cloudflareToken`, when given, replaces the DNS-01 token; omitted keeps the current one.
 		 */
 		| ({ action: 'domains'; cloudflareToken?: string } & DomainSettings)
+		/**
+		* Switch the platform object store (HA-PLAN W3; docs/OPS.md §4.3). The helper builds the new
+		* store, tests it (put, list, delete, and whether it has the conditional writes the HA arbiter
+		* needs), copies every object of the current store into it when `copy`, then writes yoal.env
+		* and restarts the control plane, putting the old file back if it does not come up. The old
+		* store is never changed: it is the way back.
+		*/
+		/**
+		* A standby control plane takes the primary's dashboard settings (platform-env-sync in core):
+		* any of `platformManagedEnvKeys`, applied like `configure`. `digest` names the primary's
+		* record, so the status says which one this host now runs.
+		*/
+		| { action: 'sync'; set: Record<string, string>; unset: string[]; gcsCredentials?: string; digest: string }
+		| {
+				action: 'object-store';
+				kind: PlatformObjectStoreKind;
+				/** That kind's keys (PLATFORM_OBJECT_STORE_ENV); a secret left out keeps the current one. */
+				set: Record<string, string>;
+				/** GCS: the service-account key JSON, written to GCS_CREDENTIALS_PATH. Omitted keeps the current file. */
+				gcsCredentials?: string;
+				copy: boolean;
+		}
 	);
 
 export type PlatformConfigAction = PlatformConfigRequest['action'];
@@ -389,6 +498,71 @@ export function parsePlatformConfigRequest(
 				request: { ...base, action: 'domains', ...settings.value, ...(token ? { cloudflareToken: token } : {}) },
 			};
 		}
+		case 'sync': {
+			const managed = new Set(platformManagedEnvKeys());
+			if (typeof input.digest !== 'string' || !/^[a-f0-9]{64}$/.test(input.digest)) return { ok: false, error: 'digest must be a sha256' };
+			const setRaw = input.set ?? {};
+			const unsetRaw = input.unset ?? [];
+			if (typeof setRaw !== 'object' || Array.isArray(setRaw) || setRaw === null) return { ok: false, error: 'set must be an object' };
+			if (!Array.isArray(unsetRaw)) return { ok: false, error: 'unset must be an array' };
+			const set: Record<string, string> = {};
+			for (const [key, value] of Object.entries(setRaw)) {
+				if (!managed.has(key)) return { ok: false, error: `${key} is not a dashboard setting` };
+				if (typeof value !== 'string') return { ok: false, error: `${key} must be a string` };
+				const problem = validatePlatformConfigValue(key as PlatformConfigKey, value);
+				if (problem) return { ok: false, error: `${key} ${problem}` };
+				set[key] = value;
+			}
+			const unset: string[] = [];
+			for (const key of unsetRaw) {
+				if (typeof key !== 'string' || !managed.has(key)) return { ok: false, error: `${String(key)} is not a dashboard setting` };
+				if (key in set) return { ok: false, error: `${key} is both set and unset` };
+				unset.push(key);
+			}
+			const credentials = input.gcsCredentials;
+			if (credentials !== undefined) {
+				if (typeof credentials !== 'string') return { ok: false, error: 'gcsCredentials must be a string' };
+				const problem = validateGcsServiceAccount(credentials);
+				if (problem) return { ok: false, error: `the service-account key ${problem}` };
+			}
+			return {
+				ok: true,
+				request: { ...base, action: 'sync', set, unset, digest: input.digest, ...(typeof credentials === 'string' ? { gcsCredentials: credentials } : {}) },
+			};
+		}
+		case 'object-store': {
+			const kind = typeof input.kind === 'string' ? parsePlatformObjectStoreKind(input.kind) : null;
+			if (!kind) return { ok: false, error: 'kind must be local, r2, azure or gcs' };
+			if (typeof input.copy !== 'boolean') return { ok: false, error: 'copy must be a boolean' };
+			const setRaw = input.set ?? {};
+			if (typeof setRaw !== 'object' || Array.isArray(setRaw) || setRaw === null) return { ok: false, error: 'set must be an object' };
+			const allowed: readonly string[] = kind === 'local' ? [] : (PLATFORM_OBJECT_STORE_ENV[kind] as readonly string[]).filter((key) => key !== 'YOAL_GCS_CREDENTIALS_FILE');
+			const set: Record<string, string> = {};
+			for (const [key, value] of Object.entries(setRaw)) {
+				if (!allowed.includes(key)) return { ok: false, error: `${key} is not a setting of the ${kind} store` };
+				if (typeof value !== 'string') return { ok: false, error: `${key} must be a string` };
+				const problem = validatePlatformConfigValue(key as PlatformConfigKey, value);
+				if (problem) return { ok: false, error: `${key} ${problem}` };
+				set[key] = value;
+			}
+			const credentials = input.gcsCredentials;
+			if (credentials !== undefined) {
+				if (kind !== 'gcs' || typeof credentials !== 'string') return { ok: false, error: 'gcsCredentials is only for the gcs store' };
+				const problem = validateGcsServiceAccount(credentials);
+				if (problem) return { ok: false, error: `the service-account key ${problem}` };
+			}
+			return {
+				ok: true,
+				request: {
+					...base,
+					action: 'object-store',
+					kind,
+					set,
+					copy: input.copy,
+					...(typeof credentials === 'string' ? { gcsCredentials: credentials } : {}),
+				},
+			};
+		}
 		case 'configure': {
 			const section = input.section as PlatformConfigSection;
 			if (!SECTIONS.includes(section)) return { ok: false, error: 'unknown section' };
@@ -436,7 +610,7 @@ export function applyPlatformConfig(
 		}
 	}
 	for (const [key, value] of Object.entries(request.set)) {
-		if (env.get(key) !== value) {
+		if (value !== undefined && env.get(key) !== value) {
 			env.set(key, value);
 			changed.push(key);
 		}
@@ -446,6 +620,10 @@ export function applyPlatformConfig(
 	if (present.length > 0 && present.length < required.length) {
 		const missing = required.filter((key) => !env.get(key));
 		throw new Error(`incomplete ${request.section} settings: missing ${missing.join(', ')}`);
+	}
+	for (const pair of PLATFORM_SETTING_PAIRS) {
+		const set = pair.filter((key) => env.get(key));
+		if (set.length > 0 && set.length < pair.length) throw new Error(`set ${pair.join(' and ')} together`);
 	}
 	if (request.section === 'backups' && env.get('R2_ACCOUNT_ID') && !env.get('R2_ENDPOINT')) {
 		env.set('R2_ENDPOINT', `https://${env.get('R2_ACCOUNT_ID')}.r2.cloudflarestorage.com`);

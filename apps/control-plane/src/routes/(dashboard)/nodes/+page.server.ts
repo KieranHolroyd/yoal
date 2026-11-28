@@ -1,6 +1,6 @@
 import { fail } from '@sveltejs/kit';
 import type { NodeView } from '@yoal/core';
-import type { DiskView, NodeCapacityView, NodeRole, NodeRolloutView } from '@yoal/contracts';
+import type { DiskView, NodeCapacityView, NodeDrainReport, NodeRole, NodeRolloutView } from '@yoal/contracts';
 import { canViewPlatform } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
 import { createJoinCommand, parseRoles } from './_join.server.js';
@@ -49,9 +49,23 @@ export const load: PageServerLoad = ({ locals }) => {
 		}
 	}
 
+	// What each draining node still holds and what the drain is doing about it (D271).
+	const drainReports: Record<string, NodeDrainReport> = {};
+	if (!denied) {
+		for (const node of nodes) {
+			if (node.status !== 'draining') continue;
+			try {
+				drainReports[node.id] = core.nodes.drainReport(principal, node.id);
+			} catch {
+				// The rest of the page still loads.
+			}
+		}
+	}
+
 	return {
 		nodes,
 		capacity,
+		drainReports,
 		denied,
 		disksByNode,
 		platformOrigin: core.ctx.config.platformOrigin,
@@ -109,7 +123,7 @@ export const actions: Actions = {
 
 		return {
 			success: draining
-				? 'Node is draining. It stops receiving new placements.'
+				? 'Node is draining: no new placements, and apps and database replicas move off it.'
 				: 'Node resumed and available for placements.'
 		};
 	},

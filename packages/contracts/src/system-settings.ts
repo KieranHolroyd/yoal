@@ -38,7 +38,13 @@ export interface SystemToggle {
 }
 
 export type SystemFeatureKey = `YOAL_FEATURE_${FeatureName}`;
-export type SystemCoreKey = 'YOAL_OPEN_SIGNUP' | 'YOAL_OWNER_2FA' | 'YOAL_MCP_ALLOW_DCR';
+export type SystemCoreKey =
+	| 'YOAL_OPEN_SIGNUP'
+	| 'YOAL_OWNER_2FA'
+	| 'YOAL_STEP_UP'
+	| 'YOAL_MCP_ALLOW_DCR'
+	| 'YOAL_ASSISTANT_DISABLED'
+	| 'YOAL_DB_MEMBER_SELF_FENCING';
 export type SystemToggleKey = SystemFeatureKey | SystemCoreKey;
 
 /** Feature flags whose off position removes a safety net, or whose on position copies or changes data. */
@@ -73,6 +79,38 @@ const CORE_TOGGLES: readonly (SystemToggle & { key: SystemCoreKey })[] = [
 		optIn: true,
 		risky: 'on',
 		parse: (value) => value === '1',
+	},
+	{
+		key: 'YOAL_STEP_UP',
+		label: 'Step-up verification',
+		area: 'access',
+		description:
+			'People confirm a passkey or authenticator code again before sensitive actions (deleting a project or database, revealing credentials, changing IAM) — docs/STEP-UP.md. API keys and MCP clients follow their token rules instead.',
+		default: false,
+		optIn: true,
+		risky: null,
+		parse: (value) => value === '1',
+	},
+	{
+		key: 'YOAL_ASSISTANT_DISABLED',
+		label: 'Turn the assistant off',
+		area: 'agents',
+		description: 'Hides the dashboard assistant for everyone, even when a model is configured under Settings → Assistant.',
+		default: false,
+		optIn: false,
+		risky: null,
+		parse: (value) => value === '1',
+	},
+	{
+		key: 'YOAL_DB_MEMBER_SELF_FENCING',
+		label: 'Database members fence themselves',
+		area: 'databases',
+		description:
+			'Assert that every database node stops its primary when it loses the lease (proven in the HA lab). Automatic database promotion stays off until this is on, because a primary that cannot fence could keep taking writes after another was promoted.',
+		default: false,
+		optIn: true,
+		risky: 'on',
+		parse: (value) => value === '1' || value === 'true',
 	},
 	{
 		key: 'YOAL_MCP_ALLOW_DCR',

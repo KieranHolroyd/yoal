@@ -25,7 +25,7 @@ import {
 	type Principal,
 	type RestoreDrillStatus
 } from '@yoal/contracts';
-import type { DomainSettings } from '@yoal/contracts';
+import type { DomainSettings, PlatformObjectStoreKind } from '@yoal/contracts';
 import {
 	EmailNotifier,
 	R2ObjectStore,
@@ -138,7 +138,58 @@ type RequestBody =
 	| { action: 'telemetry'; enabled: boolean; purgeData: boolean }
 	| { action: 'telemetry-memory'; memoryMb: number | null }
 	| { action: 'telemetry-restart' }
-	| ({ action: 'domains'; cloudflareToken?: string } & DomainSettings);
+	| ({ action: 'domains'; cloudflareToken?: string } & DomainSettings)
+	| {
+			action: 'object-store';
+			kind: PlatformObjectStoreKind;
+			set: Record<string, string>;
+			gcsCredentials?: string;
+			copy: boolean;
+	}
+	| { action: 'sync'; set: Record<string, string>; unset: string[]; gcsCredentials?: string; digest: string };
+
+/** Where a standby remembers the last primary record it tried to apply (survives its restart). */
+const syncAttemptFile = join(env.YOAL_DATA_DIR ?? '.data', 'platform-env-sync.json');
+
+/**
+* A standby's settings differ from the primary's record (core platform-env-sync): queue a `sync`
+* for this host's root helper. A record already tried is not tried again — if it was reverted, the
+* next record (a later change on the primary) is — so a setting this host cannot start with never
+* turns into a restart loop. The readiness check reports the mismatch meanwhile.
+*/
+export function applyPlatformEnvSync(change: {
+	set: Record<string, string>;
+	unset: string[];
+	gcsCredentials: string | null;
+	digest: string;
+}): void {
+	if (configAvailability() !== 'ready' || configInFlight()) return;
+	try {
+		const last = JSON.parse(readFileSync(syncAttemptFile, 'utf8')) as { digest?: string };
+		if (last.digest === change.digest) return;
+	} catch {
+		// never tried
+	}
+	try {
+		writeFileSync(syncAttemptFile, `${JSON.stringify({ digest: change.digest, at: new Date().toISOString() })}\n`, { mode: 0o600 });
+		const id = `cfg_${randomUUID().replace(/-/g, '').slice(0, 24)}`;
+		const parsed = parsePlatformConfigRequest({
+			id,
+			requestedAt: new Date().toISOString(),
+			by: 'system',
+			action: 'sync',
+			set: change.set,
+			unset: change.unset,
+			digest: change.digest,
+			...(change.gcsCredentials ? { gcsCredentials: change.gcsCredentials } : {})
+		});
+		if (!parsed.ok) throw new Error(parsed.error);
+		writeRequest(parsed.request);
+		console.info(`[ha] queued the primary's settings for this host (${Object.keys(change.set).length + change.unset.length} key(s))`);
+	} catch (error) {
+		console.error('[ha] could not queue the primary\'s settings:', error instanceof Error ? error.message : error);
+	}
+}
 
 /** Validate (same rules as the helper) and queue a request. Returns its id. Throws on bad input. */
 export function submitConfigRequest(principal: Principal, body: RequestBody): string {

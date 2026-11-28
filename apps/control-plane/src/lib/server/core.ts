@@ -46,6 +46,7 @@ import { platformVersion } from './version';
 import { pushNotifier } from './push';
 import { platformMail } from './platform-mail';
 import { updateSource } from './self-update';
+import { applyPlatformEnvSync } from './platform-config';
 
 /**
  * The platform object store: local by default, R2/S3 as before, Azure Blob or GCS for W3 installs.
@@ -102,6 +103,8 @@ export const core = createCore({
 	// upload cap, the PITR repository, …) is read from the environment by the service layer itself
 	// (docs/OPS.md §2.1, §2.5.1), so a variable documented there always reaches the platform.
 	config: coreConfigFromEnv({
+		// A standby takes the primary's dashboard settings through this host's root helper.
+		platformEnvApply: applyPlatformEnvSync,
 		dataDir,
 		platformOrigin,
 		contentDomain,

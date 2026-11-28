@@ -49,6 +49,7 @@ import { ShareMountRunner } from './share-mounts.ts';
 import { DiskMountRunner } from './disk-mounts.ts';
 import { VolumeProfileRunner } from './volume-profiles.ts';
 import { PoolRunner } from './pools.ts';
+import { NodeEnvRunner } from './node-env.ts';
 import { LinkTestRunner } from './link-tests.ts';
 import { ControlEndpoints } from './control-endpoints.ts';
 import { readControlReport } from './control-report.ts';
@@ -197,6 +198,8 @@ class AgentRuntime {
 	/** Disk benchmarks (docs/STORAGE.md §5.1). */
 	private readonly volumeProfiles: VolumeProfileRunner;
 	private readonly pools: PoolRunner;
+	/** The dashboard's agent.env settings (Settings → Server → Nodes). */
+	private readonly nodeEnv: NodeEnvRunner;
 	private readonly linkTests: LinkTestRunner;
 	private readonly runLease: RunLeaseClock;
 	/** The leased workloads this node was last holding back, so a change triggers one converge. */
@@ -445,6 +448,13 @@ class AgentRuntime {
 			nodeId: () => config.nodeId,
 			controlUrl: config.controlUrl,
 			nodeToken: () => config.nodeToken,
+			log,
+		});
+		this.nodeEnv = new NodeEnvRunner({
+			helper: this.helper,
+			controlUrl: config.controlUrl,
+			nodeToken: () => config.nodeToken,
+			statePath: join(config.dataDir, 'node-env.json'),
 			log,
 		});
 		this.linkTests = new LinkTestRunner({ log });
@@ -741,6 +751,7 @@ class AgentRuntime {
 			this.shareMountLoop(),
 			this.volumeProfileLoop(),
 			this.poolLoop(),
+			this.nodeEnvLoop(),
 			this.linkTestLoop(),
 			this.runLeaseLoop(),
 			this.ingressHealthLoop(),
@@ -1475,6 +1486,15 @@ class AgentRuntime {
 		}
 	}
 
+	/** The dashboard's agent.env settings: applying one restarts this process (through the helper). */
+	private async nodeEnvLoop(): Promise<void> {
+		while (this.running) {
+			await sleep(15_000, this.shutdownController.signal).catch(() => undefined);
+			if (!this.running) break;
+			await this.nodeEnv.reconcile(this.desired).catch((error) => log('warn', `Agent settings: ${errorText(error)}`));
+		}
+	}
+
 	/** Starts the next storage benchmark; it runs in the background and reports in the heartbeat. */
 	private async volumeProfileLoop(): Promise<void> {
 		while (this.running) {
@@ -1948,6 +1968,7 @@ class AgentRuntime {
 		const volumeProfileResults = this.volumeProfiles.results();
 		const poolStatus = this.pools.statuses(this.desired);
 		const poolBenchResults = this.pools.benchResults();
+		const nodeEnvReport = await this.nodeEnv.report().catch(() => undefined);
 		const linkSamples = this.linkTests.links();
 		const linkTestResults = this.linkTests.results();
 		const volumeInventory = await this.volumeInventoryForHeartbeat();
@@ -2052,6 +2073,7 @@ class AgentRuntime {
 			...(volumeProfileResults.length > 0 ? { volumeProfileResults } : {}),
 			...(poolStatus ? { poolStatus } : {}),
 			...(poolBenchResults.length > 0 ? { poolBenchResults } : {}),
+			...(nodeEnvReport ? { nodeEnv: nodeEnvReport } : {}),
 			...(linkSamples.length > 0 ? { links: linkSamples } : {}),
 			...(linkTestResults.length > 0 ? { linkTestResults } : {}),
 			...(this.poolIdentity.isActive ? { identityStatus: this.poolIdentity.status() } : {}),

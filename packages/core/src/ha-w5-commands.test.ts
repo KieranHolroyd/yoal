@@ -133,11 +133,11 @@ describe('single node, flags off', () => {
 		expect(report.ok).toBe(false);
 		for (const id of haCheckIds) expect(entries(report, id).length).toBeGreaterThan(0);
 		expect(failing(report, 'nodes')[0]?.evidence).toEqual(expect.arrayContaining([expect.stringContaining('ingress: 1 online (needs 2)')]));
-		expect(failing(report, 'arbiter-conditional-writes')[0]?.fix?.kind).toBe('env');
+		expect(failing(report, 'arbiter-conditional-writes')[0]?.fix?.kind).toBe('setting');
 		// Only kinds the control plane accepts: there is no YOAL_OBJECT_STORE=s3.
 		expect(failing(report, 'arbiter-conditional-writes')[0]?.fix?.value).not.toContain('YOAL_OBJECT_STORE=s3');
-		expect(failing(report, 'arbiter-conditional-writes')[0]?.fix?.value).toContain('YOAL_OBJECT_STORE=r2');
-		expect(failing(report, 'platform-store')[0]?.fix?.kind).toBe('env');
+		expect(failing(report, 'arbiter-conditional-writes')[0]?.fix?.value).toContain('Store and steering');
+		expect(failing(report, 'platform-store')[0]?.fix?.kind).toBe('setting');
 		expect(failing(report, 'steering')[0]?.fix?.value).toBe('YOAL_FEATURE_STEERING=1');
 		expect(failing(report, 'certificates')[0]?.fix?.value).toBe('YOAL_FEATURE_SHARED_CERTIFICATES=1');
 		// A skipped check never reads as a pass.
@@ -205,7 +205,7 @@ describe('preflight on a fixture fleet', () => {
 					(store as MemoryObjectStore).writeConditional = async () => ({ status: 200, etag: '"same"', serverDate: null });
 					await core.ctx.haDoctor.probeArbiter({ force: true });
 				},
-				fix: /YOAL_OBJECT_STORE=/,
+				fix: /Store and steering/,
 			},
 			{ id: 'certificates', breakIt: ({ sqlite, ids }) => sqlite.run("UPDATE nodes SET certificate_fingerprint = 'sha256:bbbb' WHERE id = ?", [ids.a3!]), fix: /restart the agent/ },
 			{ id: 'steering', breakIt: ({ sqlite, ids }) => sqlite.run('UPDATE nodes SET last_heartbeat_at = NULL WHERE id = ?', [ids.a2!]), fix: /never sent a heartbeat/ },
@@ -242,7 +242,7 @@ describe('preflight on a fixture fleet', () => {
 		}
 		// The W12 checks fail on their own fixture: a local platform store.
 		const local = await fleet('ha', { localStore: true });
-		expect(failing(local.core.haDoctor.preflight(admin, 'ha'), 'platform-store')[0]?.fix?.kind).toBe('env');
+		expect(failing(local.core.haDoctor.preflight(admin, 'ha'), 'platform-store')[0]?.fix?.kind).toBe('setting');
 		local.sqlite.run("INSERT INTO settings (key, value, updated_at) VALUES ('registry.config', ?, 1)", [JSON.stringify({ enabled: true, nodeId: local.ids.a1 })]);
 		expect(failing(local.core.haDoctor.preflight(admin, 'ha'), 'registry-storage').length).toBe(1);
 	});

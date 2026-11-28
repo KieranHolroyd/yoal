@@ -76,6 +76,11 @@ export function queueConfig(locals: App.Locals, body: Body, success: string) {
 					? `On a dev server, run \`bun run dev:clickhouse --stop\`, then \`bun run dev:clickhouse --background --memory ${body.memoryMb ?? 768}\`.`
 					: 'On a dev server, run `bun run dev:clickhouse --stop`, then `bun run dev:clickhouse --background`.'
 		});
+	if (availability === 'local' && body.action === 'object-store')
+		return fail(409, {
+			message:
+				'A dev server takes its object store from YOAL_OBJECT_STORE and its keys in the shell environment. Change them there and restart it.'
+		});
 	if (availability === 'local' && body.action === 'domains')
 		return fail(409, {
 			message:
@@ -133,7 +138,15 @@ export function queueConfig(locals: App.Locals, body: Body, success: string) {
 									// Never the token itself.
 									cloudflareToken: body.cloudflareToken ? 'replaced' : 'kept'
 								}
-							: {};
+							: body.action === 'object-store'
+								? {
+										kind: body.kind,
+										copy: body.copy,
+										// Key names only, never values.
+										keys: Object.keys(body.set),
+										gcsCredentials: body.gcsCredentials ? 'replaced' : 'kept'
+									}
+								: {};
 	const action =
 		body.action === 'configure'
 			? 'platform.config'
@@ -147,7 +160,9 @@ export function queueConfig(locals: App.Locals, body: Body, success: string) {
 							? 'platform.telemetryRestart'
 							: body.action === 'domains'
 								? 'platform.domains'
-								: body.action === 'push-keys'
+								: body.action === 'object-store'
+									? 'platform.objectStore'
+									: body.action === 'push-keys'
 									? 'platform.pushKeys'
 									: 'platform.restoreDrill';
 	try {

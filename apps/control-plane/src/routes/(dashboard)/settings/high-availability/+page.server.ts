@@ -2,6 +2,14 @@ import { error, fail } from '@sveltejs/kit';
 import {
 	HA_DRILL_CATALOGUE,
 	HA_INIT_FLAGS,
+	PLATFORM_OBJECT_STORE_ENV,
+	PLATFORM_OBJECT_STORE_KINDS,
+	PLATFORM_OBJECT_STORE_SECRET_KEYS,
+	parsePlatformObjectStoreKind,
+	validateGcsServiceAccount,
+	validatePlatformConfigValue,
+	type PlatformConfigKey,
+	type PlatformObjectStoreKind,
 	featureEnvKey,
 	haInitAnswersSchema,
 	haInitSteeringDrivers,
@@ -14,9 +22,10 @@ import {
 	type Principal
 } from '@yoal/contracts';
 import { features } from '#lib/server/config.js';
+import { SteeringOperatorSettings } from '@yoal/core';
 import { core } from '#lib/server/core.js';
 import { canConfigurePlatform } from '#lib/server/platform-config.js';
-import { failStatus, formString, toFormFailure } from '../../_lib/errors.js';
+import { failStatus, formBoolean, formRawString, formString, toFormFailure } from '../../_lib/errors.js';
 import { createJoinCommand, parseRoles } from '../../nodes/_join.server.js';
 import { configState, queueConfig } from '../_platform.server.js';
 import { policyState, savePolicies } from '../_lib/policies.server.js';
@@ -85,9 +94,27 @@ export const load: PageServerLoad = ({ locals }) => {
 		/** Regions (HA-PLAN H26), read-only; null while YOAL_FEATURE_REGIONS is off. */
 		regions: core.regions.enabled() ? core.regions.view(principal) : null,
 		/** The policy editor writes platform settings, which is admin-only. */
-		canEditPolicies: core.ctx.platformIam.canAdminister(principal)
+		canEditPolicies: core.ctx.platformIam.canAdminister(principal),
+		/** The platform object store, as this control plane runs it (secrets: set or not, never the value). */
+		objectStore: objectStoreView(),
+		/** The `vip`, `webhook` and `dns-failover` drivers' settings (database, not yoal.env). */
+		steeringSettings: new SteeringOperatorSettings(core.ctx).view(principal)
 	};
 };
+
+function objectStoreView() {
+	const kind = parsePlatformObjectStoreKind(process.env.YOAL_OBJECT_STORE) ?? 'local';
+	const values: Record<string, string> = {};
+	const secretsSet: string[] = [];
+	for (const keys of Object.values(PLATFORM_OBJECT_STORE_ENV))
+		for (const key of keys as readonly string[]) {
+			const value = process.env[key];
+			if (!value) continue;
+			if (PLATFORM_OBJECT_STORE_SECRET_KEYS.has(key)) secretsSet.push(key);
+			else values[key] = value;
+		}
+	return { kind, kinds: [...PLATFORM_OBJECT_STORE_KINDS], values, secretsSet, gcsKeySaved: Boolean(process.env.YOAL_GCS_CREDENTIALS_FILE) };
+}
 
 function failure(cause: unknown) {
 	return fail(failStatus(cause), toFormFailure(cause));
@@ -131,6 +158,111 @@ function setupRequest(data: FormData): { profile: HaProfile; answers: ReturnType
 /** The ingress driver and hold-downs are platform policies, edited here. */
 export const actions: Actions = {
 	savePolicies,
+	/**
+	* Switch the platform object store (HA-PLAN W3): the root helper tests the new store, copies
+	* every object into it when asked, then writes yoal.env and restarts, reverting if the control
+	* plane does not come up (docs/OPS.md §4.3).
+	*/
+	saveObjectStore: async ({ request, locals }) => {
+		const data = await request.formData();
+		const kind = parsePlatformObjectStoreKind(formString(data, 'kind')) as PlatformObjectStoreKind | null;
+		if (!kind) return fail(400, { message: 'Pick a store.' });
+		const set: Record<string, string> = {};
+		const fieldErrors: Record<string, string> = {};
+		const keys = kind === 'local' ? [] : (PLATFORM_OBJECT_STORE_ENV[kind] as readonly string[]).filter((key) => key !== 'YOAL_GCS_CREDENTIALS_FILE');
+		for (const key of keys) {
+			const secret = PLATFORM_OBJECT_STORE_SECRET_KEYS.has(key);
+			const value = secret ? formRawString(data, key) : formString(data, key);
+			if (!value) continue;
+			const problem = validatePlatformConfigValue(key as PlatformConfigKey, value);
+			if (problem) fieldErrors[key] = `${key} ${problem}.`;
+			else set[key] = value;
+		}
+		const has = (key: string) => Boolean(set[key] || (PLATFORM_OBJECT_STORE_SECRET_KEYS.has(key) && process.env[key]));
+		const need = (key: string, label: string) => {
+			if (!has(key)) fieldErrors[key] = `${label} is required.`;
+		};
+		if (kind === 'r2') {
+			need('R2_BUCKET', 'The bucket');
+			need('R2_ACCESS_KEY_ID', 'The access key ID');
+			need('R2_SECRET_ACCESS_KEY', 'The secret access key');
+			if (!has('R2_ACCOUNT_ID') && !has('R2_ENDPOINT')) fieldErrors.R2_ENDPOINT = 'Give the Cloudflare account ID (R2) or the endpoint of another S3 store.';
+		}
+		if (kind === 'azure') {
+			need('YOAL_AZURE_ACCOUNT', 'The storage account');
+			need('YOAL_AZURE_CONTAINER', 'The container');
+			if (!has('YOAL_AZURE_ACCOUNT_KEY') && !has('YOAL_AZURE_SAS_TOKEN')) fieldErrors.YOAL_AZURE_ACCOUNT_KEY = 'Give the account key or a SAS token.';
+		}
+		const gcsCredentials = formRawString(data, 'gcsCredentials').trim();
+		if (kind === 'gcs') {
+			need('YOAL_GCS_BUCKET', 'The bucket');
+			if (gcsCredentials) {
+				const problem = validateGcsServiceAccount(gcsCredentials);
+				if (problem) fieldErrors.gcsCredentials = `The key file ${problem}.`;
+			} else if (!process.env.YOAL_GCS_CREDENTIALS_FILE) fieldErrors.gcsCredentials = 'Upload the service-account key file.';
+		}
+		if (Object.keys(fieldErrors).length) return fail(400, { message: Object.values(fieldErrors)[0], fieldErrors });
+		return queueConfig(
+			locals,
+			{ action: 'object-store', kind, set, copy: formBoolean(data, 'copy'), ...(kind === 'gcs' && gcsCredentials ? { gcsCredentials } : {}) },
+			formBoolean(data, 'copy')
+				? 'Testing the new store and copying every object into it. The control plane restarts on it afterwards; this can take a while for a large store.'
+				: 'Testing the new store. The control plane restarts on it afterwards.'
+		);
+	},
+	saveVip: async ({ request, locals }) => {
+		const data = await request.formData();
+		try {
+			new SteeringOperatorSettings(core.ctx).saveVip(locals.principal!, {
+				address: formString(data, 'address'),
+				interface: formString(data, 'interface') || 'eth0',
+				routerId: Number(formString(data, 'routerId') || 51),
+				advertInterval: Number(formString(data, 'advertInterval') || 1),
+				authPass: formRawString(data, 'authPass') || undefined,
+				preferredNodeId: formString(data, 'preferredNodeId') || null
+			});
+		} catch (cause) {
+			return failure(cause);
+		}
+		return { success: 'Saved the floating address. Every node’s helper picks it up at the next steering pass.' };
+	},
+	saveWebhook: async ({ request, locals }) => {
+		const data = await request.formData();
+		try {
+			new SteeringOperatorSettings(core.ctx).saveWebhook(locals.principal!, {
+				url: formString(data, 'url'),
+				secret: formRawString(data, 'secret') || undefined,
+				allowHosts: formString(data, 'allowHosts').split(/[\s,]+/),
+				allowPrivateNetwork: formBoolean(data, 'allowPrivateNetwork')
+			});
+		} catch (cause) {
+			return failure(cause);
+		}
+		return { success: 'Saved the steering webhook.' };
+	},
+	saveDnsFailover: async ({ request, locals }) => {
+		const data = await request.formData();
+		try {
+			new SteeringOperatorSettings(core.ctx).saveDnsFailover(locals.principal!, {
+				proxied: formBoolean(data, 'proxied'),
+				ttlSeconds: Number(formString(data, 'ttlSeconds') || 60)
+			});
+		} catch (cause) {
+			return failure(cause);
+		}
+		return { success: 'Saved the DNS failover records’ settings.' };
+	},
+	clearSteering: async ({ request, locals }) => {
+		const data = await request.formData();
+		const driver = formString(data, 'driver');
+		if (driver !== 'vip' && driver !== 'webhook' && driver !== 'dns-failover') return fail(400, { message: 'Unknown driver.' });
+		try {
+			new SteeringOperatorSettings(core.ctx).clear(locals.principal!, driver);
+		} catch (cause) {
+			return failure(cause);
+		}
+		return { success: 'Removed the saved settings.' };
+	},
 	/**
 	 * The setup's Turn on step: set the feature flags the chosen profile still needs in `yoal.env`
 	 * and restart the control plane. It is the same `configure` request Settings → System queues

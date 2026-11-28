@@ -26,6 +26,7 @@
 	import DisasterDrill from './_DisasterDrill.svelte';
 	import DrillCatalogue from './_DrillCatalogue.svelte';
 	import GuidedSetup from './_GuidedSetup.svelte';
+	import PlatformSettings from './_PlatformSettings.svelte';
 	import StatusCards from './_StatusCards.svelte';
 	import { databaseFailoverState, type StatusCardsInput } from './_lib/ha-setup.js';
 	import SettingsHeader from '../_lib/SettingsHeader.svelte';
@@ -46,6 +47,7 @@
 		{ id: 'overview', label: 'Overview' },
 		{ id: 'drills', label: 'Drills' },
 		{ id: 'history', label: 'History' },
+		{ id: 'settings', label: 'Store and steering' },
 		{ id: 'advanced', label: 'Advanced' }
 	] as const;
 	type TabId = (typeof TABS)[number]['id'];
@@ -307,6 +309,15 @@
 				</Table.Root>
 			{/if}
 		</Panel>
+	{:else if tab === 'settings'}
+		<PlatformSettings
+			store={data.objectStore}
+			steering={data.steeringSettings}
+			nodes={(data.setup.machines ?? []).map((machine) => ({ id: machine.id, name: machine.name }))}
+			config={data.setup.config}
+			canConfigure={data.setup.canTurnOn}
+			canEdit={true}
+		/>
 	{:else}
 		<Panel
 			title="Failover controller"

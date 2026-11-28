@@ -248,6 +248,8 @@ export class FailoverService {
 					}),
 				);
 				this.#replicaTick(now, config, fence, facts, report, alerts);
+				// What a drain moves besides app copies: database replicas and primaries (D271).
+				await this.ctx.nodeDrain.tick(now, fence);
 				// Release-command leases first: a rollout reads their gates this tick (H25, I16).
 				this.ctx.releaseCommands.tick(now);
 				// Rollouts and autoscaling are this controller's too: one holder, so two control

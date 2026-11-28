@@ -55,7 +55,7 @@ describe('HA profile preflight (HA-PLAN H27/H28, W12)', () => {
 		expect(view.profile).toBe('single');
 		const blocker = view.findings.find((finding) => finding.key === 'platform-store')!;
 		expect(blocker).toMatchObject({ severity: 'blocker' });
-		expect(blocker.fix).toMatch(/YOAL_OBJECT_STORE/);
+		expect(blocker.fix).toMatch(/Store and steering/);
 	});
 
 	test('refuses the ha profile while the platform store is local, and names the fix', () => {

@@ -82,7 +82,7 @@ export class HaInitService {
 		for (const id of plan.unanswered) blockers.push(`Answer the ${id} question (--${id === 'standbyRegion' ? 'standby-region' : id}).`);
 		if (flagsToChange.length > 0)
 			blockers.push(
-				`Set ${flagsToChange.map((flag) => flag.env).join(', ')} in yoal.env on every control-plane host, then restart each control plane.`,
+				`Turn on ${flagsToChange.map((flag) => flag.env).join(', ')} (Settings → System, or the setup's Turn on step); standby control planes take them from the primary.`,
 			);
 		for (const id of plan.preflight) {
 			const entries = preflight.checks.filter((check) => check.id === id);

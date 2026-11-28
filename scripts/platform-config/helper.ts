@@ -3,11 +3,15 @@
  * host goes through `Host`, so the flow is testable without root or systemd.
  */
 import { createHash } from 'node:crypto';
-import { closeSync, constants, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, copyFileSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import {
+	GCS_CREDENTIALS_PATH,
 	LITESTREAM_VERSION,
 	PLATFORM_CONFIG_REQUIRED,
+	PLATFORM_OBJECT_STORE_ENV,
+	PLATFORM_OBJECT_STORE_SECRET_KEYS,
 	TELEMETRY_MEMORY_ENV,
 	TELEMETRY_MEMORY_MB,
 	applyPlatformConfig,
@@ -242,6 +246,10 @@ export class PlatformConfigHelper {
 					return await this.domains(request);
 				case 'push-keys':
 					return await this.pushKeys();
+				case 'object-store':
+					return await this.objectStore(request);
+				case 'sync':
+					return await this.sync(request);
 			}
 		} catch (error) {
 			return this.finish('error', (error as Error).message);
@@ -303,6 +311,185 @@ export class PlatformConfigHelper {
 				: `The control plane did not start with either the new or the previous settings. Check journalctl -u ${CONTROL_PLANE}.`,
 			changed,
 		);
+	}
+
+	// ----------------------------------------------------------- object store
+
+	/**
+	* Switch the platform object store (HA-PLAN W3). The proposed env is tested in a child process
+	* that builds the store exactly as the control plane does (platformObjectStoreFromEnv), and with
+	* `copy` every object of the current store is copied into it first. Only then is yoal.env written
+	* and the control plane restarted; if it does not come up, the old file (and GCS key) go back.
+	* The old store is never changed, so switching back loses nothing.
+	*/
+	private async objectStore(request: Extract<PlatformConfigRequest, { action: 'object-store' }>): Promise<PlatformConfigStatus> {
+		const { envFile } = this.layout;
+		const before = readEnvFile(envFile);
+		const next = new Map(before);
+		const kind = request.kind;
+		if (kind === 'local') next.delete('YOAL_OBJECT_STORE');
+		else {
+			next.set('YOAL_OBJECT_STORE', kind);
+			for (const key of PLATFORM_OBJECT_STORE_ENV[kind] as readonly string[]) {
+				if (key === 'YOAL_GCS_CREDENTIALS_FILE') continue;
+				const value = request.set[key];
+				if (value !== undefined) next.set(key, value);
+				// A secret left out keeps the saved one; any other key left out is removed.
+				else if (!PLATFORM_OBJECT_STORE_SECRET_KEYS.has(key)) next.delete(key);
+			}
+			if (kind === 'azure') next.set('YOAL_FEATURE_OBJECT_STORE_AZURE', '1');
+			if (kind === 'gcs') next.set('YOAL_FEATURE_OBJECT_STORE_GCS', '1');
+		}
+		const credentialsPath = GCS_CREDENTIALS_PATH;
+		const credentialsBackup = `${credentialsPath}.previous`;
+		let wroteCredentials = false;
+		if (kind === 'gcs') {
+			if (request.gcsCredentials) {
+				if (existsSync(credentialsPath)) copyFileSync(credentialsPath, credentialsBackup);
+				writeFileSync(`${credentialsPath}.tmp`, request.gcsCredentials, { mode: 0o640 });
+				this.host.chownRootYoal(`${credentialsPath}.tmp`);
+				renameSync(`${credentialsPath}.tmp`, credentialsPath);
+				wroteCredentials = true;
+				next.set('YOAL_GCS_CREDENTIALS_FILE', credentialsPath);
+			} else if (!next.get('YOAL_GCS_CREDENTIALS_FILE') || !existsSync(next.get('YOAL_GCS_CREDENTIALS_FILE')!))
+				return this.finish('rejected', 'Upload the service-account key file for the GCS store.');
+		}
+		const restoreCredentials = () => {
+			if (!wroteCredentials) return;
+			if (existsSync(credentialsBackup)) renameSync(credentialsBackup, credentialsPath);
+			else rmSync(credentialsPath, { force: true });
+		};
+		const changed = [...new Set([...next.keys(), ...before.keys()])].filter((key) => next.get(key) !== before.get(key));
+		if (changed.length === 0 && !wroteCredentials && !request.copy)
+			return this.finish('unchanged', 'Nothing changed; the store settings already match.', []);
+
+		this.progress({
+			phase: 'installing',
+			message: request.copy ? 'Testing the new store and copying every object into it' : 'Testing the new store',
+		});
+		const result = this.runSwitch(before, next, request.copy);
+		if (!result.ok) {
+			restoreCredentials();
+			return this.finish('rejected', `${capitalise(result.error ?? 'the new store did not pass its check')}. Nothing was changed.`, []);
+		}
+
+		const previous = `${envFile}.previous`;
+		copyFileSync(envFile, previous);
+		this.host.chownRootYoal(previous);
+		writeEnvFile(envFile, next);
+		this.host.chownRootYoal(envFile);
+		this.host.log(`platform object store: ${before.get('YOAL_OBJECT_STORE') ?? 'local'} -> ${kind}; updated ${changed.join(', ')}`);
+		this.progress({ phase: 'restarting', message: 'Restarting the control plane on the new store', changed });
+		if (await this.restartControlPlane()) {
+			// Objects written to the old store while the first copy ran: one more pass (cheap, it
+			// skips everything already there).
+			const catchUp = request.copy ? this.runSwitch(before, next, true) : null;
+			if (existsSync(credentialsBackup)) rmSync(credentialsBackup, { force: true });
+			const copied = result.copy
+				? ` Copied ${result.copy.copied + (catchUp?.copy?.copied ?? 0)} object(s) (${formatBytes(result.copy.bytes + (catchUp?.copy?.bytes ?? 0))}); ${result.copy.skipped} were already there.`
+				: '';
+			const cas = result.test?.conditionalWrites
+				? result.test.conditionalWrites === 'supported'
+					? ' It supports the conditional writes the HA arbiter needs.'
+					: ` It does not support the conditional writes the HA arbiter needs (${result.test.conditionalDetail ?? result.test.conditionalWrites}).`
+				: '';
+			const late = catchUp && !catchUp.ok ? ` The catch-up copy failed (${catchUp.error}); run the switch again with copy on.` : '';
+			return this.finish('applied', `The platform store is now ${kind}.${copied}${cas}${late} The old store was not changed.`, changed);
+		}
+		this.host.log('control plane unhealthy on the new store; reverting');
+		renameSync(previous, envFile);
+		restoreCredentials();
+		const recovered = await this.restartControlPlane();
+		return this.finish(
+			recovered ? 'reverted' : 'error',
+			recovered
+				? 'The control plane did not start on the new store, so the previous store settings were restored.'
+				: `The control plane did not start on either store. Check journalctl -u ${CONTROL_PLANE}.`,
+			changed,
+		);
+	}
+
+	/**
+	* A standby control plane takes the primary's dashboard settings (platform-env-sync in core).
+	* Applied like `configure`: write, restart, put the old file (and GCS key) back if the control
+	* plane does not come up. The keys were checked against `platformManagedEnvKeys` by the parser.
+	*/
+	private async sync(request: Extract<PlatformConfigRequest, { action: 'sync' }>): Promise<PlatformConfigStatus> {
+		const { envFile } = this.layout;
+		const before = readEnvFile(envFile);
+		const env = new Map(before);
+		for (const key of request.unset) env.delete(key);
+		for (const [key, value] of Object.entries(request.set)) env.set(key, value);
+		const credentialsPath = GCS_CREDENTIALS_PATH;
+		const credentialsBackup = `${credentialsPath}.previous`;
+		let wroteCredentials = false;
+		if (request.gcsCredentials) {
+			if (existsSync(credentialsPath)) copyFileSync(credentialsPath, credentialsBackup);
+			writeFileSync(`${credentialsPath}.tmp`, request.gcsCredentials, { mode: 0o640 });
+			this.host.chownRootYoal(`${credentialsPath}.tmp`);
+			renameSync(`${credentialsPath}.tmp`, credentialsPath);
+			wroteCredentials = true;
+		}
+		const restoreCredentials = () => {
+			if (!wroteCredentials) return;
+			if (existsSync(credentialsBackup)) renameSync(credentialsBackup, credentialsPath);
+			else rmSync(credentialsPath, { force: true });
+		};
+		const changed = [...new Set([...env.keys(), ...before.keys()])].filter((key) => env.get(key) !== before.get(key));
+		if (changed.length === 0 && !wroteCredentials) return this.finish('unchanged', 'This control plane already runs the primary’s settings.', []);
+		const previous = `${envFile}.previous`;
+		copyFileSync(envFile, previous);
+		this.host.chownRootYoal(previous);
+		writeEnvFile(envFile, env);
+		this.host.chownRootYoal(envFile);
+		this.host.log(`sync from the primary (${request.digest.slice(0, 12)}): updated ${changed.join(', ')}`);
+		this.progress({ phase: 'restarting', message: 'Restarting this control plane with the primary’s settings', changed });
+		if (await this.restartControlPlane()) {
+			if (existsSync(credentialsBackup)) rmSync(credentialsBackup, { force: true });
+			return this.finish('applied', `Took the primary’s settings (${changed.length} changed).`, changed);
+		}
+		this.host.log('control plane unhealthy with the primary’s settings; reverting');
+		renameSync(previous, envFile);
+		restoreCredentials();
+		const recovered = await this.restartControlPlane();
+		return this.finish(
+			recovered ? 'reverted' : 'error',
+			recovered
+				? 'This control plane did not start with the primary’s settings, so its previous settings were restored.'
+				: `This control plane did not start with either settings. Check journalctl -u ${CONTROL_PLANE}.`,
+			changed,
+		);
+	}
+
+	/** Run object-store-switch.ts as root on a root-only job file. */
+	private runSwitch(
+		current: Map<string, string>,
+		next: Map<string, string>,
+		copy: boolean,
+	): { ok: boolean; error?: string; test?: { conditionalWrites?: string; conditionalDetail?: string } | null; copy?: { copied: number; skipped: number; bytes: number } } {
+		// A fresh root-only directory: the request directory is writable by the control plane, which
+		// must never be able to swap the job file (it holds both stores' credentials).
+		const dir = mkdtempSync(join(tmpdir(), 'yoal-object-store-'));
+		const jobFile = join(dir, 'job.json');
+		const local = {
+			dataDir: current.get('YOAL_DATA_DIR') ?? '/var/lib/yoal/data',
+			platformOrigin: current.get('YOAL_PLATFORM_ORIGIN') ?? 'http://localhost',
+			objectStoreSecret: current.get('YOAL_OBJECT_STORE_SECRET') ?? current.get('BETTER_AUTH_SECRET') ?? '',
+		};
+		writeFileSync(jobFile, JSON.stringify({ current: Object.fromEntries(current), next: Object.fromEntries(next), copy, local }), { mode: 0o600 });
+		try {
+			const run = this.host.run([this.layout.bunBin, join(this.layout.sourceDir, 'scripts/platform-config/object-store-switch.ts'), jobFile], {
+				allowFailure: true,
+			});
+			const line = run.stdout.trim().split('\n').pop() ?? '';
+			try {
+				return JSON.parse(line);
+			} catch {
+				return { ok: false, error: `the store check did not finish (${run.stderr.trim().split('\n').slice(-2).join(' ') || `exit ${run.code}`})` };
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	}
 
 	// ---------------------------------------------------------------- domains
@@ -694,6 +881,18 @@ exit 1
 			'Restore drill started. The control plane pauses for a few seconds while the database is compared; the result appears here when it finishes.',
 		);
 	}
+}
+
+function formatBytes(bytes: number): string {
+	if (bytes < 1024) return `${bytes} B`;
+	const units = ['KiB', 'MiB', 'GiB', 'TiB'];
+	let value = bytes / 1024;
+	let unit = 0;
+	while (value >= 1024 && unit < units.length - 1) {
+		value /= 1024;
+		unit += 1;
+	}
+	return `${value.toFixed(1)} ${units[unit]}`;
 }
 
 function capitalise(text: string): string {

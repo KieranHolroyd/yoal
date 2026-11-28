@@ -30,6 +30,7 @@ import {
 } from './control-enrolment.ts';
 import type { CoreContext } from './context.ts';
 import { CoreError } from './errors.ts';
+import { platformEnvChange, readPlatformEnv, recordPlatformEnv, recordedConfigDigest } from './platform-env-sync.ts';
 
 /**
  * Control-plane standby (HA-PLAN H21/C6, docs/build-plan/W9-SPEC.md §4): the process wiring around
@@ -69,6 +70,7 @@ export class ControlPlaneService {
 	#failure: string | null = null;
 	#lastSnapshot: ControlStandbySnapshot | null = null;
 	#enrolment: ControlEnrolmentRecord | null = null;
+	#lastEnvSync = 0;
 
 	constructor(private readonly ctx: CoreContext) {
 		this.#nodeId = (ctx.config.controlNodeId ?? process.env.YOAL_NODE_ID ?? hostname()).slice(0, 64);
@@ -88,6 +90,8 @@ export class ControlPlaneService {
 	 * cannot be used, every HA surface fails closed instead of serving as if leases worked.
 	 */
 	async start(): Promise<void> {
+		// Even a single control plane records its settings, so a standby enrolled later finds them.
+		this.#platformEnv(true);
 		if (!this.enabled() || this.#started) return;
 		this.#started = true;
 		let store;
@@ -154,6 +158,7 @@ export class ControlPlaneService {
 			await this.#runtime.tick();
 			this.#lastSnapshot = this.#runtime.snapshot();
 			await this.#record();
+			this.#platformEnv(false);
 		} catch (error) {
 			// A tick failure is transient (SQLITE_BUSY, a disk write, a provider read). The lease
 			// still decides; the gates read the runtime's own role, so do not wedge the process.
@@ -396,9 +401,38 @@ export class ControlPlaneService {
 			masterKeyFingerprint: actualKey,
 			expectedMasterKeyFingerprint: enrolment?.masterKeyFingerprint ?? null,
 			configDigest: actualConfig,
-			expectedConfigDigest: enrolment?.configDigest ?? this.ctx.config.controlConfigDigest ?? null,
+			// The primary's current settings (synced to this host), else what enrolment delivered.
+			expectedConfigDigest: recordedConfigDigest(this.ctx) ?? enrolment?.configDigest ?? this.ctx.config.controlConfigDigest ?? null,
 			migrationsApplied: this.#migrationsApplied(),
 		};
+	}
+
+	/**
+	* Dashboard settings on every control-plane host (platform-env-sync.ts): the primary records
+	* what it runs with; a standby that differs asks its own helper to apply the record. At most
+	* once a minute; never blocks the lease loop.
+	*/
+	#platformEnv(force: boolean): void {
+		const now = Date.now();
+		if (!force && now - this.#lastEnvSync < 60_000) return;
+		this.#lastEnvSync = now;
+		try {
+			if (this.mayActAsPrimary()) {
+				if (recordPlatformEnv(this.ctx, process.env, this.#nodeId)) console.info('[ha] recorded this control plane\'s dashboard settings');
+				return;
+			}
+			const record = readPlatformEnv(this.ctx);
+			if (!record) return;
+			const change = platformEnvChange(record, process.env);
+			if (!change) return;
+			if (!this.ctx.config.platformEnvApply) {
+				console.warn('[ha] this standby\'s settings differ from the primary\'s, and this process cannot apply them');
+				return;
+			}
+			this.ctx.config.platformEnvApply(change);
+		} catch (error) {
+			console.error('[ha] settings sync failed:', error instanceof Error ? error.message : error);
+		}
 	}
 
 	#migrationsApplied(): boolean {

@@ -14,6 +14,7 @@ import {
 } from './driver.ts';
 import type { DnsFailoverNode } from './health.ts';
 import { httpIngressProber } from './probe.ts';
+import { dnsFailoverSettings } from '../operator-settings.ts';
 
 /**
  * The production adapter for `dns-failover` (HA-PLAN H18, Wave 2 lane E).
@@ -119,9 +120,8 @@ function ingressNodes(ctx: CoreContext): DnsFailoverNode[] {
  * both once the dashboard lane owns that page.
  */
 function managedRecords(ctx: CoreContext): DnsFailoverRecordTarget[] {
-	const proxied = (process.env.YOAL_DNS_FAILOVER_PROXIED ?? 'true') !== 'false';
-	const parsed = Number(process.env.YOAL_DNS_FAILOVER_TTL ?? 60);
-	const ttl = Number.isInteger(parsed) ? Math.min(3_600, Math.max(60, parsed)) : 60;
+	// Settings → High availability → Steering, else YOAL_DNS_FAILOVER_PROXIED / _TTL, else 60 s proxied.
+	const { proxied, ttlSeconds: ttl } = dnsFailoverSettings(ctx);
 	const names = new Set<string>([ctx.config.contentDomain.toLowerCase(), `*.${ctx.config.contentDomain.toLowerCase()}`]);
 	const platform = hostnameOf(ctx.config.platformOrigin);
 	if (platform) names.add(platform);

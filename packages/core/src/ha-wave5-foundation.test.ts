@@ -192,7 +192,7 @@ describe('lane stubs', () => {
 			expect(check?.evidence).toEqual([finding.detail]);
 		}
 		// The local platform store is a W12 blocker: a fail with its env fix.
-		expect(report.checks.find((check) => check.id === 'platform-store')).toMatchObject({ status: 'fail', fix: { kind: 'env' } });
+		expect(report.checks.find((check) => check.id === 'platform-store')).toMatchObject({ status: 'fail', fix: { kind: 'setting' } });
 		expect(report.checks.find((check) => check.id === 'clocks')).toMatchObject({ status: 'skip', fix: null });
 		expect(core.haDoctor.preflight(principal, 'single').ok).toBe(true);
 	});
@@ -258,7 +258,7 @@ describe('review fixes', () => {
 			JSON.stringify(flags),
 		]);
 		expect(preflightEntries('ha', 'flags-consistent')).toMatchObject([
-			{ status: 'fail', evidence: [expect.stringContaining('REGIONS')], fix: { kind: 'env' } },
+			{ status: 'fail', evidence: [expect.stringContaining('REGIONS')], fix: { kind: 'setting' } },
 		]);
 		core.ctx.controlPlane.report({
 			nodeId: join2.nodeId,

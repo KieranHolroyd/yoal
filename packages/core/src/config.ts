@@ -121,6 +121,11 @@ export interface CoreConfig {
 	/** `YOAL_CONTROL_ROLE=standby` marks an enrolled warm standby; absent means primary-capable. */
 	controlRole?: 'primary' | 'standby';
 	/**
+	* A standby whose dashboard-managed settings differ from the primary's record hands the change
+	* here (platform-env-sync.ts); the control-plane app queues it for this host's root helper.
+	*/
+	platformEnvApply?: (change: import('./platform-env-sync.ts').PlatformEnvChange) => void;
+	/**
 	 * Direct control endpoints an agent may try, bound to a node id (`YOAL_CONTROL_ADDRESSES`,
 	 * comma separated, each `nodeId=url`). A node without a declared address falls back to the
 	 * platform origin. Position is never used to pair an address with a node.

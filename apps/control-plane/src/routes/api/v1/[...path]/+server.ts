@@ -512,6 +512,9 @@ const api: RequestHandler = async (event) => {
 			if (segments.length === 2 && method === 'DELETE') return core.nodes.remove(principal, nodeId);
 			if (segments[2] === 'drain' && method === 'POST')
 				return core.nodes.setDraining(principal, nodeId, true);
+			// What is still on the node and what the drain is doing about each (D271).
+			if (segments.length === 3 && segments[2] === 'drain' && method === 'GET')
+				return core.nodes.drainReport(principal, nodeId);
 			if (segments[2] === 'resume' && method === 'POST')
 				return core.nodes.setDraining(principal, nodeId, false);
 			// One node's signed-release update (D99); fleets use /nodes/rollouts.

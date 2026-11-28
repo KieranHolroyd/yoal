@@ -43,6 +43,7 @@ import {
 	type Heartbeat,
 	type NodeUpdate,
 	type NodeUpdateTask,
+	type NodeDrainReport,
 	type Principal,
 	type PlatformPermission,
 	IDENTITY_CAPABILITY,
@@ -713,6 +714,7 @@ export class NodeService {
 		// Disk pools (D268) after the inventory: a mounted pool registers as a disk once it shows there.
 		if (input.poolStatus?.length) this.ctx.pools.applyStatus(node.id, input.poolStatus);
 		if (input.poolBenchResults?.length) this.ctx.pools.applyBenchResults(node.id, input.poolBenchResults);
+		this.ctx.nodeEnv.applyReport(node.id, input.nodeEnv);
 		if (input.links?.length) this.ctx.links.applySamples(node.id, input.links);
 		if (input.linkTestResults?.length) this.ctx.links.applyTestResults(node.id, input.linkTestResults);
 		// Custom domains go `active` once an edge reports serving their certificate.
@@ -779,8 +781,24 @@ export class NodeService {
 			.set({ status: draining ? 'draining' : 'online', updatedAt: this.ctx.now() })
 			.where(eq(nodes.id, nodeId))
 			.run();
+		this.ctx.audit.record({
+			principal,
+			action: draining ? 'node.drain' : 'node.resume',
+			resource: 'node',
+			resourceId: nodeId,
+			args: { name: node.name, from: node.status },
+			result: 'ok',
+		});
 		this.bump();
 		return this.view({ ...node, status: draining ? 'draining' : 'online' });
+	}
+
+	/** What is still on a node and what its drain is doing about each (D271). */
+	drainReport(principal: Principal, nodeId: string): NodeDrainReport {
+		this.assertPlatformAdmin(principal, 'platform:read');
+		const node = this.ctx.db.select({ id: nodes.id }).from(nodes).where(eq(nodes.id, nodeId)).get();
+		if (!node) throw new NotFoundError('Node');
+		return this.ctx.nodeDrain.report(nodeId);
 	}
 
 	/** Mark a node as a git Builder (D3). Only a platform admin may change fleet-wide roles. */
@@ -815,7 +833,7 @@ export class NodeService {
 		this.assertPlatformAdmin(principal);
 		if (this.ctx.config.edgeNodeId)
 			throw new ConflictError(
-				'YOAL_EDGE_NODE_ID pins the edge in the control plane environment. Change it there and restart the control plane.',
+				'The edge is pinned to a node in Settings → Server → Platform (YOAL_EDGE_NODE_ID). Clear it there first.',
 			);
 		const target = this.ctx.db.select().from(nodes).where(eq(nodes.id, nodeId)).get();
 		if (!target) throw new NotFoundError('Node');
@@ -1412,6 +1430,11 @@ export class NodeService {
 				if (pools === undefined) return {};
 				const poolBenchTasks = this.ctx.pools.benchTasksForNode(node.id);
 				return poolBenchTasks.length > 0 ? { pools, poolBenchTasks } : { pools };
+			})(),
+			// agent.env settings (node-settings.ts): only to an agent with `node-env`, once anything is set.
+			...(() => {
+				const nodeEnv = this.ctx.nodeEnv.desiredFor(node);
+				return nodeEnv ? { nodeEnv } : {};
 			})(),
 			linkProbes: this.ctx.links.probesForNode(node.id),
 			linkTests: this.ctx.links.testsForNode(node.id),

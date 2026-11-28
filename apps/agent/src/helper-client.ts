@@ -34,6 +34,7 @@ import type { HelperDiskApi } from './disk-mounts.ts';
 import type { HelperVolumeProfileApi } from './volume-profiles.ts';
 import type { HelperPoolApi } from './pools.ts';
 import type { HelperJobApi, HelperJobStatus } from './jobs.ts';
+import type { NodeEnvResult } from './node-env.ts';
 
 /**
  * Client for the privileged helper's fixed verbs. The agent is unprivileged (D26): this is its
@@ -848,6 +849,17 @@ export class HelperClient
 		return poolStatusSchema.array().parse(body.pools ?? []);
 	}
 
+	/** The dashboard's agent.env settings; the helper restarts this agent after answering. */
+	async applyAgentEnv(input: { digest: string; values: Record<string, string>; files: Record<string, string> }): Promise<NodeEnvResult> {
+		const body = asRecord(await this.request('POST', '/v1/agent-env', input, 30_000));
+		return nodeEnvResult(body.result);
+	}
+
+	async agentEnvStatus(): Promise<NodeEnvResult | null> {
+		const body = asRecord(await this.request('GET', '/v1/agent-env/status', undefined, 10_000));
+		return body.result ? nodeEnvResult(body.result) : null;
+	}
+
 	async poolStatus(ids: string[], signal?: AbortSignal): Promise<Awaited<ReturnType<HelperPoolApi['poolStatus']>>> {
 		const body = asRecord(await this.request('POST', '/v1/pool/status', { ids }, 60_000, signal));
 		return poolStatusSchema.array().parse(body.pools ?? []);
@@ -1237,3 +1249,17 @@ function asOptionalRecord(value: unknown): Record<string, unknown> | null {
 function epochOrNull(value: unknown): number | null {
 	return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null;
 }
+
+function nodeEnvResult(raw: unknown): NodeEnvResult {
+	const record = asRecord(raw);
+	const outcome = ['applied', 'reverted', 'rejected', 'unchanged', 'pending'].includes(String(record.outcome))
+		? (record.outcome as NodeEnvResult['outcome'])
+		: 'pending';
+	return {
+		digest: String(record.digest ?? ''),
+		outcome,
+		message: typeof record.message === 'string' ? record.message.slice(0, 500) : null,
+		at: typeof record.at === 'string' ? record.at : new Date().toISOString(),
+	};
+}
+

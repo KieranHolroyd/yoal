@@ -7,7 +7,8 @@ import { WireguardManager } from './wireguard.ts';
 import { NetworkManager } from './network.ts';
 import { ShareMounter } from './shares.ts';
 import { DiskMounter } from './disks.ts';
-import { DEFAULT_POOL_PATHS, PoolInstaller, PoolManager } from './pools.ts';
+import { DEFAULT_POOL_PATHS, PoolInstaller, PoolManager, spawnPoolRunner } from './pools.ts';
+import { AgentEnvManager } from './node-env.ts';
 import { ContainerConsole } from './container-console.ts';
 import { DEFAULT_SUBID_FILES } from './userns.ts';
 import { JobDriver } from './jobs.ts';
@@ -145,6 +146,11 @@ export async function runHelper(options: RunHelperOptions = {}): Promise<void> {
 			registry: () => driver.volumeRegistry(),
 			verify: (input) => driver.verifyVolume(input),
 			log: (level, message) => log(level, `pools: ${message}`),
+		}),
+		// The dashboard's agent.env settings (Settings → Server → Nodes).
+		agentEnv: new AgentEnvManager({
+			systemctl: async (args) => (await spawnPoolRunner([config.systemctlPath, ...args])).code,
+			log: (message) => log('info', message),
 		}),
 		volumeProfiler: driver.volumeProfiler(),
 		containers,

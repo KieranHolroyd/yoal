@@ -59,6 +59,7 @@ import {
 import { assertRunId, parseJobRequest, type JobApi } from './jobs.ts';
 import { routePipelineRequest, type PipelineJobApi } from './pipeline-jobs.ts';
 import type { KeepalivedStatus } from './keepalived.ts';
+import { parseAgentEnvRequest, type AgentEnvManager } from './node-env.ts';
 
 /**
  * The helper's entire network surface is a fixed set of verbs (slice, apply, status, remove, logs,
@@ -234,6 +235,8 @@ export interface HandlerOptions {
 	};
 	/** Disk pool verbs (docs/POOLFS.md §7, D268); absent on a helper that predates them. */
 	pools?: Pick<PoolManager, 'apply' | 'status' | 'bench'>;
+	/** The dashboard's agent.env settings (node-env.ts). */
+	agentEnv?: Pick<AgentEnvManager, 'apply' | 'status'>;
 	/** Container console verbs (D127); absent on a helper that predates them. */
 	containers?: ContainerConsole;
 	/** App-volume usage, purge, snapshot and restore (docs/VOLUMES.md); absent = 404. */
@@ -427,6 +430,17 @@ export function createHandler(
 				}
 				const id = assertString(body.id, 'id', { max: 100 });
 				return json({ ok: true, ...(await options.disks.unmount(id)) });
+			}
+
+			// --- the dashboard's agent.env settings (node-settings.ts): allowlisted keys only --------
+			if (path === '/v1/agent-env' || path === '/v1/agent-env/status') {
+				if (!options.agentEnv) return json({ error: 'agent settings are not available on this helper' }, 404);
+				if (path === '/v1/agent-env/status') {
+					if (method !== 'GET') return methodNotAllowed('GET');
+					return json({ ok: true, result: options.agentEnv.status() });
+				}
+				if (method !== 'POST') return methodNotAllowed('POST');
+				return json({ ok: true, result: options.agentEnv.apply(parseAgentEnvRequest(await readJson(request, maxBodyBytes))) });
 			}
 
 			// --- disk pools (docs/POOLFS.md §7, D268): disk ids and validated addresses in, no paths --
@@ -1107,7 +1121,7 @@ export interface RunningHelper {
 export async function startHelperServer(
 	config: HelperConfig,
 	runtime: HelperRuntime,
-	extras: Pick<HandlerOptions, 'nodeUpdate' | 'wireguard' | 'keepalived' | 'endpointGuard' | 'publicDb' | 'shares' | 'disks' | 'containers' | 'appVolumes' | 'jobs' | 'pipelineJobs' | 'volumeProfiler' | 'pools' | 'extraRoutes'> = {},
+	extras: Pick<HandlerOptions, 'nodeUpdate' | 'wireguard' | 'keepalived' | 'endpointGuard' | 'publicDb' | 'shares' | 'disks' | 'containers' | 'appVolumes' | 'jobs' | 'pipelineJobs' | 'volumeProfiler' | 'pools' | 'agentEnv' | 'extraRoutes'> = {},
 ): Promise<RunningHelper> {
 	const directory = dirname(config.socketPath);
 	const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;

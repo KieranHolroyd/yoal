@@ -78,6 +78,8 @@ import { JobService } from './jobs.ts';
 import { ConnectedAppService } from './connected-apps.ts';
 import { DiskService } from './disks.ts';
 import { PoolService } from './pools.ts';
+import { NodeEnvService } from './node-env.ts';
+import { NodeDrainService } from './node-drain.ts';
 import { AppVolumeService } from './app-volumes.ts';
 import { ServiceMoveService } from './service-moves.ts';
 import { StorageObjectsService } from './storage-objects.ts';
@@ -134,6 +136,9 @@ export * from './cron.ts';
 export * from './artifact.ts';
 export * from './object-store.ts';
 export * from './object-store-factory.ts';
+export * from './platform-object-store.ts';
+export { managedEnvKeys, platformEnvChange, platformEnvSnapshot, readPlatformEnv, recordPlatformEnv, type PlatformEnvChange } from './platform-env-sync.ts';
+export { SteeringOperatorSettings, dnsFailoverSettings, type SteeringSettingsView } from './steering/operator-settings.ts';
 export * from './object-store/azure.ts';
 export * from './object-store/gcs.ts';
 export * from './ha-lease.ts';
@@ -218,6 +223,8 @@ export * from './connected-apps.ts';
 export * from './domain-reconcile.ts';
 export * from './disks.ts';
 export { PoolService, hostFor as poolHostFor } from './pools.ts';
+export { NodeEnvService, type NodeEnvView } from './node-env.ts';
+export { NodeDrainService, DRAIN_REPLICA_CONCURRENCY, DRAIN_SWITCHOVER_RETRY_MS } from './node-drain.ts';
 export * from './app-volumes.ts';
 export * from './app-volume-lifecycle.ts';
 export * from './service-moves.ts';
@@ -330,6 +337,7 @@ export interface Core {
 	/** Disks and default storage (docs/STORAGE.md, D169). */
 	disks: DiskService;
 	pools: PoolService;
+	nodeEnv: NodeEnvService;
 	appVolumes: AppVolumeService;
 	moves: ServiceMoveService;
 	storageObjects: StorageObjectsService;
@@ -546,6 +554,8 @@ export function createCore(options: CoreOptions): Core {
 	ctx.jobs = new JobService(ctx);
 	ctx.disks = new DiskService(ctx);
 	ctx.pools = new PoolService(ctx, { version: options.version ?? '0.0.0' });
+	ctx.nodeEnv = new NodeEnvService(ctx);
+	ctx.nodeDrain = new NodeDrainService(ctx);
 	ctx.appVolumes = new AppVolumeService(ctx);
 	ctx.moves = new ServiceMoveService(ctx);
 	ctx.storageObjects = new StorageObjectsService(ctx);
@@ -668,6 +678,7 @@ export function createCore(options: CoreOptions): Core {
 		connectedApps: new ConnectedAppService(ctx),
 		disks: ctx.disks,
 		pools: ctx.pools,
+		nodeEnv: ctx.nodeEnv,
 		appVolumes: ctx.appVolumes,
 		moves: ctx.moves,
 		storageObjects: ctx.storageObjects,

@@ -123,7 +123,16 @@ export class DatabaseReplicaService {
 		return this.rowsFor(database.id).map((row) => this.view(row, database, nodesById));
 	}
 
-	add(principal: Principal, databaseName: string, raw: DatabaseReplicaCreate): DatabaseReplicaView {
+	/**
+	 * `replaces` is for a node drain only (`NodeDrainService`): the new replica takes over from that
+	 * replica on a draining node, and may go one past `database.maxReplicas` while both exist.
+	 */
+	add(
+		principal: Principal,
+		databaseName: string,
+		raw: DatabaseReplicaCreate,
+		options: { replaces?: string } = {},
+	): DatabaseReplicaView {
 		const input = databaseReplicaCreateSchema.parse(raw);
 		const database = this.ctx.databases.requireRow(principal, databaseName);
 		this.ctx.iam.require(principal, 'database:update', { type: 'database', id: database.id });
@@ -184,7 +193,7 @@ export class DatabaseReplicaService {
 			);
 		const maxReplicas = Math.min(this.ctx.cluster.get().database.maxReplicas, DATABASE_REPLICATION_MAX_SLOTS);
 		const live = existing.filter((row) => !row.removingAt);
-		if (live.length >= maxReplicas)
+		if (live.length >= maxReplicas + (options.replaces ? 1 : 0))
 			throw new ValidationError(`This install allows at most ${maxReplicas} replica(s) per database.`);
 
 		// The replica holds a full copy: same memory as the primary, and its disk must be on that node.
@@ -203,7 +212,10 @@ export class DatabaseReplicaService {
 		const disk = this.ctx.disks.pick(plan, node.id, database.storageMb);
 		this.ctx.quota.assertCanAdmitMemory(database.orgId, null, database.memoryMb);
 
-		const view = this.insertReplica(database, node.id, disk?.id ?? null, { mode: input.mode });
+		const view = this.insertReplica(database, node.id, disk?.id ?? null, {
+			mode: input.mode,
+			...(options.replaces ? { replacesId: options.replaces } : {}),
+		});
 		this.ctx.audit.record({
 			principal,
 			action: 'database.replica.add',
@@ -217,6 +229,7 @@ export class DatabaseReplicaService {
 				disk: disk?.name ?? null,
 				sameNode,
 				...(input.node === undefined ? { placed: input.spread ?? 'node' } : {}),
+				...(options.replaces ? { replaces: options.replaces, reason: 'drain' } : {}),
 			},
 			result: 'ok',
 		});
@@ -1395,7 +1408,7 @@ export class DatabaseReplicaService {
 		database: DatabaseRow,
 		nodeId: string,
 		diskId: string | null,
-		options: { mode?: DatabaseReplicaMode; rewindFromDatabaseId?: string } = {},
+		options: { mode?: DatabaseReplicaMode; rewindFromDatabaseId?: string; replacesId?: string } = {},
 	): DatabaseReplicaView {
 		const now = this.ctx.now();
 		const id = newId('dbr_');
@@ -1423,6 +1436,7 @@ export class DatabaseReplicaService {
 					hostPort,
 					diskId,
 					mode: options.mode ?? 'async',
+					...(options.replacesId ? { replacesId: options.replacesId } : {}),
 					...(options.rewindFromDatabaseId
 						? { rewindFromDatabaseId: options.rewindFromDatabaseId, rewindRequestedAt: now }
 						: {}),

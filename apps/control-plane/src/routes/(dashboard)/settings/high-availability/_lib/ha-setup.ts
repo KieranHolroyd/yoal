@@ -137,7 +137,7 @@ export const areaLabel: Readonly<Record<HaCheckArea, string>> = {
 export const fixKindLabel: Readonly<Record<HaCheckFix['kind'], string>> = {
 	command: 'Run',
 	setting: 'Change the setting',
-	env: 'Add to yoal.env, then restart the control plane',
+	env: 'Set in Settings (the control plane restarts)',
 	manual: 'Do by hand'
 };
 
@@ -265,7 +265,7 @@ export function applyGate(
 	for (const id of view.plan.unanswered) reasons.push(`Answer the ${id} question.`);
 	if (view.flagsToChange.length > 0)
 		reasons.push(
-			`${view.flagsToChange.length} feature flag${view.flagsToChange.length === 1 ? '' : 's'} must be set in yoal.env on every control-plane host first, then the control plane restarted.`
+			`${view.flagsToChange.length} feature flag${view.flagsToChange.length === 1 ? '' : 's'} must be turned on first (the Turn on step); standby control planes take them from the primary.`
 		);
 	const failing = groupChecks(view.plan.profile, view.preflight.checks, view.blockers)
 		.flatMap((group) => group.rows)

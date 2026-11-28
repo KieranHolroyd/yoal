@@ -96,6 +96,7 @@ import {
 } from './volume.ts';
 import { shareMountDesiredSchema, shareMountReportSchema, shareUnmountDesiredSchema } from './share.ts';
 import { volumeProfileResultSchema, volumeProfileTaskSchema } from './disk.ts';
+import { NODE_ENV_CAPABILITY } from './node-settings.ts';
 import { POOL_CAPABILITY, poolBenchResultSchema, poolBenchTaskSchema, poolDesiredSchema, poolStatusSchema } from './pool.ts';
 import { LINK_TESTS_CAPABILITY, linkProbeTargetSchema, linkSampleSchema, linkTestResultSchema, linkTestTaskSchema } from './link.ts';
 import {
@@ -335,6 +336,12 @@ export const desiredStateSchema = z.object({
 	pools: z.array(poolDesiredSchema).max(16).optional(),
 	/** Pool speed tests (D264): one at a time, through the helper. Absent while there are none. */
 	poolBenchTasks: z.array(poolBenchTaskSchema).max(16).optional(),
+	/**
+	 * The dashboard's settings for this node's agent.env (node-settings.ts): only a digest; the agent
+	 * fetches the values from `/api/agent/node-env`. Present only to an agent with `node-env` once
+	 * anything is set for it; absent means "leave agent.env alone".
+	 */
+	nodeEnv: z.object({ digest: z.string().regex(/^[a-f0-9]{64}$/) }).optional(),
 	/** The other overlay nodes, to sample a round trip to on every cycle (CLUSTERING §4.6, D216). */
 	linkProbes: z.array(linkProbeTargetSchema).default([]),
 	/** Link tests this node takes part in, as the listener or the prober. */
@@ -564,6 +571,8 @@ export const nodeCapabilities = [
 	PUBLIC_DB_CAPABILITY,
 	// Applies `pools` through the helper, runs `poolBenchTasks` and reports `poolStatus` (D268).
 	POOL_CAPABILITY,
+	// Applies the dashboard's agent.env settings (`nodeEnv`) through the helper.
+	NODE_ENV_CAPABILITY,
 ] as const;
 export type NodeCapability = (typeof nodeCapabilities)[number];
 
@@ -670,6 +679,15 @@ export const heartbeatSchema = z.object({
 	poolStatus: z.array(poolStatusSchema).max(16).optional(),
 	/** Pool speed-test results (D264). */
 	poolBenchResults: z.array(poolBenchResultSchema).max(16).optional(),
+	/** The last `nodeEnv` this node tried, and how it went (the agent restarts to apply it). */
+	nodeEnv: z
+		.object({
+			digest: z.string().regex(/^[a-f0-9]{64}$/),
+			outcome: z.enum(['applied', 'reverted', 'rejected', 'unchanged', 'pending']),
+			message: z.string().max(500).nullable(),
+			at: z.string().max(40),
+		})
+		.optional(),
 	/** Actual workload state, so the fleet view reflects restart loops and OOM kills (DESIGN §9). */
 	workloads: z.array(z.object({
 		id: z.string(),

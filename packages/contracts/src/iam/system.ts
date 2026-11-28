@@ -30,6 +30,12 @@ export const systemPrincipals = {
 		// the database and workload resources it inspects.
 		permissions: ['database:read', 'deployment:read'],
 	},
+	'system:drain': {
+		name: 'system:drain',
+		description: 'Moves database replicas and primaries off a draining node: adds a replica elsewhere, removes the old one, switches a primary over.',
+		// `DatabaseReplicaService.add`/`remove` and `DatabaseMemberService.switchover` check `database:update`.
+		permissions: ['database:read', 'database:update'],
+	},
 	'system:cloud-shell': {
 		name: 'system:cloud-shell',
 		description: "Stops idle cloud shells and revokes the access key each one's CLI signed in with.",

@@ -14,6 +14,7 @@ import { docker, exec, run } from '../../../lab/lib/docker.ts';
 import { PUBLIC_BASE, api, fleetNodes, labToken, ownerAction, type FleetNode } from '../../../lab/lib/api.ts';
 import { envHashOrNull, parseListeners, unitsSettled, type ReleaseRunRow } from './judge.ts';
 import { REPO, waitFor, type Scenario } from './scenario.ts';
+import { PLATFORM_HOST_PORTS, RESERVED_LATER_HOST_PORTS } from '../../../../packages/contracts/src/host-ports.ts';
 
 export interface Copy {
 	id: string;
@@ -126,12 +127,17 @@ export async function ensureDatabase(project: string, name: string, node: string
 /**
  * The app's port. A process app with socket activation off, and every container app, holds its port
  * on the node's loopback, so two scenario projects on one node must not share one: each project gets
- * its own in 24000–24999, a range no platform service or reservation uses (packages/contracts/src/host-ports.ts).
+ * its own in 25000–25999, a range no platform service or reservation uses
+ * (packages/contracts/src/host-ports.ts; 24000–24999 became public database access). A new
+ * reservation over it fails here, loudly, instead of as a 422 deep inside a scenario.
  */
 export function appPort(project: string): number {
 	let hash = 2166136261;
 	for (const char of project) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0;
-	return 24000 + (hash % 1000);
+	const port = 25000 + (hash % 1000);
+	const owner = [...PLATFORM_HOST_PORTS, ...RESERVED_LATER_HOST_PORTS].find((range) => port >= range.min && port <= range.max)?.owner;
+	if (owner) throw new Error(`appPort ${port} for ${project} is reserved for ${owner}; move the scenario range in tests/ha/scenarios/lib/app.ts`);
+	return port;
 }
 
 export interface WorkloadOptions {

@@ -35,7 +35,7 @@ export function haFindings(ctx: CoreContext, profile: HaProfile): HaFinding[] {
 			title: 'The platform object store is on one node',
 			detail:
 				'YOAL_OBJECT_STORE is unset or `local`, so releases, uploads, Litestream and backups live on the control host. Losing that host loses the artifacts a failover needs.',
-			fix: 'Set YOAL_OBJECT_STORE=r2 (or another external S3 store) and its R2_* keys in yoal.env, restart the control plane, then re-run the preflight.',
+			fix: 'Pick an external store in Settings → High availability → Store and steering (it is tested and the objects are copied before the switch), then re-run the preflight.',
 		});
 	} else if (!store.s3 && store.kind !== 'azure' && store.kind !== 'gcs') {
 		findings.push({
@@ -43,7 +43,7 @@ export function haFindings(ctx: CoreContext, profile: HaProfile): HaFinding[] {
 			severity: 'warning',
 			title: 'The platform store kind is unknown',
 			detail: `The store reports kind "${store.kind}" but no S3 coordinates, so the registry cannot use it directly.`,
-			fix: 'Check YOAL_OBJECT_STORE and the matching credentials in yoal.env.',
+			fix: 'Check the store in Settings → High availability → Store and steering.',
 		});
 	}
 
@@ -146,7 +146,7 @@ export function haBlockers(ctx: CoreContext, profile: HaProfile): HaFinding[] {
 
 /** How each W12 finding's fix is applied, for the `HaCheck` shape (HA-PLAN W14). */
 const FINDING_FIX_KINDS: Readonly<Record<HaFinding['key'], HaCheckFixKind>> = {
-	'platform-store': 'env',
+	'platform-store': 'setting',
 	'registry-storage': 'setting',
 	identity: 'setting',
 	mail: 'setting',

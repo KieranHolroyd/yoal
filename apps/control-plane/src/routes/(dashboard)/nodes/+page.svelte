@@ -42,6 +42,7 @@
 	import { formatBytes, formatDateTime, formatRelative } from '../_lib/format.js';
 	import { NODE_ROLE_ORDER, nodeRoleCopy } from '../_lib/node-roles.js';
 	import AddNodeDialog from './_components/AddNodeDialog.svelte';
+	import DrainPanel from './_components/DrainPanel.svelte';
 	import EditNodeDialog from './_components/EditNodeDialog.svelte';
 	import RecentRollouts from './_components/RecentRollouts.svelte';
 	import RolloutPanel from './_components/RolloutPanel.svelte';
@@ -204,9 +205,12 @@
 	);
 
 	// Follow a running update: the agent restarts on the new version within a minute or two.
+	// A drain in progress refreshes too, so its list follows the moves (D271).
 	const updating = $derived(
 		!data.denied &&
-			(data.activeRollout !== null || data.nodes.some((node) => node.update?.status === 'pending'))
+			(data.activeRollout !== null ||
+				data.nodes.some((node) => node.update?.status === 'pending') ||
+				Object.values(data.drainReports).some((report) => !report.clear))
 	);
 	$effect(() => {
 		if (!updating) return;
@@ -432,6 +436,9 @@
 					</Card.Header>
 
 					<Card.Content class="space-y-4">
+						{#if data.drainReports[node.id]}
+							<DrainPanel report={data.drainReports[node.id]!} />
+						{/if}
 						{#if update.kind === 'pending'}
 							<p class="flex items-start gap-1.5 text-xs text-muted-foreground">
 								{#if update.stale}

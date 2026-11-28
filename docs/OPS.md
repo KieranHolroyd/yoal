@@ -867,10 +867,12 @@ node (HA-PLAN H28). It is off by default, and turning it on is refusal-first. Th
 **Settings → High availability** and `GET /api/v1/ha/profile`. `yoal ha init|preflight` (W14,
 §3.11) are the guided path on top of these.
 
-1. **External platform object store.** `YOAL_OBJECT_STORE` must not be `local`. Set `r2` (or
-   another external S3 store) and its `R2_*` keys in `/etc/yoal/yoal.env`, then restart the control
-   plane. The store holds releases, uploads, Litestream replicas and backups; a local store loses
-   all of them with the control host.
+1. **External platform object store.** `YOAL_OBJECT_STORE` must not be `local`. Choose R2/S3,
+   Azure Blob or GCS in **Settings → High availability → Store and steering** (D270, §4.3.1). The
+   helper tests the new store before it writes anything, can copy every existing object across
+   (on by default; nothing is deleted from the old store), and restarts the control plane. The
+   store holds releases, uploads, Litestream replicas and backups; a local store loses all of
+   them with the control host.
 2. **Registry blobs off the node.** Settings → Registry → Storage → **The platform object store**
    (or an external S3 endpoint). Blobs then live under `/zot` in the platform bucket, and the
    registry can move to another node without copying data. Azure/GCS platform stores cannot back
@@ -881,8 +883,8 @@ node (HA-PLAN H28). It is off by default, and turning it on is refusal-first. Th
    old digest afterwards.
 3. **Agents spool telemetry to disk.** Every agent keeps buckets in a bounded spool under
    `<YOAL_DATA_DIR>/telemetry-spool` when the control plane is unreachable. The defaults are 5,000
-   buckets and 32 MiB; raise them with `YOAL_TELEMETRY_SPOOL_BUCKETS` and
-   `YOAL_TELEMETRY_SPOOL_BYTES` (bytes) on nodes that must ride out long outages. Past the bound
+   buckets and 32 MiB; raise them in **Settings → Server → Nodes** (spool buckets / spool bytes,
+   §4.3.1) on nodes that must ride out long outages. Past the bound
    the oldest minutes are dropped and shaded on the traffic chart as a gap; the spool counters are
    on `/metrics` (`yoal_agent_telemetry_spool_*`). Update every agent to this release: an older
    agent has only the in-memory buffer.
@@ -2021,7 +2023,7 @@ It works like the update button. The control plane can't write `/etc/yoal`, so:
    `YOAL_ALERT_DISCORD_WEBHOOK YOAL_ALERT_SLACK_WEBHOOK YOAL_ALERT_TELEGRAM_BOT_TOKEN/CHAT_ID YOAL_ALERT_NTFY_URL/TOKEN`, and
    (Settings → Assistant, optional) `YOAL_ASSISTANT_PROVIDER/BASE_URL/MODEL/API_KEY`, and
    (Settings → System) the toggle list in `packages/contracts/src/system-settings.ts`, whose values
-   must be exactly `0` or `1`. A toggle moved back to its default is removed from the file rather
+   must be exactly `0` or `1`, and the Settings → Server and object-store keys of §4.3.1. A toggle moved back to its default is removed from the file rather
    than pinned. Values are pattern-checked (single line; nothing that could change the meaning of
    `litestream.yml`, which expands `${VAR}` before parsing).
 4. It saves the old file as `yoal.env.previous`, writes the new one (`root:yoal 0640`), and
@@ -2061,6 +2063,69 @@ owner gate and the same tests before saving, but there is no root helper. Values
 `<YOAL_DATA_DIR>/platform-settings.json` (`.data/`, gitignored, `0600`). `config.ts` loads that file
 over the shell environment at startup, so restart the dev server to apply. Litestream and the
 restore drill only run on an installed server.
+
+### 4.3.1 Every other setting from the dashboard (D270)
+
+Every `yoal.env` and `agent.env` value an operator might change has a dashboard home. The rest
+are bootstrap or plumbing values that only the installer writes (listed at the end).
+
+| Where | What it writes |
+|---|---|
+| **Settings → Server** | `yoal.env`, through the same helper and revert as §4.3. **Sign-in:** `GITHUB_CLIENT_ID/SECRET`, `GITLAB_CLIENT_ID/SECRET/ISSUER` (each id and secret pair is saved together or not at all), `YOAL_SSO_DEFAULT_ROLE`. **Certificates:** `YOAL_ACME_CA`, `YOAL_CLOUDFLARE_ZONE_ID/NAME`. **Platform:** `YOAL_EDGE_NODE_ID`, `YOAL_STORAGE_OBJECT_MAX_BYTES`, `YOAL_CLOUD_SHELL_IMAGE`, `YOAL_VAPID_SUBJECT`, `YOAL_REPO`, `YOAL_RELEASE_CHANNEL`. **High availability:** `YOAL_CONTROL_ADDRESSES` (`nodeId=url`, comma-separated). Registry: `packages/contracts/src/platform-settings.ts`. |
+| **Settings → System** | The 0/1 toggles (§4.3), now also `YOAL_STEP_UP`, `YOAL_ASSISTANT_DISABLED` and `YOAL_DB_MEMBER_SELF_FENCING`. |
+| **Settings → High availability → Store and steering** | The platform object store: `YOAL_OBJECT_STORE` with `R2_*` (plus `R2_REGION`, `R2_PATH_STYLE`), `YOAL_AZURE_*` or `YOAL_GCS_*`. A GCS key is uploaded as a file; the helper writes it to `/etc/yoal/gcs-credentials.json` (`root:yoal 0640`) and sets `YOAL_GCS_CREDENTIALS_FILE`. The VIP, webhook and DNS-failover steering settings are kept in the database (`ha:steering_*`, secrets sealed), so a change takes effect without a restart. The `YOAL_VIP_*`, `YOAL_STEERING_WEBHOOK_*` and `YOAL_DNS_FAILOVER_*` env values still work. They are shown as "from the environment" until the first save from the dashboard. |
+| **Settings → Server → Nodes** | Each node's `agent.env` (below). |
+
+**Switching the object store** (`object-store` request): the helper first opens the new store in a
+child process and writes, reads and deletes a probe object. With **Copy existing objects** (the
+default), it then copies every object that is missing or has a different size. It never deletes
+anything from either store. Then it writes `yoal.env` and restarts the control plane, with the
+usual 60 s revert. After the restart it runs a second copy pass, for anything written during the
+switch. A dev server refuses the switch (409), because it has no helper.
+
+**Standby control planes follow the primary.** The primary records the dashboard-managed part of
+its `yoal.env` in the database, sealed (`platform:env`, with the GCS key file and the
+`controlConfigDigest`). Database replication carries the record to each standby. Once a minute,
+a standby compares the record with its own file. If they differ, it queues a `sync` request: the
+helper writes only those keys and restarts the standby, with the same revert. The standby records
+each digest it tries in `<YOAL_DATA_DIR>/platform-env-sync.json`, so a failed record is not
+retried in a restart loop. The next change on the primary is tried again. Promotion evidence
+compares the recorded digest, so after a dashboard change a standby is not reported as drifted.
+
+**Node settings (`agent.env`).** Settings → Server → Nodes holds a fleet default and per-node
+overrides, sealed in the settings table (`node-env:fleet`, `node-env:node:<id>`):
+
+- Agent: `YOAL_CADDY_LISTEN`, `YOAL_CERT_PROBE_ADDR`, `YOAL_LOG_DRAIN(_INTERVAL_MS)`,
+  `YOAL_TELEMETRY_SPOOL_BYTES/BUCKETS`, `YOAL_WORKLOAD_HEALTH_TIMEOUT_MS`, `YOAL_ACCESS_CACHE_MS`.
+- Builds: `YOAL_BUILDER_TIMEOUT_SECONDS/MEMORY_MAX/CPU_QUOTA/POLL_MS/IDLE_POLL_MS`,
+  `YOAL_GIT_TOKEN(_HOSTS)`, and `YOAL_GIT_SSH_KEY` / `YOAL_GIT_SSH_KNOWN_HOSTS`. The last two are
+  written as files: `/etc/yoal/git-ssh-key` and `/etc/yoal/git-known-hosts`.
+- Pipelines: `YOAL_PIPELINES`, `YOAL_PIPELINE_MAX_JOBS/POLL_MS/LABELS/ISOLATION/RUNNER_NAME/CONTROL_URL`.
+
+The agent-read flags from Settings → System (`YOAL_FEATURE_PLATFORM_LOGS`, `EDGE_REQUEST_LOGS`,
+`OTLP_LOGS`, `PITR`) are copied to every node automatically.
+
+Desired state carries only a digest (`nodeEnv`). It is sent only to agents that declare the
+`node-env` capability, and only once something has been set. When the digest changes, the agent
+fetches `/api/agent/node-env` and passes the values to its helper's `/v1/agent-env`. The helper
+validates each key again with its own rules, refuses `"`, `\`, `$`, backticks and newlines, and
+writes only the keys it manages, keeping the file's owner and mode. Then it restarts the builder
+and the agent. If the agent is not active 30 s later, the helper puts the previous file back.
+The node reports `applied`, `reverted`, `rejected` or `unchanged` in its heartbeat, and the card
+shows that report. Like the standby sync, a digest is tried once. An agent from before this
+release ignores the digest, so its `agent.env` stays as it is.
+
+**Env-only by design.** These values are never offered in the dashboard:
+
+- Secrets the dashboard depends on: the master key, `BETTER_AUTH_SECRET`,
+  `YOAL_SITE_COOKIE_SECRET`, `YOAL_OBJECT_STORE_SECRET` (rotate the master key with §11), and the
+  setup token.
+- Identity and plumbing: `YOAL_DATA_DIR`, sockets and loopback ports (`SOCKET_PATH`,
+  `YOAL_*_SOCKET`, `YOAL_*_PORT`), `YOAL_NODE_ID/TOKEN`, `YOAL_CONTROL_URL`, and the
+  `CONTROL_STANDBY` role, which `yoal ha` sets.
+- Values with their own flows: the platform origin and content domain (Settings → Domains, §3.7),
+  the ACME email and Cloudflare token (Settings → Domains), and R2 backups (Settings → Backups).
+- Development-only switches: `YOAL_DEV_*`, `YOAL_STORAGE_GATEWAY_URL`.
 
 ---
 
