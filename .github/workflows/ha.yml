@@ -16,7 +16,7 @@ name: HA
 #
 # Actions are pinned by commit SHA (the tag is in the comment beside each).
 #
-# No secrets: the lab is self-contained (its own control plane, MinIO and a throwaway owner).
+# No secrets: the lab is self-contained (its own control plane, RustFS and a throwaway owner).
 # Invariant tests are never retried (CLUSTERING §19.5 flake policy): a second-attempt pass is a fail.
 
 on:

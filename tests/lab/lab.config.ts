@@ -44,12 +44,14 @@ export const LAB = {
 	] satisfies LabNode[],
 	s3lab: {
 		/**
-		 * MinIO RELEASE.2025-09-07T16-13-09Z, pinned by digest: MinIO no longer publishes release
-		 * tags to registries (quay refuses the tag; the digest still resolves).
+		 * RustFS 1.0.4, the engine Yoal's own object storage runs, pinned to the digest the helper
+		 * runs (`STORAGE_ENGINES` in apps/helper/src/validate.ts). It passes the W3 conformance suite,
+		 * conditional writes and contention included (tests/object-store). MinIO, used before, is
+		 * archived and its images and binaries are gone.
 		 */
-		minioImage: 'quay.io/minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e',
-		minioVersion: 'RELEASE.2025-09-07T16-13-09Z',
-		minioIp: '172.30.147.21',
+		s3Image: 'docker.io/rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2',
+		s3Version: 'RustFS 1.0.4',
+		s3Ip: '172.30.147.21',
 		proxyIp: '172.30.147.20',
 		s3Port: 9000,
 		controlPort: 9001,

@@ -259,7 +259,7 @@ say(`fill-disk (path mode) on ${node.name}`);
 }
 
 // 7. block-arbiter: s3lab unreachable from this node only.
-const s3 = `http://${LAB.s3lab.proxyIp}:${LAB.s3lab.s3Port}/minio/health/live`;
+const s3 = `http://${LAB.s3lab.proxyIp}:${LAB.s3lab.s3Port}/health`;
 await verify(
 	'block-arbiter',
 	{ endpoints: [{ cidr: LAB.s3lab.proxyIp, port: LAB.s3lab.s3Port }], action: 'reject', durationS: 6 },

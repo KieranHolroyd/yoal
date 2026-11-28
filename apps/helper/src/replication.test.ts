@@ -105,7 +105,7 @@ describe('replica unit', () => {
 			dataDir: `/var/lib/yoal-workloads/${REPLICA}`,
 			replica: { linkDir: `/var/lib/yoal/agent/replication/${REPLICA}`, scriptPath: `/run/yoal-workloads/${REPLICA}/replica-start.sh` },
 		});
-		expect(unit).toContain('Entrypoint=/usr/local/bin/yoal-replica-start');
+		expect(unit).toContain('PodmanArgs="--entrypoint=/usr/local/bin/yoal-replica-start"');
 		expect(unit).toMatch(new RegExp(`^Exec="${SLOT}" "postgres" `, 'm'));
 		expect(unit).toContain('"hot_standby=on"');
 		expect(unit).toContain(`"primary_slot_name=${SLOT}"`);

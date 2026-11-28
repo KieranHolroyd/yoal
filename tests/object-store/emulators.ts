@@ -1,7 +1,7 @@
 /**
  * Local object-store emulators for the W3 conformance suite (HA-PLAN W3; HA Wave 1 lane E).
  *
- *   bun tests/object-store/emulators.ts up     # start MinIO, Azurite and fake-gcs-server
+ *   bun tests/object-store/emulators.ts up     # start RustFS, Azurite and fake-gcs-server
  *   bun tests/object-store/emulators.ts env    # print their endpoints as JSON
  *   bun tests/object-store/emulators.ts down   # remove them
  *
@@ -16,29 +16,33 @@ import { join } from 'node:path';
 import { freePort } from '../e2e/lib/containers.ts';
 
 export const EMULATOR_IMAGES = {
-	/** RELEASE.2025-09-07T16-13-09Z, pinned by digest (quay no longer serves the tag anonymously). */
-	minio: 'quay.io/minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e',
+	/**
+	 * The S3 emulator: RustFS 1.0.4, the engine Yoal's own object storage runs, pinned to the digest
+	 * the helper runs (`STORAGE_ENGINES` in apps/helper/src/validate.ts). MinIO's community images
+	 * and binaries are gone (the project is archived), so it can no longer be pulled.
+	 */
+	rustfs: 'docker.io/rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2',
 	azurite: 'mcr.microsoft.com/azure-storage/azurite:3.35.0',
 	gcs: 'fsouza/fake-gcs-server:1.52.2',
 } as const;
 
 export const EMULATOR_CONTAINERS = {
-	minio: 'yoal-w1-e-minio',
+	rustfs: 'yoal-w1-e-rustfs',
 	azurite: 'yoal-w1-e-azurite',
 	gcs: 'yoal-w1-e-gcs',
 } as const;
 
 export type EmulatorName = keyof typeof EMULATOR_CONTAINERS;
 
-/** MinIO root credentials for this throwaway container. */
-export const MINIO_ACCESS_KEY = 'yoalw1eminio';
-export const MINIO_SECRET_KEY = 'yoal-w1-e-minio-not-a-secret';
+/** RustFS root credentials for this throwaway container. */
+export const S3_ACCESS_KEY = 'yoalw1erustfs';
+export const S3_SECRET_KEY = 'yoal-w1-e-rustfs-not-a-secret';
 /** Azurite's documented development account (a public, well-known key). */
 export const AZURITE_ACCOUNT = 'devstoreaccount1';
 export const AZURITE_ACCOUNT_KEY = 'Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==';
 
 export interface EmulatorEndpoints {
-	minio?: string;
+	rustfs?: string;
 	azurite?: string;
 	gcs?: string;
 }
@@ -75,21 +79,27 @@ async function startOne(name: EmulatorName): Promise<string> {
 	await run(['rm', '-fv', container], false);
 	const port = await freePort();
 	const common = ['run', '-d', '--name', container, '--label', 'yoal.w1e=true', '--memory', '512m'];
-	if (name === 'minio') {
+	if (name === 'rustfs') {
 		await run([
 			...common,
 			'-p',
 			`127.0.0.1:${port}:9000`,
 			'-e',
-			`MINIO_ROOT_USER=${MINIO_ACCESS_KEY}`,
+			`RUSTFS_ACCESS_KEY=${S3_ACCESS_KEY}`,
 			'-e',
-			`MINIO_ROOT_PASSWORD=${MINIO_SECRET_KEY}`,
-			EMULATOR_IMAGES.minio,
-			'server',
-			'/data',
+			`RUSTFS_SECRET_KEY=${S3_SECRET_KEY}`,
+			'-e',
+			'RUSTFS_VOLUMES=/data',
+			'-e',
+			'RUSTFS_ADDRESS=:9000',
+			'-e',
+			'RUSTFS_CONSOLE_ENABLE=false',
+			'--tmpfs',
+			'/data:rw,size=256m,mode=1777',
+			EMULATOR_IMAGES.rustfs,
 		]);
 		const url = `http://127.0.0.1:${port}`;
-		await waitHttp(`${url}/minio/health/ready`, (status) => status === 200, 'MinIO');
+		await waitHttp(`${url}/health`, (status) => status === 200, 'RustFS');
 		return url;
 	}
 	if (name === 'azurite') {
@@ -132,14 +142,14 @@ async function startOne(name: EmulatorName): Promise<string> {
 	return url;
 }
 
-export async function startEmulators(names: EmulatorName[] = ['minio', 'azurite', 'gcs']): Promise<EmulatorEndpoints> {
+export async function startEmulators(names: EmulatorName[] = ['rustfs', 'azurite', 'gcs']): Promise<EmulatorEndpoints> {
 	const endpoints: EmulatorEndpoints = { ...readEmulatorState() };
 	for (const name of names) endpoints[name] = await startOne(name);
 	writeFileSync(STATE_FILE, `${JSON.stringify(endpoints, null, 2)}\n`);
 	return endpoints;
 }
 
-export async function stopEmulators(names: EmulatorName[] = ['minio', 'azurite', 'gcs']): Promise<void> {
+export async function stopEmulators(names: EmulatorName[] = ['rustfs', 'azurite', 'gcs']): Promise<void> {
 	for (const name of names) await run(['rm', '-fv', EMULATOR_CONTAINERS[name]], false);
 	const remaining = { ...readEmulatorState() };
 	for (const name of names) delete remaining[name];
@@ -159,7 +169,7 @@ export function readEmulatorState(): EmulatorEndpoints {
 
 function namesFrom(args: string[]): EmulatorName[] {
 	const picked = args.filter((arg): arg is EmulatorName => arg in EMULATOR_CONTAINERS);
-	return picked.length ? picked : ['minio', 'azurite', 'gcs'];
+	return picked.length ? picked : ['rustfs', 'azurite', 'gcs'];
 }
 
 if (import.meta.main) {
@@ -168,7 +178,7 @@ if (import.meta.main) {
 	else if (command === 'down') await stopEmulators(namesFrom(rest));
 	else if (command === 'env') console.log(JSON.stringify(readEmulatorState(), null, 2));
 	else {
-		console.error('usage: bun tests/object-store/emulators.ts up|down|env [minio] [azurite] [gcs]');
+		console.error('usage: bun tests/object-store/emulators.ts up|down|env [rustfs] [azurite] [gcs]');
 		process.exit(2);
 	}
 }

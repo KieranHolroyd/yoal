@@ -147,7 +147,7 @@ describe('kubernetes profile', () => {
 		expect(unit).toContain('UserNS=auto:size=65536');
 		expect(unit).toContain('/k3s:/var/lib/rancher/k3s:U');
 		expect(unit).toContain('/kubelet:/var/lib/kubelet:U');
-		expect(unit).toContain('Entrypoint=/etc/yoal/k8s/entrypoint.sh');
+		expect(unit).toContain('PodmanArgs="--entrypoint=/etc/yoal/k8s/entrypoint.sh"');
 		expect(unit).toContain('Volume=/run/yoal-workloads/km_server1/k8s/meminfo:/proc/meminfo:ro');
 		expect(unit).toContain('Restart=always');
 		expect(unit).toContain('PodmanArgs=--oom-score-adj=-999');

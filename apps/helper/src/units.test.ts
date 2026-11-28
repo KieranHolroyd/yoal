@@ -237,7 +237,7 @@ describe('container unit', () => {
 		expect(unit).toContain('WantedBy=default.target');
 		// Every container joins the shared network, so it can reach databases by alias.
 		expect(unit).toContain('Network=yoal-workloads.network');
-		expect(unit).not.toContain('NetworkAlias=');
+		expect(unit).not.toContain('--network-alias=');
 		expect(unit).not.toContain('User=');
 	});
 
@@ -256,15 +256,15 @@ describe('container unit', () => {
 			secretsDir: null,
 		};
 		const unit = renderContainerUnit(base);
-		expect(unit).toContain('AddHost=db-db_1:10.89.0.1');
+		expect(unit).toContain('PodmanArgs="--add-host=db-db_1:10.89.0.1"');
 		// The Quadlet section, where Podman reads it; one line per attachment, never free text.
-		expect(unit.indexOf('AddHost=')).toBeGreaterThan(unit.indexOf('[Container]'));
-		expect(unit.indexOf('AddHost=')).toBeLessThan(unit.indexOf('EnvironmentFile='));
+		expect(unit.indexOf('--add-host=')).toBeGreaterThan(unit.indexOf('[Container]'));
+		expect(unit.indexOf('--add-host=')).toBeLessThan(unit.indexOf('EnvironmentFile='));
 		const off = renderContainerUnit({
 			...base,
 			workload: workload({ runtime: 'container', release: null, image: 'ghcr.io/acme/app:1.2.3', socketActivation: false }),
 		});
-		expect(off).not.toContain('AddHost=');
+		expect(off).not.toContain('--add-host=');
 	});
 
 	test('a stop timeout is rendered only when the app sets one', () => {
@@ -395,7 +395,7 @@ describe('database unit', () => {
 			'User=70:70',
 			'PublishPort=127.0.0.1:15432:5432',
 			'Network=yoal-workloads.network',
-			'NetworkAlias=db-0123456789abcdef0123456789abcdef',
+			'PodmanArgs="--network-alias=db-0123456789abcdef0123456789abcdef"',
 			`EnvironmentFile=/run/yoal-workloads/${DB_ID}/env`,
 			`Volume=/var/lib/yoal-workloads/${DB_ID}:/data:Z`,
 			'Tmpfs=/var/run/postgresql:rw,size=8m,mode=1777',
@@ -526,7 +526,7 @@ describe('database pooler unit', () => {
 			userlistPath: '/run/yoal-workloads/db_abc123/pgbouncer-users.txt',
 		});
 		expect(unit).toContain('PublishPort=127.0.0.1:16432:6432');
-		expect(unit).toContain('NetworkAlias=db-abc123-pool');
+		expect(unit).toContain('PodmanArgs="--network-alias=db-abc123-pool"');
 		expect(unit).toContain('pgbouncer.ini:ro,Z');
 		expect(unit).toContain('DropCapability=all');
 		expect(unit).toContain('MemoryMax=64M');
@@ -605,7 +605,7 @@ describe('storage unit', () => {
 			'User=10001:10001',
 			'PublishPort=127.0.0.1:19003:9000',
 			'Network=yoal-workloads.network',
-			'NetworkAlias=s3-fedcba9876543210fedcba9876543210',
+			'PodmanArgs="--network-alias=s3-fedcba9876543210fedcba9876543210"',
 			`EnvironmentFile=/run/yoal-workloads/${ST_ID}/env`,
 			`Volume=/var/lib/yoal-workloads/${ST_ID}:/data:Z`,
 			'Tmpfs=/tmp:rw,size=64m',
@@ -818,7 +818,7 @@ describe('engine database units (D95)', () => {
 			dataDir: '/var/lib/x',
 		});
 		expect(unit).toContain('Image=docker.io/library/mysql:8.4');
-		expect(unit).not.toContain('Entrypoint=');
+		expect(unit).not.toContain('--entrypoint=');
 		expect(unit).toContain(
 			'Exec="mysqld" "--datadir=/data/mysql" "--innodb-buffer-pool-size=400M" "--performance-schema=OFF" "--mysqlx=OFF" "--skip-name-resolve" "--host-cache-size=0"',
 		);
@@ -875,7 +875,7 @@ describe('engine database units (D95)', () => {
 		expect(unit).toContain('Image=docker.io/clickhouse/clickhouse-server:26.8');
 		// No Exec: the entrypoint creates the database on first start, then runs the server.
 		expect(unit).not.toContain('Exec=');
-		expect(unit).not.toContain('Entrypoint=');
+		expect(unit).not.toContain('--entrypoint=');
 		expect(unit).toContain('User=101:101');
 		expect(unit).toContain('PublishPort=127.0.0.1:15432:8123');
 		expect(unit).toContain('Volume=/var/lib/x:/data:Z');

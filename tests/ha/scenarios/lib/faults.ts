@@ -78,13 +78,13 @@ export class Faults {
 				id = result.body?.fault?.id ?? null;
 				detail.cidrs = peers.length;
 				detail.durationS = durationS;
-				// Proof from inside: the node can reach neither s3lab, nor MinIO, nor the control node.
+				// Proof from inside: the node can reach neither s3lab, nor the S3 store behind it, nor the control node.
 				const probe = (argv: string[]) => exec(box, argv, { allowFailure: true }).code;
-				const s3 = probe(['curl', '-s', '-o', '/dev/null', '--max-time', '3', `http://${LAB.s3lab.proxyIp}:${LAB.s3lab.s3Port}/minio/health/live`]);
-				const minio = probe(['curl', '-s', '-o', '/dev/null', '--max-time', '3', `http://${LAB.s3lab.minioIp}:${LAB.s3lab.s3Port}/minio/health/live`]);
+				const s3 = probe(['curl', '-s', '-o', '/dev/null', '--max-time', '3', `http://${LAB.s3lab.proxyIp}:${LAB.s3lab.s3Port}/health`]);
+				const store = probe(['curl', '-s', '-o', '/dev/null', '--max-time', '3', `http://${LAB.s3lab.s3Ip}:${LAB.s3lab.s3Port}/health`]);
 				const control = probe(['ping', '-c', '1', '-W', '1', LAB.nodes[0]!.ip]);
-				detail.check = { s3lab: s3, minio, control };
-				if (s3 === 0 || minio === 0 || (node !== LAB.nodes[0]!.name && control === 0))
+				detail.check = { s3lab: s3, store, control };
+				if (s3 === 0 || store === 0 || (node !== LAB.nodes[0]!.name && control === 0))
 					throw new Error(`the partition left ${node} able to reach the lab: ${JSON.stringify(detail.check)}`);
 				break;
 			}

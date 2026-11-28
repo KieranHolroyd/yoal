@@ -46,4 +46,6 @@ jobs:
         run: |
           sudo apt-get install -y fuse3
           cargo test --tests --no-run
-          sudo -E env "PATH=$PATH" cargo test --test mount --test cluster --test failover --test sync
+          # sudo drops the environment (-E is refused on the runner): hand root the runner's toolchain.
+          sudo env "PATH=$PATH" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" \
+            cargo test --test mount --test cluster --test failover --test sync

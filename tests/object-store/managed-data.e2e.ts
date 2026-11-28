@@ -2,7 +2,7 @@
  * W3 managed-data e2e: a real `pg_dump -Fc` artifact goes through every object-store backend and
  * restores into Postgres (HA-PLAN §4 W3 exit criterion; Wave 1 lane E).
  *
- *   bun tests/object-store/managed-data.e2e.ts [minio] [azurite] [gcs] [--keep]
+ *   bun tests/object-store/managed-data.e2e.ts [rustfs] [azurite] [gcs] [--keep]
  *
  * Starts the pinned emulators (`emulators.ts`) and one disposable Postgres 17 container, seeds a
  * deterministic fixture, dumps it, streams the dump into each backend with `putStream`, streams it
@@ -19,11 +19,11 @@ import { ContainerRuntime, detectEngine, freePort, waitFor, type Engine } from '
 import { readEmulatorState, startEmulators, stopEmulators, type EmulatorName } from './emulators.ts';
 import { azuriteSubject } from './subjects/azurite.ts';
 import { gcsSubject } from './subjects/gcs.ts';
-import { minioSubject } from './subjects/minio.ts';
+import { rustfsSubject } from './subjects/rustfs.ts';
 
 const args = process.argv.slice(2);
 const keep = args.includes('--keep');
-const all: EmulatorName[] = ['minio', 'azurite', 'gcs'];
+const all: EmulatorName[] = ['rustfs', 'azurite', 'gcs'];
 const picked = all.filter((name) => args.includes(name));
 const names = picked.length ? picked : all;
 
@@ -52,7 +52,7 @@ function assert(condition: unknown, message: string): asserts condition {
 }
 
 async function subjectFor(name: EmulatorName, endpoint: string): Promise<ConformanceSubject> {
-	if (name === 'minio') return minioSubject(endpoint);
+	if (name === 'rustfs') return rustfsSubject(endpoint);
 	if (name === 'azurite') return azuriteSubject(endpoint);
 	return gcsSubject(endpoint);
 }

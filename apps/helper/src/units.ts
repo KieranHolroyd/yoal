@@ -178,7 +178,7 @@ export function renderPoolerUnit(options: {
 	lines.push('User=70:70');
 	lines.push(`PublishPort=127.0.0.1:${workload.pooler.port}:6432`);
 	lines.push(`Network=${networkUnitName(workloadNetworkName(workload))}`);
-	lines.push(`NetworkAlias=${databaseAlias(workload.id)}-pool`);
+	lines.push(podmanArg('network-alias', `${databaseAlias(workload.id)}-pool`));
 	lines.push(`Volume=${options.configPath}:/etc/pgbouncer/pgbouncer.ini:ro,Z`);
 	lines.push(`Volume=${options.userlistPath}:/etc/pgbouncer/userlist.txt:ro,Z`);
 	// The database container mounts the same TLS directory: shared label (`z`), never private.
@@ -844,6 +844,16 @@ function quoteExecArg(arg: string): string {
 }
 
 /**
+ * A container option Quadlet only learned in Podman 5 (`NetworkAlias=`, `AddHost=`,
+ * `Entrypoint=`), written as `PodmanArgs=`, which Podman 4.4 and later understand too. Ubuntu
+ * 24.04 ships Podman 4.9, whose Quadlet drops the whole file over one unknown key, so the unit
+ * never exists and every start fails with "Unit … not found".
+ */
+export function podmanArg(flag: 'network-alias' | 'add-host' | 'entrypoint', value: string): string {
+	return `PodmanArgs=${quoteExecArg(`--${flag}=${value}`)}`;
+}
+
+/**
  * Quadlet `.container`. Quadlet turns this into `yoal-workload-<id>.service`; the `[Service]`
  * section carries the same slice/memory/CPU caps as a process unit.
  */
@@ -913,11 +923,11 @@ export function renderContainerUnit(options: ContainerUnitOptions): string {
 	else if (workload.ingress !== 'none' && options.publish !== null)
 		lines.push(`PublishPort=127.0.0.1:${workload.port}:${workload.port}`);
 	lines.push(`Network=${networkUnitName(workloadNetworkName(workload))}`);
-	for (const alias of options.networkAliases ?? []) lines.push(`NetworkAlias=${alias}`);
+	for (const alias of options.networkAliases ?? []) lines.push(podmanArg('network-alias', alias));
 	// HA-PLAN H24: `db-<id>` resolves to the node's container gateway, where the agent's endpoint
 	// forwarder listens, wherever the database runs. Both fields were validated by `parseAddHosts`;
 	// an /etc/hosts entry wins over the network's DNS alias for the same name.
-	for (const entry of workload.addHosts ?? []) lines.push(`AddHost=${entry.host}:${entry.address}`);
+	for (const entry of workload.addHosts ?? []) lines.push(podmanArg('add-host', `${entry.host}:${entry.address}`));
 	lines.push(`EnvironmentFile=${options.envFile}`);
 	// Container root is not host root: every container gets its own range of the `containers`
 	// subordinate ids (see userns.ts), so uid 0 inside maps to an unprivileged host uid. `U` hands
@@ -1177,7 +1187,7 @@ export function renderDatabaseUnit(options: DatabaseUnitOptions): string {
 	// the primary, and it archives itself once promoted (HA-PLAN W10).
 	// A replica starts through the helper's standby script, which runs pg_basebackup on first
 	// start and then execs the same entrypoint with the slot name stripped (replication.ts).
-	lines.push(`Entrypoint=${replica ? REPLICA_START_SCRIPT : '/usr/local/bin/docker-entrypoint.sh'}`);
+	lines.push(podmanArg('entrypoint', replica ? REPLICA_START_SCRIPT : '/usr/local/bin/docker-entrypoint.sh'));
 	// Data checksums on a fresh initdb (W10, CLUSTERING §9.2). Existing data dirs already have a
 	// PG_VERSION, so the entrypoint ignores this and their files are untouched.
 	lines.push(`Environment=POSTGRES_INITDB_ARGS=${POSTGRES_INITDB_ARGS_CHECKSUMS}`);
@@ -1234,7 +1244,7 @@ export function renderDatabaseUnit(options: DatabaseUnitOptions): string {
 	lines.push(`User=${info.uid}:${info.gid}`);
 	lines.push(`PublishPort=127.0.0.1:${workload.port}:${info.containerPort}`);
 	lines.push(`Network=${networkUnitName(workloadNetworkName(workload))}`);
-	lines.push(`NetworkAlias=${databaseAlias(workload.id)}`);
+	lines.push(podmanArg('network-alias', databaseAlias(workload.id)));
 	lines.push(`EnvironmentFile=${options.envFile}`);
 	lines.push(`Volume=${options.dataDir}:/data:Z`);
 	// Shared label (`z`): a restore's one-shot containers mount the same config directory while
@@ -1289,7 +1299,7 @@ function renderEngineDatabaseUnit(lines: string[], options: DatabaseUnitOptions)
 	lines.push(`User=${info.uid}:${info.gid}`);
 	lines.push(`PublishPort=127.0.0.1:${workload.port}:${info.containerPort}`);
 	lines.push(`Network=${networkUnitName(workloadNetworkName(workload))}`);
-	lines.push(`NetworkAlias=${databaseAlias(workload.id)}`);
+	lines.push(podmanArg('network-alias', databaseAlias(workload.id)));
 	lines.push(`EnvironmentFile=${options.envFile}`);
 	lines.push(`Volume=${options.dataDir}:/data:Z`);
 	if (engine === 'valkey' || engine === 'redis') {
@@ -1349,7 +1359,7 @@ export function renderStorageUnit(options: DatabaseUnitOptions): string {
 	lines.push(`User=${info.uid}:${info.gid}`);
 	lines.push(`PublishPort=127.0.0.1:${workload.port}:${info.containerPort}`);
 	lines.push(`Network=${networkUnitName(workloadNetworkName(workload))}`);
-	lines.push(`NetworkAlias=${storageAlias(workload.id)}`);
+	lines.push(podmanArg('network-alias', storageAlias(workload.id)));
 	lines.push(`EnvironmentFile=${options.envFile}`);
 	lines.push(`Volume=${options.dataDir}:/data:Z`);
 	lines.push('Tmpfs=/tmp:rw,size=64m');
@@ -1502,7 +1512,7 @@ export function renderBrokerUnit(options: {
 	lines.push(`User=${info.uid}:${info.gid}`);
 	lines.push(`PublishPort=127.0.0.1:${workload.port}:${info.containerPort}`);
 	lines.push(`Network=${networkUnitName(workloadNetworkName(workload))}`);
-	lines.push(`NetworkAlias=${brokerAlias(workload.id)}`);
+	lines.push(podmanArg('network-alias', brokerAlias(workload.id)));
 	lines.push(`EnvironmentFile=${options.envFile}`);
 	lines.push(`Volume=${options.dataDir}:/data:Z`);
 	lines.push(`Volume=${options.serverConfigPath}:${BROKER_CONFIG_PATH}:ro,Z`);

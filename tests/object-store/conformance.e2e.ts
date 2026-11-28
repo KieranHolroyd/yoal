@@ -1,7 +1,7 @@
 /**
  * The W3 object-store conformance suite against local emulators (HA-PLAN W3; lane E exit 1).
  *
- *   bun tests/object-store/conformance.e2e.ts [minio] [azurite] [gcs] [--keep] [--json <file>]
+ *   bun tests/object-store/conformance.e2e.ts [rustfs] [azurite] [gcs] [--keep] [--json <file>]
  *
  * Starts the pinned emulators (`tests/object-store/emulators.ts`) unless `up` already started
  * them, runs `runObjectStoreConformance` against each through the production backends, prints
@@ -12,20 +12,20 @@
 import { writeFileSync } from 'node:fs';
 import { runObjectStoreConformance, type ConformanceReport, type ConformanceSubject } from '../../packages/core/src/object-store/conformance.ts';
 import { readEmulatorState, startEmulators, stopEmulators, type EmulatorName } from './emulators.ts';
-import { minioSubject } from './subjects/minio.ts';
+import { rustfsSubject } from './subjects/rustfs.ts';
 
 const args = process.argv.slice(2);
 const keep = args.includes('--keep');
 const jsonIndex = args.indexOf('--json');
 const jsonFile = jsonIndex >= 0 ? args[jsonIndex + 1] : undefined;
-const all: EmulatorName[] = ['minio', 'azurite', 'gcs'];
+const all: EmulatorName[] = ['rustfs', 'azurite', 'gcs'];
 const picked = all.filter((name) => args.includes(name));
 const names = picked.length ? picked : all;
 const writers = Number(process.env.YOAL_CONFORMANCE_WRITERS ?? 200);
 const generations = Number(process.env.YOAL_CONFORMANCE_GENERATIONS ?? 5);
 
 async function subjectFor(name: EmulatorName, endpoint: string): Promise<ConformanceSubject> {
-	if (name === 'minio') return minioSubject(endpoint);
+	if (name === 'rustfs') return rustfsSubject(endpoint);
 	if (name === 'azurite') return (await import('./subjects/azurite.ts')).azuriteSubject(endpoint);
 	return (await import('./subjects/gcs.ts')).gcsSubject(endpoint);
 }

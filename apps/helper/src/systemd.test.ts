@@ -568,7 +568,7 @@ describe('database profile', () => {
 		const quadlet = await fs.readFile(join(f.quadletDir, `yoal-workload-${DB_ID}.container`), 'utf8');
 		expect(quadlet).toContain('User=70:70');
 		expect(quadlet).toContain('PublishPort=127.0.0.1:15432:5432');
-		expect(quadlet).toContain('NetworkAlias=db-0123456789abcdef0123456789abcdef');
+		expect(quadlet).toContain('PodmanArgs="--network-alias=db-0123456789abcdef0123456789abcdef"');
 		expect(await fs.readFile(join(f.quadletDir, 'yoal-workloads.network'), 'utf8')).toContain('[Network]');
 
 		const env = await fs.readFile(join(f.runtimeDir, DB_ID, 'env'), 'utf8');
@@ -798,7 +798,7 @@ describe('storage profile', () => {
 		);
 		expect(quadlet).toContain('User=10001:10001');
 		expect(quadlet).toContain('PublishPort=127.0.0.1:19000:9000');
-		expect(quadlet).toContain('NetworkAlias=s3-fedcba9876543210fedcba9876543210');
+		expect(quadlet).toContain('PodmanArgs="--network-alias=s3-fedcba9876543210fedcba9876543210"');
 
 		const env = await fs.readFile(join(f.runtimeDir, ST_ID, 'env'), 'utf8');
 		expect(env).toBe(
@@ -1168,7 +1168,7 @@ describe('compose stacks (level 4)', () => {
 		const web = await fs.readFile(join(f.quadletDir, 'yoal-workload-wld_compose1--web.container'), 'utf8');
 		const db = await fs.readFile(join(f.quadletDir, 'yoal-workload-wld_compose1--db.container'), 'utf8');
 		expect(web).toContain('ContainerName=yoal-workload-wld_compose1--web');
-		expect(web).toContain('NetworkAlias=web');
+		expect(web).toContain('PodmanArgs="--network-alias=web"');
 		expect(web).toContain('PublishPort=127.0.0.1:30001:3000');
 		expect(web).toContain('Exec="nginx" "-g" "daemon off;"');
 		expect(web).toContain('After=yoal-workload-wld_compose1--db.service');
@@ -1176,7 +1176,7 @@ describe('compose stacks (level 4)', () => {
 		expect(web).toContain('Volume=');
 		expect(web).toContain(':/app/uploads:Z,U');
 		expect(db).not.toContain('PublishPort=');
-		expect(db).toContain('NetworkAlias=db');
+		expect(db).toContain('PodmanArgs="--network-alias=db"');
 		// Every service sees the stack's shared activation env plus its own plain env.
 		const webEnv = await fs.readFile(join(f.runtimeDir, 'wld_compose1', 'web', 'env'), 'utf8');
 		expect(webEnv).toContain('SHARED=yes');
@@ -1193,12 +1193,12 @@ describe('compose stacks (level 4)', () => {
 		await f.driver.apply(composeWorkload({ addHosts: hosts }), activation({ workloadId: 'wld_compose1' }));
 		const web = await fs.readFile(join(f.quadletDir, 'yoal-workload-wld_compose1--web.container'), 'utf8');
 		const db = await fs.readFile(join(f.quadletDir, 'yoal-workload-wld_compose1--db.container'), 'utf8');
-		expect(web).toContain('AddHost=db-db_1:10.89.0.1');
-		expect(db).toContain('AddHost=db-db_1:10.89.0.1');
+		expect(web).toContain('PodmanArgs="--add-host=db-db_1:10.89.0.1"');
+		expect(db).toContain('PodmanArgs="--add-host=db-db_1:10.89.0.1"');
 		// The same renderer with the field absent (flag off) emits no line at all.
 		await f.driver.apply(composeWorkload(), activation({ workloadId: 'wld_compose1' }));
 		const plain = await fs.readFile(join(f.quadletDir, 'yoal-workload-wld_compose1--web.container'), 'utf8');
-		expect(plain).not.toContain('AddHost=');
+		expect(plain).not.toContain('--add-host=');
 	});
 
 	test('removes every service unit and its container', async () => {

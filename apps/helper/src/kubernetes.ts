@@ -9,6 +9,7 @@ import {
 	workloadNetworkName,
 	type WorkloadDesired,
 } from './validate.ts';
+import { podmanArg } from './units.ts';
 
 /**
  * Managed Kubernetes machines (docs/KUBERNETES.md §5). Each k3s server or agent is a container
@@ -391,7 +392,7 @@ export function renderKubernetesUnit(options: KubernetesUnitOptions): string {
 	lines.push(`Image=${kubernetesReleaseImage(kubernetes.release)}`);
 	// cgroup v2 nesting (S1): the entrypoint moves k3s out of the container's root cgroup so the
 	// kubelet can delegate controllers to kubepods, as k3d does.
-	lines.push(`Entrypoint=${K3S_YOAL_DIR}/entrypoint.sh`);
+	lines.push(podmanArg('entrypoint', `${K3S_YOAL_DIR}/entrypoint.sh`));
 	lines.push(`Exec=${renderK3sArgs({ workload, kubernetes, authConfig: options.authConfig }).map(quoteExec).join(' ')}`);
 	lines.push(`HostName=${kubernetesMachineAlias(workload.id)}`);
 	if (server) {
@@ -403,7 +404,7 @@ export function renderKubernetesUnit(options: KubernetesUnitOptions): string {
 	if (kubernetes.overlayIp && options.machineNetworkUnit)
 		lines.push(`Network=${options.machineNetworkUnit}:ip=${kubernetes.overlayIp},interface_name=${KUBERNETES_MACHINE_IFACE}`);
 	lines.push(`Network=${options.networkUnit}`);
-	lines.push(`NetworkAlias=${kubernetesMachineAlias(workload.id)}`);
+	lines.push(podmanArg('network-alias', kubernetesMachineAlias(workload.id)));
 	lines.push(`EnvironmentFile=${options.envFile}`);
 	// k3s needs a writable /run and its own cgroup tree; containerd runs nested inside.
 	lines.push('Tmpfs=/run');

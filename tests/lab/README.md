@@ -24,7 +24,7 @@ One definition, [`lab.config.ts`](./lab.config.ts), and two forms of it.
 | `lab-b` | 172.30.147.12 | worker | `cloud-b` | `install --join`: agent, helper, Caddy, Podman |
 | `lab-c` | 172.30.147.13 | worker | `home` | as lab-b |
 | `lab-ctl` | 172.30.147.14 | worker | `ctl` | as lab-b; reserved for later control-plane standby and injection work |
-| `s3lab` | 172.30.147.20 (MinIO behind it at .21) | — | — | S3 with fault injection: the arbiter and backup target of later waves |
+| `s3lab` | 172.30.147.20 (RustFS behind it at .21) | — | — | S3 with fault injection: the arbiter and backup target of later waves |
 
 Every node runs the real control plane, agent and helper built from this checkout by the real
 installer (`scripts/install/main.ts`), and the four join one fleet over the managed WireGuard
@@ -35,7 +35,7 @@ systemd drop-in.
 **The container form** (this directory; what CI runs). Each node is a Debian 13 container with
 systemd as PID 1, privileged, with a private cgroup v2 namespace, on the `yoal-w0-net` bridge. Lab
 images, containers, volumes and the network are all named `yoal-w0-*` and labelled `yoal-w0=lab`;
-`lab down` removes only those (and the MinIO image only if `lab up` pulled it).
+`lab down` removes only those (and the RustFS image only if `lab up` pulled it).
 
 Built and verified on OrbStack (Docker 29, arm64, kernel 7.2) on macOS; `ha-integration` runs the
 same on `ubuntu-24.04`. OrbStack did not need the Lima fallback: systemd, nftables, `tc netem`,
@@ -155,9 +155,10 @@ form, a whole-VM skew is the alternative (`chronyd` off, `date -s`).
 
 ## s3lab
 
-[`s3lab/proxy.ts`](./s3lab/proxy.ts) forwards to MinIO RELEASE.2025-09-07T16-13-09Z (pinned by
-digest; MinIO no longer publishes release tags) and keeps the client's `Host`, so SigV4 still
-verifies and MinIO's own `If-Match`/`If-None-Match` CAS answers pass through. Rules inject:
+[`s3lab/proxy.ts`](./s3lab/proxy.ts) forwards to RustFS 1.0.4 (pinned by digest, the same image
+Yoal's object storage runs; MinIO, used before, is archived and its images are gone) and keeps the
+client's `Host`, so SigV4 still verifies and RustFS's own `If-Match`/`If-None-Match` CAS answers
+pass through. Rules inject:
 
 ```sh
 bun tests/lab/lab.ts s3 add '{"match":{"method":"PUT","conditional":true},"action":{"status":412},"count":3}'

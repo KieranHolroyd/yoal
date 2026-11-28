@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * s3lab: an S3-compatible endpoint for the HA lab (docs/HA-PLAN.md W1, CLUSTERING §19.3) that can
- * misbehave on demand. It forwards every request to a pinned MinIO and, when a rule matches,
+ * misbehave on demand. It forwards every request to a pinned RustFS and, when a rule matches,
  * answers instead with 412, 409, 5xx or 501, adds delay, or serves a stale read (the previous
  * version of an object with its old ETag), which is how a lease client meets a broken arbiter.
  *

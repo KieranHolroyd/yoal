@@ -118,7 +118,7 @@ describe('broker unit and config', () => {
 		expect(unit).toContain('Exec="nats-server" "--config" "/etc/yoal/broker.conf"');
 		expect(unit).toContain('User=4222:4222');
 		expect(unit).toContain('PublishPort=127.0.0.1:14222:4222');
-		expect(unit).toContain('NetworkAlias=mq-0123456789abcdef0123456789abcdef');
+		expect(unit).toContain('PodmanArgs="--network-alias=mq-0123456789abcdef0123456789abcdef"');
 		expect(unit).toContain(`Volume=/run/yoal-workloads/${MQ_ID}/broker.conf:/etc/yoal/broker.conf:ro,Z`);
 		expect(unit).toContain('Volume=/var/lib/yoal/mq:/data:Z');
 		for (const line of ['DropCapability=all', 'NoNewPrivileges=true', 'ReadOnly=true', 'MemoryMax=256M', 'CPUQuota=50%'])

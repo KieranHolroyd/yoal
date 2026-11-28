@@ -20,4 +20,6 @@ secret:
     name: Google API Key - commit://e59f795b1d47b02c0d5cb22895163b4623069674/packages/core/src/log-redaction.test.ts
   - match: 5fffc73aa0eca7e1a4673a2a499e9fba848de4776b47fc57088b78906f921690
     name: Generic Password - commit://e59f795b1d47b02c0d5cb22895163b4623069674/packages/core/src/log-redaction.test.ts
+  - match: 5ab5ebca82049c24b283c41ab3fb3b8b1c804d2431096b68173489c1a318504b
+    name: Generic High Entropy Secret - tests/object-store/emulators.ts (S3_SECRET_KEY, a made-up password for a throwaway local RustFS container)
 version: 2

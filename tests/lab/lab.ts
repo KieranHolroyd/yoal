@@ -39,8 +39,8 @@ const note = (message: string) => console.log(`    ${message}`);
 interface LabState {
 	createdAt: string;
 	image: string;
-	/** True when `lab up` pulled the MinIO image itself, so `down` may remove it. */
-	pulledMinio: boolean;
+	/** True when `lab up` pulled the S3 image itself, so `down` may remove it. */
+	pulledS3Image?: boolean;
 	s3Secret: string;
 	/** `up --feature NAME=0|1`, merged across runs: what every node's env files say. */
 	features?: LabFeatures;
@@ -92,28 +92,31 @@ function ensureNetwork(): void {
 
 async function ensureS3lab(image: string, state: LabState): Promise<void> {
 	const s3 = LAB.s3lab;
-	const minio = `${LAB.prefix}-s3lab-minio`;
+	const store = `${LAB.prefix}-s3lab-store`;
 	const proxy = `${LAB.prefix}-s3lab`;
-	if (containerState(minio) === 'missing') {
-		if (!imageExists(s3.minioImage)) {
-			say(`pulling MinIO ${s3.minioVersion}`);
-			docker(['pull', '-q', s3.minioImage]);
-			state.pulledMinio = true;
+	if (containerState(store) === 'missing') {
+		if (!imageExists(s3.s3Image)) {
+			say(`pulling ${s3.s3Version}`);
+			docker(['pull', '-q', s3.s3Image]);
+			state.pulledS3Image = true;
 		}
-		say(`s3lab: MinIO ${s3.minioVersion} at ${s3.minioIp}`);
+		say(`s3lab: ${s3.s3Version} at ${s3.s3Ip}`);
 		ensureVolume(`${LAB.prefix}-s3lab-data`);
+		// As root: the named volume is root's, and this throwaway store needs no privilege drop.
 		docker([
-			'run', '-d', '--name', minio, '--label', LAB.label, '--network', LAB.network.name, '--ip', s3.minioIp,
-			'--memory', '512m', '-e', `MINIO_ROOT_USER=${s3.accessKey}`, '-e', `MINIO_ROOT_PASSWORD=${state.s3Secret}`,
-			'-v', `${LAB.prefix}-s3lab-data:/data`, s3.minioImage, 'server', '/data', '--address', `:${s3.s3Port}`,
+			'run', '-d', '--name', store, '--label', LAB.label, '--network', LAB.network.name, '--ip', s3.s3Ip,
+			'--memory', '512m', '--user', '0:0',
+			'-e', `RUSTFS_ACCESS_KEY=${s3.accessKey}`, '-e', `RUSTFS_SECRET_KEY=${state.s3Secret}`,
+			'-e', 'RUSTFS_VOLUMES=/data', '-e', `RUSTFS_ADDRESS=:${s3.s3Port}`, '-e', 'RUSTFS_CONSOLE_ENABLE=false',
+			'-v', `${LAB.prefix}-s3lab-data:/data`, s3.s3Image,
 		]);
-	} else if (containerState(minio) !== 'running') docker(['start', minio]);
+	} else if (containerState(store) !== 'running') docker(['start', store]);
 	if (containerState(proxy) === 'missing') {
 		say(`s3lab: fault proxy at ${s3.proxyIp}:${s3.s3Port} (control 127.0.0.1:${s3.hostControlPort})`);
 		docker([
 			'run', '-d', '--name', proxy, '--label', LAB.label, '--network', LAB.network.name, '--ip', s3.proxyIp, '--memory', '256m',
 			'-p', `127.0.0.1:${s3.hostS3Port}:${s3.s3Port}`, '-p', `127.0.0.1:${s3.hostControlPort}:${s3.controlPort}`,
-			'-e', `S3LAB_UPSTREAM=http://${s3.minioIp}:${s3.s3Port}`, '-v', `${join(HERE, 's3lab')}:/s3lab:ro`,
+			'-e', `S3LAB_UPSTREAM=http://${s3.s3Ip}:${s3.s3Port}`, '-v', `${join(HERE, 's3lab')}:/s3lab:ro`,
 			'--entrypoint', BUN, image, '/s3lab/proxy.ts',
 		]);
 	} else if (containerState(proxy) !== 'running') docker(['start', proxy]);
@@ -318,7 +321,7 @@ async function up(flags: Set<string>, args: string[]): Promise<void> {
 	const state: LabState = readState() ?? {
 		createdAt: new Date().toISOString(),
 		image: '',
-		pulledMinio: false,
+		pulledS3Image: false,
 		s3Secret: createHash('sha256').update(crypto.getRandomValues(new Uint8Array(16))).digest('hex').slice(0, 24),
 	};
 	state.features = mergeFeatures(state.features, asked);
@@ -472,7 +475,7 @@ function down(flags: Set<string>): void {
 			say(`removing images ${images.join(', ')}`);
 			docker(['rmi', '-f', ...images]);
 		}
-		if (state?.pulledMinio && imageExists(LAB.s3lab.minioImage)) docker(['rmi', LAB.s3lab.minioImage], { allowFailure: true });
+		if (state?.pulledS3Image && imageExists(LAB.s3lab.s3Image)) docker(['rmi', LAB.s3lab.s3Image], { allowFailure: true });
 	}
 	rmSync(STATE_DIR, { recursive: true, force: true });
 	const left = [
@@ -489,7 +492,7 @@ function down(flags: Set<string>): void {
 // --- status ----------------------------------------------------------------------------------
 
 async function status(asJson: boolean): Promise<void> {
-	const containers = Object.fromEntries([...LAB.nodes.map((node) => containerName(node.name)), `${LAB.prefix}-s3lab`, `${LAB.prefix}-s3lab-minio`].map((name) => [name, containerState(name)]));
+	const containers = Object.fromEntries([...LAB.nodes.map((node) => containerName(node.name)), `${LAB.prefix}-s3lab`, `${LAB.prefix}-s3lab-store`].map((name) => [name, containerState(name)]));
 	let fleet: FleetNode[] = [];
 	try {
 		if (containers[containerName(CONTROL.name)] === 'running') fleet = fleetNodes();
@@ -525,7 +528,7 @@ function peerCidrs(names: string, fleet: () => FleetNode[]): string[] {
 	let cached: FleetNode[] | null = null;
 	for (const name of names.split(',').filter(Boolean)) {
 		if (name === 's3lab') {
-			out.push(LAB.s3lab.proxyIp, LAB.s3lab.minioIp);
+			out.push(LAB.s3lab.proxyIp, LAB.s3lab.s3Ip);
 			continue;
 		}
 		if (/^\d/.test(name)) {
