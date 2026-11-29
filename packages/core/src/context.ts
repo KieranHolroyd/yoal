@@ -12,6 +12,7 @@ import type { MetricsExporter } from './metrics-export.ts';
 import type { PlatformPolicyService } from './platform-policies.ts';
 import type { ProjectService } from './projects.ts';
 import type { OrgLifecycleService } from './org-lifecycle.ts';
+import type { ProjectTransferService } from './project-transfer.ts';
 import type { ReleaseService } from './releases.ts';
 import type { DeploymentService } from './deployments.ts';
 import type { UploadService } from './uploads.ts';
@@ -148,6 +149,8 @@ export interface CoreContext {
 	now(): number;
 	/** Organisation lifecycle and status: create, leave, transfer, delete, suspend, purge (docs/ORGANISATIONS.md). */
 	orgs: OrgLifecycleService;
+	/** Moving a project, with what is attached only to it, to another organisation (O12). */
+	projectTransfers: ProjectTransferService;
 	projects: ProjectService;
 	releases: ReleaseService;
 	deployments: DeploymentService;

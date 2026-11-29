@@ -765,3 +765,69 @@ describe('registry image prune', () => {
 		}
 	});
 });
+
+describe('copying a repository (docs/ORGANISATIONS.md O12)', () => {
+	test('every tag, pins included, is copied with its blobs; an index brings its child manifests', async () => {
+		const blobs = new Map<string, Uint8Array>([
+			['sha256:cfg', new TextEncoder().encode('{"config":true}')],
+			['sha256:layer', new TextEncoder().encode('layer-bytes')],
+		]);
+		const child = JSON.stringify({ schemaVersion: 2, config: { digest: 'sha256:cfg', size: 15 }, layers: [{ digest: 'sha256:layer', size: 11 }] });
+		const index = JSON.stringify({ schemaVersion: 2, manifests: [{ digest: 'sha256:child' }] });
+		const repos = new Map<string, { manifests: Map<string, string>; blobs: Set<string> }>([
+			['acme/web', { manifests: new Map([['v1', index], ['yoal-d-dep_1', child], ['sha256:child', child]]), blobs: new Set(blobs.keys()) }],
+		]);
+		const repo = (name: string) => {
+			if (!repos.has(name)) repos.set(name, { manifests: new Map(), blobs: new Set() });
+			return repos.get(name)!;
+		};
+		const fake = (async (input: string | URL | Request, init: RequestInit = {}) => {
+			const url = new URL(String(input instanceof Request ? input.url : input));
+			const method = init.method ?? 'GET';
+			const path = url.pathname;
+			let match = /^\/v2\/(.+)\/tags\/list$/.exec(path);
+			if (match) return Response.json({ tags: [...(repos.get(match[1]!)?.manifests.keys() ?? [])].filter((tag) => !tag.startsWith('sha256:')) });
+			match = /^\/v2\/(.+)\/manifests\/(.+)$/.exec(path);
+			if (match) {
+				const target = repo(match[1]!);
+				const reference = decodeURIComponent(match[2]!);
+				if (method === 'PUT') {
+					target.manifests.set(reference, new TextDecoder().decode(init.body as Uint8Array));
+					return new Response(null, { status: 201 });
+				}
+				const body = target.manifests.get(reference);
+				return body ? new Response(body, { headers: { 'content-type': 'application/vnd.oci.image.manifest.v1+json' } }) : new Response(null, { status: 404 });
+			}
+			match = /^\/v2\/(.+)\/blobs\/uploads\/$/.exec(path);
+			// No cross-repo mount here, so every blob takes the upload path.
+			if (match && method === 'POST') return new Response(null, { status: 202, headers: { location: `/v2/${match[1]}/blobs/uploads/u1` } });
+			match = /^\/v2\/(.+)\/blobs\/uploads\/u1$/.exec(path);
+			if (match && method === 'PUT') {
+				const digest = url.searchParams.get('digest')!;
+				const bytes = new Uint8Array(await new Response(init.body as ReadableStream).arrayBuffer());
+				expect(new TextDecoder().decode(bytes)).toBe(new TextDecoder().decode(blobs.get(digest)!));
+				repo(match[1]!).blobs.add(digest);
+				return new Response(null, { status: 201 });
+			}
+			match = /^\/v2\/(.+)\/blobs\/(sha256:.+)$/.exec(path);
+			if (match) {
+				const has = repos.get(match[1]!)?.blobs.has(match[2]!);
+				if (method === 'HEAD') return new Response(null, { status: has ? 200 : 404 });
+				return has ? new Response(blobs.get(match[2]!)!) : new Response(null, { status: 404 });
+			}
+			return new Response(null, { status: 404 });
+		}) as typeof fetch;
+		const previous = (core.ctx.config as { registryFetch?: typeof fetch }).registryFetch;
+		(core.ctx.config as { registryFetch?: typeof fetch }).registryFetch = fake;
+		try {
+			expect(await core.registry.copyRepositoryAsSystem('acme/web', 'other/web')).toBe(2);
+		} finally {
+			(core.ctx.config as { registryFetch?: typeof fetch }).registryFetch = previous;
+		}
+		const copy = repos.get('other/web')!;
+		expect([...copy.manifests.keys()].sort()).toEqual(['sha256:child', 'v1', 'yoal-d-dep_1']);
+		expect([...copy.blobs].sort()).toEqual(['sha256:cfg', 'sha256:layer']);
+		// The source is untouched.
+		expect([...repos.get('acme/web')!.manifests.keys()].sort()).toEqual(['sha256:child', 'v1', 'yoal-d-dep_1']);
+	});
+});

@@ -48,7 +48,7 @@ import {
 } from '@yoal/contracts';
 import { featureEnabled } from './config.ts';
 import type { CoreContext } from './context.ts';
-import { CoreError, NotFoundError, ValidationError } from './errors.ts';
+import { ConflictError, CoreError, NotFoundError, ValidationError } from './errors.ts';
 import { buildSystemPrincipal } from './iam/system.ts';
 import { tokenRestrictionAllows } from './iam/token-consumers.ts';
 import { MANIFEST_ACCEPT } from './oci-client.ts';
@@ -1664,7 +1664,7 @@ export class RegistryService {
 	async purgeRepositoryAsSystem(name: string): Promise<number> {
 		let deleted = 0;
 		if (this.enabled()) {
-			for (const { tag } of await this.describeTags(name)) {
+			for (const tag of await this.rawTags(name)) {
 				const response = await this.transport()(this.registryUrl(`/v2/${name}/manifests/${encodeURIComponent(tag)}`), {
 					method: 'DELETE',
 					headers: { Authorization: `Bearer ${this.internalToken(name, ['pull', 'delete'])}` },
@@ -1676,6 +1676,80 @@ export class RegistryService {
 		}
 		this.ctx.sqlite.run('DELETE FROM registry_repositories WHERE name = ?', [name]);
 		return deleted;
+	}
+
+	/**
+	 * Copy every tag of one repository, deployment pins included, into another (a project moving
+	 * orgs, docs/ORGANISATIONS.md O12). Plain OCI distribution: each blob is mounted across
+	 * repositories when the registry allows it and streamed through otherwise, child manifests of an
+	 * index go before the index, and a tag is written only after everything it points at exists.
+	 * The source is never changed. Returns the tags copied.
+	 */
+	async copyRepositoryAsSystem(from: string, to: string): Promise<number> {
+		if (!this.enabled()) throw new ConflictError('The registry is off, so its images cannot be copied.');
+		const token = this.mintRegistryToken(
+			'yoal-control-plane',
+			[
+				{ type: 'repository', name: from, actions: ['pull'] },
+				{ type: 'repository', name: to, actions: ['pull', 'push'] },
+			],
+			900,
+		).token;
+		const auth = { Authorization: `Bearer ${token}` };
+		const call = (path: string, init: RequestInit = {}) =>
+			this.transport()(this.registryUrl(path), { ...init, headers: { ...auth, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(600_000) });
+		const fail = (what: string, response: Response) => {
+			throw new CoreError('upstream', `Copying ${from} to ${to}: ${what} answered ${response.status}.`, 502);
+		};
+		const copied = new Set<string>();
+		const copyBlob = async (digest: string, size: number | undefined): Promise<void> => {
+			if (copied.has(digest)) return;
+			const head = await call(`/v2/${to}/blobs/${digest}`, { method: 'HEAD' });
+			if (head.ok) return void copied.add(digest);
+			const mount = await call(`/v2/${to}/blobs/uploads/?mount=${encodeURIComponent(digest)}&from=${encodeURIComponent(from)}`, { method: 'POST' });
+			if (mount.status === 201) return void copied.add(digest);
+			if (mount.status !== 202) fail(`mounting ${digest}`, mount);
+			const source = await call(`/v2/${from}/blobs/${digest}`);
+			if (!source.ok || !source.body) fail(`reading ${digest}`, source);
+			const location = new URL(mount.headers.get('location') ?? '', this.registryUrl('/'));
+			location.searchParams.set('digest', digest);
+			const length = size ?? Number(source.headers.get('content-length') ?? '');
+			const put = await this.transport()(location, {
+				method: 'PUT',
+				headers: {
+					...auth,
+					'Content-Type': 'application/octet-stream',
+					...(Number.isFinite(length) && length >= 0 ? { 'Content-Length': String(length) } : {}),
+				},
+				body: source.body,
+				signal: AbortSignal.timeout(600_000),
+			});
+			if (put.status !== 201) fail(`uploading ${digest}`, put);
+			copied.add(digest);
+		};
+		const copyManifest = async (reference: string): Promise<void> => {
+			const response = await call(`/v2/${from}/manifests/${encodeURIComponent(reference)}`, { headers: { Accept: MANIFEST_ACCEPT } });
+			if (!response.ok) fail(`reading manifest ${reference}`, response);
+			const bytes = new Uint8Array(await response.arrayBuffer());
+			const contentType = response.headers.get('content-type') ?? 'application/vnd.oci.image.manifest.v1+json';
+			const manifest = JSON.parse(new TextDecoder().decode(bytes)) as {
+				config?: { digest: string; size?: number };
+				layers?: Array<{ digest: string; size?: number }>;
+				manifests?: Array<{ digest: string }>;
+			};
+			for (const child of manifest.manifests ?? []) await copyManifest(child.digest);
+			if (manifest.config) await copyBlob(manifest.config.digest, manifest.config.size);
+			for (const layer of manifest.layers ?? []) await copyBlob(layer.digest, layer.size);
+			const put = await call(`/v2/${to}/manifests/${encodeURIComponent(reference)}`, {
+				method: 'PUT',
+				headers: { 'Content-Type': contentType },
+				body: bytes,
+			});
+			if (put.status !== 201 && put.status !== 200) fail(`writing manifest ${reference}`, put);
+		};
+		const tags = await this.rawTags(from);
+		for (const tag of tags) await copyManifest(tag);
+		return tags.length;
 	}
 
 	/** Delete one tag (the manifest goes once nothing else points at it; GC frees the blobs). */

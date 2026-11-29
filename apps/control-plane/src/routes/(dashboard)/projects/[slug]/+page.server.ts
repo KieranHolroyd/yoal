@@ -47,6 +47,8 @@ import {
 	functionTabFromProjectTab
 } from '../../functions/_lib/function-tabs.js';
 import type { Actions, PageServerLoad } from './$types';
+import { listMemberships } from '#lib/server/org-membership.js';
+import { switchSessionTo } from '#lib/server/orgs.js';
 
 const FUNCTION_SPEC_MESSAGE =
 	"A function's runtime comes from its bundle's yoal-function.json. Change it there and deploy again.";
@@ -309,6 +311,13 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 			jobsEnabled: core.jobs.enabled(),
 			/** Direct project-scope members, including guests (IAM.md §8.2). */
 			projectMembers: membersWithAccess,
+			/** Other active orgs the caller could move this project to (docs/ORGANISATIONS.md O12). */
+			transferTargets:
+				principal.credential === 'session'
+					? listMemberships(principal.userId)
+							.filter((org) => org.id !== principal.orgId && core.orgs.isActive(org.id))
+							.map((org) => ({ id: org.id, name: org.name, role: org.role }))
+					: [],
 			can: {
 				update: canAt('project:update'),
 				// Better Auth's invite endpoint checks the caller's org role, so the button also needs
@@ -363,6 +372,29 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 };
 
 export const actions: Actions = {
+	/** Plan a move to another organisation: what goes with it, what is cleared, what blocks it (O12). */
+	transferPlan: async ({ request, locals, params }) => {
+		const data = await request.formData();
+		try {
+			return {
+				transferPlan: core.projectTransfers.plan(locals.principal!, params.slug, { orgId: formString(data, 'orgId') })
+			};
+		} catch (cause) {
+			return fail(failStatus(cause), toFormFailure(cause));
+		}
+	},
+	/** Move the project, then follow it: the session switches to the target organisation. */
+	transfer: async ({ request, locals, params }) => {
+		const data = await request.formData();
+		const orgId = formString(data, 'orgId');
+		try {
+			await core.projectTransfers.transfer(locals.principal!, params.slug, { orgId });
+		} catch (cause) {
+			return fail(failStatus(cause), toFormFailure(cause));
+		}
+		await switchSessionTo(orgId, request.headers);
+		redirect(303, `/projects/${encodeURIComponent(params.slug)}`);
+	},
 	/**
 	 * Invite a guest to this project only (IAM.md §8.2). The org invitation creates the `member`
 	 * row that sign-in needs; `projectId`/`projectRole` turn acceptance into a project binding.

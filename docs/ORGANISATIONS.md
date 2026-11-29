@@ -1,7 +1,7 @@
 # Yoal — Multiple organisations
 
-Status: **agreed 2026-11-29; M0–M3 built the same day (D273–D278, migration 0148).** M4 (moving a
-project between orgs, O12) is not built. Proposals are **O1–O14**; phases are **M0–M4** (§9).
+Status: **agreed and built 2026-11-29 (D273–D281, migration 0148).** Every phase, M0–M4, is in.
+Proposals are **O1–O14**; phases are **M0–M4** (§9).
 Sections describe the target design in the present tense. "Today" in §1 is the pre-build baseline,
 verified on 2026-11-29; §9 has the current status.
 
@@ -180,8 +180,8 @@ every listed column and checks it opens under the target key after a transfer.
 | **M0 Safety and resolution** | O1, O2, O3, O13, O14 | Closed Better Auth paths, one resolution rule, the MCP org picker, slug guards | Built (D274, D277) |
 | **M1 Lifecycle** | O4–O9 | `org_state`, create/leave/transfer/delete/restore/purge, the General page, the switcher entry | Built (D273, D276, D278) |
 | **M2 Suspension** | O10 | The principal gate, desired-state filtering, the token checks, the suspended screen | Built (D275) |
-| **M3 Platform page** | O11 | Settings → Organisations, policy settings, `platform:orgs`, MCP read | Built, except MCP `list_organizations` |
-| **M4 Project transfer** | O12 | The route, the registry copy, the re-seal manifest, the project settings action | Not built |
+| **M3 Platform page** | O11 | Settings → Organisations, policy settings, `platform:orgs`, MCP read | Built (D281 for MCP) |
+| **M4 Project transfer** | O12 | The route, the registry copy, the re-seal manifest, the project settings action | Built (D279) |
 
 What is built, and where:
 
@@ -189,12 +189,15 @@ What is built, and where:
   test); the suspension ceiling in `iam/service.ts`; the org-active check in `quota.ts`; desired
   state in `desired-state/context.ts`, `workloads.ts`, `cloud-shells.ts`,
   `database-public-access.ts`, `storage-instances.ts` and `kubernetes.ts`.
-- REST: everything in §8 except `/api/v1/projects/:slug/transfer`. Dashboard: the switcher's
-  Create organisation, the banner, Settings → General's membership and ownership section,
-  Settings → Organisations (platform group) and `/no-organisation`.
-- Tests: `org-lifecycle.test.ts`, `org-purge-manifest.test.ts`, `orgs.test.ts`, the suspension
-  case in `core.test.ts`, and `apps/control-plane/tests/orgs.e2e.ts` (28 checks against a dev
-  server).
+- `packages/core/src/project-transfer.ts` (`core.projectTransfers`) with its manifest and guard
+  test; `SecretService.resealText`/`reencrypt`; `RegistryService.copyRepositoryAsSystem`.
+- REST: everything in §8. Dashboard: the switcher's Create organisation, the banner, Settings →
+  General's membership and ownership section, Settings → Organisations (platform group),
+  `/no-organisation`, and a project's Danger zone → Move to another organisation. MCP:
+  `list_organizations`.
+- Tests: `org-lifecycle.test.ts`, `org-purge-manifest.test.ts`, `project-transfer.test.ts`,
+  `orgs.test.ts`, the copy case in `registry.test.ts`, the suspension case in `core.test.ts`, and
+  `apps/control-plane/tests/orgs.e2e.ts` (36 checks against a dev server, a real move included).
 
 Differences from the proposals above, as built:
 
@@ -204,9 +207,19 @@ Differences from the proposals above, as built:
 - Machine tokens (O10b) are covered by the IAM ceiling and the quota checks instead of a separate
   verifier check.
 - Default quotas are a `settings` row (`org_default_quotas`), not a policy field.
-
-Not built yet: M4 (and its `yoal project transfer`); MCP `list_organizations`; a purge that gives up on a
-node that never reports (it waits, and the platform page shows what for).
+- Sealed columns are not listed one by one (§7): every text value in a moved row is scanned, and a
+  token that opens with the source org's key (AES-GCM, so nothing else can) is sealed again with
+  the target's. `secrets` rows are re-encrypted separately. Append-only history (logs, scale
+  events, usage) only changes `org_id`.
+- A move is blocked, with the reason, by a user pool, a GitHub runner, an event rule into a moving
+  queue, storage replication, a resource another project also uses, a name already taken in the
+  target, the target's quotas, the trash, or a node move in flight. Releases are remapped to the
+  target's row for the same content hash. A database's backup target in the source org falls back
+  to the platform default. The workload identity becomes a new service account in the target.
+- There is no `yoal project transfer`: a CLI key is bound to one org, and a move needs a session.
+- A purge gives up waiting for nodes `ORG_PURGE_ABANDON_DAYS` (3) after it started, or when a
+  platform admin presses Finish purge now; what a node never confirmed is listed as left behind,
+  with its node, for removal by hand (D280).
 
 ## 10. Not in this plan
 

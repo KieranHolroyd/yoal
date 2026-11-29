@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ArrowRightLeftIcon from '@lucide/svelte/icons/arrow-right-left';
+	import TransferDialog from './_components/TransferDialog.svelte';
 	import DetailList from '#lib/components/yoal/DetailList.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -353,6 +355,8 @@
 			fields: { shareId: id }
 		});
 	}
+
+	let transferring = $state(false);
 
 	function deleteProject() {
 		askConfirm({
@@ -1213,13 +1217,25 @@
 								Deleting moves the project to the trash for {data.policies.trashDays} days. Its production
 								site and every preview stop serving immediately.
 							</Card.Description>
-							<Card.Action class="self-center">
+							<Card.Action class="flex flex-wrap gap-2 self-center">
+								{#if data.transferTargets.length > 0}
+									<Button variant="outline" onclick={() => (transferring = true)}
+										><ArrowRightLeftIcon />Move to another organisation</Button
+									>
+								{/if}
 								<Button variant="destructive" onclick={deleteProject}
 									><TrashIcon />Delete project</Button
 								>
 							</Card.Action>
 						</Card.Header>
 					</Card.Root>
+					{#if data.transferTargets.length > 0}
+						<TransferDialog
+							bind:open={transferring}
+							project={{ slug: data.project.slug, name: data.project.name }}
+							targets={data.transferTargets}
+						/>
+					{/if}
 				{/if}
 			</div>
 		{/if}

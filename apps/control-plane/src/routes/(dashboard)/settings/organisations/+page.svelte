@@ -75,6 +75,19 @@
 		});
 	}
 
+	function finish(org: { id: string; name: string; slug: string }) {
+		askConfirm({
+			title: `Stop waiting for ${org.name}'s nodes?`,
+			description:
+				'The rest of the organisation is deleted now. Whatever a node has not confirmed deleting stays on that node, and is listed here so you can remove it by hand.',
+			confirmLabel: 'Finish purge',
+			tone: 'danger',
+			typeToConfirm: org.slug,
+			action: '?/finish',
+			fields: { orgId: org.id }
+		});
+	}
+
 	async function suspend(orgId: string) {
 		if (!suspendReason.trim()) return toast.error('Give a reason; the org’s members see it.');
 		const result = await runAction('?/suspend', { orgId, reason: suspendReason.trim() });
@@ -202,8 +215,11 @@
 							{#if org.purgeReport}
 								Purging.{#if org.purgeReport.waitingFor.length}
 									Waiting for the nodes to delete {org.purgeReport.waitingFor
-										.map((item) => `${item.kind} ${item.name}`)
-										.join(', ')}.{/if}
+										.map(
+											(item) =>
+												`${item.kind} ${item.name}${item.node ? ` on ${item.node}${item.nodeStatus && item.nodeStatus !== 'online' ? ` (${item.nodeStatus})` : ''}` : ''}`
+										)
+										.join(', ')}. It finishes on its own {data.abandonDays} days after it started.{/if}
 							{:else}
 								Scheduled for purge {org.purgeAt ? formatDate(org.purgeAt) : ''}. The owner or you
 								can cancel until then.
@@ -215,6 +231,19 @@
 							<code class="font-mono">{org.slug}</code> stays reserved so no one inherits its registry
 							namespace.
 						</p>
+					{/if}
+					{#if org.purgeReport?.abandoned.length}
+						<div class="space-y-1 rounded-lg border border-warning/40 p-3 text-xs">
+							<p class="font-medium">Left on nodes: delete these data directories by hand</p>
+							<ul class="list-disc pl-4">
+								{#each org.purgeReport.abandoned as item (`${item.kind}:${item.name}`)}
+									<li>
+										{item.kind} <code class="font-mono">{item.name}</code> on {item.node ??
+											'an unknown node'}
+									</li>
+								{/each}
+							</ul>
+						</div>
 					{/if}
 					{#if org.purgeReport?.errors.length}
 						<ul class="space-y-1 text-xs text-destructive">
@@ -261,7 +290,11 @@
 									>Cancel deletion</Button
 								>
 							{/if}
-							<Button variant="destructive" onclick={() => purge(org)}>Purge now…</Button>
+							{#if org.purgeReport}
+								<Button variant="destructive" onclick={() => finish(org)}>Finish purge now…</Button>
+							{:else}
+								<Button variant="destructive" onclick={() => purge(org)}>Purge now…</Button>
+							{/if}
 						</div>
 					{/if}
 				</div>

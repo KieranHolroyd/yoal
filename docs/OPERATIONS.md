@@ -195,7 +195,7 @@ project created after the confirmation matches the filter and gets deleted with 
 
 `project.set_access`, `project.set_placement`, `project.pause` / `resume` (stop serving without
 deleting, which needs a `paused_at` column), `project.redeploy` / `rebuild`, `shareLink.revoke_all`,
-`deployment.delete_unpinned`, `project.transfer` (to another org, once multi-org is used), and tags
+`deployment.delete_unpinned`, `project.transfer` (moving between orgs is built as its own action, D279; a bulk form is not), and tags
 once projects have them. Actions that change desired state call `bump()` **once at the end of a
 chunk**, not once per item, so agents converge once.
 

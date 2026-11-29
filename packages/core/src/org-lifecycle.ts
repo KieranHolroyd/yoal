@@ -8,6 +8,8 @@ import {
 	type OrgCreated,
 	type OrgCreatedVia,
 	type OrgCreationAllowance,
+	ORG_PURGE_ABANDON_DAYS,
+	type OrgPurgeItem,
 	type OrgPurgeReport,
 	type OrgStateView,
 	type OrgStatus,
@@ -369,13 +371,19 @@ export class OrgLifecycleService {
 	// ------------------------------------------------------------------ purge (O9)
 
 	/** Platform admin: purge a deleting org without waiting for the window. */
-	async purgeNow(principal: Principal, orgId: string): Promise<OrgStateView> {
+	/**
+	 * Platform admin: purge a deleting org without waiting for the window. Once the purge has
+	 * started, `finish` stops waiting for nodes that have not confirmed their data is gone: the
+	 * rest of the org is deleted and those resources are listed as abandoned.
+	 */
+	async purgeNow(principal: Principal, orgId: string, options: { finish?: boolean } = {}): Promise<OrgStateView> {
 		this.requirePlatform(principal);
 		const row = this.row(orgId);
 		if (row?.status !== 'deleting') throw new ConflictError('Only an organisation scheduled for deletion can be purged.');
-		this.writeState(orgId, { purge_at: this.ctx.now() });
-		this.audit(principal, orgId, 'org.purge_now', {});
-		await this.advancePurge(orgId);
+		if (options.finish && !row.purge_started_at) throw new ConflictError('The purge has not started yet; purge it first.');
+		this.writeState(orgId, { purge_at: Math.min(row.purge_at ?? Infinity, this.ctx.now()) });
+		this.audit(principal, orgId, options.finish ? 'org.purge_finish' : 'org.purge_now', {});
+		await this.advancePurge(orgId, { abandon: options.finish === true });
 		return this.view(orgId);
 	}
 
@@ -405,7 +413,7 @@ export class OrgLifecycleService {
 	 * purge its resources (node-side data goes through the existing purge queues). Each later call
 	 * finishes once nothing node-backed is left. Returns true when the org is gone.
 	 */
-	private async advancePurge(orgId: string): Promise<boolean> {
+	private async advancePurge(orgId: string, options: { abandon?: boolean } = {}): Promise<boolean> {
 		if (orgId === PLATFORM_KEY_ORG) return false;
 		const row = this.row(orgId);
 		if (row?.status !== 'deleting') return false;
@@ -414,14 +422,18 @@ export class OrgLifecycleService {
 			await this.startPurge(orgId, ledger);
 			this.writeState(orgId, { purge_started_at: this.ctx.now(), purge_report_json: JSON.stringify(ledger) });
 		}
-		const waitingFor = this.nodeBackedLeft(orgId);
-		if (waitingFor.length > 0) {
+		const startedAt = row.purge_started_at ?? this.ctx.now();
+		// A node that is gone, or never runs its purge, must not keep a tenant's org alive for ever.
+		const overdue = this.ctx.now() - startedAt >= ORG_PURGE_ABANDON_DAYS * 86_400_000;
+		if (this.nodeBackedLeft(orgId).length > 0 && !options.abandon && !overdue) {
 			// Retry a resource whose delete failed last time; one that is purging just waits.
 			await this.requestResourcePurges(orgId, ledger);
 			ledger.waitingFor = this.nodeBackedLeft(orgId);
 			this.writeState(orgId, { purge_report_json: JSON.stringify(ledger) });
-			return false;
+			if (ledger.waitingFor.length > 0) return false;
 		}
+		// Whatever is still listed now is given up on: its rows go, its data stays on the node.
+		ledger.abandoned = this.nodeBackedLeft(orgId);
 		this.finishPurge(orgId, row, ledger);
 		return true;
 	}
@@ -480,8 +492,8 @@ export class OrgLifecycleService {
 	}
 
 	/** Node-backed resources still present for the org (their node purge has not reported yet). */
-	private nodeBackedLeft(orgId: string): Array<{ kind: string; name: string }> {
-		const out: Array<{ kind: string; name: string }> = [];
+	private nodeBackedLeft(orgId: string): OrgPurgeItem[] {
+		const out: OrgPurgeItem[] = [];
 		for (const [table, kind] of [
 			['databases', 'database'],
 			['storage_instances', 'storage'],
@@ -492,8 +504,14 @@ export class OrgLifecycleService {
 			try {
 				// A cloud shell has no name; it is listed by id until its node reports the disk deleted.
 				const column = hasColumn(this.ctx, table, 'name') ? 'name' : 'id';
-				for (const row of this.ctx.sqlite.query<{ name: string }, [string]>(`SELECT ${column} AS name FROM ${table} WHERE org_id = ?`).all(orgId))
-					out.push({ kind, name: row.name });
+				for (const row of this.ctx.sqlite
+					.query<{ name: string; node: string | null; status: string | null }, [string]>(
+						`SELECT t.${column} AS name, n.name AS node, n.status AS status
+						   FROM ${table} t LEFT JOIN nodes n ON n.id = t.node_id
+						  WHERE t.org_id = ?`,
+					)
+					.all(orgId))
+					out.push({ kind, name: row.name, node: row.node, nodeStatus: row.status });
 			} catch {
 				// Table not present on this install.
 			}
@@ -532,7 +550,7 @@ export class OrgLifecycleService {
 				name: org?.name ?? row.name,
 				slug: org?.slug ?? row.slug,
 				purged_at: this.ctx.now(),
-				purge_report_json: JSON.stringify({ waitingFor: [], errors: ledger.errors, parents: {} } satisfies PurgeLedger),
+				purge_report_json: JSON.stringify({ waitingFor: [], errors: ledger.errors, abandoned: ledger.abandoned, parents: {} } satisfies PurgeLedger),
 			});
 		})();
 		this.ctx.audit.record({
@@ -540,7 +558,7 @@ export class OrgLifecycleService {
 			action: 'org.purge',
 			resource: 'org',
 			resourceId: orgId,
-			args: { slug: org?.slug ?? row.slug, errors: ledger.errors.length },
+			args: { slug: org?.slug ?? row.slug, errors: ledger.errors.length, abandoned: ledger.abandoned },
 			result: 'ok',
 		});
 		this.ctx.projects.bump();
@@ -548,8 +566,15 @@ export class OrgLifecycleService {
 
 	// ------------------------------------------------------------------ platform page (O11)
 
+	/**
+	 * Every org on the install. Writes on the platform page need a platform admin's session; this
+	 * read also serves MCP's `list_organizations` (D129: fleet reads work from any surface of a
+	 * platform admin), but never to a platform viewer or operator: tenants are an admin's business.
+	 */
 	platformList(principal: Principal): PlatformOrgView[] {
-		this.requirePlatform(principal);
+		const sessionAdmin = principal.credential === 'session' && this.isPlatformOrgAdmin(principal);
+		const readingAdmin = principal.platformAdmin === true && this.ctx.platformIam.allows(principal, 'platform:read');
+		if (!sessionAdmin && !readingAdmin) throw new ForbiddenError('platform:orgs');
 		const orgs = this.ctx.sqlite
 			.query<{ id: string; name: string; slug: string; createdAt: string | null }, []>(
 				'SELECT id, name, slug, createdAt FROM organization ORDER BY createdAt ASC',
@@ -840,15 +865,20 @@ function iso(value: number | null | undefined): string | null {
 function parseLedger(json: string | null): PurgeLedger {
 	try {
 		const parsed = json ? (JSON.parse(json) as Partial<PurgeLedger>) : {};
-		return { waitingFor: parsed.waitingFor ?? [], errors: parsed.errors ?? [], parents: parsed.parents ?? {} };
+		return {
+			waitingFor: parsed.waitingFor ?? [],
+			errors: parsed.errors ?? [],
+			abandoned: parsed.abandoned ?? [],
+			parents: parsed.parents ?? {},
+		};
 	} catch {
-		return { waitingFor: [], errors: [], parents: {} };
+		return { waitingFor: [], errors: [], abandoned: [], parents: {} };
 	}
 }
 
 function reportOf(json: string | null): OrgPurgeReport {
 	const ledger = parseLedger(json);
-	return { waitingFor: ledger.waitingFor, errors: ledger.errors };
+	return { waitingFor: ledger.waitingFor, errors: ledger.errors, abandoned: ledger.abandoned };
 }
 
 /** Run one purge step, recording a failure instead of stopping the purge. */

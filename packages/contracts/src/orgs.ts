@@ -61,11 +61,29 @@ export interface OrgCreationAllowance {
 	limit: number | null;
 }
 
+/** One node-backed resource a purge is waiting on, or gave up on. */
+export interface OrgPurgeItem {
+	kind: string;
+	name: string;
+	/** The node holding its data, when it has one. */
+	node: string | null;
+	nodeStatus: string | null;
+}
+
 /** What a purge still waits for or could not do, shown on the platform Organisations page. */
 export interface OrgPurgeReport {
-	waitingFor: Array<{ kind: string; name: string }>;
+	waitingFor: OrgPurgeItem[];
 	errors: Array<{ step: string; message: string }>;
+	/**
+	 * Resources whose node never confirmed the data was deleted, when the purge finished anyway
+	 * (after `ORG_PURGE_ABANDON_DAYS`, or a platform admin's Finish now). Their data is still on
+	 * that node and has to be removed by hand.
+	 */
+	abandoned: OrgPurgeItem[];
 }
+
+/** A started purge finishes on its own this long after it started, even if nodes never report. */
+export const ORG_PURGE_ABANDON_DAYS = 3;
 
 /** One row of Settings → Platform → Organisations (O11). */
 export interface PlatformOrgView {
@@ -89,4 +107,40 @@ export interface PlatformOrgView {
 
 export interface PlatformOrgDetail extends PlatformOrgView {
 	memberList: Array<{ userId: string; email: string | null; name: string | null; role: string; joinedAt: string | null }>;
+}
+
+/** Move a project to another organisation the caller belongs to (docs/ORGANISATIONS.md O12). */
+export const projectTransferSchema = z
+	.object({
+		orgId: z.string().trim().min(1).max(200),
+		/** Only plan: report what would move, be cleared and block, and change nothing. */
+		dryRun: z.boolean().optional(),
+	})
+	.strict();
+export type ProjectTransferInput = z.input<typeof projectTransferSchema>;
+
+/** What moving a project would do, or did. */
+export interface ProjectTransferPlan {
+	project: { id: string; slug: string; name: string };
+	from: { id: string; name: string; slug: string };
+	to: { id: string; name: string; slug: string };
+	/** Resources attached only to this project, which move with it. */
+	moves: {
+		databases: string[];
+		storage: string[];
+		brokers: string[];
+		volumes: string[];
+		/** Registry repositories copied into the target's namespace (`from` → `to`). */
+		images: Array<{ from: string; to: string }>;
+	};
+	/** What does not survive the move, in words: links into the old organisation. */
+	cleared: string[];
+	/** Why the move cannot happen now; empty when it can. */
+	blockers: string[];
+}
+
+export interface ProjectTransferResult extends ProjectTransferPlan {
+	moved: true;
+	/** Sealed values re-sealed with the target organisation's key. */
+	resealed: number;
 }

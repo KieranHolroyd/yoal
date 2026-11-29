@@ -235,6 +235,46 @@ describe('purging (O9)', () => {
 		expect((await core.orgs.purgeNow(admin(), 'org_a')).status).toBe('purged');
 	});
 
+	test('a purge waits for nodes, and finishes anyway when told to or after three days', async () => {
+		const addShell = (id: string) => {
+			sqlite.run(
+				"INSERT INTO nodes (id, name, mode, status, token_hash, created_at, updated_at) VALUES ('node_gone', 'gone-box', 'worker', 'offline', 'x', 1, 1) ON CONFLICT DO NOTHING",
+			);
+			sqlite.run(
+				"INSERT INTO cloud_shells (id, org_id, user_id, node_id, status, disk_mb, created_at, updated_at) VALUES (?, 'org_a', 'alice', 'node_gone', 'stopped', 1024, 1, 1)",
+				[id],
+			);
+		};
+		sqlite.run('DELETE FROM cloud_shells');
+		addShell('csh_1');
+		core.orgs.requestDelete(person('alice', 'org_a'), { confirmSlug: 'acme' });
+		now += 8 * DAY;
+		expect(await core.orgs.purgeExpired()).toBe(0);
+		const waiting = core.orgs.platformDetail(admin(), 'org_a');
+		expect(waiting.purgeReport?.waitingFor).toEqual([{ kind: 'cloud shell', name: 'csh_1', node: 'gone-box', nodeStatus: 'offline' }]);
+		// A platform admin stops waiting: the org goes, the shell's disk is reported as left behind.
+		const finished = await core.orgs.purgeNow(admin(), 'org_a', { finish: true });
+		expect(finished.status).toBe('purged');
+		expect(core.orgs.platformDetail(admin(), 'org_a').purgeReport?.abandoned).toEqual([
+			{ kind: 'cloud shell', name: 'csh_1', node: 'gone-box', nodeStatus: 'offline' },
+		]);
+		expect((sqlite.query("SELECT COUNT(*) AS n FROM cloud_shells WHERE org_id = 'org_a'").get() as { n: number }).n).toBe(0);
+
+		// Without anyone pressing Finish, the sweep gives up three days after the purge started.
+		addOrg('org_c', 'charlie', [['alice', 'owner']]);
+		sqlite.run(
+			"INSERT INTO cloud_shells (id, org_id, user_id, node_id, status, disk_mb, created_at, updated_at) VALUES ('csh_2', 'org_c', 'alice', 'node_gone', 'stopped', 1024, 1, 1)",
+		);
+		core.orgs.requestDelete(person('alice', 'org_c'), { confirmSlug: 'charlie' });
+		now += 8 * DAY;
+		expect(await core.orgs.purgeExpired()).toBe(0);
+		now += 2 * DAY;
+		expect(await core.orgs.purgeExpired()).toBe(0);
+		now += 1 * DAY;
+		expect(await core.orgs.purgeExpired()).toBe(1);
+		expect(core.orgs.status('org_c')).toBe('purged');
+	});
+
 	test('the platform key org can never be deleted or suspended', () => {
 		expect(() => core.orgs.suspend(admin(), 'platform', { reason: 'x' })).toThrow('platform key org');
 	});

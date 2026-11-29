@@ -132,6 +132,28 @@ check('the dashboard still opens for her', overview.status === expected, `${over
 const reuse = await admin('/api/v1/platform/orgs', post({ name: 'Again', slug: `client-${suffix}` }));
 check('a purged slug stays reserved', reuse.status === 409, `status ${reuse.status}`);
 
+// 9. Move a project between two orgs the admin owns (O12), with a project secret.
+const second = await body(await admin('/api/v1/platform/orgs', post({ name: `Second ${suffix}`, slug: `second-${suffix}` })));
+await admin('/api/v1/org/switch', post({ organizationId: adminOrgId }));
+const moving = await admin('/api/v1/projects', post({ name: `mover-${suffix}`, slug: `mover-${suffix}` }));
+check('a project to move', moving.status === 201 || moving.status === 200, `status ${moving.status}`);
+const movingProject = await body(moving);
+const envSet = await admin('/api/v1/secrets', post({ name: 'API_KEY', value: 'hunter2', projectId: movingProject.id }));
+check('a project secret to carry over', envSet.status === 201, `status ${envSet.status}`);
+const dry = await body(await admin(`/api/v1/projects/mover-${suffix}/transfer`, post({ orgId: second.id, dryRun: true })));
+check('the dry run has no blockers', Array.isArray(dry.blockers) && dry.blockers.length === 0, JSON.stringify(dry.blockers));
+const movedRes = await admin(`/api/v1/projects/mover-${suffix}/transfer`, post({ orgId: second.id }));
+const moved = await body(movedRes);
+check('the project moves', movedRes.status === 200 && moved.moved === true, `${movedRes.status} ${JSON.stringify(moved).slice(0, 200)}`);
+check('its secret was re-encrypted', moved.resealed >= 1, `resealed ${moved.resealed}`);
+const goneHere = await admin(`/api/v1/projects/mover-${suffix}`);
+check('it is gone from the old org', goneHere.status === 404, `status ${goneHere.status}`);
+await admin('/api/v1/org/switch', post({ organizationId: second.id }));
+const thereNow = await admin(`/api/v1/projects/mover-${suffix}`);
+check('it is in the new org', thereNow.status === 200, `status ${thereNow.status}`);
+const listedNew = await body(await admin('/api/v1/platform/orgs'));
+check('MCP-visible org list sees both orgs', listedNew.orgs?.some((o: any) => o.id === second.id && o.projects === 1), JSON.stringify(listedNew.orgs?.find((o: any) => o.id === second.id)));
+
 const failed = results.filter((result) => !result.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);
 process.exit(failed.length > 0 ? 1 : 0);

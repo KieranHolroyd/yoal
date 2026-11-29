@@ -179,7 +179,7 @@ You don't need to name tools. Ask in plain language and the agent picks them. Th
 
 ## Tool catalogue
 
-There are 244 tools. The permission column lists every scope a call checks, and a note in parentheses says when a second one applies. Tools that ask you to confirm are marked as such. Some tools appear only while their feature is on: Email, Jobs, point-in-time recovery, Blueprints, the container console and Kubernetes are on by default, and SLOs are off by default (see [configuration](/self-hosting/configuration)).
+There are 245 tools. The permission column lists every scope a call checks, and a note in parentheses says when a second one applies. Tools that ask you to confirm are marked as such. Some tools appear only while their feature is on: Email, Jobs, point-in-time recovery, Blueprints, the container console and Kubernetes are on by default, and SLOs are off by default (see [configuration](/self-hosting/configuration)).
 
 ### Documentation
 
@@ -535,6 +535,7 @@ Exceptions your apps report through a Sentry SDK, grouped into issues (see [app 
 | Tool | What it does | Permission |
 |---|---|---|
 | `list_nodes` | List fleet nodes. Requires a platform admin role | `project:read` |
+| `list_organizations` | List every organisation on the install: status, owners, counts, a suspension reason and what a purge is waiting for. Requires a platform admin role; creating, suspending and deleting organisations are dashboard-only | `project:read` |
 | `get_ha_status` | Read the failover controller: whether automatic failover is on, the lease, how long each node has been silent, the ingress record set, databases whose primary is lost and the replica a promotion would use, and recent failover events. Requires a platform admin role; never changes anything | `project:read` |
 | `get_ha_init_plan` | Read what `yoal ha init --profile <single, ha or ha-dr>` would do: the `YOAL_FEATURE_*` lines for `yoal.env`, the cluster settings and their current values, the questions with defaults, the preflight, and every reason applying would be refused now. Requires a platform operator or admin role; never applies anything | `project:read` |
 | `get_ha_checks` | Run the HA preflight or the doctor: every check with pass, warn, fail or skip, what was found and the exact fix. Requires a platform operator or admin role; never changes anything | `project:read` |

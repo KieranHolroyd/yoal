@@ -1,5 +1,5 @@
 import { error, fail } from '@sveltejs/kit';
-import type { OrgQuota } from '@yoal/contracts';
+import { ORG_PURGE_ABANDON_DAYS, type OrgQuota } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
 import { failStatus, formString, toFormFailure } from '../../_lib/errors.js';
 import type { Actions, PageServerLoad } from './$types';
@@ -55,7 +55,8 @@ export const load: PageServerLoad = ({ locals, url }) => {
 		},
 		quotaFields: QUOTA_FIELDS,
 		canSetQuotas: core.ctx.platformIam.allows(principal, 'platform:quotas'),
-		trashDays: policies.trashDays
+		trashDays: policies.trashDays,
+		abandonDays: ORG_PURGE_ABANDON_DAYS
 	};
 };
 
@@ -109,6 +110,14 @@ export const actions: Actions = {
 		return run(
 			() => core.orgs.restore(principal, formString(data, 'orgId')),
 			'Deletion cancelled.'
+		);
+	},
+	finish: async ({ request, locals }) => {
+		const principal = requireOrgAdmin(locals);
+		const data = await request.formData();
+		return run(
+			() => core.orgs.purgeNow(principal, formString(data, 'orgId'), { finish: true }),
+			'Purge finished.'
 		);
 	},
 	purge: async ({ request, locals }) => {

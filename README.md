@@ -175,7 +175,7 @@ elicitation, and clients that don't support elicitation get a dashboard hand-off
 | App errors | `list_app_errors` · `get_app_error` · `update_app_errors` |
 | Email (while the feature is on) | `get_email_status` · `list_email_domains` · `get_email_domain` · `create_email_domain` · `check_email_domain` · `send_email` · `list_email_messages` · `get_email_message` · `list_email_suppressions` · `remove_email_suppression` · `list_email_addresses` · `add_email_address` · `remove_email_address` |
 | Blueprints (while the feature is on) | `plan_stack` · `apply_stack` |
-| Platform | `restart_services` · `list_nodes` · `get_ha_status` · `get_ha_init_plan` · `get_ha_checks` · `list_ha_drills` · `get_attachment_endpoints` · `get_fleet` · `get_node_links` · `get_usage` · `get_quotas` |
+| Platform | `restart_services` · `list_nodes` · `list_organizations` · `get_ha_status` · `get_ha_init_plan` · `get_ha_checks` · `list_ha_drills` · `get_attachment_endpoints` · `get_fleet` · `get_node_links` · `get_usage` · `get_quotas` |
 
 A token's effective permissions are always **its scopes ∩ the user's current role**. Demote someone
 and every token they've issued narrows straight away. Every tool call is recorded in the audit log

@@ -18,6 +18,9 @@ export interface SecretView {
  * Envelope encryption (D18): per-org data keys wrapped by the master key (systemd-creds in
  * production). Secrets are write-only; values are only decrypted for delivery at activation.
  */
+/** A `seal` output: a 12-byte base64 nonce, a dot, base64 ciphertext with its 16-byte tag. */
+const SEALED_TOKEN = /(?<![A-Za-z0-9+/=.])([A-Za-z0-9+/]{16})\.([A-Za-z0-9+/]{22,}={0,2})(?![A-Za-z0-9+/=.])/g;
+
 export class SecretService {
 	constructor(private readonly ctx: CoreContext) {}
 
@@ -237,6 +240,37 @@ export class SecretService {
 	seal(orgId: string, value: string): string {
 		const encrypted = encrypt(this.orgKey(orgId), new TextEncoder().encode(value));
 		return `${encrypted.nonce}.${encrypted.ciphertext}`;
+	}
+
+	/**
+	 * Move every value sealed with `fromOrg`'s key inside `text` to `toOrg`'s key (a project
+	 * moving orgs, docs/ORGANISATIONS.md O12). A sealed value is `<nonce>.<ciphertext>` under
+	 * AES-256-GCM, so a token that opens with the source key is certainly one of its values and
+	 * anything else (another key's value, a look-alike string) is left exactly as it was. Works on
+	 * a bare column value and on sealed values nested inside JSON.
+	 */
+	resealText(fromOrg: string, toOrg: string, text: string): { text: string; resealed: number } {
+		let resealed = 0;
+		const from = this.orgKey(fromOrg);
+		const to = this.orgKey(toOrg);
+		const out = text.replace(SEALED_TOKEN, (token: string, nonce: string, ciphertext: string) => {
+			let plain: Uint8Array;
+			try {
+				plain = decrypt(from, ciphertext, nonce);
+			} catch {
+				return token;
+			}
+			resealed++;
+			const encrypted = encrypt(to, plain);
+			return `${encrypted.nonce}.${encrypted.ciphertext}`;
+		});
+		return { text: out, resealed };
+	}
+
+	/** Re-encrypt one `secrets` row (`ciphertext` + `nonce` columns) from one org key to another. */
+	reencrypt(fromOrg: string, toOrg: string, row: { ciphertext: string; nonce: string }): { ciphertext: string; nonce: string } {
+		const plain = decrypt(this.orgKey(fromOrg), row.ciphertext, row.nonce);
+		return encrypt(this.orgKey(toOrg), plain);
 	}
 
 	/** Open a value produced by `seal`. */
