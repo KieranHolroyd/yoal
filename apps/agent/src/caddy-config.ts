@@ -918,12 +918,20 @@ export function buildCaddyConfig(options: CompileAgentConfigOptions): Record<str
 
 	// Shared certificates (H20, S4 `B-hot`): the agent serves the pair over loopback and Caddy asks
 	// at each new handshake. Nothing reloads, so a renewal closes no keep-alive connection. The
-	// policy is first, so it wins over the per-host ACME policies compiled above for these subjects.
+	// Caddy refuses a host named by two automation policies (it does not let the first one win), so
+	// the manager's hosts leave the per-host ACME policies compiled above. A policy left with no
+	// subjects is dropped: an empty `subjects` would make it Caddy's catch-all.
 	if (options.certificateManager && apps?.tls) {
 		const tls = apps.tls as Record<string, unknown>;
 		const automation = (tls.automation ??= {}) as Record<string, unknown>;
 		const policies = (automation.policies as Record<string, unknown>[] | undefined) ?? [];
-		automation.policies = [certificateManagerPolicy(options.certificateManager), ...policies];
+		const managed = new Set(options.certificateManager.subjects.map(normalizeHost));
+		const rest = policies.flatMap((policy) => {
+			if (!Array.isArray(policy.subjects)) return [policy];
+			const subjects = (policy.subjects as string[]).filter((name) => !managed.has(normalizeHost(name)));
+			return subjects.length > 0 ? [{ ...policy, subjects }] : [];
+		});
+		automation.policies = [certificateManagerPolicy(options.certificateManager), ...rest];
 		const certificates = tls.certificates as Record<string, unknown> | undefined;
 		if (certificates?.automate)
 			certificates.automate = (certificates.automate as string[]).filter(

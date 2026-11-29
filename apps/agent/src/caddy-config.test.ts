@@ -218,14 +218,32 @@ describe('buildCaddyConfig', () => {
 			acmeRelays: [{ host: 'public.example.com', upstream: 'http://10.47.0.2:8089' }],
 		});
 		const policies = (((withShared.apps as Json).tls as Json).automation as Json).policies as Json[];
-		// First match wins: the manager comes before the ACME policy compiled from `tls.subjects`.
+		// The manager owns its hosts outright: Caddy refuses a host named by two automation policies
+		// ("cannot apply more than one automation policy to host"), so the ACME policy compiled from
+		// `tls.subjects` (here wholly covered) is dropped rather than left to "lose" to it.
 		expect(policies[0]).toEqual({
 			subjects: ['*.example.com', 'example.com', 'public.example.com'],
 			get_certificate: [{ via: 'http', url: 'http://127.0.0.1:2020/pair?token=t' }],
 			// A dead-end issuer: a manager supplies the pair, and a failure must never reach a public CA.
 			issuers: [{ module: 'acme', ca: 'https://127.0.0.1:9/no-issuance-here' }],
 		});
-		expect(policies[1]!.get_certificate).toBeUndefined();
+		const named = policies.flatMap((policy) => (policy.subjects as string[] | undefined) ?? []);
+		expect(named.length).toBe(new Set(named).size);
+		// No policy without subjects either: that would be Caddy's catch-all.
+		expect(policies.every((policy) => Array.isArray(policy.subjects) && (policy.subjects as string[]).length > 0)).toBe(true);
+
+		// A host the manager does not cover keeps its own ACME policy.
+		const partial = buildCaddyConfig({
+			state: state(),
+			listen: [':443'],
+			dataDir: '/data',
+			agentSocket: '/run/yoal-agent/agent.sock',
+			caddyAdminSocket: '/var/lib/caddy/admin.sock',
+			tls,
+			certificateManager: { url: 'http://127.0.0.1:2020/pair?token=t', subjects: ['*.example.com'] },
+		});
+		const partialPolicies = (((partial.apps as Json).tls as Json).automation as Json).policies as Json[];
+		expect(partialPolicies.map((policy) => policy.subjects)).toEqual([['*.example.com'], ['example.com']]);
 
 		// HTTP-01 always arrives on :80, so the relay belongs to the plain server, not content :443.
 		const servers = (((withShared.apps as Json).http as Json).servers as Json);

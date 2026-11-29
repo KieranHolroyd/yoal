@@ -362,7 +362,8 @@ export function compileSiteRoute(input: SiteCompileInput): CaddyRoute {
 								protocol: 'http',
 								dial_timeout: '5s',
 								response_header_timeout: '5m',
-								keepalive: '30s',
+								// Caddy's JSON name; the Caddyfile's `keepalive` is an unknown field here.
+								keep_alive: { idle_timeout: '30s' },
 							},
 						}
 						: {}),

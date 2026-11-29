@@ -152,7 +152,7 @@ describe('compileSiteRoute', () => {
 		// A copy leaves the upstream list one desired-state version before it restarts.
 		expect(json).toContain('"stream_close_delay":"10s"');
 		expect(json).not.toContain('drain_timeout');
-		expect(json).toContain('"transport":{"protocol":"http","dial_timeout":"5s","response_header_timeout":"5m","keepalive":"30s"}');
+		expect(json).toContain('"transport":{"protocol":"http","dial_timeout":"5s","response_header_timeout":"5m","keep_alive":{"idle_timeout":"30s"}}');
 	});
 
 	test('a single copy with a readiness path is still checked, so it takes no traffic until ready', () => {
