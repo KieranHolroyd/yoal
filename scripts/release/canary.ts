@@ -93,6 +93,10 @@ export function canaryEnvironment(base: Map<string, string>, input: { scratch: s
 	env.set('HOST_HEADER', 'x-forwarded-host');
 	// A canary must never run singleton background work against the copy's view of the world.
 	env.set('YOAL_STANDBY', '1');
+	// Nor take part in control-plane HA: with the local store above it has no arbiter, and
+	// CONTROL_STANDBY without one answers 503 to every request, so the test boot always failed
+	// once HA was on. It must not race the live primary for the lease either.
+	env.set('YOAL_FEATURE_CONTROL_STANDBY', '0');
 	// The sandbox makes $HOME read-only; do not let Bun try to write its transpiler cache there.
 	env.set('BUN_RUNTIME_TRANSPILER_CACHE_PATH', '0');
 	return env;
