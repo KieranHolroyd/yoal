@@ -1,4 +1,4 @@
-import { readMembership } from '@yoal/core';
+import { preferredMembership } from '@yoal/core';
 import { devPasswordLogin } from './config';
 import { sqlite } from './db';
 import { membershipRoleIn } from './org-membership';
@@ -46,10 +46,10 @@ export function userHasPassword(userId: string): boolean {
 
 export function userIsOwner(userId: string, orgId?: string | null): boolean {
 	// The gate follows the active org when a session names one: an owner of org A is not an owner
-	// while acting in org B (IAM.md I5). Without an org, the first membership is the bootstrap
-	// fallback the setup wizard relies on.
+	// while acting in org B (IAM.md I5). Without an org, the preferred (last-used) membership is the
+	// bootstrap fallback the setup wizard relies on.
 	if (orgId) return membershipRoleIn(orgId, userId) === 'owner';
-	return readMembership(sqlite, userId)?.role === 'owner';
+	return preferredMembership(sqlite, userId)?.role === 'owner';
 }
 
 export function userHasTotp(userId: string): boolean {

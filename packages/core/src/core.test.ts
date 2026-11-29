@@ -137,6 +137,22 @@ describe('deploy pipeline', () => {
 		expect(state.routes.every((route) => route.upstream === null)).toBe(true);
 	});
 
+	test('a suspended org serves nothing and deploys nothing until it is unsuspended (docs/ORGANISATIONS.md O10)', async () => {
+		const hosts = async () => (await core.nodes.desiredState(edgeToken)).routes.map((route) => route.host);
+		opened.sqlite.run("INSERT INTO org_state (org_id, status, updated_at) VALUES ('org_1', 'suspended', 1)");
+		clock += 10_000; // past the status cache
+		expect(await hosts()).not.toContain('blog.sites.test');
+		const project = core.projects.requireRow(principal, 'blog');
+		await expect(core.uploads.deployInline(principal, project, [file('index.html', '<h1>Again</h1>')], { promote: true })).rejects.toMatchObject({
+			code: 'org_suspended',
+		});
+		// Reads still work, so the owner can see and export what they have.
+		expect(core.projects.requireRow(principal, 'blog').slug).toBe('blog');
+		opened.sqlite.run("DELETE FROM org_state WHERE org_id = 'org_1'");
+		clock += 10_000;
+		expect(await hosts()).toContain('blog.sites.test');
+	});
+
 	test('never-deployed projects get a default page on the edge until their first deploy', async () => {
 		const placeholderHosts = async () => (await core.nodes.desiredState(edgeToken)).placeholders.map((entry) => entry.host);
 		const before = await core.nodes.desiredState(edgeToken);

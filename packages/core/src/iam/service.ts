@@ -14,6 +14,7 @@
  */
 import type { Database } from 'bun:sqlite';
 import {
+	allPermissions,
 	compileGrants,
 	authorize,
 	isPermission,
@@ -33,7 +34,7 @@ import {
 	type ScopeRef,
 } from '@yoal/contracts';
 import type { CoreContext } from '../context.ts';
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../errors.ts';
+import { ConflictError, CoreError, ForbiddenError, NotFoundError, ValidationError } from '../errors.ts';
 import { newId } from '../util.ts';
 import { stepUpAppliesTo, stepUpEnabled } from './step-up.ts';
 
@@ -201,7 +202,7 @@ export class IamService {
 		// A credential can only narrow its principal's bindings (IAM.md §2). A scoped key or an
 		// MCP consent contributes its effective permissions; an STS/workload token contributes the
 		// `scope`/`resources` it was minted with. Every kind may carry a restriction.
-		const restriction = this.restrictionFor(principal);
+		const restriction = this.inactiveOrgCeiling(principal, this.restrictionFor(principal));
 		const key = `${type}:${binding.id}:${principal.orgId}:${version}${restrictionKey(restriction)}`;
 		const cached = this.#cache.get(key);
 		if (cached) return cached;
@@ -263,6 +264,18 @@ export class IamService {
 
 	/** Throws `ForbiddenError` with the engine's reason in the message when the decision is deny. */
 	require(principal: Principal, permission: Permission, resource: ResourceRef): void {
+		// Say why plainly: a suspended or deleting org is read-only (docs/ORGANISATIONS.md O10).
+		if (principal.kind !== 'system' && !this.ctx.orgs.allowedWhileInactive(permission)) {
+			const status = this.ctx.orgs.status(principal.orgId);
+			if (status !== 'active')
+				throw new CoreError(
+					'org_suspended',
+					status === 'deleting'
+						? 'This organisation is scheduled for deletion, so it is read-only. An owner can cancel the deletion in Settings → General.'
+						: 'This organisation is suspended, so it is read-only. Contact the platform operator.',
+					403,
+				);
+		}
 		const decision = this.decide(principal, permission, resource);
 		if (!decision.allow)
 			throw new ForbiddenError(permission, decision.reason, decision.via);
@@ -788,6 +801,24 @@ export class IamService {
 		});
 	}
 
+	/**
+	 * Re-mirror a member's built-in role after `member.role` changed (members page, ownership
+	 * transfer; docs/ORGANISATIONS.md O7). Only the binding `system:member-sync` wrote is replaced:
+	 * bindings a person made in Settings → Access are theirs and stay.
+	 */
+	syncMemberRole(orgId: string, userId: string): void {
+		this.#sqlite.transaction(() => {
+			const removed = this.#sqlite.run(
+				`DELETE FROM iam_bindings
+				  WHERE org_id = ? AND principal_type = 'user' AND principal_id = ? AND scope_type = 'org'
+				    AND created_by = 'system:member-sync'`,
+				[orgId, userId],
+			);
+			if (removed.changes > 0) this.touch(orgId);
+		})();
+		this.ensureMemberBindingFor(orgId, userId);
+	}
+
 	/** Drop every binding a user holds in an org (used when a member, including a guest, is removed). */
 	removeUserBindings(orgId: string, userId: string): number {
 		let changes = 0;
@@ -968,6 +999,20 @@ export class IamService {
 	 * `scope`/`resources`, a workload token's limits) is intersected with that cap. Any other kind
 	 * with no restriction is uncapped.
 	 */
+	/**
+	 * A suspended, deleting or purged org is read-only for every principal but a system one
+	 * (docs/ORGANISATIONS.md O10a). Expressed as a credential ceiling so `can`, `require` and
+	 * `scopeFilter` all agree, and so the compiled-grant cache keys on it.
+	 */
+	private inactiveOrgCeiling(principal: Principal, restriction: Restriction | undefined): Restriction | undefined {
+		if (this.ctx.orgs.isActive(principal.orgId)) return restriction;
+		const readOnly = allPermissions.filter((permission) => this.ctx.orgs.allowedWhileInactive(permission));
+		const permissions = restriction?.permissions
+			? restriction.permissions.filter((permission) => readOnly.includes(permission))
+			: readOnly;
+		return { ...restriction, permissions };
+	}
+
 	private restrictionFor(principal: Principal): Restriction | undefined {
 		// A guest's capabilities come from project bindings, not the (empty) guest role. An MCP
 		// token's permission set was intersected with that role when it was built, so deriving a

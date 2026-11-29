@@ -71,6 +71,12 @@ const policyFields = {
 	/** Turns one user may start per minute. */
 	assistantTurnsPerMinute: int(1, 120),
 
+	// ---------------------------------------------------------------- organisations
+	/** Anyone signed in may create an organisation (docs/ORGANISATIONS.md O5); platform admins always may. */
+	orgSelfService: z.boolean(),
+	/** Organisations one person may own through self-service; platform admins are not limited. */
+	orgMaxOwnedPerUser: int(1, 100),
+
 	// ---------------------------------------------------------------- ingress HA
 	/** `direct` keeps today's single edge; `dns-failover` maintains the platform record set. */
 	ingressDriver: z.enum(ingressDrivers),
@@ -108,6 +114,8 @@ export const PLATFORM_POLICY_DEFAULTS: PlatformPolicies = {
 	assistantMaxRounds: 12,
 	assistantMaxToolCalls: 24,
 	assistantTurnsPerMinute: 12,
+	orgSelfService: false,
+	orgMaxOwnedPerUser: 3,
 	ingressDriver: 'direct',
 	ingressHoldDownSeconds: 45,
 	ingressReaddSeconds: 120,

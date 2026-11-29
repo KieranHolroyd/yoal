@@ -1,6 +1,6 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import type { AuthInfo } from '@modelcontextprotocol/server';
-import { buildPrincipal, isPlatformAdminUser, resolveMembership } from '@yoal/core';
+import { buildPrincipal, isPlatformAdminUser, mcpGrantOrg, membershipIn, resolveMembership } from '@yoal/core';
 import type { AccessKeyVerification, Membership, YoalTokenAudiences } from '@yoal/core';
 import { serviceAccountPrincipalFromYoalToken, verifyYoalToken } from '@yoal/core';
 import type { Permission, Principal, Role } from '@yoal/contracts';
@@ -40,8 +40,9 @@ function hashIp(request: Request): string | undefined {
  * `/accept-invitation/*` but no org-scoped surface.
  *
  * The org is the credential's, then the session's `activeOrganizationId` when it is a membership,
- * then the first membership (IAM.md I5, §8.1). `resolveMembership` remains the fallback because
- * the setup wizard and open-signup bootstrap create the user's org on first use.
+ * then the preferred (last-used) membership (IAM.md I5, docs/ORGANISATIONS.md §4).
+ * `resolveMembership` remains the fallback because the setup wizard and open-signup bootstrap
+ * create the user's org on first use.
  */
 export function principalFromSession(
 	userId: string,
@@ -245,7 +246,12 @@ export function principalFromMcp(authInfo: AuthInfo | undefined, request: Reques
 	if (injected) return injected;
 	const userId = String(authInfo.extra?.sub ?? '');
 	if (!userId) return undefined;
-	const membership = resolveMembership(sqlite, userId, { openSignup });
+	// The consent screen records the org the grant is for (docs/ORGANISATIONS.md O3). A grant whose
+	// org the user has since left resolves to nothing, never to another of their orgs.
+	const grantOrg = authInfo.clientId ? mcpGrantOrg(sqlite, userId, authInfo.clientId) : undefined;
+	const membership = grantOrg
+		? membershipIn(sqlite, grantOrg, userId)
+		: resolveMembership(sqlite, userId, { openSignup });
 	if (!membership) return undefined;
 	const granted = new Set<string>(authInfo.scopes ?? []);
 	const permissions = effectivePermissions(granted, membership.role as Role);

@@ -75,6 +75,7 @@ export type SectionId =
 	| 'github'
 	| 'git'
 	| 'domains'
+	| 'organisations'
 	| 'policies'
 	| 'backups'
 	| 'notifications'
@@ -427,6 +428,18 @@ export const SECTIONS: Section[] = [
 		path: '/settings/platform',
 		icon: SlidersHorizontalIcon,
 		ownerOnly: true
+	},
+	{
+		id: 'organisations',
+		group: 'platform',
+		label: 'Organisations',
+		summary:
+			'Every organisation on this install: who owns it, what it uses, and suspending or removing it. Plus who may create one.',
+		// See `SectionHref`: the route is real, but `resolve()` cannot infer past 25 members.
+		href: '/(dashboard)/settings/organisations' as unknown as SectionHref,
+		path: '/settings/organisations',
+		icon: Building2Icon,
+		platform: 'administer'
 	},
 	{
 		id: 'domains',

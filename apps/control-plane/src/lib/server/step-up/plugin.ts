@@ -4,6 +4,7 @@ import { symmetricDecrypt, symmetricEncrypt } from 'better-auth/crypto';
 import { deleteSessionCookie } from 'better-auth/cookies';
 import * as z from 'zod';
 import { STEP_UP_WINDOW_MS, type Principal } from '@yoal/contracts';
+import { preferredMembership } from '@yoal/core';
 import { platformOrigin, smtp } from '../config';
 import { core } from '../core';
 import { emailTransport } from '../email';
@@ -139,16 +140,9 @@ function audit(
 
 function orgFor(userId: string, activeOrganizationId: string | null | undefined): string | null {
 	if (activeOrganizationId) return activeOrganizationId;
-	try {
-		const row = sqlite
-			.query<{ organizationId: string }, [string]>(
-				'SELECT organizationId FROM member WHERE userId = ? LIMIT 1',
-			)
-			.get(userId);
-		return row?.organizationId ?? null;
-	} catch {
-		return null;
-	}
+	// Never an arbitrary membership: the audit row belongs in the org the caller last worked in
+	// (docs/ORGANISATIONS.md O2).
+	return preferredMembership(sqlite, userId)?.orgId ?? null;
 }
 
 function rejectMethod(method: StepUpMethod, choice: ReturnType<typeof chooseMethods>): never {

@@ -240,6 +240,8 @@ export const actions: Actions = {
 		} catch (error) {
 			return fail(400, { message: authErrorMessage(error) });
 		}
+		// The engine authorises from bindings: re-mirror the new role, or the old one keeps applying.
+		core.ctx.iam.syncMemberRole(principal.orgId, target.userId);
 		core.audit.record({
 			principal,
 			action: 'member.update_role',

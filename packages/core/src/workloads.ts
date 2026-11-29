@@ -1052,6 +1052,9 @@ export class WorkloadService {
 
 		// Apps whose database is moving stay listed but stopped, so the agent keeps their state (D97).
 		const quiesced = this.ctx.moves.quiescedProjectIds();
+		// A suspended or deleting org's apps stay listed but stopped, like a quiesced app, so the
+		// agent keeps their containers and data until an unsuspend or the purge (docs/ORGANISATIONS.md O10).
+		const inactiveOrgs = this.ctx.orgs.inactiveOrgIds();
 		const identityNode = this.nodeHasCapability(nodeId, WORKLOAD_IDENTITY_CAPABILITY);
 		return rows.flatMap(({ workload, project, deployment: current }) => {
 			const currentSpec = this.specOf(project, workload);
@@ -1089,7 +1092,7 @@ export class WorkloadService {
 					// Desired, not observed. The row's status is the agent's last report; echoing a
 					// reported `stopped` back (an idle-stopped function, a crashed unit) makes the agent
 					// remove the units, so the socket stops listening and the app never cold-starts again.
-					status: quiesced.has(project.id) ? 'stopped' : 'running',
+					status: quiesced.has(project.id) || inactiveOrgs.has(project.orgId) ? 'stopped' : 'running',
 					release: release?.sha256 ?? null,
 					...(spec.command ? { command: spec.command } : {}),
 					// Node apps only (D125): every Bun workload's desired state stays byte-for-byte the same.

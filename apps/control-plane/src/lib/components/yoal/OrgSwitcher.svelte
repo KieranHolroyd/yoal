@@ -3,6 +3,8 @@
 	import { page } from '$app/state';
 	import Building2Icon from '@lucide/svelte/icons/building-2';
 	import CheckIcon from '@lucide/svelte/icons/check';
+	import PlusIcon from '@lucide/svelte/icons/plus';
+	import CreateOrgDialog from './CreateOrgDialog.svelte';
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
@@ -16,11 +18,18 @@
 
 	let {
 		current,
-		orgs
+		orgs,
+		canCreate = false,
+		platformAdmin = false
 	}: {
 		current: { id: string; name: string };
 		orgs: Org[];
+		/** Offer "Create organisation" (docs/ORGANISATIONS.md O5); the server checks again. */
+		canCreate?: boolean;
+		platformAdmin?: boolean;
 	} = $props();
+
+	let creating = $state(false);
 
 	let switching = $state<string | null>(null);
 	let error = $state('');
@@ -84,9 +93,20 @@
 				{/if}
 			</DropdownMenu.Item>
 		{/each}
+		{#if canCreate}
+			<DropdownMenu.Separator />
+			<DropdownMenu.Item onSelect={() => (creating = true)} class="gap-2">
+				<PlusIcon class="size-4 shrink-0 text-muted-foreground" />
+				<span>Create organisation</span>
+			</DropdownMenu.Item>
+		{/if}
 		{#if error}
 			<DropdownMenu.Separator />
 			<p class="px-2 py-1.5 text-xs text-destructive">{error}</p>
 		{/if}
 	</DropdownMenu.Content>
 </DropdownMenu.Root>
+
+{#if canCreate}
+	<CreateOrgDialog bind:open={creating} {platformAdmin} />
+{/if}

@@ -17,14 +17,19 @@ import {
 	limits,
 	orgQuotaSchema,
 	quotaFieldNames,
+	quotaUpdateSchema,
 	resolveQuota,
 	type OrgQuota,
 	type ProjectQuotaFields,
+	type QuotaUpdate,
 	type QuotaField,
 } from '@yoal/contracts';
 import type { CoreContext } from './context.ts';
 import { featureEnabled } from './config.ts';
-import { QuotaError } from './errors.ts';
+import { CoreError, QuotaError } from './errors.ts';
+
+/** `settings` key of the quota template new orgs start on (docs/ORGANISATIONS.md O5). */
+export const ORG_DEFAULT_QUOTAS_KEY = 'org_default_quotas';
 
 const MB = 1024 * 1024;
 const DAY_MS = 86_400_000;
@@ -130,6 +135,34 @@ export class QuotaService {
 		this.ctx.usage?.clearCache(orgId);
 	}
 
+	/**
+	 * The quotas a newly created org starts with (docs/ORGANISATIONS.md O5), as a `quotaUpdateSchema`
+	 * object. Empty means unlimited, which is how every org before 0148 started.
+	 */
+	defaultTemplate(): QuotaUpdate {
+		try {
+			const row = this.ctx.sqlite
+				.query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
+				.get(ORG_DEFAULT_QUOTAS_KEY);
+			if (!row) return {};
+			const parsed = quotaUpdateSchema.safeParse(JSON.parse(row.value));
+			return parsed.success ? parsed.data : {};
+		} catch {
+			return {};
+		}
+	}
+
+	/** Replace the default template; `{}` clears it. Platform callers authorise first (`platform:quotas`). */
+	setDefaultTemplate(raw: unknown): QuotaUpdate {
+		const empty = Boolean(raw) && typeof raw === 'object' && Object.keys(raw as object).length === 0;
+		const template: QuotaUpdate = empty ? ({} as QuotaUpdate) : quotaUpdateSchema.parse(raw);
+		this.ctx.sqlite.run(
+			'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+			[ORG_DEFAULT_QUOTAS_KEY, JSON.stringify(template), this.ctx.now()],
+		);
+		return template;
+	}
+
 	/** Replace a project's overrides. An empty patch removes the row (pure inheritance). */
 	setProject(orgId: string, projectId: string, overrides: ProjectQuotaFields): void {
 		const values = Object.fromEntries(
@@ -155,9 +188,28 @@ export class QuotaService {
 		this.ctx.usage?.clearCache(orgId);
 	}
 
+	/**
+	 * Nothing new runs in a suspended or deleting org (docs/ORGANISATIONS.md O10d). The IAM gate
+	 * already makes such an org read-only for people and tokens; this catches system actors too
+	 * (a webhook build, a registry auto-deploy, a scheduled job), because every one of them passes a
+	 * quota check before it starts.
+	 */
+	private assertOrgActive(orgId: string): void {
+		const status = this.ctx.orgs?.status(orgId) ?? 'active';
+		if (status === 'active') return;
+		throw new CoreError(
+			'org_suspended',
+			status === 'deleting'
+				? 'This organisation is scheduled for deletion; nothing new can be built, deployed or run.'
+				: 'This organisation is suspended; nothing new can be built, deployed or run.',
+			403,
+		);
+	}
+
 	// ---------------------------------------------------------------- projects
 
 	assertCanCreateProject(orgId: string, projectId?: string): void {
+		this.assertOrgActive(orgId);
 		if (!this.enforced()) return;
 		const quota = this.effective(orgId, projectId);
 		if (quota.projects < 0) return;
@@ -321,6 +373,7 @@ export class QuotaService {
 	 * record the run as skipped with the error message rather than retrying.
 	 */
 	assertCanRunJob(orgId: string, projectId: string | null | undefined): void {
+		this.assertOrgActive(orgId);
 		if (!this.enforced()) return;
 		const quota = this.effective(orgId, projectId);
 		const used = this.counted('jobRunsPerDay', orgId, this.metricScope(orgId, projectId, 'jobRunsPerDay')) + 1;
@@ -332,6 +385,7 @@ export class QuotaService {
 	 * production (see `previewCount`). The deployment service calls this only when a deploy adds one.
 	 */
 	assertCanCreatePreview(orgId: string, projectId: string | null | undefined): void {
+		this.assertOrgActive(orgId);
 		if (!this.enforced()) return;
 		const quota = this.effective(orgId, projectId);
 		const used = this.previewCount(orgId, this.metricScope(orgId, projectId, 'previews')) + 1;
@@ -342,6 +396,7 @@ export class QuotaService {
 	}
 
 	assertCanCreateBuild(orgId: string, projectId: string | null | undefined): void {
+		this.assertOrgActive(orgId);
 		if (!this.enforced()) return;
 		const quota = this.effective(orgId, projectId);
 		const scope = this.metricScope(orgId, projectId, 'buildsPerDay');
@@ -369,6 +424,7 @@ export class QuotaService {
 	 * Unavailable telemetry reads as zero, so a store outage never blocks a deploy.
 	 */
 	async assertCanCreateDeployment(orgId: string, projectId: string | null | undefined): Promise<void> {
+		this.assertOrgActive(orgId);
 		if (!this.enforced()) return;
 		const limit = this.effective(orgId, projectId).egressBytes;
 		if (limit < 0) return;
@@ -393,6 +449,7 @@ export class QuotaService {
 
 	/** Platform registry pushes (docs/REGISTRY.md §6.3): refused while sampled usage is at the limit. */
 	assertCanPushImage(orgId: string, projectId: string | null, usedBytes: number): void {
+		this.assertOrgActive(orgId);
 		if (!this.enforced()) return;
 		const quota = this.effective(orgId, projectId);
 		if (quota.registryBytes < 0 || usedBytes < quota.registryBytes) return;

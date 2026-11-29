@@ -1656,6 +1656,28 @@ export class RegistryService {
 		return true;
 	}
 
+	/**
+	 * An org purge (docs/ORGANISATIONS.md O9): delete every tag of one repository, deployment pins
+	 * included, then its row. A registry that is off or unreachable leaves the tags for GC and the
+	 * purged org's slug stays reserved, so no new org can reach them.
+	 */
+	async purgeRepositoryAsSystem(name: string): Promise<number> {
+		let deleted = 0;
+		if (this.enabled()) {
+			for (const { tag } of await this.describeTags(name)) {
+				const response = await this.transport()(this.registryUrl(`/v2/${name}/manifests/${encodeURIComponent(tag)}`), {
+					method: 'DELETE',
+					headers: { Authorization: `Bearer ${this.internalToken(name, ['pull', 'delete'])}` },
+					signal: AbortSignal.timeout(15_000),
+				});
+				if (response.ok || response.status === 202) deleted++;
+				else if (response.status !== 404) throw new CoreError('upstream', `The registry answered ${response.status}.`, 502);
+			}
+		}
+		this.ctx.sqlite.run('DELETE FROM registry_repositories WHERE name = ?', [name]);
+		return deleted;
+	}
+
 	/** Delete one tag (the manifest goes once nothing else points at it; GC frees the blobs). */
 	async deleteTag(principal: Principal, name: string, tag: string): Promise<void> {
 		const row = this.requireRepository(principal, name);

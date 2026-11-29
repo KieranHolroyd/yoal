@@ -105,6 +105,29 @@ export const systemPrincipals = {
 		// The ping path reads counts directly and calls no permissioned service.
 		permissions: [],
 	},
+	'system:org-purge': {
+		name: 'system:org-purge',
+		description: "Tears down a deleted organisation once its grace period ends: every project, then each org resource through its own service (docs/ORGANISATIONS.md O9).",
+		// Exactly the checks the teardown paths make: project purge, then delete + purge-now for each
+		// node-backed resource, user pools and email domains, and registry tags.
+		permissions: [
+			'project:read',
+			'project:delete',
+			'database:read',
+			'database:delete',
+			'storage:read',
+			'storage:delete',
+			'broker:read',
+			'broker:delete',
+			'kubernetes:read',
+			'kubernetes:delete',
+			'userPool:read',
+			'userPool:delete',
+			'email:read',
+			'email:delete',
+			'image:delete',
+		],
+	},
 	'system:whats-new': {
 		name: 'system:whats-new',
 		description: 'Seed the post-update onboarding ledger when setup completes.',

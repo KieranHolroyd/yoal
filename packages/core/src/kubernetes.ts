@@ -1364,8 +1364,12 @@ export class KubernetesService {
 			list.push(route.host);
 			routesByCluster.set(route.clusterId, list);
 		}
+		// A suspended or deleting org's clusters keep running (they hold state) but are unreachable
+		// from outside: no API or ingress hosts (docs/ORGANISATIONS.md O10e).
+		const inactiveOrgs = this.ctx.orgs.inactiveOrgIds();
 		for (const cluster of live) {
 			if (cluster.restoreBackupId) continue;
+			if (inactiveOrgs.has(cluster.orgId)) continue;
 			const serverNodes = [
 				...new Set(this.liveMachines(cluster.id).filter((machine) => machine.role === 'server').map((machine) => machine.nodeId)),
 			];

@@ -8,6 +8,7 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -17,6 +18,8 @@
 	// Intentionally seeded once from server data; the user edits it from here.
 	// svelte-ignore state_referenced_locally
 	let selected = $state(Object.fromEntries(data.scopes.map((s) => [s.scope, s.checked])));
+	// svelte-ignore state_referenced_locally
+	let orgId = $state(data.defaultOrgId ?? '');
 
 	const selectedCount = $derived(Object.values(selected).filter(Boolean).length);
 
@@ -33,6 +36,19 @@
 			.filter(([, on]) => on)
 			.map(([s]) => s)
 			.join(' ');
+		// Bind the grant to the chosen org before accepting, so the token never resolves elsewhere.
+		if (accept && orgId) {
+			const response = await fetch('/api/v1/org/mcp-consent', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ clientId: data.clientId, organizationId: orgId })
+			}).catch(() => null);
+			if (!response?.ok) {
+				pending = false;
+				const body = (await response?.json().catch(() => ({}))) as { message?: string } | undefined;
+				return (error = body?.message ?? 'Could not record the organisation for this grant.');
+			}
+		}
 		const { data: result, error: err } = await authClient.oauth2.consent({ accept, scope });
 		pending = false;
 		if (err) return (error = err.message ?? 'Consent failed');
@@ -63,6 +79,20 @@
 			</p>
 		</div>
 	</div>
+
+	{#if data.orgs.length > 1}
+		<label class="mb-4 grid gap-1.5 text-sm">
+			<span class="font-medium">Organisation</span>
+			<NativeSelect.Root bind:value={orgId} disabled={pending} class="w-full">
+				{#each data.orgs as org (org.id)}
+					<NativeSelect.Option value={org.id}>{org.name} · {org.role}</NativeSelect.Option>
+				{/each}
+			</NativeSelect.Root>
+			<span class="text-xs text-muted-foreground"
+				>The client acts only in this organisation, with your role there.</span
+			>
+		</label>
+	{/if}
 
 	<fieldset class="overflow-hidden rounded-xl border bg-card shadow-xs">
 		<legend class="sr-only">Requested permissions</legend>

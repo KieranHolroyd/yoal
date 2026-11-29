@@ -39,6 +39,8 @@ export const platformPermissions = [
 	'platform:domains',
 	/** Org quotas and other cross-tenant allowance writes. */
 	'platform:quotas',
+	/** List every organisation; create, suspend, restore and purge them (docs/ORGANISATIONS.md O11). */
+	'platform:orgs',
 ] as const;
 
 export type PlatformPermission = (typeof platformPermissions)[number];
@@ -78,7 +80,7 @@ export function isPlatformPermission(value: string): value is PlatformPermission
 
 export const platformRoleDescriptions: Record<PlatformRole, string> = {
 	'platform-admin':
-		'Every platform permission, including settings, domains, quotas and fleet maintenance.',
+		'Every platform permission, including settings, domains, quotas, organisations and fleet maintenance.',
 	'platform-operator': 'Run the fleet: nodes, drain, storage, HA and updates. No settings, domains or quotas.',
 	'platform-viewer': 'Read-only fleet views.',
 };

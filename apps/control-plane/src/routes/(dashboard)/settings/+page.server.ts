@@ -1,4 +1,4 @@
-import { fail } from '@sveltejs/kit';
+import { fail, redirect } from '@sveltejs/kit';
 import {
 	destructivePermissions,
 	isGuestPrincipal,
@@ -7,6 +7,7 @@ import {
 } from '@yoal/contracts';
 import { renameOrganization } from '@yoal/core';
 import { core } from '#lib/server/core.js';
+import { switchSessionTo } from '#lib/server/orgs.js';
 import { failStatus, formString, toFormFailure } from '../_lib/errors.js';
 import { RESOURCE_LABELS } from './_lib/resources.js';
 import type { Actions, PageServerLoad } from './$types';
@@ -74,11 +75,68 @@ export const load: PageServerLoad = ({ locals }) => {
 		totalCount: access.reduce((sum, group) => sum + group.actions.length, 0),
 		platformAdmin: core.ctx.platformIam.canAdminister(principal),
 		/** Only an org manager (`org:update`) may rename the org. */
-		canRename: core.ctx.iam.can(principal, 'org:update', { type: 'org' })
+		canRename: core.ctx.iam.can(principal, 'org:update', { type: 'org' }),
+		/** Lifecycle (docs/ORGANISATIONS.md O6–O8): leave, hand over, delete or cancel a deletion. */
+		lifecycle: (() => {
+			const owners = members.filter((member) => member.role === 'owner').length;
+			// From the member row, not the engine: a deleting org is read-only to IAM, and its owner
+			// must still be offered "Cancel deletion".
+			const isOwner = members.some(
+				(member) => member.userId === principal.userId && member.role === 'owner'
+			);
+			return {
+				state: core.orgs.view(principal.orgId),
+				isOwner,
+				canLeave: principal.credential === 'session' && !(isOwner && owners <= 1),
+				canTransfer: isOwner && core.ctx.iam.can(principal, 'org:transfer', { type: 'org' }),
+				canDelete: isOwner && core.ctx.iam.can(principal, 'org:delete', { type: 'org' }),
+				transferTo: isOwner
+					? members
+							.filter((member) => member.userId !== principal.userId && member.role !== 'guest')
+							.map((member) => ({ userId: member.userId, name: member.name, role: member.role }))
+					: []
+			};
+		})()
 	};
 };
 
 export const actions: Actions = {
+	leave: async ({ request, locals }) => {
+		try {
+			const result = core.orgs.leave(locals.principal!);
+			await switchSessionTo(result.nextOrgId, request.headers);
+		} catch (cause) {
+			return fail(failStatus(cause), toFormFailure(cause));
+		}
+		redirect(303, '/overview');
+	},
+	transfer: async ({ request, locals }) => {
+		const data = await request.formData();
+		try {
+			core.orgs.transfer(locals.principal!, { userId: formString(data, 'userId') });
+			return { success: 'Ownership transferred. You are now an admin.' };
+		} catch (cause) {
+			return fail(failStatus(cause), toFormFailure(cause));
+		}
+	},
+	deleteOrg: async ({ request, locals }) => {
+		const data = await request.formData();
+		try {
+			core.orgs.requestDelete(locals.principal!, { confirmSlug: formString(data, 'confirmSlug') });
+			return { success: 'The organisation is scheduled for deletion.' };
+		} catch (cause) {
+			return fail(failStatus(cause), toFormFailure(cause));
+		}
+	},
+	restoreOrg: async ({ locals }) => {
+		const principal = locals.principal!;
+		try {
+			core.orgs.restore(principal, principal.orgId);
+			return { success: 'Deletion cancelled.' };
+		} catch (cause) {
+			return fail(failStatus(cause), toFormFailure(cause));
+		}
+	},
 	rename: async ({ request, locals }) => {
 		const principal = locals.principal!;
 		const data = await request.formData();

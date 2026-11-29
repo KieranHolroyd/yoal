@@ -1435,11 +1435,14 @@ export class StorageService {
 	}
 
 	routesForNode(nodeId: string, isEdge: boolean, publicAddressOf: (nodeId: string) => string | null): StorageRoute[] {
+		// A suspended or deleting org's public storage hosts are withdrawn (docs/ORGANISATIONS.md O10e).
+		const inactiveOrgs = this.ctx.orgs.inactiveOrgIds();
 		return this.ctx.db
 			.select()
 			.from(storageInstances)
 			.where(and(eq(storageInstances.public, true), isNull(storageInstances.deletedAt), isNotNull(storageInstances.publicHost)))
 			.all()
+			.filter((row) => !inactiveOrgs.has(row.orgId))
 			.flatMap((row) => {
 				if (row.nodeId === nodeId) return [{ storageId: row.id, host: row.publicHost!, upstream: `127.0.0.1:${row.hostPort}` }];
 				if (!isEdge) return [];

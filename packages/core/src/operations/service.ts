@@ -26,7 +26,7 @@ import {
 } from '@yoal/contracts';
 import type { CoreContext } from '../context.ts';
 import { ConflictError, CoreError, ForbiddenError, NotFoundError, ValidationError } from '../errors.ts';
-import { buildPrincipal, readMembership } from '../orgs.ts';
+import { buildPrincipal, membershipIn } from '../orgs.ts';
 import { newId } from '../util.ts';
 import type {
 	ActionDefinition,
@@ -745,7 +745,9 @@ export class OperationService {
 	 */
 	private rehydrate(row: OperationRow): Principal {
 		const stored = JSON.parse(row.principal_json) as StoredPrincipal;
-		const membership = readMembership(this.ctx.sqlite, stored.userId);
+		// Membership in the run's own org, not the actor's first one: a run started in a second org
+		// must resume there (docs/ORGANISATIONS.md O2).
+		const membership = membershipIn(this.ctx.sqlite, stored.orgId, stored.userId);
 		const hasMembers = Boolean(
 			this.ctx.sqlite.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'member'").get(),
 		);

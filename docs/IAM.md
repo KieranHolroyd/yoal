@@ -69,7 +69,7 @@ The code was audited on 2026-11-08. This table is the **pre-build baseline** kep
 | Roles | `owner`, `admin`, `deployer`, `viewer` in a closed TypeScript union. Owner and admin are identical. An unknown role string becomes `viewer` (`packages/core/src/orgs.ts:29`). | No custom roles. Owner-only power is spread across about 50 `role ===` checks. |
 | Enforcement | `requirePermission(principal, perm)` at about 366 call sites and about 80 platform checks, in 45 core modules. Resources are only filtered by `orgId`. | No resource argument, so no per-project access. |
 | Principal | `{kind: user\|apiKey\|mcp\|system, userId, orgId, role, permissions}` (`packages/contracts/src/principal.ts`). | Nodes, jobs, triggers, workloads and GitHub OIDC are checked ad hoc. System actors are synthesised as owners. |
-| Org resolution | The first membership by `createdAt`. `activeOrganizationId` is never read. | Multi-org exists in the schema (limit 10) but doesn't work. |
+| Org resolution | The first membership by `createdAt`. `activeOrganizationId` is never read. | Multi-org exists in the schema (limit 10) but doesn't work. (Since D274 every surface names its org; see [ORGANISATIONS.md](./ORGANISATIONS.md).) |
 | API keys | Better Auth `apikey` with `referenceId = userId`, scopes in `metadata.scopes`, and no org binding. CLI keys have no scopes and no expiry. | No service accounts. There's no org-wide key view for admins. |
 | MCP OAuth | Scopes are the permission strings. The effective set is scope ∩ current role. Tokens die with their grant (D140). | No resource limits at consent. |
 | Signing keys | Registry ES256 is in `settings`, sealed with the platform org key (D155). Pipeline OIDC ES256 is in `settings`, sealed directly with the master key (D162). Better Auth's EdDSA keys sit in its `jwks` table. | Three keys, three storage schemes, no rotation, two public JWKS endpoints. |
@@ -387,7 +387,9 @@ working.
   else the first) and checks the membership.
 - The dashboard header gets an org switcher. Keys and tokens carry `org_id`, and MCP consent picks
   the org.
-- Self-service org creation stays off (DESIGN §6.2). Raising it is a platform policy.
+- Self-service org creation is off by default; the `orgSelfService` platform policy turns it on
+  (D273, [ORGANISATIONS.md](./ORGANISATIONS.md)). Creating, leaving, handing over, deleting and
+  suspending orgs are described there.
 
 ### 8.2 Guests
 

@@ -7,6 +7,7 @@ import type { ConditionalStore } from './object-store.ts';
 import { AuditService } from './audit.ts';
 import { QuotaService } from './quota.ts';
 import { UsageService } from './usage.ts';
+import { OrgLifecycleService } from './org-lifecycle.ts';
 import { ProjectService } from './projects.ts';
 import { ReleaseService } from './releases.ts';
 import { DeploymentService } from './deployments.ts';
@@ -147,6 +148,8 @@ export * from './control-standby.ts';
 export * from './control-enrolment.ts';
 export * from './control-plane-service.ts';
 export * from './orgs.ts';
+export * from './org-lifecycle.ts';
+export { ORG_DEFAULT_QUOTAS_KEY } from './quota.ts';
 export * from './iam/service.ts';
 export * from './iam/governance.ts';
 export * from './iam/auth-policy.ts';
@@ -297,6 +300,7 @@ export interface CoreOptions {
 
 export interface Core {
 	ctx: CoreContext;
+	orgs: OrgLifecycleService;
 	projects: ProjectService;
 	releases: ReleaseService;
 	deployments: DeploymentService;
@@ -502,6 +506,7 @@ export function createCore(options: CoreOptions): Core {
 	} as unknown as CoreContext;
 
 	ctx.policies = new PlatformPolicyService(ctx);
+	ctx.orgs = new OrgLifecycleService(ctx);
 	ctx.audit = new AuditService(ctx);
 	ctx.iam = new IamService(ctx);
 	ctx.governance = new GovernanceService(ctx);
@@ -649,6 +654,7 @@ export function createCore(options: CoreOptions): Core {
 
 	const core: Omit<Core, 'configExport' | 'configImport'> = {
 		ctx,
+		orgs: ctx.orgs,
 		projects: ctx.projects,
 		releases: ctx.releases,
 		deployments: ctx.deployments,

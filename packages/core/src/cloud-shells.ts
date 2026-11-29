@@ -453,6 +453,8 @@ export class CloudShellService {
 			.from(cloudShells)
 			.where(and(eq(cloudShells.nodeId, nodeId), inArray(cloudShells.status, ACTIVE)))
 			.all()
+			// A suspended org's shells stop (docs/ORGANISATIONS.md O10); their home disks stay.
+			.filter((row) => this.ctx.orgs.isActive(row.orgId))
 			.sort((a, b) => a.id.localeCompare(b.id))
 			.map((row) => ({
 				id: row.id,
@@ -478,6 +480,32 @@ export class CloudShellService {
 				ingress: 'none',
 				cloudShell: { diskMb: row.diskMb },
 			}));
+	}
+
+	/**
+	 * An org purge (docs/ORGANISATIONS.md O9): stop every shell in the org and have its node delete
+	 * the home disk. A shell whose node is gone is removed at once. Returns how many were reset.
+	 */
+	resetForOrg(orgId: string): number {
+		const system = buildSystemPrincipal('system:cloud-shell', orgId);
+		const rows = this.ctx.db
+			.select()
+			.from(cloudShells)
+			.where(and(eq(cloudShells.orgId, orgId), ne(cloudShells.status, 'deleting')))
+			.all() as CloudShellRow[];
+		for (const row of rows) {
+			if (ACTIVE.includes(row.status)) this.stopRow(row, system, 'reset');
+			const node = row.nodeId ? this.node(row.nodeId) : undefined;
+			if (!node) this.ctx.db.delete(cloudShells).where(eq(cloudShells.id, row.id)).run();
+			else
+				this.ctx.db
+					.update(cloudShells)
+					.set({ status: 'deleting', updatedAt: this.ctx.now() })
+					.where(eq(cloudShells.id, row.id))
+					.run();
+		}
+		if (rows.length > 0) this.ctx.projects.bump(orgId);
+		return rows.length;
 	}
 
 	/** Reset shells whose disk this node must delete, then report in `purgedCloudShells`. */

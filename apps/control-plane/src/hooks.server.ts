@@ -299,6 +299,14 @@ const handleRequest: Handle = async ({ event, resolve }) => {
 	} else if (event.request.headers.get('authorization')) {
 		event.locals.principal = await principalFromRequest(event.request);
 	}
+	// A suspended or deleting org is read-only (docs/ORGANISATIONS.md O10a). The IAM engine already
+	// refuses writes; narrowing the permission set too keeps the dashboard from offering them.
+	const acting = event.locals.principal;
+	if (acting && acting.kind !== 'system' && !core.orgs.isActive(acting.orgId))
+		event.locals.principal = {
+			...acting,
+			permissions: new Set([...acting.permissions].filter((permission) => core.orgs.allowedWhileInactive(permission)))
+		};
 
 	// Org auth policy (IAM.md I21, §8.5): session maximum age, idle timeout, IP allowlist and the
 	// allowed-methods / required-SSO rule. Sign-in methods are recorded on the session at creation;

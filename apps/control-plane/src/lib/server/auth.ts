@@ -13,7 +13,7 @@ import { mcp } from '@better-auth/mcp';
 import { cimd } from '@better-auth/cimd';
 import { fetchClientMetadataResource } from '@better-auth/cimd/node';
 import { allPermissions, roles, statements, type Permission, type Role } from '@yoal/contracts';
-import { readMembership } from '@yoal/core';
+import { preferredMembership } from '@yoal/core';
 import { getRequestEvent } from '$app/server';
 import * as z from 'zod';
 import { allowDcr, authSecret, contentDomain, github, gitlab, mcpResource, openSignup, platformOrigin, smtp } from './config';
@@ -115,10 +115,10 @@ const apiKeyEndpointPermissions: Record<string, Permission> = {
 
 /**
  * True when the user's role in `orgId` (the active org, when given) grants `permission`. Without
- * an org this falls back to the first membership, which only the bootstrap paths need.
+ * an org this uses the preferred (last-used) membership, which only the bootstrap paths need.
  */
 export function userHasOrgPermission(userId: string, permission: Permission, orgId?: string | null): boolean {
-	const role = orgId ? membershipRoleIn(orgId, userId) : readMembership(sqlite, userId)?.role;
+	const role = orgId ? membershipRoleIn(orgId, userId) : preferredMembership(sqlite, userId)?.role;
 	return role ? (roles[role] as readonly Permission[]).includes(permission) : false;
 }
 
@@ -260,6 +260,13 @@ export const auth = betterAuth({
 	// plugin's own register/update/delete and domain-verification endpoints are closed, so a
 	// signed-in user cannot register an IdP of their own or edit the synced rows.
 	disabledPaths: [
+		// Yoal owns the org lifecycle (docs/ORGANISATIONS.md O1): Better Auth's own delete removes the
+		// org row and orphans every Yoal row keyed by it, and create/update/leave skip Yoal's policy,
+		// slug rules and audit. The router refuses these; Yoal's routes call the server API.
+		'/organization/create',
+		'/organization/update',
+		'/organization/delete',
+		'/organization/leave',
 		'/sso/register',
 		'/sso/update-provider',
 		'/sso/delete-provider',

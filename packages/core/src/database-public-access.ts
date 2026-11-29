@@ -277,7 +277,10 @@ export class DatabasePublicAccessService {
 				.map((row) => [row.serviceId, row.localPort]),
 		);
 		const out: PublicDatabaseListener[] = [];
+		// A suspended or deleting org's databases are reachable only privately (docs/ORGANISATIONS.md O10e).
+		const inactiveOrgs = this.ctx.orgs.inactiveOrgIds();
 		for (const { access, db } of rows) {
+			if (inactiveOrgs.has(db.orgId)) continue;
 			const protocol = publicAccessProtocol(db.engine);
 			if (!protocol) continue;
 			// Past its expiry it is not rendered at all; the sweep records the reason shortly after.

@@ -1,7 +1,19 @@
 import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { canAdministerPlatform, canViewPlatform } from '@yoal/contracts';
-import { buildPrincipal, isPlatformAdminUser, isRole, memberChangeError, resolveMembership } from './orgs.ts';
+import {
+	buildPrincipal,
+	isPlatformAdminUser,
+	isRole,
+	mcpGrantOrg,
+	memberChangeError,
+	membershipIn,
+	orgSlugProblem,
+	preferredMembership,
+	rememberMcpGrantOrg,
+	renameOrganization,
+	resolveMembership,
+} from './orgs.ts';
 
 function authDb() {
 	const sqlite = new Database(':memory:');
@@ -116,5 +128,72 @@ describe('memberChangeError', () => {
 		expect(
 			memberChangeError('admin', { action: 'remove', targetRole: 'guest', self: false }, 1),
 		).toBeUndefined();
+	});
+});
+
+describe('org resolution across several orgs (docs/ORGANISATIONS.md O2, O3)', () => {
+	function twoOrgs() {
+		const sqlite = authDb();
+		sqlite.run('ALTER TABLE user ADD COLUMN lastOrganizationId TEXT');
+		sqlite.run(
+			'CREATE TABLE mcp_grant_orgs (user_id TEXT NOT NULL, client_id TEXT NOT NULL, org_id TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, client_id))',
+		);
+		sqlite.run("INSERT INTO user (id, role) VALUES ('u1', NULL)");
+		sqlite.run("INSERT INTO organization VALUES ('org_a', 'A', 'a', '2026-01-01'), ('org_b', 'B', 'b', '2026-01-02')");
+		sqlite.run(
+			"INSERT INTO member VALUES ('m1', 'org_a', 'u1', 'viewer', '2026-01-01'), ('m2', 'org_b', 'u1', 'owner', '2026-01-02')",
+		);
+		return sqlite;
+	}
+
+	test('membershipIn reads the role in that org only', () => {
+		const sqlite = twoOrgs();
+		expect(membershipIn(sqlite, 'org_b', 'u1')).toEqual({ orgId: 'org_b', role: 'owner' });
+		expect(membershipIn(sqlite, 'org_c', 'u1')).toBeUndefined();
+	});
+
+	test('the preferred org is the last used one, not the oldest membership', () => {
+		const sqlite = twoOrgs();
+		expect(preferredMembership(sqlite, 'u1')?.orgId).toBe('org_a');
+		sqlite.run("UPDATE user SET lastOrganizationId = 'org_b' WHERE id = 'u1'");
+		expect(preferredMembership(sqlite, 'u1')).toEqual({ orgId: 'org_b', role: 'owner' });
+		// A remembered org the user has left falls back instead of granting anything there.
+		sqlite.run("DELETE FROM member WHERE id = 'm2'");
+		expect(preferredMembership(sqlite, 'u1')?.orgId).toBe('org_a');
+	});
+
+	test('an MCP grant remembers its org per client and a later consent replaces it', () => {
+		const sqlite = twoOrgs();
+		expect(mcpGrantOrg(sqlite, 'u1', 'client')).toBeUndefined();
+		rememberMcpGrantOrg(sqlite, { userId: 'u1', clientId: 'client', orgId: 'org_b', now: 1 });
+		expect(mcpGrantOrg(sqlite, 'u1', 'client')).toBe('org_b');
+		rememberMcpGrantOrg(sqlite, { userId: 'u1', clientId: 'client', orgId: 'org_a', now: 2 });
+		expect(mcpGrantOrg(sqlite, 'u1', 'client')).toBe('org_a');
+		expect(mcpGrantOrg(sqlite, 'u1', 'other')).toBeUndefined();
+	});
+});
+
+describe('org slugs (docs/ORGANISATIONS.md O13, O14)', () => {
+	function owner(orgId: string) {
+		return buildPrincipal({ userId: 'u1', orgId, role: 'owner', kind: 'user' });
+	}
+
+	test('reserved and malformed slugs are refused', () => {
+		expect(orgSlugProblem('acme')).toBeUndefined();
+		expect(orgSlugProblem('platform')).toContain('reserved');
+		expect(orgSlugProblem('registry')).toContain('reserved');
+		expect(orgSlugProblem('a--b')).toContain('lowercase');
+		expect(orgSlugProblem('A')).toContain('lowercase');
+	});
+
+	test('the slug cannot change while it names registry repositories; the name still can', () => {
+		const sqlite = authDb();
+		sqlite.run('CREATE TABLE registry_repositories (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, name TEXT NOT NULL)');
+		sqlite.run("INSERT INTO organization VALUES ('org_a', 'A', 'acme', '2026-01-01')");
+		sqlite.run("INSERT INTO registry_repositories VALUES ('r1', 'org_a', 'acme/web')");
+		expect(() => renameOrganization(sqlite, owner('org_a'), { name: 'Acme', slug: 'acme-two' })).toThrow('registry namespace');
+		expect(renameOrganization(sqlite, owner('org_a'), { name: 'Acme Ltd', slug: 'acme' })).toEqual({ name: 'Acme Ltd', slug: 'acme' });
+		sqlite.run('DELETE FROM registry_repositories');
+		expect(renameOrganization(sqlite, owner('org_a'), { name: 'Acme Ltd', slug: 'acme-two' }).slug).toBe('acme-two');
 	});
 });

@@ -612,7 +612,12 @@
 				</Breadcrumb.List>
 			</Breadcrumb.Root>
 			<div class="ml-auto flex items-center gap-2">
-				<OrgSwitcher current={{ id: data.org.id, name: data.org.name }} orgs={data.orgs} />
+				<OrgSwitcher
+					current={{ id: data.org.id, name: data.org.name }}
+					orgs={data.orgs}
+					canCreate={data.canCreateOrg}
+					platformAdmin={data.can.manageOrgs}
+				/>
 				{#await data.updateAvailable then update}
 					{#if update}
 						<Badge
@@ -688,6 +693,32 @@
 						same domain as this dashboard. Move content to a separate domain before using this with
 						untrusted sites (D19).
 					</Alert.Description>
+				</Alert.Root>
+			</div>
+		{/if}
+
+		{#if data.orgState.status === 'suspended' || data.orgState.status === 'deleting'}
+			<!-- docs/ORGANISATIONS.md O8/O10: the org is read-only, its sites and apps are stopped. -->
+			<div class="px-4 pt-6 md:px-8">
+				<Alert.Root variant="warning" class="mx-auto max-w-[1320px]">
+					<ShieldAlertIcon />
+					{#if data.orgState.status === 'deleting'}
+						<Alert.Title>{data.org.name} is scheduled for deletion</Alert.Title>
+						<Alert.Description>
+							It is read-only and its sites and apps are stopped. Everything is deleted for good
+							{#if data.orgState.purgeAt}on {new Date(data.orgState.purgeAt).toLocaleString()}{/if}.
+							An owner can cancel this in
+							<a class="underline" href={resolve('/(dashboard)/settings')}>Settings → General</a>.
+						</Alert.Description>
+					{:else}
+						<Alert.Title>{data.org.name} is suspended</Alert.Title>
+						<Alert.Description>
+							The platform operator suspended this organisation{#if data.orgState.suspendedReason}:
+								“{data.orgState.suspendedReason}”{/if}. It is read-only, and its sites and apps are
+							stopped until it is unsuspended. Your data is kept, and you can still export your
+							configuration.
+						</Alert.Description>
+					{/if}
 				</Alert.Root>
 			</div>
 		{/if}

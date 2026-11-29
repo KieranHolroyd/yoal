@@ -142,11 +142,16 @@ export class DesiredStateContext {
 			(effectiveRuntime(project) !== 'static' ? workloadNodeByProject.get(project.id) : undefined) ??
 			(project.placement === 'edge' || project.placement === 'auto' ? ingressId : project.placement);
 
+		// A suspended or deleting org serves nothing: no routes, environments, custom domains or
+		// placeholders for its projects (docs/ORGANISATIONS.md O10c). Its workloads stay listed but
+		// stopped (WorkloadService.desiredForNode), so nothing on the node is thrown away.
+		const inactiveOrgs = this.ctx.orgs.inactiveOrgIds();
 		const projectRows = this.ctx.db
 			.select()
 			.from(projects)
 			.where(isNull(projects.deletedAt))
 			.all()
+			.filter((project) => !inactiveOrgs.has(project.orgId))
 			.filter((project) => {
 				const target = targetOf(project);
 				// Edge serves edge-placed projects locally and proxies worker-placed ones; a worker

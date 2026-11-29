@@ -83,6 +83,9 @@ export class MaintenanceService {
 		this.ctx.flows.drive({ limit: 200 });
 		this.ctx.flows.prune();
 		const projectsPurged = await this.ctx.projects.purgeExpired();
+		// Deleted orgs past their grace period (docs/ORGANISATIONS.md O9): starts each purge, then
+		// finishes it on a later sweep once the nodes have deleted the org's data.
+		await this.ctx.orgs.purgeExpired().catch((error: unknown) => console.error('[maintenance] org purge:', error));
 		// Trashed databases past their window are handed to their node, which deletes the data (D59).
 		this.ctx.databases.requestExpiredPurges();
 		this.ctx.databases.tickBackups();

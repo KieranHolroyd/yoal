@@ -294,7 +294,9 @@ create_upload → presigned PUT ─┼─► Upload session ─► finalize ─�
   from any surface of a platform admin; fleet mutations (join tokens, drain, token rotation, self-update)
   require the admin's own dashboard session, never an API key or OAuth token.
 - Personal orgs are created only for the bootstrap user (or under open signup); invitees join the
-  inviting org. Self-service org creation is off.
+  inviting org. Platform admins create further orgs; everyone else only while the `orgSelfService`
+  policy is on (D273). The lifecycle (leave, transfer, delete, suspend, purge) is in
+  [ORGANISATIONS.md](./ORGANISATIONS.md).
 - **Org level**, permissions as `resource:action`:
 
 | Resource | Actions |

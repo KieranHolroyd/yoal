@@ -11,6 +11,7 @@ import type { LogIndexer } from './log-indexer.ts';
 import type { MetricsExporter } from './metrics-export.ts';
 import type { PlatformPolicyService } from './platform-policies.ts';
 import type { ProjectService } from './projects.ts';
+import type { OrgLifecycleService } from './org-lifecycle.ts';
 import type { ReleaseService } from './releases.ts';
 import type { DeploymentService } from './deployments.ts';
 import type { UploadService } from './uploads.ts';
@@ -145,6 +146,8 @@ export interface CoreContext {
 	policies: PlatformPolicyService;
 	notifiers: Notifier[];
 	now(): number;
+	/** Organisation lifecycle and status: create, leave, transfer, delete, suspend, purge (docs/ORGANISATIONS.md). */
+	orgs: OrgLifecycleService;
 	projects: ProjectService;
 	releases: ReleaseService;
 	deployments: DeploymentService;

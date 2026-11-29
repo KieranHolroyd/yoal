@@ -21,6 +21,13 @@
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import UsersIcon from '@lucide/svelte/icons/users';
 	import CopyButton from '#lib/components/yoal/CopyButton.svelte';
+	import LogOutIcon from '@lucide/svelte/icons/log-out';
+	import Trash2Icon from '@lucide/svelte/icons/trash-2';
+	import UndoIcon from '@lucide/svelte/icons/undo-2';
+	import UserCogIcon from '@lucide/svelte/icons/user-cog';
+	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
+	import { askConfirm } from '#lib/confirm.svelte.js';
+	import { runAction } from '#lib/actions.js';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -46,6 +53,50 @@
 	);
 
 	const orgMark = $derived(initials(data.org.name));
+
+	// --- lifecycle (docs/ORGANISATIONS.md O6–O8) ------------------------------------------------
+
+	const lifecycle = $derived(data.lifecycle);
+	let transferTo = $state('');
+	const transferTarget = $derived(
+		lifecycle.transferTo.find((member) => member.userId === transferTo)
+	);
+
+	function leave() {
+		askConfirm({
+			title: `Leave ${data.org.name}?`,
+			description:
+				'You lose access to its projects at once, and your API keys for it are revoked. Someone with member:invite can add you back.',
+			confirmLabel: 'Leave organisation',
+			tone: 'danger',
+			action: '?/leave',
+			apply: false
+		});
+	}
+
+	function transfer() {
+		if (!transferTarget) return;
+		askConfirm({
+			title: `Make ${transferTarget.name} the owner?`,
+			description:
+				'They become an owner and you become an admin. You keep everything an admin can do, but no longer the owner-only powers: deleting the organisation, handing it over and managing owners.',
+			confirmLabel: 'Transfer ownership',
+			action: '?/transfer',
+			fields: { userId: transferTarget.userId }
+		});
+	}
+
+	function deleteOrg() {
+		askConfirm({
+			title: `Delete ${data.org.name}?`,
+			description: `It becomes read-only now, and its sites and apps stop. After ${data.policies.trashDays} days every project, database, bucket, key and member is deleted for good. An owner or a platform admin can cancel until then.`,
+			confirmLabel: 'Schedule deletion',
+			tone: 'danger',
+			typeToConfirm: data.org.slug ?? '',
+			action: '?/deleteOrg',
+			fields: { confirmSlug: data.org.slug ?? '' }
+		});
+	}
 
 	// --- rename (owners and admins) ---------------------------------------------------------------
 
@@ -530,4 +581,94 @@
 			</span>
 		{/snippet}
 	</Panel>
+</section>
+
+<!-- Membership and lifecycle (docs/ORGANISATIONS.md O6–O8) -->
+<section class="mt-8 space-y-3" aria-labelledby="org-lifecycle">
+	<h3 id="org-lifecycle" class="text-sm font-medium text-muted-foreground">
+		Membership and ownership
+	</h3>
+	<div class="divide-y rounded-xl border bg-card shadow-xs">
+		{#if lifecycle.state.status === 'deleting'}
+			<div class="flex flex-wrap items-center gap-4 p-5">
+				<TriangleAlertIcon class="size-5 shrink-0 text-warning" />
+				<div class="min-w-0 flex-1 space-y-1">
+					<p class="font-medium">Scheduled for deletion</p>
+					<p class="text-sm text-muted-foreground">
+						Everything is deleted for good {lifecycle.state.purgeAt
+							? `on ${new Date(lifecycle.state.purgeAt).toLocaleString()}`
+							: 'soon'}. Cancelling brings back the sites and apps exactly as they were.
+					</p>
+				</div>
+				{#if lifecycle.isOwner && !lifecycle.state.purgeStartedAt}
+					<Button variant="outline" onclick={() => runAction('?/restoreOrg')}
+						><UndoIcon />Cancel deletion</Button
+					>
+				{/if}
+			</div>
+		{/if}
+
+		{#if lifecycle.canTransfer && lifecycle.state.status === 'active'}
+			<div class="flex flex-wrap items-center gap-4 p-5">
+				<UserCogIcon class="size-5 shrink-0 text-muted-foreground" />
+				<div class="min-w-0 flex-1 space-y-1">
+					<p class="font-medium">Transfer ownership</p>
+					<p class="text-sm text-muted-foreground">
+						Make another member the owner. You stay on as an admin, and can leave afterwards.
+					</p>
+				</div>
+				{#if lifecycle.transferTo.length === 0}
+					<p class="text-sm text-muted-foreground">Invite someone first.</p>
+				{:else}
+					<div class="flex flex-wrap items-center gap-2">
+						<NativeSelect.Root bind:value={transferTo} aria-label="New owner" class="min-w-48">
+							<NativeSelect.Option value="">Choose a member…</NativeSelect.Option>
+							{#each lifecycle.transferTo as member (member.userId)}
+								<NativeSelect.Option value={member.userId}
+									>{member.name} · {member.role}</NativeSelect.Option
+								>
+							{/each}
+						</NativeSelect.Root>
+						<Button variant="outline" disabled={!transferTarget} onclick={transfer}>Transfer</Button
+						>
+					</div>
+				{/if}
+			</div>
+		{/if}
+
+		<div class="flex flex-wrap items-center gap-4 p-5">
+			<LogOutIcon class="size-5 shrink-0 text-muted-foreground" />
+			<div class="min-w-0 flex-1 space-y-1">
+				<p class="font-medium">Leave organisation</p>
+				<p class="text-sm text-muted-foreground">
+					{#if lifecycle.canLeave}
+						Remove yourself from {data.org.name}. Your API keys for it are revoked.
+					{:else if lifecycle.isOwner}
+						You are the only owner. Transfer ownership first, or delete the organisation.
+					{:else}
+						Leaving is done from a dashboard session.
+					{/if}
+				</p>
+			</div>
+			<Button variant="outline" disabled={!lifecycle.canLeave} onclick={leave}>Leave</Button>
+		</div>
+
+		{#if lifecycle.canDelete && lifecycle.state.status !== 'deleting'}
+			<div class="flex flex-wrap items-center gap-4 p-5">
+				<Trash2Icon class="size-5 shrink-0 text-destructive" />
+				<div class="min-w-0 flex-1 space-y-1">
+					<p class="font-medium">Delete organisation</p>
+					<p class="text-sm text-muted-foreground">
+						Read-only at once, deleted for good after {data.policies.trashDays} days. Download a
+						<a
+							class="underline"
+							href={resolve('/(dashboard)/settings/export' as unknown as '/(dashboard)/settings')}
+							>config export</a
+						> first if you may want it back.
+					</p>
+				</div>
+				<Button variant="destructive" onclick={deleteOrg}>Delete…</Button>
+			</div>
+		{/if}
+	</div>
 </section>

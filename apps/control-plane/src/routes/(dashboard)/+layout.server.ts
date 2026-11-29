@@ -1,4 +1,4 @@
-import { error, redirect } from '@sveltejs/kit';
+import { redirect } from '@sveltejs/kit';
 import { hasPermission, STEP_UP_WINDOW_MS } from '@yoal/contracts';
 import { freshUntil, isVerificationFresh, minutesLeft } from '#lib/server/step-up/policy.js';
 import { core } from '#lib/server/core.js';
@@ -16,11 +16,9 @@ import type { LayoutServerLoad } from './$types';
 export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 	const principal = locals.principal;
 	if (!principal && locals.user) {
-		// Signed in, but not a member of any org yet (invite-only, D10).
-		error(
-			403,
-			'You are signed in but not a member of any organization yet. Open the invitation link from your email to join one.'
-		);
+		// Signed in, but in no org: an invitee who has not accepted yet, or someone whose last org
+		// was deleted. That page lists pending invitations and, when policy allows, creates an org.
+		redirect(303, '/no-organisation');
 	}
 	if (!principal) {
 		const redirectTo = `${url.pathname}${url.search}`;
@@ -62,6 +60,10 @@ export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 		},
 		/** Every org the caller can switch to (IAM.md I5, §8.1); the header's switcher lists these. */
 		orgs: listMemberships(principal.userId),
+		/** Suspended or scheduled for deletion: the shell shows a banner (docs/ORGANISATIONS.md O10). */
+		orgState: core.orgs.view(principal.orgId),
+		/** Whether the switcher offers "Create organisation" (O5). */
+		canCreateOrg: core.orgs.allowance(principal).allowed,
 		role: principal.role,
 		/** The session's step-up window, for the user-menu chip (STEP-UP.md §6). */
 		stepUp,
@@ -122,6 +124,8 @@ export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 			manageHa: core.ctx.platformIam.can(principal, 'platform:ha'),
 			manageUpdates: core.ctx.platformIam.can(principal, 'platform:updates'),
 			manageQuotas: core.ctx.platformIam.can(principal, 'platform:quotas'),
+			/** Settings → Organisations and creating an org for someone else (docs/ORGANISATIONS.md O11). */
+			manageOrgs: core.ctx.platformIam.allows(principal, 'platform:orgs'),
 			manageApiKeys: hasPermission(principal, 'apiKey:create'),
 			seeMemberEmails: hasPermission(principal, 'iam:read')
 		},
