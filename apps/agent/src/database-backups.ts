@@ -1,21 +1,26 @@
-import { createHash } from 'node:crypto';
 import type { DatabaseBackupResult, DatabaseBackupTask, DesiredState } from '@yoal/contracts';
 import type { HelperApi } from './helper-client.ts';
+import { putWithLength } from './sized-upload.ts';
 
 /**
  * Executes `databaseBackupTasks` from desired state on the node (docs/DATABASES.md §9). The helper
- * produces or consumes the dump; this runner streams it to/from the presigned object-store URL,
- * hashes the uploaded bytes and queues a result for the next heartbeat. Nothing is written to the
- * agent's disk.
+ * produces or consumes the dump; this runner uploads it to (or streams it from) the presigned
+ * object-store URL, hashes the uploaded bytes and queues a result for the next heartbeat. An upload
+ * is spooled to a temporary 0600 file first, because S3/R2 need its length (`putWithLength`).
  */
 
 export interface DatabaseBackupRunnerOptions {
 	helper: Pick<HelperApi, 'dumpDatabase' | 'restoreDatabase'>;
+	/** Where an upload is spooled; the agent passes `<dataDir>/tmp`. */
+	spoolDir?: string;
+	fetch?: typeof fetch;
 	log?: (level: 'info' | 'warn' | 'error', message: string) => void;
 }
 
 export class DatabaseBackupRunner {
 	private readonly helper: DatabaseBackupRunnerOptions['helper'];
+	private readonly spoolDir: string | undefined;
+	private readonly fetch: typeof fetch;
 	private readonly log: NonNullable<DatabaseBackupRunnerOptions['log']>;
 	private readonly completed = new Set<string>();
 	private readonly inFlight = new Set<string>();
@@ -23,6 +28,8 @@ export class DatabaseBackupRunner {
 
 	constructor(options: DatabaseBackupRunnerOptions) {
 		this.helper = options.helper;
+		this.spoolDir = options.spoolDir;
+		this.fetch = options.fetch ?? fetch;
 		this.log = options.log ?? (() => undefined);
 	}
 
@@ -58,26 +65,14 @@ export class DatabaseBackupRunner {
 		try {
 			if (task.action === 'backup') {
 				const dump = await this.helper.dumpDatabase(task.databaseId);
-				const hash = createHash('sha256');
-				let size = 0;
-				const transform = new TransformStream<Uint8Array, Uint8Array>({
-					transform(chunk, controller) {
-						hash.update(chunk);
-						size += chunk.byteLength;
-						controller.enqueue(chunk);
-					},
-				});
-				const upload = await fetch(task.url, {
-					method: 'PUT',
-					headers: { 'content-type': 'application/octet-stream' },
-					body: dump.body.pipeThrough(transform) as never,
-					duplex: 'half',
+				const { sizeBytes: size, sha256 } = await putWithLength({
+					url: task.url,
+					body: dump.body,
+					contentType: 'application/octet-stream',
+					...(this.spoolDir ? { spoolDir: this.spoolDir } : {}),
+					fetch: this.fetch,
 					signal,
-				} as RequestInit & { duplex: 'half' });
-				if (!upload.ok) {
-					const detail = await upload.text().catch(() => '');
-					throw new Error(`object upload -> ${upload.status}${detail ? `: ${detail.slice(0, 300)}` : ''}`);
-				}
+				});
 				this.queued.set(task.id, {
 					taskId: task.id,
 					action: 'backup',
@@ -85,11 +80,11 @@ export class DatabaseBackupRunner {
 					backupId: null,
 					status: 'ok',
 					sizeBytes: size,
-					sha256: hash.digest('hex'),
+					sha256,
 				});
 				this.log('info', `Backed up database ${task.databaseId} (${size} bytes) in ${Date.now() - started}ms`);
 			} else {
-				const download = await fetch(task.url, { signal });
+				const download = await this.fetch(task.url, { signal });
 				if (!download.ok || !download.body)
 					throw new Error(`object download -> ${download.status}`);
 				await this.helper.restoreDatabase(task.databaseId, download.body);

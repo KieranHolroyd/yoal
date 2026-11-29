@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { putWithLength } from './sized-upload.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import {
 	KUBERNETES_CAPABILITY,
@@ -74,6 +74,8 @@ export interface KubernetesSyncOptions {
 	isRunning(machineId: string): boolean;
 	log(level: 'info' | 'warn' | 'error', message: string): void;
 	now?: () => number;
+	/** Where a snapshot upload is spooled; the agent passes `<dataDir>/tmp`. */
+	spoolDir?: string;
 }
 
 export class KubernetesSync {
@@ -186,26 +188,15 @@ export class KubernetesSync {
 					if (task.action === 'backup') {
 						if (!this.options.helper.kubernetesSnapshot) throw new Error('this helper cannot take snapshots');
 						const stream = await this.options.helper.kubernetesSnapshot(task.machineId, task.datastore);
-						const hash = createHash('sha256');
-						let size = 0;
-						const counted = stream.pipeThrough(
-							new TransformStream<Uint8Array, Uint8Array>({
-								transform(chunk, controller) {
-									hash.update(chunk);
-									size += chunk.byteLength;
-									controller.enqueue(chunk);
-								},
-							}),
-						);
-						const upload = await fetch(task.url, {
-							method: 'PUT',
-							headers: { 'content-type': 'application/gzip' },
-							body: counted as never,
-							duplex: 'half',
+						// S3/R2 need the length of a presigned PUT; the snapshot is spooled first (sized-upload.ts).
+						const { sizeBytes: size, sha256 } = await putWithLength({
+							url: task.url,
+							body: stream,
+							contentType: 'application/gzip',
+							...(this.options.spoolDir ? { spoolDir: this.options.spoolDir } : {}),
 							signal,
-						} as RequestInit & { duplex: 'half' });
-						if (!upload.ok) throw new Error(`object upload -> ${upload.status}: ${(await upload.text().catch(() => '')).slice(0, 300)}`);
-						this.backupResults.set(task.id, { taskId: task.id, action: 'backup', status: 'ok', sizeBytes: size, sha256: hash.digest('hex') });
+						});
+						this.backupResults.set(task.id, { taskId: task.id, action: 'backup', status: 'ok', sizeBytes: size, sha256 });
 						this.options.log('info', `Kubernetes ${task.machineId}: snapshot ${task.id} stored (${size} bytes)`);
 					} else {
 						if (!this.options.helper.kubernetesRestore) throw new Error('this helper cannot restore snapshots');

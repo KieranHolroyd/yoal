@@ -7,6 +7,7 @@ import type {
 	DesiredState,
 } from '@yoal/contracts';
 import type { HelperAppVolumeApi } from './helper-client.ts';
+import { putWithLength } from './sized-upload.ts';
 
 /**
  * App volumes on the node (docs/VOLUMES.md). Three jobs, all driven by desired state and
@@ -34,6 +35,8 @@ export interface AppVolumeRunnerOptions {
 	usageIntervalMs?: number;
 	now?: () => number;
 	fetch?: typeof fetch;
+	/** Where a snapshot upload is spooled; the agent passes `<dataDir>/tmp`. */
+	spoolDir?: string;
 	log?: (level: 'info' | 'warn' | 'error', message: string) => void;
 }
 
@@ -48,6 +51,7 @@ export class AppVolumeRunner {
 	private readonly usageIntervalMs: number;
 	private readonly now: () => number;
 	private readonly fetch: typeof fetch;
+	private readonly spoolDir: string | undefined;
 	private readonly log: NonNullable<AppVolumeRunnerOptions['log']>;
 	private lastUsageAt = Number.NEGATIVE_INFINITY;
 	private readonly usage = new Map<string, AppVolumeUsageSample>();
@@ -63,6 +67,7 @@ export class AppVolumeRunner {
 		this.usageIntervalMs = options.usageIntervalMs ?? APP_VOLUME_USAGE_INTERVAL_MS;
 		this.now = options.now ?? Date.now;
 		this.fetch = options.fetch ?? fetch;
+		this.spoolDir = options.spoolDir;
 		this.log = options.log ?? (() => undefined);
 	}
 
@@ -156,28 +161,15 @@ export class AppVolumeRunner {
 					{ volume: task.volume, snapshotId: task.snapshotId, quiesce: task.quiesce, writers },
 					signal,
 				);
-				const hash = createHash('sha256');
-				let size = 0;
-				const counted = archive.body.pipeThrough(
-					new TransformStream<Uint8Array, Uint8Array>({
-						transform(chunk, controller) {
-							hash.update(chunk);
-							size += chunk.byteLength;
-							controller.enqueue(chunk);
-						},
-					}),
-				);
-				const upload = await this.fetch(task.url, {
-					method: 'PUT',
-					headers: { 'content-type': ARCHIVE_CONTENT_TYPE },
-					body: counted as never,
-					duplex: 'half',
+				// S3/R2 need the length of a presigned PUT; the archive is spooled first (sized-upload.ts).
+				const { sizeBytes: size, sha256 } = await putWithLength({
+					url: task.url,
+					body: archive.body,
+					contentType: ARCHIVE_CONTENT_TYPE,
+					...(this.spoolDir ? { spoolDir: this.spoolDir } : {}),
+					fetch: this.fetch,
 					signal,
-				} as RequestInit & { duplex: 'half' });
-				if (!upload.ok) {
-					const detail = await upload.text().catch(() => '');
-					throw new Error(`object upload -> ${upload.status}${detail ? `: ${detail.slice(0, 300)}` : ''}`);
-				}
+				});
 				this.queued.set(task.id, {
 					taskId: task.id,
 					action: 'snapshot',
@@ -185,7 +177,7 @@ export class AppVolumeRunner {
 					volumeId: task.volume.id,
 					status: 'ok',
 					sizeBytes: size,
-					sha256: hash.digest('hex'),
+					sha256,
 					method: archive.method,
 				});
 				this.log(

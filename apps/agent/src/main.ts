@@ -440,8 +440,8 @@ class AgentRuntime {
 				: {}),
 		});
 		this.databaseStats = new DatabaseStatsSampler({ source: this.workloads, log });
-		this.databaseBackups = new DatabaseBackupRunner({ helper: this.helper, log });
-		this.appVolumes = new AppVolumeRunner({ helper: this.helper, log });
+		this.databaseBackups = new DatabaseBackupRunner({ helper: this.helper, spoolDir: join(config.dataDir, 'tmp'), log });
+		this.appVolumes = new AppVolumeRunner({ helper: this.helper, spoolDir: join(config.dataDir, 'tmp'), log });
 		this.volumeProfiles = new VolumeProfileRunner({ helper: this.helper, log });
 		this.pools = new PoolRunner({
 			helper: this.helper,
@@ -554,6 +554,7 @@ class AgentRuntime {
 		});
 		this.kubernetes = new KubernetesSync({
 			helper: this.helper,
+			spoolDir: join(config.dataDir, 'tmp'),
 			fetchManifests: (machineId, signal) => this.fetchKubernetesManifests(machineId, signal),
 			isRunning: (machineId) => this.workloads.currentReports().some((report) => report.id === machineId && report.status === 'running'),
 			log,
