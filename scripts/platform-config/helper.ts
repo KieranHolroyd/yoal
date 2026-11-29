@@ -30,6 +30,7 @@ import {
 } from '../../packages/contracts/src/platform-domains.ts';
 import { VAPID_PRIVATE_KEY_ENV, VAPID_PUBLIC_KEY_ENV, ensureVapidKeys } from '../../packages/contracts/src/vapid.ts';
 import { readEnvFile, writeEnvFile } from '../install/env-file.ts';
+import { bundledLitestream, ensureLitestreamV5Configs, renderLitestreamUnit } from '../release/litestream-lineage.ts';
 import { CLICKHOUSE_PATHS, clickhouseInstalled, ensureClickHouse, restartClickHouse, uninstallClickHouse } from '../systemd/clickhouse.ts';
 
 export const CONTROL_PLANE = 'yoal-control-plane.service';
@@ -779,12 +780,16 @@ export class PlatformConfigHelper {
 	/** Install Litestream (pinned) if needed, the config, units and wrappers; enable and verify. */
 	async enableBackups(): Promise<string> {
 		const { layout, host } = this;
-		const litestream = await this.ensureLitestream();
+		// A release that ships its own Litestream uses it and the 0.5 lineage (litestream-lineage.ts):
+		// nothing is downloaded. Older releases keep the pinned 0.3 download.
+		const bundled = bundledLitestream(dirname(layout.sourceDir)) !== null;
+		const litestream = bundled ? null : await this.ensureLitestream();
 		this.ensureSqlite3();
 		this.ensureLitestreamConfig();
+		if (bundled) ensureLitestreamV5Configs({ repoDir: layout.sourceDir, etcDir: dirname(layout.litestreamConfig), own: (path) => host.chownRootYoal(path) });
 		for (const name of BACKUP_UNITS) {
-			let body = readFileSync(join(layout.sourceDir, 'scripts', 'systemd', name), 'utf8');
-			if (litestream !== '/usr/local/bin/litestream') body = body.replaceAll('/usr/local/bin/litestream', litestream);
+			const source = readFileSync(join(layout.sourceDir, 'scripts', 'systemd', name), 'utf8');
+			const body = renderLitestreamUnit(source, { bundled, optDir: layout.optDir, etcDir: dirname(layout.litestreamConfig), systemBin: litestream });
 			writeFileSync(join(layout.systemdDir, name), body, { mode: 0o644 });
 		}
 		this.installReleaseCommands();

@@ -39,7 +39,7 @@
  *   --canary                  follow the canary channel (install.sh then builds main instead of
  *                             the newest stable release; D128)
  */
-import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { confirm } from './confirm.ts';
@@ -86,6 +86,7 @@ import {
 	type CaddyfileHost,
 } from './caddyfile.ts';
 import { CLI_COMMANDS, ensureHostCommands, RELEASE_COMMANDS } from './commands.ts';
+import { BUNDLED_LITESTREAM, bundledLitestream, ensureLitestreamV5Configs, renderLitestreamUnit } from '../release/litestream-lineage.ts';
 import { ensureMasterKey, finishMasterKeyMigration, revertMasterKeyMigration, type EnsureMasterKeyResult } from './master-key.ts';
 import { CLICKHOUSE_UNIT, clickhouseInstalled, ensureClickHouse, removeClickHouseUnit } from '../systemd/clickhouse.ts';
 import {
@@ -1501,7 +1502,10 @@ function installBackups(env: Map<string, string>): void {
 			env: { DEBIAN_FRONTEND: 'noninteractive' },
 		});
 	}
-	const litestream = capture('sh', ['-c', 'command -v litestream']);
+	// A release that ships its own Litestream (litestream-lineage.ts) starts on the 0.5 lineage; the
+	// unit runs it through `current`, so only when this is the release `current` points at.
+	const bundled = bundledLitestream(dirname(SOURCE)) !== null && sameDir(join(OPT_DIR, 'current'), dirname(SOURCE));
+	const litestream = bundled ? join(OPT_DIR, 'current', BUNDLED_LITESTREAM) : capture('sh', ['-c', 'command -v litestream']);
 	copyFileSync(join(SOURCE, 'scripts', 'litestream.yml'), `${LITESTREAM_CONFIG}.tmp`);
 	renameSync(`${LITESTREAM_CONFIG}.tmp`, LITESTREAM_CONFIG);
 	run('chown', ['root:yoal', LITESTREAM_CONFIG], { allowFailure: true });
@@ -1510,9 +1514,15 @@ function installBackups(env: Map<string, string>): void {
 	renameSync(`${LITESTREAM_IDENTITY_CONFIG}.tmp`, LITESTREAM_IDENTITY_CONFIG);
 	run('chown', ['root:yoal', LITESTREAM_IDENTITY_CONFIG], { allowFailure: true });
 	run('chmod', ['0640', LITESTREAM_IDENTITY_CONFIG], { allowFailure: true });
+	if (bundled)
+		ensureLitestreamV5Configs({ repoDir: SOURCE, etcDir: ETC_DIR, own: (path) => run('chown', ['root:yoal', path], { allowFailure: true }) });
 	for (const name of BACKUP_UNITS) {
-		let body = readFileSync(join(SOURCE, 'scripts', 'systemd', name), 'utf8');
-		if (litestream) body = body.replaceAll('/usr/local/bin/litestream', litestream);
+		const body = renderLitestreamUnit(readFileSync(join(SOURCE, 'scripts', 'systemd', name), 'utf8'), {
+			bundled,
+			optDir: OPT_DIR,
+			etcDir: ETC_DIR,
+			systemBin: bundled ? null : litestream,
+		});
 		writeFileSync(join(SYSTEMD_DIR, name), body);
 	}
 	run('systemctl', ['daemon-reload']);
@@ -1531,7 +1541,16 @@ function installBackups(env: Map<string, string>): void {
 	run('systemctl', ['enable', 'yoal-litestream.service', 'yoal-restore-drill.timer']);
 	run('systemctl', ['restart', 'yoal-litestream.service'], { allowFailure: true });
 	run('systemctl', ['start', 'yoal-restore-drill.timer'], { allowFailure: true });
-	log(`Litestream replicating ${env.get('YOAL_DATA_DIR')}/yoal.db to ${env.get('R2_BUCKET')}/yoal/sqlite`);
+	log(`Litestream replicating ${env.get('YOAL_DATA_DIR')}/yoal.db to ${env.get('R2_BUCKET')}/${bundled ? 'yoal/sqlite-v5' : 'yoal/sqlite'}`);
+}
+
+/** Whether two paths resolve to the same directory (a missing one never matches). */
+function sameDir(a: string, b: string): boolean {
+	try {
+		return realpathSync(a) === realpathSync(b);
+	} catch {
+		return false;
+	}
 }
 
 /**

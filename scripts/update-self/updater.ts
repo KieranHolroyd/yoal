@@ -91,6 +91,11 @@ export const AGENT = 'yoal-agent.service';
 export const STUDIO = STUDIO_UNIT;
 export const HELPER = 'yoal-helper.service';
 export const LITESTREAM = 'yoal-litestream.service';
+/** Binaries CI builds into the release root; units run them through `current`. */
+export const BUNDLED_BINARIES = [
+	{ name: 'Caddy', path: join('caddy', 'caddy') },
+	{ name: 'Litestream', path: join('litestream', 'litestream') },
+] as const;
 export const DEFAULT_REPO = 'KieranHolroyd/yoal';
 export const DEFAULT_REF = 'main';
 
@@ -899,7 +904,7 @@ export class Updater {
 			await host.extract(archive, staging);
 			rmSync(archive, { force: true });
 			assembleRelease(staging, layout.bunBin);
-			this.inheritCaddy(staging);
+			this.inheritBundled(staging);
 			const missing = verifyRelease(staging, layout);
 			if (missing.length) throw new UpdateError(`the release artifact is missing ${missing.join(', ')}`);
 			writeMeta(staging, {
@@ -938,7 +943,7 @@ export class Updater {
 			host.log('building');
 			await host.build(repoDir);
 			assembleRelease(staging, layout.bunBin);
-			this.inheritCaddy(staging);
+			this.inheritBundled(staging);
 			const missing = verifyRelease(staging, layout);
 			if (missing.length) throw new UpdateError(`the new release is missing ${missing.join(', ')}`);
 			writeMeta(staging, {
@@ -959,42 +964,47 @@ export class Updater {
 	}
 
 	/**
-	 * Source builds (and artifacts built before Caddy was bundled) carry no Caddy binary. Keep the
-	 * running one in the staged release so `/opt/yoal/current/caddy/caddy` still resolves after
-	 * the swap; the canary does not exercise Caddy.
+	 * The first release that bundles a binary (Caddy, then Litestream) would otherwise make `previous`
+	 * unbootable: a rollback to a release without it fails verifyRelease on a host whose unit
+	 * executes it. Add the new binary to the release we just superseded; it is inert until a
+	 * rollback runs it.
 	 */
-	/**
-	 * The first release that bundles Caddy would otherwise make `previous` unbootable: a rollback
-	 * to a release with no `caddy/caddy` fails verifyRelease on a host whose unit executes it. Add
-	 * the new binary to the release we just superseded; it is inert until a rollback runs it.
-	 */
-	private backfillCaddy(previous: string, release: string): void {
+	private backfillBundled(previous: string, release: string): void {
 		const { host } = this;
-		const source = join(release, 'caddy', 'caddy');
-		const target = join(previous, 'caddy', 'caddy');
-		if (!existsSync(source) || existsSync(target)) return;
-		try {
-			mkdirSync(dirname(target), { recursive: true });
-			copyFileSync(source, target);
-			chmodSync(target, 0o755);
-			host.log(`added Caddy to ${basename(previous)} so rollback keeps working`);
-		} catch (error) {
-			host.warn(`could not add Caddy to ${basename(previous)}: ${message(error)}`);
+		for (const binary of BUNDLED_BINARIES) {
+			const source = join(release, binary.path);
+			const target = join(previous, binary.path);
+			if (!existsSync(source) || existsSync(target)) continue;
+			try {
+				mkdirSync(dirname(target), { recursive: true });
+				copyFileSync(source, target);
+				chmodSync(target, 0o755);
+				host.log(`added ${binary.name} to ${basename(previous)} so rollback keeps working`);
+			} catch (error) {
+				host.warn(`could not add ${binary.name} to ${basename(previous)}: ${message(error)}`);
+			}
 		}
 	}
 
-	private inheritCaddy(staging: string): void {
+	/**
+	 * Source builds (and artifacts built before a binary was bundled) carry no Caddy or Litestream.
+	 * Keep the running one in the staged release so `/opt/yoal/current/<binary>` still resolves after
+	 * the swap; the canary exercises neither.
+	 */
+	private inheritBundled(staging: string): void {
 		const { host, layout } = this;
-		const target = join(staging, 'caddy', 'caddy');
-		if (existsSync(target)) return;
 		const current = readLink(layout.currentLink);
 		if (!current) return;
-		const source = join(current, 'caddy', 'caddy');
-		if (!existsSync(source)) return;
-		mkdirSync(dirname(target), { recursive: true });
-		copyFileSync(source, target);
-		chmodSync(target, 0o755);
-		host.log(`carried Caddy over from ${basename(current)}`);
+		for (const binary of BUNDLED_BINARIES) {
+			const target = join(staging, binary.path);
+			if (existsSync(target)) continue;
+			const source = join(current, binary.path);
+			if (!existsSync(source)) continue;
+			mkdirSync(dirname(target), { recursive: true });
+			copyFileSync(source, target);
+			chmodSync(target, 0o755);
+			host.log(`carried ${binary.name} over from ${basename(current)}`);
+		}
 	}
 
 	/**
@@ -1080,7 +1090,7 @@ export class Updater {
 			setLink(layout.previousLink, current);
 			setLink(layout.currentLink, release);
 			host.log(`${layout.currentLink} -> ${release}`);
-			this.backfillCaddy(current, release);
+			this.backfillBundled(current, release);
 
 			// Units, the helper binary and host commands live outside releases; the release installs
 			// its own before its services restart.
@@ -1227,7 +1237,7 @@ export class Updater {
 			setLink(layout.previousLink, current);
 			setLink(layout.currentLink, release);
 			host.log(`${layout.currentLink} -> ${release}`);
-			this.backfillCaddy(current, release);
+			this.backfillBundled(current, release);
 			await this.convergeHost(release, 'update');
 			await this.restartPrimaryBehindStandby();
 			const primary = await host.probe!('primary', healthTimeout);
@@ -2125,9 +2135,11 @@ export function assembleRelease(release: string, bunBin: string): void {
 		copyFileSync(helper, join(release, 'helper', 'yoal-helper'));
 		chmodSync(join(release, 'helper', 'yoal-helper'), 0o755);
 	}
-	// CI-built Caddy ships at the release root (`caddy/caddy`); the updater installs it.
-	const caddy = join(release, 'caddy', 'caddy');
-	if (existsSync(caddy)) chmodSync(caddy, 0o755);
+	// CI-built Caddy and Litestream ship at the release root (`caddy/caddy`, `litestream/litestream`).
+	for (const binary of BUNDLED_BINARIES) {
+		const path = join(release, binary.path);
+		if (existsSync(path)) chmodSync(path, 0o755);
+	}
 }
 
 /** Paths below `<optDir>/current/` that a unit file references (ExecStart, WorkingDirectory). */

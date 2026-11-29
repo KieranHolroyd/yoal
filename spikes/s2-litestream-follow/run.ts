@@ -17,6 +17,10 @@
  *                  a distinct prefix inside S2_S3_BUCKET instead of its own bucket. (MinIO-only
  *                  steps: store freeze and request metrics.)
  *   S2_KEEP=1      leave containers running at the end
+ *   S2_LITESTREAM_BIN  host path to a linux binary that replaces litestream-0.5.18 in the image
+ *                  (e.g. Yoal's pinned CI build, docs/build-plan/CONTROL-STANDBY-BUILD.md P1)
+ *   S2_CONFIG      host path to the litestream.yml the 0.5 scenarios use (default
+ *                  scripts/litestream.yml; scripts/litestream-v5.yml for the 0.5 lineage)
  *
  * R2 mode (S2_TARGET=r2): reads R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
  * from the environment, keeps every object under yoal-w0-spikes/s2-<S2_RUN_ID>/<scenario>/,
@@ -188,6 +192,15 @@ async function setup() {
 	cleanup();
 	log(`building ${IMAGE}`);
 	run(['docker', 'build', '-q', '-t', IMAGE, RIG]);
+	if (env.S2_LITESTREAM_BIN) {
+		// A derived image with the given binary in place of the downloaded 0.5.18 release.
+		const ctx = join(OUT, 'litestream-override');
+		mkdirSync(ctx, { recursive: true });
+		writeFileSync(join(ctx, 'litestream'), readFileSync(resolve(env.S2_LITESTREAM_BIN)), { mode: 0o755 });
+		writeFileSync(join(ctx, 'Dockerfile'), `FROM ${IMAGE}\nCOPY litestream /usr/local/bin/litestream-0.5.18\nRUN litestream-0.5.18 version\n`);
+		run(['docker', 'build', '-q', '-t', IMAGE, ctx]);
+		log(`litestream-0.5.18 replaced by ${env.S2_LITESTREAM_BIN}`);
+	}
 	if (R2) {
 		docker('network', 'create', '--subnet', '172.29.247.0/24', NET);
 		writeFileSync(ENV_FILE, `R2_ACCESS_KEY_ID=${S3.key}\nR2_SECRET_ACCESS_KEY=${S3.secret}\nR2_BUCKET=${S3.bucket}\nR2_ENDPOINT=${S3.endpointInNet}\n`, { mode: 0o600 });
@@ -227,14 +240,16 @@ interface Scenario {
 function bucketFor(name: string) {
 	return external ? S3.bucket : `${P}-${name}`;
 }
-const replicaPrefix = (sc: Scenario) => (R2 ? `${R2_PREFIX}/${sc.name}/yoal/sqlite/` : 'yoal/sqlite/');
+// The replica path the scenario's config writes to (`yoal/sqlite`, or `yoal/sqlite-v5` for the 0.5 lineage).
+const replicaPath = (sc: Scenario) => /^\s+path: (yoal\/[^\s]+)$/m.exec(readFileSync(sc.config, 'utf8'))?.[1] ?? 'yoal/sqlite';
+const replicaPrefix = (sc: Scenario) => (R2 ? `${R2_PREFIX}/${sc.name}/${replicaPath(sc)}/` : `${replicaPath(sc)}/`);
 /** R2: the scenario's config is the given one with only the replica path moved under the run prefix. */
 function configFor(sc: Scenario): string {
 	if (!R2) return sc.config;
 	const out = join(OUT, `litestream-${sc.name}-r2.yml`);
 	const body = readFileSync(sc.config, 'utf8');
 	if (!/^\s+path: yoal\/sqlite$/m.test(body)) throw new Error('unexpected replica path in config');
-	writeFileSync(out, body.replace(/^(\s+)path: yoal\/sqlite$/m, `$1path: ${R2_PREFIX}/${sc.name}/yoal/sqlite`));
+	writeFileSync(out, body.replace(/^(\s+)path: (yoal\/[^\s]+)$/m, `$1path: ${R2_PREFIX}/${sc.name}/$2`));
 	return out;
 }
 
@@ -554,7 +569,7 @@ async function fallback(sc: Scenario, r: Record<string, unknown>, bucket: string
 	const fl = shTry(F, `timeout 20 litestream-0.5.18 restore -config /etc/yoal/litestream.yml -f -o /data/v5f.db /data/yoal.db 2>&1 | tail -4`);
 	r.follow0518On0313Replica = { s: (Date.now() - t3) / 1000, tail: fl.split('\n') };
 	r.requestsTotal = diff(req0, await minioRequests());
-	r.replicaObjects = (await listKeys(bucket, 'yoal/sqlite/')).length;
+	r.replicaObjects = (await listKeys(bucket, replicaPrefix(sc))).length;
 	sh(`${P}-primary`, 'kill -TERM $(cat /run/writer.pid); kill -TERM $(cat /run/ls.pid)');
 }
 
@@ -667,21 +682,25 @@ function analyse(results: Record<string, any>) {
 }
 
 // ---------- main ------------------------------------------------------------------------------
+const UNIT_CONFIG = env.S2_CONFIG ? resolve(env.S2_CONFIG) : join(REPO, 'scripts/litestream.yml');
 const tunedConfig = join(OUT, 'litestream-tuned.yml');
 {
 	// The unit's own config with the two intervals that bound replay lag shortened.
-	const unit = readFileSync(join(REPO, 'scripts/litestream.yml'), 'utf8');
-	writeFileSync(tunedConfig, unit.replace(/^  - path: (.*)$/m, '  - path: $1\n    monitor-interval: 250ms').replace('sync-interval: 1s', 'sync-interval: 250ms'));
+	const unit = readFileSync(UNIT_CONFIG, 'utf8');
+	const monitored = /monitor-interval: \S+/.test(unit)
+		? unit.replace(/monitor-interval: \S+/, 'monitor-interval: 250ms')
+		: unit.replace(/^  - path: (.*)$/m, '  - path: $1\n    monitor-interval: 250ms');
+	writeFileSync(tunedConfig, monitored.replace('sync-interval: 1s', 'sync-interval: 250ms'));
 }
 const all: Scenario[] = [
-	{ name: 'unit', primaryVersion: '0.5.18', config: join(REPO, 'scripts/litestream.yml'), followers: [{ name: 'follower', interval: '1s' }, ...(UNIT_FAST ? [{ name: 'follower-fast', interval: '250ms' }] : [])], steadyMin: SOAK_MIN, faults: true, promote: true, kill9: false, fallback: false },
+	{ name: 'unit', primaryVersion: '0.5.18', config: UNIT_CONFIG, followers: [{ name: 'follower', interval: '1s' }, ...(UNIT_FAST ? [{ name: 'follower-fast', interval: '250ms' }] : [])], steadyMin: SOAK_MIN, faults: true, promote: true, kill9: false, fallback: false },
 	{ name: 'tuned', primaryVersion: '0.5.18', config: tunedConfig, followers: [{ name: 'follower', interval: '250ms' }], steadyMin: TUNED_MIN, faults: false, promote: false, kill9: true, fallback: false },
 	{ name: 'fallback', primaryVersion: '0.3.13', config: join(REPO, 'scripts/litestream.yml'), followers: [{ name: 'follower', interval: '1s' }], steadyMin: 0, faults: false, promote: false, kill9: false, fallback: true },
 ];
-all.push({ name: 'walstall', primaryVersion: '0.5.18', config: join(REPO, 'scripts/litestream.yml'), followers: [{ name: 'follower', interval: '1s' }], steadyMin: 0, faults: false, promote: false, kill9: false, fallback: false, walstall: true });
-all.push({ name: 'gap', primaryVersion: '0.5.18', config: join(REPO, 'scripts/litestream.yml'), followers: [{ name: 'follower', interval: '1s' }], steadyMin: 2, faults: false, promote: false, kill9: false, fallback: false, gapMin: Number(env.S2_GAP_MIN ?? 7) });
-all.push({ name: 'cuts', primaryVersion: '0.5.18', config: join(REPO, 'scripts/litestream.yml'), followers: [{ name: 'follower', interval: '1s' }], steadyMin: 2, faults: false, promote: false, kill9: false, fallback: false, cuts: true });
-all.push({ name: 'idle', primaryVersion: '0.5.18', config: join(REPO, 'scripts/litestream.yml'), followers: [{ name: 'follower', interval: '1s' }, { name: 'follower-fast', interval: '250ms' }], steadyMin: 0, faults: false, promote: false, kill9: false, fallback: false, idle: true });
+all.push({ name: 'walstall', primaryVersion: '0.5.18', config: UNIT_CONFIG, followers: [{ name: 'follower', interval: '1s' }], steadyMin: 0, faults: false, promote: false, kill9: false, fallback: false, walstall: true });
+all.push({ name: 'gap', primaryVersion: '0.5.18', config: UNIT_CONFIG, followers: [{ name: 'follower', interval: '1s' }], steadyMin: 2, faults: false, promote: false, kill9: false, fallback: false, gapMin: Number(env.S2_GAP_MIN ?? 7) });
+all.push({ name: 'cuts', primaryVersion: '0.5.18', config: UNIT_CONFIG, followers: [{ name: 'follower', interval: '1s' }], steadyMin: 2, faults: false, promote: false, kill9: false, fallback: false, cuts: true });
+all.push({ name: 'idle', primaryVersion: '0.5.18', config: UNIT_CONFIG, followers: [{ name: 'follower', interval: '1s' }, { name: 'follower-fast', interval: '250ms' }], steadyMin: 0, faults: false, promote: false, kill9: false, fallback: false, idle: true });
 const results: Record<string, unknown> = {};
 let failed = false;
 try {

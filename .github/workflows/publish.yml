@@ -30,6 +30,15 @@ env:
   CADDY_VERSION: '2.11.8'
   CADDY_DNS_CLOUDFLARE_VERSION: 'v0.2.4'
   XCADDY_VERSION: 'v0.4.7'
+  # Litestream 0.5 from a pinned upstream commit (docs/build-plan/CONTROL-STANDBY-BUILD.md P1):
+  # v0.5.18 lacks the fix for a corrupt replica after a killed writer (#1581) and the idle follower
+  # LIST storm (#1606). The build is reproducible; the sha256 pins below were built off CI with the
+  # same toolchain and flags, so a moved commit or a non-reproducible build fails here.
+  LITESTREAM_COMMIT: '97bfb3dcc7482445388859f4006f0a435af7caf8'
+  LITESTREAM_LABEL: '0.5.18-yoal.97bfb3dc'
+  LITESTREAM_GO: '1.26.11'
+  LITESTREAM_SHA256_AMD64: 'd2363883b598af92a475896b82ab8d80534f8cf1b9c15700aaaa79c014dfa3bf'
+  LITESTREAM_SHA256_ARM64: 'f277deb4e6e8a8902e69caa8bbbcd325def7be4407e572d655ae307bbdb8f16b'
   GO_VERSION: '1.24'
   # yoal-pool (docs/POOLFS.md §7, D268): a static musl build, so one binary runs on any glibc.
   RUST_VERSION: '1.100.1'
@@ -152,6 +161,44 @@ jobs:
           caddy/caddy list-modules | grep -x 'dns.providers.cloudflare'
           tar -czf "yoal-caddy-${VERSION}-linux-${{ matrix.arch }}.tar.gz" -C caddy caddy
 
+      - name: Restore Litestream
+        id: litestream-cache
+        uses: actions/cache@v4
+        with:
+          path: litestream/litestream
+          key: litestream-${{ env.LITESTREAM_COMMIT }}-go${{ env.LITESTREAM_GO }}-linux-${{ matrix.arch }}
+
+      - if: steps.litestream-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.LITESTREAM_GO }}
+          cache: false
+
+      - name: Build Litestream
+        if: steps.litestream-cache.outputs.cache-hit != 'true'
+        env:
+          CGO_ENABLED: '0'
+          GOFLAGS: -mod=readonly
+          GOTOOLCHAIN: go${{ env.LITESTREAM_GO }}
+        run: |
+          src="$RUNNER_TEMP/litestream-src"
+          git init -q "$src"
+          git -C "$src" fetch -q --depth 1 https://github.com/benbjohnson/litestream.git "$LITESTREAM_COMMIT"
+          git -C "$src" checkout -q FETCH_HEAD
+          [ "$(git -C "$src" rev-parse HEAD)" = "$LITESTREAM_COMMIT" ]
+          mkdir -p litestream
+          (cd "$src" && go build -trimpath -buildvcs=false -ldflags "-s -w -X main.Version=${LITESTREAM_LABEL}" -o "$GITHUB_WORKSPACE/litestream/litestream" ./cmd/litestream)
+
+      - name: Check Litestream
+        run: |
+          chmod 0755 litestream/litestream
+          [ "$(litestream/litestream version)" = "$LITESTREAM_LABEL" ]
+          want="$LITESTREAM_SHA256_AMD64"
+          [ "${{ matrix.arch }}" = arm64 ] && want="$LITESTREAM_SHA256_ARM64"
+          got="$(sha256sum litestream/litestream | cut -d' ' -f1)"
+          echo "litestream sha256 $got"
+          [ "$got" = "$want" ] || { echo "::error::Litestream build is not the pinned one (got $got, want $want)"; exit 1; }
+
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
@@ -250,13 +297,14 @@ jobs:
             --exclude='README.md' \
             --exclude='repo/node_modules/.old_modules-*' \
             --exclude='repo/node_modules/.cache' \
-            repo updater caddy
+            repo updater caddy litestream
           tar -tzf "yoal-${VERSION}-linux-${{ matrix.arch }}.tar.gz" > "$RUNNER_TEMP/entries.txt"
           grep -qx 'repo/apps/control-plane/build/index.js' "$RUNNER_TEMP/entries.txt"
           # scripts/install/kubernetes.ts imports this source at update time, on every host.
           grep -qx 'repo/apps/helper/src/kubernetes-component.ts' "$RUNNER_TEMP/entries.txt"
           grep -qx 'updater/yoal-updated' "$RUNNER_TEMP/entries.txt"
           grep -qx 'caddy/caddy' "$RUNNER_TEMP/entries.txt"
+          grep -qx 'litestream/litestream' "$RUNNER_TEMP/entries.txt"
           ls -l yoal-*.tar.gz
 
       # The tarballs are already compressed; zipping them again only costs time.

@@ -137,8 +137,10 @@ root:yoal`.
 | `R2_BUCKET` | `yoal-prod` | Bucket for SQLite, artifacts and Parquet. |
 | `R2_ENDPOINT` | `https://<account>.r2.cloudflarestorage.com` | S3-compatible endpoint. Written by the installer from the account ID; Litestream requires the explicit URL. |
 
-Object key layout in the bucket is fixed: `yoal/sqlite` (Litestream replica, see
-`litestream.yml`), `releases/<sha256>.zip` (canonical release artifacts) and
+Object key layout in the bucket is fixed: `yoal/sqlite` (Litestream 0.3 replica, see
+`litestream.yml`) or, once the release ships its own Litestream, `yoal/sqlite-v5` (0.5 lineage,
+`litestream-v5.yml`, D272; the 0.3 replica stays until its 720 h retention passes),
+`yoal/identity-sqlite[-v5]` (identity database), `releases/<sha256>.zip` (canonical release artifacts) and
 `telemetry/day=YYYY-MM-DD/…` (cold Parquet partitions). The installer still accepts the older
 `YOAL_R2_*` names as input and writes the `R2_*` names above.
 
@@ -2219,9 +2221,30 @@ Notes:
 
 ### 6.1 Installing Litestream
 
-The release workflow does not compile Litestream. Install the upstream binary at
-`/usr/local/bin/litestream` (see <https://litestream.io/install/>), verify its checksum,
-then enable replication:
+Releases from D272 on ship their own Litestream 0.5 (`<release>/litestream/litestream`, built in
+CI from a pinned upstream commit and checked against a pinned sha256), and nothing has to be
+installed. A host running such a release replicates on the **0.5 lineage**:
+
+| | 0.3 lineage (before) | 0.5 lineage (D272) |
+|---|---|---|
+| Binary | `/usr/local/bin/litestream` | `/opt/yoal/current/litestream/litestream` |
+| Config | `/etc/yoal/litestream.yml`, `litestream-identity.yml` | `/etc/yoal/litestream-v5.yml`, `litestream-identity-v5.yml` |
+| Replica | `yoal/sqlite/`, `yoal/identity-sqlite/` | `yoal/sqlite-v5/`, `yoal/identity-sqlite-v5/` |
+| State | `<db dir>/.<db>-litestream` | `<db dir>/.<db>-litestream-v5` |
+
+The update that first ships the binary moves the host over: converge writes the 0.5 configs, points
+`yoal-litestream` (and `yoal-litestream-identity`, which it now also refreshes and starts) at them
+and restarts it; the first 0.5 snapshot is a full copy. 0.5 cannot read a 0.3 replica, so the old
+one is left in place until its 720 h retention passes, and a restore older than the move reads it
+with the 0.3 binary. **Which lineage is live is the unit's `ExecStart`** (`systemctl cat
+yoal-litestream`); `yoal-restore` and the drill read it from there. A rollback to a release without
+the binary renders the 0.3 units again and that lineage resumes; nothing of the 0.3 setup is
+removed. The 0.5 configs start with a `# Managed by Yoal` line: while it is there an update replaces
+the file; delete it to keep local edits.
+
+Before D272, the release workflow did not compile Litestream. On such a release, install the
+upstream binary at `/usr/local/bin/litestream` (see <https://litestream.io/install/>), verify its
+checksum, then enable replication:
 
 ```sh
 sudo systemctl enable --now yoal-litestream.service

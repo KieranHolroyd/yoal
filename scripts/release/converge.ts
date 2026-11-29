@@ -19,6 +19,7 @@ import { ensureVapidKeys } from '../../packages/contracts/src/vapid.ts';
 import { ensureHostCommands } from '../install/commands.ts';
 import { readEnvFile, writeEnvFile } from '../install/env-file.ts';
 import { ensurePlatformConfigUnits } from '../platform-config/units.ts';
+import { bundledLitestream, ensureLitestreamV5Configs, LITESTREAM_CONFIGS, renderLitestreamUnit } from './litestream-lineage.ts';
 import { ensureAgentUnit } from '../systemd/agent.ts';
 import { ensureBuilder, linkAgentCommands } from '../systemd/builder.ts';
 import { ensureCaddyRestartPolicy, STOCK_CADDY_UNIT } from '../systemd/caddy.ts';
@@ -386,16 +387,28 @@ export async function convergeHost(input: ConvergeInput): Promise<ConvergeReport
 	if (controlPlaneHost) {
 		await step(report, 'host-commands', () => ensureHostCommands({ optDir: paths.optDir, bunBin: paths.bunBin }, { log }).length > 0);
 
-		// R2 hosts only: refresh the units the installer put there, never add them.
+		// R2 hosts only: refresh the units the installer put there, never add them. A release that
+		// ships its own Litestream moves the host to the 0.5 lineage (litestream-lineage.ts): the
+		// 0.5 configs are written first, then the units point at the bundled binary and them. A
+		// release without it renders the 0.3 units again, which is how a rollback resumes 0.3.
 		await step(report, 'backup-units', () => {
-			const litestream = runner.capture(['sh', '-c', 'command -v litestream']);
+			const bundled = bundledLitestream(release) !== null;
+			const litestream = bundled ? null : runner.capture(['sh', '-c', 'command -v litestream']);
 			const changed: string[] = [];
-			for (const name of BACKUP_UNITS) {
+			const installed = (name: string) => existsSync(join(paths.systemdDir, name));
+			if (bundled && LITESTREAM_CONFIGS.some((config) => installed(config.unit))) {
+				const written = ensureLitestreamV5Configs({
+					repoDir: join(release, 'repo'),
+					etcDir: paths.etcDir,
+					own: (path) => tolerant(['chown', 'root:yoal', path]),
+				});
+				if (written.length) log(`wrote ${written.join(', ')}`);
+			}
+			for (const name of [...BACKUP_UNITS, 'yoal-litestream-identity.service']) {
 				const path = join(paths.systemdDir, name);
 				const source = join(release, 'repo', 'scripts', 'systemd', name);
 				if (!existsSync(path) || !existsSync(source)) continue;
-				let body = readFileSync(source, 'utf8');
-				if (litestream) body = body.replaceAll('/usr/local/bin/litestream', litestream);
+				const body = renderLitestreamUnit(readFileSync(source, 'utf8'), { bundled, optDir: paths.optDir, etcDir: paths.etcDir, systemBin: litestream });
 				if (readFileSync(path, 'utf8') === body) continue;
 				writeFileSync(path, body, { mode: 0o644 });
 				changed.push(name);
@@ -403,6 +416,13 @@ export async function convergeHost(input: ConvergeInput): Promise<ConvergeReport
 			if (!changed.length) return false;
 			runner.run(['systemctl', 'daemon-reload']);
 			if (changed.includes('yoal-litestream.service')) tolerant(['systemctl', 'try-restart', 'yoal-litestream.service']);
+			// The identity companion runs whenever yoal-identity does (the helper starts both). It may be
+			// failed (a missing config, as on hosts installed before it was written), and try-restart
+			// leaves a failed unit down, so clear it and start it with its process.
+			if (changed.includes('yoal-litestream-identity.service') && runner.capture(['systemctl', 'is-active', 'yoal-identity.service']) === 'active') {
+				tolerant(['systemctl', 'reset-failed', 'yoal-litestream-identity.service']);
+				tolerant(['systemctl', 'restart', 'yoal-litestream-identity.service']);
+			}
 			log(`refreshed ${changed.join(', ')}`);
 			return true;
 		});

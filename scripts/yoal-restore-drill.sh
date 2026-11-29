@@ -18,7 +18,19 @@
 set -eu
 
 ENV_FILE="${YOAL_ENV_FILE:-/etc/yoal/yoal.env}"
-LITESTREAM_CONFIG="${YOAL_LITESTREAM_CONFIG:-/etc/yoal/litestream.yml}"
+# Which Litestream and config the platform database replicates with: the installed unit's ExecStart
+# (scripts/release/litestream-lineage.ts). The 0.3 and 0.5 lineages live under different prefixes,
+# so a restore must read the one that is replicating, never whichever files exist on disk.
+LITESTREAM_UNIT_FILE="${YOAL_LITESTREAM_UNIT_FILE:-/etc/systemd/system/yoal-litestream.service}"
+LITESTREAM_BIN="${YOAL_LITESTREAM_BIN:-}"
+LITESTREAM_CONFIG="${YOAL_LITESTREAM_CONFIG:-}"
+if [ -z "$LITESTREAM_CONFIG" ] && [ -r "$LITESTREAM_UNIT_FILE" ]; then
+	_ls_exec=$(sed -n 's/^ExecStart=//p' "$LITESTREAM_UNIT_FILE" | head -n 1)
+	[ -n "$LITESTREAM_BIN" ] || LITESTREAM_BIN=${_ls_exec%% *}
+	LITESTREAM_CONFIG=$(printf '%s\n' "$_ls_exec" | sed -n 's/.*-config \([^ ]*\).*/\1/p')
+fi
+LITESTREAM_CONFIG="${LITESTREAM_CONFIG:-/etc/yoal/litestream.yml}"
+LITESTREAM_BIN="${LITESTREAM_BIN:-litestream}"
 # Installer layout: /opt/yoal/current/{runtime/bun,repo/scripts}. Release-bundle layout:
 # $YOAL_APP_DIR/{runtime/bun,tools}. Both are supported.
 ROOT="${YOAL_ROOT:-/opt/yoal/current}"
@@ -95,7 +107,7 @@ done
 [ "$(id -u)" -eq 0 ] || die "run as root"
 [ -r "$ENV_FILE" ] || die "missing $ENV_FILE"
 [ -r "$LITESTREAM_CONFIG" ] || die "missing $LITESTREAM_CONFIG"
-have litestream || die "litestream is not installed"
+have "$LITESTREAM_BIN" || die "litestream is not installed"
 have sqlite3 || die "sqlite3 is not installed"
 have cmp || die "cmp is not installed"
 have curl || die "curl is not installed"
@@ -180,7 +192,7 @@ else
 fi
 
 say "Restoring the latest snapshot from R2"
-if ! litestream restore -config "$LITESTREAM_CONFIG" -o "$RUN_DIR/restored.db" "$DB_PATH"; then
+if ! "$LITESTREAM_BIN" restore -config "$LITESTREAM_CONFIG" -o "$RUN_DIR/restored.db" "$DB_PATH"; then
 	write_status false "litestream restore failed"
 	die "litestream restore failed (is R2 reachable and configured?)"
 fi

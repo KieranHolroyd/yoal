@@ -654,7 +654,10 @@ export function createUpgradeSnapshotBundle(input: UpgradeSnapshotInput): Upgrad
 			{ source: join(input.envDir, 'master.key'), destination: join(temporary, 'config', 'master.key'), mode: 0o400 },
 			// Sealed with systemd-creds (scripts/install/master-key.ts): opens only on this host.
 			{ source: join(input.envDir, 'master.key.cred'), destination: join(temporary, 'config', 'master.key.cred'), mode: 0o400 },
-			{ source: join(input.envDir, 'litestream.yml'), destination: join(temporary, 'config', 'litestream.yml') }
+			{ source: join(input.envDir, 'litestream.yml'), destination: join(temporary, 'config', 'litestream.yml') },
+			// The Litestream 0.5 lineage's configs (scripts/release/litestream-lineage.ts), when present.
+			{ source: join(input.envDir, 'litestream-v5.yml'), destination: join(temporary, 'config', 'litestream-v5.yml') },
+			{ source: join(input.envDir, 'litestream-identity-v5.yml'), destination: join(temporary, 'config', 'litestream-identity-v5.yml') }
 		);
 	}
 	if (input.dataDir)

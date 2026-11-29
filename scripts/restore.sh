@@ -24,7 +24,19 @@
 set -eu
 
 ENV_FILE="${YOAL_ENV_FILE:-/etc/yoal/yoal.env}"
-LITESTREAM_CONFIG="${YOAL_LITESTREAM_CONFIG:-/etc/yoal/litestream.yml}"
+# Which Litestream and config the platform database replicates with: the installed unit's ExecStart
+# (scripts/release/litestream-lineage.ts). The 0.3 and 0.5 lineages live under different prefixes,
+# so a restore must read the one that is replicating, never whichever files exist on disk.
+LITESTREAM_UNIT_FILE="${YOAL_LITESTREAM_UNIT_FILE:-/etc/systemd/system/yoal-litestream.service}"
+LITESTREAM_BIN="${YOAL_LITESTREAM_BIN:-}"
+LITESTREAM_CONFIG="${YOAL_LITESTREAM_CONFIG:-}"
+if [ -z "$LITESTREAM_CONFIG" ] && [ -r "$LITESTREAM_UNIT_FILE" ]; then
+	_ls_exec=$(sed -n 's/^ExecStart=//p' "$LITESTREAM_UNIT_FILE" | head -n 1)
+	[ -n "$LITESTREAM_BIN" ] || LITESTREAM_BIN=${_ls_exec%% *}
+	LITESTREAM_CONFIG=$(printf '%s\n' "$_ls_exec" | sed -n 's/.*-config \([^ ]*\).*/\1/p')
+fi
+LITESTREAM_CONFIG="${LITESTREAM_CONFIG:-/etc/yoal/litestream.yml}"
+LITESTREAM_BIN="${LITESTREAM_BIN:-litestream}"
 # Installer layout: /opt/yoal/current/{runtime/bun,repo/scripts,repo/packages/db/migrations}.
 # Release-bundle layout: $YOAL_APP_DIR/{runtime/bun,tools,migrations}. Both are supported.
 ROOT="${YOAL_ROOT:-/opt/yoal/current}"
@@ -163,7 +175,7 @@ fi
 
 [ -r "$ENV_FILE" ] || die "missing $ENV_FILE (is Yoal installed?)"
 [ -r "$LITESTREAM_CONFIG" ] || die "missing $LITESTREAM_CONFIG (is Litestream configured?)"
-have litestream || die "litestream is not installed (see docs/OPS.md)"
+have "$LITESTREAM_BIN" || die "litestream is not installed (see docs/OPS.md)"
 have sqlite3 || die "sqlite3 is not installed"
 
 load_env "$ENV_FILE" YOAL_DATA_DIR R2_ACCOUNT_ID R2_BUCKET R2_ENDPOINT R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY
@@ -275,9 +287,11 @@ TMP_DB="$DB_PATH.restore.$$"
 rm -f "$TMP_DB" "$TMP_DB-wal" "$TMP_DB-shm"
 say "Downloading the latest Litestream snapshot + WAL frames from R2"
 if [ -n "$REPLICA" ]; then
-	litestream restore -config "$LITESTREAM_CONFIG" -replica "$REPLICA" -o "$TMP_DB" "$DB_PATH"
+	# 0.5 configs have one replica per database (`replica:`) and no -replica flag.
+	case "$LITESTREAM_CONFIG" in *-v5.yml) die "--from is not supported on the Litestream 0.5 lineage ($LITESTREAM_CONFIG has one replica)" ;; esac
+	"$LITESTREAM_BIN" restore -config "$LITESTREAM_CONFIG" -replica "$REPLICA" -o "$TMP_DB" "$DB_PATH"
 else
-	litestream restore -config "$LITESTREAM_CONFIG" -o "$TMP_DB" "$DB_PATH"
+	"$LITESTREAM_BIN" restore -config "$LITESTREAM_CONFIG" -o "$TMP_DB" "$DB_PATH"
 fi
 [ -s "$TMP_DB" ] || die "Litestream produced an empty database"
 

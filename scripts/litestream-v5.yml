@@ -1,0 +1,39 @@
+# Managed by Yoal: replaced on update while this first line is unchanged. Delete the line to keep edits.
+#
+# Yoal SQLite -> R2 continuous replication, Litestream 0.5 lineage (docs/build-plan/CONTROL-STANDBY-BUILD.md P1).
+#
+# Installed at /etc/yoal/litestream-v5.yml and read by yoal-litestream.service when the release
+# ships its own Litestream (`<release>/litestream/litestream`, built in CI from a pinned commit).
+# The 0.3 file, /etc/yoal/litestream.yml, is left in place: a rollback to a release without the
+# bundled binary resumes that lineage.
+#
+# 0.5 cannot read or follow a 0.3 replica, so this lineage has its own prefix, yoal/sqlite-v5/.
+# 0.5 ignores the old per-replica `snapshot-interval`/`retention` keys; the restore window is set
+# by `snapshot:` below.
+#
+# Litestream expands ${VAR} from the service environment (EnvironmentFile=/etc/yoal/yoal.env);
+# never put literal credentials here.
+
+dbs:
+  - path: ${YOAL_DATA_DIR}/yoal.db
+    # Its own state directory: 0.3 keeps `.<db>-litestream` beside the database in another layout,
+    # and a rollback to 0.3 must find its own state untouched.
+    meta-path: ${YOAL_DATA_DIR}/.yoal.db-litestream-v5
+    # How often the WAL is checked for new frames. The S2 spike: 1 s gives a follower p95 lag of
+    # about 1.4 s; 250 ms here and on the replica gives 0.73 s for about 3x the PUT requests.
+    monitor-interval: 1s
+    snapshot:
+      # A full snapshot a day keeps restores and a standby's first follow fast.
+      interval: 24h
+      # The point-in-time restore window, as the 0.3 lineage had.
+      retention: 720h
+    replica:
+      type: s3
+      bucket: ${R2_BUCKET}
+      path: yoal/sqlite-v5
+      endpoint: ${R2_ENDPOINT}
+      region: auto
+      access-key-id: ${R2_ACCESS_KEY_ID}
+      secret-access-key: ${R2_SECRET_ACCESS_KEY}
+      # RPO: WAL changes are shipped about once a second.
+      sync-interval: 1s

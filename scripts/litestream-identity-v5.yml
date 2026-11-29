@@ -1,0 +1,30 @@
+# Managed by Yoal: replaced on update while this first line is unchanged. Delete the line to keep edits.
+#
+# Yoal identity SQLite -> R2 continuous replication, Litestream 0.5 lineage (docs/IAM.md §11.2).
+#
+# Installed at /etc/yoal/litestream-identity-v5.yml and read by yoal-litestream-identity.service
+# when the release ships its own Litestream. A separate file and unit from yoal.db on purpose:
+# losing the identity node must not disturb platform backups, and the identity database must never
+# be restored into the control plane. Its own prefix, apart from the 0.3 lineage
+# (yoal/identity-sqlite/), which 0.5 cannot read.
+
+dbs:
+  - path: /var/lib/yoal/identity/identity.db
+    # Its own state directory: 0.3 keeps `.<db>-litestream` beside the database in another layout,
+    # and a rollback to 0.3 must find its own state untouched.
+    meta-path: /var/lib/yoal/identity/.identity.db-litestream-v5
+    monitor-interval: 1s
+    snapshot:
+      interval: 24h
+      retention: 720h
+    replica:
+      type: s3
+      bucket: ${R2_BUCKET}
+      path: yoal/identity-sqlite-v5
+      endpoint: ${R2_ENDPOINT}
+      region: auto
+      access-key-id: ${R2_ACCESS_KEY_ID}
+      secret-access-key: ${R2_SECRET_ACCESS_KEY}
+      # Identity tokens are short lived, but a lost session still means a tenant signs in again;
+      # the same RPO as the platform database.
+      sync-interval: 1s
