@@ -43,7 +43,12 @@ LockPersonality=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
-CapabilityBoundingSet=
+# Root without CAP_DAC_OVERRIDE can neither enter the yoal-owned data directory (0750) nor connect to
+# the control plane's socket (0770 yoal:caddy) for the health check after the drill, so the drill
+# never ran (it failed with "live database ... does not exist"). It is the only capability: the
+# sandbox above still limits writes to /var/lib/yoal and /run/yoal, and the drill writes nothing in
+# the data directory (it fingerprints a copy in its own scratch directory).
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
 AmbientCapabilities=
 
 ReadWritePaths=/var/lib/yoal /run/yoal

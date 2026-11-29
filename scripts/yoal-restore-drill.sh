@@ -208,11 +208,18 @@ CHECK=$(sqlite3 "$RUN_DIR/restored.db" 'PRAGMA integrity_check;' 2>&1 || true)
 }
 
 say "Fingerprinting live and restored databases"
-"$BUN" "$FINGERPRINT" "$DB_PATH" >"$RUN_DIR/live.json" ||
+# Fingerprint a copy of the live database (and its WAL), taken while quiesced. Even a read-only open
+# of a WAL database creates its -shm, and a root-owned -shm or -wal in the yoal-owned data directory
+# would lock the control plane out of its own database.
+LIVE_COPY="$RUN_DIR/live.db"
+cp "$DB_PATH" "$LIVE_COPY"
+if [ -f "$DB_PATH-wal" ]; then cp "$DB_PATH-wal" "$LIVE_COPY-wal"; fi
+"$BUN" "$FINGERPRINT" "$LIVE_COPY" >"$RUN_DIR/live.json" ||
 	{
 		write_status false "live fingerprint failed"
 		die "could not fingerprint the live database"
 	}
+rm -f "$LIVE_COPY" "$LIVE_COPY-wal" "$LIVE_COPY-shm"
 "$BUN" "$FINGERPRINT" "$RUN_DIR/restored.db" >"$RUN_DIR/restored.json" ||
 	{
 		write_status false "restored fingerprint failed"
