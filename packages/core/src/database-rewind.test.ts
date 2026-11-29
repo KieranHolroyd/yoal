@@ -137,6 +137,10 @@ describe('PITR with replicas (PITR_REWIND on)', () => {
 		expect(primaryWorkload.env.POSTGRES_INITDB_ARGS).toBe('--data-checksums');
 		expect(primaryWorkload.database).toMatchObject({ pgRewind: true, pitr: { stanza: db.id } });
 		expect(primaryWorkload.image).toBe(postgresPitrImage('18'));
+		// The activation the agent fetches carries the same version, or it refuses to apply
+		// (prod 2026-11-29: every Postgres primary stuck on "activation version does not match").
+		expect(core.databases.activation(primary.nodeId, db.id).activationVersion).toBe(primaryWorkload.activationVersion);
+		expect(core.databaseReplicas.activation(second.nodeId, replica.workloadId).activationVersion).toBe(workload.activationVersion);
 
 		// The first full backup stays on the primary even though a streaming replica exists:
 		// pgBackRest's single-host config cannot back up from a standby (`pg1`/`pg2` is deferred).

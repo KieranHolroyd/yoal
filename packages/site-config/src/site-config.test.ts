@@ -372,7 +372,7 @@ describe('compileCaddyConfig', () => {
 		expect(json).toContain('"dial":"unix//run/yoal/control.sock"');
 	});
 
-	test('W9: a control upstream list uses lb_policy first and a /readyz health check', () => {
+	test('W9: a control upstream list uses the first selection policy and a /readyz health check', () => {
 		const config = compileCaddyConfig({
 			listen: [':443'],
 			sites: [base],
@@ -388,12 +388,15 @@ describe('compileCaddyConfig', () => {
 		});
 		const platform = ((config as any).apps.http.servers.content.routes as any[]).find((route) => route['@id'] === 'platform');
 		const proxy = platform.handle.find((handler: any) => handler.handler === 'reverse_proxy');
-		expect(proxy.lb_policy).toBe('first');
+		// Caddy's JSON field names: the Caddyfile's `lb_policy` is an unknown field and fails the
+		// whole config load on every ingress (prod, 2026-11-29).
+		expect(proxy.load_balancing).toEqual({ selection_policy: { policy: 'first' } });
+		expect(JSON.stringify(config)).not.toContain('lb_policy');
 		// The list is sorted by priority: this node's socket first, the peer second.
 		expect(proxy.upstreams).toEqual([
 			{ dial: 'unix//run/yoal/control.sock' },
 			{ dial: '192.0.2.20:8080' },
 		]);
-		expect(proxy.health_checks.active).toMatchObject({ uri: '/readyz', interval: '5s' });
+		expect(proxy.health_checks.active).toMatchObject({ uri: '/readyz', interval: '5s', headers: { Host: ['control.example.dev'] } });
 	});
 });

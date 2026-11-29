@@ -726,14 +726,19 @@ export function compileCaddyConfig(options: {
 					upstreams,
 					// The control list is ordered: the lease holder first. Health checks on /readyz
 					// skip a fenced or dead control node within one interval (CLUSTERING §6.4).
+					// Caddy's JSON names (`load_balancing.selection_policy`), never the Caddyfile's
+					// `lb_policy`: an unknown field fails the node's whole config load.
 					...(options.platform.upstreams?.length
 						? {
-								lb_policy: 'first',
+								load_balancing: { selection_policy: { policy: 'first' } },
 								health_checks: {
 									active: {
 										uri: options.platform.healthUri ?? '/readyz',
 										interval: '5s',
 										timeout: '3s',
+										// A peer is reached through its node's Caddy, which routes by Host; without
+										// this the probe carries the dial address and never matches the platform route.
+										headers: { Host: [options.platform.host] },
 									},
 								},
 							}

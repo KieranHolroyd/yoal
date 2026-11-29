@@ -3308,6 +3308,10 @@ export class DatabaseService {
 		const info = databaseEngineRegistry[row.engine];
 		const env = databaseContainerEnv(row);
 		const pitr = this.activePitr(row);
+		// Exactly as `workloadsForNode` renders it, or the agent refuses the activation as stale:
+		// PITR_REWIND adds the checksum initdb flag and `pgRewind` to the desired version.
+		const rewind = this.pitrRewindForNode(nodeId) && row.engine === 'postgres';
+		if (rewind) env.POSTGRES_INITDB_ARGS = '--data-checksums';
 		return {
 			workloadId: row.id,
 			activationVersion: databaseActivationVersion(
@@ -3315,6 +3319,7 @@ export class DatabaseService {
 				env,
 				pitr?.stanza ?? null,
 				info.capabilities.tls && this.tlsEnabled(),
+				rewind,
 			),
 			// Valkey/Redis also get the studio principal's password for their generated ACL (track G).
 			env: { [info.containerEnv.password]: ownerPassword, ...this.ctx.databaseStudio.principals.workloadEnv(row) },
