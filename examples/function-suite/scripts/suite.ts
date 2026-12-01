@@ -358,8 +358,10 @@ if (api) {
 			const fn = await api.get(`/projects/${slug}/function`);
 			const idle = Number((fn.function ?? fn).idleStopSeconds ?? state.idleStopSeconds ?? 60);
 			if (idle === 0) throw new Skip('idleStopSeconds is 0 (always on)');
-			// Idle is measured from the access log; the agent checks on its own tick, so leave slack.
-			const wait = idle + 45;
+			// Idle is measured from the access log, and the agent notes activity only when it flushes a
+			// closed minute (every 60 s): the last request can count up to ~2 min late. Then the idle
+			// period, then the sweep's own tick. A shorter wait saw a healthy host still running.
+			const wait = idle + 165;
 			// The */5 cron (wrangler.jsonc) starts the host again; a window that crosses a boundary
 			// would see that run, not a stuck host. Start right after the next run instead.
 			const cronMs = 5 * 60_000;

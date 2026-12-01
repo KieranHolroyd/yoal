@@ -17,6 +17,12 @@ import {
 import type { CommandRunner, CommandRunOptions, RunResult } from './systemd.ts';
 import { ValidationError } from './validate.ts';
 
+/** A timer-fired revert runs async; wait for its effect instead of a fixed sleep (CI is slow). */
+async function until(condition: () => boolean, timeoutMs = 2000): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	while (!condition() && Date.now() < deadline) await Bun.sleep(5);
+}
+
 interface Call {
 	argv: string[];
 	stdin?: string;
@@ -156,7 +162,7 @@ describe('FaultInjector', () => {
 		expect(JSON.parse(readFileSync(join(root, 'run', 'active.json'), 'utf8'))).toHaveLength(1);
 
 		timers[0]!.fn();
-		await Bun.sleep(5);
+		await until(() => faults.list().length === 0 && JSON.parse(readFileSync(join(root, 'run', 'active.json'), 'utf8')).length === 0);
 		expect(runner.calls.some((call) => call.argv.join(' ') === `nft delete table inet yoal_fault_${fault.id}`)).toBe(true);
 		expect(faults.list()).toEqual([]);
 		expect(JSON.parse(readFileSync(join(root, 'run', 'active.json'), 'utf8'))).toEqual([]);
@@ -284,13 +290,13 @@ describe('FaultInjector', () => {
 		expect(persisted[0]!.status).toBe('revert-failed');
 
 		timers.at(-1)!.fn();
-		await Bun.sleep(5);
+		await until(() => (faults.list()[0] as { revertAttempts?: number } | undefined)?.revertAttempts === 2);
 		expect(faults.list()[0]).toMatchObject({ revertAttempts: 2 });
 		expect(timers.at(-1)!.ms).toBe(2000);
 
 		tablePresent = false;
 		timers.at(-1)!.fn();
-		await Bun.sleep(5);
+		await until(() => faults.list().length === 0);
 		expect(faults.list()).toEqual([]);
 	});
 
