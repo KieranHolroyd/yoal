@@ -89,6 +89,7 @@ export function loadEventTriggers(
 		projects: [] as Array<{ slug: string; name: string }>,
 		databases: [] as string[],
 		alertRules: [] as Array<{ id: string; name: string }>,
+		cronSchedules: [] as string[],
 		sources: eventSources.map((source) => ({ source, events: [...eventTypesBySource[source]] })),
 		can: { update: false }
 	};
@@ -131,6 +132,7 @@ export function loadEventTriggers(
 			() => core.alerts.listRules(principal).map((rule) => ({ id: rule.id, name: rule.name })),
 			[]
 		),
+		cronSchedules: quietly(() => core.cron.list(principal).map((schedule) => schedule.name), []),
 		can: { update: hasPermission(principal, 'broker:update') }
 	};
 }
@@ -165,6 +167,7 @@ export async function createEventTrigger(principal: Principal, row: ProjectRow, 
 		database: formString(data, 'database'),
 		alertRule: formString(data, 'alertRule'),
 		repository: formString(data, 'repository'),
+		schedule: formString(data, 'schedule'),
 		broker: target?.broker ?? formString(data, 'broker'),
 		queue: target?.queue ?? formString(data, 'queue'),
 		description: formString(data, 'description')
@@ -215,7 +218,8 @@ export async function createEventTrigger(principal: Principal, row: ProjectRow, 
 		...(source === 'deployments' ? { project: optional(values.project) } : {}),
 		...(source === 'database-backups' ? { database: optional(values.database) } : {}),
 		...(source === 'alerts' ? { alertRule: optional(values.alertRule) } : {}),
-		...(source === 'registry' ? { repository: optional(values.repository) } : {})
+		...(source === 'registry' ? { repository: optional(values.repository) } : {}),
+		...(source === 'cron' ? { schedule: optional(values.schedule) } : {})
 	};
 	const parsed = eventRuleCreateSchema.safeParse(input);
 	if (!parsed.success)

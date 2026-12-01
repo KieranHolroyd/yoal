@@ -45,10 +45,12 @@ interface StoredFilter {
 	alertRule?: string;
 	repository?: string;
 	pool?: string;
+	schedule?: string;
 	storageId?: string;
 	projectId?: string;
 	databaseId?: string;
 	poolId?: string;
+	scheduleId?: string;
 }
 
 interface RuleRow {
@@ -305,6 +307,11 @@ export class EventService {
 		data: Record<string, unknown>
 	): void {
 		this.emitPlatform(orgId, 'pools', event, data, (filter) => !filter.poolId || filter.poolId === poolId);
+	}
+
+	/** A cron schedule's outcome (docs/CRON.md §6). `data` names the schedule and run, never bodies. */
+	emitCron(orgId: string, scheduleId: string, event: 'run-failed' | 'run-recovered' | 'schedule-paused', data: Record<string, unknown>): void {
+		this.emitPlatform(orgId, 'cron', event, data, (filter) => !filter.scheduleId || filter.scheduleId === scheduleId);
 	}
 
 	/**
@@ -580,6 +587,15 @@ export class EventService {
 				this.ctx.iam.require(principal, 'userPool:read', { type: 'userPool', id: pool.id });
 				return { pool: pool.name, poolId: pool.id };
 			}
+			case 'cron': {
+				this.ctx.iam.require(principal, 'cron:read', { type: 'org' });
+				if (!input.schedule) return {};
+				const schedule = this.ctx.sqlite
+					.query<{ id: string; name: string }, [string, string]>('SELECT id, name FROM cron_schedules WHERE name = ? AND org_id = ?')
+					.get(input.schedule, principal.orgId);
+				if (!schedule) throw new NotFoundError(`Cron schedule "${input.schedule}"`);
+				return { schedule: schedule.name, scheduleId: schedule.id };
+			}
 		}
 		throw new ValidationError(`Unknown event source "${input.source}".`);
 	}
@@ -603,11 +619,12 @@ export class EventService {
 			)
 			.get(row.id);
 		const broker = this.ctx.sqlite.query<{ name: string }, [string]>('SELECT name FROM brokers WHERE id = ?').get(row.broker_id);
-		const { storageId: _storageId, projectId, databaseId, poolId, ...shown } = filter;
+		const { storageId: _storageId, projectId, databaseId, poolId, scheduleId, ...shown } = filter;
 		// Show current names: a project, database or pool can be renamed after the rule was made.
 		if (projectId) shown.project = this.ctx.sqlite.query<{ slug: string }, [string]>('SELECT slug FROM projects WHERE id = ?').get(projectId)?.slug ?? shown.project;
 		if (databaseId) shown.database = this.ctx.sqlite.query<{ name: string }, [string]>('SELECT name FROM databases WHERE id = ?').get(databaseId)?.name ?? shown.database;
 		if (poolId) shown.pool = this.ctx.sqlite.query<{ name: string }, [string]>('SELECT name FROM user_pools WHERE id = ?').get(poolId)?.name ?? shown.pool;
+		if (scheduleId) shown.schedule = this.ctx.sqlite.query<{ name: string }, [string]>('SELECT name FROM cron_schedules WHERE id = ?').get(scheduleId)?.name ?? shown.schedule;
 		return {
 			id: row.id,
 			source: row.source,

@@ -48,6 +48,7 @@ export * from './workload.ts';
 export * from './compose.ts';
 export * from './workload-identity.ts';
 export * from './cron.ts';
+export * from './cron-schedule.ts';
 export * from './function.ts';
 export * from './env.ts';
 export * from './database.ts';

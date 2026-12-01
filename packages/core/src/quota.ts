@@ -40,7 +40,7 @@ export type Quota = OrgQuota;
 const UNLIMITED: Quota = orgQuotaSchema.parse({});
 
 /** Metrics whose rows live in another service's tables (plan 09 jobs), counted through a hook. */
-export type QuotaCounterMetric = 'jobs' | 'jobRunsPerDay';
+export type QuotaCounterMetric = 'jobs' | 'jobRunsPerDay' | 'cronSchedules' | 'cronRunsPerDay';
 
 /**
  * Counts one metric for the quota check and the usage view. `projectId` is null for an org-wide
@@ -380,6 +380,23 @@ export class QuotaService {
 		this.assertLimit('Job runs today', 'jobRunsPerDay', used, quota.jobRunsPerDay, 'count');
 	}
 
+	/** Cron schedules (docs/CRON.md). Org-wide: a schedule belongs to no project. */
+	assertCanCreateCronSchedule(orgId: string): void {
+		if (!this.enforced()) return;
+		const quota = this.effective(orgId);
+		const used = this.counted('cronSchedules', orgId, null) + 1;
+		this.assertLimit('Cron schedules', 'cronSchedules', used, quota.cronSchedules, 'count');
+	}
+
+	/** One cron run in the rolling 24 hours. The dispatcher records a refused run as skipped. */
+	assertCanRunCron(orgId: string): void {
+		this.assertOrgActive(orgId);
+		if (!this.enforced()) return;
+		const quota = this.effective(orgId);
+		const used = this.counted('cronRunsPerDay', orgId, null) + 1;
+		this.assertLimit('Cron runs today', 'cronRunsPerDay', used, quota.cronRunsPerDay, 'count');
+	}
+
 	/**
 	 * One more concurrent preview: an active deployment that serves no environment and was never
 	 * production (see `previewCount`). The deployment service calls this only when a deploy adds one.
@@ -521,6 +538,8 @@ export class QuotaService {
 		appVolumeBytes: number;
 		jobs: number;
 		jobRunsPerDay: number;
+		cronSchedules: number;
+		cronRunsPerDay: number;
 	} {
 		const dbRows = this.databaseRows(orgId, projectId);
 		const stRows = this.storageRows(orgId, projectId);
@@ -554,6 +573,9 @@ export class QuotaService {
 			appVolumeBytes: reservedVolumeBytes(volumeRows),
 			jobs: this.counted('jobs', orgId, projectId ?? null),
 			jobRunsPerDay: this.counted('jobRunsPerDay', orgId, projectId ?? null),
+			// Org-wide only; a project view shows the org's schedules too.
+			cronSchedules: this.counted('cronSchedules', orgId, null),
+			cronRunsPerDay: this.counted('cronRunsPerDay', orgId, null),
 		};
 	}
 
@@ -752,6 +774,8 @@ function rowToQuota(row: typeof orgQuotas.$inferSelect): Quota {
 		workloadMemoryMb: row.workloadMemoryMb ?? -1,
 		egressBytes: row.egressBytes ?? -1,
 		registryBytes: row.registryBytes ?? -1,
+		cronSchedules: row.cronSchedules ?? -1,
+		cronRunsPerDay: row.cronRunsPerDay ?? -1,
 	};
 }
 

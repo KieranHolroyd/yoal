@@ -3,7 +3,7 @@ title: Scheduled jobs
 description: Run commands in your app on a cron schedule or once, run a Function's cron triggers, and see how Yoal fires, skips, retries and logs each run.
 ---
 
-Yoal runs scheduled work in two ways. **App jobs** run a command inside a process or container app: a nightly cleanup on a cron schedule, a report you start by hand, or a one-off migration with `yoal run`. **Function cron triggers** call a Function's `scheduled()` handler at the times listed in its Wrangler config. Both use the same five-field UTC cron syntax. Database backups also run on a schedule (see [backups and PITR](/data/backups-and-pitr)), but you configure those on the database, not here.
+Yoal runs scheduled work in two ways. **App jobs** run a command inside a process or container app: a nightly cleanup on a cron schedule, a report you start by hand, or a one-off migration with `yoal run`. **Function cron triggers** call a Function's `scheduled()` handler at the times listed in its Wrangler config. Both use the same five-field UTC cron syntax. To call a URL, a database function, a queue or an app endpoint on a schedule, in any time zone, use [Cron](/compute/cron) instead. Database backups also run on a schedule (see [backups and PITR](/data/backups-and-pitr)), but you configure those on the database, not here.
 
 > [!NOTE]
 > App jobs are on unless a platform admin sets `YOAL_FEATURE_JOBS=0` (see [configuration](/self-hosting/configuration)). The app's node must also run a current agent. Function cron triggers are always available.

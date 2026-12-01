@@ -140,6 +140,10 @@ export class MaintenanceService {
 		// node picked up or reported and trim each job to its newest runs.
 		this.ctx.jobs.scheduleDue();
 		this.ctx.jobs.sweep();
+		// Cron (docs/CRON.md): the control plane ticks every 5 s; this sweep is the backstop, then
+		// fails runs nobody started and trims each schedule's history to its newest 100 runs.
+		this.ctx.cron.tick();
+		this.ctx.cron.sweep();
 		// Email: expire the outbox, trim the 30-day message log, re-check domains daily (docs/EMAIL.md).
 		await this.ctx.email.sweep().catch(() => undefined);
 		// Custom domains: re-check pending (and failed) ones so they verify, fail or recover unattended.
@@ -234,6 +238,7 @@ export class MaintenanceService {
 		alertsFired.push(...(await this.databaseAlerts()));
 		alertsFired.push(...(await this.storageAlerts()));
 		alertsFired.push(...(await this.brokerAlerts()));
+		alertsFired.push(...(await this.cronAlerts()));
 		alertsFired.push(...(await this.kubernetesAlerts()));
 		alertsFired.push(...(await this.appVolumeAlerts()));
 		alertsFired.push(...(await this.quotaAlerts()));
@@ -683,6 +688,23 @@ export class MaintenanceService {
 				title: `Queue broker store above ${percent}%`,
 				detail: `Broker ${row.name} uses ${(ratio * 100).toFixed(1)}% of its ${row.storageMb} MB message store. When it is full, publishes are refused: drain or purge streams, or raise the store size.`,
 				severity: ratio >= 0.95 ? 'critical' : 'warning',
+			});
+		}
+		return fired;
+	}
+
+	/** Cron schedules whose occurrences keep failing, retries included (docs/CRON.md §6, D289). */
+	private async cronAlerts(): Promise<string[]> {
+		const fired: string[] = [];
+		const threshold = this.ctx.policies.get().cronFailingAlertRuns;
+		for (const schedule of this.ctx.cron.failing(threshold)) {
+			const key = `cron_failing:${schedule.id}`;
+			fired.push(key);
+			await this.notify({
+				key,
+				title: `Cron schedule ${schedule.name} is failing`,
+				detail: `${schedule.name} has failed ${schedule.consecutiveFailures} times in a row (org ${schedule.orgId}).${schedule.lastError ? ` Last error: ${schedule.lastError.slice(0, 300)}` : ''} Check its run history under Cron, or pause it.`,
+				severity: schedule.consecutiveFailures >= threshold * 3 ? 'critical' : 'warning',
 			});
 		}
 		return fired;

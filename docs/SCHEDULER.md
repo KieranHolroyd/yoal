@@ -160,5 +160,7 @@ status, 124 on timeout, 130 when cancelled). Dashboard: the project's **Jobs** t
 
 ### Not built
 
-Time zones (UTC only), pinning a run to an older deployment, a `catchUp` option, per-job memory or
+Org-level schedules that call URLs, database functions, queues, functions, apps or jobs are the
+cron service ([CRON.md](./CRON.md)); it can run a job on its own timetable, in any time zone. For
+jobs themselves: time zones (UTC only), pinning a run to an older deployment, a `catchUp` option, per-job memory or
 CPU (runs get the app's), webhooks to trigger a job, and alerts on job failure.

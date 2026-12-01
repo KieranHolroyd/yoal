@@ -232,6 +232,53 @@ export function planIntegrations(ctx: ImportContext): void {
 		}
 	}
 
+	if (ctx.wants('cron')) {
+		const existing = ctx.maybe(() => core.cron.list(principal)) ?? [];
+		for (const schedule of ctx.items('cron')) {
+			const name = str(schedule.name);
+			const expression = str(schedule.schedule);
+			const target = obj(schedule.target);
+			const type = str(target.type);
+			if (!name || !expression || !type) continue;
+			const step = { key: `cron.${name}`, section: 'cron', kind: 'cron schedule', name };
+			if (existing.some((row) => row.name === name)) {
+				plan.exists(step);
+				continue;
+			}
+			if (type === 'http' && String(target.url ?? '').includes('=***')) {
+				plan.skip(step, 'its URL carries a credential in the query string, which is never exported');
+				plan.manualStep('cron', name, `Create it again with the full URL (${String(target.url)})`);
+				continue;
+			}
+			if (schedule.allowPrivateNetwork) {
+				plan.skip(step, 'it reaches a private network, which only a platform admin can allow, from the dashboard');
+				plan.manualStep('cron', name, `Create it again from the dashboard as a platform admin (${String(target.url ?? '')})`);
+				continue;
+			}
+			const headers = strings(target.headerNames);
+			const { headerNames: _names, ...rest } = target;
+			const deps: string[] = [];
+			if ((type === 'function' || type === 'app' || type === 'job') && str(target.project)) deps.push(`projects.${str(target.project)}`);
+			if (type === 'job' && str(target.project) && str(target.job)) deps.push(`projects.${str(target.project)}.jobs.${str(target.job)}`);
+			if (type === 'database' && str(target.database)) deps.push(`databases.${str(target.database)}`);
+			if (type === 'queue' && str(target.broker)) deps.push(`brokers.${str(target.broker)}`);
+			const runAs = obj(schedule.runAs);
+			const account = runAs.kind === 'serviceAccount' ? str(runAs.name) : null;
+			if (account) deps.push(`serviceAccounts.${account}`);
+			plan.create({ ...step, dependsOn: deps }, () =>
+				core.cron.create(principal, {
+					...pick(schedule, ['name', 'description', 'schedule', 'timezone', 'timeoutSeconds', 'maxRetries', 'retryOn', 'concurrency', 'catchUp', 'pauseAfterFailures', 'storeResponse']),
+					target: rest,
+					...(account ? { runAs: { serviceAccount: account } } : {}),
+					// Header values are write-only; a schedule that needs them stays paused until they are set.
+					enabled: headers.length ? false : schedule.enabled !== false,
+				} as never),
+			);
+			if (headers.length) plan.manualStep('cron', name, `Set the header${headers.length > 1 ? 's' : ''} ${headers.join(', ')} again, then resume it`);
+			if (schedule.signed) plan.manualStep('cron', name, 'Has a new signing secret: update the receiver');
+		}
+	}
+
 	if (ctx.wants('email'))
 		for (const domain of arr(obj(ctx.doc.email).domains)) {
 			const name = str(domain.name);

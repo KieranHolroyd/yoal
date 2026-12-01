@@ -1,3 +1,4 @@
+import { CRON_DB_CAPABILITY, WORKLOAD_INVOKE_CAPABILITY } from './cron-schedule.ts';
 import { registryMirrorDesiredSchema } from './registry.ts';
 import {
 	PUBLIC_ACCESS_EVENTS_PER_HEARTBEAT,
@@ -573,6 +574,9 @@ export const nodeCapabilities = [
 	POOL_CAPABILITY,
 	// Applies the dashboard's agent.env settings (`nodeEnv`) through the helper.
 	NODE_ENV_CAPABILITY,
+	// Cron (D286–D288): runs `database.call` and `workload.invoke` node tasks, side by side.
+	CRON_DB_CAPABILITY,
+	WORKLOAD_INVOKE_CAPABILITY,
 ] as const;
 export type NodeCapability = (typeof nodeCapabilities)[number];
 

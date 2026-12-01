@@ -12,6 +12,7 @@
 	import RocketIcon from '@lucide/svelte/icons/rocket';
 	import PackageIcon from '@lucide/svelte/icons/package';
 	import SendIcon from '@lucide/svelte/icons/send';
+	import TimerIcon from '@lucide/svelte/icons/timer';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import ZapIcon from '@lucide/svelte/icons/zap';
 	import type { ProjectView } from '@yoal/core';
@@ -82,6 +83,11 @@
 			label: 'User pools',
 			icon: FingerprintIcon,
 			blurb: 'A pool user signing up or signing in'
+		},
+		cron: {
+			label: 'Cron',
+			icon: TimerIcon,
+			blurb: 'A cron schedule failing, recovering or pausing itself'
 		}
 	};
 	const EVENT_LABELS: Record<string, string> = {
@@ -96,7 +102,10 @@
 		'user.created': 'User created',
 		'user.signed_in': 'User signed in',
 		'user.deleted': 'User deleted',
-		'mfa.enabled': 'MFA enabled'
+		'mfa.enabled': 'MFA enabled',
+		'run-failed': 'Run failed',
+		'run-recovered': 'Run recovered',
+		'schedule-paused': 'Schedule paused'
 	};
 	const NEW_QUEUE = '__new';
 
@@ -147,6 +156,8 @@
 			}
 			case 'pools':
 				return filter.pool ? `pool ${filter.pool}` : 'every pool';
+			case 'cron':
+				return filter.schedule ? `schedule ${filter.schedule}` : 'every cron schedule';
 		}
 	}
 
@@ -540,6 +551,19 @@
 					</NativeSelect.Root>
 					<Field.Description
 						>An event is sent whenever the rule notifies, so silences and repeat settings apply.</Field.Description
+					>
+				</Field.Field>
+			{:else if source === 'cron'}
+				<Field.Field>
+					<Field.Label for="event-schedule">Cron schedule</Field.Label>
+					<NativeSelect.Root id="event-schedule" name="schedule" class="w-full">
+						<NativeSelect.Option value="">Every cron schedule</NativeSelect.Option>
+						{#each events.cronSchedules as name (name)}
+							<NativeSelect.Option value={name}>{name}</NativeSelect.Option>
+						{/each}
+					</NativeSelect.Root>
+					<Field.Description
+						>A run fails once its last retry fails; test runs never send events.</Field.Description
 					>
 				</Field.Field>
 			{/if}

@@ -135,6 +135,17 @@
 - [ ] Per-bucket quotas, lifecycle rules, CORS, custom domains for public instances, Garage as a second engine
 - [ ] Bulk actions and prune for storage; `S3ObjectStore` replication target (D71)
 
+## Cron service ([CRON.md](./CRON.md), D282–D289)
+- [x] Org-owned schedules with typed targets: `http`, `database` (function/procedure calls), `queue`, `function`, `app`, `job`; run history, retries with backoff and `Retry-After`, concurrency, catch-up, auto-pause
+- [x] Expressions: five fields in any IANA zone with defined DST handling, nicknames, `@every`, one-shot `@at` (shared parser)
+- [x] HTTP egress from the control plane: public-only, pinned to the checked address, redirects re-checked, optional signing; private networks for platform admins
+- [x] Run-as principal re-checked on every run (creator capped by their current role, or a service account)
+- [x] Node tasks `database.call` and `workload.invoke`, a separate cron task budget, sized leases, a non-blocking agent runner
+- [x] Events (`cron` source), `cron_failing` system alert, `/metrics/cron`, quotas, config export/import, org purge, project transfer
+- [x] REST, MCP, CLI (`yoal cron`), dashboard Cron pages and All schedules
+- [ ] End-to-end on a real node: `database.call` (verified against Postgres 17, MySQL 8.4 and MariaDB 11.8 containers locally) and `workload.invoke` through a running agent
+- [ ] MongoDB, Valkey and Redis targets; pipeline dispatch as a target
+
 ## Managed queue brokers ([BROKERS.md](./BROKERS.md), D111)
 - [x] NATS 2.12/2.11 with JetStream as a tier-3 container: create, resize, forward-only upgrade, restart, soft delete, restore, purge
 - [x] Helper-owned profile: own registry, `mq_` ids, helper-written config (single ACL user, capped stores), `GOMEMLIMIT`, loopback-only port

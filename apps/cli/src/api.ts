@@ -108,6 +108,7 @@ import type { EnvironmentView } from './environments.ts';
 import type { NodeCapacityView, WorkloadSpec, WorkloadView } from './workloads.ts';
 import type { AppVolumeSnapshotView, AppVolumeView } from './volumes.ts';
 import type { JobLogPage, JobRunView, JobView } from './jobs.ts';
+import type { CronPreviewView, CronRunView, CronScheduleView, ScheduleOverviewItem } from './cron.ts';
 import {
 	NODE_TASK_LIMITS,
 	nodeTaskDone,
@@ -1968,6 +1969,77 @@ export class ApiClient {
 		input: { enabled?: boolean; schedule?: string; retentionDays?: number; target?: string | null },
 	): Promise<unknown> {
 		return this.request('PATCH', `/api/v1/databases/${encodeURIComponent(name)}/backup-policy`, { body: input });
+	}
+
+	// ---------------------------------------------------------------- cron schedules (docs/CRON.md)
+
+	async listCronSchedules(): Promise<{ schedules: CronScheduleView[]; raw: unknown }> {
+		const raw = await this.request('GET', '/api/v1/cron');
+		return { schedules: (asArray(asRecord(raw)?.schedules) ?? []) as CronScheduleView[], raw };
+	}
+
+	async getCronSchedule(name: string): Promise<{ schedule: CronScheduleView; raw: unknown }> {
+		const raw = await this.request('GET', `/api/v1/cron/${encodeURIComponent(name)}`);
+		return { schedule: asRecord(raw)?.schedule as unknown as CronScheduleView, raw };
+	}
+
+	async createCronSchedule(input: Record<string, unknown>): Promise<{ schedule: CronScheduleView; raw: unknown }> {
+		const raw = await this.request('POST', '/api/v1/cron', { body: input });
+		return { schedule: asRecord(raw)?.schedule as unknown as CronScheduleView, raw };
+	}
+
+	async updateCronSchedule(name: string, input: Record<string, unknown>): Promise<{ schedule: CronScheduleView; raw: unknown }> {
+		const raw = await this.request('PATCH', `/api/v1/cron/${encodeURIComponent(name)}`, { body: input });
+		return { schedule: asRecord(raw)?.schedule as unknown as CronScheduleView, raw };
+	}
+
+	/** `pause`, `resume` or `rotate-secret`; each answers with the schedule. */
+	async cronScheduleAction(name: string, action: 'pause' | 'resume' | 'rotate-secret'): Promise<{ schedule: CronScheduleView; raw: unknown }> {
+		const raw = await this.request('POST', `/api/v1/cron/${encodeURIComponent(name)}/${action}`);
+		return { schedule: asRecord(raw)?.schedule as unknown as CronScheduleView, raw };
+	}
+
+	async deleteCronSchedule(name: string): Promise<unknown> {
+		return this.request('DELETE', `/api/v1/cron/${encodeURIComponent(name)}`);
+	}
+
+	/** `run` counts like a scheduled run; `test` does not. 202 with the queued or running run. */
+	async startCronRun(name: string, kind: 'run' | 'test'): Promise<{ run: CronRunView; raw: unknown }> {
+		const raw = await this.request('POST', `/api/v1/cron/${encodeURIComponent(name)}/${kind}`);
+		return { run: asRecord(raw)?.run as unknown as CronRunView, raw };
+	}
+
+	async listCronRuns(name: string, options: { limit?: number; status?: string } = {}): Promise<{ runs: CronRunView[]; raw: unknown }> {
+		const query = new URLSearchParams();
+		if (options.limit !== undefined) query.set('limit', String(options.limit));
+		if (options.status) query.set('status', options.status);
+		const suffix = query.size > 0 ? `?${query}` : '';
+		const raw = await this.request('GET', `/api/v1/cron/${encodeURIComponent(name)}/runs${suffix}`);
+		return { runs: (asArray(asRecord(raw)?.runs) ?? []) as CronRunView[], raw };
+	}
+
+	/** One run; `waitSeconds` (≤ 25) holds the request until it finishes. */
+	async getCronRun(id: string, options: { waitSeconds?: number } = {}): Promise<{ run: CronRunView; raw: unknown }> {
+		const wait = options.waitSeconds ? `?wait=${Math.min(25, Math.max(1, Math.round(options.waitSeconds)))}` : '';
+		const raw = await this.request('GET', `/api/v1/cron/runs/${encodeURIComponent(id)}${wait}`, {
+			...(options.waitSeconds ? { timeoutMs: (options.waitSeconds + 15) * 1000 } : {}),
+		});
+		return { run: asRecord(raw)?.run as unknown as CronRunView, raw };
+	}
+
+	async cancelCronRun(id: string): Promise<{ run: CronRunView; raw: unknown }> {
+		const raw = await this.request('POST', `/api/v1/cron/runs/${encodeURIComponent(id)}/cancel`);
+		return { run: asRecord(raw)?.run as unknown as CronRunView, raw };
+	}
+
+	async previewCronSchedule(input: { schedule: string; timezone?: string; count?: number }): Promise<{ preview: CronPreviewView; raw: unknown }> {
+		const raw = await this.request('POST', '/api/v1/cron/preview', { body: input });
+		return { preview: asRecord(raw)?.preview as unknown as CronPreviewView, raw };
+	}
+
+	async allSchedules(): Promise<{ schedules: ScheduleOverviewItem[]; raw: unknown }> {
+		const raw = await this.request('GET', '/api/v1/cron/all');
+		return { schedules: (asArray(asRecord(raw)?.schedules) ?? []) as ScheduleOverviewItem[], raw };
 	}
 
 	// ---------------------------------------------------------------- event notifications (D122)

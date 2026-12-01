@@ -7,7 +7,7 @@ import { z } from 'zod';
  */
 
 /** The sections a scrape can ask for: `/metrics/<section>[/<name>]`. */
-export const metricsSections = ['usage', 'apps', 'traffic', 'databases', 'storage', 'brokers', 'volumes', 'platform'] as const;
+export const metricsSections = ['usage', 'apps', 'traffic', 'databases', 'storage', 'brokers', 'volumes', 'cron', 'platform'] as const;
 export type MetricsSection = (typeof metricsSections)[number];
 
 export const METRICS_EXPORT_SETTINGS_KEY = 'metrics_export';
@@ -22,6 +22,8 @@ const metricsSectionsSchema = z.object({
 	/** Managed queue brokers, plus one series family per stream (D123). */
 	brokers: z.boolean().default(true),
 	volumes: z.boolean().default(true),
+	/** Cron schedules: runs, failures and next run per schedule (docs/CRON.md §6). */
+	cron: z.boolean().default(true),
 	platform: z.boolean().default(true),
 });
 

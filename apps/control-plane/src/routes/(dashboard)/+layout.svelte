@@ -30,6 +30,7 @@
 	import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
 	import ShipWheelIcon from '@lucide/svelte/icons/ship-wheel';
 	import SparklesIcon from '@lucide/svelte/icons/sparkles';
+	import TimerIcon from '@lucide/svelte/icons/timer';
 	import UserRoundIcon from '@lucide/svelte/icons/user-round';
 	import WorkflowIcon from '@lucide/svelte/icons/workflow';
 	import ZapIcon from '@lucide/svelte/icons/zap';
@@ -94,6 +95,7 @@
 			| '/(dashboard)/email'
 			| '/(dashboard)/deployments'
 			| '/(dashboard)/pipelines'
+			| '/(dashboard)/cron'
 			| '/(dashboard)/registry'
 			| '/(dashboard)/nodes'
 			| '/(dashboard)/audit'
@@ -184,6 +186,14 @@
 					href: '/(dashboard)/pipelines',
 					path: '/pipelines',
 					icon: WorkflowIcon
+				},
+				{
+					label: 'Cron',
+					href: '/(dashboard)/cron',
+					path: '/cron',
+					icon: TimerIcon,
+					feature: 'cron',
+					permission: 'cron:read'
 				},
 				{
 					label: 'Registry',
@@ -344,11 +354,16 @@
 			top?.path === '/databases' ||
 			top?.path === '/storage' ||
 			top?.path === '/brokers' ||
-			top?.path === '/pipelines';
+			top?.path === '/pipelines' ||
+			top?.path === '/cron';
 		for (const [index, raw] of segments.slice(1).entries()) {
 			const segment = decodeURIComponent(raw);
-			// `/functions/new` is a page, not a function called "new".
-			if (index === 0 && segment === 'new' && top?.path === '/functions') {
+			// `/functions/new` and `/cron/new` are pages, not a function or schedule called "new".
+			if (
+				index === 0 &&
+				segment === 'new' &&
+				(top?.path === '/functions' || top?.path === '/cron')
+			) {
 				out.push({ label: 'New' });
 				continue;
 			}

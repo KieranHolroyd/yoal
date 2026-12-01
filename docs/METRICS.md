@@ -24,6 +24,7 @@ The same paths work under `/api/v1/metrics/...`.
 | `/metrics/storage[/<name>]` | Object storage instances | `storage:read` |
 | `/metrics/brokers[/<name>]` | Queue brokers, plus one series family per stream | `broker:read` |
 | `/metrics/volumes[/<slug>]` | App volumes | `project:read` |
+| `/metrics/cron[/<name>]` | Cron schedules: enabled, consecutive failures, runs and failures in 24 h, last duration, next run ([CRON.md](./CRON.md) §6) | `cron:read` |
 | `/metrics/platform` | Nodes, disks and, for an authenticated platform read, HA/lease/steering series | platform read (`platform:read`) |
 
 With hundreds of apps, give each Grafana dashboard its own scrape job on the narrowest path it

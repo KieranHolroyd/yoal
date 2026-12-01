@@ -347,6 +347,8 @@ export class UsageService {
 			workloadMemoryMb: counts.workloadMemoryMb,
 			egressBytes: egress,
 			registryBytes: this.ctx.registry.usedBytes(orgId, projectId),
+			cronSchedules: counts.cronSchedules,
+			cronRunsPerDay: counts.cronRunsPerDay,
 		};
 
 		const metrics = {} as QuotaUsageMetrics;

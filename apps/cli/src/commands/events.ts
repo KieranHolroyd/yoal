@@ -23,7 +23,7 @@ const usage = `Usage: yoal events <command> [options]
 
 Commands:
   list                         List event rules (the default)
-  create <source>              Publish a source's events to a queue (storage, alerts, deployments, database-backups)
+  create <source>              Publish a source's events to a queue (storage, alerts, deployments, database-backups, cron)
   info <id>                    One rule, with its delivery counts and last error
   update <id>                  Change events, key filters, queue or description; --enable / --disable
   delete <id>                  Delete a rule (its undelivered events go with it)
@@ -41,6 +41,7 @@ Create options:
   -p, --project <slug>         deployments: only this project (default: every project)
       --database <name>        database-backups: only this database (default: every database)
       --rule <id>              alerts: only this alert rule (default: every rule)
+      --schedule <name>        cron: only this cron schedule (default: every schedule)
       --description <text>     A note for the rule list
 
 Events:
@@ -48,6 +49,7 @@ Events:
   alerts             firing, resolved
   deployments        created, promoted, failed
   database-backups   completed, failed
+  cron               run-failed, run-recovered, schedule-paused
 
 Options:
   -y, --yes                    Don't ask for confirmation (required when stdin isn't a terminal)
@@ -62,6 +64,7 @@ Examples:
     --broker jobs --queue images
   yoal events create alerts --event firing --broker jobs --queue pages
   yoal events create deployments --project shop --broker jobs --queue deploys
+  yoal events create cron --event run-failed --broker jobs --queue cron-failures
   yoal events test evr_…`;
 
 const baseFlags: FlagSpec = {
@@ -80,6 +83,7 @@ const createFlags: FlagSpec = {
 	project: { type: 'string', short: 'p' },
 	database: { type: 'string' },
 	rule: { type: 'string' },
+	schedule: { type: 'string' },
 	description: { type: 'string' },
 	disabled: { type: 'boolean' },
 };
@@ -164,7 +168,7 @@ async function createRule(argv: string[]): Promise<void> {
 	const input: EventRuleCreateInput = { source, broker, queue };
 	const events = args.strings('event');
 	if (events.length > 0) input.events = events;
-	for (const field of ['storage', 'bucket', 'prefix', 'suffix', 'project', 'database', 'description'] as const) {
+	for (const field of ['storage', 'bucket', 'prefix', 'suffix', 'project', 'database', 'schedule', 'description'] as const) {
 		const given = args.string(field);
 		if (given !== undefined) input[field] = given;
 	}

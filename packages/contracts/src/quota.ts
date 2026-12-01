@@ -34,6 +34,8 @@ export const quotaFieldNames = [
 	'workloadMemoryMb',
 	'egressBytes',
 	'registryBytes',
+	'cronSchedules',
+	'cronRunsPerDay',
 ] as const;
 export type QuotaField = (typeof quotaFieldNames)[number];
 
@@ -62,6 +64,8 @@ export const orgQuotaSchema = z
 		workloadMemoryMb: quotaLimitDefault,
 		egressBytes: quotaLimitDefault,
 		registryBytes: quotaLimitDefault,
+		cronSchedules: quotaLimitDefault,
+		cronRunsPerDay: quotaLimitDefault,
 	})
 	.describe('Org quota; -1 is unlimited.');
 export type OrgQuota = z.infer<typeof orgQuotaSchema>;
@@ -85,6 +89,8 @@ export const quotaUpdateSchema = z
 		workloadMemoryMb: quotaLimitOptional,
 		egressBytes: quotaLimitOptional,
 		registryBytes: quotaLimitOptional,
+		cronSchedules: quotaLimitOptional,
+		cronRunsPerDay: quotaLimitOptional,
 	})
 	.refine((input) => Object.keys(input).length > 0, 'Nothing to update.');
 export type QuotaUpdate = z.infer<typeof quotaUpdateSchema>;
@@ -108,6 +114,8 @@ export const projectQuotaFieldsSchema = z.strictObject({
 	workloadMemoryMb: quotaOverride,
 	egressBytes: quotaOverride,
 	registryBytes: quotaOverride,
+	cronSchedules: quotaOverride,
+	cronRunsPerDay: quotaOverride,
 });
 export type ProjectQuotaFields = z.infer<typeof projectQuotaFieldsSchema>;
 
@@ -135,6 +143,8 @@ export const quotaUsageMetricKeys = [
 	'workloadMemoryMb',
 	'egressBytes',
 	'registryBytes',
+	'cronSchedules',
+	'cronRunsPerDay',
 ] as const;
 export type QuotaUsageMetricKey = (typeof quotaUsageMetricKeys)[number];
 
@@ -158,6 +168,8 @@ export const quotaMetricUnitsByKey: Record<QuotaUsageMetricKey, QuotaMetricUnit>
 	workloadMemoryMb: 'megabytes',
 	egressBytes: 'bytes',
 	registryBytes: 'bytes',
+	cronSchedules: 'count',
+	cronRunsPerDay: 'count',
 };
 
 /** Percentage used, or null when unlimited. May exceed 100 when a quota was lowered. */
@@ -211,6 +223,8 @@ export const quotaUsageMetricsSchema = z
 		workloadMemoryMb: metric,
 		egressBytes: metric,
 		registryBytes: metric,
+		cronSchedules: metric,
+		cronRunsPerDay: metric,
 	})
 	.describe('Usage for every quota metric.');
 export type QuotaUsageMetrics = z.infer<typeof quotaUsageMetricsSchema>;

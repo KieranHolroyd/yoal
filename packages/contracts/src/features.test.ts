@@ -35,6 +35,7 @@ describe('feature registry', () => {
 			'SERVICE_ENDPOINTS',
 			'APP_VOLUMES',
 			'JOBS',
+			'CRON',
 			'PREVIEW_DATA',
 			'AGENT_DATA_WRITE',
 			'QUOTAS',

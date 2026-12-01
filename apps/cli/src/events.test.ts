@@ -28,6 +28,8 @@ describe('yoal events formatting', () => {
 		expect(watching(rule({ source: 'deployments', filter: { project: 'shop' } }))).toBe('project shop');
 		expect(watching(rule({ source: 'alerts', filter: {} }))).toBe('every rule');
 		expect(watching(rule({ source: 'database-backups', filter: { database: 'main' } }))).toBe('database main');
+		expect(watching(rule({ source: 'cron', filter: {} }))).toBe('every schedule');
+		expect(watching(rule({ source: 'cron', filter: { schedule: 'nightly' } }))).toBe('schedule nightly');
 	});
 
 	test('the table marks disabled rules and shows the target queue', () => {

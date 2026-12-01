@@ -120,6 +120,8 @@ export const statements = {
 	metrics: ['read'],
 	alert: ['create', 'read', 'update', 'delete', 'acknowledge'],
 	logDrain: ['create', 'read', 'update', 'delete'],
+	// Cron schedules (docs/CRON.md, D285). `update` also runs, tests, pauses and resumes one.
+	cron: ['create', 'read', 'update', 'delete'],
 	dashboard: ['create', 'read', 'update', 'delete'],
 	volume: ['create', 'read', 'update', 'delete'],
 	// Part B: identity for tenant apps (IAM.md §11).
@@ -172,6 +174,7 @@ const RESOURCE_SCOPES: Record<Resource, readonly ScopeType[]> = {
 	metrics: ['org', 'project', 'environment'],
 	alert: ['org', 'project'],
 	logDrain: ['org', 'project'],
+	cron: ['org'],
 	dashboard: ['org', 'project'],
 	volume: ['org', 'project'],
 	userPool: ['org', 'userPool'],

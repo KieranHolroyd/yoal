@@ -13,6 +13,8 @@ import {
 	type BrokerStreamDeleteResult,
 	type BrokerStreamPeekResult,
 	type BrokerStreamPurgeResult,
+	type DatabaseCallEngine,
+	type DatabaseCallResult,
 	type DesiredState,
 	type FunctionInvokeResult,
 	type FunctionScheduledResult,
@@ -33,6 +35,7 @@ import {
 } from '../../../packages/function-bindings/src/nats.js';
 import { connectTcp } from './tcp-stream.ts';
 import type { BrokerConnector } from './function-queues.ts';
+import { runDatabaseCall, type CallConnector } from './database-call.ts';
 
 /**
  * Node tasks (D124): the agent's half of the queue and function tools.
@@ -46,9 +49,14 @@ import type { BrokerConnector } from './function-queues.ts';
  * - `function.invoke`: one HTTP request to the host socket, exactly as Caddy would send it, minus
  *   Yoal's internal header. Socket activation starts an idle-stopped host.
  * - `function.scheduled`: the cron route the function scheduler uses, for one cron, now.
+ * - `database.call` (D286): one function or procedure call on a database's primary, as its owner
+ *   over loopback (`database-call.ts`).
+ * - `workload.invoke` (D287): one HTTP request to a process or container app's loopback upstream.
  *
- * The lease long-polls, so a dashboard click runs within about a second. Nodes that run neither
- * brokers nor functions never poll.
+ * The lease long-polls, so a dashboard click runs within about a second. Leased tasks run side by
+ * side and each is reported as it finishes, so a ten-minute database call never holds up a queue
+ * peek (D288); the runner keeps leasing until `maxInFlight` tasks are running. Nodes that run no
+ * broker, function, database or app never poll.
  */
 
 export interface NodeTaskRunnerOptions {
@@ -67,12 +75,17 @@ export interface NodeTaskRunnerOptions {
 	now?: () => number;
 	/** Seconds the control plane holds an empty lease open. */
 	leaseWaitSeconds?: number;
+	/** Database connections for `database.call`; Bun's SQL by default. */
+	connectDatabase?: CallConnector;
+	/** Tasks running at once; the runner stops leasing at this many. */
+	maxInFlight?: number;
 }
 
 const IDLE_POLL_MS = 5_000;
 const ERROR_BACKOFF_MAX_MS = 30_000;
 const JS_TIMEOUT_MS = 5_000;
 const INVOKE_TIMEOUT_MS = 30_000;
+const MAX_IN_FLIGHT = 16;
 /** The shim aborts a `scheduled` invocation after a minute (docs/FUNCTIONS.md §4.7). */
 const SCHEDULED_TIMEOUT_MS = 65_000;
 /** JetStream: stream not found / no message found / stream name in use. */
@@ -105,8 +118,14 @@ export class NodeTaskRunner {
 	private readonly log: NonNullable<NodeTaskRunnerOptions['log']>;
 	private readonly now: () => number;
 	private readonly leaseWaitSeconds: number;
+	private readonly connectDatabase: CallConnector | undefined;
+	private readonly maxInFlight: number;
 	private readonly brokers = new Map<string, BrokerHandle>();
 	private readonly handlers: Handlers;
+	/** Tasks running now, by id; each settles itself and reports its own result. */
+	private readonly inFlight = new Map<string, Promise<void>>();
+	/** Wakes a loop parked at the in-flight cap when a task finishes. */
+	private wake: (() => void) | null = null;
 
 	constructor(options: NodeTaskRunnerOptions) {
 		this.controlUrl = options.controlUrl.replace(/\/$/, '');
@@ -124,6 +143,8 @@ export class NodeTaskRunner {
 		this.log = options.log ?? (() => undefined);
 		this.now = options.now ?? Date.now;
 		this.leaseWaitSeconds = options.leaseWaitSeconds ?? 20;
+		this.connectDatabase = options.connectDatabase;
+		this.maxInFlight = Math.max(1, options.maxInFlight ?? MAX_IN_FLIGHT);
 		this.handlers = {
 			'broker.queue.create': (task, target, signal) => this.queueCreate(task, target, signal),
 			'broker.queue.send': (task, target, signal) => this.queueSend(task, target, signal),
@@ -134,6 +155,8 @@ export class NodeTaskRunner {
 			'broker.stream.deleteMessage': (task, target, signal) => this.streamDeleteMessage(task, target, signal),
 			'function.invoke': (task, target, signal) => this.functionInvoke(task, target, signal),
 			'function.scheduled': (task, target, signal) => this.functionScheduled(task, target, signal),
+			'database.call': (task, target, signal) => this.databaseCall(task, target, signal),
+			'workload.invoke': (task, target, signal) => this.workloadInvoke(task, target, signal),
 		};
 	}
 
@@ -145,8 +168,12 @@ export class NodeTaskRunner {
 			try {
 				const targets = taskTargets(getState());
 				this.dropGone(targets);
-				if (targets.size > 0) {
-					await this.tick(targets, signal);
+				if (this.inFlight.size >= this.maxInFlight) {
+					// At the cap: wait for a task to finish before leasing more.
+					await this.waitForSlot(signal);
+					wait = 0;
+				} else if (targets.size > 0) {
+					await this.tick(targets, signal, () => taskTargets(getState()));
 					wait = 0; // The lease itself long-polls.
 				}
 				failures = 0;
@@ -158,17 +185,59 @@ export class NodeTaskRunner {
 			}
 			if (wait > 0) await this.doSleep(wait, signal).catch(() => undefined);
 		}
+		// Shutdown aborted every task through the signal; let them report what they can.
+		await this.settled();
 		for (const id of [...this.brokers.keys()]) this.drop(id);
 	}
 
-	/** One lease → run → report round. Returns how many tasks ran. */
-	async tick(targets: Map<string, WorkloadDesired>, signal: AbortSignal): Promise<number> {
+	/**
+	 * One lease round. Each leased task starts at once and reports its own result when it
+	 * finishes; this returns as soon as they have started, so the caller can lease again while slow
+	 * ones run. Returns how many tasks started.
+	 */
+	async tick(targets: Map<string, WorkloadDesired>, signal: AbortSignal, refresh?: () => Map<string, WorkloadDesired>): Promise<number> {
 		const lease = await this.lease(signal);
-		if (lease.tasks.length === 0) return 0;
-		// Tasks are independent (different queues, different hosts), so they run side by side.
-		const results = await Promise.all(lease.tasks.map((task) => this.runOne(task, targets, signal)));
-		await this.report({ results }, signal);
-		return results.length;
+		for (const task of lease.tasks) this.start(task, refresh ? refresh() : targets, signal);
+		return lease.tasks.length;
+	}
+
+	/** Tasks running now. */
+	get running(): number {
+		return this.inFlight.size;
+	}
+
+	/** Resolves once every task running now has reported (or failed to). */
+	async settled(): Promise<void> {
+		while (this.inFlight.size > 0) await Promise.allSettled([...this.inFlight.values()]);
+	}
+
+	private start(task: AgentNodeTask, targets: Map<string, WorkloadDesired>, signal: AbortSignal): void {
+		if (this.inFlight.has(task.id)) return;
+		const done = this.runOne(task, targets, signal)
+			.then((result) => this.report({ results: [result] }, signal))
+			.catch((error: unknown) => {
+				// An unsent result: the control plane fails the task when its lease lapses.
+				if (!signal.aborted) this.log('warn', `Node task ${task.id} could not report: ${errorText(error)}`);
+			})
+			.finally(() => {
+				this.inFlight.delete(task.id);
+				const wake = this.wake;
+				this.wake = null;
+				wake?.();
+			});
+		this.inFlight.set(task.id, done);
+	}
+
+	private waitForSlot(signal: AbortSignal): Promise<void> {
+		return new Promise((resolve) => {
+			if (this.inFlight.size < this.maxInFlight || signal.aborted) return resolve();
+			const onAbort = () => resolve();
+			signal.addEventListener('abort', onAbort, { once: true });
+			this.wake = () => {
+				signal.removeEventListener('abort', onAbort);
+				resolve();
+			};
+		});
 	}
 
 	async runOne(task: AgentNodeTask, targets: Map<string, WorkloadDesired>, signal: AbortSignal): Promise<AgentNodeTaskResult['results'][number]> {
@@ -423,22 +492,57 @@ export class NodeTaskRunner {
 			...(body !== undefined ? { body } : {}),
 			unix: this.socketPath(workload),
 			redirect: 'manual',
-			signal: AbortSignal.any([signal, AbortSignal.timeout(INVOKE_TIMEOUT_MS)]),
+			signal: AbortSignal.any([signal, AbortSignal.timeout(task.input.timeoutSeconds ? task.input.timeoutSeconds * 1000 : INVOKE_TIMEOUT_MS)]),
 		} as RequestInit);
-		const { bytes, size, truncated } = await readCapped(response, nodeTaskLimits.responseBodyBytes);
-		const durationMs = round(performance.now() - started);
-		const text = decodeUtf8(bytes);
-		return {
-			status: response.status,
-			statusText: response.statusText.slice(0, 200),
-			headers: [...response.headers.entries()].slice(0, 200),
-			encoding: text === null ? 'base64' : 'utf8',
-			body: text ?? Buffer.from(bytes).toString('base64'),
-			size,
-			truncated,
-			durationMs,
-			coldStart,
-		};
+		return invokeResult(response, started, coldStart);
+	}
+
+	/**
+	 * One request to a process or container app's own loopback upstream (D287), as Caddy would
+	 * send it: no domain, access rule or public route is involved. Yoal's internal header is never
+	 * forwarded.
+	 */
+	private async workloadInvoke(task: Extract<AgentNodeTask, { kind: 'workload.invoke' }>, workload: WorkloadDesired, signal: AbortSignal): Promise<FunctionInvokeResult> {
+		const { method, path, body } = task.input;
+		const upstream = upstreamTarget(workload.upstream, path);
+		const headers = new Headers();
+		for (const [name, value] of Object.entries(task.input.headers ?? {})) {
+			if (name.toLowerCase() === FUNCTION_INTERNAL_HEADER) continue;
+			headers.set(name, value);
+		}
+		if (!headers.has('user-agent')) headers.set('user-agent', 'yoal-cron');
+		const started = performance.now();
+		const response = await this.doFetch(upstream.url, {
+			method,
+			headers,
+			...(body !== undefined ? { body } : {}),
+			...(upstream.unix ? { unix: upstream.unix } : {}),
+			redirect: 'manual',
+			signal: AbortSignal.any([signal, AbortSignal.timeout(task.input.timeoutSeconds * 1000)]),
+		} as RequestInit);
+		return invokeResult(response, started, false);
+	}
+
+	// ---------------------------------------------------------------- database tasks
+
+	/** One function or procedure call on this node's database, as its owner (D286). */
+	private async databaseCall(task: Extract<AgentNodeTask, { kind: 'database.call' }>, database: WorkloadDesired, signal: AbortSignal): Promise<DatabaseCallResult> {
+		if (!database.database) throw new Error('The target is not a managed database.');
+		const engine = task.input.engine as DatabaseCallEngine;
+		if (database.database.engine !== engine) throw new Error(`The database on this node is ${database.database.engine}, not ${engine}.`);
+		const activation = await this.fetchActivation(database.id, signal);
+		return runDatabaseCall(
+			{
+				engine,
+				function: task.input.function,
+				args: task.input.args ?? [],
+				mode: task.input.mode ?? 'select',
+				...(task.input.role ? { role: task.input.role } : {}),
+				timeoutSeconds: task.input.timeoutSeconds,
+				resultBytes: task.input.resultBytes ?? 16 * 1024,
+			},
+			{ port: database.port, activation, ...(this.connectDatabase ? { connect: this.connectDatabase } : {}), signal },
+		);
 	}
 
 	private async functionScheduled(task: Extract<AgentNodeTask, { kind: 'function.scheduled' }>, workload: WorkloadDesired, signal: AbortSignal): Promise<FunctionScheduledResult> {
@@ -521,14 +625,59 @@ interface RawMessage {
 	data: Uint8Array;
 }
 
-/** Brokers and function hosts on this node, by desired-state id. */
+/**
+ * What node tasks can target on this node, by desired-state id: brokers, function hosts, managed
+ * databases (`database.call`) and process or container apps (`workload.invoke`).
+ */
 export function taskTargets(state: DesiredState | null): Map<string, WorkloadDesired> {
 	const out = new Map<string, WorkloadDesired>();
 	for (const workload of state?.workloads ?? []) {
 		if (workload.status === 'stopped') continue;
-		if (workload.broker || workload.function) out.set(workload.id, workload);
+		if (workload.broker || workload.function || workload.database || isAppWorkload(workload)) out.set(workload.id, workload);
 	}
 	return out;
+}
+
+/** A tenant's own process or container app: not a managed service, runner, job or shell. */
+function isAppWorkload(workload: WorkloadDesired): boolean {
+	if (workload.runtime !== 'process' && workload.runtime !== 'container') return false;
+	return !(
+		workload.broker ||
+		workload.database ||
+		workload.objectStorage ||
+		workload.kubernetes ||
+		workload.registry ||
+		workload.cloudShell ||
+		workload.runner ||
+		workload.job ||
+		workload.function
+	);
+}
+
+/** Where `workload.invoke` sends: `127.0.0.1:PORT` over TCP, `unix//path` over the socket. */
+export function upstreamTarget(upstream: string, path: string): { url: string; unix?: string } {
+	if (!upstream || upstream === 'none') throw new Error('This app has no port, so it cannot take a request.');
+	if (upstream.startsWith('unix/')) return { url: `http://localhost${path}`, unix: upstream.slice('unix/'.length) };
+	const hostPort = upstream.replace(/^https?:\/\//, '');
+	if (!/^[\w.\-\[\]:]+:\d+$/.test(hostPort)) throw new Error(`Unexpected upstream ${upstream}.`);
+	return { url: `http://${hostPort}${path}` };
+}
+
+async function invokeResult(response: Response, started: number, coldStart: boolean): Promise<FunctionInvokeResult> {
+	const { bytes, size, truncated } = await readCapped(response, nodeTaskLimits.responseBodyBytes);
+	const durationMs = round(performance.now() - started);
+	const text = decodeUtf8(bytes);
+	return {
+		status: response.status,
+		statusText: response.statusText.slice(0, 200),
+		headers: [...response.headers.entries()].slice(0, 200),
+		encoding: text === null ? 'base64' : 'utf8',
+		body: text ?? Buffer.from(bytes).toString('base64'),
+		size,
+		truncated,
+		durationMs,
+		coldStart,
+	};
 }
 
 export function peeked(message: RawMessage): PeekedMessage {

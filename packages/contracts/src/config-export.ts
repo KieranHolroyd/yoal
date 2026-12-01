@@ -31,6 +31,7 @@ export const configExportSections = [
 	'backupTargets',
 	'eventRules',
 	'alertRules',
+	'cron',
 	'email',
 	'pipelines',
 	'registryCredentials',

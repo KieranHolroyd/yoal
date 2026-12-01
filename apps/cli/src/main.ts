@@ -14,6 +14,7 @@ import { eventsCommand } from './commands/events.ts';
 import { emailCommand } from './commands/email.ts';
 import { functionCommand } from './commands/function.ts';
 import { jobsCommand } from './commands/jobs.ts';
+import { cronCommand } from './commands/cron.ts';
 import { repoCommand, runOrPipelineCommand, secretCommand, varCommand, workflowCommand } from './commands/pipelines.ts';
 import { haCommand } from './commands/ha.ts';
 import { doctorCommand } from './commands/doctor.ts';
@@ -110,6 +111,7 @@ const commands: Record<string, (argv: string[]) => Promise<void>> = {
 	fn: functionCommand,
 	jobs: jobsCommand,
 	job: jobsCommand,
+	cron: cronCommand,
 	run: runOrPipelineCommand,
 	repo: repoCommand,
 	repos: repoCommand,
@@ -212,6 +214,7 @@ Commands:
   function [invoke|cron]                     Test a function on its node: a request, or a cron run now (\`yoal function --help\`)
   jobs [list|create|run|runs|logs|…]       Cron jobs and manual commands on an app (\`yoal jobs --help\`)
   run <project> -- <command…>               Run a one-off command against the app's current release
+  cron [list|create|run|runs|preview|all|…]  Call URLs, database functions, queues, functions, apps and jobs on a timetable (\`yoal cron --help\`)
   repo [list|show|add|remove]                Git repositories for pipelines (\`yoal repo --help\`)
   run [list|view|watch|logs|cancel|rerun]    Pipeline runs: jobs, steps, logs (\`yoal run --help\`)
   workflow [dispatch|run|lint]               Start a workflow, run a local file, or lint one (\`yoal workflow --help\`)

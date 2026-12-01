@@ -39,7 +39,7 @@ export interface MetricsScope {
 	name?: string;
 }
 
-const NAMED_SECTIONS = new Set<MetricsScope['section']>(['apps', 'traffic', 'databases', 'storage', 'brokers', 'volumes']);
+const NAMED_SECTIONS = new Set<MetricsScope['section']>(['apps', 'traffic', 'databases', 'storage', 'brokers', 'volumes', 'cron']);
 const MIB = 1024 * 1024;
 const DAY_MS = 86_400_000;
 
@@ -52,9 +52,10 @@ const SECTION_PERMISSION: Record<Exclude<MetricsSection, 'platform'>, Permission
 	storage: 'storage:read',
 	brokers: 'broker:read',
 	volumes: 'project:read',
+	cron: 'cron:read',
 };
 
-const ORG_SECTIONS = ['usage', 'apps', 'traffic', 'databases', 'storage', 'brokers', 'volumes'] as const;
+const ORG_SECTIONS = ['usage', 'apps', 'traffic', 'databases', 'storage', 'brokers', 'volumes', 'cron'] as const;
 
 export const PROMETHEUS_CONTENT_TYPE = 'text/plain; version=0.0.4; charset=utf-8';
 
@@ -207,6 +208,7 @@ export class MetricsExporter {
 		if (wants('databases')) this.#databaseSeries(databases, samples, replicas, out);
 		if (wants('storage')) this.#storageSeries(storage, samples, out);
 		if (wants('brokers')) this.#brokerSeries(brokerRows, samples, out);
+		if (wants('cron')) this.#cronSeries(principal.orgId, scope.section === 'cron' ? scope.name : undefined, out);
 
 		if (needsTelemetry)
 			out.gauge('yoal_telemetry_up', 'Whether the ClickHouse telemetry store answered this scrape (1 = up).', {}, telemetryUp ? 1 : 0);
@@ -397,6 +399,21 @@ export class MetricsExporter {
 		const row = this.ctx.sqlite.query<BrokerRef, [string, string]>(`${base} AND name = ?`).get(orgId, name);
 		if (!row) throw new NotFoundError(`Broker "${name}"`);
 		return [row];
+	}
+
+	/** Cron schedules (docs/CRON.md §6): SQLite totals only, so this section never needs ClickHouse. */
+	#cronSeries(orgId: string, name: string | undefined, out: Exposition): void {
+		const rows = this.ctx.cron.metrics(orgId).filter((row) => name === undefined || row.name === name);
+		if (name !== undefined && rows.length === 0) throw new NotFoundError(`Cron schedule "${name}"`);
+		for (const row of rows) {
+			const labels = { schedule: row.name, target: row.targetType };
+			out.gauge('yoal_cron_enabled', '1 while the cron schedule is enabled.', labels, row.enabled ? 1 : 0);
+			out.gauge('yoal_cron_consecutive_failures', 'Failed occurrences in a row (retries included); 0 after a success.', labels, row.consecutiveFailures);
+			out.gauge('yoal_cron_runs_24h', 'Finished runs in the last 24 hours (test and skipped runs excluded).', labels, row.runs24h);
+			out.gauge('yoal_cron_failures_24h', 'Failed or timed-out runs in the last 24 hours.', labels, row.failures24h);
+			if (row.lastDurationMs !== null) out.gauge('yoal_cron_last_duration_seconds', 'Duration of the most recent finished run.', labels, row.lastDurationMs / 1000);
+			if (row.nextRunAt !== null) out.gauge('yoal_cron_next_run_timestamp_seconds', 'When the schedule fires next (Unix seconds).', labels, Math.floor(row.nextRunAt / 1000));
+		}
 	}
 
 	#databaseSeries(rows: DatabaseRef[], samples: ScrapeSamples, replicas: ReplicaRef[], out: Exposition): void {
@@ -795,6 +812,7 @@ function isScopeSection(value: string | undefined): value is MetricsScope['secti
 		value === 'storage' ||
 		value === 'brokers' ||
 		value === 'volumes' ||
+		value === 'cron' ||
 		value === 'platform'
 	);
 }

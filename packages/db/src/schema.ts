@@ -2156,6 +2156,76 @@ export const jobRuns = sqliteTable(
 	],
 );
 
+/** A cron schedule (docs/CRON.md, D282): an org-owned timetable that calls a typed target. */
+export const cronSchedules = sqliteTable(
+	'cron_schedules',
+	{
+		id: text('id').primaryKey(),
+		orgId: text('org_id').notNull(),
+		name: text('name').notNull(),
+		description: text('description'),
+		expression: text('expression').notNull(),
+		timezone: text('timezone').notNull().default('UTC'),
+		anchorAt: integer('anchor_at').notNull(),
+		targetType: text('target_type').notNull(),
+		targetJson: text('target_json').notNull(),
+		headersSealed: text('headers_sealed'),
+		signingSecretSealed: text('signing_secret_sealed'),
+		timeoutSeconds: integer('timeout_seconds').notNull().default(30),
+		maxRetries: integer('max_retries').notNull().default(0),
+		retryOn: text('retry_on').notNull().default('transient'),
+		concurrency: text('concurrency').notNull().default('forbid'),
+		catchUp: text('catch_up').notNull().default('none'),
+		pauseAfterFailures: integer('pause_after_failures'),
+		storeResponse: integer('store_response', { mode: 'boolean' }).notNull().default(true),
+		allowPrivateNetwork: integer('allow_private_network', { mode: 'boolean' }).notNull().default(false),
+		enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+		nextRunAt: integer('next_run_at'),
+		runAsJson: text('run_as_json').notNull(),
+		consecutiveFailures: integer('consecutive_failures').notNull().default(0),
+		pausedReason: text('paused_reason'),
+		createdBy: text('created_by'),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [uniqueIndex('cron_schedules_org_name_idx').on(t.orgId, t.name), index('cron_schedules_due_idx').on(t.enabled, t.nextRunAt)],
+);
+
+/** One call of a cron schedule (docs/CRON.md §2). */
+export const cronRuns = sqliteTable(
+	'cron_runs',
+	{
+		id: text('id').primaryKey(),
+		orgId: text('org_id').notNull(),
+		scheduleId: text('schedule_id').notNull(),
+		scheduleName: text('schedule_name').notNull(),
+		trigger: text('trigger').notNull(),
+		attempt: integer('attempt').notNull().default(1),
+		retryOf: text('retry_of'),
+		status: text('status').notNull(),
+		scheduledFor: integer('scheduled_for').notNull(),
+		runAt: integer('run_at').notNull(),
+		leaseOwner: text('lease_owner'),
+		leaseUntil: integer('lease_until').notNull().default(0),
+		nodeTaskId: text('node_task_id'),
+		jobRunId: text('job_run_id'),
+		statusCode: integer('status_code'),
+		resultJson: text('result_json'),
+		error: text('error'),
+		cancelRequested: integer('cancel_requested', { mode: 'boolean' }).notNull().default(false),
+		createdBy: text('created_by'),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		startedAt: integer('started_at'),
+		finishedAt: integer('finished_at'),
+	},
+	(t) => [
+		index('cron_runs_due_idx').on(t.status, t.runAt),
+		index('cron_runs_schedule_idx').on(t.scheduleId, t.createdAt),
+		index('cron_runs_org_idx').on(t.orgId, t.createdAt),
+		index('cron_runs_node_task_idx').on(t.nodeTaskId),
+	],
+);
+
 /**
  * Release-command attempts (0119, HA-PLAN H25). The partial unique index on `release_id` over
  * `queued`, `running` and `succeeded` is the I16 run lease: one of those per release, ever.
@@ -2382,6 +2452,9 @@ export const orgQuotas = sqliteTable('org_quotas', {
 	egressBytes: integer('egress_bytes').default(-1),
 	/** Platform registry bytes (0075). */
 	registryBytes: integer('registry_bytes').default(-1),
+	/** Cron schedules and runs per rolling day (0149, docs/CRON.md). */
+	cronSchedules: integer('cron_schedules').default(-1),
+	cronRunsPerDay: integer('cron_runs_per_day').default(-1),
 	updatedAt: integer('updated_at').notNull().$defaultFn(now),
 });
 
@@ -2411,6 +2484,8 @@ export const projectQuotas = sqliteTable(
 		workloadMemoryMb: integer('workload_memory_mb'),
 		egressBytes: integer('egress_bytes'),
 		registryBytes: integer('registry_bytes'),
+		cronSchedules: integer('cron_schedules'),
+		cronRunsPerDay: integer('cron_runs_per_day'),
 		updatedAt: integer('updated_at').notNull().$defaultFn(now),
 	},
 	(t) => [index('project_quotas_org_idx').on(t.orgId)],

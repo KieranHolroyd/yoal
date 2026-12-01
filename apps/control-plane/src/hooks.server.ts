@@ -142,6 +142,17 @@ export const init: ServerInit = async () => {
 				reportBackgroundError('jobs', error);
 			}
 		}, 10_000).unref?.();
+		// Cron (docs/CRON.md §4): fire due schedules, start queued runs and settle node-task runs
+		// every 5 s. A claim on `next_run_at` keeps each occurrence single across control planes;
+		// HTTP runs continue in the background and never overlap a tick.
+		setInterval(() => {
+			if (!mayAct()) return;
+			try {
+				core.cron.tick();
+			} catch (error) {
+				reportBackgroundError('cron', error);
+			}
+		}, 5_000).unref?.();
 		// Log drains (DESIGN §8): ship new lines every 5 s. A drain is leased while it is delivered
 		// and a tick that is still running skips the next, so a slow receiver never overlaps itself.
 		setInterval(() => {

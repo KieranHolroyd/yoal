@@ -35,6 +35,8 @@ export const QUOTA_FIELDS: Record<QuotaField, QuotaFieldMeta> = {
 	},
 	jobs: { label: 'Jobs' },
 	jobRunsPerDay: { label: 'Job runs', period: 'last 24 hours' },
+	cronSchedules: { label: 'Cron schedules', hint: 'Org-wide; not set per project' },
+	cronRunsPerDay: { label: 'Cron runs', period: 'last 24 hours', hint: 'Org-wide; test runs do not count' },
 	databases: { label: 'Databases' },
 	databaseStorageBytes: { label: 'Database storage', inputUnit: 'GB' },
 	storageInstances: { label: 'Storage services' },
@@ -72,6 +74,7 @@ export const QUOTA_GROUPS: QuotaGroup[] = [
 		title: 'Compute and network',
 		fields: ['workloadMemoryMb', 'egressBytes', 'jobs', 'jobRunsPerDay']
 	},
+	{ id: 'cron', title: 'Cron', fields: ['cronSchedules', 'cronRunsPerDay'] },
 	{ id: 'databases', title: 'Databases', fields: ['databases', 'databaseStorageBytes'] },
 	{
 		id: 'storage',

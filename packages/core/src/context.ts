@@ -31,6 +31,7 @@ import type { EmailService } from './email.ts';
 import type { EventService } from './events.ts';
 import type { NodeTaskService } from './node-tasks.ts';
 import type { JobService } from './jobs.ts';
+import type { CronService } from './cron-service.ts';
 import type { DiskService } from './disks.ts';
 import type { AppVolumeService } from './app-volumes.ts';
 import type { ServiceMoveService } from './service-moves.ts';
@@ -177,6 +178,8 @@ export interface CoreContext {
 	nodeTasks: NodeTaskService;
 	/** App cron jobs and one-off commands (plan 09, docs/SCHEDULER.md §Jobs). */
 	jobs: JobService;
+	/** Cron schedules that call URLs, databases, queues, functions, apps and jobs (docs/CRON.md). */
+	cron: CronService;
 	storageObjects: StorageObjectsService;
 	/** Disks and default storage (docs/STORAGE.md, D169). */
 	disks: DiskService;

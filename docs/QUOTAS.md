@@ -22,6 +22,7 @@ null column inherits the org value.
 | `storageObjects` | count | control-plane uploads; presigned S3 writes are reflected after the next stats sample |
 | `appVolumes` / `appVolumeBytes` | count / bytes (reserved `sizeMb`) | yes (create; grow checks the delta) |
 | `jobs` / `jobRunsPerDay` | count | `assertCanCreateJob` / `assertCanRunJob`, counted through a hook the jobs service registers (see below) |
+| `cronSchedules` / `cronRunsPerDay` | count, org-wide | `assertCanCreateCronSchedule` / `assertCanRunCron`, counted through hooks the cron service registers; skipped and test runs do not count ([CRON.md](./CRON.md)) |
 | `buildsPerDay` | count | yes (enqueue and webhook) |
 | `previews` | concurrent count | yes (a deploy that adds a preview) |
 | `workloadMemoryMb` | MB (reserved) | yes (workloads, databases, storage) |

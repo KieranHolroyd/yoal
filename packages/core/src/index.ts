@@ -77,6 +77,7 @@ import { cloudflareConfigFromEnv, HttpCloudflareClient } from './domains.ts';
 import { EventService } from './events.ts';
 import { NodeTaskService } from './node-tasks.ts';
 import { JobService } from './jobs.ts';
+import { CronService } from './cron-service.ts';
 import { ConnectedAppService } from './connected-apps.ts';
 import { DiskService } from './disks.ts';
 import { PoolService } from './pools.ts';
@@ -224,6 +225,7 @@ export * from './email.ts';
 export * from './events.ts';
 export * from './node-tasks.ts';
 export * from './jobs.ts';
+export * from './cron-service.ts';
 export * from './connected-apps.ts';
 export * from './domain-reconcile.ts';
 export * from './disks.ts';
@@ -339,6 +341,8 @@ export interface Core {
 	nodeTasks: NodeTaskService;
 	/** App cron jobs and one-off commands (plan 09). */
 	jobs: JobService;
+	/** Cron schedules (docs/CRON.md). */
+	cron: CronService;
 	/** MCP/OAuth clients users have approved (Settings → Connected apps). */
 	connectedApps: ConnectedAppService;
 	/** Disks and default storage (docs/STORAGE.md, D169). */
@@ -561,6 +565,7 @@ export function createCore(options: CoreOptions): Core {
 	ctx.events = new EventService(ctx);
 	ctx.nodeTasks = new NodeTaskService(ctx);
 	ctx.jobs = new JobService(ctx);
+	ctx.cron = new CronService(ctx, options.version ?? '0.0.0');
 	ctx.disks = new DiskService(ctx);
 	ctx.pools = new PoolService(ctx, { version: options.version ?? '0.0.0' });
 	ctx.nodeEnv = new NodeEnvService(ctx);
@@ -686,6 +691,7 @@ export function createCore(options: CoreOptions): Core {
 		events: ctx.events,
 		nodeTasks: ctx.nodeTasks,
 		jobs: ctx.jobs,
+		cron: ctx.cron,
 		connectedApps: new ConnectedAppService(ctx),
 		disks: ctx.disks,
 		pools: ctx.pools,

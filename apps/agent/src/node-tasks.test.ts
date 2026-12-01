@@ -263,9 +263,211 @@ describe('NodeTaskRunner: function tasks', () => {
 	});
 });
 
-test('taskTargets lists running brokers and function hosts only', () => {
+test('taskTargets lists running brokers, function hosts, databases and apps', () => {
 	const stopped = { ...broker('mq_2'), status: 'stopped' } as WorkloadDesired;
 	const plain = { ...fn('wl_app'), function: undefined } as WorkloadDesired;
-	const state = { workloads: [broker(), fn(), stopped, plain] } as never;
-	expect([...taskTargets(state).keys()]).toEqual(['mq_1', 'wl_fn']);
+	const runner = { ...plain, id: 'wl_runner', runner: { provider: 'github' } } as WorkloadDesired;
+	const storage = { ...plain, id: 'st_1', runtime: 'container', objectStorage: {} } as unknown as WorkloadDesired;
+	const shell = { ...plain, id: 'csh_1', runtime: 'container', cloudShell: {} } as unknown as WorkloadDesired;
+	const state = { workloads: [broker(), fn(), stopped, plain, database(), runner, storage, shell] } as never;
+	expect([...taskTargets(state).keys()]).toEqual(['mq_1', 'wl_fn', 'wl_app', 'db_1']);
+});
+
+function app(id = 'wl_app', upstream = '127.0.0.1:3000'): WorkloadDesired {
+	return { ...fn(id), projectId: 'prj_app', projectSlug: 'api', function: undefined, upstream, port: 3000 } as unknown as WorkloadDesired;
+}
+
+function database(id = 'db_1', engine = 'postgres'): WorkloadDesired {
+	return { ...broker(id), broker: undefined, port: 15432, upstream: '127.0.0.1:15432', database: { engine, version: '17' } } as unknown as WorkloadDesired;
+}
+
+describe('NodeTaskRunner: app requests (workload.invoke)', () => {
+	test('a TCP upstream gets the request, without Yoal internal header', async () => {
+		const calls: Array<{ url: string; init: RequestInit & { unix?: string } }> = [];
+		const fetchFake = (async (url: string, init: RequestInit & { unix?: string }) => {
+			calls.push({ url, init });
+			return new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json' } });
+		}) as unknown as typeof fetch;
+		const { instance, activity } = runner({ fetch: fetchFake });
+		const result = await instance.runOne(
+			task({ kind: 'workload.invoke', input: { method: 'POST', path: '/internal/cron?x=1', headers: { 'x-yoal-internal': '1', 'yoal-cron-run-id': 'cronr_1' }, body: '{}', timeoutSeconds: 30 } }, 'wl_app'),
+			targets(app()),
+			new AbortController().signal,
+		);
+		expect(result).toMatchObject({ ok: true, result: { status: 200, body: '{"ok":true}', coldStart: false } });
+		expect(calls[0]!.url).toBe('http://127.0.0.1:3000/internal/cron?x=1');
+		expect(calls[0]!.init.unix).toBeUndefined();
+		expect(calls[0]!.init.redirect).toBe('manual');
+		const sent = calls[0]!.init.headers as Headers;
+		expect(sent.get('x-yoal-internal')).toBeNull();
+		expect(sent.get('yoal-cron-run-id')).toBe('cronr_1');
+		expect(sent.get('user-agent')).toBe('yoal-cron');
+		// An app request is not function activity.
+		expect(activity).toEqual([]);
+	});
+
+	test('a socket-activated app is reached over its unix socket', async () => {
+		const calls: Array<{ url: string; unix?: string }> = [];
+		const fetchFake = (async (url: string, init: RequestInit & { unix?: string }) => {
+			calls.push({ url, unix: init.unix });
+			return new Response('ok');
+		}) as unknown as typeof fetch;
+		const { instance } = runner({ fetch: fetchFake });
+		await instance.runOne(
+			task({ kind: 'workload.invoke', input: { method: 'GET', path: '/tick', headers: {}, timeoutSeconds: 5 } }, 'wl_sock'),
+			targets(app('wl_sock', 'unix//run/yoal-workloads/prj_app.sock')),
+			new AbortController().signal,
+		);
+		expect(calls).toEqual([{ url: 'http://localhost/tick', unix: '/run/yoal-workloads/prj_app.sock' }]);
+	});
+
+	test('a worker with no port, and a request that outlives its timeout, fail', async () => {
+		const hang = (async (_url: string, init: RequestInit) =>
+			new Promise<Response>((_, reject) => {
+				init.signal?.addEventListener('abort', () => reject(new Error('The operation timed out.')));
+			})) as unknown as typeof fetch;
+		const { instance } = runner({ fetch: hang });
+		const none = await instance.runOne(
+			task({ kind: 'workload.invoke', input: { method: 'GET', path: '/', headers: {}, timeoutSeconds: 5 } }, 'wl_w'),
+			targets(app('wl_w', 'none')),
+			new AbortController().signal,
+		);
+		expect(none.error).toMatch(/no port/);
+		const slow = await instance.runOne(
+			task({ kind: 'workload.invoke', input: { method: 'GET', path: '/', headers: {}, timeoutSeconds: 1 } }, 'wl_app'),
+			targets(app()),
+			new AbortController().signal,
+		);
+		expect(slow).toMatchObject({ ok: false });
+		expect(slow.error).toMatch(/No answer in time/);
+	});
+
+	test('function.invoke honours a cron timeout', async () => {
+		const hang = (async (_url: string, init: RequestInit) =>
+			new Promise<Response>((_, reject) => {
+				init.signal?.addEventListener('abort', () => reject(new Error('The operation timed out.')));
+			})) as unknown as typeof fetch;
+		const { instance } = runner({ fetch: hang });
+		const started = Date.now();
+		const result = await instance.runOne(
+			task({ kind: 'function.invoke', input: { method: 'GET', path: '/', headers: {}, timeoutSeconds: 1 } }, 'wl_fn'),
+			targets(fn()),
+			new AbortController().signal,
+		);
+		expect(result.ok).toBe(false);
+		expect(Date.now() - started).toBeLessThan(5_000);
+	});
+});
+
+describe('NodeTaskRunner: database calls (database.call)', () => {
+	test('fetches the owner from the activation and runs the call over loopback', async () => {
+		const seen: Array<{ port: number; username: string; adapter: string; statements: string[] }> = [];
+		const instance = new NodeTaskRunner({
+			controlUrl: 'https://control.test',
+			nodeToken: 'tok',
+			socketDir: '/run/yoal/workloads',
+			fetchActivation: async (id) => ({ workloadId: id, env: { POSTGRES_USER: 'app', POSTGRES_PASSWORD: 'pw', POSTGRES_DB: 'appdb' } }) as never,
+			connectDatabase: (options) => ({
+				run: async (statements) => {
+					seen.push({ port: options.port, username: options.username, adapter: options.adapter, statements: statements.map((item) => item.text) });
+					return [{ result: 3 }];
+				},
+				close: async () => undefined,
+			}),
+		});
+		const result = await instance.runOne(
+			task({ kind: 'database.call', input: { engine: 'postgres', function: 'public.refresh', args: [1], mode: 'select', timeoutSeconds: 30, resultBytes: 1024 } }, 'db_1'),
+			targets(database()),
+			new AbortController().signal,
+		);
+		expect(result).toMatchObject({ ok: true, result: { rowCount: 1, row: { result: 3 }, truncated: false } });
+		expect(seen).toEqual([
+			{ port: 15432, username: 'app', adapter: 'postgres', statements: ['SET LOCAL statement_timeout = 30000', 'SELECT "public"."refresh"($1) AS result'] },
+		]);
+		const wrong = await instance.runOne(
+			task({ kind: 'database.call', input: { engine: 'mysql', function: 'x', args: [], mode: 'select', timeoutSeconds: 30, resultBytes: 0 } }, 'db_1'),
+			targets(database()),
+			new AbortController().signal,
+		);
+		expect(wrong.error).toMatch(/is postgres, not mysql/);
+	});
+});
+
+describe('NodeTaskRunner: the loop', () => {
+	test('keeps leasing while a slow task runs, and reports the fast one first', async () => {
+		const leases = [
+			{ tasks: [{ id: 'ntk_slow', targetId: 'wl_app', kind: 'workload.invoke', input: { method: 'GET', path: '/slow', headers: {}, timeoutSeconds: 60 } }], leaseSeconds: 90 },
+			{ tasks: [{ id: 'ntk_fast', targetId: 'wl_app', kind: 'workload.invoke', input: { method: 'GET', path: '/fast', headers: {}, timeoutSeconds: 60 } }], leaseSeconds: 90 },
+		];
+		const reported: string[] = [];
+		let releaseSlow!: () => void;
+		const controller = new AbortController();
+		const fetchFake = (async (url: string, init: RequestInit) => {
+			if (url.includes('/api/agent/tasks/lease')) {
+				const next = leases.shift();
+				if (next) return Response.json(next);
+				// Nothing more: hold the long-poll until shutdown, like the control plane.
+				return new Promise<Response>((resolve) => init.signal?.addEventListener('abort', () => resolve(Response.json({ tasks: [], leaseSeconds: 90 }))));
+			}
+			if (url.includes('/api/agent/tasks/result')) {
+				const body = JSON.parse(String(init.body)) as { results: Array<{ id: string; ok: boolean }> };
+				for (const item of body.results) reported.push(`${item.id}:${item.ok}`);
+				if (reported.length === 2) controller.abort();
+				return Response.json({ ok: true });
+			}
+			if (url.endsWith('/slow')) {
+				await new Promise<void>((resolve) => (releaseSlow = resolve));
+				return new Response('slow');
+			}
+			// The fast request lets the slow one finish once it has been reported.
+			setTimeout(() => releaseSlow?.(), 20);
+			return new Response('fast');
+		}) as unknown as typeof fetch;
+		const { instance } = runner({ fetch: fetchFake });
+		const state = { workloads: [app()] } as never;
+		await instance.run(() => state, controller.signal);
+		expect(reported).toEqual(['ntk_fast:true', 'ntk_slow:true']);
+		expect(instance.running).toBe(0);
+	});
+
+	test('stops leasing at the in-flight cap until a task finishes', async () => {
+		let leased = 0;
+		const releases: Array<() => void> = [];
+		const controller = new AbortController();
+		const fetchFake = (async (url: string, init: RequestInit) => {
+			if (url.includes('/api/agent/tasks/lease')) {
+				leased += 1;
+				if (leased > 3) {
+					controller.abort();
+					return Response.json({ tasks: [], leaseSeconds: 90 });
+				}
+				return Response.json({ tasks: [{ id: `ntk_${leased}`, targetId: 'wl_app', kind: 'workload.invoke', input: { method: 'GET', path: '/', headers: {}, timeoutSeconds: 60 } }], leaseSeconds: 90 });
+			}
+			if (url.includes('/api/agent/tasks/result')) return Response.json({ ok: true });
+			return new Promise<Response>((resolve, reject) => {
+				releases.push(() => resolve(new Response('ok')));
+				init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+			});
+		}) as unknown as typeof fetch;
+		const instance = new NodeTaskRunner({
+			controlUrl: 'https://control.test',
+			nodeToken: 'tok',
+			socketDir: '/run',
+			fetchActivation: async () => ({ env: {} }) as never,
+			fetch: fetchFake,
+			maxInFlight: 2,
+		});
+		const state = { workloads: [app()] } as never;
+		const loop = instance.run(() => state, controller.signal);
+		await Bun.sleep(50);
+		// Two leased and running; the third lease waits for a free slot.
+		expect(leased).toBe(2);
+		expect(instance.running).toBe(2);
+		releases[0]!();
+		await Bun.sleep(50);
+		expect(leased).toBeGreaterThanOrEqual(3);
+		controller.abort();
+		await loop;
+		expect(instance.running).toBe(0);
+	});
 });
