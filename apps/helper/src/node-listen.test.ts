@@ -206,7 +206,10 @@ describe.skipIf(!nodeBinary)('the preload under a real Node.js', () => {
 				for (let attempt = 0; attempt < 50; attempt += 1) {
 					try {
 						const response = await fetch('http://127.0.0.1:' + port + '/');
-						console.log(await response.text() + '|' + out.trim());
+						const body = await response.text();
+						// The socket accepts before the listen callback's line has crossed the pipe.
+						for (let wait = 0; wait < 40 && !out.trim(); wait += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+						console.log(body + '|' + out.trim());
 						process.kill(-child.pid, 'SIGKILL');
 						return;
 					} catch {

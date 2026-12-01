@@ -17,7 +17,9 @@ import { CloudflareDnsProvider, challengeFqdn, cloudflareTokenFromEnv } from './
  */
 
 const root = mkdtempSync(join(tmpdir(), 'yoal-certificates-'));
-const clockStart = Date.parse('2026-11-20T10:00:00Z');
+// openssl stamps every pair with the real clock, so the fixture clock starts there too. A fixed
+// date here made the renewal window drift: a 20-day pair stopped being due 10 days after that date.
+const clockStart = Date.now();
 let clock = clockStart;
 let counter = 0;
 

@@ -1,5 +1,6 @@
 import postgres from 'postgres';
 import { EVENT_PREFIX, QUEUES, isLocal, type Env, type JobMessage } from './env.ts';
+import { isPrivateHost } from './hosts.ts';
 import { ensureSchema, eventSeen, queueSeen } from './db.ts';
 import { reportError } from './report.ts';
 import { sha256Hex } from './toolbox.ts';
@@ -414,6 +415,8 @@ export const CHECKS: Check[] = [
 		system: 'app errors (SENTRY_DSN)',
 		async run({ env, runId }) {
 			if (!env.SENTRY_DSN) throw new Skip('app errors are not enabled for the project');
+			if (isPrivateHost(new URL(env.SENTRY_DSN).hostname))
+				throw new Skip('the control plane is on a private address, which function egress denies');
 			const sent = await reportError(env, new Error(`function-suite check ${runId}`), { run: runId });
 			assert(sent && sent.status === 200, `ingest answered ${sent?.status}`);
 			return { eventId: sent.eventId, marker: `function-suite check ${runId}` };

@@ -134,21 +134,41 @@ function socketGroup(value: string | null, label: string): string | null {
 }
 
 const APPARMOR_RESTRICT_SYSCTL = '/proc/sys/kernel/apparmor_restrict_unprivileged_unconfined';
+const APPARMOR_LOADED_PROFILES = '/sys/kernel/security/apparmor/profiles';
 
 /**
- * `auto` (the default) turns AppArmor off for containers only when the kernel restricts
- * unprivileged profile changes. With that sysctl the runtime's profile change is converted to a
- * stack, and the stock profile does not allow a process to signal a peer in the stacked label, so
- * Postgres cannot stop or checkpoint itself. `none` keeps the runtime default; any other value is
- * passed through as an explicit profile name.
+ * Whether the runtime's change to `containers-default` becomes a stack. Either the kernel
+ * restricts unprivileged profile changes (the sysctl, Ubuntu 25.04+), or the distro's `crun`
+ * profile is loaded (`flags=(unconfined)`, Ubuntu 24.04 and Debian 13 before the installer
+ * disables it), so container processes run as `containers-default//&crun`. Podman's stock profile
+ * does not let a process signal a peer in the stacked label, so Postgres cannot stop or checkpoint
+ * itself and never leaves recovery.
+ */
+export function containerProfileStacks(input: { restrictSysctl: string | null; loadedProfiles: string | null }): boolean {
+	if (input.restrictSysctl?.trim() === '1') return true;
+	return /^crun \(unconfined\)$/m.test(input.loadedProfiles ?? '');
+}
+
+function readOptional(path: string): string | null {
+	try {
+		return readFileSync(path, 'utf8');
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * `auto` (the default) turns AppArmor off for containers only when the runtime's profile change
+ * would be stacked (see `containerProfileStacks`). `none` keeps the runtime default; any other
+ * value is passed through as an explicit profile name.
  */
 function apparmorProfile(value: string | null): string | null {
 	if (value === null || value === 'auto') {
-		try {
-			return readFileSync(APPARMOR_RESTRICT_SYSCTL, 'utf8').trim() === '1' ? 'unconfined' : null;
-		} catch {
-			return null;
-		}
+		const stacks = containerProfileStacks({
+			restrictSysctl: readOptional(APPARMOR_RESTRICT_SYSCTL),
+			loadedProfiles: readOptional(APPARMOR_LOADED_PROFILES),
+		});
+		return stacks ? 'unconfined' : null;
 	}
 	if (value === 'none') return null;
 	if (!/^[A-Za-z0-9_.-]+$/.test(value))
