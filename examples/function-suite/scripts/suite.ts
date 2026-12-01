@@ -13,6 +13,7 @@
 import { parseArgs } from 'node:util';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { isPrivateHost } from '../src/hosts.ts';
 import { Api, EXAMPLE_DIR, apiFromEnv, dim, green, poll, readState, red, sleep, yellow } from './lib.ts';
 
 const { values: flags } = parseArgs({
@@ -326,6 +327,8 @@ if (api) {
 	await check('control', 'app error reached the error tracker', async () => {
 		const settings = await api.get(`/projects/${slug}/errors/settings`);
 		if (!(settings.settings ?? settings).enabled) throw new Skip('app errors are disabled for the project');
+		if (isPrivateHost(new URL(api.baseUrl).hostname))
+			throw new Skip('the control plane is on a private address, which function egress denies');
 		await poll('the reported error', 45_000, async () => {
 			const list = await api.get(`/projects/${slug}/errors?status=all&range=24h&q=${encodeURIComponent(run)}`);
 			return JSON.stringify(list).includes(run);
@@ -355,8 +358,19 @@ if (api) {
 			const fn = await api.get(`/projects/${slug}/function`);
 			const idle = Number((fn.function ?? fn).idleStopSeconds ?? state.idleStopSeconds ?? 60);
 			if (idle === 0) throw new Skip('idleStopSeconds is 0 (always on)');
-			// Idle is measured from the access log; the agent checks on its own tick, so leave slack.
-			const wait = idle + 45;
+			// Idle is measured from the access log, and the agent notes activity only when it flushes a
+			// closed minute (every 60 s): the last request can count up to ~2 min late. Then the idle
+			// period, then the sweep's own tick. A shorter wait saw a healthy host still running.
+			const wait = idle + 165;
+			// The */5 cron (wrangler.jsonc) starts the host again; a window that crosses a boundary
+			// would see that run, not a stuck host. Start right after the next run instead.
+			const cronMs = 5 * 60_000;
+			const nextCron = Math.ceil(Date.now() / cronMs) * cronMs;
+			if (Date.now() + (wait + 10) * 1000 > nextCron) {
+				const until = nextCron + 15_000 - Date.now();
+				console.log(dim(`    waiting ${Math.round(until / 1000)} s for the */5 cron run first…`));
+				await sleep(until);
+			}
 			console.log(dim(`    waiting ${wait} s with no traffic…`));
 			await sleep(wait * 1000);
 			const { task } = await api.post(`/projects/${slug}/function/invoke?wait=25`, { path: '/api/info' });

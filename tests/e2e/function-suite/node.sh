@@ -54,6 +54,18 @@ collect() {
 	done
 	podman ps -a --format '{{.Names}}\t{{.Status}}\t{{.Ports}}' >"$OUT/containers.txt" 2>&1
 	ls -la /run/yoal-workloads >"$OUT/runtime-dir.txt" 2>&1
+	# Container confinement: loaded profiles, each container's label, and kernel denials.
+	{
+		echo "### os"; grep -E '^(ID|VERSION_ID)=' /etc/os-release
+		echo "### sysctl"; cat /proc/sys/kernel/apparmor_restrict_unprivileged_unconfined 2>&1
+		echo "### profiles"; grep -E '^(crun|runc|containers-default)' /sys/kernel/security/apparmor/profiles 2>&1
+		echo "### helper"; grep -i apparmor /etc/yoal/helper.env 2>&1
+		echo "### labels"
+		for name in $(podman ps --format '{{.Names}}'); do
+			echo "$name $(podman inspect --format '{{.AppArmorProfile}} pid={{.State.Pid}}' "$name") $(cat /proc/"$(podman inspect --format '{{.State.Pid}}' "$name")"/attr/current 2>&1)"
+		done
+		echo "### denials"; journalctl -k --since "$STARTED" --no-pager | grep -i 'apparmor="DENIED"' | tail -50
+	} >"$OUT/apparmor.txt" 2>&1
 	cp "$EXAMPLE/.suite-report.json" "$OUT/suite-report.json" 2>/dev/null
 	chmod -R a+rX "$OUT"
 	exit "$rc"

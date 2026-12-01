@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { BUILD_VERSION } from './build-version.ts';
-import { HelperConfigError, loadHelperConfig } from './config.ts';
+import { containerProfileStacks, HelperConfigError, loadHelperConfig } from './config.ts';
 
 describe('loadHelperConfig', () => {
 	test('applies production defaults', () => {
@@ -47,6 +47,18 @@ describe('loadHelperConfig', () => {
 		expect(config.controlSocketGroup).toBe('yoal-agent');
 		expect(config.version).toBe(BUILD_VERSION);
 		expect(config.apparmorProfile).toBe('unconfined');
+	});
+
+	test('auto AppArmor: a restricting sysctl or a loaded unconfined crun profile stacks', () => {
+		expect(containerProfileStacks({ restrictSysctl: '1\n', loadedProfiles: null })).toBe(true);
+		// Ubuntu 24.04: no restricting sysctl, but the distro crun profile is loaded.
+		const ubuntu = 'runc (unconfined)\ncrun (unconfined)\ncontainers-default-0.57.4 (enforce)\n';
+		expect(containerProfileStacks({ restrictSysctl: '0\n', loadedProfiles: ubuntu })).toBe(true);
+		expect(containerProfileStacks({ restrictSysctl: null, loadedProfiles: ubuntu })).toBe(true);
+		// Debian after the installer disabled crun, or a site profile that confines: left alone.
+		expect(containerProfileStacks({ restrictSysctl: null, loadedProfiles: 'runc (unconfined)\n' })).toBe(false);
+		expect(containerProfileStacks({ restrictSysctl: '0', loadedProfiles: 'crun (enforce)\n' })).toBe(false);
+		expect(containerProfileStacks({ restrictSysctl: null, loadedProfiles: null })).toBe(false);
 	});
 
 	test('maps AppArmor none to the runtime default and rejects unsafe names', () => {
