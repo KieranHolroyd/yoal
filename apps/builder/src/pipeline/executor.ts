@@ -3,7 +3,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { PipelineJobClaim, PipelineJobComplete } from '@yoal/contracts';
-import { interpolate } from '@yoal/contracts';
+import { interpolate } from '@yoal/contracts/pipeline-expr';
 import { BuildValidationError, redactSecret, systemdRunArgs } from '../command.ts';
 import type { BuilderConfig, PipelineIsolation } from '../config.ts';
 import { ConfigError } from '../config.ts';

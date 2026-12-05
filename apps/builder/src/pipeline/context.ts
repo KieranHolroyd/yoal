@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { PipelineExpressionContext, PipelineJobClaim, PipelineStatusState, TemplateMap } from '@yoal/contracts';
-import { interpolate } from '@yoal/contracts';
+import { interpolate } from '@yoal/contracts/pipeline-expr';
 
 /**
  * Pure helpers that turn a job claim into what a step sees: the `${{ }}` context, the layered

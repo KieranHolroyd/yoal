@@ -9,7 +9,7 @@
 		"start": "bun src/main.ts",
 		"check": "tsc -p . --noEmit",
 		"test": "bun test",
-		"build": "bun build --compile --outfile dist/yoal-builder src/main.ts"
+		"build": "bun ../../scripts/build-executable.ts src/main.ts --outfile dist/yoal-builder"
 	},
 	"dependencies": {
 		"@yoal/contracts": "workspace:*",

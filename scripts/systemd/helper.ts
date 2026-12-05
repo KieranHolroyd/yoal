@@ -122,13 +122,15 @@ export function ensureHelper(options: EnsureHelperOptions): boolean {
 	const unitFile = join(systemdDir, HELPER_UNIT);
 	const rendered = helperUnit(options);
 	const previous = existsSync(unitFile) ? readFileSync(unitFile, 'utf8') : null;
+	let unitChanged = false;
 	if (previous !== rendered) {
 		writeFileSync(unitFile, rendered);
 		chmodSync(unitFile, 0o644);
 		options.log?.(`wrote ${unitFile}`);
+		unitChanged = true;
 		changed = true;
 	}
-	options.run(['systemctl', 'daemon-reload']);
+	if (unitChanged) options.run(['systemctl', 'daemon-reload']);
 	if (options.start !== false) {
 		options.run(['systemctl', 'enable', HELPER_UNIT]);
 		options.run(['systemctl', 'restart', HELPER_UNIT]);

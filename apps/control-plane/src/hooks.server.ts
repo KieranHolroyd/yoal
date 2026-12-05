@@ -292,11 +292,13 @@ const handleRequest: Handle = async ({ event, resolve }) => {
 		: checkCsrf(event.request, event.url, platformOrigin);
 	if (!csrf.ok) return new Response(`Forbidden: ${csrf.reason}`, { status: 403 });
 
-	// The external prober authenticates in its handler with its own Bearer token. Skipping the
-	// session/access-key lookup here keeps an outside-in report from paying a database round trip
-	// before the token check, and no other surface relies on a principal for this path.
+	// The external prober authenticates in its handler with its own Bearer token. Requests without a
+	// Cookie or x-api-key header (agent heartbeats, desired-state polls, telemetry/log batches,
+	// health checks, Bearer API calls) can never hold a Better Auth session, so skip getSession().
 	const tokenOnly = event.url.pathname === '/api/v1/ha/prober/report';
-	const session = tokenOnly ? undefined : await auth.api.getSession({ headers: event.request.headers });
+	const mayHaveSession =
+		!tokenOnly && (event.request.headers.has('cookie') || event.request.headers.has('x-api-key'));
+	const session = mayHaveSession ? await auth.api.getSession({ headers: event.request.headers }) : undefined;
 	event.locals.user = session?.user;
 	event.locals.session = session?.session;
 	if (tokenOnly) {

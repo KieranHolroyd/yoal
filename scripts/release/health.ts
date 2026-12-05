@@ -20,9 +20,15 @@ export interface ProbeOptions {
 	origin?: string | null;
 }
 
+const headersCache = new Map<string, Record<string, string>>();
 function headersFor(origin: string | null | undefined): Record<string, string> {
-	const host = new URL(origin || 'http://localhost').host;
-	return { Host: host, 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': host };
+	const key = origin || 'http://localhost';
+	const cached = headersCache.get(key);
+	if (cached) return cached;
+	const host = new URL(key).host;
+	const headers = { Host: host, 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': host };
+	headersCache.set(key, headers);
+	return headers;
 }
 
 function describeError(error: unknown): string {
@@ -136,10 +142,13 @@ export async function pollProbe(
 ): Promise<Probe> {
 	const deadline = Date.now() + timeoutMs;
 	let last: Probe = { ok: false, reason: 'not checked yet' };
+	// Start with a short poll interval (50ms) ramping to everyMs so fast boots are noticed promptly.
+	let delay = Math.min(50, everyMs);
 	for (;;) {
 		last = await check();
 		if (last.ok || last.fatal) return last;
-		if (Date.now() + everyMs > deadline) return { ok: false, reason: `${last.reason ?? 'unhealthy'} (after ${Math.round(timeoutMs / 1000)}s)` };
-		await Bun.sleep(everyMs);
+		if (Date.now() + delay > deadline) return { ok: false, reason: `${last.reason ?? 'unhealthy'} (after ${Math.round(timeoutMs / 1000)}s)` };
+		await Bun.sleep(delay);
+		delay = Math.min(everyMs, delay * 2);
 	}
 }

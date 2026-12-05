@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { deployments, releases, slugRedirects, workloads } from '@yoal/db';
 import {
 	UNAVAILABLE_UPSTREAM,
@@ -21,7 +21,6 @@ import { effectiveAccessMode } from '../access.ts';
 import { parseJson } from '../util.ts';
 import { DesiredStatePart } from './context.ts';
 import { IngressState } from './ingress.ts';
-import { ReleaseState } from './releases.ts';
 
 /** A route without its host and access, shared by a deployment's preview and environment routes. */
 export type RouteBase = Omit<RouteSpec, 'host' | 'access' | 'accessMode'>;
@@ -89,7 +88,27 @@ export class RouteState extends DesiredStatePart {
 				.map((row) => [row.projectId, row]),
 		);
 		const ingress = new IngressState(this.state);
-		const releaseState = new ReleaseState(this.state);
+
+		// Load every active deployment joined with its release sha256 in a single query instead of
+		// issuing 1 + P + D queries (and fetching unused manifestJson blobs) inside the project loop.
+		const activeByProject = new Map<
+			string,
+			Array<{ deployment: typeof deployments.$inferSelect; releaseSha256: string }>
+		>();
+		for (const row of this.ctx.db
+			.select({ deployment: deployments, releaseSha256: releases.sha256 })
+			.from(deployments)
+			.innerJoin(releases, eq(releases.id, deployments.releaseId))
+			.where(eq(deployments.status, 'active'))
+			.orderBy(deployments.projectId, deployments.promotedAt, sql`deployments.rowid`)
+			.all()) {
+			let list = activeByProject.get(row.deployment.projectId);
+			if (!list) {
+				list = [];
+				activeByProject.set(row.deployment.projectId, list);
+			}
+			list.push(row);
+		}
 
 		// Which app owns each loopback port on this node; any other claimant is not routed (D225).
 		const portWinners = tcpPortWinners([...workloadByProject.values()]);
@@ -101,12 +120,13 @@ export class RouteState extends DesiredStatePart {
 			const workload = workloadByProject.get(project.id);
 			// Parse the project's saved spec once: the worker test and a function route both need it.
 			const spec = workloadSpecOf(project);
+			const rows = activeByProject.get(project.id) ?? [];
 			// Workers (plan 21) have no route at all: no preview URL, no environment host. Their
 			// release is app code or a template manifest and must never be served as a static site;
 			// a process worker on this node still needs the release itself.
 			if (isWorkerProject(project, spec)) {
 				if (local && effectiveRuntime(project) === 'process') {
-					releaseState.addWorkerReleases(project.id, releaseShas);
+					for (const { releaseSha256 } of rows) releaseShas.add(releaseSha256);
 				}
 				continue;
 			}
@@ -130,16 +150,9 @@ export class RouteState extends DesiredStatePart {
 					: local
 						? null
 						: `http://${this.state.proxyAddress(target) ?? '127.0.0.1:1'}`;
-			const rows = this.ctx.db
-				.select()
-				.from(deployments)
-				.where(and(eq(deployments.projectId, project.id), eq(deployments.status, 'active')))
-				.all();
 			const accessLogSampleRate = this.ctx.logSettings?.edgeSampleRateFor(project.orgId, project.id);
-			for (const deployment of rows) {
-				const release = this.ctx.db.select().from(releases).where(eq(releases.id, deployment.releaseId)).get();
-				if (!release) continue;
-				if (local || arrivingHere.has(project.id)) releaseShas.add(release.sha256);
+			for (const { deployment, releaseSha256 } of rows) {
+				if (local || arrivingHere.has(project.id)) releaseShas.add(releaseSha256);
 				const config = this.configFor(deployment.configSnapshotId);
 				// A function's assets are part of *this deployment's* snapshot (rollback restores it),
 				// and they live in the release, so only the node holding the release serves them. The
@@ -176,7 +189,7 @@ export class RouteState extends DesiredStatePart {
 					projectId: project.id,
 					slug: project.slug,
 					deploymentId: deployment.id,
-					release: release.sha256,
+					release: releaseSha256,
 					spa: config.config.spa,
 					cleanUrls: config.config.cleanUrls,
 					trailingSlash: config.config.trailingSlash,
@@ -239,13 +252,14 @@ export class RouteState extends DesiredStatePart {
 		const productionUrl = (slug: string) =>
 			contentUrl(this.ctx.config.platformOrigin, `${slug}.${this.ctx.config.contentDomain}`);
 
+		const projectById = new Map(projectRows.map((project) => [project.id, project]));
 		return this.ctx.db
 			.select({ fromSlug: slugRedirects.fromSlug, projectId: slugRedirects.projectId })
 			.from(slugRedirects)
 			.where(sql`${slugRedirects.expiresAt} > ${now}`)
 			.all()
 			.flatMap((row) => {
-				const target = projectRows.find((project) => project.id === row.projectId);
+				const target = projectById.get(row.projectId);
 				return target
 					? [
 							{
@@ -257,15 +271,21 @@ export class RouteState extends DesiredStatePart {
 			});
 	}
 
+	private readonly configCache = new Map<string, ParsedConfig>();
+
 	private configFor(snapshotId: string): ParsedConfig {
+		const cached = this.configCache.get(snapshotId);
+		if (cached) return cached;
 		const row = this.ctx.sqlite
 			.query<{ site_config_json: string }, [string]>('SELECT site_config_json FROM config_snapshots WHERE id = ?')
 			.get(snapshotId);
-		return parseJson<ParsedConfig>(row?.site_config_json, {
+		const parsed = parseJson<ParsedConfig>(row?.site_config_json, {
 			config: { spa: false, cleanUrls: false, trailingSlash: 'ignore', notFound: null },
 			redirects: [],
 			headers: [],
 		});
+		this.configCache.set(snapshotId, parsed);
+		return parsed;
 	}
 }
 

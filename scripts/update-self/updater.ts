@@ -188,6 +188,11 @@ export interface Host {
 	releaseHook?(release: string, hook: string, args: string[], timeoutMs: number): Promise<HookOutcome>;
 	/** Published GitHub releases, newest first. Absent: always build from source. */
 	listReleases?(repo: string): Promise<PublishedRelease[]>;
+	/**
+	 * Fast-path lookup for the latest promoted (stable) GitHub release (`/releases/latest`, ~3 KB
+	 * vs ~1 MB for listing 100 releases). Falls back to `listReleases` when null or absent.
+	 */
+	latestStableRelease?(repo: string): Promise<PublishedRelease | null>;
 	/** GET a (small) URL into memory. */
 	fetchBytes?(url: string): Promise<Uint8Array>;
 	/**
@@ -512,7 +517,7 @@ export class Updater {
 	}
 
 	/** Run a host hook; true when it reported. Its failed steps are warnings, never fatal. */
-	private async runHostHook(release: string, hook: 'prepare' | 'converge', args: string[]): Promise<boolean> {
+	private async runHostHook(release: string, hook: 'prepare' | 'converge' | 'sync', args: string[]): Promise<boolean> {
 		const { host } = this;
 		try {
 			const outcome = await host.releaseHook!(release, hook, args, DEFAULTS.convergeTimeoutMs);
@@ -537,7 +542,11 @@ export class Updater {
 	 */
 	async syncHost(): Promise<boolean> {
 		const current = readLink(this.layout.currentLink);
-		if (!current || !(await this.releaseOwnsHost(current))) return false;
+		if (!current) return false;
+		const hooks = await this.releaseHooks(current);
+		if (!hooks.has('converge')) return false;
+		// Combined `sync` hook runs prepare + converge in a single Bun process (halving startup overhead).
+		if (hooks.has('sync')) return this.runHostHook(current, 'sync', ['--release', current, '--mode', 'update']);
 		await this.prepareHost(current);
 		return this.runHostHook(current, 'converge', ['--release', current, '--mode', 'update']);
 	}
@@ -802,17 +811,25 @@ export class Updater {
 	private async resolvePublished(repo: string, channel: SelfUpdateChannel): Promise<VerifiedRelease | null> {
 		const { host } = this;
 		if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new UpdateError(`Invalid repository "${repo}" (expected owner/name).`);
-		const releases = await this.releases(repo);
-		const candidates = releases
-			.filter(
-				(release) =>
-					releaseInChannel(release, channel) &&
-					/^v\d+\.\d+\.\d+$/.test(release.tag) &&
-					release.assets.some((asset) => asset.name === 'manifest.json') &&
-					release.assets.some((asset) => asset.name === 'manifest.json.sig'),
-			)
-			.sort((a, b) => compareSemver(b.tag.slice(1), a.tag.slice(1)));
-		const top = candidates[0];
+		const isSignedCandidate = (release: PublishedRelease) =>
+			releaseInChannel(release, channel) &&
+			/^v\d+\.\d+\.\d+$/.test(release.tag) &&
+			release.assets.some((asset) => asset.name === 'manifest.json') &&
+			release.assets.some((asset) => asset.name === 'manifest.json.sig');
+
+		let top: PublishedRelease | undefined;
+		// Fast path on the stable channel: `/releases/latest` is ~3 KB instead of listing 100 releases (~1 MB).
+		if (channel === 'stable' && host.latestStableRelease) {
+			const latest = await host.latestStableRelease(repo).catch(() => null);
+			if (latest && isSignedCandidate(latest)) top = latest;
+		}
+		if (!top) {
+			const releases = await this.releases(repo);
+			const candidates = releases
+				.filter(isSignedCandidate)
+				.sort((a, b) => compareSemver(b.tag.slice(1), a.tag.slice(1)));
+			top = candidates[0];
+		}
 		if (!top) return null;
 		if (!host.fetchBytes || !host.trustedKeys) throw new UpdateError('this host cannot verify signed releases');
 		const asset = (name: string) => top.assets.find((entry) => entry.name === name)!;
@@ -2098,6 +2115,17 @@ function writeMeta(release: string, meta: ReleaseMeta): void {
 	chmodSync(join(release, 'meta.json'), 0o644);
 }
 
+function placeExecutable(source: string, dest: string, mode: number): void {
+	mkdirSync(dirname(dest), { recursive: true });
+	try {
+		renameSync(source, dest);
+	} catch {
+		copyFileSync(source, dest);
+		rmSync(source, { force: true });
+	}
+	chmodSync(dest, mode);
+}
+
 /** Same layout the installer produces: repo/, runtime/{bun,bunx,bin/…} -> shared Bun, agent/, cli/. */
 export function assembleRelease(release: string, bunBin: string): void {
 	mkdirSync(join(release, 'runtime', 'bin'), { recursive: true });
@@ -2108,32 +2136,38 @@ export function assembleRelease(release: string, bunBin: string): void {
 		}
 	}
 	mkdirSync(join(release, 'agent'), { recursive: true });
-	const agent = join(release, 'repo', 'apps', 'agent', 'dist', 'yoal-agent');
-	if (existsSync(agent)) {
-		copyFileSync(agent, join(release, 'agent', 'yoal-agent'));
-		chmodSync(join(release, 'agent', 'yoal-agent'), 0o755);
+	const agentDist = join(release, 'repo', 'apps', 'agent', 'dist', 'yoal-agent');
+	const agentBin = join(release, 'agent', 'yoal-agent');
+	if (existsSync(agentDist) && !existsSync(agentBin)) {
+		placeExecutable(agentDist, agentBin, 0o755);
+	}
+	if (existsSync(agentBin)) {
+		chmodSync(agentBin, 0o755);
 		linkAgentCommands(release);
 	}
 	// Optional: `/usr/local/bin/yoal` falls back to the previous release if this one lacks it.
-	const cli = join(release, 'repo', 'apps', 'cli', 'dist', 'yoal.js');
-	if (existsSync(cli)) {
-		mkdirSync(join(release, 'cli'), { recursive: true });
-		copyFileSync(cli, join(release, 'cli', 'yoal.js'));
-		chmodSync(join(release, 'cli', 'yoal.js'), 0o644);
+	const cliDist = join(release, 'repo', 'apps', 'cli', 'dist', 'yoal.js');
+	const cliBin = join(release, 'cli', 'yoal.js');
+	if (existsSync(cliDist) && !existsSync(cliBin)) {
+		placeExecutable(cliDist, cliBin, 0o644);
+	} else if (existsSync(cliBin)) {
+		chmodSync(cliBin, 0o644);
 	}
-	// Stage-0 updater compiled from this release (a CI artifact ships it at updater/ already).
-	const updater = join(release, 'repo', 'scripts', 'update-self', 'dist', 'yoal-updated');
-	if (existsSync(updater) && !existsSync(join(release, 'updater', 'yoal-updated'))) {
-		mkdirSync(join(release, 'updater'), { recursive: true });
-		copyFileSync(updater, join(release, 'updater', 'yoal-updated'));
-		chmodSync(join(release, 'updater', 'yoal-updated'), 0o755);
+	// Stage-0 updater built from this release (a CI artifact ships it at updater/ already).
+	const updaterDist = join(release, 'repo', 'scripts', 'update-self', 'dist', 'yoal-updated');
+	const updaterBin = join(release, 'updater', 'yoal-updated');
+	if (existsSync(updaterDist) && !existsSync(updaterBin)) {
+		placeExecutable(updaterDist, updaterBin, 0o755);
+	} else if (existsSync(updaterBin)) {
+		chmodSync(updaterBin, 0o755);
 	}
 	// The privileged helper is part of the release so a `current` swap upgrades it atomically.
-	const helper = join(release, 'repo', 'apps', 'helper', 'dist', 'yoal-helper');
-	if (existsSync(helper)) {
-		mkdirSync(join(release, 'helper'), { recursive: true });
-		copyFileSync(helper, join(release, 'helper', 'yoal-helper'));
-		chmodSync(join(release, 'helper', 'yoal-helper'), 0o755);
+	const helperDist = join(release, 'repo', 'apps', 'helper', 'dist', 'yoal-helper');
+	const helperBin = join(release, 'helper', 'yoal-helper');
+	if (existsSync(helperDist) && !existsSync(helperBin)) {
+		placeExecutable(helperDist, helperBin, 0o755);
+	} else if (existsSync(helperBin)) {
+		chmodSync(helperBin, 0o755);
 	}
 	// CI-built Caddy and Litestream ship at the release root (`caddy/caddy`, `litestream/litestream`).
 	for (const binary of BUNDLED_BINARIES) {

@@ -10,6 +10,7 @@
  */
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import * as zlib from 'node:zlib';
 import { deflateRawSync } from 'node:zlib';
 import { CliError } from './errors.ts';
 import { formatBytes } from './output.ts';
@@ -134,17 +135,45 @@ export async function collectFiles(rootInput: string): Promise<CollectResult> {
 	return { root, files, totalBytes, warnings };
 }
 
+const READ_CONCURRENCY = 16;
+
+/** Formats that are already compressed; deflating them again only burns CPU. */
+const STORED_EXTENSIONS = new Set([
+	'.br', '.gz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.ico',
+	'.woff', '.woff2', '.mp4', '.webm', '.mp3', '.ogg', '.pdf',
+]);
+
+function extensionOf(path: string): string {
+	const slash = path.lastIndexOf('/');
+	const dot = path.lastIndexOf('.');
+	return dot > slash ? path.slice(dot).toLowerCase() : '';
+}
+
 export async function readEntries(files: CollectedFile[]): Promise<ZipEntry[]> {
-	const entries: ZipEntry[] = [];
-	for (const file of files) {
-		let data: Uint8Array;
-		try {
-			data = new Uint8Array(await readFile(file.absolutePath));
-		} catch (error) {
-			throw new CliError(`Could not read ${file.path}: ${messageOf(error)}`);
-		}
-		entries.push({ path: file.path, data, mtimeMs: file.mtimeMs });
-	}
+	const entries = new Array<ZipEntry>(files.length);
+	let next = 0;
+	let firstError: unknown = null;
+	const workers = Math.min(READ_CONCURRENCY, files.length);
+	await Promise.all(
+		Array.from({ length: workers }, async () => {
+			while (!firstError) {
+				const i = next++;
+				if (i >= files.length) break;
+				const file = files[i]!;
+				try {
+					const buf = await readFile(file.absolutePath);
+					entries[i] = {
+						path: file.path,
+						data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
+						mtimeMs: file.mtimeMs,
+					};
+				} catch (error) {
+					firstError ??= new CliError(`Could not read ${file.path}: ${messageOf(error)}`);
+				}
+			}
+		}),
+	);
+	if (firstError) throw firstError;
 	return entries;
 }
 
@@ -212,11 +241,16 @@ export function buildZip(entries: ZipEntry[]): Uint8Array {
 		if (seen.has(name)) throw new CliError(`Duplicate file in archive: "${name}".`);
 		seen.add(name);
 
-		const data = Buffer.from(entry.data);
-		const deflated = deflateRawSync(data, { level: 6 });
-		const store = deflated.byteLength >= data.byteLength;
-		const payload = store ? data : Buffer.from(deflated);
-		const method = store ? 0 : 8;
+		const data = Buffer.from(entry.data.buffer, entry.data.byteOffset, entry.data.byteLength);
+		let method = 0;
+		let payload = data;
+		if (data.byteLength > 0 && !STORED_EXTENSIONS.has(extensionOf(name))) {
+			const deflated = deflateRawSync(data, { level: 6 });
+			if (deflated.byteLength < data.byteLength) {
+				method = 8;
+				payload = deflated;
+			}
+		}
 		const crc = crc32(data);
 		const nameBuffer = Buffer.from(name, 'utf8');
 		const { time, date } = dosDateTime(entry.mtimeMs ?? Date.now());
@@ -394,7 +428,10 @@ const CRC_TABLE = (() => {
 	return table;
 })();
 
+const nativeCrc32 = typeof zlib.crc32 === 'function' ? zlib.crc32 : null;
+
 export function crc32(data: Uint8Array): number {
+	if (nativeCrc32) return nativeCrc32(data) >>> 0;
 	let crc = 0xffffffff;
 	for (let i = 0; i < data.length; i++) crc = CRC_TABLE[(crc ^ data[i]!) & 0xff]! ^ (crc >>> 8);
 	return (crc ^ 0xffffffff) >>> 0;

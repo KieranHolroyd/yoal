@@ -3,7 +3,7 @@ import { createWriteStream, existsSync } from 'node:fs';
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { PipelineActionManifest, PipelineActionRef } from '@yoal/contracts';
-import { parseActionManifest } from '@yoal/contracts';
+import { parseActionManifest } from '@yoal/contracts/pipeline-workflow';
 
 /**
  * Composite and JavaScript actions (WP4): where `uses:` is not a built-in, the step runner fetches

@@ -554,6 +554,18 @@ function outcomeMessage(result: UpdateResult): { outcome: SelfUpdateOutcome; mes
  */
 function ensureTriggerUnits(): void {
 	ensureUpdateCommand();
+	let reloadPending = false;
+	const runCoalesced = (cmd: string[]) => {
+		if (cmd[0] === 'systemctl' && cmd[1] === 'daemon-reload') {
+			reloadPending = true;
+			return;
+		}
+		if (cmd[0] === 'systemctl' && reloadPending) {
+			reloadPending = false;
+			run(['systemctl', 'daemon-reload'], { quiet: true });
+		}
+		run(cmd, { quiet: true, allowFailure: true });
+	};
 	let changed = false;
 	for (const [name, body] of Object.entries(triggerUnits({ requestFile: REQUEST_FILE, command: '/usr/local/sbin/yoal-update-self' }))) {
 		const path = join(SYSTEMD_DIR, name);
@@ -565,8 +577,8 @@ function ensureTriggerUnits(): void {
 	mkdirSync(dirname(REQUEST_FILE), { recursive: true, mode: 0o750 });
 	run(['chown', 'yoal:yoal', dirname(REQUEST_FILE)], { quiet: true, allowFailure: true });
 	if (changed) {
-		run(['systemctl', 'daemon-reload'], { quiet: true });
-		run(['systemctl', 'enable', '--now', TRIGGER_PATH_UNIT], { quiet: true, allowFailure: true });
+		runCoalesced(['systemctl', 'daemon-reload']);
+		runCoalesced(['systemctl', 'enable', '--now', TRIGGER_PATH_UNIT]);
 		host.log(`dashboard updates enabled (${TRIGGER_PATH_UNIT})`);
 	}
 	// The same trick for Settings → Backups / Notifications (docs/OPS.md §4.3).
@@ -574,7 +586,7 @@ function ensureTriggerUnits(): void {
 		systemdDir: SYSTEMD_DIR,
 		optDir: layout.optDir,
 		bunBin: layout.bunBin,
-		run: (cmd) => void run(cmd, { quiet: true, allowFailure: true }),
+		run: runCoalesced,
 		log: (message) => host.log(message),
 	});
 	// The on-demand database studio (plan 22) sits beside the agent unit on every host, like the
@@ -584,7 +596,7 @@ function ensureTriggerUnits(): void {
 		optDir: layout.optDir,
 		runDir: RUN_DIR,
 		socketGroup: 'caddy',
-		run: (cmd) => void run(cmd, { quiet: true, allowFailure: true }),
+		run: runCoalesced,
 		log: (message) => host.log(message),
 	});
 	// Email's MTA (docs/EMAIL.md) sits beside it the same way; only the mail node's agent starts it.
@@ -593,7 +605,7 @@ function ensureTriggerUnits(): void {
 		optDir: layout.optDir,
 		runDir: RUN_DIR,
 		socketGroup: 'caddy',
-		run: (cmd) => void run(cmd, { quiet: true, allowFailure: true }),
+		run: runCoalesced,
 		log: (message) => host.log(message),
 	});
 	// The separate user-pool identity process (docs/IAM.md §11.2) uses the same static pattern.
@@ -602,7 +614,7 @@ function ensureTriggerUnits(): void {
 		optDir: layout.optDir,
 		runDir: RUN_DIR,
 		socketGroup: 'caddy',
-		run: (cmd) => void run(cmd, { quiet: true, allowFailure: true }),
+		run: runCoalesced,
 		log: (message) => host.log(message),
 	});
 	// Hosts installed before D47 get the Builder unit; it idles until the node has the role. This
@@ -616,7 +628,7 @@ function ensureTriggerUnits(): void {
 			systemdDir: SYSTEMD_DIR,
 			optDir: layout.optDir,
 			agentEnvFile: AGENT_ENV_FILE,
-			run: (cmd) => void run(cmd, { quiet: true, allowFailure: true }),
+			run: runCoalesced,
 			capture: (cmd) => {
 				const result = run(cmd, { quiet: true, allowFailure: true });
 				return result.code === 0 ? result.stdout : null;
@@ -627,10 +639,11 @@ function ensureTriggerUnits(): void {
 			systemdDir: SYSTEMD_DIR,
 			optDir: layout.optDir,
 			agentEnvFile: AGENT_ENV_FILE,
-			run: (cmd) => void run(cmd, { quiet: true, allowFailure: true }),
+			run: runCoalesced,
 			log: (message) => host.log(message),
 		});
 	}
+	if (reloadPending) run(['systemctl', 'daemon-reload'], { quiet: true });
 }
 
 /**
@@ -893,7 +906,13 @@ const host: Host = {
 			// Stage-0 for this release (qualified and activated only after the release commits).
 			() =>
 				runStreaming(
-					[bun, 'build', '--compile', '--minify', 'scripts/update-self/main.ts', '--define', 'YOAL_UPDATER_BUILD="host-build"', '--outfile', 'scripts/update-self/dist/yoal-updated'],
+					[
+						bun,
+						existsSync(join(repoDir, 'scripts', 'build-executable.ts')) ? 'scripts/build-executable.ts' : 'build',
+						...(existsSync(join(repoDir, 'scripts', 'build-executable.ts'))
+							? ['scripts/update-self/main.ts', '--define', 'YOAL_UPDATER_BUILD="host-build"', '--outfile', 'scripts/update-self/dist/yoal-updated']
+							: ['--compile', '--minify', 'scripts/update-self/main.ts', '--define', 'YOAL_UPDATER_BUILD="host-build"', '--outfile', 'scripts/update-self/dist/yoal-updated']),
+					],
 					{ cwd: repoDir },
 				),
 		];
@@ -913,6 +932,15 @@ const host: Host = {
 			await jobs[0]!();
 			await runBuildJobs(jobs.slice(1), limit);
 		}
+		// Prune build intermediates and dev dependencies (~800+ MB) so source-built releases stay lean.
+		rmSync(join(repoDir, 'apps', 'docs'), { recursive: true, force: true });
+		rmSync(join(repoDir, 'apps', 'site'), { recursive: true, force: true });
+		rmSync(join(repoDir, 'apps', 'usage'), { recursive: true, force: true });
+		rmSync(join(repoDir, 'spikes'), { recursive: true, force: true });
+		rmSync(join(repoDir, 'apps', 'control-plane', '.svelte-kit'), { recursive: true, force: true });
+		rmSync(join(repoDir, 'node_modules'), { recursive: true, force: true });
+		rmSync(join(repoDir, 'apps', 'control-plane', 'node_modules'), { recursive: true, force: true });
+		await runStreaming([bun, 'install', '--frozen-lockfile', '--production', '--omit=peer'], { cwd: repoDir });
 	},
 
 	/**
@@ -1086,25 +1114,54 @@ const host: Host = {
 	readyz: async (timeoutMs) => (await pollProbe(() => readyzOnce(SOCKETS.public, probeOptions()), timeoutMs)).ok,
 
 	// ------------------------------------------------ signed releases (CI-built artifacts)
-	async listReleases(repo): Promise<PublishedRelease[]> {
-		// 100 (the API maximum) so the newest stable release stays in view behind many canaries.
-		const response = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=100`, {
+	async latestStableRelease(repo): Promise<PublishedRelease | null> {
+		const response = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
 			headers: githubHeaders('application/vnd.github+json'),
 			signal: AbortSignal.timeout(20_000),
 		});
-		if (!response.ok) throw new UpdateError(`GitHub ${response.status} listing releases of ${repo}`);
-		const body = (await response.json()) as {
+		if (response.status === 404) return null;
+		if (!response.ok) throw new UpdateError(`GitHub ${response.status} reading latest release of ${repo}`);
+		const release = (await response.json()) as {
 			tag_name: string;
 			draft: boolean;
 			prerelease: boolean;
 			assets: { name: string; browser_download_url: string; size: number }[];
-		}[];
-		return body.map((release) => ({
+		};
+		return {
 			tag: release.tag_name,
 			draft: release.draft,
 			prerelease: release.prerelease,
 			assets: release.assets.map((asset) => ({ name: asset.name, url: asset.browser_download_url, size: asset.size })),
-		}));
+		};
+	},
+	async listReleases(repo): Promise<PublishedRelease[]> {
+		const fetchPage = async (perPage: number): Promise<PublishedRelease[]> => {
+			const response = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=${perPage}`, {
+				headers: githubHeaders('application/vnd.github+json'),
+				signal: AbortSignal.timeout(20_000),
+			});
+			if (!response.ok) throw new UpdateError(`GitHub ${response.status} listing releases of ${repo}`);
+			const body = (await response.json()) as {
+				tag_name: string;
+				draft: boolean;
+				prerelease: boolean;
+				assets: { name: string; browser_download_url: string; size: number }[];
+			}[];
+			return body.map((release) => ({
+				tag: release.tag_name,
+				draft: release.draft,
+				prerelease: release.prerelease,
+				assets: release.assets.map((asset) => ({ name: asset.name, url: asset.browser_download_url, size: asset.size })),
+			}));
+		};
+		// Start with a small page (15 releases) to avoid downloading ~1 MB of GitHub release JSON on
+		// every check; fall back to 100 only when no signed release appeared in the newest 15.
+		const recent = await fetchPage(15);
+		const hasSigned = recent.some(
+			(r) => !r.draft && r.assets.some((a) => a.name === 'manifest.json') && r.assets.some((a) => a.name === 'manifest.json.sig'),
+		);
+		if (hasSigned || recent.length < 15) return recent;
+		return fetchPage(100);
 	},
 	async fetchBytes(url) {
 		const response = await fetch(url, { headers: { 'User-Agent': 'yoal-update-self' }, signal: AbortSignal.timeout(30_000) });
@@ -1122,7 +1179,11 @@ const host: Host = {
 		return stats;
 	},
 	async extract(archive, dest) {
-		run(['tar', '-xzf', archive, '-C', dest, '--no-same-owner'], { quiet: true });
+		const hasPigz = run(['sh', '-c', 'command -v pigz'], { quiet: true, allowFailure: true }).code === 0;
+		const cmd = hasPigz
+			? ['tar', '--use-compress-program=pigz', '-xf', archive, '-C', dest, '--no-same-owner']
+			: ['tar', '-xzf', archive, '-C', dest, '--no-same-owner'];
+		run(cmd, { quiet: true });
 	},
 	sha256: (path) => sha256File(path),
 	trustedKeys: () => loadTrustedKeys(join(ETC_DIR, 'updater', 'keys')),
@@ -1297,12 +1358,15 @@ async function main(): Promise<number> {
 	}
 
 	preflight();
-	try {
-		ensureTriggerUnits();
-	} catch (error) {
-		host.warn(`could not install the dashboard trigger units: ${(error as Error).message}`);
+	// `check` and `plan` are read-only queries; skip mutating systemd units/keys for them.
+	if (command !== 'check' && command !== 'plan') {
+		try {
+			ensureTriggerUnits();
+		} catch (error) {
+			host.warn(`could not install the dashboard trigger units: ${(error as Error).message}`);
+		}
+		ensurePushKeys();
 	}
-	ensurePushKeys();
 
 	if (command === 'check') {
 		const result: CheckResult = await updater.check({

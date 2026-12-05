@@ -1,6 +1,12 @@
-import { unzipSync, zipSync } from 'fflate';
+import { unzipSync } from 'fflate';
 import { promisify } from 'node:util';
-import { constants as zlibConstants, brotliCompress, gzip } from 'node:zlib';
+import {
+	constants as zlibConstants,
+	brotliCompress,
+	crc32 as zlibCrc32,
+	deflateRaw,
+	gzip,
+} from 'node:zlib';
 import { limits } from '@yoal/contracts';
 import { ValidationError } from './errors.ts';
 import { sha256Hex } from './util.ts';
@@ -39,6 +45,137 @@ const STORED_EXTENSIONS = new Set([
 ]);
 const brotliAsync = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
+const deflateRawAsync = promisify(deflateRaw);
+const COMPRESS_CONCURRENCY = 16;
+
+function fastCrc32(data: Uint8Array): number {
+	return (typeof Bun !== 'undefined' ? Bun.hash.crc32(data) : zlibCrc32(data)) >>> 0;
+}
+
+/**
+ * Extract the raw deflate stream from a standard RFC 1952 gzip buffer (`FLG === 0`, 10-byte header
+ * + 8-byte trailer), avoiding a duplicate deflate pass for files we already gzipped.
+ */
+function rawDeflateFromGzip(gz: Uint8Array): Uint8Array | null {
+	if (gz.byteLength >= 18 && gz[0] === 0x1f && gz[1] === 0x8b && gz[2] === 0x08 && gz[3] === 0) {
+		return gz.subarray(10, gz.byteLength - 8);
+	}
+	return null;
+}
+
+interface PreparedZipRecord {
+	name: Buffer;
+	method: number;
+	crc: number;
+	compressedSize: number;
+	uncompressedSize: number;
+	payload: Buffer;
+	offset: number;
+}
+
+/**
+ * Assemble a standard ZIP archive using native async `deflateRaw` (libuv threadpool) + hardware
+ * SIMD CRC32 so building a large release never blocks the control-plane event loop.
+ */
+async function buildZipAsync(
+	items: ReadonlyArray<{ path: string; data: Uint8Array; rawDeflate?: Uint8Array | null; store?: boolean }>,
+): Promise<Uint8Array> {
+	const results = new Array<PreparedZipRecord>(items.length);
+	let next = 0;
+	const workers = Math.min(COMPRESS_CONCURRENCY, items.length);
+	await Promise.all(
+		Array.from({ length: workers }, async () => {
+			while (true) {
+				const i = next++;
+				if (i >= items.length) break;
+				const item = items[i]!;
+				const data = Buffer.from(item.data.buffer, item.data.byteOffset, item.data.byteLength);
+				const crc = fastCrc32(data);
+				let method = 0;
+				let payload = data;
+				if (!item.store && data.byteLength > 0) {
+					const deflated = item.rawDeflate
+						? Buffer.from(item.rawDeflate.buffer, item.rawDeflate.byteOffset, item.rawDeflate.byteLength)
+						: await deflateRawAsync(data, { level: 6 });
+					if (deflated.byteLength < data.byteLength) {
+						method = 8;
+						payload = deflated;
+					}
+				}
+				results[i] = {
+					name: Buffer.from(item.path, 'utf8'),
+					method,
+					crc,
+					compressedSize: payload.byteLength,
+					uncompressedSize: data.byteLength,
+					payload,
+					offset: 0,
+				};
+			}
+		}),
+	);
+
+	let totalSize = 22; // EOCD
+	for (const r of results) totalSize += 30 + r.name.byteLength + r.compressedSize + 46 + r.name.byteLength;
+	const out = Buffer.allocUnsafe(totalSize);
+	let pos = 0;
+
+	for (const r of results) {
+		r.offset = pos;
+		out.writeUInt32LE(0x04034b50, pos);
+		out.writeUInt16LE(20, pos + 4);
+		out.writeUInt16LE(0x0800, pos + 6); // UTF-8 filename
+		out.writeUInt16LE(r.method, pos + 8);
+		out.writeUInt16LE(0, pos + 10); // mod time
+		out.writeUInt16LE(0x0021, pos + 12); // mod date (1980-01-01)
+		out.writeUInt32LE(r.crc, pos + 14);
+		out.writeUInt32LE(r.compressedSize, pos + 18);
+		out.writeUInt32LE(r.uncompressedSize, pos + 22);
+		out.writeUInt16LE(r.name.byteLength, pos + 26);
+		out.writeUInt16LE(0, pos + 28);
+		pos += 30;
+		r.name.copy(out, pos);
+		pos += r.name.byteLength;
+		r.payload.copy(out, pos);
+		pos += r.compressedSize;
+	}
+
+	const centralOffset = pos;
+	for (const r of results) {
+		out.writeUInt32LE(0x02014b50, pos);
+		out.writeUInt16LE(0x0314, pos + 4); // Unix, version 2.0
+		out.writeUInt16LE(20, pos + 6);
+		out.writeUInt16LE(0x0800, pos + 8);
+		out.writeUInt16LE(r.method, pos + 10);
+		out.writeUInt16LE(0, pos + 12);
+		out.writeUInt16LE(0x0021, pos + 14);
+		out.writeUInt32LE(r.crc, pos + 16);
+		out.writeUInt32LE(r.compressedSize, pos + 20);
+		out.writeUInt32LE(r.uncompressedSize, pos + 24);
+		out.writeUInt16LE(r.name.byteLength, pos + 28);
+		out.writeUInt16LE(0, pos + 30);
+		out.writeUInt16LE(0, pos + 32);
+		out.writeUInt16LE(0, pos + 34);
+		out.writeUInt16LE(0, pos + 36);
+		out.writeUInt32LE((0o100644 << 16) >>> 0, pos + 38);
+		out.writeUInt32LE(r.offset, pos + 42);
+		pos += 46;
+		r.name.copy(out, pos);
+		pos += r.name.byteLength;
+	}
+
+	const centralSize = pos - centralOffset;
+	out.writeUInt32LE(0x06054b50, pos);
+	out.writeUInt16LE(0, pos + 4);
+	out.writeUInt16LE(0, pos + 6);
+	out.writeUInt16LE(results.length, pos + 8);
+	out.writeUInt16LE(results.length, pos + 10);
+	out.writeUInt32LE(centralSize, pos + 12);
+	out.writeUInt32LE(centralOffset, pos + 16);
+	out.writeUInt16LE(0, pos + 20);
+
+	return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
+}
 
 /** Reject traversal, absolute paths, NULs and duplicates before anything touches disk. */
 export function normalizePath(path: string): string {
@@ -132,51 +269,81 @@ export async function buildArtifact(
 	const entries = [...inputEntries].sort((a, b) => a.path.localeCompare(b.path));
 	const sizeBytes = validateEntries(entries, options.maxBytes ?? limits.artifactBytes);
 
-	const files: Record<string, Uint8Array> = {};
+	// Decide deterministically (in sorted order) which entries qualify for the precompression budget,
+	// then run brotli + gzip concurrently across the libuv threadpool instead of one file at a time.
 	let precompressBudget = MAX_PRECOMPRESS_TOTAL;
-	let precompressed = false;
 	let totalCompressed = 0;
+	const shouldPrecompress = new Array<boolean>(entries.length);
+	const precompressIndices: number[] = [];
 
-	for (const entry of entries) {
-		files[entry.path] = entry.data;
+	for (let i = 0; i < entries.length; i++) {
+		const entry = entries[i]!;
 		const extension = extensionOf(entry.path);
-		if (
+		const eligible =
 			options.precompress !== false &&
-			extension &&
+			Boolean(extension) &&
 			TEXT_EXTENSIONS.has(extension) &&
 			entry.data.byteLength <= MAX_PRECOMPRESS_FILE &&
 			entry.data.byteLength <= precompressBudget &&
 			!entry.path.endsWith('.br') &&
-			!entry.path.endsWith('.gz')
-		) {
-			const [br, gz] = await Promise.all([
-				brotliAsync(entry.data, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5 } }),
-				gzipAsync(entry.data, { level: 6 }),
-			]);
-			files[`${entry.path}.br`] = new Uint8Array(br);
-			files[`${entry.path}.gz`] = new Uint8Array(gz);
+			!entry.path.endsWith('.gz');
+		shouldPrecompress[i] = eligible;
+		if (eligible) {
 			precompressBudget -= entry.data.byteLength;
 			totalCompressed += entry.data.byteLength;
-			precompressed = true;
+			precompressIndices.push(i);
 		}
 	}
 
-	const manifest: ManifestFile[] = entries.map((entry) => ({
-		path: entry.path,
-		size: entry.data.byteLength,
-		sha256: sha256Hex(entry.data),
-		precompressed: files[`${entry.path}.br`] !== undefined,
-	}));
+	const brByIndex = new Array<Uint8Array | undefined>(entries.length);
+	const gzByIndex = new Array<Uint8Array | undefined>(entries.length);
+
+	if (precompressIndices.length > 0) {
+		let next = 0;
+		const workers = Math.min(COMPRESS_CONCURRENCY, precompressIndices.length);
+		await Promise.all(
+			Array.from({ length: workers }, async () => {
+				while (true) {
+					const pos = next++;
+					if (pos >= precompressIndices.length) break;
+					const idx = precompressIndices[pos]!;
+					const data = entries[idx]!.data;
+					const [br, gz] = await Promise.all([
+						brotliAsync(data, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5 } }),
+						gzipAsync(data, { level: 6 }),
+					]);
+					brByIndex[idx] = new Uint8Array(br.buffer, br.byteOffset, br.byteLength);
+					gzByIndex[idx] = new Uint8Array(gz.buffer, gz.byteOffset, gz.byteLength);
+				}
+			}),
+		);
+	}
+
+	const manifest: ManifestFile[] = new Array(entries.length);
+	const zipItems: Array<{ path: string; data: Uint8Array; rawDeflate?: Uint8Array | null; store?: boolean }> = [];
+
+	for (let i = 0; i < entries.length; i++) {
+		const entry = entries[i]!;
+		const br = brByIndex[i];
+		const gz = gzByIndex[i];
+		manifest[i] = {
+			path: entry.path,
+			size: entry.data.byteLength,
+			sha256: sha256Hex(entry.data),
+			precompressed: br !== undefined,
+		};
+		zipItems.push({
+			path: entry.path,
+			data: entry.data,
+			rawDeflate: gz ? rawDeflateFromGzip(gz) : null,
+			store: STORED_EXTENSIONS.has(extensionOf(entry.path).toLowerCase()),
+		});
+		if (br) zipItems.push({ path: `${entry.path}.br`, data: br, store: true });
+		if (gz) zipItems.push({ path: `${entry.path}.gz`, data: gz, store: true });
+	}
 
 	const sha256 = sha256Hex(JSON.stringify(manifest));
-	const zip = zipSync(
-		Object.fromEntries(
-			Object.entries(files).map(([path, data]) => [
-				path,
-				[data, { level: STORED_EXTENSIONS.has(extensionOf(path).toLowerCase()) ? 0 : 6 }] as const,
-			]),
-		) as Parameters<typeof zipSync>[0],
-	);
+	const zip = await buildZipAsync(zipItems);
 
 	return {
 		zip,
@@ -184,7 +351,7 @@ export async function buildArtifact(
 		sizeBytes,
 		fileCount: entries.length,
 		manifest,
-		precompressed: precompressed && totalCompressed > 0,
+		precompressed: precompressIndices.length > 0 && totalCompressed > 0,
 	};
 }
 

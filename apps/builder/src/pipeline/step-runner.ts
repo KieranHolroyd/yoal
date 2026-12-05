@@ -13,7 +13,9 @@ import type {
 	PipelineStepReport,
 	PipelineStepSpec,
 } from '@yoal/contracts';
-import { evaluateCondition, interpolate, interpolateValue, parsePipelineActionRef, PIPELINE_DEFAULT_IMAGE } from '@yoal/contracts';
+import { evaluateCondition, interpolate, interpolateValue } from '@yoal/contracts/pipeline-expr';
+import { PIPELINE_DEFAULT_IMAGE } from '@yoal/contracts/pipeline';
+import { parsePipelineActionRef } from '@yoal/contracts/pipeline-workflow';
 import { runAction, type ActionHost } from './actions.ts';
 import type { JobApi } from './client.ts';
 import { PROTECTED_ENV_NAMES, WorkflowCommandProcessor, parseKeyValueFile, parsePathFile } from './commands.ts';

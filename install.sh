@@ -23,7 +23,7 @@
 set -eu
 
 REPO="${YOAL_REPO:-KieranHolroyd/yoal}"
-BUN_VERSION="${YOAL_BUN_VERSION:-1.4.0}"
+BUN_VERSION="${YOAL_BUN_VERSION:-1.4.4}"
 OPT_DIR="${YOAL_OPT_DIR:-/opt/yoal}"
 BUN_DIR="${YOAL_BUN_DIR:-$OPT_DIR/runtime}"
 BUN="$BUN_DIR/bin/bun"
@@ -100,8 +100,10 @@ TAG=""
 if [ -n "${YOAL_SOURCE_DIR:-}" ]; then
 	[ -f "$YOAL_SOURCE_DIR/scripts/install/main.ts" ] || die "YOAL_SOURCE_DIR does not look like Yoal"
 	SRC="$YOAL_SOURCE_DIR"
+	DOWNLOADED_SOURCE=0
 	say "using source at $SRC"
 else
+	DOWNLOADED_SOURCE=1
 	if [ -n "${YOAL_REF:-}" ]; then
 		REF="$YOAL_REF"
 	elif [ "$CHANNEL" = "canary" ]; then
@@ -109,12 +111,12 @@ else
 	else
 		say "finding the newest stable release of $REPO"
 		if [ -n "${YOAL_GITHUB_TOKEN:-}" ]; then
-			latest="$(curl -fsSL --retry 3 --retry-delay 2 \
+			latest="$(curl -fsSL --compressed --retry 3 --retry-delay 2 \
 				-H "Authorization: Bearer $YOAL_GITHUB_TOKEN" \
 				-H "Accept: application/vnd.github+json" \
 				"https://api.github.com/repos/$REPO/releases/latest")" || latest=""
 		else
-			latest="$(curl -fsSL --retry 3 --retry-delay 2 \
+			latest="$(curl -fsSL --compressed --retry 3 --retry-delay 2 \
 				-H "Accept: application/vnd.github+json" \
 				"https://api.github.com/repos/$REPO/releases/latest")" || latest=""
 		fi
@@ -144,6 +146,7 @@ fi
 
 # --- hand over ------------------------------------------------------------
 export YOAL_SOURCE_DIR="$SRC"
+export YOAL_INSTALL_DOWNLOADED_SOURCE="$DOWNLOADED_SOURCE"
 export YOAL_REPO="$REPO"
 export YOAL_INSTALL_CHANNEL="$CHANNEL"
 export YOAL_SOURCE_REF="$TRACK_REF"

@@ -59,7 +59,7 @@ describe('yoal-helper unit', () => {
 
 		calls.length = 0;
 		expect(ensureHelper(options)).toBe(false);
-		expect(calls).toEqual(['systemctl daemon-reload', `systemctl enable ${HELPER_UNIT}`, `systemctl restart ${HELPER_UNIT}`]);
+		expect(calls).toEqual([`systemctl enable ${HELPER_UNIT}`, `systemctl restart ${HELPER_UNIT}`]);
 	});
 
 	test('exports the env path used by the unit', () => {

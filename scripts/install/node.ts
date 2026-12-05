@@ -18,9 +18,9 @@
  * installed; it is never fetched while an app runs. Old versions stay on disk for rollback.
  */
 import { existsSync, lstatSync, mkdirSync, readlinkSync, renameSync, rmSync, symlinkSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { writeResponseBody } from '../update-self/download.ts';
 
 /**
  * Pinned release: the current Active LTS. Bump deliberately, with both digests from
@@ -104,11 +104,8 @@ export async function ensureNode(options: EnsureNodeOptions): Promise<EnsureNode
 	}
 
 	log(`downloading Node.js ${version} from ${url}`);
-	const response = await (options.fetch ?? fetch)(url);
+	const response = await (options.fetch ?? fetch)(url, { signal: AbortSignal.timeout(10 * 60_000) });
 	if (!response.ok) throw new Error(`Node.js download failed: HTTP ${response.status} from ${url}`);
-	const body = new Uint8Array(await response.arrayBuffer());
-	const actual = createHash('sha256').update(body).digest('hex');
-	if (actual !== expected) throw new Error(`Node.js download digest mismatch: expected ${expected}, got ${actual}`);
 
 	mkdirSync(destDir, { recursive: true, mode: 0o755 });
 	const tarball = join(tmpdir(), `yoal-node-${version}-${process.pid}.tar.gz`);
@@ -116,7 +113,11 @@ export async function ensureNode(options: EnsureNodeOptions): Promise<EnsureNode
 	const partial = join(destDir, `.${version}.partial`);
 	rmSync(partial, { recursive: true, force: true });
 	try {
-		await Bun.write(tarball, body);
+		// Stream directly to disk while computing SHA-256 in one pass (bounded memory).
+		const stats = await writeResponseBody(response, tarball);
+		if (stats.sha256 !== expected) {
+			throw new Error(`Node.js download digest mismatch: expected ${expected}, got ${stats.sha256}`);
+		}
 		mkdirSync(partial, { recursive: true, mode: 0o755 });
 		if (run(['tar', '-xzf', tarball, '-C', partial, '--strip-components=1', '--no-same-owner']) !== 0)
 			throw new Error('Could not extract the Node.js tarball (tar failed)');

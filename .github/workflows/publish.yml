@@ -215,56 +215,77 @@ jobs:
         working-directory: repo
         run: |
           bun install --frozen-lockfile
-          bun run --cwd apps/control-plane build
-          bun run --cwd apps/agent build
-          bun run --cwd apps/cli build
-          bun run --cwd apps/helper build
+          bun run --cwd apps/control-plane build &
+          p1=$!
+          bun run --cwd apps/agent build &
+          p2=$!
+          bun run --cwd apps/cli build &
+          p3=$!
+          bun run --cwd apps/helper build &
+          p4=$!
+          wait $p1 $p2 $p3 $p4
 
-      # Dashboard node updates (D99) install only these two binaries on workers, so they ship as
+      # Stage top-level release payloads directly (avoid duplicate copies inside repo/apps/*/dist).
+      - name: Stage release executables
+        working-directory: repo
+        run: |
+          mkdir -p ../agent ../helper ../cli ../updater
+          mv apps/agent/dist/yoal-agent ../agent/yoal-agent
+          ln -sfn yoal-agent ../agent/yoal-builder
+          ln -sfn yoal-agent ../agent/yoal-storage
+          mv apps/helper/dist/yoal-helper ../helper/yoal-helper
+          mv apps/cli/dist/yoal.js ../cli/yoal.js
+          chmod 0755 ../agent/yoal-agent ../helper/yoal-helper
+          chmod 0644 ../cli/yoal.js
+
+      # Dashboard node updates (D99) install only these two executables on workers, so they ship as
       # their own small bundle instead of the full release tarball. Exactly two entries, no paths:
       # the helper on the node refuses anything else.
       - name: Package the node bundle
-        working-directory: repo
         run: |
           stage="$(mktemp -d)"
-          install -m 0755 apps/agent/dist/yoal-agent apps/helper/dist/yoal-helper "$stage/"
-          tar -czf "../yoal-node-${VERSION}-linux-${{ matrix.arch }}.tar.gz" -C "$stage" yoal-agent yoal-helper
-          tar -tzf "../yoal-node-${VERSION}-linux-${{ matrix.arch }}.tar.gz"
-          ls -l ../yoal-node-*.tar.gz
+          install -m 0755 agent/yoal-agent helper/yoal-helper "$stage/"
+          gz='gzip -9'
+          command -v pigz >/dev/null && gz='pigz -9'
+          tar --use-compress-program="$gz" -cf "yoal-node-${VERSION}-linux-${{ matrix.arch }}.tar.gz" -C "$stage" yoal-agent yoal-helper
+          tar -tzf "yoal-node-${VERSION}-linux-${{ matrix.arch }}.tar.gz"
+          ls -lh yoal-node-*.tar.gz
 
-      - name: Compile the stage-0 updater
+      - name: Build the stage-0 updater
         working-directory: repo
         run: |
-          bun build --compile --minify scripts/update-self/main.ts \
+          bun scripts/build-executable.ts scripts/update-self/main.ts \
             --define "YOAL_UPDATER_BUILD=\"${GITHUB_SHA::12}\"" \
             --outfile ../updater/yoal-updated
-          ../updater/yoal-updated --version
+          YOAL_BUN_BIN="$(command -v bun)" ../updater/yoal-updated --version
 
       # Ship only what runs: build tooling (vite, svelte-check, eslint, drizzle-kit, ...) and the
       # SvelteKit build intermediates stay in CI. Done before the canary, so the canary boots
       # exactly the tree hosts install.
-      # A host never installs the docs site, the usage collector or the spikes, so they must not
-      # pull dependencies into the production tree either. Drop them once the apps are built, then
-      # install production deps only. Peer trees are omitted too: the peers that would otherwise
-      # be materialised here (svelte, vite, typescript, drizzle-kit, ...) are build tooling, not
-      # runtime dependencies of the shipped server. The canary below boots this exact tree.
+      # A host never installs the docs site, the marketing site, the usage collector or the spikes,
+      # so they must not pull dependencies into the production tree either. Drop them once the apps
+      # are built, then install production deps only. Peer trees are omitted too: the peers that
+      # would otherwise be materialised here (svelte, vite, typescript, drizzle-kit, ...) are build
+      # tooling, not runtime dependencies of the shipped server. The canary below boots this exact tree.
       - name: Prune to production dependencies
         working-directory: repo
         run: |
-          rm -rf apps/docs apps/usage spikes
+          rm -rf apps/docs apps/site apps/usage spikes
           find . -name node_modules -type d -prune -exec rm -rf {} +
           rm -rf apps/control-plane/.svelte-kit
           bun install --frozen-lockfile --production --omit=peer
-          # Source maps are build output: the shipped server and packages never read them.
-          find node_modules -name '*.map' -type f -delete
+          # Source maps and docs/types are build artifacts: the shipped server never reads them.
+          find node_modules -type f \( -name '*.map' -o -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' \) -delete
+          find apps/control-plane/build -name '*.map' -type f -delete
           du -sh node_modules .
 
       - name: Canary under the production sandbox
         run: sudo env BUN_BIN="$(command -v bun)" repo/scripts/release/ci-canary.sh repo
 
       # Same gzip format hosts already unpack; pigz just compresses on every core. Everything a
-      # host never reads at runtime (docs, tests, source maps, spikes, examples) stays in CI. The
-      # helper source is kept: the shipped installer script imports it for the opt-in k3s component.
+      # host never reads at runtime (docs, tests, source maps, spikes, examples, already-bundled
+      # app sources) stays in CI. The helper source is kept: the shipped installer script imports
+      # it for the opt-in k3s component.
       - name: Package
         run: |
           gz='gzip -9'
@@ -274,6 +295,7 @@ jobs:
             --exclude='repo/.git' \
             --exclude='repo/.github' \
             --exclude='repo/.githooks' \
+            --exclude='repo/.claude' \
             --exclude='repo/docs' \
             --exclude='repo/research_notes' \
             --exclude='repo/reports' \
@@ -281,31 +303,51 @@ jobs:
             --exclude='repo/local-examples' \
             --exclude='repo/tests' \
             --exclude='repo/docker' \
+            --exclude='repo/deploy' \
+            --exclude='repo/floorplan' \
             --exclude='repo/spikes' \
             --exclude='repo/crates' \
             --exclude='repo/apps/docs' \
+            --exclude='repo/apps/site' \
             --exclude='repo/apps/usage' \
+            --exclude='repo/apps/builder' \
+            --exclude='repo/apps/identity' \
+            --exclude='repo/apps/control-plane/src' \
+            --exclude='repo/apps/control-plane/static' \
             --exclude='repo/apps/control-plane/tests' \
             --exclude='repo/apps/control-plane/.svelte-kit' \
             --exclude='repo/apps/agent/src' \
+            --exclude='repo/apps/agent/dist' \
             --exclude='repo/apps/cli/src' \
+            --exclude='repo/apps/cli/dist' \
+            --exclude='repo/apps/helper/dist' \
+            --exclude='repo/packages/docs' \
+            --exclude='repo/packages/mail' \
+            --exclude='repo/packages/studio' \
+            --exclude='repo/packages/function-bindings' \
             --exclude='repo/scripts/dev' \
             --exclude='repo/scripts/e2e' \
             --exclude='*.test.ts' \
             --exclude='*.test.tsx' \
             --exclude='*.map' \
-            --exclude='README.md' \
+            --exclude='repo/README.md' \
+            --exclude='repo/LANE-*.md' \
+            --exclude='repo/pnpm-lock.yaml' \
+            --exclude='repo/bun.lock' \
             --exclude='repo/node_modules/.old_modules-*' \
             --exclude='repo/node_modules/.cache' \
-            repo updater caddy litestream
+            repo agent helper cli updater caddy litestream
           tar -tzf "yoal-${VERSION}-linux-${{ matrix.arch }}.tar.gz" > "$RUNNER_TEMP/entries.txt"
           grep -qx 'repo/apps/control-plane/build/index.js' "$RUNNER_TEMP/entries.txt"
           # scripts/install/kubernetes.ts imports this source at update time, on every host.
           grep -qx 'repo/apps/helper/src/kubernetes-component.ts' "$RUNNER_TEMP/entries.txt"
+          grep -qx 'agent/yoal-agent' "$RUNNER_TEMP/entries.txt"
+          grep -qx 'helper/yoal-helper' "$RUNNER_TEMP/entries.txt"
+          grep -qx 'cli/yoal.js' "$RUNNER_TEMP/entries.txt"
           grep -qx 'updater/yoal-updated' "$RUNNER_TEMP/entries.txt"
           grep -qx 'caddy/caddy' "$RUNNER_TEMP/entries.txt"
           grep -qx 'litestream/litestream' "$RUNNER_TEMP/entries.txt"
-          ls -l yoal-*.tar.gz
+          ls -lh yoal-*.tar.gz
 
       # The tarballs are already compressed; zipping them again only costs time.
       - uses: actions/upload-artifact@v4

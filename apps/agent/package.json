@@ -7,7 +7,7 @@
 		"dev": "bun --watch src/main.ts",
 		"check": "tsc -p . --noEmit",
 		"test": "bun test",
-		"build": "bun build --compile --minify --outfile dist/yoal-agent src/main.ts"
+		"build": "bun ../../scripts/build-executable.ts src/main.ts --outfile dist/yoal-agent"
 	},
 	"dependencies": {
 		"@yoal/builder": "workspace:*",

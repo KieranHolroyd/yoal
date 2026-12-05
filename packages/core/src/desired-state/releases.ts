@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { deployments, releases, workloads } from '@yoal/db';
 import {
 	parseWorkloadReplicaId,
@@ -15,23 +15,31 @@ import { DesiredStatePart } from './context.ts';
 export class ReleaseState extends DesiredStatePart {
 	/** A process worker has no route, but the node running it still needs its active releases. */
 	addWorkerReleases(projectId: string, releaseShas: Set<string>): void {
-		for (const deployment of this.ctx.db
-			.select({ releaseId: deployments.releaseId })
+		for (const row of this.ctx.db
+			.select({ sha256: releases.sha256 })
 			.from(deployments)
+			.innerJoin(releases, eq(releases.id, deployments.releaseId))
 			.where(and(eq(deployments.projectId, projectId), eq(deployments.status, 'active')))
 			.all()) {
-			const release = this.ctx.db
-				.select({ sha256: releases.sha256 })
-				.from(releases)
-				.where(eq(releases.id, deployment.releaseId))
-				.get();
-			if (release) releaseShas.add(release.sha256);
+			releaseShas.add(row.sha256);
 		}
 	}
 
 	/** Each release this node holds, with a presigned URL to fetch it. */
 	async releaseSpecs(releaseShas: Set<string>): Promise<DesiredState['releases']> {
-		const releaseRows = this.ctx.db.select().from(releases).all().filter((row) => releaseShas.has(row.sha256));
+		if (releaseShas.size === 0) return [];
+		const releaseRows = this.ctx.db
+			.select({
+				sha256: releases.sha256,
+				sizeBytes: releases.sizeBytes,
+				fileCount: releases.fileCount,
+				precompressed: releases.precompressed,
+				objectKey: releases.objectKey,
+			})
+			.from(releases)
+			.where(inArray(releases.sha256, [...releaseShas]))
+			.orderBy(sql`releases.rowid`)
+			.all();
 		return Promise.all(
 			releaseRows.map(async (release) => ({
 				sha256: release.sha256,
@@ -67,7 +75,13 @@ export class ReleaseState extends DesiredStatePart {
 		// materialised here, so the agent never has to guess whether a missing field means "off"
 		// or "today's value": off has no field, on has one.
 		const specs = new Map<string, ReturnType<typeof workloadSpecSchema.parse>>();
-		for (const row of this.ctx.db.select({ id: workloads.id, specJson: workloads.specJson }).from(workloads).all()) {
+		const workloadIds = [...new Set(all.map((workload) => parseWorkloadReplicaId(workload.id).workloadId))];
+		if (workloadIds.length === 0) return all;
+		for (const row of this.ctx.db
+			.select({ id: workloads.id, specJson: workloads.specJson })
+			.from(workloads)
+			.where(inArray(workloads.id, workloadIds))
+			.all()) {
 			const parsed = workloadSpecSchema.safeParse(parseJson<unknown>(row.specJson, null));
 			if (parsed.success) specs.set(row.id, parsed.data);
 		}

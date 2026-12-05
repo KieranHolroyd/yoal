@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
-import { crc32, inflateRawSync } from 'node:zlib';
+import { inflateRawSync } from 'node:zlib';
 import { limits, type DesiredState, type ReleaseSpec } from '@yoal/contracts';
 import { isProductionRoute } from './caddy-config.ts';
 
@@ -33,6 +33,10 @@ const DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const PROJECT_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
+const DOWNLOAD_FLUSH_BYTES = 4 * 1024 * 1024;
+const EXTRACT_CONCURRENCY = 16;
+const LARGE_ENTRY_BYTES = 2 * 1024 * 1024;
+const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true });
 
 /**
  * Stream a response body to disk with bounded memory, stopping as soon as it exceeds `maxBytes`.
@@ -53,13 +57,18 @@ export async function downloadToFile(
 
 	const sink = Bun.file(path).writer();
 	let written = 0;
+	let buffered = 0;
 	try {
 		for await (const chunk of response.body) {
 			written += chunk.byteLength;
 			if (written > maxBytes) throw new ReleaseError(`Release archive ${label} exceeds the size limit`);
 			sink.write(chunk);
-			// Let the sink drain so a fast network never buffers the whole archive in memory.
-			await sink.flush();
+			buffered += chunk.byteLength;
+			// Flush in 4 MiB batches: keeps memory bounded while avoiding a syscall per 16 KiB packet.
+			if (buffered >= DOWNLOAD_FLUSH_BYTES) {
+				await sink.flush();
+				buffered = 0;
+			}
 		}
 	} finally {
 		await sink.end();
@@ -218,11 +227,23 @@ async function extractFromSource(
 		throw new ReleaseError(`Zip has too many entries (${totalEntries})`);
 	if (cdOffset + cdSize > source.size) throw new ReleaseError('Zip central directory is out of bounds');
 
+	interface ParsedZipEntry {
+		entryPath: string;
+		target: string;
+		method: number;
+		crc: number;
+		compressedSize: number;
+		uncompressedSize: number;
+		localOffset: number;
+		executable: boolean;
+	}
+
 	const central = await source.read(cdOffset, cdSize);
 	let cursor = 0;
 	let files = 0;
-	let totalBytes = 0;
 	const seen = new Set<string>();
+	const entries: ParsedZipEntry[] = [];
+	const dirsToCreate = new Set<string>();
 
 	for (let index = 0; index < totalEntries; index++) {
 		if (cursor + 46 > central.length) throw new ReleaseError('Truncated zip central directory');
@@ -247,7 +268,7 @@ async function extractFromSource(
 		const nameBytes = central.subarray(cursor + 46, cursor + 46 + nameLength);
 		let rawName: string;
 		try {
-			rawName = new TextDecoder('utf-8', { fatal: true }).decode(nameBytes);
+			rawName = UTF8_FATAL.decode(nameBytes);
 		} catch {
 			throw new ReleaseError('Zip entry names must be valid UTF-8');
 		}
@@ -271,65 +292,115 @@ async function extractFromSource(
 		seen.add(entryPath);
 		if (++files > maxFiles) throw new ReleaseError(`Zip has more than ${maxFiles} files`);
 
-		const compressed = await readLocalData(source, localOffset, compressedSize);
+		const target = resolve(extracted, entryPath);
+		if (!target.startsWith(`${extracted}${sep}`))
+			throw new ReleaseError(`Refusing to write outside the release directory: ${entryPath}`);
+
+		// Collect every unique parent directory up to `extracted` once so we avoid per-file
+		// `mkdir` syscalls and the second full-tree chmod walk.
+		let dir = dirname(target);
+		while (dir !== extracted && !dirsToCreate.has(dir)) {
+			dirsToCreate.add(dir);
+			dir = dirname(dir);
+		}
+
+		entries.push({
+			entryPath,
+			target,
+			method,
+			crc,
+			compressedSize,
+			uncompressedSize,
+			localOffset,
+			executable: (mode & 0o111) !== 0,
+		});
+	}
+
+	// Ensure the release root and every unique subdirectory are created and world-traversable
+	// (0755) regardless of the agent's UMask=0007.
+	await fs.chmod(extracted, 0o755).catch(() => undefined);
+	if (dirsToCreate.size > 0) {
+		const sortedDirs = [...dirsToCreate].sort((a, b) => a.length - b.length);
+		for (const dir of sortedDirs) {
+			await fs.mkdir(dir, { recursive: true, mode: 0o755 });
+			await fs.chmod(dir, 0o755).catch(() => undefined);
+		}
+	}
+
+	let totalBytes = 0;
+	let firstError: unknown = null;
+
+	const extractOne = async (entry: ParsedZipEntry): Promise<void> => {
+		if (firstError) return;
+		const compressed = await readLocalData(source, entry.localOffset, entry.compressedSize);
 		let data: Buffer;
-		if (method === 0) {
-			data = Buffer.from(compressed);
+		if (entry.method === 0) {
+			data = compressed;
 		} else {
 			try {
 				data = inflateRawSync(compressed, { maxOutputLength: maxFileBytes + 1 });
 			} catch (error) {
 				throw new ReleaseError(
-					`Failed to inflate ${entryPath}: ${error instanceof Error ? error.message : String(error)}`,
+					`Failed to inflate ${entry.entryPath}: ${error instanceof Error ? error.message : String(error)}`,
 				);
 			}
 		}
 
-		if (data.length !== uncompressedSize)
-			throw new ReleaseError(`Size mismatch for ${entryPath}`);
+		if (data.length !== entry.uncompressedSize)
+			throw new ReleaseError(`Size mismatch for ${entry.entryPath}`);
 		if (data.length > maxFileBytes)
-			throw new ReleaseError(`File ${entryPath} exceeds the ${maxFileBytes}-byte limit`);
+			throw new ReleaseError(`File ${entry.entryPath} exceeds the ${maxFileBytes}-byte limit`);
 		totalBytes += data.length;
 		if (totalBytes > maxTotalBytes)
 			throw new ReleaseError(`Archive exceeds the ${maxTotalBytes}-byte uncompressed limit`);
-		if ((crc32(data) >>> 0) !== crc) throw new ReleaseError(`CRC mismatch for ${entryPath}`);
+		if ((Bun.hash.crc32(data) >>> 0) !== entry.crc)
+			throw new ReleaseError(`CRC mismatch for ${entry.entryPath}`);
 
-		const target = resolve(extracted, entryPath);
-		if (!target.startsWith(`${extracted}${sep}`))
-			throw new ReleaseError(`Refusing to write outside the release directory: ${entryPath}`);
-		await fs.mkdir(dirname(target), { recursive: true, mode: 0o755 });
-		const executable = (mode & 0o111) !== 0;
-		await fs.writeFile(target, data, { flag: 'wx', mode: executable ? 0o755 : 0o644 });
+		const fileMode = entry.executable ? 0o755 : 0o644;
+		await fs.writeFile(entry.target, data, { flag: 'wx', mode: fileMode });
+		// Agent service runs with UMask=0007; explicitly set world-read so Caddy and DynamicUser
+		// workloads can read the release without a second full-tree walk.
+		await fs.chmod(entry.target, fileMode).catch(() => undefined);
+	};
+
+	const smallEntries: ParsedZipEntry[] = [];
+	const largeEntries: ParsedZipEntry[] = [];
+	for (const entry of entries) {
+		if (entry.uncompressedSize > LARGE_ENTRY_BYTES) largeEntries.push(entry);
+		else smallEntries.push(entry);
 	}
 
-	// The agent service runs with UMask=0007 (desired-state/site keys must stay private), so every
-	// path just written is 0750/0640. Tier-2 workloads run under DynamicUser and must be able to
-	// traverse and read the release; chmod explicitly instead of widening the service umask.
-	await makeTreeWorldReadable(extracted);
+	if (smallEntries.length > 0) {
+		let nextIndex = 0;
+		const workerCount = Math.min(EXTRACT_CONCURRENCY, smallEntries.length);
+		await Promise.all(
+			Array.from({ length: workerCount }, async () => {
+				while (!firstError) {
+					const i = nextIndex++;
+					if (i >= smallEntries.length) break;
+					try {
+						await extractOne(smallEntries[i]!);
+					} catch (error) {
+						firstError ??= error;
+					}
+				}
+			}),
+		);
+	}
 
-	return { files, totalBytes };
-}
-
-async function makeTreeWorldReadable(root: string): Promise<void> {
-	const pending = [root];
-	while (pending.length > 0) {
-		const directory = pending.pop()!;
-		await fs.chmod(directory, 0o755).catch(() => undefined);
-		for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
-			const path = join(directory, entry.name);
-			if (entry.isDirectory()) {
-				pending.push(path);
-				continue;
-			}
-			if (!entry.isFile()) continue;
-			try {
-				const stat = await fs.stat(path);
-				await fs.chmod(path, stat.mode & 0o111 ? 0o755 : 0o644);
-			} catch {
-				// A file removed mid-walk is fine; extraction owns this tree.
-			}
+	// Large entries extract sequentially to keep peak memory bounded.
+	for (const entry of largeEntries) {
+		if (firstError) break;
+		try {
+			await extractOne(entry);
+		} catch (error) {
+			firstError ??= error;
 		}
 	}
+
+	if (firstError) throw firstError;
+
+	return { files, totalBytes };
 }
 
 async function readLocalData(
@@ -405,18 +476,30 @@ export class ReleaseManager {
 		// "Changing to the requested working directory failed: Permission denied".
 		await traversable(this.dataDir);
 
-		for (const name of await fs.readdir(this.tmpDir)) {
-			await fs.rm(join(this.tmpDir, name), { recursive: true, force: true }).catch(() => undefined);
+		const [tmpNames, releaseEntries] = await Promise.all([
+			fs.readdir(this.tmpDir),
+			fs.readdir(this.releasesDir, { withFileTypes: true }),
+		]);
+		const removals: Promise<unknown>[] = tmpNames.map((name) =>
+			fs.rm(join(this.tmpDir, name), { recursive: true, force: true }).catch(() => undefined),
+		);
+		const validReleases: string[] = [];
+		for (const entry of releaseEntries) {
+			if (!entry.isDirectory()) continue;
+			if (entry.name.startsWith('.tmp-')) {
+				removals.push(
+					fs.rm(join(this.releasesDir, entry.name), { recursive: true, force: true }).catch(() => undefined),
+				);
+			} else if (SHA256_PATTERN.test(entry.name)) {
+				validReleases.push(entry.name);
+			}
 		}
-		for (const entry of await fs.readdir(this.releasesDir, { withFileTypes: true })) {
-			if (entry.isDirectory() && entry.name.startsWith('.tmp-'))
-				await fs.rm(join(this.releasesDir, entry.name), { recursive: true, force: true }).catch(() => undefined);
-		}
-
-		for (const entry of await fs.readdir(this.releasesDir, { withFileTypes: true })) {
-			if (!entry.isDirectory() || !SHA256_PATTERN.test(entry.name)) continue;
-			this.sizes.set(entry.name, await directorySize(join(this.releasesDir, entry.name)));
-		}
+		await Promise.all([
+			...removals,
+			...validReleases.map(async (sha) => {
+				this.sizes.set(sha, await directorySize(join(this.releasesDir, sha)));
+			}),
+		]);
 		this.ready = true;
 	}
 
@@ -564,13 +647,17 @@ export class ReleaseManager {
 }
 
 async function directorySize(path: string): Promise<number> {
-	let total = 0;
 	const entries = await fs.readdir(path, { withFileTypes: true });
-	for (const entry of entries) {
-		const full = join(path, entry.name);
-		if (entry.isDirectory()) total += await directorySize(full);
-		else if (entry.isFile()) total += (await fs.stat(full)).size;
-	}
+	const sizes = await Promise.all(
+		entries.map(async (entry) => {
+			const full = join(path, entry.name);
+			if (entry.isDirectory()) return directorySize(full);
+			if (entry.isFile()) return (await fs.stat(full)).size;
+			return 0;
+		}),
+	);
+	let total = 0;
+	for (const size of sizes) total += size;
 	return total;
 }
 

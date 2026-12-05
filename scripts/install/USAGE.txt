@@ -71,6 +71,8 @@ Options:
   --no-clickhouse             Skip it without asking (an installed one is left in place).
   --version <label>           Release label (default: the repository VERSION file).
                               Also YOAL_VERSION.
+  --from-source               Build from source on this host instead of downloading the signed
+                              CI release artifact. Also YOAL_FROM_SOURCE=1.
   --canary                    Install the head of main and follow the canary channel (every
                               release). Default: the newest stable release, stable channel.
                               Also YOAL_CHANNEL=canary.
