@@ -568,93 +568,169 @@ export class NodeService {
 		const node = this.authenticate(token);
 		if (node.id !== input.nodeId) throw new UnauthorizedError('Node id does not match token');
 		const now = this.ctx.now();
-		if (agentTimeMs !== undefined) this.ctx.haDoctor.recordClock(node.id, agentTimeMs, now);
-		this.storeCertificate(node.id, input.nodeCertificate, now);
-		// A node that advertises `endpoints-gateway` sends its CSR here; only the public request
-		// travels and the install CA signs it (HA-PLAN H24 "Trust").
-		if (input.nodeCsr && featureEnabled(this.ctx.config, 'ENDPOINTS_GATEWAY') && (input.capabilities ?? []).includes(ENDPOINTS_GATEWAY_CAPABILITY)) {
-			try {
-				this.ctx.nodeCa.signCsr(node.id, input.nodeCsr);
-			} catch (cause) {
-				console.error(`[nodes] refused the certificate request from ${node.name}:`, (cause as Error).message);
+		const workloadIds = input.workloads?.map((item) => item.id) ?? [];
+
+		// Batch all synchronous SQLite mutations from a heartbeat into one atomic WAL transaction
+		// instead of 15–40 separate autocommit transactions every 10 s per node.
+		const desiredStateVersion = this.ctx.sqlite.transaction(() => {
+			if (agentTimeMs !== undefined) this.ctx.haDoctor.recordClock(node.id, agentTimeMs, now);
+			this.storeCertificate(node.id, input.nodeCertificate, now);
+			// A node that advertises `endpoints-gateway` sends its CSR here; only the public request
+			// travels and the install CA signs it (HA-PLAN H24 "Trust").
+			if (input.nodeCsr && featureEnabled(this.ctx.config, 'ENDPOINTS_GATEWAY') && (input.capabilities ?? []).includes(ENDPOINTS_GATEWAY_CAPABILITY)) {
+				try {
+					this.ctx.nodeCa.signCsr(node.id, input.nodeCsr);
+				} catch (cause) {
+					console.error(`[nodes] refused the certificate request from ${node.name}:`, (cause as Error).message);
+				}
 			}
-		}
-		// A node moved onto the overlay after it joined (`adoptOverlay`) has an address but no key
-		// until its helper reports one. Only the first key is taken: a different key later is a
-		// re-key the operator must do by re-adopting, not something a heartbeat may change.
-		const adoptedKey =
-			node.networkMode !== 'external' && !node.wgPublicKey && input.wireguardPublicKey ? input.wireguardPublicKey : null;
-		const settled = this.settleUpdate(node, input.agentVersion, input.nodeUpdateResult);
-		this.ctx.db
-			.update(nodes)
-			.set({
-				// Draining is an operator decision; the agent's liveness report must not undo it.
-				status: node.status === 'draining' ? 'draining' : input.status,
-				agentVersion: input.agentVersion,
-				// An agent that predates capabilities declares none, so work it would ignore is refused.
-				capabilitiesJson: JSON.stringify(input.capabilities ?? []),
-				// Ingress drift (HA-PLAN W6): the applied version, and when it last changed rather than
-				// every heartbeat, so "behind for two minutes" survives a control-plane restart.
-				actualStateVersion: input.actualStateVersion,
-				actualStateAt:
-					node.actualStateVersion === input.actualStateVersion ? node.actualStateAt : now,
-				...hardwarePatch(input.hardware, now),
-				...wireguardStatusPatch(input.wireguard, now),
-				...(adoptedKey ? { wgPublicKey: adoptedKey } : {}),
-				...settled,
-				lastHeartbeatAt: now,
-				statsJson: input.stats ? JSON.stringify(input.stats) : node.statsJson,
-				storageStatusJson: input.storage ? JSON.stringify(input.storage) : node.storageStatusJson,
-				updatedAt: now,
-			})
-			.where(eq(nodes.id, node.id))
-			.run();
-		// The fleet certificate fingerprint this ingress serves (HA-PLAN H20, W7). Ignored while
-		// `SHARED_CERTIFICATES` is off, so the single-node install reports nothing new.
-		if (input.certificateFingerprint !== undefined)
-			this.ctx.certificates.report(node.id, input.certificateFingerprint);
-		// Control-plane HA (W9): a control node's last role/epoch/lease, recorded on the primary.
-		if (input.control) this.ctx.controlPlane.report({ ...input.control, nodeId: node.id });
-		// Every peer's desired state now carries this node's key.
-		if (adoptedKey) this.bump();
-		// Mesh mode (§4.7): a fresh `wg show` may prove or break a direct pair.
-		if (input.wireguard) this.ctx.overlayMesh?.evaluate(now);
-		if (input.workloads?.length) {
-			this.ctx.workloads.applyHeartbeat(node.id, input.workloads, input.actualStateVersion);
-			this.ctx.scaling.applyUsage(node.id, input.workloads);
-			this.ctx.databases.applyHeartbeat(node.id, input.workloads);
-			this.ctx.storage.applyHeartbeat(node.id, input.workloads);
-			this.ctx.brokers.applyHeartbeat(node.id, input.workloads);
-			this.ctx.kubernetes.applyHeartbeat(node.id, input.workloads);
-			this.ctx.registry.applyHeartbeat(node.id, input.workloads);
-			this.ctx.cloudShells.applyHeartbeat(node.id, input.workloads, input.actualStateVersion);
-			this.ctx.databaseReplicas.applyWorkloadReports(node.id, input.workloads);
-		}
-		// Release-phase reports (H25): an outcome closes a run's lease; the edge's own counters are
-		// what the canary judge reads, never ClickHouse (H28).
-		if (input.releaseCommandResults?.length)
-			this.ctx.releaseCommands.recordResults(node.id, input.releaseCommandResults);
-		if (input.upstreamCounters?.length)
-			this.ctx.workloads.recordUpstreamCounters(node.id, input.upstreamCounters);
-		// Public database listeners and their refusals (D241); a bad report never fails the beat.
-		if (input.publicDatabases !== undefined || input.publicDatabaseEvents?.length)
-			try {
-				this.ctx.databasePublicAccess.ingestHeartbeat(node.id, input.publicDatabases, input.publicDatabaseEvents);
-			} catch (error) {
-				console.error('[heartbeat] public database report:', error);
+			// A node moved onto the overlay after it joined (`adoptOverlay`) has an address but no key
+			// until its helper reports one. Only the first key is taken: a different key later is a
+			// re-key the operator must do by re-adopting, not something a heartbeat may change.
+			const adoptedKey =
+				node.networkMode !== 'external' && !node.wgPublicKey && input.wireguardPublicKey ? input.wireguardPublicKey : null;
+			const settled = this.settleUpdate(node, input.agentVersion, input.nodeUpdateResult);
+			this.ctx.db
+				.update(nodes)
+				.set({
+					// Draining is an operator decision; the agent's liveness report must not undo it.
+					status: node.status === 'draining' ? 'draining' : input.status,
+					agentVersion: input.agentVersion,
+					// An agent that predates capabilities declares none, so work it would ignore is refused.
+					capabilitiesJson: JSON.stringify(input.capabilities ?? []),
+					// Ingress drift (HA-PLAN W6): the applied version, and when it last changed rather than
+					// every heartbeat, so "behind for two minutes" survives a control-plane restart.
+					actualStateVersion: input.actualStateVersion,
+					actualStateAt:
+						node.actualStateVersion === input.actualStateVersion ? node.actualStateAt : now,
+					...hardwarePatch(input.hardware, now),
+					...wireguardStatusPatch(input.wireguard, now),
+					...(adoptedKey ? { wgPublicKey: adoptedKey } : {}),
+					...settled,
+					lastHeartbeatAt: now,
+					statsJson: input.stats ? JSON.stringify(input.stats) : node.statsJson,
+					storageStatusJson: input.storage ? JSON.stringify(input.storage) : node.storageStatusJson,
+					updatedAt: now,
+				})
+				.where(eq(nodes.id, node.id))
+				.run();
+			// The fleet certificate fingerprint this ingress serves (HA-PLAN H20, W7). Ignored while
+			// `SHARED_CERTIFICATES` is off, so the single-node install reports nothing new.
+			if (input.certificateFingerprint !== undefined)
+				this.ctx.certificates.report(node.id, input.certificateFingerprint);
+			// Control-plane HA (W9): a control node's last role/epoch/lease, recorded on the primary.
+			if (input.control) this.ctx.controlPlane.report({ ...input.control, nodeId: node.id });
+			// Every peer's desired state now carries this node's key.
+			if (adoptedKey) this.bump();
+			// Mesh mode (§4.7): a fresh `wg show` may prove or break a direct pair.
+			if (input.wireguard) this.ctx.overlayMesh?.evaluate(now);
+			if (input.workloads?.length) {
+				this.ctx.workloads.applyHeartbeat(node.id, input.workloads, input.actualStateVersion);
+				this.ctx.scaling.applyUsage(node.id, input.workloads);
+				this.ctx.databases.applyHeartbeat(node.id, input.workloads);
+				this.ctx.storage.applyHeartbeat(node.id, input.workloads);
+				this.ctx.brokers.applyHeartbeat(node.id, input.workloads);
+				this.ctx.kubernetes.applyHeartbeat(node.id, input.workloads);
+				this.ctx.registry.applyHeartbeat(node.id, input.workloads);
+				this.ctx.cloudShells.applyHeartbeat(node.id, input.workloads, input.actualStateVersion);
+				this.ctx.databaseReplicas.applyWorkloadReports(node.id, input.workloads);
 			}
-		if (input.databaseReplication?.length)
-			this.ctx.databaseReplicas.applyReplicationReports(node.id, input.databaseReplication);
+			// Release-phase reports (H25): an outcome closes a run's lease; the edge's own counters are
+			// what the canary judge reads, never ClickHouse (H28).
+			if (input.releaseCommandResults?.length)
+				this.ctx.releaseCommands.recordResults(node.id, input.releaseCommandResults);
+			if (input.upstreamCounters?.length)
+				this.ctx.workloads.recordUpstreamCounters(node.id, input.upstreamCounters);
+			// Public database listeners and their refusals (D241); a bad report never fails the beat.
+			if (input.publicDatabases !== undefined || input.publicDatabaseEvents?.length)
+				try {
+					this.ctx.databasePublicAccess.ingestHeartbeat(node.id, input.publicDatabases, input.publicDatabaseEvents);
+				} catch (error) {
+					console.error('[heartbeat] public database report:', error);
+				}
+			if (input.databaseReplication?.length)
+				this.ctx.databaseReplicas.applyReplicationReports(node.id, input.databaseReplication);
+			if (input.databaseReplicaRewindResults?.length)
+				this.ctx.databaseReplicas.applyRewindResults(node.id, input.databaseReplicaRewindResults);
+			// W10: member roles, sync steps and switchover drain/resume outcomes.
+			if (input.databaseMembers?.length) this.ctx.databaseMembers.applyMemberReports(node.id, input.databaseMembers);
+			if (input.databaseBackupResults?.length)
+				this.ctx.databases.applyBackupResults(node.id, input.databaseBackupResults);
+			if (input.databasePitrResults?.length)
+				this.ctx.databases.applyPitrResults(node.id, input.databasePitrResults);
+			if (input.databaseRotationResults?.length)
+				this.ctx.databases.applyRotationResults(node.id, input.databaseRotationResults);
+			if (input.databaseCredentialResults?.length)
+				this.ctx.databases.applyCredentialResults(node.id, input.databaseCredentialResults);
+			if (input.databaseStudioPrincipalResults?.length)
+				this.ctx.databaseStudio.principals.applyResults(node.id, input.databaseStudioPrincipalResults);
+			if (input.databasePoolerRestarted?.length)
+				this.ctx.databases.applyPoolerRestarted(node.id, input.databasePoolerRestarted);
+			if (input.databaseTls?.length) this.ctx.databases.applyTlsReport(node.id, input.databaseTls);
+			if (input.purgedDatabases?.length) {
+				this.ctx.databases.applyPurged(node.id, input.purgedDatabases);
+				this.ctx.moves.onPurged(node.id, input.purgedDatabases);
+				this.ctx.databaseReplicas.applyPurged(node.id, input.purgedDatabases);
+			}
+			if (input.purgedStorage?.length) this.ctx.storage.applyPurged(node.id, input.purgedStorage);
+			if (input.purgedBrokers?.length) this.ctx.brokers.applyPurged(node.id, input.purgedBrokers);
+			if (input.purgedKubernetes?.length) this.ctx.kubernetes.applyPurged(node.id, input.purgedKubernetes);
+			if (input.purgedCloudShells?.length) this.ctx.cloudShells.applyPurged(node.id, input.purgedCloudShells);
+			if (input.kubernetesStatus?.length) this.ctx.kubernetes.ingestStatus(node.id, input.kubernetesStatus);
+			this.ctx.kubernetes.applyComponentReport(node.id, input.kubernetes);
+			if (input.kubernetesBackupResults?.length) this.ctx.kubernetes.applyBackupResults(node.id, input.kubernetesBackupResults);
+			if (input.kubernetesComponentResult) this.ctx.kubernetes.applyComponentResult(node.id, input.kubernetesComponentResult);
+			if (input.appVolumeUsage?.length) this.ctx.appVolumes.lifecycle.applyUsage(node.id, input.appVolumeUsage);
+			if (input.appVolumeTaskResults?.length)
+				this.ctx.appVolumes.lifecycle.applyTaskResults(node.id, input.appVolumeTaskResults);
+			if (input.purgedAppVolumes?.length) this.ctx.appVolumes.lifecycle.applyPurged(node.id, input.purgedAppVolumes);
+			if (input.storageBucketDeletions?.length)
+				this.ctx.storage.applyBucketDeletions(node.id, input.storageBucketDeletions);
+			if (input.storageBucketConfigs?.length)
+				this.ctx.storage.applyBucketConfigReports(node.id, input.storageBucketConfigs);
+			if (input.storageRootKeys?.length) this.ctx.storage.applyRootKeyReports(node.id, input.storageRootKeys);
+			if (input.storageReplication?.length)
+				this.ctx.storageReplication.applyReports(node.id, input.storageReplication);
+			// Disks first (capacity, missing mounts, Yoal mounts turning ready), then share mounts, which
+			// register a mounted share as a disk once the inventory shows it (docs/STORAGE.md §3).
+			if (input.volumes) this.ctx.disks.applyInventory(node.id, input.volumes);
+			this.ctx.disks.applyMountReport(node.id, input.diskMounts, input.unmountedDisks);
+			this.ctx.shares.applyNodeReport(node.id, input.shareMounts, input.unmountedShares);
+			if (input.volumeProfileResults?.length) this.ctx.disks.applyProfileResults(node.id, input.volumeProfileResults);
+			// Disk pools (D268) after the inventory: a mounted pool registers as a disk once it shows there.
+			if (input.poolStatus?.length) this.ctx.pools.applyStatus(node.id, input.poolStatus);
+			if (input.poolBenchResults?.length) this.ctx.pools.applyBenchResults(node.id, input.poolBenchResults);
+			this.ctx.nodeEnv.applyReport(node.id, input.nodeEnv);
+			if (input.links?.length) this.ctx.links.applySamples(node.id, input.links);
+			if (input.linkTestResults?.length) this.ctx.links.applyTestResults(node.id, input.linkTestResults);
+			// Custom domains go `active` once an edge reports serving their certificate.
+			if (input.stats?.certs?.length) {
+				try {
+					this.ctx.domains.applyServedCertificates(input.stats.certs);
+				} catch (cause) {
+					console.error('[nodes] could not apply certificate report:', cause);
+				}
+			}
+			// A database move waits for its source to stop the attached apps before dumping (D97).
+			this.ctx.moves.onHeartbeat(node.id, input.actualStateVersion, workloadIds);
+			this.ctx.relocations.onHeartbeat(node.id, input.actualStateVersion, workloadIds);
+			// A replica promotion waits for the old primary's node to stop it (C7, §9.3).
+			this.ctx.databaseReplicas.onHeartbeat(node.id, input.actualStateVersion, workloadIds);
+			// A fleet rollout waiting on this node's update hears about it now rather than on its next
+			// poll; last, so its checks see the workload statuses this heartbeat carried (CLUSTERING §3.11).
+			if (Object.keys(settled).length > 0) this.ctx.nodeRollouts?.nodeSettled(node.id);
+			// A node back from an offline drill closes it with the measured times (D235).
+			this.ctx.nodeDrills?.onHeartbeat(node.id);
+			return this.stateVersion();
+		})();
+
+		// Fire-and-forget async handlers run after the transaction commits so they observe committed rows.
 		if (input.databaseReplicaPromotionResults?.length)
 			void this.ctx.databaseReplicas
 				.applyPromotionResults(node.id, input.databaseReplicaPromotionResults)
 				.catch((error: unknown) =>
 					this.ctx.databaseMembers.onPromotionResultFailure(input.databaseReplicaPromotionResults?.[0]?.failoverId, error),
 				);
-		if (input.databaseReplicaRewindResults?.length)
-			this.ctx.databaseReplicas.applyRewindResults(node.id, input.databaseReplicaRewindResults);
-		// W10: member roles, sync steps and switchover drain/resume outcomes.
-		if (input.databaseMembers?.length) this.ctx.databaseMembers.applyMemberReports(node.id, input.databaseMembers);
 		// W11: fence-notice/failure/promotion events; audited and alerted.
 		if (input.databaseMemberEvents?.length)
 			void this.ctx.databaseMembers
@@ -668,74 +744,8 @@ export class NodeService {
 			void this.ctx.databaseMembers
 				.applySwitchoverResults(node.id, input.databaseSwitchoverResults)
 				.catch((error: unknown) => console.error(`[database-members] switchover result: ${(error as Error).message}`));
-		if (input.databaseBackupResults?.length)
-			this.ctx.databases.applyBackupResults(node.id, input.databaseBackupResults);
-		if (input.databasePitrResults?.length)
-			this.ctx.databases.applyPitrResults(node.id, input.databasePitrResults);
-		if (input.databaseRotationResults?.length)
-			this.ctx.databases.applyRotationResults(node.id, input.databaseRotationResults);
-		if (input.databaseCredentialResults?.length)
-			this.ctx.databases.applyCredentialResults(node.id, input.databaseCredentialResults);
-		if (input.databaseStudioPrincipalResults?.length)
-			this.ctx.databaseStudio.principals.applyResults(node.id, input.databaseStudioPrincipalResults);
-		if (input.databasePoolerRestarted?.length)
-			this.ctx.databases.applyPoolerRestarted(node.id, input.databasePoolerRestarted);
-		if (input.databaseTls?.length) this.ctx.databases.applyTlsReport(node.id, input.databaseTls);
-		if (input.purgedDatabases?.length) {
-			this.ctx.databases.applyPurged(node.id, input.purgedDatabases);
-			this.ctx.moves.onPurged(node.id, input.purgedDatabases);
-			this.ctx.databaseReplicas.applyPurged(node.id, input.purgedDatabases);
-		}
-		if (input.purgedStorage?.length) this.ctx.storage.applyPurged(node.id, input.purgedStorage);
-		if (input.purgedBrokers?.length) this.ctx.brokers.applyPurged(node.id, input.purgedBrokers);
-		if (input.purgedKubernetes?.length) this.ctx.kubernetes.applyPurged(node.id, input.purgedKubernetes);
-		if (input.purgedCloudShells?.length) this.ctx.cloudShells.applyPurged(node.id, input.purgedCloudShells);
-		if (input.kubernetesStatus?.length) this.ctx.kubernetes.ingestStatus(node.id, input.kubernetesStatus);
-		this.ctx.kubernetes.applyComponentReport(node.id, input.kubernetes);
-		if (input.kubernetesBackupResults?.length) this.ctx.kubernetes.applyBackupResults(node.id, input.kubernetesBackupResults);
-		if (input.kubernetesComponentResult) this.ctx.kubernetes.applyComponentResult(node.id, input.kubernetesComponentResult);
-		if (input.appVolumeUsage?.length) this.ctx.appVolumes.lifecycle.applyUsage(node.id, input.appVolumeUsage);
-		if (input.appVolumeTaskResults?.length)
-			this.ctx.appVolumes.lifecycle.applyTaskResults(node.id, input.appVolumeTaskResults);
-		if (input.purgedAppVolumes?.length) this.ctx.appVolumes.lifecycle.applyPurged(node.id, input.purgedAppVolumes);
-		if (input.storageBucketDeletions?.length)
-			this.ctx.storage.applyBucketDeletions(node.id, input.storageBucketDeletions);
-		if (input.storageBucketConfigs?.length)
-			this.ctx.storage.applyBucketConfigReports(node.id, input.storageBucketConfigs);
-		if (input.storageRootKeys?.length) this.ctx.storage.applyRootKeyReports(node.id, input.storageRootKeys);
-		if (input.storageReplication?.length)
-			this.ctx.storageReplication.applyReports(node.id, input.storageReplication);
-		// Disks first (capacity, missing mounts, Yoal mounts turning ready), then share mounts, which
-		// register a mounted share as a disk once the inventory shows it (docs/STORAGE.md §3).
-		if (input.volumes) this.ctx.disks.applyInventory(node.id, input.volumes);
-		this.ctx.disks.applyMountReport(node.id, input.diskMounts, input.unmountedDisks);
-		this.ctx.shares.applyNodeReport(node.id, input.shareMounts, input.unmountedShares);
-		if (input.volumeProfileResults?.length) this.ctx.disks.applyProfileResults(node.id, input.volumeProfileResults);
-		// Disk pools (D268) after the inventory: a mounted pool registers as a disk once it shows there.
-		if (input.poolStatus?.length) this.ctx.pools.applyStatus(node.id, input.poolStatus);
-		if (input.poolBenchResults?.length) this.ctx.pools.applyBenchResults(node.id, input.poolBenchResults);
-		this.ctx.nodeEnv.applyReport(node.id, input.nodeEnv);
-		if (input.links?.length) this.ctx.links.applySamples(node.id, input.links);
-		if (input.linkTestResults?.length) this.ctx.links.applyTestResults(node.id, input.linkTestResults);
-		// Custom domains go `active` once an edge reports serving their certificate.
-		if (input.stats?.certs?.length) {
-			try {
-				this.ctx.domains.applyServedCertificates(input.stats.certs);
-			} catch (cause) {
-				console.error('[nodes] could not apply certificate report:', cause);
-			}
-		}
-		// A database move waits for its source to stop the attached apps before dumping (D97).
-		this.ctx.moves.onHeartbeat(node.id, input.actualStateVersion, (input.workloads ?? []).map((item) => item.id));
-		this.ctx.relocations.onHeartbeat(node.id, input.actualStateVersion, (input.workloads ?? []).map((item) => item.id));
-		// A replica promotion waits for the old primary's node to stop it (C7, §9.3).
-		this.ctx.databaseReplicas.onHeartbeat(node.id, input.actualStateVersion, (input.workloads ?? []).map((item) => item.id));
-		// A fleet rollout waiting on this node's update hears about it now rather than on its next
-		// poll; last, so its checks see the workload statuses this heartbeat carried (CLUSTERING §3.11).
-		if (Object.keys(settled).length > 0) this.ctx.nodeRollouts?.nodeSettled(node.id);
-		// A node back from an offline drill closes it with the measured times (D235).
-		this.ctx.nodeDrills?.onHeartbeat(node.id);
-		return { ok: true, desiredStateVersion: this.stateVersion() };
+
+		return { ok: true, desiredStateVersion };
 	}
 
 	/** Called by the maintenance sweep; returns nodes that just went offline. */
@@ -1375,13 +1385,20 @@ export class NodeService {
 		const releasePhase = nodeHasCapability(node, RELEASE_PHASE_CAPABILITY);
 		if (releasePhase)
 			for (const sha of this.ctx.releaseCommands.releaseShasForNode(node.id)) deploymentRoutes.releaseShas.add(sha);
-		const releaseSpecs = await releaseState.releaseSpecs(deploymentRoutes.releaseShas);
+		const [releaseSpecs, controlDesired, appVolumesDesired, databaseTasks, kubernetesBackupTasks] = await Promise.all([
+			releaseState.releaseSpecs(deploymentRoutes.releaseShas),
+			control.desired(),
+			releaseState.appVolumes(),
+			new DatabaseState(state).tasks(),
+			this.ctx.kubernetes.backupTasksForNode(node.id),
+		]);
 		const hostRedirects = routeState.hostRedirects();
 		const workloadRows = releaseState.workloads();
 		// Custom domains always clone the production route (stream B), so only projects with a
 		// production pointer are candidates; staging-only projects must not serve them.
 		const servedProjectIds = environmentRoutes.productionProjectIds;
 		const databaseGateway = ingress.databaseGateway();
+		const ingressPayload = ingress.ingress();
 
 		// The separate user-pool identity process (IAM.md §11.2): one node per install. An operator
 		// pins it with the `identity.node_id` setting; otherwise the edge or the first online capable
@@ -1399,7 +1416,6 @@ export class NodeService {
 		);
 
 		// Every HA Wave 1 field passes the capability gate last (HA-PLAN §9 "Mixed versions").
-		const controlDesired = await control.desired();
 		const offlineDrill = nodeHasCapability(node, OFFLINE_DRILL_CAPABILITY) ? (this.ctx.nodeDrills?.desiredForNode(node.id) ?? null) : null;
 		return gateDesiredState({
 			version: this.stateVersion(),
@@ -1438,8 +1454,8 @@ export class NodeService {
 			})(),
 			linkProbes: this.ctx.links.probesForNode(node.id),
 			linkTests: this.ctx.links.testsForNode(node.id),
-			...(await releaseState.appVolumes()),
-			...(await new DatabaseState(state).tasks()),
+			...appVolumesDesired,
+			...databaseTasks,
 			storageGateway: this.ctx.storage.gatewayForNode(node.id, isIngress, state.proxyAddress),
 			studio: this.ctx.databaseStudio.desiredForNode(node.id),
 			databaseGateway,
@@ -1467,13 +1483,13 @@ export class NodeService {
 			})(),
 			kubernetesManifests: this.ctx.kubernetes.manifestsForNode(node.id),
 			kubernetesComponentRequest: this.ctx.kubernetes.componentRequestForNode(node.id),
-			kubernetesBackupTasks: await this.ctx.kubernetes.backupTasksForNode(node.id),
+			kubernetesBackupTasks,
 			mail: this.ctx.email.desiredForNode(node.id),
 			identity: node.id === identityNodeId ? identityDesiredForNode(this.ctx, node.id) : null,
 			domains: this.ctx.domains.desiredForProjects(servedProjectIds),
 			// Ingress-set payload (H17/G5): listeners, TLS and the platform route on every member,
 			// only while the flag is on and the agent declares `ingress-set` (gate strips it).
-			...(ingress.ingress() ? { ingress: ingress.ingress() } : {}),
+			...(ingressPayload ? { ingress: ingressPayload } : {}),
 			// Control-plane HA (W9): the address list and highest epoch, only with CONTROL_STANDBY on.
 			...(controlDesired ? { control: controlDesired } : {}),
 			serviceEndpoints: endpoints.serviceEndpointsForNode(node.id),

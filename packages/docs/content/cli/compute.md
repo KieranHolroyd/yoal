@@ -1,6 +1,6 @@
 ---
 title: Apps, containers and functions
-description: Reference for the yoal commands that configure, scale, inspect and test running apps, containers, functions, jobs and volumes.
+description: Reference for the yoal commands that configure, scale, inspect and test running apps, containers, functions, jobs, cron schedules and volumes.
 ---
 
 These commands work on a project that is already running something: a process app, a container, a function or a worker. They set the runtime spec, change the number of copies, open a shell or read files in a container, run cron jobs and one-off commands, send test requests to a function and manage persistent volumes. For deploying code, see [deploying](/cli/deploying). Global options such as `--profile`, the environment variables the CLI reads and the general exit codes are on the [CLI overview](/clients/cli).
@@ -478,6 +478,177 @@ yoal jobs delete shop tidy --yes
 | `1` | The run failed without an exit status of its own, for example because the node didn't pick it up. |
 
 With `--detach`, the CLI exits `0` once the run is queued.
+
+## cron
+
+Cron schedules call something on a timetable: a URL, a function on a managed database, a queue, a function, an endpoint on a process or container app, or a job. Each call is a run with a status, timing, what came back and retries. Schedules belong to the organisation, not to a project.
+
+```sh
+yoal cron <command> [options]
+```
+
+`yoal cron` with no subcommand runs `cron list`. Every subcommand accepts `--json` to print the raw response, and `-h, --help`.
+
+Reading schedules and runs needs `cron:read`. Creating needs `cron:create`; changing, running, testing, pausing, resuming and cancelling need `cron:update`; deleting needs `cron:delete`. Creating or changing a target also needs the target's own permission: `database:update` for a database, `broker:update` for a queue, `deployment:create` for a function, app or job. A schedule runs as the person who created it, or as a service account, and loses access when they do.
+
+### cron list
+
+```sh
+yoal cron list [--json]
+```
+
+Lists schedules with their expression and time zone, status, next run, last run and target. Also available as `ls`.
+
+### cron info
+
+```sh
+yoal cron info <name> [--json]
+```
+
+Shows one schedule: when it runs, its target (header names, never values), who it runs as, its timeout, retries and policies, how many runs have failed in a row, and the last run. Also available as `show` and `get`.
+
+### cron create
+
+```sh
+yoal cron create <name> --schedule '<expr>' <target> [options]
+```
+
+Defines a schedule. Names are lowercase letters, digits and single hyphens, up to 63 characters; `runs`, `all` and `preview` are reserved. Also available as `add`. An `http` schedule created with `--sign` prints its signing secret once; store it then.
+
+| Flag | Description |
+| --- | --- |
+| `-s, --schedule '<expr>'` | Five cron fields (`'*/15 * * * *'`), `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`, `'@every 15m'` (1 minute to 24 hours) or a one-off `'@at 2026-12-24T09:00'`. Quote it. Required. |
+| `--tz <zone>` | IANA time zone the fields are read in, such as `Europe/London`. Default `UTC`. A time skipped by a clock change runs at the end of the gap; a repeated one runs once. |
+| `--http <url>` | Target: call a URL from the control plane. Public `https://` addresses only. |
+| `--database <db> --function <schema.fn>` | Target: `SELECT schema.fn(…)` on a managed PostgreSQL, MySQL or MariaDB database, on its primary's node. |
+| `--queue <broker>/<queue>` | Target: publish a message to a queue on a managed broker. |
+| `--function-project <slug>` | Target: a request to a function (`--path`), or one of its declared crons (`--cron '<expr>'`). |
+| `--app <slug> --path <path>` | Target: a request to a process or container app on its node, with no public route needed. |
+| `--job <project>/<job>` | Target: run an existing [job](#jobs). |
+| `-X, --method <method>` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH` or `DELETE`. Default `POST`. |
+| `-H, --header 'Name: value'` | Add a header. Repeatable. Values are stored sealed and never shown again. |
+| `-d, --body <text>` | Request or message body. `{{scheduledTime}}`, `{{runId}}`, `{{attempt}}` and `{{scheduleName}}` are filled in. |
+| `--body-file <path>` | Read the body from a file. |
+| `--sign` | `http`: add `X-Yoal-Signature` with a per-schedule secret. |
+| `--success <codes>` | What counts as success: `2xx` (default), `2xx-3xx` or codes such as `200,204`. |
+| `--arg <value>` | `database`: one argument. JSON scalars (`30`, `true`, `null`, `"30"`) keep their type; anything else is a string. Repeatable, up to 20. |
+| `--call` | `database`: `CALL` a procedure instead of `SELECT`. |
+| `--role <role>` | `database`, PostgreSQL only: run the call as this role. |
+| `--content-type json\|text` | `queue`: how the consumer decodes the body. Default `json`. |
+| `--delay <duration>` | `queue`: hold the message back, for example `30s` or `10m`. |
+| `-t, --timeout <duration>` | Per call, for example `90s` or `5m`. Default `30s`; database calls up to 15 minutes, everything else up to 5. |
+| `--retries <n>` | Retry a failed call up to this many times, 0–10, with backoff. Default `0`. |
+| `--retry-on transient\|any` | Retry only network errors, timeouts, 408, 425, 429 and 5xx (default), or any failure. |
+| `--concurrency <policy>` | When a run is due while the last is going: `forbid` (default; records it skipped), `allow` or `replace`. |
+| `--catch-up none\|skip` | After an outage, run a missed occurrence once (`none`, default) or record it skipped. |
+| `--pause-after <n\|off>` | Pause the schedule after this many failed runs in a row. |
+| `--no-store-response` | Don't keep response bodies (or first rows) on runs. |
+| `--run-as <service-account>` | Run as a service account instead of you. Needs `serviceAccount:read`. |
+| `--allow-private-network` | `http`: reach private addresses and plain `http://`. Platform admins only. |
+| `--paused` | Create it paused. |
+| `--description <text>` | A note shown in `info`. |
+| `-f, --from-file <spec.json>` | Start from a raw JSON body (the REST API's shape); flags override its fields. |
+| `--json-body '<json>'` | The same, inline. |
+
+```sh
+yoal cron create cleanup --schedule '0 3 * * *' --tz Europe/London \
+  --http https://api.example.com/cron/cleanup -H 'Authorization: Bearer …' --sign
+yoal cron create stats --schedule @hourly --database app-db --function public.refresh_stats --arg 30
+yoal cron create digest --schedule '0 8 * * 1-5' --app api --path /internal/cron/digest --retries 2
+yoal cron create nightly --schedule @daily --queue events/nightly --body '{"kind":"rollup"}'
+yoal cron create send --schedule '*/10 * * * *' --job api/send-digests
+```
+
+### cron update
+
+```sh
+yoal cron update <name> [options]
+```
+
+Changes a schedule; only the flags you pass change. Takes the same flags as `create`. A new target without `-H` keeps the stored header values; `--clear-headers` removes them. `--description ''` clears the note, `--pause-after off` turns auto-pause off, `--run-as creator` switches back to running as you, and `--no-paused` resumes. Also available as `edit`.
+
+```sh
+yoal cron update cleanup --schedule '30 2 * * *' --retries 3
+yoal cron update cleanup --http https://api.example.com/v2/cron/cleanup --clear-headers
+```
+
+### cron run and test
+
+```sh
+yoal cron run <name> [--no-wait] [--json]
+yoal cron test <name> [--no-wait] [--json]
+```
+
+`run` calls the target now, whatever the schedule or pause state, and counts like a scheduled run. `test` does the same once without counting towards quotas, failures or auto-pause. Both wait for the result and print the status, HTTP code, duration, error and a preview of what came back. The CLI exits `0` when the run succeeded, `124` on a timeout, `130` when cancelled and `1` otherwise. `--no-wait` prints the run id and returns.
+
+### cron runs
+
+```sh
+yoal cron runs <name> [-n <limit>] [--status <status>] [--json]
+```
+
+Run history, newest first: run id, trigger (with the attempt for retries), status and HTTP code, the occurrence it belongs to, start time, duration and error. `-n` is 1–200, default 20. `--status` is `queued`, `running`, `succeeded`, `failed`, `timeout`, `cancelled` or `skipped`. Also available as `history`.
+
+### cron run-info
+
+```sh
+yoal cron run-info <run id> [--json]
+```
+
+One run in full, including the stored response body, first row or task result.
+
+### cron cancel
+
+```sh
+yoal cron cancel <run id> [--json]
+```
+
+Cancels a queued run, or aborts an HTTP request in flight. A call already handed to a node finishes, and its result is ignored.
+
+### cron pause and resume
+
+```sh
+yoal cron pause <name>
+yoal cron resume <name>
+```
+
+Stops or restarts the timetable. A paused schedule keeps its history and can still be run by hand. Resuming clears the failure count.
+
+### cron rotate-secret
+
+```sh
+yoal cron rotate-secret <name>
+```
+
+Issues a new signing secret for an `http` schedule created with `--sign` and prints it once.
+
+### cron delete
+
+```sh
+yoal cron delete <name> [--yes]
+```
+
+Deletes a schedule and its run history. Asks first; pass `--yes` without a terminal. Also available as `rm`.
+
+### cron preview
+
+```sh
+yoal cron preview '<expr>' [--tz <zone>] [-n <count>]
+```
+
+Prints the next fire times (default 5, up to 20) in UTC and, with `--tz`, on the zone's wall clock, and the smallest gap between them.
+
+```sh
+yoal cron preview '0 9 * * 1-5' --tz America/New_York
+```
+
+### cron all
+
+```sh
+yoal cron all [--json]
+```
+
+Every timetable in the organisation that you can read: cron schedules, jobs, function crons, pipeline schedules and database backups, with their next run.
 
 ## run
 

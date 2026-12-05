@@ -36,6 +36,8 @@ export const ORG_PURGE_TABLES = [
 	'cloud_shell_settings',
 	'cloud_shells',
 	'config_snapshots',
+	'cron_runs',
+	'cron_schedules',
 	'database_attachments',
 	'database_backups',
 	'database_credentials',

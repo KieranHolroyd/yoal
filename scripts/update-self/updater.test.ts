@@ -145,10 +145,11 @@ class FakeHost implements Host {
 	releaseHook = async (release: string, hook: string, args: string[]): Promise<HookOutcome> => {
 		if (this.hookMode === 'absent') return { kind: 'absent' };
 		if (hook === 'protocol') return { kind: 'verdict', verdict: { protocol: 1, ok: true, step: 'protocol', hooks: this.hooks } };
-		if (hook === 'prepare' || hook === 'converge') {
+		if (hook === 'prepare' || hook === 'converge' || hook === 'sync') {
 			const mode = args.includes('--mode') ? ` ${args[args.indexOf('--mode') + 1]}` : '';
 			this.calls.push(`hook ${hook} ${basename(release)}${mode}`);
-			if (hook === 'converge' && this.convergeMode === 'error') return { kind: 'error', reason: 'converge hook exited 70 without a verdict' };
+			if ((hook === 'converge' || hook === 'sync') && this.convergeMode === 'error')
+				return { kind: 'error', reason: `${hook} hook exited 70 without a verdict` };
 			return { kind: 'verdict', verdict: { protocol: 1, ok: true, step: hook, changed: ['helper'], warnings: [] } };
 		}
 		this.calls.push(`hook ${hook}`);
@@ -218,6 +219,7 @@ class FakeHost implements Host {
 	};
 	freeBytes = () => 100 * 1024 ** 3;
 	listReleases?: Host['listReleases'];
+	latestStableRelease?: Host['latestStableRelease'];
 	fetchBytes?: Host['fetchBytes'];
 	download?: Host['download'];
 	extract?: Host['extract'];
@@ -1100,6 +1102,27 @@ describe('signed release artifacts', () => {
 		expect(host.calls).toEqual([]);
 	});
 
+	test('the stable channel uses latestStableRelease fast-path without listing 100 releases', async () => {
+		publish();
+		const listed = await host.listReleases!('owner/yoal');
+		let listCalls = 0;
+		host.listReleases = async () => {
+			listCalls++;
+			return listed;
+		};
+		const stable = listed.find((r) => r.tag === 'v0.2.0')!;
+		host.latestStableRelease = async () => stable;
+		const check = await new Updater(layout, host).check({ channel: 'stable' });
+		expect(check).toMatchObject({ channel: 'stable', version: '0.2.0', available: true });
+		expect(listCalls).toBe(0);
+
+		// When /releases/latest points at a non-platform release (e.g. cli-v9.9.9), it falls back cleanly.
+		host.latestStableRelease = async () => listed[0]!;
+		const fallback = await new Updater(layout, host).check({ channel: 'stable' });
+		expect(fallback).toMatchObject({ channel: 'stable', version: '0.2.0', available: true });
+		expect(listCalls).toBe(1);
+	});
+
 	test('a qualified stage-0 from the release becomes the active updater; an unqualified one does not', async () => {
 		publish({ updater: true });
 		host.updaterIdentity = async () => '2.1.0+abc123';
@@ -1174,6 +1197,13 @@ describe('host convergence (release-owned units)', () => {
 		host.version = '0.1.0';
 		expect((await new Updater(layout, host).update()).status).toBe('up-to-date');
 		expect(host.calls).toEqual([`hook prepare ${basename(original)}`, `hook converge ${basename(original)} update`]);
+	});
+
+	test('a release advertising the combined sync hook converges in one hook invocation instead of two', async () => {
+		host.hooks = ['canary', 'prepare', 'converge', 'sync'];
+		host.version = '0.1.0';
+		expect((await new Updater(layout, host).update()).status).toBe('up-to-date');
+		expect(host.calls).toEqual([`hook sync ${basename(original)} update`]);
 	});
 
 	test('a dry run converges nothing', async () => {

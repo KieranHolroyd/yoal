@@ -21,7 +21,9 @@ export function shortId(length = 10): string {
 }
 
 export const sha256Hex = (data: string | Uint8Array): string =>
-	createHash('sha256').update(data).digest('hex');
+	typeof Bun !== 'undefined'
+		? new Bun.CryptoHasher('sha256').update(data).digest('hex')
+		: createHash('sha256').update(data).digest('hex');
 
 export const randomToken = (bytes = 32): string => randomBytes(bytes).toString('base64url');
 export { randomBytes };

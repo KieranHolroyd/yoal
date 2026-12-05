@@ -39,11 +39,14 @@
  *   --canary                  follow the canary channel (install.sh then builds main instead of
  *                             the newest stable release; D128)
  */
-import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, chownSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { confirm } from './confirm.ts';
 import { randomBytes } from 'node:crypto';
+import { tryInstallSignedArtifact } from './artifact.ts';
+import { readyzOnce } from '../release/health.ts';
 import { isSelfUpdateChannel, SELF_UPDATE_DEFAULTS, type SelfUpdateChannel } from '../../packages/contracts/src/self-update.ts';
 import { parseSemver } from '../../packages/contracts/src/semver.ts';
 import { TRIGGER_PATH_UNIT, triggerUnits, updateCommandScript } from '../update-self/units.ts';
@@ -202,6 +205,8 @@ interface Options {
 	 */
 	clickhouse?: boolean;
 	version: string;
+	/** Force building from source instead of downloading a signed CI release artifact. */
+	fromSource: boolean;
 	/** The release channel the self-updater follows (D128). Stable unless --canary. */
 	channel: SelfUpdateChannel;
 	/**
@@ -304,6 +309,7 @@ const options: Options = {
 			? true
 			: undefined,
 	version: value('--version', process.env.YOAL_VERSION ?? sourceVersion()),
+	fromSource: has('--from-source') || process.env.YOAL_FROM_SOURCE === '1',
 	channel: installChannel(),
 };
 if (has('--join')) {
@@ -437,11 +443,12 @@ function withTerminal<T>(fn: () => T): T {
 	if (stdin.isTTY) stdin.setRawMode(false);
 	stdin.pause();
 	const ignore = () => {};
-	process.on('SIGINT', ignore);
+	const signals = process as unknown as { on(e: string, l: () => void): void; off(e: string, l: () => void): void };
+	signals.on('SIGINT', ignore);
 	try {
 		return fn();
 	} finally {
-		process.off('SIGINT', ignore);
+		signals.off('SIGINT', ignore);
 		if (wasRaw) stdin.setRawMode(true);
 		rl?.resume();
 	}
@@ -506,12 +513,107 @@ function fail(message: string): never {
 	throw new Error(message);
 }
 
+const uidCache = new Map<string, number | null>();
+const gidCache = new Map<string, number | null>();
+
+function lookupId(kind: 'passwd' | 'group', name: string): number | null {
+	const cache = kind === 'passwd' ? uidCache : gidCache;
+	if (cache.has(name)) return cache.get(name)!;
+	try {
+		const lines = readFileSync(`/etc/${kind}`, 'utf8').split('\n');
+		for (const line of lines) {
+			if (!line || line.startsWith('#')) continue;
+			const parts = line.split(':');
+			if (parts[0] === name) {
+				const id = Number(parts[2]);
+				const parsed = Number.isInteger(id) ? id : null;
+				cache.set(name, parsed);
+				return parsed;
+			}
+		}
+	} catch {
+		/* fall through to getent */
+	}
+	const out = capture('getent', [kind, name]);
+	const id = out ? Number(out.split(':')[2]) : Number.NaN;
+	const parsed = Number.isInteger(id) ? id : null;
+	cache.set(name, parsed);
+	return parsed;
+}
+
+function clearIdCaches(): void {
+	uidCache.clear();
+	gidCache.clear();
+}
+
 function ensureDir(path: string, mode: string, owner: string): void {
 	if (options.dryRun) {
 		log(`would create ${path} (${mode} ${owner})`);
 		return;
 	}
-	run('install', ['-d', '-m', mode, '-o', owner.split(':')[0]!, '-g', owner.split(':')[1] ?? owner, path]);
+	const octal = parseInt(mode, 8);
+	mkdirSync(path, { recursive: true, mode: octal });
+	chmodSync(path, octal);
+	const [user, group = user] = owner.split(':');
+	const uid = user ? lookupId('passwd', user) : null;
+	const gid = group ? lookupId('group', group) : null;
+	if (uid !== null && gid !== null) {
+		chownSync(path, uid, gid);
+		// Re-apply mode after chown because Linux clears setuid/setgid bits on chown.
+		if (octal > 0o777) chmodSync(path, octal);
+	} else {
+		run('install', ['-d', '-m', mode, '-o', user!, '-g', group!, path]);
+	}
+}
+
+async function runAsync(
+	command: string,
+	commandArgs: string[],
+	opts: { cwd?: string; env?: Record<string, string> } = {},
+): Promise<void> {
+	const display = [command, ...commandArgs].join(' ');
+	log(`$ ${display}`);
+	const child = Bun.spawn({
+		cmd: [command, ...commandArgs],
+		cwd: opts.cwd,
+		env: {
+			...process.env,
+			PATH: `${dirname(BUN_BIN)}:${process.env.PATH ?? ''}`,
+			...(opts.env ?? {}),
+		},
+		stdout: 'inherit',
+		stderr: 'inherit',
+	});
+	const code = await child.exited;
+	if (code !== 0) throw new Error(`Command failed (${code}): ${display}`);
+}
+
+function availableMemoryBytes(): number {
+	try {
+		const match = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(readFileSync('/proc/meminfo', 'utf8'));
+		return match ? Number(match[1]) * 1024 : 0;
+	} catch {
+		return 0;
+	}
+}
+
+async function runBuildJobs(jobs: Array<() => Promise<void>>, limit: number): Promise<void> {
+	let next = 0;
+	let failure: unknown = null;
+	const worker = async () => {
+		while (failure === null) {
+			const index = next++;
+			if (index >= jobs.length) return;
+			try {
+				await jobs[index]!();
+			} catch (error) {
+				failure = error;
+				return;
+			}
+		}
+	};
+	await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, jobs.length)) }, worker));
+	if (failure !== null) throw failure;
 }
 
 function base64(bytes: number): string {
@@ -778,6 +880,23 @@ function aptInstall(packages: string[]): boolean {
 	return run('apt-get', ['install', '-y', '-q', '--no-install-recommends', ...packages], { env, allowFailure: true }).code === 0;
 }
 
+/** Query all packages in a single dpkg-query invocation instead of spawning once per package. */
+function installedPackages(names: readonly string[]): Set<string> {
+	const present = new Set<string>();
+	if (names.length === 0) return present;
+	const result = Bun.spawnSync({
+		cmd: ['dpkg-query', '-W', '-f=${Package}\t${Status}\n', ...names],
+		stdout: 'pipe',
+		stderr: 'pipe',
+	});
+	const out = result.stdout ? new TextDecoder().decode(result.stdout) : '';
+	for (const line of out.split('\n')) {
+		const [pkg, status] = line.split('\t');
+		if (pkg && status?.includes('install ok installed')) present.add(pkg);
+	}
+	return present;
+}
+
 /**
  * Install what Yoal runs on before setting it up: Caddy (with the DNS-01 module HTTPS needs) and,
  * for the agent, Podman for managed databases and object storage. Debian/Ubuntu only (checked
@@ -788,14 +907,15 @@ function installPrerequisites(): void {
 		log('skipping package installation (--skip-deps)');
 		return;
 	}
-	const installed = (name: string) => capture('dpkg-query', ['-W', '-f=${Status}', name])?.includes('install ok installed') ?? false;
 	// Not `command -v caddy` alone: a release-managed yoal-caddy.service host has its binary under
 	// /opt/yoal/current only, and the package would add a second Caddy there.
 	const missingCaddy = needsCaddyPackage(caddyfileHost());
-	const missingPodman = !options.noAgent && PODMAN_PACKAGES.some((name) => !installed(name));
+	const agentPackages = options.noAgent ? [] : [...PODMAN_PACKAGES, ...STORAGE_TOOL_PACKAGES, ...OVERLAY_PACKAGES];
+	const installed = installedPackages(agentPackages);
+	const missingPodman = !options.noAgent && PODMAN_PACKAGES.some((name) => !installed.has(name));
 	const missingStorage = options.noAgent
 		? []
-		: [...STORAGE_TOOL_PACKAGES, ...OVERLAY_PACKAGES].filter((name) => !installed(name));
+		: [...STORAGE_TOOL_PACKAGES, ...OVERLAY_PACKAGES].filter((name) => !installed.has(name));
 	if (!missingCaddy && !missingPodman && missingStorage.length === 0) return;
 	if (options.dryRun) {
 		if (missingCaddy) log(`would install Caddy from the official apt repository and add ${CADDY_DNS_MODULE}`);
@@ -805,8 +925,18 @@ function installPrerequisites(): void {
 	}
 	step('Prerequisites');
 	if (missingCaddy) installCaddy();
-	if (missingPodman) installPodman();
-	if (missingStorage.length) installStorageTools(missingStorage);
+	// Combine Podman, storage tools, and overlay packages into one apt-get invocation.
+	const batch = [
+		...(missingPodman ? PODMAN_PACKAGES.filter((name) => !installed.has(name)) : []),
+		...missingStorage,
+	];
+	if (batch.length > 0) {
+		log(`installing ${batch.join(' ')}`);
+		if (!aptInstall(batch)) {
+			if (missingPodman) installPodman();
+			if (missingStorage.length) installStorageTools(missingStorage);
+		}
+	}
 }
 
 /** Best effort: Yoal runs without them, but profiling and network shares are limited. */
@@ -877,54 +1007,60 @@ function installPodman(): void {
 	else if (missing.length) log(color.yellow(`warning: not available on this release: ${missing.join(', ')}`));
 }
 
-/** The pinned runtimes apps run on: workerd (+ Pyodide), Node.js, and FrankenPHP when asked for. */
+/**
+ * The pinned runtimes apps run on: workerd (+ Pyodide), Node.js, FrankenPHP and Kubernetes.
+ * Independent downloads run concurrently so a fresh install does not serialize hundreds of MB.
+ */
 async function installAgentRuntimes(): Promise<void> {
-	// Functions run on a pinned workerd binary (docs/FUNCTIONS.md FN1). Install it now, outside
-	// the runtime, so a function host never fetches its runtime while serving. A download
-	// failure is a warning: the FUNCTIONS flag is off by default and the operator can install
-	// the same pin later.
 	const workerdArchitecture = workerdArch(process.arch);
 	if (!workerdArchitecture) fail(`Unsupported architecture for workerd: ${process.arch}`);
-	try {
-		const version = pinnedWorkerdVersion(SOURCE);
-		await ensureWorkerd({
-			version,
-			arch: workerdArchitecture,
-			dryRun: options.dryRun,
-			log,
-		});
-		log(`workerd ${version} ready in /usr/lib/yoal/workerd`);
-		// Python functions load Pyodide from a read-only cache next to the binary (D121); the
-		// agent advertises `functions-python` only once it is there.
-		if (!options.noPython) {
+	const tasks: Promise<void>[] = [];
+
+	// 1. workerd + Pyodide (Pyodide depends on the workerd binary, so it chains directly after it).
+	tasks.push(
+		(async () => {
 			try {
-				const result = await warmPyodideCache({
-					workerdPath: join('/usr/lib/yoal/workerd', version, 'workerd'),
-					cacheDir: join('/usr/lib/yoal/workerd', version, 'pyodide'),
-					eras: await pythonBundleEras(SOURCE),
+				const version = pinnedWorkerdVersion(SOURCE);
+				await ensureWorkerd({
+					version,
+					arch: workerdArchitecture,
 					dryRun: options.dryRun,
 					log,
 				});
-				if (result !== 'would-warm') log(`Pyodide cache ${result} for workerd ${version}`);
+				log(`workerd ${version} ready in /usr/lib/yoal/workerd`);
+				// Python functions load Pyodide from a read-only cache next to the binary (D121); the
+				// agent advertises `functions-python` only once it is there.
+				if (!options.noPython) {
+					try {
+						const result = await warmPyodideCache({
+							workerdPath: join('/usr/lib/yoal/workerd', version, 'workerd'),
+							cacheDir: join('/usr/lib/yoal/workerd', version, 'pyodide'),
+							eras: await pythonBundleEras(SOURCE),
+							dryRun: options.dryRun,
+							log,
+						});
+						if (result !== 'would-warm') log(`Pyodide cache ${result} for workerd ${version}`);
+					} catch (error) {
+						log(
+							color.yellow(
+								`warning: could not warm the Pyodide cache (${error instanceof Error ? error.message : String(error)}); ` +
+									'Python functions stay unavailable on this node until `bun scripts/install/pyodide.ts` succeeds',
+							),
+						);
+					}
+				}
 			} catch (error) {
 				log(
 					color.yellow(
-						`warning: could not warm the Pyodide cache (${error instanceof Error ? error.message : String(error)}); ` +
-							'Python functions stay unavailable on this node until `bun scripts/install/pyodide.ts` succeeds',
+						`warning: could not install the pinned workerd binary (${error instanceof Error ? error.message : String(error)}); ` +
+							'Functions stay unavailable until it is installed',
 					),
 				);
 			}
-		}
-	} catch (error) {
-		log(
-			color.yellow(
-				`warning: could not install the pinned workerd binary (${error instanceof Error ? error.message : String(error)}); ` +
-					'Functions stay unavailable until it is installed',
-			),
-		);
-	}
-	// Node.js process apps run on a pinned LTS (D125). On by default; a failure is a warning,
-	// since only Node apps need it and `bun scripts/install/node.ts` adds it later.
+		})(),
+	);
+
+	// 2. Node.js process apps run on a pinned LTS (D125).
 	const jsArch = nodeArch(process.arch);
 	if (options.noNode) {
 		if (!options.dryRun) {
@@ -932,53 +1068,67 @@ async function installAgentRuntimes(): Promise<void> {
 			writeFileSync(NODE_OPT_OUT_MARKER, 'Node.js process apps were declined with --no-node (D125).\n');
 		}
 	} else if (jsArch) {
-		try {
-			if (!options.dryRun) rmSync(NODE_OPT_OUT_MARKER, { force: true });
-			const result = await ensureNode({ arch: jsArch, dryRun: options.dryRun, log });
-			log(`Node.js ${NODE_PINNED_VERSION} ${result === 'would-install' ? 'would be installed' : 'ready'} at /usr/local/bin/node`);
-		} catch (error) {
-			log(
-				color.yellow(
-					`warning: could not install Node.js (${error instanceof Error ? error.message : String(error)}); ` +
-						'Node.js apps cannot be placed on this node until `bun scripts/install/node.ts` succeeds',
-				),
-			);
-		}
+		tasks.push(
+			(async () => {
+				try {
+					if (!options.dryRun) rmSync(NODE_OPT_OUT_MARKER, { force: true });
+					const result = await ensureNode({ arch: jsArch, dryRun: options.dryRun, log });
+					log(`Node.js ${NODE_PINNED_VERSION} ${result === 'would-install' ? 'would be installed' : 'ready'} at /usr/local/bin/node`);
+				} catch (error) {
+					log(
+						color.yellow(
+							`warning: could not install Node.js (${error instanceof Error ? error.message : String(error)}); ` +
+								'Node.js apps cannot be placed on this node until `bun scripts/install/node.ts` succeeds',
+						),
+					);
+				}
+			})(),
+		);
 	}
-	// PHP apps are process apps on a pinned FrankenPHP (D121). Opt-in; a failure is a warning,
-	// since only PHP apps need it and `bun scripts/install/frankenphp.ts` adds it later.
+
+	// 3. FrankenPHP for PHP process apps (D121, opt-in).
 	const phpArch = frankenphpArch(process.arch);
 	if (options.withPhp && phpArch) {
-		try {
-			const result = await ensureFrankenphp({ arch: phpArch, dryRun: options.dryRun, log });
-			log(`FrankenPHP ${FRANKENPHP_PINNED_VERSION} ${result === 'would-install' ? 'would be installed' : 'ready'} at ${FRANKENPHP_LINK}`);
-		} catch (error) {
-			log(
-				color.yellow(
-					`warning: could not install FrankenPHP (${error instanceof Error ? error.message : String(error)}); ` +
-						'PHP apps cannot start on this node until it is installed',
-				),
-			);
-		}
+		tasks.push(
+			(async () => {
+				try {
+					const result = await ensureFrankenphp({ arch: phpArch, dryRun: options.dryRun, log });
+					log(`FrankenPHP ${FRANKENPHP_PINNED_VERSION} ${result === 'would-install' ? 'would be installed' : 'ready'} at ${FRANKENPHP_LINK}`);
+				} catch (error) {
+					log(
+						color.yellow(
+							`warning: could not install FrankenPHP (${error instanceof Error ? error.message : String(error)}); ` +
+								'PHP apps cannot start on this node until it is installed',
+						),
+					);
+				}
+			})(),
+		);
 	}
-	// Kubernetes clusters run only on nodes with the optional component (docs/KUBERNETES.md K2).
-	// Opt-in; a failure is a warning, and Nodes → node → Components (or the script) retries it.
+
+	// 4. Optional Kubernetes component (docs/KUBERNETES.md K2).
 	if (options.withKubernetes) {
 		if (options.dryRun) log('would install the Kubernetes component');
 		else
-			try {
-				const report = await installKubernetesComponent({ runner: spawnComponentRunner, log });
-				if (report.error) log(color.yellow(`warning: Kubernetes component: ${report.error}`));
-				else log(`Kubernetes component ready (minors ${report.minors.join(', ')}; tiers ${report.tiers.join(', ') || 'none'})`);
-			} catch (error) {
-				log(
-					color.yellow(
-						`warning: could not install the Kubernetes component (${error instanceof Error ? error.message : String(error)}); ` +
-							'retry with `sudo bun scripts/install/kubernetes.ts`',
-					),
-				);
-			}
+			tasks.push(
+				(async () => {
+					try {
+						const report = await installKubernetesComponent({ runner: spawnComponentRunner, log });
+						if (report.error) log(color.yellow(`warning: Kubernetes component: ${report.error}`));
+						else log(`Kubernetes component ready (minors ${report.minors.join(', ')}; tiers ${report.tiers.join(', ') || 'none'})`);
+					} catch (error) {
+						log(
+							color.yellow(
+								`warning: could not install the Kubernetes component (${error instanceof Error ? error.message : String(error)}); ` +
+									'retry with `sudo bun scripts/install/kubernetes.ts`',
+							),
+						);
+					}
+				})(),
+			);
 	}
+
+	await Promise.all(tasks);
 }
 
 async function preflight(): Promise<void> {
@@ -1095,6 +1245,7 @@ function ensureUsersAndDirs(): void {
 		if (options.dryRun) log('would add yoal to caddy group');
 		else run('usermod', ['-aG', 'caddy', 'yoal']);
 	}
+	clearIdCaches();
 
 	ensureDir(OPT_DIR, '0755', 'root:root');
 	ensureDir(join(OPT_DIR, 'releases'), '0755', 'root:root');
@@ -1226,15 +1377,101 @@ function writeSecrets(): Map<string, string> {
 	return env;
 }
 
-function buildRelease(env: Map<string, string>, scope: 'full' | 'worker' = 'full'): string {
+function moveOrCopyFile(source: string, dest: string, mode: number): void {
+	mkdirSync(dirname(dest), { recursive: true });
+	try {
+		renameSync(source, dest);
+	} catch {
+		cpSync(source, dest);
+		rmSync(source, { force: true });
+	}
+	chmodSync(dest, mode);
+}
+
+/** True when a signed CI release artifact should be tried before compiling from source. */
+function shouldTrySignedArtifact(): boolean {
+	if (options.fromSource) return false;
+	// An explicit local checkout (YOAL_SOURCE_DIR passed by the caller, not downloaded by install.sh)
+	// or an explicit git ref (YOAL_REF) always builds that exact source tree.
+	const downloadedByBootstrap = process.env.YOAL_INSTALL_DOWNLOADED_SOURCE === '1';
+	if (process.env.YOAL_SOURCE_DIR && !downloadedByBootstrap) return false;
+	if (process.env.YOAL_REF) return false;
+	return true;
+}
+
+/**
+ * Install the stage-0 updater bundled in a release if it runs cleanly. Keeps fresh installs
+ * on the same fast stage-0 updater path as `yoal-update-self` without waiting for a first update.
+ */
+function installBundledUpdater(release: string): void {
+	const binary = join(release, 'updater', 'yoal-updated');
+	if (!existsSync(binary)) return;
+	const updaterDir = process.env.YOAL_UPDATER_DIR ?? '/usr/local/lib/yoal-updater';
+	const probe = Bun.spawnSync({
+		cmd: [binary, '--version'],
+		env: { ...process.env, YOAL_BUN_BIN: BUN_BIN },
+		stdout: 'pipe',
+		stderr: 'pipe',
+	});
+	if (probe.exitCode !== 0) return;
+	const identity = new TextDecoder().decode(probe.stdout).trim().split('\n')[0] ?? '';
+	if (!/^\d+\.\d+\.\d+\+\S+$/.test(identity)) return;
+	const name = identity.replace(/[^\w.+-]/g, '_');
+	const dir = join(updaterDir, name);
+	mkdirSync(dir, { recursive: true, mode: 0o755 });
+	const target = join(dir, 'yoal-updated');
+	copyFileSync(binary, `${target}.tmp`);
+	chmodSync(`${target}.tmp`, 0o755);
+	renameSync(`${target}.tmp`, target);
+	relink(join(updaterDir, 'current'), dir);
+	log(`installed stage-0 updater ${identity}`);
+}
+
+async function buildRelease(env: Map<string, string>, scope: 'full' | 'worker' = 'full'): Promise<string> {
 	step('Build release');
 	const releaseName = `v${options.version}-${new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14)}`;
 	const release = join(OPT_DIR, 'releases', releaseName);
 	if (options.dryRun) {
-		log(`would build into ${release}`);
+		log(`would ${shouldTrySignedArtifact() ? 'download signed release (falling back to source build) into' : 'build into'} ${release}`);
 		return release;
 	}
 	rmSync(release, { recursive: true, force: true });
+
+	// Fast path: download and verify the signed CI artifact instead of installing ~834 MB of dev
+	// dependencies and compiling SvelteKit/Vite on the target VPS.
+	if (shouldTrySignedArtifact()) {
+		const repo = process.env.YOAL_REPO ?? 'KieranHolroyd/yoal';
+		const installed = await tryInstallSignedArtifact({
+			repo,
+			version: options.version,
+			scope,
+			dest: release,
+			bunBin: BUN_BIN,
+			githubToken: process.env.YOAL_GITHUB_TOKEN,
+			log,
+		});
+		if (installed) {
+			writeFileSync(
+				join(release, 'meta.json'),
+				`${JSON.stringify(
+					{
+						version: installed.version,
+						builtAt: installed.builtAt,
+						source: 'artifact',
+						repo,
+						ref: process.env.YOAL_SOURCE_REF ?? 'main',
+						tag: installed.tag,
+						commit: installed.commit,
+					},
+					null,
+					2,
+				)}\n`,
+			);
+			return release;
+		}
+		log(`no signed ${scope === 'worker' ? 'node bundle' : 'release'} published for v${options.version}; building from source`);
+	}
+
 	mkdirSync(release, { recursive: true });
 	log(`copying source from ${SOURCE}`);
 	cpSync(SOURCE, join(release, 'repo'), {
@@ -1246,33 +1483,60 @@ function buildRelease(env: Map<string, string>, scope: 'full' | 'worker' = 'full
 			if (normalized.includes('/.svelte-kit')) return false;
 			if (normalized.includes('/.data')) return false;
 			if (normalized.endsWith('/dist') || normalized.includes('/dist/')) return false;
-			if (/\/spikes\/[^/]+\/(tmp|bin)/.test(normalized)) return false;
+			if (/\/(docs|research_notes|reports|examples|local-examples|tests|docker|deploy|floorplan|crates|spikes)(\/|$)/.test(normalized)) return false;
+			if (/\/apps\/(docs|site|usage)(\/|$)/.test(normalized)) return false;
+			if (scope === 'worker' && /\/(apps\/(control-plane|cli)|packages\/docs)(\/|$)/.test(normalized)) return false;
 			return true;
 		},
 	});
 	ensureDir(join(release, 'runtime', 'bin'), '0755', 'root:root');
-	run('ln', ['-sf', BUN_BIN, join(release, 'runtime', 'bin', 'bun')]);
-	run('ln', ['-sf', BUN_BIN, join(release, 'runtime', 'bin', 'bunx')]);
-	run('ln', ['-sf', BUN_BIN, join(release, 'runtime', 'bun')]);
-	run('ln', ['-sf', BUN_BIN, join(release, 'runtime', 'bunx')]);
+	for (const dir of [join(release, 'runtime', 'bin'), join(release, 'runtime')]) {
+		for (const name of ['bun', 'bunx']) {
+			rmSync(join(dir, name), { force: true });
+			symlinkSync(BUN_BIN, join(dir, name));
+		}
+	}
 	ensureDir(join(release, 'agent'), '0755', 'root:root');
 
-	run(BUN_BIN, ['install', '--frozen-lockfile'], { cwd: join(release, 'repo') });
-	// A worker runs no control plane and no CLI: building them would only cost time and memory.
-	if (scope === 'full') run(BUN_BIN, ['run', '--cwd', 'apps/control-plane', 'build'], { cwd: join(release, 'repo') });
-	run(BUN_BIN, ['run', '--cwd', 'apps/agent', 'build'], { cwd: join(release, 'repo') });
-	if (scope === 'full') run(BUN_BIN, ['run', '--cwd', 'apps/cli', 'build'], { cwd: join(release, 'repo') });
-	run(BUN_BIN, ['run', '--cwd', 'apps/helper', 'build'], { cwd: join(release, 'repo') });
-	cpSync(join(release, 'repo', 'apps', 'agent', 'dist', 'yoal-agent'), join(release, 'agent', 'yoal-agent'));
-	chmodSync(join(release, 'agent', 'yoal-agent'), 0o755);
-	linkAgentCommands(release);
-	ensureDir(join(release, 'helper'), '0755', 'root:root');
-	cpSync(join(release, 'repo', 'apps', 'helper', 'dist', 'yoal-helper'), join(release, 'helper', 'yoal-helper'));
-	chmodSync(join(release, 'helper', 'yoal-helper'), 0o755);
+	const repoDir = join(release, 'repo');
+	await runAsync(BUN_BIN, ['install', '--frozen-lockfile'], { cwd: repoDir });
+
+	// Run independent builds concurrently, matching the self-updater's memory guard.
+	const jobs: Array<() => Promise<void>> = [];
+	if (scope === 'full') jobs.push(() => runAsync(BUN_BIN, ['run', '--cwd', 'apps/control-plane', 'build'], { cwd: repoDir }));
+	jobs.push(() => runAsync(BUN_BIN, ['run', '--cwd', 'apps/agent', 'build'], { cwd: repoDir }));
+	if (scope === 'full') jobs.push(() => runAsync(BUN_BIN, ['run', '--cwd', 'apps/cli', 'build'], { cwd: repoDir }));
+	jobs.push(() => runAsync(BUN_BIN, ['run', '--cwd', 'apps/helper', 'build'], { cwd: repoDir }));
 	if (scope === 'full') {
-		ensureDir(join(release, 'cli'), '0755', 'root:root');
-		cpSync(join(release, 'repo', 'apps', 'cli', 'dist', 'yoal.js'), join(release, 'cli', 'yoal.js'));
-		chmodSync(join(release, 'cli', 'yoal.js'), 0o644);
+		jobs.push(() =>
+			runAsync(
+				BUN_BIN,
+				['scripts/build-executable.ts', 'scripts/update-self/main.ts', '--define', 'YOAL_UPDATER_BUILD="host-build"', '--outfile', 'scripts/update-self/dist/yoal-updated'],
+				{ cwd: repoDir },
+			),
+		);
+	}
+	const limit = Math.min(jobs.length, Math.max(2, availableParallelism()));
+	const together = scope === 'worker' || (availableMemoryBytes() >= 5 * 1024 ** 3 && limit >= 4);
+	if (together) {
+		await runBuildJobs(jobs, limit);
+	} else {
+		await jobs[0]!();
+		await runBuildJobs(jobs.slice(1), limit);
+	}
+
+	moveOrCopyFile(join(repoDir, 'apps', 'agent', 'dist', 'yoal-agent'), join(release, 'agent', 'yoal-agent'), 0o755);
+	linkAgentCommands(release);
+	moveOrCopyFile(join(repoDir, 'apps', 'helper', 'dist', 'yoal-helper'), join(release, 'helper', 'yoal-helper'), 0o755);
+	if (scope === 'full') {
+		moveOrCopyFile(join(repoDir, 'apps', 'cli', 'dist', 'yoal.js'), join(release, 'cli', 'yoal.js'), 0o644);
+		const updaterDist = join(repoDir, 'scripts', 'update-self', 'dist', 'yoal-updated');
+		if (existsSync(updaterDist)) moveOrCopyFile(updaterDist, join(release, 'updater', 'yoal-updated'), 0o755);
+		// Prune build intermediates and dev dependencies (~800+ MB) so source installs stay lean.
+		rmSync(join(repoDir, 'apps', 'control-plane', '.svelte-kit'), { recursive: true, force: true });
+		rmSync(join(repoDir, 'node_modules'), { recursive: true, force: true });
+		rmSync(join(repoDir, 'apps', 'control-plane', 'node_modules'), { recursive: true, force: true });
+		await runAsync(BUN_BIN, ['install', '--frozen-lockfile', '--production', '--omit=peer'], { cwd: repoDir });
 	}
 	writeFileSync(
 		join(release, 'meta.json'),
@@ -1305,6 +1569,25 @@ function caddyfileHost(): CaddyfileHost {
 	};
 }
 
+/** Coalesce repeated `systemctl daemon-reload` calls into one flush before any service action or at the end. */
+function makeCoalescedRunner() {
+	let dirty = false;
+	const flush = () => {
+		if (!dirty) return;
+		dirty = false;
+		run('systemctl', ['daemon-reload'], { allowFailure: true });
+	};
+	const exec = (cmd: string[]) => {
+		if (cmd[0] === 'systemctl' && cmd[1] === 'daemon-reload') {
+			dirty = true;
+			return;
+		}
+		if (cmd[0] === 'systemctl') flush();
+		run(cmd[0]!, cmd.slice(1), { allowFailure: true });
+	};
+	return { exec, flush };
+}
+
 function writeUnits(release: string, firstInstall: boolean): void {
 	step('systemd units');
 	// A Caddy that was installed before Yoal still runs the package's Caddyfile, admin API on TCP:
@@ -1312,7 +1595,8 @@ function writeUnits(release: string, firstInstall: boolean): void {
 	// only under caddy.service, and on an existing install only if it is the package's own file or
 	// the operator passed --replace-caddyfile.
 	controlPlaneCaddyfile({ ...caddyfileHost(), firstInstall, force: options.replaceCaddyfile });
-	ensureCaddyAccess();
+	const unitsRunner = makeCoalescedRunner();
+	ensureCaddyAccess(unitsRunner.exec);
 	// Primary + standby (zero-downtime updates) + boot guard; shared with the self-updater.
 	const controlUnits = controlPlaneUnits({
 		...DEFAULT_CONTROL_PLANE_PATHS,
@@ -1349,7 +1633,7 @@ function writeUnits(release: string, firstInstall: boolean): void {
 		varDir: VAR_DIR,
 		bunBin: BUN_BIN,
 		release,
-		run: (cmd) => void run(cmd[0]!, cmd.slice(1), { allowFailure: true }),
+		run: unitsRunner.exec,
 		log,
 		start: false,
 	});
@@ -1361,36 +1645,38 @@ function writeUnits(release: string, firstInstall: boolean): void {
 			writeFileSync(helperEnvFile, `${body}${body && !body.endsWith('\n') ? '\n' : ''}YOAL_HELPER_STORAGE_TOOLS=0\n`);
 	}
 	for (const [name, body] of Object.entries(triggerUnits())) writeFileSync(join(SYSTEMD_DIR, name), body);
-	run('systemctl', ['daemon-reload']);
+	unitsRunner.exec(['systemctl', 'daemon-reload']);
 	// Settings → Backups / Notifications in the dashboard (docs/OPS.md §4.3).
 	ensurePlatformConfigUnits({
 		systemdDir: SYSTEMD_DIR,
 		optDir: OPT_DIR,
 		bunBin: BUN_BIN,
-		run: (cmd) => void run(cmd[0]!, cmd.slice(1), { allowFailure: true }),
+		run: unitsRunner.exec,
 		log,
 	});
+	unitsRunner.flush();
 }
 
 /**
  * Caddy creates its admin socket 0600. The agent must reach it, so grant the caddy group
  * read/write and make the change survive Caddy restarts. The socket is never exposed on TCP.
  */
-function ensureCaddyAccess(): void {
+function ensureCaddyAccess(runCmd: (cmd: string[]) => void = (cmd) => void run(cmd[0]!, cmd.slice(1), { allowFailure: true })): void {
 	const socket = detectCaddyAdminSocket();
 	if (options.dryRun) {
 		log(`would grant group caddy rw on ${socket} and add Caddy drop-ins (admin socket, restart on failure)`);
 		return;
 	}
 	// The stock unit has no Restart=: a crashed Caddy would stay down (HA-PLAN Wave 1 F10).
-	ensureCaddyRestartPolicy({ systemdDir: SYSTEMD_DIR, run: (cmd) => void run(cmd[0]!, cmd.slice(1), { allowFailure: true }), log });
+	ensureCaddyRestartPolicy({ systemdDir: SYSTEMD_DIR, run: runCmd, log });
 	const dropInDir = '/etc/systemd/system/caddy.service.d';
 	mkdirSync(dropInDir, { recursive: true });
-	writeFileSync(
-		join(dropInDir, 'yoal-admin-socket.conf'),
-		`[Service]\n# Caddy reads deployed artifacts from the agent cache and the agent needs the admin socket.\nSupplementaryGroups=yoal\nExecStartPost=/usr/bin/chmod 0660 ${socket}\n`,
-	);
-	run('systemctl', ['daemon-reload'], { allowFailure: true });
+	const dropInPath = join(dropInDir, 'yoal-admin-socket.conf');
+	const dropInBody = `[Service]\n# Caddy reads deployed artifacts from the agent cache and the agent needs the admin socket.\nSupplementaryGroups=yoal\nExecStartPost=/usr/bin/chmod 0660 ${socket}\n`;
+	if (!existsSync(dropInPath) || readFileSync(dropInPath, 'utf8') !== dropInBody) {
+		writeFileSync(dropInPath, dropInBody);
+		runCmd(['systemctl', 'daemon-reload']);
+	}
 	if (existsSync(socket)) run('chmod', ['0660', socket], { allowFailure: true });
 	// The socket lives in Caddy's home, which Debian 13's caddy package creates 0700: group rw on
 	// the socket is useless if the group cannot reach it, and every agent reconcile then fails with
@@ -1587,68 +1873,50 @@ async function installClickHouse(): Promise<void> {
 	if (result.ok && !options.dryRun) log(`${CLICKHOUSE_UNIT} is serving on 127.0.0.1:18123`);
 }
 
-function waitFor(label: string, check: () => boolean, timeoutMs = 60_000): void {
+async function waitFor(label: string, check: () => boolean | Promise<boolean>, timeoutMs = 60_000): Promise<void> {
 	const deadline = Date.now() + timeoutMs;
+	let delay = 50;
 	while (Date.now() < deadline) {
-		if (check()) return;
-		Bun.sleepSync(500);
+		if (await check()) return;
+		await Bun.sleep(delay);
+		delay = Math.min(250, delay + 50);
 	}
 	fail(`Timed out waiting for ${label}.`);
 }
 
-function startServices(): void {
+async function startServices(): Promise<void> {
 	step('Start services');
 	if (options.dryRun) {
 		log(`would enable and restart yoal-control-plane, yoal-agent, ${HELPER_UNIT}, ${BUILDER_UNIT}, ${STORAGE_PATH_UNIT}`);
 		return;
 	}
-	run('systemctl', ['enable', HELPER_UNIT]);
-	run('systemctl', ['restart', HELPER_UNIT]);
-	run('systemctl', ['enable', 'yoal-control-plane.service', GUARD_UNIT]);
+	run('systemctl', ['enable', HELPER_UNIT, 'yoal-control-plane.service', GUARD_UNIT]);
 	run('systemctl', ['enable', '--now', TRIGGER_PATH_UNIT], { allowFailure: true });
-	run('systemctl', ['restart', 'yoal-control-plane.service']);
-	waitFor('control plane socket', () => existsSync(join(RUN_DIR, 'control.sock')), 90_000);
-	waitFor(
-		'control plane /readyz',
-		() =>
-			Bun.spawnSync({
-				cmd: [
-					'curl',
-					'-fsS',
-					'--max-time',
-					'10',
-					'--unix-socket',
-					join(RUN_DIR, 'control.sock'),
-					'-H',
-					'Host: localhost',
-					'-H',
-					'X-Forwarded-Proto: https',
-					'-H',
-					'X-Forwarded-Host: localhost',
-					'http://localhost/readyz'
-				],
-				stdout: 'pipe',
-				stderr: 'pipe'
-			}).exitCode === 0,
-		60_000
-	);
+	// Start the helper and control plane concurrently.
+	await Promise.all([
+		runAsync('systemctl', ['restart', HELPER_UNIT]),
+		runAsync('systemctl', ['restart', 'yoal-control-plane.service']),
+	]);
+	const controlSock = join(RUN_DIR, 'control.sock');
+	await waitFor('control plane socket', () => existsSync(controlSock), 90_000);
+	await waitFor('control plane /readyz', async () => (await readyzOnce(controlSock)).ok, 60_000);
 	patchCaddyfilePlatform();
 	if (!options.noAgent && existsSync(AGENT_ENV_FILE)) {
 		run('systemctl', ['enable', 'yoal-agent.service']);
 		run('systemctl', ['restart', 'yoal-agent.service']);
 		// A running studio moves to the new binary; a stopped one stays stopped.
-		run('systemctl', ['try-restart', STUDIO_UNIT], { allowFailure: true });
-		run('systemctl', ['try-restart', MAIL_UNIT], { allowFailure: true });
-		waitFor('agent socket', () => existsSync(join(RUN_DIR, 'agent.sock')), 90_000);
+		run('systemctl', ['try-restart', STUDIO_UNIT, MAIL_UNIT], { allowFailure: true });
+		await waitFor('agent socket', () => existsSync(join(RUN_DIR, 'agent.sock')), 90_000);
 	}
 	if (!options.noAgent) {
+		const agentUnitsRunner = makeCoalescedRunner();
 		// Every node can build once an admin turns the Builder role on (D47); until then it idles.
 		// On a first install agent.env does not exist yet, so bootstrapNode starts it after enrolment.
 		ensureBuilder({
 			systemdDir: SYSTEMD_DIR,
 			optDir: OPT_DIR,
 			agentEnvFile: AGENT_ENV_FILE,
-			run: (cmd) => void run(cmd[0]!, cmd.slice(1), { allowFailure: true }),
+			run: agentUnitsRunner.exec,
 			capture: (cmd) => capture(cmd[0]!, cmd.slice(1)),
 			log,
 		});
@@ -1657,9 +1925,10 @@ function startServices(): void {
 			systemdDir: SYSTEMD_DIR,
 			optDir: OPT_DIR,
 			agentEnvFile: AGENT_ENV_FILE,
-			run: (cmd) => void run(cmd[0]!, cmd.slice(1), { allowFailure: true }),
+			run: agentUnitsRunner.exec,
 			log,
 		});
+		agentUnitsRunner.flush();
 	}
 }
 
@@ -1699,7 +1968,7 @@ function patchCaddyfilePlatform(): void {
 	log('Caddy platform upstream and admin socket permissions updated');
 }
 
-function bootstrapNode(env: Map<string, string>, release: string): void {
+async function bootstrapNode(env: Map<string, string>, release: string): Promise<void> {
 	if (options.noAgent) return;
 	step('Enroll edge node');
 	if (options.dryRun) {
@@ -1709,9 +1978,21 @@ function bootstrapNode(env: Map<string, string>, release: string): void {
 	const platformOrigin = env.get('YOAL_PLATFORM_ORIGIN')!;
 	const platformHost = new URL(platformOrigin).host;
 	const proto = platformOrigin.startsWith('https:') ? 'https' : 'http';
-	waitFor(
+	const controlSock = join(RUN_DIR, 'control.sock');
+	await waitFor(
 		'control plane HTTP',
-		() => (capture('curl', ['-fsS', '--unix-socket', join(RUN_DIR, 'control.sock'), '-H', `Host: ${platformHost}`, '-H', `X-Forwarded-Proto: ${proto}`, '-H', `X-Forwarded-Host: ${platformHost}`, 'http://localhost/api/setup/status']) ?? '').includes('needsSetup'),
+		async () => {
+			try {
+				const res = await fetch('http://localhost/api/setup/status', {
+					unix: controlSock,
+					headers: { Host: platformHost, 'X-Forwarded-Proto': proto, 'X-Forwarded-Host': platformHost },
+					signal: AbortSignal.timeout(5_000),
+				});
+				return res.ok && (await res.text()).includes('needsSetup');
+			} catch {
+				return false;
+			}
+		},
 		60_000,
 	);
 	const script = join(release, 'repo', 'scripts', 'install', 'bootstrap-node.ts');
@@ -1742,23 +2023,23 @@ function bootstrapNode(env: Map<string, string>, release: string): void {
 	if (result.code !== 0) fail('Node enrollment failed.');
 	// The agent unit is gated on agent.env; restart to pick it up.
 	run('systemctl', ['restart', 'yoal-agent.service']);
-	run('systemctl', ['restart', BUILDER_UNIT], { allowFailure: true });
-	run('systemctl', ['restart', STORAGE_PATH_UNIT], { allowFailure: true });
+	run('systemctl', ['restart', BUILDER_UNIT, STORAGE_PATH_UNIT], { allowFailure: true });
 }
 
-function publicHealth(env: Map<string, string>): void {
+async function publicHealth(env: Map<string, string>): Promise<void> {
 	if (options.dryRun) return;
 	const origin = env.get('YOAL_PLATFORM_ORIGIN')!;
 	step('Health check');
-	waitFor(
+	await waitFor(
 		`${origin}/api/setup/status`,
-		() => {
-			const result = Bun.spawnSync({
-				cmd: ['curl', '-fsS', '--max-time', '10', `${origin}/api/setup/status`],
-				stdout: 'pipe',
-				stderr: 'pipe',
-			});
-			return result.exitCode === 0;
+		async () => {
+			try {
+				const res = await fetch(`${origin}/api/setup/status`, { signal: AbortSignal.timeout(10_000) });
+				await res.arrayBuffer();
+				return res.ok;
+			} catch {
+				return false;
+			}
 		},
 		120_000,
 	);
@@ -1813,22 +2094,17 @@ async function verifySiteTls(): Promise<boolean> {
  * First-run setup (D102): while no owner exists, print the one-time setup link. The wizard at
  * `/setup` creates the owner, so this never depends on email or on scraping the journal.
  */
-function printSetupLink(env: Map<string, string>): void {
+async function printSetupLink(env: Map<string, string>): Promise<void> {
 	if (options.dryRun) return;
 	const origin = env.get('YOAL_PLATFORM_ORIGIN')!;
-	const status = capture('curl', [
-		'-fsS',
-		'--max-time',
-		'10',
-		'--unix-socket',
-		join(RUN_DIR, 'control.sock'),
-		'-H',
-		`Host: ${new URL(origin).host}`,
-		'http://localhost/api/setup/status',
-	]);
 	let needsSetup: boolean | undefined;
 	try {
-		needsSetup = (JSON.parse(status ?? '') as { needsSetup?: unknown }).needsSetup === true;
+		const res = await fetch('http://localhost/api/setup/status', {
+			unix: join(RUN_DIR, 'control.sock'),
+			headers: { Host: new URL(origin).host },
+			signal: AbortSignal.timeout(10_000),
+		});
+		if (res.ok) needsSetup = ((await res.json()) as { needsSetup?: unknown }).needsSetup === true;
 	} catch {
 		needsSetup = undefined;
 	}
@@ -1948,28 +2224,29 @@ async function install(): Promise<void> {
 				log(`${bundle.dir}${bundle.controlDb ? '' : ' (no control DB)'}`);
 			}
 		}
-		release = buildRelease(env);
+		release = await buildRelease(env);
 		switchCurrent(release);
 		installUpdateCommand();
+		if (!options.dryRun) installBundledUpdater(release);
 		// yoal plus the operator scripts (yoal-restore, yoal-alert, …).
 		installCliCommands();
 		writeUnits(release, previousRelease === null);
 		await installClickHouse();
-		startServices();
+		await startServices();
 		// The control plane served with the sealed key: the plaintext a migration kept can go.
 		if (!options.dryRun && masterKey?.key) {
 			const removed = finishMasterKeyMigration(MASTER_KEY_FILE, masterKey.key);
 			if (removed) log(`removed the plaintext master key backup ${removed}`);
 		}
 		installBackups(env);
-		bootstrapNode(env, release);
+		await bootstrapNode(env, release);
 		if (!options.noAgent) {
 			// Wait for the agent to reconcile and Caddy to serve the platform route.
-			publicHealth(env);
+			await publicHealth(env);
 			// Then the wildcard certificate, which a healthy install can still be missing.
 			siteTls = await verifySiteTls();
 		}
-		printSetupLink(env);
+		await printSetupLink(env);
 		if (!options.dryRun && snapshotBundle) {
 			retireUpgradeSnapshotBundles(join(VAR_DIR, 'backups'), snapshotBundle);
 			pruneUpgradeSnapshotBundles(join(VAR_DIR, 'backups'), { keep: 3, protect: [snapshotBundle] });
@@ -2104,14 +2381,15 @@ async function joinWorker(join_: NonNullable<Options['join']>): Promise<void> {
 	run('chown', ['root:yoal', ENV_FILE], { allowFailure: true });
 	run('chmod', ['0640', ENV_FILE], { allowFailure: true });
 
-	const release = buildRelease(env, 'worker');
+	const release = await buildRelease(env, 'worker');
 	installWorkerLayout(release);
 
 	step('systemd units');
 	// Nothing listens publicly until the overlay address is known.
 	workerCaddyfile({ ...caddyfileHost() });
 	enableStockCaddy(caddyfileHost());
-	ensureCaddyAccess();
+	const workerUnitsRunner = makeCoalescedRunner();
+	ensureCaddyAccess(workerUnitsRunner.exec);
 	writeFileSync(join(SYSTEMD_DIR, 'yoal-agent.service'), agentUnit({ optDir: OPT_DIR, etcDir: ETC_DIR, varDir: VAR_DIR, runDir: RUN_DIR }));
 	writeFileSync(join(SYSTEMD_DIR, STUDIO_UNIT), studioUnit({ optDir: OPT_DIR, runDir: RUN_DIR, socketGroup: 'caddy' }));
 	writeFileSync(join(SYSTEMD_DIR, MAIL_UNIT), mailUnit({ optDir: OPT_DIR, runDir: RUN_DIR, socketGroup: 'caddy' }));
@@ -2124,17 +2402,17 @@ async function joinWorker(join_: NonNullable<Options['join']>): Promise<void> {
 		varDir: VAR_DIR,
 		bunBin: BUN_BIN,
 		release,
-		run: (cmd) => void run(cmd[0]!, cmd.slice(1), { allowFailure: true }),
+		run: workerUnitsRunner.exec,
 		log,
 		start: false,
 	});
-	// The binaries now live in /opt/yoal/current/agent and /opt/yoal/helper; the source build
-	// (about 1.4 GB with node_modules) is not needed on a worker.
+	// The binaries now live in /opt/yoal/current/agent and /opt/yoal/helper; the staging tree is not needed on a worker.
 	rmSync(release, { recursive: true, force: true });
-	run('systemctl', ['daemon-reload']);
+	workerUnitsRunner.exec(['systemctl', 'daemon-reload']);
+	workerUnitsRunner.flush();
 	run('systemctl', ['enable', HELPER_UNIT]);
 	run('systemctl', ['restart', HELPER_UNIT]);
-	waitFor('helper socket', () => existsSync('/run/yoal-helper/helper.sock'), 30_000);
+	await waitFor('helper socket', () => existsSync('/run/yoal-helper/helper.sock'), 30_000);
 
 	step('Join');
 	const agentBin = join(OPT_DIR, 'current', 'agent', 'yoal-agent');
@@ -2188,7 +2466,7 @@ async function joinWorker(join_: NonNullable<Options['join']>): Promise<void> {
 	});
 	run('systemctl', ['enable', 'yoal-agent.service']);
 	run('systemctl', ['restart', 'yoal-agent.service']);
-	waitFor('agent socket', () => existsSync(join(RUN_DIR, 'agent.sock')), 90_000);
+	await waitFor('agent socket', () => existsSync(join(RUN_DIR, 'agent.sock')), 90_000);
 	step('Joined');
 	console.log(`${color.green(`Node "${join_.name}" joined.`)} It appears in Nodes after its first heartbeat.`);
 	console.log(`The overlay comes up once the ingress node has this node's key. Logs: ${color.dim('journalctl -u yoal-agent -f')}`);

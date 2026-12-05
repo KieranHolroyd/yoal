@@ -49,7 +49,8 @@ export const SECTIONS: DocsSection[] = [
 			'compute/apps-and-containers',
 			'compute/scaling',
 			'compute/volumes',
-			'compute/scheduled-jobs'
+			'compute/scheduled-jobs',
+			'compute/cron'
 		]
 	},
 	{

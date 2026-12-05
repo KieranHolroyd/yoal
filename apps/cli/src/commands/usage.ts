@@ -29,6 +29,8 @@ const METRICS = [
 	'workloadMemoryMb',
 	'egressBytes',
 	'registryBytes',
+	'cronSchedules',
+	'cronRunsPerDay',
 ] as const;
 
 export async function usageCommand(argv: string[]): Promise<void> {

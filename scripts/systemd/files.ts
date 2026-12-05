@@ -5,14 +5,13 @@
  * file into memory (the previous `readFileSync(a).equals(readFileSync(b))`) allocated both at
  * once and stalled the updater; these helpers walk them in fixed-size chunks instead.
  */
-import { createHash } from 'node:crypto';
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
 
 const CHUNK = 1024 * 1024;
 
-/** sha256 hex of a file, read in chunks so a large binary never lands in memory. */
+/** sha256 hex of a file, read in chunks with Bun's SIMD CryptoHasher so large binaries stay off heap. */
 export function sha256File(path: string): string {
-	const hash = createHash('sha256');
+	const hash = new Bun.CryptoHasher('sha256');
 	const fd = openSync(path, 'r');
 	const buffer = Buffer.allocUnsafe(CHUNK);
 	try {
@@ -27,12 +26,13 @@ export function sha256File(path: string): string {
 	return hash.digest('hex');
 }
 
-/** Byte-for-byte equality without loading either file whole; a size mismatch short-circuits. */
+/** Byte-for-byte equality without loading either file whole; inode/size checks short-circuit. */
 export function filesEqual(a: string, b: string): boolean {
-	let size: number;
 	try {
-		size = statSync(a).size;
-		if (size !== statSync(b).size) return false;
+		const leftStat = statSync(a);
+		const rightStat = statSync(b);
+		if (leftStat.dev === rightStat.dev && leftStat.ino === rightStat.ino) return true;
+		if (leftStat.size !== rightStat.size) return false;
 	} catch {
 		return false;
 	}

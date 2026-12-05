@@ -114,9 +114,9 @@ export function verifyManifest(bytes: Uint8Array, signatureB64: string, keys: Ma
 	return manifest;
 }
 
-/** sha256 hex of a file, read in chunks: a release artifact can be larger than RAM is comfortable. */
+/** sha256 hex of a file, read in chunks with Bun's SIMD CryptoHasher so large artifacts stay off heap. */
 export function sha256File(path: string): string {
-	const hash = createHash('sha256');
+	const hash = new Bun.CryptoHasher('sha256');
 	const fd = openSync(path, 'r');
 	const buffer = Buffer.allocUnsafe(1024 * 1024);
 	try {

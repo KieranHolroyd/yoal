@@ -99,6 +99,7 @@ These are the permissions the MCP tools use. The tables in the catalogue below n
 | `email:read`, `email:update`, `email:send` | Read sending domains and messages, change domains, suppressions and sandbox recipients, and send email |
 | `shareLink:create`, `shareLink:read`, `shareLink:revoke` | Create, list and revoke share links |
 | `container:inspect`, `container:files` | Inspect container projects; list and read their files (`container:files` is never pre-ticked) |
+| `cron:read`, `cron:create`, `cron:update`, `cron:delete` | List, preview and read cron schedules and runs; create them; change, pause, resume and run them; delete them |
 | `logs:read`, `logs:query`, `metrics:read` | Read logs and log drains (owners and admins also manage drains); run log pipe stages, patterns, Compare and Why? (`logs:query`); read metrics, dashboards and alerts |
 | `database:credentials`, `storage:credentials`, `broker:credentials`, `database:console` | Rotate database credentials. No MCP tool reveals credentials. |
 | `kubernetes:read`, `kubernetes:create`, `kubernetes:update`, `kubernetes:delete` | Read, create, change and soft-delete managed Kubernetes clusters, their routes, attachments and backups |
@@ -112,9 +113,9 @@ Call `whoami` first to see the client, your role and the permissions that apply 
 
 ## Annotations and confirmations
 
-Every tool carries the MCP hints `readOnlyHint`, `destructiveHint` and `idempotentHint`, so a client can approve reads automatically and ask before destructive calls. Twenty-one tools are marked destructive: the nine deletes, the four detaches, `revoke_share_link`, `revoke_site_session`, `sign_out_all_visitors`, `revoke_database_credential`, `revoke_storage_key`, `remove_email_suppression`, `remove_email_address` and `apply_stack`.
+Every tool carries the MCP hints `readOnlyHint`, `destructiveHint` and `idempotentHint`, so a client can approve reads automatically and ask before destructive calls. Twenty-two tools are marked destructive: the ten deletes, the four detaches, `revoke_share_link`, `revoke_site_session`, `sign_out_all_visitors`, `revoke_database_credential`, `revoke_storage_key`, `remove_email_suppression`, `remove_email_address` and `apply_stack`.
 
-Twenty-four tools ask a person to confirm before they act: the thirteen deletes (`delete_project`, `delete_projects`, `delete_environment`, `delete_job`, `delete_database`, `delete_database_replica`, `delete_storage`, `delete_k8s_cluster`, `delete_event_rule`, `delete_dashboard`, `delete_alert_rule`, `delete_slo`, `delete_log_drain`), plus `remove_domain`, `unbind_role`, `sign_out_all_visitors`, `revoke_database_credential`, `revoke_storage_key`, `remove_email_suppression`, `add_email_address`, `remove_email_address`, `send_email`, `apply_stack` and `apply_k8s_config` (a real apply, not a dry run). Each prompt names the exact target. The `apply_stack` prompt names the stack, counts what it creates and updates, and lists the first steps; the answer is bound to that exact plan. The `send_email` prompt shows the sender, recipients, subject and the start of the body, and warns that a sent message cannot be recalled.
+Twenty-five tools ask a person to confirm before they act: the fourteen deletes (`delete_project`, `delete_projects`, `delete_environment`, `delete_job`, `delete_cron_schedule`, `delete_database`, `delete_database_replica`, `delete_storage`, `delete_k8s_cluster`, `delete_event_rule`, `delete_dashboard`, `delete_alert_rule`, `delete_slo`, `delete_log_drain`), plus `remove_domain`, `unbind_role`, `sign_out_all_visitors`, `revoke_database_credential`, `revoke_storage_key`, `remove_email_suppression`, `add_email_address`, `remove_email_address`, `send_email`, `apply_stack` and `apply_k8s_config` (a real apply, not a dry run). Each prompt names the exact target. The `apply_stack` prompt names the stack, counts what it creates and updates, and lists the first steps; the answer is bound to that exact plan. The `send_email` prompt shows the sender, recipients, subject and the start of the body, and warns that a sent message cannot be recalled.
 
 How the prompt reaches you depends on the client:
 
@@ -179,7 +180,7 @@ You don't need to name tools. Ask in plain language and the agent picks them. Th
 
 ## Tool catalogue
 
-There are 245 tools. The permission column lists every scope a call checks, and a note in parentheses says when a second one applies. Tools that ask you to confirm are marked as such. Some tools appear only while their feature is on: Email, Jobs, point-in-time recovery, Blueprints, the container console and Kubernetes are on by default, and SLOs are off by default (see [configuration](/self-hosting/configuration)).
+There are 255 tools. The permission column lists every scope a call checks, and a note in parentheses says when a second one applies. Tools that ask you to confirm are marked as such. Some tools appear only while their feature is on: Email, Jobs, Cron, point-in-time recovery, Blueprints, the container console and Kubernetes are on by default, and SLOs are off by default (see [configuration](/self-hosting/configuration)).
 
 ### Documentation
 
@@ -297,6 +298,25 @@ Jobs run a command in a process or container app, on a cron schedule or by hand 
 | `delete_job` | Delete a job with its history and output. Asks for confirmation | `project:update` |
 
 Creating, editing and deleting a job also needs `deployment:create`, and reading output needs `logs:read`. In the dashboard assistant, `run_job` and `run_command` wait for your click, like other tools that run production code.
+
+### Cron
+
+Cron schedules call a URL, a database function, a queue, a function, an app's own endpoint or a job on a timetable, in any time zone (see [Cron](/compute/cron)). These tools are offered only while the platform has cron turned on.
+
+| Tool | What it does | Permission |
+|---|---|---|
+| `list_cron_schedules` | List the org's cron schedules with their status, next run and last run; `all: true` adds jobs, function crons, pipeline schedules and backups | `cron:read` |
+| `get_cron_schedule` | Show one schedule: target (header names only), policies, run-as identity and status | `cron:read` |
+| `preview_cron_schedule` | The next fire times of an expression in a time zone | `cron:read` |
+| `get_cron_runs` | A schedule's run history, or one run by id; `waitSeconds` waits for a run that is still going | `cron:read` |
+| `create_cron_schedule` | Create a schedule: an expression (five fields, a nickname, `@every` or `@at`), a time zone, a target and retry policy. A signing secret is in the answer once | `cron:create`, plus the target's own permission |
+| `update_cron_schedule` | Change a schedule's timetable, target, policies, run-as identity or `enabled`. Header values left out are kept | `cron:update`, plus the target's own permission |
+| `pause_cron_schedule` | Stop a schedule firing | `cron:update` |
+| `resume_cron_schedule` | Start a paused or auto-paused schedule again from the next occurrence | `cron:update` |
+| `run_cron_schedule` | Call the target once now and wait up to `waitSeconds`; `test: true` counts towards nothing | `cron:update`, plus the target's own permission |
+| `delete_cron_schedule` | Delete a schedule and its run history. Asks to confirm | `cron:delete` |
+
+A target's own permission is `database:update` for a database call, `broker:update` for a queue and `deployment:create` for a function, app or job; an `http` target needs none. Private-network access and header values are never available over MCP. In the dashboard assistant, `create_cron_schedule`, `update_cron_schedule` and `run_cron_schedule` wait for your click.
 
 ### Managed databases
 

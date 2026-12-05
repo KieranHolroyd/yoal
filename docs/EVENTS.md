@@ -25,6 +25,7 @@ thin surfaces.
 | `alerts` | `firing`, `resolved` | one alert rule (default: every rule) | envelope; `data` is what the notifiers get |
 | `deployments` | `created`, `promoted`, `failed` | one project (default: every project) | envelope |
 | `database-backups` | `completed`, `failed` | one database (default: every database) | envelope |
+| `cron` | `run-failed`, `run-recovered`, `schedule-paused` | one schedule (default: every schedule) | envelope; `data` names the schedule and run, never a body ([CRON.md](./CRON.md) §6) |
 
 A rule with no `events` matches every event of its source.
 
@@ -49,8 +50,8 @@ A rule with no `events` matches every event of its source.
 - Delivered and failed rows are kept for 7 days.
 - **Permissions:** reading rules and deliveries needs `broker:read`. Creating, changing, testing or
   deleting a rule needs `broker:update` (it publishes into the broker), and creating one also needs
-  read access to the source: `storage:read`, `metrics:read` (alerts), `deployment:read` or
-  `database:read`.
+  read access to the source: `storage:read`, `metrics:read` (alerts), `deployment:read`,
+  `database:read` or `cron:read`.
 
 ## 3. Message bodies
 

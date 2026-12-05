@@ -19,7 +19,7 @@
 import { HOOK_PROTOCOL, runCanary, type HookVerdict } from './canary.ts';
 
 /** Hooks this release implements, advertised by `protocol` so stage-0 only calls what exists. */
-export const HOOKS = ['canary', 'prepare', 'converge'] as const;
+export const HOOKS = ['canary', 'prepare', 'converge', 'sync'] as const;
 
 export const RESULT_PREFIX = 'YOAL_HOOK_RESULT ';
 
@@ -54,14 +54,19 @@ async function main(argv: string[]): Promise<number> {
 		emit(verdict);
 		return 0;
 	}
-	if (hook === 'prepare' || hook === 'converge') {
+	if (hook === 'prepare' || hook === 'converge' || hook === 'sync') {
 		const release = option(argv, '--release');
 		const log = (message: string) => console.log(message);
 		const mode = option(argv, '--mode', 'update');
 		if (mode !== 'update' && mode !== 'rollback') throw new Error(`--mode must be update or rollback (got ${mode})`);
 		// Loaded on demand so the canary never depends on the host-setup modules.
-		const { convergeHost, prepareHost } = await import('./converge.ts');
-		const report = hook === 'prepare' ? await prepareHost({ release, log }) : await convergeHost({ release, mode, log });
+		const { convergeHost, prepareHost, syncHostState } = await import('./converge.ts');
+		const report =
+			hook === 'prepare'
+				? await prepareHost({ release, log })
+				: hook === 'sync'
+					? await syncHostState({ release, mode, log })
+					: await convergeHost({ release, mode, log });
 		for (const warning of report.warnings) console.error(`warning: ${warning}`);
 		emit({ protocol: HOOK_PROTOCOL, ok: true, step: hook, changed: report.changed, warnings: report.warnings });
 		return 0;

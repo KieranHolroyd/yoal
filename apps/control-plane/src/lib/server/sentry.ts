@@ -1,8 +1,19 @@
-import * as Sentry from '@sentry/node';
+import type * as SentryModule from '@sentry/node';
 import type { ServerErrorCapture } from '@yoal/core';
 import type { SentryRuntimeStatus } from '@yoal/contracts';
 import { core } from './core.js';
 import { platformVersion } from './version.js';
+
+/**
+ * Lazily load `@sentry/node` only when Sentry forwarding is actually enabled with a DSN.
+ * `@sentry/node` brings OpenTelemetry + ~50 instrumentation modules (~30–50 MiB RSS and
+ * ~300–600 ms boot latency), so installs with Sentry off pay zero startup or memory cost.
+ */
+let sentryModule: typeof SentryModule | null = null;
+async function loadSentry(): Promise<typeof SentryModule> {
+	sentryModule ??= await import('@sentry/node');
+	return sentryModule;
+}
 
 /**
  * Optional Sentry forwarding (docs/SERVER-ERRORS.md §6).
@@ -88,11 +99,12 @@ async function publishRelease(config: NonNullable<ReturnType<typeof core.sentry.
 async function apply(): Promise<SentryRuntimeStatus> {
 	const config = core.sentry.config();
 	if (!config?.enabled || !config.dsn) {
-		if (Sentry.getClient()) await Sentry.close(2_000);
+		if (sentryModule?.getClient()) await sentryModule.close(2_000);
 		appliedKey = null;
 		runtime.active = false;
 		return { ...runtime };
 	}
+	const Sentry = await loadSentry();
 	const key = keyOf(config);
 	if (key === appliedKey && Sentry.getClient()) {
 		runtime.active = true;
@@ -166,7 +178,8 @@ export function forwardServerError(capture: ServerErrorCapture): void {
 				lastDisabledCheck = Date.now();
 				await reconfigureSentry();
 			}
-			if (!Sentry.getClient()) return;
+			const Sentry = sentryModule;
+			if (!Sentry?.getClient()) return;
 			Sentry.withScope((scope) => {
 				scope.setTag('yoal.source', capture.source);
 				scope.setTag('yoal.status', String(capture.status ?? 500));
@@ -211,7 +224,8 @@ export async function sendSentryTest(): Promise<
 	if (!config?.dsn) return { ok: false, error: 'Save a Sentry DSN first.' };
 	if (!config.enabled) return { ok: false, error: 'Turn Sentry forwarding on first.' };
 	await reconfigureSentry();
-	if (!Sentry.getClient())
+	const Sentry = sentryModule;
+	if (!Sentry?.getClient())
 		return { ok: false, error: runtime.lastError ?? 'Sentry could not be initialised.' };
 	try {
 		const eventId = Sentry.captureMessage(

@@ -194,6 +194,13 @@ export const FEATURE_FLAGS = {
 		area: 'automation',
 		description: 'Scheduled one-off and cron jobs with concurrency and timeout limits.'
 	},
+	CRON: {
+		name: 'CRON',
+		// docs/CRON.md: off hides Cron, refuses writes and stops the dispatcher; schedules are kept.
+		default: true,
+		area: 'automation',
+		description: 'Cron schedules that call URLs, database functions, queues, functions, apps and jobs.'
+	},
 	PREVIEW_DATA: {
 		name: 'PREVIEW_DATA',
 		default: true,

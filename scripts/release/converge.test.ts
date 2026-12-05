@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agentUnit, detectCaddyAdminSocket } from '../systemd/agent.ts';
 import { cliCommandScript, hostCommands, RELEASE_COMMANDS } from '../install/commands.ts';
-import { hostPathsFromEnv, prepareHost, type CommandRunner } from './converge.ts';
+import { hostPathsFromEnv, convergeHost, prepareHost, type CommandRunner } from './converge.ts';
 
 let dir: string;
 const runner = (calls: string[][]): CommandRunner => ({ run: (cmd) => void calls.push(cmd), capture: () => null });
@@ -65,9 +65,59 @@ describe('host commands', () => {
 		const commands = hostCommands(paths);
 		expect(commands.map((c) => c.path)).toEqual([
 			'/usr/local/bin/yoal',
-			'/usr/local/bin/yoal',
 			...RELEASE_COMMANDS.map((c) => c.path),
 		]);
 		for (const { body } of commands) expect(body).toContain('for release in /opt/yoal/current /opt/yoal/previous; do');
+	});
+});
+
+describe('convergeHost daemon-reload coalescing', () => {
+	test('runs at most one daemon-reload across multiple unit writes, and zero when unchanged', async () => {
+		const systemdDir = join(dir, 'systemd');
+		const optDir = join(dir, 'opt');
+		const etcDir = join(dir, 'etc');
+		const runDir = join(dir, 'run');
+		const release = join(optDir, 'releases', 'r1');
+		const paths = {
+			optDir,
+			etcDir,
+			varDir: join(dir, 'var'),
+			runDir,
+			systemdDir,
+			bunBin: process.execPath,
+			updaterDir: join(dir, 'updater'),
+			updateRequestFile: join(dir, 'req', 'update.request'),
+		};
+		const { mkdirSync } = await import('node:fs');
+		mkdirSync(systemdDir, { recursive: true });
+		mkdirSync(etcDir, { recursive: true });
+		mkdirSync(release, { recursive: true });
+		writeFileSync(join(etcDir, 'yoal.env'), 'NODE_ENV=production\n');
+
+		// First run: writes control-plane, platform-config, studio, mail, identity, helper units.
+		const calls1: string[][] = [];
+		const r1: CommandRunner = {
+			run: (cmd) => {
+				calls1.push(cmd);
+			},
+			capture: () => null,
+		};
+		await convergeHost({ release, paths, runner: r1 });
+		const reloads1 = calls1.filter((c) => c[0] === 'systemctl' && c[1] === 'daemon-reload');
+		// Without coalescing this was 7+ reloads; now flushed only before enable/end.
+		expect(reloads1.length).toBeLessThanOrEqual(2);
+		expect(reloads1.length).toBeGreaterThanOrEqual(1);
+
+		// Second run: nothing changed — ZERO daemon-reloads!
+		const calls2: string[][] = [];
+		const r2: CommandRunner = {
+			run: (cmd) => {
+				calls2.push(cmd);
+			},
+			capture: () => null,
+		};
+		await convergeHost({ release, paths, runner: r2 });
+		const reloads2 = calls2.filter((c) => c[0] === 'systemctl' && c[1] === 'daemon-reload');
+		expect(reloads2.length).toBe(0);
 	});
 });

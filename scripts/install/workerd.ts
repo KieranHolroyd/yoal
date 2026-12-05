@@ -10,6 +10,7 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { writeResponseBody } from '../update-self/download.ts';
 
 export const WORKERD_DEST = '/usr/lib/yoal/workerd';
 
@@ -87,25 +88,28 @@ export async function ensureWorkerd(options: EnsureWorkerdOptions): Promise<Ensu
 	const pkg = workerdPackageFor(options.arch);
 	const url = workerdTarballUrl(pkg, options.version);
 	log(`downloading workerd ${options.version} from ${url}`);
-	const response = await (options.fetch ?? fetch)(url);
+	const response = await (options.fetch ?? fetch)(url, { signal: AbortSignal.timeout(10 * 60_000) });
 	if (!response.ok) throw new Error(`workerd download failed: HTTP ${response.status} from ${url}`);
-	const body = new Uint8Array(await response.arrayBuffer());
-	// A real workerd tarball is tens of MB; reject an HTML error page or a truncated body.
-	if (body.byteLength < 1_000_000) throw new Error(`workerd download is too small (${body.byteLength} bytes)`);
 
 	const work = mkdtempSync(join(tmpdir(), 'yoal-workerd-'));
 	try {
 		const tarball = join(work, 'workerd.tgz');
-		await Bun.write(tarball, body);
+		const stats = await writeResponseBody(response, tarball);
+		// A real workerd tarball is tens of MB; reject an HTML error page or a truncated body.
+		if (stats.bytes < 1_000_000) throw new Error(`workerd download is too small (${stats.bytes} bytes)`);
 		const extracted = join(work, 'extract');
 		mkdirSync(extracted, { recursive: true });
-		if (run(['tar', '-xzf', tarball, '-C', extracted]) !== 0)
+		if (run(['tar', '-xzf', tarball, '-C', extracted, 'package/bin/workerd']) !== 0)
 			throw new Error('Could not extract the workerd tarball (tar failed)');
 		const source = join(extracted, 'package', 'bin', 'workerd');
 		if (!existsSync(source)) throw new Error('workerd tarball did not contain package/bin/workerd');
 		mkdirSync(targetDir, { recursive: true, mode: 0o755 });
 		const temporary = `${target}.new`;
-		copyFileSync(source, temporary);
+		try {
+			renameSync(source, temporary);
+		} catch {
+			copyFileSync(source, temporary);
+		}
 		chmodSync(temporary, 0o755);
 		if (run([temporary, '--version']) !== 0) throw new Error('The downloaded workerd binary does not execute');
 		// Atomic replace: a half-copied binary must never look installed.

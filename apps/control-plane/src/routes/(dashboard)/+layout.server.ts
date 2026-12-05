@@ -138,6 +138,8 @@ export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 		features: {
 			functions: features.FUNCTIONS,
 			brokers: features.BROKERS,
+			/** Cron schedules (docs/CRON.md); hidden while `YOAL_FEATURE_CRON` is off. */
+			cron: features.CRON,
 			email: features.EMAIL,
 			/** Shown once a node has the optional component or the org has a cluster (docs/KUBERNETES.md §11). */
 			kubernetes: kubernetesAreaVisible(principal, features.KUBERNETES),

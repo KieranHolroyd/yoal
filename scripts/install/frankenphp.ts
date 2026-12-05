@@ -15,8 +15,8 @@
  * here before it is installed; it is never fetched while an app runs.
  */
 import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, symlinkSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
+import { writeResponseBody } from '../update-self/download.ts';
 
 /**
  * Pinned release. Bump deliberately, with both digests from the release's assets
@@ -96,17 +96,17 @@ export async function ensureFrankenphp(options: EnsureFrankenphpOptions): Promis
 	}
 
 	log(`downloading FrankenPHP ${version} from ${url}`);
-	const response = await (options.fetch ?? fetch)(url);
+	const response = await (options.fetch ?? fetch)(url, { signal: AbortSignal.timeout(15 * 60_000) });
 	if (!response.ok) throw new Error(`FrankenPHP download failed: HTTP ${response.status} from ${url}`);
-	const body = new Uint8Array(await response.arrayBuffer());
-	const actual = createHash('sha256').update(body).digest('hex');
-	if (actual !== expected)
-		throw new Error(`FrankenPHP download digest mismatch: expected ${expected}, got ${actual}`);
 
 	mkdirSync(dirname(target), { recursive: true, mode: 0o755 });
 	const temporary = `${target}.new`;
 	try {
-		await Bun.write(temporary, body);
+		// Stream the ~175 MB static binary directly to disk while hashing in one pass.
+		const stats = await writeResponseBody(response, temporary);
+		if (stats.sha256 !== expected) {
+			throw new Error(`FrankenPHP download digest mismatch: expected ${expected}, got ${stats.sha256}`);
+		}
 		chmodSync(temporary, 0o755);
 		if (run([temporary, 'version']) !== 0) throw new Error('The downloaded FrankenPHP binary does not execute');
 		// Atomic replace: a half-written binary must never look installed.

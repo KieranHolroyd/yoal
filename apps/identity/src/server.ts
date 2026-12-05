@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite';
-import { CoreError, randomToken, safeEqual, type Core } from '@yoal/core';
+import { CoreError, randomToken, safeEqual, type IdentityCore } from '@yoal/core/identity';
 import {
 	identityDesiredSchema,
 	identityKeyBundleSchema,
@@ -34,7 +34,7 @@ import {
 type Log = (level: 'info' | 'warn' | 'error', message: string) => void;
 
 export interface IdentityHandlerOptions {
-	core: Core;
+	core: IdentityCore;
 	sqlite: Database;
 	/** Secure cookies when the issuer is served over HTTPS (the normal case behind Caddy). */
 	secureCookies: boolean;
@@ -867,7 +867,7 @@ export function createIdentityHandler(options: IdentityHandlerOptions): (request
  * here and reads health back (the `yoal-mail` pattern).
  */
 export function createIdentityControlHandler(options: {
-	core?: Core;
+	core?: IdentityCore;
 	sqlite: Database;
 	version?: string;
 	log?: Log;

@@ -143,7 +143,12 @@ export async function runCanary(input: CanaryInput, run: Run = defaultRun): Prom
 		'MemoryMax=768M',
 		'RuntimeMaxSec=180',
 	];
-	const unitState = () => run(['systemctl', 'is-active', unit]).stdout;
+	const unitState = async (): Promise<string> => {
+		if (run !== defaultRun) return run(['systemctl', 'is-active', unit]).stdout;
+		const child = Bun.spawn({ cmd: ['systemctl', 'is-active', unit], stdout: 'pipe', stderr: 'ignore' });
+		const [stdout] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+		return stdout.trim();
+	};
 	let probe: Probe = { ok: false, reason: 'not started' };
 	let step = 'boot';
 	try {
@@ -160,7 +165,7 @@ export async function runCanary(input: CanaryInput, run: Run = defaultRun): Prom
 		if (started.code !== 0) return verdict(false, 'boot', `systemd-run failed: ${started.stderr || started.code}`);
 		step = 'health';
 		probe = await pollProbe(async () => {
-			const state = unitState();
+			const state = await unitState();
 			if (state !== 'active' && state !== 'activating')
 				return { ok: false, fatal: true, reason: `the canary process exited (${state || 'gone'})` };
 			return fullyHealthy(socket, { origin: input.origin });
@@ -169,7 +174,7 @@ export async function runCanary(input: CanaryInput, run: Run = defaultRun): Prom
 			step = 'stability';
 			await Bun.sleep(3_000);
 			probe =
-				unitState() === 'active'
+				(await unitState()) === 'active'
 					? await fullyHealthy(socket, { origin: input.origin })
 					: { ok: false, reason: 'the canary crashed after becoming healthy' };
 		}

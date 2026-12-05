@@ -404,7 +404,7 @@ is not running, its node is offline, or its agent predates `node-tasks`.
 | POST | `/brokers/:name/streams/:stream/purge` | `broker:delete` | → `{ stream, purged, state }` |
 | DELETE | `/brokers/:name/streams/:stream` | `broker:delete` | → `{ stream, deleted }` |
 | DELETE | `/brokers/:name/streams/:stream/messages/:seq` | `broker:delete` | → `{ stream, seq, deleted, state }` |
-| GET | `/node-tasks/:id` | `broker:read` or `deployment:read` (by target) | `?wait=<seconds>` → `{ task: { id, kind, status (pending\|running\|succeeded\|failed), target, input, result, error, createdAt, startedAt, finishedAt } }`; kept for an hour |
+| GET | `/node-tasks/:id` | `broker:read`, `database:read` or `deployment:read` (by target) | `?wait=<seconds>` → `{ task: { id, kind, status (pending\|running\|succeeded\|failed), target, input, result, error, createdAt, startedAt, finishedAt } }`; kept for an hour |
 
 Nodes use `POST /api/agent/tasks/lease?wait=<s>` and `POST /api/agent/tasks/result`.
 
@@ -425,6 +425,36 @@ managed broker; a function consumes the queue.
 
 RustFS posts bucket events to `POST /api/webhooks/storage/:id` with the instance's bearer token
 (not for clients). Nodes use `POST /api/agent/events/lease` and `POST /api/agent/events/ack`.
+
+## Cron schedules
+
+Docs: [CRON.md](./CRON.md) (D282–D289). Org-owned schedules that call a typed target; every run
+is kept with its status and result. Feature flag `YOAL_FEATURE_CRON` (default on).
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/cron` | `cron:read` | `{ schedules: CronScheduleView[] }`: target with header *names*, status (`active`/`failing`/`paused`/`finished`), next run, last run, run-as |
+| POST | `/cron` | `cron:create` + the target's permission | `{ name, schedule, timezone?, target, timeoutSeconds?, maxRetries?, retryOn?, concurrency?, catchUp?, pauseAfterFailures?, storeResponse?, runAs?, allowPrivateNetwork? (platform admins), enabled?, description? }` → `201 { schedule }`; a signing `http` target carries `signingSecret` once |
+| GET | `/cron/:name` | `cron:read` | `{ schedule }` |
+| PATCH | `/cron/:name` | `cron:update` + the target's permission | any create field but `name`; a target without `headers` keeps the stored values, `headers: {}` removes them → `{ schedule }` |
+| DELETE | `/cron/:name` | `cron:delete` | the schedule and its runs; an HTTP run in flight is aborted → `{ deleted: true }` |
+| POST | `/cron/:name/run` | `cron:update` + the target's permission | now, counted like a scheduled run → `202 { run }` with `location` |
+| POST | `/cron/:name/test` | `cron:update` + the target's permission | now, not counted towards quotas, failures or auto-pause → `202 { run }` |
+| POST | `/cron/:name/pause`, `/resume` | `cron:update` | → `{ schedule }`; resuming clears the failure count |
+| POST | `/cron/:name/rotate-secret` | `cron:update` | a signing `http` schedule only → `{ schedule }` with the new `signingSecret` |
+| GET | `/cron/:name/runs` | `cron:read` | `?limit` (≤ 200) `&status`, newest first → `{ runs: CronRunView[] }` |
+| GET | `/cron/runs/:id` | `cron:read` | `?wait=<s≤25>` holds until the run finishes → `{ run }` |
+| POST | `/cron/runs/:id/cancel` | `cron:update` | queued: cancelled at once; HTTP in flight: aborted; a node call finishes and is ignored → `{ run }` |
+| POST | `/cron/preview` | any member | `{ schedule, timezone?, count? (≤ 20) }` → `{ preview: { kind, times, local, intervalSeconds } }` |
+| GET | `/cron/all` | the read permission of each kind | every timetable: cron schedules, jobs, function crons, pipeline schedules and database backups → `{ schedules: ScheduleOverviewItem[] }` |
+
+Targets (`target.type`): `http { url, method, headers?, body?, successStatuses?, sign? }`,
+`database { database, function, args?, mode? (select|call), role? }` (`database:update`),
+`queue { broker, queue, body?, contentType?, delaySeconds? }` (`broker:update`),
+`function { project, cron? | method, path, headers?, body? }`, `app { project, method, path, headers?, body? }`
+and `job { project, job }` (`deployment:create`). Bodies may use `{{scheduledTime}}`, `{{runId}}`,
+`{{attempt}}` and `{{scheduleName}}`. The `database.call` and `workload.invoke` node tasks behind
+the database and app targets are cron-only; they are not queued through `/node-tasks`.
 
 ## Email
 

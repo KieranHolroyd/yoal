@@ -5,169 +5,123 @@
  */
 import pkg from '../package.json' with { type: 'json' };
 import { ApiError, CliError, UsageError } from './errors.ts';
-import { configCommand } from './commands/config.ts';
-import { dbCommand } from './commands/db.ts';
-import { storageCommand } from './commands/storage.ts';
-import { brokerCommand } from './commands/broker.ts';
-import { k8sCommand } from './commands/k8s.ts';
-import { eventsCommand } from './commands/events.ts';
-import { emailCommand } from './commands/email.ts';
-import { functionCommand } from './commands/function.ts';
-import { jobsCommand } from './commands/jobs.ts';
-import { repoCommand, runOrPipelineCommand, secretCommand, varCommand, workflowCommand } from './commands/pipelines.ts';
-import { haCommand } from './commands/ha.ts';
-import { doctorCommand } from './commands/doctor.ts';
-import { fleetCommand } from './commands/fleet.ts';
-import { nodesCommand } from './commands/nodes.ts';
-import { scaleCommand } from './commands/scale.ts';
-import { backupTargetCommand } from './commands/backup-target.ts';
-import { blueprintCommand } from './commands/blueprint.ts';
-import { logDrainCommand } from './commands/log-drain.ts';
-import { iamCommand } from './commands/iam.ts';
-import { identityCommand } from './commands/identity.ts';
-import { stsCommand } from './commands/sts.ts';
-import { serviceAccountsCommand } from './commands/service-accounts.ts';
-import { accessKeysCommand } from './commands/access-keys.ts';
-import { federationCommand } from './commands/federation.ts';
-import { accessCommand } from './commands/access.ts';
-import { orgCommand } from './commands/org.ts';
-import { userPoolsCommand } from './commands/user-pools.ts';
-import { accessPoliciesCommand } from './commands/access-policies.ts';
-import { registryCommand } from './commands/registry.ts';
-import { auditCommand } from './commands/audit.ts';
-import { exportCommand } from './commands/export.ts';
-import { importCommand } from './commands/import.ts';
-import { volumeCommand } from './commands/volume.ts';
-import { diskPoolCommand } from './commands/disk-pool.ts';
-import { deployCommand } from './commands/deploy.ts';
-import { deploymentsCommand } from './commands/deployments.ts';
-import { docsCommand } from './commands/docs.ts';
-import { domainsCommand } from './commands/domains.ts';
-import { environmentsCommand } from './commands/environments.ts';
-import { loginCommand } from './commands/login.ts';
-import { logoutCommand } from './commands/logout.ts';
-import { logsCommand } from './commands/logs.ts';
-import { containerCommand, shellCommand } from './commands/container.ts';
-import { openCommand } from './commands/open.ts';
-import { operationsCommand } from './commands/operations.ts';
-import { profileCommand } from './commands/profile.ts';
-import { projectsCommand } from './commands/projects.ts';
-import { promoteCommand } from './commands/promote.ts';
-import { pruneCommand } from './commands/prune.ts';
-import { runnersCommand } from './commands/runners.ts';
-import { rollbackCommand } from './commands/rollback.ts';
-import { statusCommand } from './commands/status.ts';
-import { usageCommand } from './commands/usage.ts';
-import { upgradeCommand } from './commands/upgrade.ts';
-import { workloadCommand } from './commands/workload.ts';
-import { wranglerCommand } from './commands/wrangler.ts';
 import { PROFILE_ENV, setProfileOverride } from './config.ts';
 
 const invokedAs = 'yoal';
 
-const commands: Record<string, (argv: string[]) => Promise<void>> = {
-	login: loginCommand,
-	logout: logoutCommand,
-	config: configCommand,
-	profile: profileCommand,
-	deploy: deployCommand,
-	status: statusCommand,
-	usage: usageCommand,
-	docs: docsCommand,
-	doc: docsCommand,
-	projects: projectsCommand,
-	deployments: deploymentsCommand,
-	workload: workloadCommand,
-	workloads: workloadCommand,
-	domains: domainsCommand,
-	domain: domainsCommand,
-	environments: environmentsCommand,
-	environment: environmentsCommand,
-	promote: promoteCommand,
-	rollback: rollbackCommand,
-	logs: logsCommand,
-	container: containerCommand,
-	ctr: containerCommand,
-	shell: shellCommand,
-	open: openCommand,
-	prune: pruneCommand,
-	runners: runnersCommand,
-	blueprint: blueprintCommand,
-	blueprints: blueprintCommand,
-	operations: operationsCommand,
-	ops: operationsCommand,
-	db: dbCommand,
-	databases: dbCommand,
-	storage: storageCommand,
-	s3: storageCommand,
-	broker: brokerCommand,
-	brokers: brokerCommand,
-	queue: brokerCommand,
-	k8s: k8sCommand,
-	kubernetes: k8sCommand,
-	function: functionCommand,
-	functions: functionCommand,
-	fn: functionCommand,
-	jobs: jobsCommand,
-	job: jobsCommand,
-	run: runOrPipelineCommand,
-	repo: repoCommand,
-	repos: repoCommand,
-	repository: repoCommand,
-	workflow: workflowCommand,
-	workflows: workflowCommand,
-	wf: workflowCommand,
-	secret: secretCommand,
-	secrets: secretCommand,
-	var: varCommand,
-	vars: varCommand,
-	events: eventsCommand,
-	event: eventsCommand,
-	email: emailCommand,
-	mail: emailCommand,
-	'backup-target': backupTargetCommand,
-	backupTargets: backupTargetCommand,
-	'log-drain': logDrainCommand,
-	'log-drains': logDrainCommand,
-	iam: iamCommand,
-	identity: identityCommand,
-	sts: stsCommand,
-	sa: serviceAccountsCommand,
-	'service-account': serviceAccountsCommand,
-	'service-accounts': serviceAccountsCommand,
-	federation: federationCommand,
-	federations: federationCommand,
-	access: accessCommand,
-	org: orgCommand,
-	organization: orgCommand,
-	organisation: orgCommand,
-	key: accessKeysCommand,
-	keys: accessKeysCommand,
-	'access-key': accessKeysCommand,
-	'access-keys': accessKeysCommand,
-	pool: userPoolsCommand,
-	pools: userPoolsCommand,
-	'user-pool': userPoolsCommand,
-	'user-pools': userPoolsCommand,
-	'access-policy': accessPoliciesCommand,
-	'access-policies': accessPoliciesCommand,
-	registry: registryCommand,
-	images: registryCommand,
-	audit: auditCommand,
-	export: exportCommand,
-	import: importCommand,
-	volume: volumeCommand,
-	volumes: volumeCommand,
-	'disk-pool': diskPoolCommand,
-	'disk-pools': diskPoolCommand,
-	ha: haCommand,
-	doctor: doctorCommand,
-	fleet: fleetCommand,
-	nodes: nodesCommand,
-	node: nodesCommand,
-	scale: scaleCommand,
-	upgrade: upgradeCommand,
-	wrangler: wranglerCommand,
+type CommandLoader = () => Promise<(argv: string[]) => Promise<void>>;
+
+const loadPipelines = () => import('./commands/pipelines.ts');
+const loadContainer = () => import('./commands/container.ts');
+
+/**
+ * Lazy command table: each command module (and its dependencies) is only evaluated when invoked,
+ * keeping `--version`, `--help`, and fast commands like `status` free of unused command/parser init.
+ */
+const commands: Record<string, CommandLoader> = {
+	login: () => import('./commands/login.ts').then((m) => m.loginCommand),
+	logout: () => import('./commands/logout.ts').then((m) => m.logoutCommand),
+	config: () => import('./commands/config.ts').then((m) => m.configCommand),
+	profile: () => import('./commands/profile.ts').then((m) => m.profileCommand),
+	deploy: () => import('./commands/deploy.ts').then((m) => m.deployCommand),
+	status: () => import('./commands/status.ts').then((m) => m.statusCommand),
+	usage: () => import('./commands/usage.ts').then((m) => m.usageCommand),
+	docs: () => import('./commands/docs.ts').then((m) => m.docsCommand),
+	doc: () => import('./commands/docs.ts').then((m) => m.docsCommand),
+	projects: () => import('./commands/projects.ts').then((m) => m.projectsCommand),
+	deployments: () => import('./commands/deployments.ts').then((m) => m.deploymentsCommand),
+	workload: () => import('./commands/workload.ts').then((m) => m.workloadCommand),
+	workloads: () => import('./commands/workload.ts').then((m) => m.workloadCommand),
+	domains: () => import('./commands/domains.ts').then((m) => m.domainsCommand),
+	domain: () => import('./commands/domains.ts').then((m) => m.domainsCommand),
+	environments: () => import('./commands/environments.ts').then((m) => m.environmentsCommand),
+	environment: () => import('./commands/environments.ts').then((m) => m.environmentsCommand),
+	promote: () => import('./commands/promote.ts').then((m) => m.promoteCommand),
+	rollback: () => import('./commands/rollback.ts').then((m) => m.rollbackCommand),
+	logs: () => import('./commands/logs.ts').then((m) => m.logsCommand),
+	container: () => loadContainer().then((m) => m.containerCommand),
+	ctr: () => loadContainer().then((m) => m.containerCommand),
+	shell: () => loadContainer().then((m) => m.shellCommand),
+	open: () => import('./commands/open.ts').then((m) => m.openCommand),
+	prune: () => import('./commands/prune.ts').then((m) => m.pruneCommand),
+	runners: () => import('./commands/runners.ts').then((m) => m.runnersCommand),
+	blueprint: () => import('./commands/blueprint.ts').then((m) => m.blueprintCommand),
+	blueprints: () => import('./commands/blueprint.ts').then((m) => m.blueprintCommand),
+	operations: () => import('./commands/operations.ts').then((m) => m.operationsCommand),
+	ops: () => import('./commands/operations.ts').then((m) => m.operationsCommand),
+	db: () => import('./commands/db.ts').then((m) => m.dbCommand),
+	databases: () => import('./commands/db.ts').then((m) => m.dbCommand),
+	storage: () => import('./commands/storage.ts').then((m) => m.storageCommand),
+	s3: () => import('./commands/storage.ts').then((m) => m.storageCommand),
+	broker: () => import('./commands/broker.ts').then((m) => m.brokerCommand),
+	brokers: () => import('./commands/broker.ts').then((m) => m.brokerCommand),
+	queue: () => import('./commands/broker.ts').then((m) => m.brokerCommand),
+	k8s: () => import('./commands/k8s.ts').then((m) => m.k8sCommand),
+	kubernetes: () => import('./commands/k8s.ts').then((m) => m.k8sCommand),
+	function: () => import('./commands/function.ts').then((m) => m.functionCommand),
+	functions: () => import('./commands/function.ts').then((m) => m.functionCommand),
+	fn: () => import('./commands/function.ts').then((m) => m.functionCommand),
+	jobs: () => import('./commands/jobs.ts').then((m) => m.jobsCommand),
+	job: () => import('./commands/jobs.ts').then((m) => m.jobsCommand),
+	cron: () => import('./commands/cron.ts').then((m) => m.cronCommand),
+	run: () => loadPipelines().then((m) => m.runOrPipelineCommand),
+	repo: () => loadPipelines().then((m) => m.repoCommand),
+	repos: () => loadPipelines().then((m) => m.repoCommand),
+	repository: () => loadPipelines().then((m) => m.repoCommand),
+	workflow: () => loadPipelines().then((m) => m.workflowCommand),
+	workflows: () => loadPipelines().then((m) => m.workflowCommand),
+	wf: () => loadPipelines().then((m) => m.workflowCommand),
+	secret: () => loadPipelines().then((m) => m.secretCommand),
+	secrets: () => loadPipelines().then((m) => m.secretCommand),
+	var: () => loadPipelines().then((m) => m.varCommand),
+	vars: () => loadPipelines().then((m) => m.varCommand),
+	events: () => import('./commands/events.ts').then((m) => m.eventsCommand),
+	event: () => import('./commands/events.ts').then((m) => m.eventsCommand),
+	email: () => import('./commands/email.ts').then((m) => m.emailCommand),
+	mail: () => import('./commands/email.ts').then((m) => m.emailCommand),
+	'backup-target': () => import('./commands/backup-target.ts').then((m) => m.backupTargetCommand),
+	backupTargets: () => import('./commands/backup-target.ts').then((m) => m.backupTargetCommand),
+	'log-drain': () => import('./commands/log-drain.ts').then((m) => m.logDrainCommand),
+	'log-drains': () => import('./commands/log-drain.ts').then((m) => m.logDrainCommand),
+	iam: () => import('./commands/iam.ts').then((m) => m.iamCommand),
+	identity: () => import('./commands/identity.ts').then((m) => m.identityCommand),
+	sts: () => import('./commands/sts.ts').then((m) => m.stsCommand),
+	sa: () => import('./commands/service-accounts.ts').then((m) => m.serviceAccountsCommand),
+	'service-account': () => import('./commands/service-accounts.ts').then((m) => m.serviceAccountsCommand),
+	'service-accounts': () => import('./commands/service-accounts.ts').then((m) => m.serviceAccountsCommand),
+	federation: () => import('./commands/federation.ts').then((m) => m.federationCommand),
+	federations: () => import('./commands/federation.ts').then((m) => m.federationCommand),
+	access: () => import('./commands/access.ts').then((m) => m.accessCommand),
+	org: () => import('./commands/org.ts').then((m) => m.orgCommand),
+	organization: () => import('./commands/org.ts').then((m) => m.orgCommand),
+	organisation: () => import('./commands/org.ts').then((m) => m.orgCommand),
+	key: () => import('./commands/access-keys.ts').then((m) => m.accessKeysCommand),
+	keys: () => import('./commands/access-keys.ts').then((m) => m.accessKeysCommand),
+	'access-key': () => import('./commands/access-keys.ts').then((m) => m.accessKeysCommand),
+	'access-keys': () => import('./commands/access-keys.ts').then((m) => m.accessKeysCommand),
+	pool: () => import('./commands/user-pools.ts').then((m) => m.userPoolsCommand),
+	pools: () => import('./commands/user-pools.ts').then((m) => m.userPoolsCommand),
+	'user-pool': () => import('./commands/user-pools.ts').then((m) => m.userPoolsCommand),
+	'user-pools': () => import('./commands/user-pools.ts').then((m) => m.userPoolsCommand),
+	'access-policy': () => import('./commands/access-policies.ts').then((m) => m.accessPoliciesCommand),
+	'access-policies': () => import('./commands/access-policies.ts').then((m) => m.accessPoliciesCommand),
+	registry: () => import('./commands/registry.ts').then((m) => m.registryCommand),
+	images: () => import('./commands/registry.ts').then((m) => m.registryCommand),
+	audit: () => import('./commands/audit.ts').then((m) => m.auditCommand),
+	export: () => import('./commands/export.ts').then((m) => m.exportCommand),
+	import: () => import('./commands/import.ts').then((m) => m.importCommand),
+	volume: () => import('./commands/volume.ts').then((m) => m.volumeCommand),
+	volumes: () => import('./commands/volume.ts').then((m) => m.volumeCommand),
+	'disk-pool': () => import('./commands/disk-pool.ts').then((m) => m.diskPoolCommand),
+	'disk-pools': () => import('./commands/disk-pool.ts').then((m) => m.diskPoolCommand),
+	ha: () => import('./commands/ha.ts').then((m) => m.haCommand),
+	doctor: () => import('./commands/doctor.ts').then((m) => m.doctorCommand),
+	fleet: () => import('./commands/fleet.ts').then((m) => m.fleetCommand),
+	nodes: () => import('./commands/nodes.ts').then((m) => m.nodesCommand),
+	node: () => import('./commands/nodes.ts').then((m) => m.nodesCommand),
+	scale: () => import('./commands/scale.ts').then((m) => m.scaleCommand),
+	upgrade: () => import('./commands/upgrade.ts').then((m) => m.upgradeCommand),
+	wrangler: () => import('./commands/wrangler.ts').then((m) => m.wranglerCommand),
 };
 
 const help = `${invokedAs} ${pkg.version} — deploy to your own Yoal cloud
@@ -212,6 +166,7 @@ Commands:
   function [invoke|cron]                     Test a function on its node: a request, or a cron run now (\`yoal function --help\`)
   jobs [list|create|run|runs|logs|…]       Cron jobs and manual commands on an app (\`yoal jobs --help\`)
   run <project> -- <command…>               Run a one-off command against the app's current release
+  cron [list|create|run|runs|preview|all|…]  Call URLs, database functions, queues, functions, apps and jobs on a timetable (\`yoal cron --help\`)
   repo [list|show|add|remove]                Git repositories for pipelines (\`yoal repo --help\`)
   run [list|view|watch|logs|cancel|rerun]    Pipeline runs: jobs, steps, logs (\`yoal run --help\`)
   workflow [dispatch|run|lint]               Start a workflow, run a local file, or lint one (\`yoal workflow --help\`)
@@ -283,7 +238,8 @@ async function run(): Promise<void> {
 
 	if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
 		if (command === 'help' && rest[0] && commands[rest[0]]) {
-			await commands[rest[0]]!(['--help']);
+			const handler = await commands[rest[0]]!();
+			await handler(['--help']);
 			return;
 		}
 		console.log(help);
@@ -294,8 +250,8 @@ async function run(): Promise<void> {
 		return;
 	}
 
-	const handler = commands[command];
-	if (!handler) {
+	const loadHandler = commands[command];
+	if (!loadHandler) {
 		if (command === 'agent') {
 			console.error(
 				`${invokedAs}: 'agent join' is handled by the Yoal agent installer, not the CLI.`,
@@ -308,6 +264,7 @@ async function run(): Promise<void> {
 	}
 
 	try {
+		const handler = await loadHandler();
 		await handler(rest);
 	} catch (error) {
 		const cliError = toCliError(error);

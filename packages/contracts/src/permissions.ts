@@ -50,6 +50,7 @@ export const roles = {
 		'image:pull', 'image:push', 'image:credentials',
 		'pipeline:read', 'pipeline:dispatch', 'pipeline:cancel',
 		'alert:read', 'alert:acknowledge',
+		'cron:create', 'cron:read', 'cron:update',
 		'dashboard:read', 'volume:read',
 	),
 	viewer: pick(
@@ -58,7 +59,7 @@ export const roles = {
 		'logs:query', 'logQuery:create', 'logQuery:read', 'logQuery:update', 'logQuery:delete',
 		'kubernetes:read', 'kubernetes:view',
 		'container:inspect', 'image:pull',
-		'environment:read', 'pipeline:read', 'alert:read', 'dashboard:read', 'volume:read',
+		'environment:read', 'pipeline:read', 'alert:read', 'cron:read', 'dashboard:read', 'volume:read',
 	),
 	/**
 	 * A guest has no org-wide permissions (IAM.md §8.2). They need a `member` row so sign-in can

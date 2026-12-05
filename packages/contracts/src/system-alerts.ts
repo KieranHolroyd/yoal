@@ -22,6 +22,7 @@ export const systemAlertKinds = [
 	'database_replica',
 	'storage_usage',
 	'broker_store',
+	'cron_failing',
 	'quota',
 	'telemetry',
 	'failover',
@@ -37,7 +38,7 @@ export type SystemAlertKind = (typeof systemAlertKinds)[number];
 export interface SystemAlertThreshold {
 	key: PlatformPolicyKey;
 	label: string;
-	unit: 'percent' | 'minutes' | 'days';
+	unit: 'percent' | 'minutes' | 'days' | 'runs';
 	min: number;
 	max: number;
 }
@@ -132,6 +133,13 @@ export const systemAlertCatalog: SystemAlertInfo[] = [
 		description: 'A queue broker’s message store passes a share of its budget. A full store refuses new messages.',
 		severity: 'warning; critical at 95%',
 		thresholds: [{ key: 'brokerStoreAlertPercent', label: 'Above', unit: 'percent', min: 50, max: 99 }],
+	},
+	{
+		kind: 'cron_failing',
+		label: 'Cron schedule failing',
+		description: 'A cron schedule’s runs keep failing, retries included (docs/CRON.md §6). Clears on its next success.',
+		severity: 'warning; critical at three times the threshold',
+		thresholds: [{ key: 'cronFailingAlertRuns', label: 'After', unit: 'runs', min: 1, max: 100 }],
 	},
 	{
 		kind: 'quota',
@@ -237,6 +245,7 @@ export const systemAlertPolicyKeys = [
 	'poolSaturationAlertPercent',
 	'storageAlertPercent',
 	'brokerStoreAlertPercent',
+	'cronFailingAlertRuns',
 	'systemAlertRepeatMinutes',
 ] as const satisfies readonly PlatformPolicyKey[];
 

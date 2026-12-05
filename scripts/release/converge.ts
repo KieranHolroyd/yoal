@@ -141,12 +141,44 @@ export async function prepareHost(input: Omit<ConvergeInput, 'mode'>): Promise<C
 }
 
 /**
+ * Wrap a CommandRunner so repeated `systemctl daemon-reload` calls across all convergence steps
+ * coalesce into a single reload (flushed automatically before any other `systemctl` call or at
+ * the end of `convergeHost`). When no unit changes, zero reloads run.
+ */
+function coalescingRunner(base: CommandRunner): { runner: CommandRunner; flush: () => void } {
+	let reloadPending = false;
+	const flush = () => {
+		if (!reloadPending) return;
+		reloadPending = false;
+		base.run(['systemctl', 'daemon-reload']);
+	};
+	return {
+		runner: {
+			run(cmd) {
+				if (cmd[0] === 'systemctl' && cmd[1] === 'daemon-reload') {
+					reloadPending = true;
+					return;
+				}
+				if (cmd[0] === 'systemctl') flush();
+				base.run(cmd);
+			},
+			capture(cmd) {
+				if (cmd[0] === 'systemctl') flush();
+				return base.capture(cmd);
+			},
+		},
+		flush,
+	};
+}
+
+/**
  * After `current` points at the release (and before its services restart): every unit, binary
  * and command outside the release. The caller restarts the control plane, helper and agent.
  */
 export async function convergeHost(input: ConvergeInput): Promise<ConvergeReport> {
 	const paths = input.paths ?? hostPathsFromEnv();
-	const runner = input.runner ?? systemRunner();
+	const coalesced = coalescingRunner(input.runner ?? systemRunner());
+	const runner = coalesced.runner;
 	const log = input.log ?? (() => undefined);
 	const { release } = input;
 	const mode = input.mode ?? 'update';
@@ -296,92 +328,98 @@ export async function convergeHost(input: ConvergeInput): Promise<ConvergeReport
 		await step(report, 'storage-units', () =>
 			ensureStorageUnits({ systemdDir: paths.systemdDir, optDir: paths.optDir, agentEnvFile, run: tolerant, log }),
 		);
-		// Functions run on a pinned workerd (docs/FUNCTIONS.md FN1); a pin bump must be on disk
-		// before the new agent and helper start. Versions live side by side, so rollback is safe.
+		// Independent pinned runtimes (workerd+pyodide, node, kubernetes, frankenphp) run in parallel
+		// so a release bumping multiple pins does not serialize hundreds of MB of downloads.
+		const runtimeTasks: Promise<void>[] = [];
 		const workerdModule = join(release, 'repo', 'scripts', 'install', 'workerd.ts');
-		if (existsSync(workerdModule)) {
-			await step(report, 'workerd', async () => {
-				const { ensureWorkerd, pinnedWorkerdVersion, workerdArch } = await import(workerdModule);
-				const arch = workerdArch(process.arch);
-				if (!arch) throw new Error(`no workerd build for ${process.arch}`);
-				const version = pinnedWorkerdVersion(join(release, 'repo'));
-				const result = await ensureWorkerd({ version, arch, log });
-				if (result === 'installed') log(`installed workerd ${version}`);
-				return result === 'installed';
-			});
-		}
-		// Python functions need the Pyodide cache for *this* workerd pin (D121). Only a node that
-		// had it for some pin follows a bump, so `--no-python` installs stay without it.
 		const pyodideModule = join(release, 'repo', 'scripts', 'install', 'pyodide.ts');
-		if (existsSync(pyodideModule) && existsSync(workerdModule)) {
-			await step(report, 'pyodide', async () => {
-				const { pinnedWorkerdVersion, WORKERD_DEST } = await import(workerdModule);
-				const { pyodideBundles, pythonBundleEras, warmPyodideCache } = await import(pyodideModule);
-				const root: string = WORKERD_DEST;
-				const hadCache = (runner.capture(['ls', root]) ?? '')
-					.split('\n')
-					.some((version: string) => version !== '' && pyodideBundles(join(root, version, 'pyodide')).length > 0);
-				if (!hadCache) return false;
-				const version = pinnedWorkerdVersion(join(release, 'repo'));
-				const result = await warmPyodideCache({
-					workerdPath: join(root, version, 'workerd'),
-					cacheDir: join(root, version, 'pyodide'),
-					eras: await pythonBundleEras(join(release, 'repo')),
-					log,
-				});
-				return result === 'warmed';
-			});
+		if (existsSync(workerdModule)) {
+			runtimeTasks.push(
+				(async () => {
+					await step(report, 'workerd', async () => {
+						const { ensureWorkerd, pinnedWorkerdVersion, workerdArch } = await import(workerdModule);
+						const arch = workerdArch(process.arch);
+						if (!arch) throw new Error(`no workerd build for ${process.arch}`);
+						const version = pinnedWorkerdVersion(join(release, 'repo'));
+						const result = await ensureWorkerd({ version, arch, log });
+						if (result === 'installed') log(`installed workerd ${version}`);
+						return result === 'installed';
+					});
+					// Python functions need the Pyodide cache for *this* workerd pin (D121). Only a node that
+					// had it for some pin follows a bump, so `--no-python` installs stay without it.
+					if (existsSync(pyodideModule)) {
+						await step(report, 'pyodide', async () => {
+							const { pinnedWorkerdVersion, WORKERD_DEST } = await import(workerdModule);
+							const { pyodideBundles, pythonBundleEras, warmPyodideCache } = await import(pyodideModule);
+							const root: string = WORKERD_DEST;
+							const hadCache = (runner.capture(['ls', root]) ?? '')
+								.split('\n')
+								.some((version: string) => version !== '' && pyodideBundles(join(root, version, 'pyodide')).length > 0);
+							if (!hadCache) return false;
+							const version = pinnedWorkerdVersion(join(release, 'repo'));
+							const result = await warmPyodideCache({
+								workerdPath: join(root, version, 'workerd'),
+								cacheDir: join(root, version, 'pyodide'),
+								eras: await pythonBundleEras(join(release, 'repo')),
+								log,
+							});
+							return result === 'warmed';
+						});
+					}
+				})(),
+			);
 		}
-		// Node.js process apps run on a pinned LTS (D125). It is on by default, so every agent host
-		// gets it (an older node on its first upgrade too) unless it was declined with --no-node or
-		// the operator's own /usr/local/bin/node is there; a pin bump follows on the rest.
+		// Node.js process apps run on a pinned LTS (D125).
 		const nodeModule = join(release, 'repo', 'scripts', 'install', 'node.ts');
 		if (existsSync(nodeModule)) {
-			await step(report, 'node', async () => {
-				const { ensureNode, nodeArch, hasYoalNode, NODE_BIN_DIR, NODE_OPT_OUT_MARKER, NODE_PINNED_VERSION } =
-					await import(nodeModule);
-				if (existsSync(NODE_OPT_OUT_MARKER)) return false;
-				if (!hasYoalNode() && existsSync(join(NODE_BIN_DIR, 'node'))) return false;
-				const arch = nodeArch(process.arch);
-				if (!arch) throw new Error(`no Node.js build for ${process.arch}`);
-				const result = await ensureNode({ arch, log });
-				if (result === 'installed') log(`installed Node.js ${NODE_PINNED_VERSION}`);
-				return result === 'installed';
-			});
+			runtimeTasks.push(
+				step(report, 'node', async () => {
+					const { ensureNode, nodeArch, hasYoalNode, NODE_BIN_DIR, NODE_OPT_OUT_MARKER, NODE_PINNED_VERSION } =
+						await import(nodeModule);
+					if (existsSync(NODE_OPT_OUT_MARKER)) return false;
+					if (!hasYoalNode() && existsSync(join(NODE_BIN_DIR, 'node'))) return false;
+					const arch = nodeArch(process.arch);
+					if (!arch) throw new Error(`no Node.js build for ${process.arch}`);
+					const result = await ensureNode({ arch, log });
+					if (result === 'installed') log(`installed Node.js ${NODE_PINNED_VERSION}`);
+					return result === 'installed';
+				}),
+			);
 		}
-		// The Kubernetes component (docs/KUBERNETES.md K2) is opt-in too: only a node with its marker
-		// pulls newly pinned k3s minors and bundles. The tier probe is not re-run on every release.
+		// Optional Kubernetes component (docs/KUBERNETES.md K2).
 		const kubernetesModule = join(release, 'repo', 'scripts', 'install', 'kubernetes.ts');
 		if (existsSync(kubernetesModule)) {
-			await step(report, 'kubernetes', async () => {
-				const { installKubernetesComponent, readMarker, spawnComponentRunner } = await import(kubernetesModule);
-				const marker = readMarker();
-				if (!marker || marker.error) return false;
-				const before = [...marker.minors].sort().join(',');
-				const result = await installKubernetesComponent({ runner: spawnComponentRunner, probeTiers: [], log });
-				// Keep the tiers the original probe accepted.
-				const { writeFileSync } = await import('node:fs');
-				writeFileSync('/usr/lib/yoal/k3s/installed.json', `${JSON.stringify({ ...result, tiers: marker.tiers, error: null }, null, 2)}\n`);
-				return [...result.minors].sort().join(',') !== before;
-			});
+			runtimeTasks.push(
+				step(report, 'kubernetes', async () => {
+					const { installKubernetesComponent, readMarker, spawnComponentRunner } = await import(kubernetesModule);
+					const marker = readMarker();
+					if (!marker || marker.error) return false;
+					const before = [...marker.minors].sort().join(',');
+					const result = await installKubernetesComponent({ runner: spawnComponentRunner, probeTiers: [], log });
+					const { writeFileSync } = await import('node:fs');
+					writeFileSync('/usr/lib/yoal/k3s/installed.json', `${JSON.stringify({ ...result, tiers: marker.tiers, error: null }, null, 2)}\n`);
+					return [...result.minors].sort().join(',') !== before;
+				}),
+			);
 		}
-		// PHP process apps run on a pinned FrankenPHP (D121). It is opt-in, so only a node that
-		// already has Yoal's install (the PATH link into /usr/lib/yoal/frankenphp) follows a pin
-		// bump; nothing is downloaded on a node that never asked for PHP.
+		// Optional FrankenPHP runtime (D121).
 		const frankenphpModule = join(release, 'repo', 'scripts', 'install', 'frankenphp.ts');
 		if (existsSync(frankenphpModule)) {
-			await step(report, 'frankenphp', async () => {
-				const { ensureFrankenphp, frankenphpArch, FRANKENPHP_DEST, FRANKENPHP_LINK, FRANKENPHP_PINNED_VERSION } =
-					await import(frankenphpModule);
-				const current = runner.capture(['readlink', FRANKENPHP_LINK]);
-				if (!current?.startsWith(`${FRANKENPHP_DEST}/`)) return false;
-				const arch = frankenphpArch(process.arch);
-				if (!arch) throw new Error(`no FrankenPHP build for ${process.arch}`);
-				const result = await ensureFrankenphp({ arch, log });
-				if (result === 'installed') log(`installed FrankenPHP ${FRANKENPHP_PINNED_VERSION}`);
-				return result === 'installed';
-			});
+			runtimeTasks.push(
+				step(report, 'frankenphp', async () => {
+					const { ensureFrankenphp, frankenphpArch, FRANKENPHP_DEST, FRANKENPHP_LINK, FRANKENPHP_PINNED_VERSION } =
+						await import(frankenphpModule);
+					const current = runner.capture(['readlink', FRANKENPHP_LINK]);
+					if (!current?.startsWith(`${FRANKENPHP_DEST}/`)) return false;
+					const arch = frankenphpArch(process.arch);
+					if (!arch) throw new Error(`no FrankenPHP build for ${process.arch}`);
+					const result = await ensureFrankenphp({ arch, log });
+					if (result === 'installed') log(`installed FrankenPHP ${FRANKENPHP_PINNED_VERSION}`);
+					return result === 'installed';
+				}),
+			);
 		}
+		await Promise.all(runtimeTasks);
 	}
 
 	if (controlPlaneHost) {
@@ -444,5 +482,20 @@ export async function convergeHost(input: ConvergeInput): Promise<ConvergeReport
 		}
 	}
 
+	try {
+		coalesced.flush();
+	} catch (error) {
+		report.warnings.push(`daemon-reload: ${error instanceof Error ? error.message : String(error)}`);
+	}
 	return report;
+}
+
+/** Run `prepareHost` + `convergeHost` in a single process invocation (`hooks.ts sync`). */
+export async function syncHostState(input: ConvergeInput): Promise<ConvergeReport> {
+	const prepared = await prepareHost(input);
+	const converged = await convergeHost(input);
+	return {
+		changed: [...prepared.changed, ...converged.changed],
+		warnings: [...prepared.warnings, ...converged.warnings],
+	};
 }

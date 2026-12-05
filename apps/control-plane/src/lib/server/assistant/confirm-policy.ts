@@ -58,6 +58,12 @@ export const CONFIRM_TOOLS: ReadonlySet<string> = new Set([
 	// Jobs (plan 09) run production code against production data.
 	'run_job',
 	'run_command',
+	// A cron run calls its target for real: a URL, a database function, a queue, an app (docs/CRON.md).
+	// Creating or changing a schedule sets that up to repeat as the person, so it asks too, as a
+	// log drain does.
+	'run_cron_schedule',
+	'create_cron_schedule',
+	'update_cron_schedule',
 	// A log drain copies every log line out of Yoal, to a URL the model chose (DESIGN §8).
 	'create_log_drain',
 	// Pipelines run workflow code with the repository's secrets and may deploy (docs/PIPELINES.md §7).

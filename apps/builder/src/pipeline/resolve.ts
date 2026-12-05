@@ -1,7 +1,7 @@
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import type { PipelineResolveClaim, PipelineResolveReport } from '@yoal/contracts';
-import { PIPELINE_WORKFLOW_DIR } from '@yoal/contracts';
+import { PIPELINE_WORKFLOW_DIR } from '@yoal/contracts/pipeline';
 import { redactSecret } from '../command.ts';
 import { cloneAtSha, cloneRef, commitInfo, withCloneToken, type GitCredentials } from './git.ts';
 

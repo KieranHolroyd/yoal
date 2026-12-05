@@ -1,11 +1,11 @@
 import { chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
-	createCore,
+	createIdentityCore,
 	LocalObjectStore,
-	type Core,
 	type CoreConfig,
-} from '@yoal/core';
+	type IdentityCore,
+} from '@yoal/core/identity';
 import { openIdentityDb } from '@yoal/db';
 import type { Database } from 'bun:sqlite';
 import type { YoalDb } from '@yoal/db';
@@ -13,7 +13,7 @@ import { identityCookieSecret, type IdentityConfig } from './config.ts';
 import { createIdentityControlHandler, createIdentityHandler } from './server.ts';
 
 export interface IdentityRuntime {
-	core: Core;
+	core: IdentityCore;
 	sqlite: Database;
 	db: YoalDb;
 	stop(): Promise<void>;
@@ -51,7 +51,7 @@ export async function createIdentityRuntime(
 		objectStoreSecret: cookieSecret,
 		now: () => Date.now(),
 	};
-	const core = createCore({ db, sqlite, config: coreConfig, version: 'identity' });
+	const core = createIdentityCore({ db, sqlite, config: coreConfig });
 
 	// Pool mail is a separate concern (yoal-mail or an operator SMTP relay); when a control-plane
 	// URL is configured, forward the already-rendered message and keep the link out of logs.

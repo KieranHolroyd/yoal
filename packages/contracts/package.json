@@ -3,7 +3,14 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "exports": { ".": "./src/index.ts", "./vapid": "./src/vapid.ts" },
+  "exports": {
+    ".": "./src/index.ts",
+    "./vapid": "./src/vapid.ts",
+    "./model": "./src/model.ts",
+    "./pipeline": "./src/pipeline.ts",
+    "./pipeline-expr": "./src/pipeline-expr.ts",
+    "./pipeline-workflow": "./src/pipeline-workflow.ts"
+  },
   "scripts": { "check": "tsc -p . --noEmit" },
   "dependencies": { "zod": "^4.6.7" }
 }

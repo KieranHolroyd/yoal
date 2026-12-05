@@ -23,6 +23,7 @@
 		{ id: 'storage', label: 'Object storage', description: 'Bytes, objects and buckets per storage instance.', path: '/metrics/storage[/<name>]' },
 		{ id: 'brokers', label: 'Queue brokers', description: 'Connections, store, backlog and last-hour message rates per broker, plus one series per stream.', path: '/metrics/brokers[/<name>]' },
 		{ id: 'volumes', label: 'App volumes', description: 'Size and usage per app volume.', path: '/metrics/volumes[/<slug>]' },
+		{ id: 'cron', label: 'Cron schedules', description: 'Runs, failures, last duration and next run per cron schedule.', path: '/metrics/cron[/<name>]' },
 		{ id: 'platform', label: 'Nodes and disks', description: 'Fleet health: node CPU, memory, disk, certificates and disk capacity.', path: '/metrics/platform' }
 	];
 
@@ -38,6 +39,7 @@
 		storage: true,
 		brokers: true,
 		volumes: true,
+		cron: true,
 		platform: true
 	});
 	let saving = $state(false);

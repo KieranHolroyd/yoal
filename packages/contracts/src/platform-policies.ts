@@ -54,6 +54,8 @@ const policyFields = {
 	storageAlertPercent: int(50, 99),
 	/** A queue broker's JetStream store above this share of its budget alerts (critical at 95%). */
 	brokerStoreAlertPercent: int(50, 99),
+	/** A cron schedule with this many failed occurrences in a row alerts (docs/CRON.md §6). */
+	cronFailingAlertRuns: int(1, 100),
 	/** A built-in alert that is still true re-notifies after this many minutes. */
 	systemAlertRepeatMinutes: int(5, 1440),
 
@@ -108,6 +110,7 @@ export const PLATFORM_POLICY_DEFAULTS: PlatformPolicies = {
 	poolSaturationAlertPercent: 90,
 	storageAlertPercent: 85,
 	brokerStoreAlertPercent: 85,
+	cronFailingAlertRuns: 3,
 	systemAlertRepeatMinutes: 30,
 	databaseBackupSchedule: '0 3 * * *',
 	databaseBackupRetentionDays: 7,

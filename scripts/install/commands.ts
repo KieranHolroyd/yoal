@@ -7,7 +7,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 
-export const CLI_COMMANDS = ['/usr/local/bin/yoal', '/usr/local/bin/yoal'];
+export const CLI_COMMANDS = ['/usr/local/bin/yoal'];
 
 export const RELEASE_COMMANDS: Array<{ path: string; script: string; runner: 'sh' | 'bun' }> = [
 	{ path: '/usr/local/sbin/yoal-restore', script: 'repo/scripts/restore.sh', runner: 'sh' },

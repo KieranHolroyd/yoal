@@ -626,20 +626,27 @@ function freeBytes(path: string, capture: EnsureClickHouseOptions['capture']): n
 }
 
 async function sha512File(path: string): Promise<string> {
-	const hash = createHash('sha512');
+	const hash = new Bun.CryptoHasher('sha512');
 	const stream = Bun.file(path).stream();
 	for await (const chunk of stream) hash.update(chunk);
 	return hash.digest('hex');
 }
 
-/** Stream a download to disk, hashing as it goes. Returns the sha512. */
+/** Stream a download to disk with bounded memory (4 MiB flush batches), hashing as it goes. */
 async function download(body: ReadableStream<Uint8Array>, path: string): Promise<string> {
-	const hash = createHash('sha512');
-	const writer = Bun.file(path).writer();
+	const FLUSH_BYTES = 4 * 1024 * 1024;
+	const hash = new Bun.CryptoHasher('sha512');
+	const writer = Bun.file(path).writer({ highWaterMark: FLUSH_BYTES });
+	let unflushed = 0;
 	try {
 		for await (const chunk of body) {
 			hash.update(chunk);
 			writer.write(chunk);
+			unflushed += chunk.byteLength;
+			if (unflushed >= FLUSH_BYTES) {
+				await writer.flush();
+				unflushed = 0;
+			}
 		}
 	} finally {
 		await writer.end();

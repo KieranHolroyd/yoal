@@ -157,6 +157,8 @@ The order:
      exclusively attached resources.
    - Re-seal every sealed column in those rows: open with the source org key, seal with the target.
    - Delete the project-scope bindings and share links.
+   - Pause the source org's cron schedules that target the project or a service moving with it
+     ([CRON.md](./CRON.md) §6); the plan lists them under what is cleared.
    - Bump `state_version`.
 4. Write audit rows: `project.transfer.out` in the source org and `project.transfer.in` in the
    target.

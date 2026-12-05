@@ -1,7 +1,12 @@
 import { and, eq, isNull } from 'drizzle-orm';
-import { brokers, nodes, workloadReplicas, workloads } from '@yoal/db';
+import { brokers, databases, nodes, workloadReplicas, workloads } from '@yoal/db';
 import {
+	CRON_DB_CAPABILITY,
 	NODE_TASKS_CAPABILITY,
+	WORKLOAD_INVOKE_CAPABILITY,
+	cronLimits,
+	databaseCallEngines,
+	databaseCallInputSchema,
 	brokerQueueCreateInputSchema,
 	brokerQueueRedriveInputSchema,
 	brokerQueueSendInputSchema,
@@ -12,10 +17,12 @@ import {
 	functionScheduledInputSchema,
 	mutatingNodeTaskKinds,
 	nodeTaskDone,
+	nodeTaskLeaseSeconds,
 	nodeTaskLimits,
 	nodeTaskResultSchemas,
 	nodeTaskTargetType,
 	parseWorkloadReplicaId,
+	workloadInvokeInputSchema,
 	workloadReplicaId,
 	type AgentNodeTaskLease,
 	type AgentNodeTaskResult,
@@ -24,6 +31,7 @@ import {
 	type NodeTaskSpec,
 	type NodeTaskStatus,
 	type NodeTaskStreamState,
+	type NodeTaskTargetType,
 	type NodeTaskView,
 	type Permission,
 	type Principal,
@@ -32,6 +40,7 @@ import {
 import type { CoreContext } from './context.ts';
 import { ConflictError, CoreError, NotFoundError, ValidationError } from './errors.ts';
 import type { ProjectRow } from './projects.ts';
+import { effectiveRuntime } from './runtime-tier.ts';
 import { newId, parseJson } from './util.ts';
 
 /**
@@ -54,7 +63,7 @@ interface TaskRow {
 	org_id: string;
 	node_id: string;
 	kind: NodeTaskKind;
-	target_type: 'broker' | 'workload';
+	target_type: NodeTaskTargetType;
 	target_id: string;
 	target_name: string;
 	input_json: string;
@@ -66,6 +75,17 @@ interface TaskRow {
 	created_at: number;
 	started_at: number | null;
 	finished_at: number | null;
+	origin: string | null;
+}
+
+/** Who queued a task: a person at a surface (null) or the cron dispatcher (D288). */
+export type NodeTaskOrigin = 'cron';
+
+export interface NodeTaskQueueOptions {
+	/** Counts against this origin's own open-task budget instead of the interactive one. */
+	origin?: NodeTaskOrigin;
+	/** A timeout the node enforces and the lease is sized to (cron's function requests). */
+	timeoutSeconds?: number;
 }
 
 const LEASE_BATCH = 10;
@@ -83,6 +103,10 @@ const KIND_PERMISSION: Record<NodeTaskKind, Permission> = {
 	// Running the code is what a deployer can already do by shipping it.
 	'function.invoke': 'deployment:create',
 	'function.scheduled': 'deployment:create',
+	// Calling the owner's own function (D286): what changing the database already allows.
+	'database.call': 'database:update',
+	// A request to the app's own endpoint (D287), like a function test request.
+	'workload.invoke': 'deployment:create',
 };
 
 /** Raw caller input → the spec the agent runs. Each parse applies defaults and limits. */
@@ -106,15 +130,28 @@ const PARSERS: { [K in NodeTaskKind]: (raw: unknown) => Extract<NodeTaskSpec, { 
 		return { method: input.method, path: input.path, headers, ...(input.body !== undefined ? { body: input.body } : {}) };
 	},
 	'function.scheduled': (raw) => functionScheduledInputSchema.parse(raw),
+	'database.call': (raw) => databaseCallInputSchema.parse(raw),
+	'workload.invoke': (raw) => {
+		const input = workloadInvokeInputSchema.parse(raw);
+		const headers = Object.fromEntries(Object.entries(input.headers).filter(([name]) => name.toLowerCase() !== 'x-yoal-internal'));
+		return { ...input, headers };
+	},
 };
 
 export class NodeTaskService {
+	private readonly finishedListeners: Array<(task: { id: string; origin: string | null }) => void> = [];
+
 	constructor(private readonly ctx: CoreContext) {}
+
+	/** Called after a task finishes (result or failure), so a caller like cron can settle at once. */
+	onFinished(listener: (task: { id: string; origin: string | null }) => void): void {
+		this.finishedListeners.push(listener);
+	}
 
 	// ---------------------------------------------------------------- queueing
 
 	/** Queue a task against a managed broker's JetStream (docs/BROKERS.md §5). */
-	brokerTask<K extends Extract<NodeTaskKind, `broker.${string}`>>(principal: Principal, name: string, kind: K, raw: unknown): NodeTaskView<K> {
+	brokerTask<K extends Extract<NodeTaskKind, `broker.${string}`>>(principal: Principal, name: string, kind: K, raw: unknown, options: NodeTaskQueueOptions = {}): NodeTaskView<K> {
 		const row = this.ctx.db
 			.select()
 			.from(brokers)
@@ -128,13 +165,19 @@ export class NodeTaskService {
 		if (row.status !== 'running')
 			throw new ConflictError(`${name} is ${row.status}; queue tools need the broker running.`);
 		this.requireTaskNode(row.nodeId);
-		const view = this.insert(principal, { kind, input } as NodeTaskSpec, { type: 'broker', id: row.id, name: row.name, nodeId: row.nodeId });
+		const view = this.insert(principal, { kind, input } as NodeTaskSpec, { type: 'broker', id: row.id, name: row.name, nodeId: row.nodeId }, options);
 		this.audit(principal, kind, 'broker', row.id, { broker: name, ...auditArgs(kind, input) });
 		return view as NodeTaskView<K>;
 	}
 
 	/** Queue a test request or a cron run against a function's host (docs/FUNCTIONS.md §4.11). */
-	functionTask<K extends Extract<NodeTaskKind, `function.${string}`>>(principal: Principal, project: ProjectRow, kind: K, raw: unknown): NodeTaskView<K> {
+	functionTask<K extends Extract<NodeTaskKind, `function.${string}`>>(
+		principal: Principal,
+		project: ProjectRow,
+		kind: K,
+		raw: unknown,
+		options: NodeTaskQueueOptions = {},
+	): NodeTaskView<K> {
 		const host = this.functionHost(project);
 		const resource: ResourceRef = {
 			type: 'deployment',
@@ -143,7 +186,9 @@ export class NodeTaskService {
 		};
 		this.ctx.iam.require(principal, 'deployment:read', resource);
 		this.ctx.iam.require(principal, KIND_PERMISSION[kind], resource);
-		const input = PARSERS[kind](raw);
+		const parsed = PARSERS[kind](raw);
+		const input: typeof parsed =
+			kind === 'function.invoke' && options.timeoutSeconds ? ({ ...parsed, timeoutSeconds: Math.min(300, options.timeoutSeconds) } as typeof parsed) : parsed;
 		if (kind === 'function.scheduled') {
 			const cron = (input as { cron: string }).cron;
 			if (!host.crons.includes(cron))
@@ -154,9 +199,56 @@ export class NodeTaskService {
 				);
 		}
 		this.requireTaskNode(host.nodeId);
-		const view = this.insert(principal, { kind, input } as NodeTaskSpec, { type: 'workload', id: host.desiredId, name: project.slug, nodeId: host.nodeId });
+		const view = this.insert(principal, { kind, input } as NodeTaskSpec, { type: 'workload', id: host.desiredId, name: project.slug, nodeId: host.nodeId }, options);
 		this.audit(principal, kind, 'project', project.id, { project: project.slug, ...auditArgs(kind, input) });
 		return view as NodeTaskView<K>;
+	}
+
+	/**
+	 * Call a function or procedure on a managed database's primary (D286, docs/CRON.md §3.2). The
+	 * node connects as the owner over loopback; the name is validated and arguments are bound.
+	 */
+	databaseTask(principal: Principal, name: string, raw: unknown, options: NodeTaskQueueOptions = {}): NodeTaskView<'database.call'> {
+		const row = this.ctx.db
+			.select()
+			.from(databases)
+			.where(and(eq(databases.orgId, principal.orgId), eq(databases.name, name)))
+			.get();
+		if (!row || row.deletedAt) throw new NotFoundError(`Database "${name}"`);
+		const resource: ResourceRef = { type: 'database', id: row.id };
+		this.ctx.iam.require(principal, 'database:read', resource);
+		this.ctx.iam.require(principal, KIND_PERMISSION['database.call'], resource);
+		if (!(databaseCallEngines as readonly string[]).includes(row.engine))
+			throw new ValidationError(`${name} is ${row.engine}; database calls work on PostgreSQL, MySQL and MariaDB.`);
+		const input = PARSERS['database.call']({ ...(raw as object), engine: row.engine });
+		if (input.role && row.engine !== 'postgres') throw new ValidationError('Running as another role is PostgreSQL only.');
+		if (row.status !== 'running') throw new ConflictError(`${name} is ${row.status}; it must be running to take a call.`);
+		this.requireTaskNode(row.nodeId, { capability: CRON_DB_CAPABILITY, feature: 'database calls' });
+		const view = this.insert(principal, { kind: 'database.call', input } as NodeTaskSpec, { type: 'database', id: row.id, name: row.name, nodeId: row.nodeId }, options);
+		this.audit(principal, 'database.call', 'database', row.id, { database: name, ...auditArgs('database.call', input) });
+		return view as NodeTaskView<'database.call'>;
+	}
+
+	/**
+	 * One request to a process or container app's own loopback upstream, on replica 0's node (D287).
+	 * No public route, domain or access rule is involved.
+	 */
+	workloadTask(principal: Principal, project: ProjectRow, raw: unknown, options: NodeTaskQueueOptions = {}): NodeTaskView<'workload.invoke'> {
+		const host = this.appHost(project);
+		const resource: ResourceRef = { type: 'deployment', id: host.deploymentId, projectId: host.projectId };
+		this.ctx.iam.require(principal, 'deployment:read', resource);
+		this.ctx.iam.require(principal, KIND_PERMISSION['workload.invoke'], resource);
+		const input = PARSERS['workload.invoke'](raw);
+		this.requireTaskNode(host.nodeId, { capability: WORKLOAD_INVOKE_CAPABILITY, feature: 'app requests' });
+		const view = this.insert(principal, { kind: 'workload.invoke', input } as NodeTaskSpec, { type: 'workload', id: host.desiredId, name: project.slug, nodeId: host.nodeId }, options);
+		this.audit(principal, 'workload.invoke', 'project', project.id, { project: project.slug, ...auditArgs('workload.invoke', input) });
+		return view as NodeTaskView<'workload.invoke'>;
+	}
+
+	/** A task by id with no permission check, for the cron dispatcher that queued it. */
+	internalGet(id: string): NodeTaskView | null {
+		const row = this.ctx.sqlite.query<TaskRow, [string]>('SELECT * FROM node_tasks WHERE id = ?').get(id);
+		return row ? toView(row) : null;
 	}
 
 	get(principal: Principal, id: string): NodeTaskView {
@@ -164,7 +256,7 @@ export class NodeTaskService {
 		if (!row) throw new NotFoundError(`Task "${id}"`);
 		this.ctx.iam.require(
 			principal,
-			row.target_type === 'broker' ? 'broker:read' : 'deployment:read',
+			row.target_type === 'broker' ? 'broker:read' : row.target_type === 'database' ? 'database:read' : 'deployment:read',
 			this.taskResource(row),
 		);
 		return toView(row);
@@ -198,13 +290,15 @@ export class NodeTaskService {
 				"SELECT * FROM node_tasks WHERE node_id = ? AND status = 'pending' ORDER BY created_at LIMIT ?",
 			)
 			.all(nodeId, LEASE_BATCH);
-		const until = now + nodeTaskLimits.leaseSeconds * 1000;
 		const claim = this.ctx.sqlite.prepare("UPDATE node_tasks SET status = 'running', leased_until = ?, started_at = ? WHERE id = ? AND status = 'pending'");
 		const tasks: AgentNodeTaskLease['tasks'] = [];
 		for (const row of rows) {
+			const input = parseJson<unknown>(row.input_json, {});
+			// A task with its own timeout keeps its lease until that timeout has passed (D288).
+			const until = now + nodeTaskLeaseSeconds(input) * 1000;
 			// The conditional update is the lease: a second caller in the same window gets nothing.
 			if (claim.run(until, now, row.id).changes === 0) continue;
-			tasks.push({ id: row.id, targetId: row.target_id, kind: row.kind, input: parseJson(row.input_json, {}) } as AgentNodeTaskLease['tasks'][number]);
+			tasks.push({ id: row.id, targetId: row.target_id, kind: row.kind, input } as AgentNodeTaskLease['tasks'][number]);
 		}
 		return { tasks, leaseSeconds: nodeTaskLimits.leaseSeconds };
 	}
@@ -234,6 +328,7 @@ export class NodeTaskService {
 			this.finish(row.id, 'succeeded', JSON.stringify(parsed.data), null, now);
 			if (row.target_type === 'broker' && mutatingNodeTaskKinds.includes(row.kind)) this.patchListing(row, parsed.data);
 		}
+		for (const item of input.results) this.notifyFinished(item.id);
 		return { ok: true };
 	}
 
@@ -253,22 +348,35 @@ export class NodeTaskService {
 
 	// ---------------------------------------------------------------- internals
 
-	private insert(principal: Principal, spec: NodeTaskSpec, target: { type: 'broker' | 'workload'; id: string; name: string; nodeId: string }): NodeTaskView {
+	private insert(
+		principal: Principal,
+		spec: NodeTaskSpec,
+		target: { type: NodeTaskTargetType; id: string; name: string; nodeId: string },
+		options: NodeTaskQueueOptions = {},
+	): NodeTaskView {
 		// Stale rows would otherwise count towards the cap until the next maintenance pass.
 		this.sweep();
+		const origin = options.origin ?? null;
 		const pending =
 			this.ctx.sqlite
-				.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM node_tasks WHERE org_id = ? AND status IN ('pending', 'running')")
-				.get(principal.orgId)?.n ?? 0;
-		if (pending >= nodeTaskLimits.pendingPerOrg)
-			throw new ConflictError(`${pending} node tasks are already waiting for this organisation; try again once they finish.`);
+				.query<{ n: number }, [string, string | null]>(
+					"SELECT COUNT(*) AS n FROM node_tasks WHERE org_id = ? AND status IN ('pending', 'running') AND origin IS ?",
+				)
+				.get(principal.orgId, origin)?.n ?? 0;
+		const cap = origin === 'cron' ? cronLimits.openNodeTasksPerOrg : nodeTaskLimits.pendingPerOrg;
+		if (pending >= cap)
+			throw new ConflictError(
+				origin === 'cron'
+					? `${pending} cron node tasks are already open for this organisation; the run waits for them to finish.`
+					: `${pending} node tasks are already waiting for this organisation; try again once they finish.`,
+			);
 		if (nodeTaskTargetType(spec.kind) !== target.type) throw new Error(`Task ${spec.kind} cannot target a ${target.type}`);
 		const id = newId('ntk_');
 		const now = this.ctx.now();
 		this.ctx.sqlite.run(
-			`INSERT INTO node_tasks (id, org_id, node_id, kind, target_type, target_id, target_name, input_json, status, leased_until, created_by, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
-			[id, principal.orgId, target.nodeId, spec.kind, target.type, target.id, target.name, JSON.stringify(spec.input), principal.userId, now],
+			`INSERT INTO node_tasks (id, org_id, node_id, kind, target_type, target_id, target_name, input_json, status, leased_until, created_by, created_at, origin)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)`,
+			[id, principal.orgId, target.nodeId, spec.kind, target.type, target.id, target.name, JSON.stringify(spec.input), principal.userId, now, origin],
 		);
 		const row = this.ctx.sqlite.query<TaskRow, [string]>('SELECT * FROM node_tasks WHERE id = ?').get(id)!;
 		return toView(row);
@@ -279,18 +387,59 @@ export class NodeTaskService {
 	}
 
 	/** Refuse up front when nothing will ever lease the task. */
-	private requireTaskNode(nodeId: string): void {
+	private requireTaskNode(nodeId: string, extra?: { capability: string; feature: string }): void {
 		const node = this.ctx.db.select({ id: nodes.id, name: nodes.name, status: nodes.status, capabilitiesJson: nodes.capabilitiesJson }).from(nodes).where(eq(nodes.id, nodeId)).get();
 		if (!node) throw new ConflictError('The service has no node.');
 		const label = node.name ?? node.id;
 		if (node.status === 'offline') throw new ConflictError(`${label} is offline, so it cannot run the task.`);
-		if (!parseJson<string[]>(node.capabilitiesJson, []).includes(NODE_TASKS_CAPABILITY))
+		const capabilities = parseJson<string[]>(node.capabilitiesJson, []);
+		if (!capabilities.includes(NODE_TASKS_CAPABILITY))
 			throw new ConflictError(`${label} runs an agent that predates queue and function tools. Update the node first.`);
+		if (extra && !capabilities.includes(extra.capability))
+			throw new ConflictError(`${label} runs an agent that predates ${extra.feature}. Update the node first.`);
+	}
+
+	private notifyFinished(id: string): void {
+		if (this.finishedListeners.length === 0) return;
+		const row = this.ctx.sqlite.query<{ id: string; origin: string | null; status: string }, [string]>('SELECT id, origin, status FROM node_tasks WHERE id = ?').get(id);
+		if (!row || (row.status !== 'succeeded' && row.status !== 'failed')) return;
+		for (const listener of this.finishedListeners) {
+			try {
+				listener({ id: row.id, origin: row.origin });
+			} catch (error) {
+				console.error('[node-tasks] finished listener failed', error);
+			}
+		}
+	}
+
+	/** Replica 0 of a process or container app: where `workload.invoke` runs (D287). */
+	private appHost(project: ProjectRow): { nodeId: string; desiredId: string; projectId: string; deploymentId: string } {
+		const runtime = effectiveRuntime(project);
+		if (runtime !== 'process' && runtime !== 'container')
+			throw new ValidationError(
+				runtime === 'function'
+					? `${project.slug} is a function; call it with a function target instead.`
+					: `${project.slug} is a ${runtime} project; app requests go to process and container apps.`,
+			);
+		const row = this.ctx.db.select().from(workloads).where(eq(workloads.projectId, project.id)).get();
+		if (!row) throw new ConflictError(`${project.slug} has no running deployment yet. Deploy it first.`);
+		const spec = parseJson<{ runner?: unknown; ingress?: string }>(row.specJson, {});
+		if (spec.runner) throw new ConflictError(`${project.slug} is a CI runner pool, which serves no requests.`);
+		if (spec.ingress === 'none') throw new ConflictError(`${project.slug} is a worker with no port, so it cannot take a request.`);
+		const replica = this.ctx.db
+			.select()
+			.from(workloadReplicas)
+			.where(and(eq(workloadReplicas.workloadId, row.id), eq(workloadReplicas.replicaIndex, 0)))
+			.get();
+		const nodeId = replica?.nodeId ?? row.nodeId;
+		if (!nodeId) throw new ConflictError(`${project.slug} is not placed on a node yet.`);
+		return { nodeId, desiredId: workloadReplicaId(row.id, 0), projectId: row.projectId, deploymentId: row.deploymentId };
 	}
 
 	/** The narrowest resource a stored task targets, for a permission check on `get`. */
 	private taskResource(row: TaskRow): ResourceRef {
 		if (row.target_type === 'broker') return { type: 'broker', id: row.target_id };
+		if (row.target_type === 'database') return { type: 'database', id: row.target_id };
 		const { workloadId } = parseWorkloadReplicaId(row.target_id);
 		const workload = this.ctx.db
 			.select({ projectId: workloads.projectId, deploymentId: workloads.deploymentId })
@@ -342,7 +491,11 @@ function auditArgs(kind: NodeTaskKind, input: Record<string, unknown>): Record<s
 		case 'broker.queue.send':
 			return { queue: input.queue, contentType: input.contentType, count: input.count, bytes: String(input.body ?? '').length };
 		case 'function.invoke':
+		case 'workload.invoke':
 			return { method: input.method, path: String(input.path ?? '').split('?')[0], bytes: input.body === undefined ? 0 : String(input.body).length };
+		case 'database.call':
+			// The function and argument count, never argument values (they can be personal data).
+			return { function: input.function, mode: input.mode, args: Array.isArray(input.args) ? input.args.length : 0, role: input.role };
 		default:
 			return input;
 	}

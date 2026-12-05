@@ -129,7 +129,7 @@
 		baseline = JSON.stringify(draft);
 	}
 
-	const unitLabel = { percent: '%', minutes: 'min', days: 'days' } as const;
+	const unitLabel = { percent: '%', minutes: 'min', days: 'days', runs: 'runs' } as const;
 </script>
 
 {#if query.isPending}

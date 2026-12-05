@@ -130,6 +130,17 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
 		attention: 'info',
 		href: '/settings/high-availability',
 		learnMore: 'https://github.com/yoal-dev/yoal/blob/main/docs/CLUSTERING.md'
+	},
+	{
+		id: 'cron-service',
+		since: '0.19.0',
+		title: 'Cron: call a URL, a database function, a queue or your app on a schedule',
+		summary:
+			'Cron in the sidebar runs schedules that call an HTTPS URL, a PostgreSQL, MySQL or MariaDB function, a queue, a function, an app endpoint or a job, with time zones, retries and a run history.',
+		body: 'A schedule takes five cron fields in any time zone, @hourly-style nicknames, @every 15m or a one-off @at time. App and function targets are called on their node, so an internal endpoint needs no public route; database targets call a function you name, with arguments bound as parameters, never raw SQL. Each schedule runs as the person who made it (or a service account) and stops working if they lose access. Failures retry with backoff, raise a cron event, fire the Cron schedule failing system alert, and can pause the schedule after a number of failures in a row. Database and app targets need this release on the node that runs them. Turn it off with YOAL_FEATURE_CRON=0.',
+		attention: 'info',
+		href: '/cron',
+		learnMore: 'https://github.com/yoal-dev/yoal/blob/main/docs/CRON.md'
 	}
 ];
 

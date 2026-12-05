@@ -11,6 +11,7 @@ export const EVENT_SOURCES = {
 	alerts: ['firing', 'resolved'],
 	deployments: ['created', 'promoted', 'failed'],
 	'database-backups': ['completed', 'failed'],
+	cron: ['run-failed', 'run-recovered', 'schedule-paused'],
 } as const;
 export type EventSourceName = keyof typeof EVENT_SOURCES;
 
@@ -22,6 +23,7 @@ export interface EventRuleFilterView {
 	project?: string;
 	database?: string;
 	alertRule?: string;
+	schedule?: string;
 }
 
 export interface EventRuleView {
@@ -62,6 +64,7 @@ export interface EventRuleCreateInput {
 	project?: string;
 	database?: string;
 	alertRule?: string;
+	schedule?: string;
 	broker: string;
 	queue: string;
 	description?: string;
@@ -91,6 +94,8 @@ export function watching(rule: EventRuleView): string {
 			return filter.database ? `database ${filter.database}` : 'every database';
 		case 'alerts':
 			return filter.alertRule ? `rule ${filter.alertRule}` : 'every rule';
+		case 'cron':
+			return filter.schedule ? `schedule ${filter.schedule}` : 'every schedule';
 	}
 }
 

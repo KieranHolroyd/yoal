@@ -14,7 +14,7 @@
  *
  *   sudo bun scripts/install/pyodide.ts        # on an installed node
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -102,47 +102,50 @@ export async function warmPyodideCache(options: WarmPyodideOptions): Promise<War
 	writeFileSync(join(work, 'warm.py'), 'def on_fetch(request):\n    pass\n');
 	const scratches: string[] = [];
 	try {
-		for (const [index, era] of eras.entries()) {
-			// Each era gets an empty cache, so "a bundle appeared and stopped growing" can only mean
-			// this era's bundle. Eras that share a bundle download it twice; the merge dedupes.
-			const scratch = join(work, `cache-${index}`);
-			mkdirSync(scratch, { recursive: true });
-			scratches.push(scratch);
-			writeFileSync(join(work, 'warm.capnp'), warmConfig(era));
-			log(`fetching the Pyodide bundle for compatibility date ${era}`);
-			const child = spawn(
-				[options.workerdPath, 'serve', 'warm.capnp', '--pyodide-bundle-disk-cache-dir', scratch],
-				work,
-			);
-			try {
-				const deadline = Date.now() + timeoutMs;
-				let settled = false;
-				let lastSize = -1;
-				while (Date.now() < deadline) {
-					const current = pyodideBundles(scratch);
-					const size = current.reduce((sum, name) => sum + statSync(join(scratch, name)).size, 0);
-					if (current.length > 0 && size > 0 && size === lastSize) {
-						settled = true;
-						break;
+		// Warm every compatibility era in parallel: each gets its own config and scratch dir.
+		await Promise.all(
+			eras.map(async (era, index) => {
+				const scratch = join(work, `cache-${index}`);
+				mkdirSync(scratch, { recursive: true });
+				scratches.push(scratch);
+				const configFile = `warm-${index}.capnp`;
+				writeFileSync(join(work, configFile), warmConfig(era));
+				log(`fetching the Pyodide bundle for compatibility date ${era}`);
+				const child = spawn(
+					[options.workerdPath, 'serve', configFile, '--pyodide-bundle-disk-cache-dir', scratch],
+					work,
+				);
+				try {
+					const deadline = Date.now() + timeoutMs;
+					let settled = false;
+					let lastSize = -1;
+					while (Date.now() < deadline) {
+						const current = pyodideBundles(scratch);
+						const size = current.reduce((sum, name) => sum + statSync(join(scratch, name)).size, 0);
+						if (current.length > 0 && size > 0 && size === lastSize) {
+							settled = true;
+							break;
+						}
+						lastSize = size;
+						if (child.exited() && current.length === 0) break;
+						await sleep(200);
 					}
-					lastSize = size;
-					if (child.exited() && current.length === 0) break;
-					await sleep(1_000);
+					if (!settled) throw new Error(`no Pyodide bundle arrived for compatibility date ${era}`);
+				} finally {
+					child.stop();
 				}
-				if (!settled) throw new Error(`no Pyodide bundle arrived for compatibility date ${era}`);
-			} finally {
-				child.stop();
-			}
-		}
+			}),
+		);
 
 		mkdirSync(options.cacheDir, { recursive: true, mode: 0o755 });
 		for (const scratch of scratches) {
 			for (const name of pyodideBundles(scratch)) {
 				const target = join(options.cacheDir, name);
 				if (existsSync(target)) continue;
-				// Same filesystem is not guaranteed (tmp vs /usr): stage next to the target, then rename.
+				// Same filesystem is not guaranteed (tmp vs /usr): stage next to the target without buffering 36+ MB in RAM.
 				const staged = `${target}.new`;
-				writeFileSync(staged, await Bun.file(join(scratch, name)).bytes(), { mode: 0o644 });
+				copyFileSync(join(scratch, name), staged);
+				chmodSync(staged, 0o644);
 				renameSync(staged, target);
 			}
 		}

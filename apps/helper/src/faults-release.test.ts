@@ -40,11 +40,15 @@ function scriptArgs(name: 'build' | 'build:faults', outfile: string): string[] {
 	const script = pkg.scripts[name];
 	if (!script) throw new Error(`apps/helper/package.json has no ${name} script`);
 	const argv = script.split(/\s+/);
-	if (argv[0] !== 'bun' || argv[1] !== 'build') throw new Error(`${name} is not a bun build: ${script}`);
+	if (argv[0] !== 'bun') throw new Error(`${name} is not a bun build: ${script}`);
 	const out = argv.indexOf('--outfile');
 	if (out < 0) throw new Error(`${name} has no --outfile`);
 	argv[out + 1] = outfile;
 	return argv;
+}
+
+function entryArg(argv: string[]): string | undefined {
+	return argv.find((token) => token.endsWith('.ts') && !token.includes('build-executable'));
 }
 
 function build(argv: string[]): Buffer {
@@ -55,8 +59,8 @@ function build(argv: string[]): Buffer {
 
 describe('fault verbs are compiled only into test builds', () => {
 	test('the release script builds main.ts; the test script builds main-faults.ts', () => {
-		expect(scriptArgs('build', 'x').at(-1)).toBe('src/main.ts');
-		expect(scriptArgs('build:faults', 'x').at(-1)).toBe('src/main-faults.ts');
+		expect(entryArg(scriptArgs('build', 'x'))).toBe('src/main.ts');
+		expect(entryArg(scriptArgs('build:faults', 'x'))).toBe('src/main-faults.ts');
 	});
 
 	test('main.ts and server.ts never import or mention faults', () => {
@@ -81,9 +85,8 @@ describe('fault verbs are compiled only into test builds', () => {
 					expect({ argv: argv.join(' '), survivors: MARKERS.filter((marker) => binary.includes(marker)) }).toEqual({ argv: argv.join(' '), survivors: [] });
 				}
 
-				// Positive control: the test entry carries every marker. A bundle (not --compile) keeps
-				// this fast; --compile embeds exactly this bundle.
-				const argv = scriptArgs('build:faults', join(dir, 'faults.js')).map((arg) => (arg === '--compile' ? '--target=bun' : arg));
+				// Positive control: the test entry carries every marker.
+				const argv = scriptArgs('build:faults', join(dir, 'faults.js'));
 				const faults = build(argv).toString('utf8');
 				expect(MARKERS.filter((marker) => !faults.includes(marker))).toEqual([]);
 			} finally {

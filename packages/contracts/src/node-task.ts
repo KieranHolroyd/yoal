@@ -1,4 +1,5 @@
 import * as z from 'zod';
+import { databaseCallArgSchema, databaseCallModes, databaseFunctionNameSchema, sqlIdentifierPattern } from './cron-schedule.ts';
 import { functionQueueNameSchema } from './function.ts';
 
 /**
@@ -133,6 +134,44 @@ export const functionScheduledInputSchema = z.object({
 });
 export type FunctionScheduledInput = z.infer<typeof functionScheduledInputSchema>;
 
+/** Engines the `database.call` verb speaks (D286). */
+export const databaseCallEngines = ['postgres', 'mysql', 'mariadb'] as const;
+export type DatabaseCallEngine = (typeof databaseCallEngines)[number];
+
+/**
+ * One function or procedure call on a managed database, run by its primary's agent as the owner
+ * (docs/CRON.md §3.2). The name is validated here and quoted by the node; arguments are bound as
+ * parameters and never become SQL text.
+ */
+export const databaseCallInputSchema = z.object({
+	engine: z.enum(databaseCallEngines),
+	function: databaseFunctionNameSchema,
+	args: z.array(databaseCallArgSchema).max(20).default([]),
+	mode: z.enum(databaseCallModes).default('select'),
+	role: z.string().regex(sqlIdentifierPattern).optional(),
+	timeoutSeconds: z.number().int().min(1).max(900),
+	/** Bytes of the first row kept in the result. */
+	resultBytes: z.number().int().min(0).max(64 * 1024).default(16 * 1024),
+});
+export type DatabaseCallInput = z.input<typeof databaseCallInputSchema>;
+
+/**
+ * One request to a process or container app's loopback upstream on its node (D287), the way Caddy
+ * would send it. Paths under `/__yoal/` are refused; Yoal's internal header is stripped.
+ */
+export const workloadInvokeInputSchema = z.object({
+	method: z.enum(functionRequestMethods),
+	path: z
+		.string()
+		.max(4096)
+		.refine((value) => value.startsWith('/'), 'The path starts with /.')
+		.refine((value) => !/^\/__yoal(\/|$)/i.test(value.split('?')[0] ?? ''), 'Paths under /__yoal/ are internal to Yoal.'),
+	headers: z.record(z.string(), z.string()).default({}),
+	body: z.string().max(nodeTaskLimits.requestBodyBytes).optional(),
+	timeoutSeconds: z.number().int().min(1).max(300),
+});
+export type WorkloadInvokeInput = z.input<typeof workloadInvokeInputSchema>;
+
 // ------------------------------------------------------------------ what the agent receives
 
 export const nodeTaskKinds = [
@@ -145,12 +184,30 @@ export const nodeTaskKinds = [
 	'broker.stream.deleteMessage',
 	'function.invoke',
 	'function.scheduled',
+	'database.call',
+	'workload.invoke',
 ] as const;
 export type NodeTaskKind = (typeof nodeTaskKinds)[number];
 
+export const nodeTaskTargetTypes = ['broker', 'workload', 'database'] as const;
+export type NodeTaskTargetType = (typeof nodeTaskTargetTypes)[number];
+
 /** Which kind of service a task runs against. */
-export function nodeTaskTargetType(kind: NodeTaskKind): 'broker' | 'workload' {
-	return kind.startsWith('broker.') ? 'broker' : 'workload';
+export function nodeTaskTargetType(kind: NodeTaskKind): NodeTaskTargetType {
+	if (kind.startsWith('broker.')) return 'broker';
+	if (kind.startsWith('database.')) return 'database';
+	return 'workload';
+}
+
+/**
+ * Seconds a leased task is the agent's. Tasks that carry their own timeout (D288) get it plus a
+ * grace; the rest keep the fixed lease.
+ */
+export function nodeTaskLeaseSeconds(input: unknown): number {
+	const timeout = (input as { timeoutSeconds?: unknown } | null)?.timeoutSeconds;
+	return typeof timeout === 'number' && Number.isFinite(timeout) && timeout > 0
+		? Math.max(nodeTaskLimits.leaseSeconds, Math.ceil(timeout) + 30)
+		: nodeTaskLimits.leaseSeconds;
 }
 
 /** Tasks that change data. The listing on the dashboard is refreshed from their result. */
@@ -194,16 +251,20 @@ export const nodeTaskSpecSchema = z.discriminatedUnion('kind', [
 			path: z.string().max(4096),
 			headers: z.record(z.string(), z.string()),
 			body: z.string().max(nodeTaskLimits.requestBodyBytes).optional(),
+			/** Set by cron (D288); interactive test requests keep the agent's 30 s. */
+			timeoutSeconds: z.number().int().min(1).max(300).optional(),
 		}),
 	}),
 	z.object({ kind: z.literal('function.scheduled'), input: functionScheduledInputSchema }),
+	z.object({ kind: z.literal('database.call'), input: databaseCallInputSchema }),
+	z.object({ kind: z.literal('workload.invoke'), input: workloadInvokeInputSchema }),
 ]);
 export type NodeTaskSpec = z.infer<typeof nodeTaskSpecSchema>;
 
 export const agentNodeTaskSchema = z.intersection(
 	z.object({
 		id: z.string(),
-		/** Broker id, or the desired-state workload id of the function host (replica 0). */
+		/** Broker id, database id, or the desired-state workload id of the host (replica 0). */
 		targetId: z.string(),
 	}),
 	nodeTaskSpecSchema,
@@ -289,6 +350,16 @@ export const functionScheduledResultSchema = z.object({
 	coldStart: z.boolean(),
 });
 
+export const databaseCallResultSchema = z.object({
+	/** Rows the statement returned (a `CALL` usually returns none). */
+	rowCount: z.number().int().nonnegative(),
+	/** The first row as JSON-safe values (bigint and bytes become strings), cut to `resultBytes`. */
+	row: z.record(z.string(), z.unknown()).nullable(),
+	truncated: z.boolean(),
+	durationMs: z.number().nonnegative(),
+});
+export type DatabaseCallResult = z.infer<typeof databaseCallResultSchema>;
+
 export type BrokerQueueCreateResult = z.infer<typeof brokerQueueCreateResultSchema>;
 export type BrokerQueueSendResult = z.infer<typeof brokerQueueSendResultSchema>;
 export type BrokerQueueRedriveResult = z.infer<typeof brokerQueueRedriveResultSchema>;
@@ -309,6 +380,8 @@ export const nodeTaskResultSchemas = {
 	'broker.stream.deleteMessage': brokerStreamDeleteMessageResultSchema,
 	'function.invoke': functionInvokeResultSchema,
 	'function.scheduled': functionScheduledResultSchema,
+	'database.call': databaseCallResultSchema,
+	'workload.invoke': functionInvokeResultSchema,
 } as const satisfies Record<NodeTaskKind, z.ZodType>;
 
 export interface NodeTaskResultMap {
@@ -321,6 +394,8 @@ export interface NodeTaskResultMap {
 	'broker.stream.deleteMessage': BrokerStreamDeleteMessageResult;
 	'function.invoke': FunctionInvokeResult;
 	'function.scheduled': FunctionScheduledResult;
+	'database.call': DatabaseCallResult;
+	'workload.invoke': FunctionInvokeResult;
 }
 
 export const agentNodeTaskResultSchema = z.object({
@@ -347,8 +422,8 @@ export const nodeTaskViewSchema = z.object({
 	kind: z.enum(nodeTaskKinds),
 	status: z.enum(nodeTaskStatuses),
 	target: z.object({
-		type: z.enum(['broker', 'workload']),
-		/** Broker name, or the function project's slug. */
+		type: z.enum(nodeTaskTargetTypes),
+		/** Broker name, database name, or the project's slug. */
 		name: z.string(),
 		nodeId: z.string(),
 	}),

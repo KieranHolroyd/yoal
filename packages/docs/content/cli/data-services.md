@@ -996,8 +996,9 @@ yoal events <command> [options]
 | `alerts` | `firing`, `resolved` | Yoal's event envelope. |
 | `deployments` | `created`, `promoted`, `failed` | Yoal's event envelope. |
 | `database-backups` | `completed`, `failed` | Yoal's event envelope. |
+| `cron` | `run-failed`, `run-recovered`, `schedule-paused` | Yoal's event envelope; names the schedule and run, never bodies. |
 
-Listing and showing rules and deliveries needs `broker:read`. Creating, changing, testing and deleting a rule needs `broker:update` on its broker. Creating one also needs read access to what it watches: `storage:read`, `metrics:read` for alerts, `deployment:read` or `database:read`.
+Listing and showing rules and deliveries needs `broker:read`. Creating, changing, testing and deleting a rule needs `broker:update` on its broker. Creating one also needs read access to what it watches: `storage:read`, `metrics:read` for alerts, `deployment:read`, `database:read` or `cron:read`.
 
 ### events list
 
@@ -1031,6 +1032,7 @@ Creates a rule for one source. Without `--event`, it matches every event the sou
 | `-p`, `--project <slug>` | `deployments`: only this project. Default: every project. |
 | `--database <name>` | `database-backups`: only this database. Default: every database. |
 | `--rule <id>` | `alerts`: only this alert rule. Default: every rule. |
+| `--schedule <name>` | `cron`: only this cron schedule. Default: every schedule. |
 | `--description <text>` | A note shown in the rule list. |
 | `--disabled` | Create the rule switched off. |
 
@@ -1039,6 +1041,7 @@ yoal events create storage --storage media --bucket uploads --suffix .jpg \
   --event object-create --broker jobs --queue images
 yoal events create alerts --event firing --broker jobs --queue pages
 yoal events create deployments --project shop --broker jobs --queue deploys
+yoal events create cron --event run-failed --broker jobs --queue cron-failures
 ```
 
 ### events info

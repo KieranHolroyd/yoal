@@ -225,6 +225,12 @@ export class ProjectTransferService {
 				'UPDATE registry_repositories SET deploy_project_id = NULL, deploy_tag = NULL WHERE org_id = ? AND deploy_project_id = ?',
 				[from, project.id],
 			);
+			// Cron schedules left in the source org that call the project or its moved services (docs/CRON.md §6).
+			this.ctx.cron.pauseForTransfer(
+				from,
+				{ projectId: project.id, databaseIds: byKind.databases, brokerIds: byKind.brokers },
+				`Paused: ${project.slug} moved to another organisation, so this schedule's target is no longer here.`,
+			);
 		})();
 		this.ctx.iam.touch(from);
 		this.ctx.iam.touch(to);
@@ -352,6 +358,15 @@ export class ProjectTransferService {
 		if (bindings) cleared.push(`${bindings} project-level access ${bindings === 1 ? 'grant is' : 'grants are'} removed; grant access again in ${toOrg.name}.`);
 		if (count("SELECT COUNT(*) AS n FROM share_links WHERE project_id = ? AND revoked_at IS NULL"))
 			cleared.push('Its share links stop working.');
+		const schedules = this.ctx.cron.targeting(principal.orgId, {
+			projectId: project.id,
+			databaseIds: resources.databases.map((row) => row.id),
+			brokerIds: resources.brokers.map((row) => row.id),
+		});
+		if (schedules.length)
+			cleared.push(
+				`${schedules.length === 1 ? 'The cron schedule' : `${schedules.length} cron schedules`} ${schedules.map((item) => item.name).join(', ')} in ${fromOrg.name} ${schedules.length === 1 ? 'is' : 'are'} paused; recreate ${schedules.length === 1 ? 'it' : 'them'} in ${toOrg.name}.`,
+			);
 		if (count('SELECT COUNT(*) AS n FROM email_credentials WHERE project_id = ? AND revoked_at IS NULL'))
 			cleared.push(`Its email sending credentials belong to ${fromOrg.name}'s email domains and are revoked.`);
 		if (count('SELECT COUNT(*) AS n FROM pipeline_project_links WHERE project_id = ?'))

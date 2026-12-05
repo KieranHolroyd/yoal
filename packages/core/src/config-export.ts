@@ -120,6 +120,8 @@ export class ConfigExportService {
 			logDrains: read('logDrains', () => core.logDrains.list(principal)),
 			backupTargets: read('backupTargets', () => core.backupTargets.list(principal)),
 			eventRules: read('eventRules', () => core.events.list(principal)),
+			// Targets carry header names only; values and signing secrets are never exported (docs/CRON.md §6).
+			cron: read('cron', () => core.cron.list(principal)),
 			// The full rule (query, thresholds, channels), not the summary with live firing state.
 			alertRules: each('alertRules', alertRules, (rule) => read(`alertRules.${rule.id}`, () => core.alerts.getRule(principal, rule.id))),
 			email: read('email', () => ({

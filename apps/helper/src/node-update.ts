@@ -263,10 +263,12 @@ export class NodeUpdater {
 			throw new NodeUpdateError(`refusing to downgrade from ${currentVersion} to ${version}`);
 
 		const base = `https://github.com/${repo}/releases/download/v${version}`;
-		const manifestBytes = await this.download(`${base}/manifest.json`, `v${version} has no signed manifest in ${repo}`);
-		const signature = new TextDecoder().decode(
-			await this.download(`${base}/manifest.json.sig`, `v${version} has no manifest signature in ${repo}`),
-		);
+		// Fetch manifest and signature in parallel instead of serially.
+		const [manifestBytes, signatureBytes] = await Promise.all([
+			this.download(`${base}/manifest.json`, `v${version} has no signed manifest in ${repo}`),
+			this.download(`${base}/manifest.json.sig`, `v${version} has no manifest signature in ${repo}`),
+		]);
+		const signature = new TextDecoder().decode(signatureBytes);
 		let manifest;
 		try {
 			manifest = verifyManifest(manifestBytes, signature, this.trustedKeys());
@@ -290,9 +292,9 @@ export class NodeUpdater {
 		await fs.mkdir(paths.workDir, { recursive: true, mode: 0o700 });
 		try {
 			const archive = join(paths.workDir, entry.file);
-			this.log('info', `downloading ${entry.file} (${(entry.size / 1024 ** 2).toFixed(0)} MiB) from v${version}`);
-			await this.downloadTo(`${base}/${entry.file}`, archive, entry.size);
-			const sha256 = await sha256Of(archive);
+			this.log('info', `downloading ${entry.file} (${(entry.size / 1024 ** 2).toFixed(1)} MiB) from v${version}`);
+			// Stream to disk and compute SHA-256 in one pass (no second disk read).
+			const sha256 = await this.downloadTo(`${base}/${entry.file}`, archive, entry.size);
 			if (sha256 !== entry.sha256)
 				throw new NodeUpdateError(`${entry.file} does not match its signed checksum (got ${sha256.slice(0, 16)}…)`);
 
@@ -365,22 +367,34 @@ export class NodeUpdater {
 		return bytes;
 	}
 
-	private async downloadTo(url: string, path: string, size: number): Promise<void> {
+	private async downloadTo(url: string, path: string, size: number): Promise<string> {
 		const response = await this.fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS), redirect: 'follow' });
 		if (!response.ok || !response.body) throw new NodeUpdateError(`GitHub ${response.status} downloading ${url}`);
-		// Streamed by hand so an oversized body stops at the signed size instead of filling the disk.
-		const handle = await fs.open(path, 'w', 0o600);
+		// Streamed with bounded memory (4 MiB flush batches) and single-pass SIMD SHA-256 so an
+		// oversized body stops at the signed size and verification never re-reads the archive.
+		const FLUSH_BYTES = 4 * 1024 * 1024;
+		const writer = Bun.file(path).writer({ highWaterMark: FLUSH_BYTES });
+		const hasher = new Bun.CryptoHasher('sha256');
 		let written = 0;
+		let unflushed = 0;
 		try {
 			for await (const chunk of response.body) {
 				written += chunk.byteLength;
 				if (written > size) throw new NodeUpdateError(`${url} is larger than the ${size} bytes its signed manifest says`);
-				await handle.write(chunk);
+				hasher.update(chunk);
+				writer.write(chunk);
+				unflushed += chunk.byteLength;
+				if (unflushed >= FLUSH_BYTES) {
+					await writer.flush();
+					unflushed = 0;
+				}
 			}
 		} finally {
-			await handle.close();
+			await writer.end();
 		}
+		await fs.chmod(path, 0o600).catch(() => undefined);
 		if (written !== size) throw new NodeUpdateError(`${url} is ${written} bytes; the signed manifest says ${size}`);
+		return hasher.digest('hex');
 	}
 }
 
@@ -405,12 +419,6 @@ export function compareVersions(a: string, b: string): number {
 
 async function isFile(path: string): Promise<boolean> {
 	return (await fs.stat(path).catch(() => null))?.isFile() ?? false;
-}
-
-async function sha256Of(path: string): Promise<string> {
-	const hasher = new Bun.CryptoHasher('sha256');
-	for await (const chunk of Bun.file(path).stream()) hasher.update(chunk);
-	return hasher.digest('hex');
 }
 
 function run(command: string, args: string[]): Promise<string> {
