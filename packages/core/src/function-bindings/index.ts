@@ -9,6 +9,7 @@ import { resolveQueueBinding } from './queue.ts';
 import { resolveAssetsBinding } from './assets.ts';
 import { resolveAnalyticsEngineBinding } from './analytics-engine.ts';
 import { resolveAuthBinding } from './auth.ts';
+import { resolveAiBinding } from './ai.ts';
 import type { BindingResolver } from './types.ts';
 
 /**
@@ -30,6 +31,7 @@ const RESOLVERS: ReadonlyMap<FunctionBindingType, BindingResolver> = new Map([
 	['assets', resolveAssetsBinding],
 	['analytics_engine', resolveAnalyticsEngineBinding],
 	['auth', resolveAuthBinding],
+	['ai', resolveAiBinding],
 ]);
 
 /** The resolver for a binding type, or undefined when this build cannot resolve it yet. */
@@ -47,4 +49,5 @@ export {
 	resolveKvBinding,
 	resolveQueueBinding,
 	resolveR2Binding,
+	resolveAiBinding,
 };

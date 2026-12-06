@@ -9,6 +9,7 @@ import { renderQueueBinding } from './queue.ts';
 import { renderAssetsBinding } from './assets.ts';
 import { renderAnalyticsEngineBinding } from './analytics-engine.ts';
 import { renderAuthBinding } from './auth.ts';
+import { renderAiBinding } from './ai.ts';
 import type { BindingRenderer } from './types.ts';
 
 /**
@@ -60,6 +61,8 @@ export function bindingRenderer(type: FunctionRuntimeBinding['type']): BindingRe
 			return renderAnalyticsEngineBinding;
 		case 'auth':
 			return renderAuthBinding;
+		case 'ai':
+			return renderAiBinding;
 		default:
 			return undefined;
 	}
@@ -76,4 +79,5 @@ export {
 	renderQueueBinding,
 	renderR2Binding,
 	renderAuthBinding,
+	renderAiBinding,
 };

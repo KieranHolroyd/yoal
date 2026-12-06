@@ -11,9 +11,11 @@ import type { HaChecksReport, HaDrillAllView, HaDrillRunView, HaDrillScenarioVie
 import { platformOrigin } from './config.ts';
 import { ApiError, CliError } from './errors.ts';
 import type {
+	AiAliasView,
 	AiCatalogueEntryView,
 	AiKeyView,
 	AiModelView,
+	AiProviderView,
 	AiServerAttachmentView,
 	AiServerView,
 	AiUsageSummaryView,
@@ -2868,6 +2870,45 @@ export class ApiClient {
 
 	async detachAiGateway(project: string): Promise<unknown> {
 		return this.request('DELETE', `/api/v1/projects/${encodeURIComponent(project)}/ai-gateway`);
+	}
+
+	async listAiProviders(): Promise<{ providers: AiProviderView[]; raw: unknown }> {
+		const raw = await this.request('GET', '/api/v1/ai/providers');
+		return { providers: (asArray(asRecord(raw)?.providers) ?? []) as AiProviderView[], raw };
+	}
+
+	async createAiProvider(input: {
+		name: string;
+		kind: 'openai-compatible' | 'anthropic';
+		baseUrl?: string;
+		apiKey: string;
+		models?: string[];
+	}): Promise<{ provider: AiProviderView; raw: unknown }> {
+		const raw = await this.request('POST', '/api/v1/ai/providers', { body: input });
+		return { provider: asRecord(raw)?.provider as unknown as AiProviderView, raw };
+	}
+
+	async deleteAiProvider(idOrName: string): Promise<unknown> {
+		return this.request('DELETE', `/api/v1/ai/providers/${encodeURIComponent(idOrName)}`);
+	}
+
+	async listAiAliases(): Promise<{ aliases: AiAliasView[]; raw: unknown }> {
+		const raw = await this.request('GET', '/api/v1/ai/aliases');
+		return { aliases: (asArray(asRecord(raw)?.aliases) ?? []) as AiAliasView[], raw };
+	}
+
+	async createAiAlias(input: {
+		name: string;
+		targets: Array<{ route: string; weight?: number }>;
+		fallbackOn?: string[];
+		timeoutMs?: number;
+	}): Promise<{ alias: AiAliasView; raw: unknown }> {
+		const raw = await this.request('POST', '/api/v1/ai/aliases', { body: input });
+		return { alias: asRecord(raw)?.alias as unknown as AiAliasView, raw };
+	}
+
+	async deleteAiAlias(idOrName: string): Promise<unknown> {
+		return this.request('DELETE', `/api/v1/ai/aliases/${encodeURIComponent(idOrName)}`);
 	}
 
 	async brokerLogs(

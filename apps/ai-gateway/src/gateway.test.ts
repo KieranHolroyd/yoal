@@ -26,6 +26,8 @@ function buildTestState(rawKey: string, jwk: Record<string, unknown>, overrides:
 		host: 'ai.sites.test',
 		gatewayCount: 1,
 		jwks: [jwk],
+		providers: [],
+		aliases: [],
 		routes: [
 			{
 				routeName: 'org_1/chat-4b',
@@ -414,5 +416,231 @@ describe('AiGatewayApp (N2)', () => {
 		);
 		expect(limited.status).toBe(429);
 		expect(limited.headers.get('x-ratelimit-limit-requests')).toBe('3');
+	});
+
+	test('N3: translates OpenAI chat/tools/streaming to Anthropic Messages and falls back via alias when local server is down', async () => {
+		let seenAnthropicReq: Record<string, unknown> | null = null;
+		let seenAnthropicHeaders: Record<string, string> = {};
+		let localCalls = 0;
+
+		const mockFetch = (async (input: string | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (url.startsWith('http://fake-llama')) {
+				localCalls++;
+				return new Response('local server overloaded', { status: 503 });
+			}
+			if (url === 'https://api.anthropic.com/v1/messages') {
+				seenAnthropicReq = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+				seenAnthropicHeaders = (init?.headers ?? {}) as Record<string, string>;
+				if (seenAnthropicReq.stream === true) {
+					const sse = [
+						'event: message_start',
+						'data: {"type":"message_start","message":{"id":"msg_stream_1","usage":{"input_tokens":14,"cache_read_input_tokens":4}}}',
+						'',
+						'event: content_block_start',
+						'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}',
+						'',
+						'event: content_block_delta',
+						'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello "}}',
+						'',
+						'event: content_block_start',
+						'data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"get_weather","input":{}}}',
+						'',
+						'event: content_block_delta',
+						'data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"city\\":\\"London\\"}"}}',
+						'',
+						'event: message_delta',
+						'data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":9}}',
+						'',
+						'event: message_stop',
+						'data: {"type":"message_stop"}',
+						'',
+					].join('\n');
+					return new Response(
+						new ReadableStream({
+							start(controller) {
+								controller.enqueue(new TextEncoder().encode(sse));
+								controller.close();
+							},
+						}),
+						{ status: 200, headers: { 'content-type': 'text/event-stream' } },
+					);
+				}
+				return Response.json({
+					id: 'msg_nonstream_1',
+					type: 'message',
+					role: 'assistant',
+					content: [
+						{ type: 'text', text: 'Checking London.' },
+						{ type: 'tool_use', id: 'toolu_99', name: 'get_weather', input: { city: 'London' } },
+					],
+					stop_reason: 'tool_use',
+					usage: { input_tokens: 20, output_tokens: 12, cache_read_input_tokens: 5 },
+				});
+			}
+			if (url === 'https://api.openai.com/v1/responses') {
+				return Response.json({ id: 'resp_1', output_text: 'ok', usage: { input_tokens: 6, output_tokens: 3 } });
+			}
+			return new Response('unexpected', { status: 500 });
+		}) as unknown as typeof fetch;
+
+		const state = buildTestState(rawKey, pubJwk, {
+			providers: [
+				{
+					id: 'aipc_anth1',
+					orgId: 'org_1',
+					name: 'anthropic',
+					kind: 'anthropic',
+					baseUrl: 'https://api.anthropic.com',
+					apiKey: 'sk-ant-test-secret',
+					models: ['claude-sonnet-4-20250514'],
+					defaultHeaders: {},
+					supportsResponses: false,
+				},
+				{
+					id: 'aipc_oai1',
+					orgId: 'org_1',
+					name: 'openai',
+					kind: 'openai-compatible',
+					baseUrl: 'https://api.openai.com/v1',
+					apiKey: 'sk-oai-test-secret',
+					models: ['gpt-4.1-mini'],
+					defaultHeaders: { 'x-custom': 'yoal' },
+					supportsResponses: true,
+				},
+			],
+			aliases: [
+				{
+					id: 'aia_chatdef',
+					orgId: 'org_1',
+					name: 'chat-default',
+					routeName: 'org_1/chat-default',
+					targets: [
+						{ route: 'org_1/chat-4b', weight: 1 },
+						{ route: 'org_1/anthropic/claude-sonnet-4-20250514', weight: 1 },
+					],
+					fallbackOn: ['unavailable', 'overloaded', 'timeout', 'rate_limited'],
+					timeoutMs: 10_000,
+				},
+			],
+		});
+
+		const app = new AiGatewayApp(state, { fetchFn: mockFetch });
+
+		// 1. /v1/models lists aliases and provider allowlisted models
+		const modelsRes = await app.handle(
+			new Request('http://ai.sites.test/v1/models', {
+				headers: { authorization: `Bearer ${rawKey}` },
+			}),
+		);
+		const modelIds = ((await modelsRes.json()) as { data: Array<{ id: string }> }).data.map((m) => m.id);
+		expect(modelIds).toContain('chat-default');
+		expect(modelIds).toContain('org_1/anthropic/claude-sonnet-4-20250514');
+		expect(modelIds).toContain('org_1/openai/gpt-4.1-mini');
+
+		// 2. Alias fallback: local chat-4b returns 503 -> falls back to Anthropic with tools & usage
+		const fallbackRes = await app.handle(
+			new Request('http://ai.sites.test/v1/chat/completions', {
+				method: 'POST',
+				headers: { authorization: `Bearer ${rawKey}`, 'content-type': 'application/json' },
+				body: JSON.stringify({
+					model: 'chat-default',
+					messages: [
+						{ role: 'system', content: 'Be terse.' },
+						{
+							role: 'user',
+							content: [
+								{ type: 'text', text: 'Weather in London?' },
+								{ type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } },
+							],
+						},
+					],
+					tools: [
+						{
+							type: 'function',
+							function: {
+								name: 'get_weather',
+								description: 'Get weather',
+								parameters: { type: 'object', properties: { city: { type: 'string' } } },
+							},
+						},
+					],
+				}),
+			}),
+		);
+		expect(fallbackRes.status).toBe(200);
+		expect(localCalls).toBe(1);
+		expect(fallbackRes.headers.get('x-yoal-fallback-from')).toBe('org_1/chat-4b');
+		expect(fallbackRes.headers.get('x-yoal-route')).toBe('org_1/anthropic/claude-sonnet-4-20250514');
+		expect(seenAnthropicHeaders['x-api-key']).toBe('sk-ant-test-secret');
+		expect(seenAnthropicReq!.system).toBe('Be terse.');
+		const payload = (await fallbackRes.json()) as {
+			choices: Array<{ finish_reason: string; message: { content: string; tool_calls: Array<{ function: { name: string } }> } }>;
+			usage: { prompt_tokens: number; completion_tokens: number; prompt_tokens_details?: { cached_tokens: number } };
+		};
+		expect(payload.choices[0]!.finish_reason).toBe('tool_calls');
+		expect(payload.choices[0]!.message.tool_calls[0]!.function.name).toBe('get_weather');
+		expect(payload.usage.prompt_tokens).toBe(20);
+		expect(payload.usage.completion_tokens).toBe(12);
+		expect(payload.usage.prompt_tokens_details?.cached_tokens).toBe(5);
+
+		// 3. Anthropic streaming SSE translation with tool_calls + usage chunk
+		const streamRes = await app.handle(
+			new Request('http://ai.sites.test/v1/chat/completions', {
+				method: 'POST',
+				headers: { authorization: `Bearer ${rawKey}`, 'content-type': 'application/json' },
+				body: JSON.stringify({
+					model: 'anthropic/claude-sonnet-4-20250514',
+					stream: true,
+					stream_options: { include_usage: true },
+					messages: [{ role: 'user', content: 'Hi' }],
+				}),
+			}),
+		);
+		expect(streamRes.status).toBe(200);
+		const sseText = await streamRes.text();
+		expect(sseText).toContain('"content":"Hello "');
+		expect(sseText).toContain('"name":"get_weather"');
+		expect(sseText).toContain('"finish_reason":"tool_calls"');
+		expect(sseText).toContain('"prompt_tokens":14');
+		expect(sseText).toContain('data: [DONE]');
+
+		// 4. /v1/responses rejected on Anthropic (Q6), allowed on openai-compatible
+		const anthResp = await app.handle(
+			new Request('http://ai.sites.test/v1/responses', {
+				method: 'POST',
+				headers: { authorization: `Bearer ${rawKey}`, 'content-type': 'application/json' },
+				body: JSON.stringify({ model: 'anthropic/claude-sonnet-4-20250514', input: 'hi' }),
+			}),
+		);
+		expect(anthResp.status).toBe(400);
+		expect(((await anthResp.json()) as { error: { code: string } }).error.code).toBe('unsupported_endpoint');
+
+		const oaiResp = await app.handle(
+			new Request('http://ai.sites.test/v1/responses', {
+				method: 'POST',
+				headers: { authorization: `Bearer ${rawKey}`, 'content-type': 'application/json' },
+				body: JSON.stringify({ model: 'openai/gpt-4.1-mini', input: 'hi' }),
+			}),
+		);
+		expect(oaiResp.status).toBe(200);
+
+		// 5. Provider allowlist enforced
+		const disallowed = await app.handle(
+			new Request('http://ai.sites.test/v1/chat/completions', {
+				method: 'POST',
+				headers: { authorization: `Bearer ${rawKey}`, 'content-type': 'application/json' },
+				body: JSON.stringify({ model: 'openai/o3-pro', messages: [{ role: 'user', content: 'hi' }] }),
+			}),
+		);
+		expect(disallowed.status).toBe(403);
+
+		// 6. Usage ledger records winning Anthropic route tokens
+		const records = app.usage.drain();
+		const anthUsage = records.find((r) => r.route === 'org_1/anthropic/claude-sonnet-4-20250514');
+		expect(anthUsage).toBeDefined();
+		expect(anthUsage!.inputTokens).toBe(34);
+		expect(anthUsage!.outputTokens).toBe(21);
+		expect(anthUsage!.cachedTokens).toBe(9);
 	});
 });

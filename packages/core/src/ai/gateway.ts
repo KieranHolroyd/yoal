@@ -46,6 +46,7 @@ import { CoreError, ForbiddenError, NotFoundError, ValidationError } from '../er
 import type { ProjectRow } from '../projects.ts';
 import { newId, parseJson, sha256Hex } from '../util.ts';
 import { computeManifestHash, getEngineDriver } from './engines.ts';
+import type { AiProviderService } from './providers.ts';
 
 interface AccessKeyJoinedRow {
 	id: string;
@@ -74,7 +75,10 @@ const DEFAULT_SHARED_NSFW_CATALOGUE_ID = 'falconsai-nsfw-int8';
  *  - Desired-state projection pushed exclusively to `ingress` nodes (AI11)
  */
 export class AiGatewayService {
-	constructor(private readonly ctx: CoreContext) {}
+	constructor(
+		private readonly ctx: CoreContext,
+		private readonly providers?: AiProviderService,
+	) {}
 
 	gatewayBaseUrl(): string {
 		return `https://ai.${this.ctx.config.contentDomain}/v1`;
@@ -964,6 +968,8 @@ export class AiGatewayService {
 			controlOrigin: this.ctx.config.platformOrigin,
 			jwks,
 			routes,
+			providers: this.providers ? this.providers.desiredProviders() : [],
+			aliases: this.providers ? this.providers.desiredAliases() : [],
 			keys,
 		};
 		const digest = sha256Hex(JSON.stringify(payload));

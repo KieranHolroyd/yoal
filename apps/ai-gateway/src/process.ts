@@ -20,6 +20,8 @@ const emptyState: AiGatewayDesired = {
 	gatewayCount: 1,
 	jwks: [],
 	routes: [],
+	providers: [],
+	aliases: [],
 	keys: [],
 	digest: '0'.repeat(64),
 };

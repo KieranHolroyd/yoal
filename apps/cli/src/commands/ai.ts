@@ -14,6 +14,8 @@ Groups:
   servers [list|create|info|attach|detach|restart|delete]
                                             Manage CPU AI model servers
   keys [list|create|revoke]                 Manage scoped yoal_ai_ gateway keys
+  providers [list|add|rm]                   Manage BYOK external provider connections
+  aliases [list|set|rm]                     Manage routing aliases with ordered fallback
   usage                                     Show hourly AI gateway token/image/page usage
   gateway [attach|detach] <project>         Attach or detach the AI gateway env vars on a project
 
@@ -73,6 +75,22 @@ const createKeyFlags: FlagSpec = {
 const gatewayAttachFlags: FlagSpec = {
 	'no-openai-env': { type: 'boolean' },
 	models: { type: 'string' },
+	json: { type: 'boolean' },
+	help: { type: 'boolean', short: 'h' },
+};
+
+const addProviderFlags: FlagSpec = {
+	kind: { type: 'string' },
+	'base-url': { type: 'string' },
+	'api-key': { type: 'string' },
+	models: { type: 'string' },
+	json: { type: 'boolean' },
+	help: { type: 'boolean', short: 'h' },
+};
+
+const setAliasFlags: FlagSpec = {
+	target: { type: 'string', multiple: true },
+	'timeout-ms': { type: 'string' },
 	json: { type: 'boolean' },
 	help: { type: 'boolean', short: 'h' },
 };
@@ -371,6 +389,132 @@ export async function aiCommand(argv: string[]): Promise<void> {
 			return;
 		}
 		throw new UsageError(`Unknown ai gateway command "${sub ?? ''}".\n\n${usage}`);
+	}
+
+	if (group === 'providers' || group === 'provider') {
+		const sub = argv[1] && !argv[1].startsWith('-') ? argv[1] : 'list';
+		const rest = argv[1] && !argv[1].startsWith('-') ? argv.slice(2) : argv.slice(1);
+		const client = await authenticatedClient();
+
+		if (sub === 'list' || sub === 'ls') {
+			const parsed = parseArgs(rest, jsonFlag);
+			rejectExtraPositionals(parsed, 0, 'yoal ai providers list');
+			const { providers, raw } = await client.listAiProviders();
+			if (parsed.has('json')) return printJson(raw);
+			if (providers.length === 0) {
+				process.stdout.write('No external AI providers connected.\n');
+				return;
+			}
+			process.stdout.write(
+				`${renderTable(
+					['NAME', 'KIND', 'BASE URL', 'ROUTE PREFIX', 'STATE'],
+					providers.map((p) => [
+						p.name,
+						p.kind,
+						p.baseUrl,
+						`${p.routePrefix}<model>`,
+						p.enabled ? 'enabled' : 'disabled',
+					]),
+				)}\n`,
+			);
+			return;
+		}
+		if (sub === 'add' || sub === 'create') {
+			const parsed = parseArgs(rest, addProviderFlags);
+			const name = requirePositional(parsed, 0, 'provider name');
+			rejectExtraPositionals(parsed, 1, 'yoal ai providers add');
+			const rawKind = parsed.string('kind') ?? 'openai-compatible';
+			if (rawKind !== 'openai-compatible' && rawKind !== 'anthropic') {
+				throw new UsageError('--kind must be "openai-compatible" or "anthropic".');
+			}
+			const apiKey = parsed.string('api-key') ?? process.env.YOAL_PROVIDER_API_KEY;
+			if (!apiKey) {
+				throw new UsageError('Pass --api-key <key> or set YOAL_PROVIDER_API_KEY.');
+			}
+			const modelsStr = parsed.string('models');
+			const models = modelsStr ? modelsStr.split(',').map((s) => s.trim()).filter(Boolean) : [];
+			const { provider, raw } = await client.createAiProvider({
+				name,
+				kind: rawKind,
+				baseUrl: parsed.string('base-url'),
+				apiKey,
+				models,
+			});
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(`Connected AI provider "${provider.name}" (${provider.kind}) at ${provider.routePrefix}<model>\n`);
+			return;
+		}
+		if (sub === 'rm' || sub === 'delete' || sub === 'remove') {
+			const parsed = parseArgs(rest, jsonFlag);
+			const idOrName = requirePositional(parsed, 0, 'provider name or id');
+			rejectExtraPositionals(parsed, 1, 'yoal ai providers rm');
+			const raw = await client.deleteAiProvider(idOrName);
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(`Removed AI provider "${idOrName}".\n`);
+			return;
+		}
+		throw new UsageError(`Unknown ai providers command "${sub}".\n\n${usage}`);
+	}
+
+	if (group === 'aliases' || group === 'alias') {
+		const sub = argv[1] && !argv[1].startsWith('-') ? argv[1] : 'list';
+		const rest = argv[1] && !argv[1].startsWith('-') ? argv.slice(2) : argv.slice(1);
+		const client = await authenticatedClient();
+
+		if (sub === 'list' || sub === 'ls') {
+			const parsed = parseArgs(rest, jsonFlag);
+			rejectExtraPositionals(parsed, 0, 'yoal ai aliases list');
+			const { aliases, raw } = await client.listAiAliases();
+			if (parsed.has('json')) return printJson(raw);
+			if (aliases.length === 0) {
+				process.stdout.write('No AI aliases configured.\n');
+				return;
+			}
+			process.stdout.write(
+				`${renderTable(
+					['NAME', 'TARGETS', 'FALLBACK ON'],
+					aliases.map((a) => [
+						a.name,
+						a.targets.map((t) => t.route).join(' -> '),
+						a.fallbackOn.join(','),
+					]),
+				)}\n`,
+			);
+			return;
+		}
+		if (sub === 'set' || sub === 'create' || sub === 'add') {
+			const parsed = parseArgs(rest, setAliasFlags);
+			const name = requirePositional(parsed, 0, 'alias name');
+			rejectExtraPositionals(parsed, 1, 'yoal ai aliases set');
+			const rawTargets = parsed.strings('target');
+			const targets = rawTargets
+				.flatMap((entry) => entry.split(','))
+				.map((s) => s.trim())
+				.filter(Boolean)
+				.map((route) => ({ route }));
+			if (targets.length === 0) {
+				throw new UsageError('Provide at least one --target <route> (repeatable or comma-separated).');
+			}
+			const timeoutStr = parsed.string('timeout-ms');
+			const { alias, raw } = await client.createAiAlias({
+				name,
+				targets,
+				...(timeoutStr ? { timeoutMs: Number(timeoutStr) } : {}),
+			});
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(`Created AI alias "${alias.name}" -> ${alias.targets.map((t) => t.route).join(' -> ')}\n`);
+			return;
+		}
+		if (sub === 'rm' || sub === 'delete' || sub === 'remove') {
+			const parsed = parseArgs(rest, jsonFlag);
+			const idOrName = requirePositional(parsed, 0, 'alias name or id');
+			rejectExtraPositionals(parsed, 1, 'yoal ai aliases rm');
+			const raw = await client.deleteAiAlias(idOrName);
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(`Removed AI alias "${idOrName}".\n`);
+			return;
+		}
+		throw new UsageError(`Unknown ai aliases command "${sub}".\n\n${usage}`);
 	}
 
 	throw new UsageError(`Unknown ai group "${group}".\n\n${usage}`);

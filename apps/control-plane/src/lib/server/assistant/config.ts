@@ -8,22 +8,28 @@ import type { AssistantStatus } from '@yoal/contracts';
  */
 
 export interface AssistantRuntimeConfig {
-	provider: 'openai' | 'openai-compatible' | 'openrouter' | 'ollama';
+	provider: 'openai' | 'openai-compatible' | 'openrouter' | 'ollama' | 'yoal';
 	baseUrl: string;
 	model: string;
 	apiKey?: string;
+}
+
+function yoalGatewayDefaultBaseUrl(): string {
+	const domain = process.env.YOAL_CONTENT_DOMAIN?.trim();
+	return domain ? `https://ai.${domain}/v1` : 'http://127.0.0.1:8080/v1';
 }
 
 const DEFAULT_BASE_URL: Record<AssistantRuntimeConfig['provider'], string> = {
 	openai: 'https://api.openai.com/v1',
 	'openai-compatible': 'https://api.openai.com/v1',
 	openrouter: 'https://openrouter.ai/api/v1',
-	ollama: 'http://127.0.0.1:11434/v1'
+	ollama: 'http://127.0.0.1:11434/v1',
+	yoal: ''
 };
 
 function providerFromEnv(): AssistantRuntimeConfig['provider'] {
 	const value = process.env.YOAL_ASSISTANT_PROVIDER;
-	return value === 'openai' || value === 'openrouter' || value === 'ollama'
+	return value === 'openai' || value === 'openrouter' || value === 'ollama' || value === 'yoal'
 		? value
 		: 'openai-compatible';
 }
@@ -32,7 +38,8 @@ function providerFromEnv(): AssistantRuntimeConfig['provider'] {
 export function assistantConfig(): AssistantRuntimeConfig | null {
 	if (process.env.YOAL_ASSISTANT_DISABLED === '1') return null;
 	const provider = providerFromEnv();
-	const baseUrl = (process.env.YOAL_ASSISTANT_BASE_URL ?? DEFAULT_BASE_URL[provider]).replace(
+	const defaultBase = provider === 'yoal' ? yoalGatewayDefaultBaseUrl() : DEFAULT_BASE_URL[provider];
+	const baseUrl = (process.env.YOAL_ASSISTANT_BASE_URL || defaultBase).replace(
 		/\/$/,
 		''
 	);

@@ -60,6 +60,25 @@ export interface AiKeyView {
 	revokedAt: number | null;
 }
 
+export interface AiProviderView {
+	id: string;
+	name: string;
+	kind: string;
+	baseUrl: string;
+	models: string[];
+	enabled: boolean;
+	routePrefix: string;
+}
+
+export interface AiAliasView {
+	id: string;
+	name: string;
+	routeName: string;
+	targets: Array<{ route: string; weight: number }>;
+	fallbackOn: string[];
+	timeoutMs: number | null;
+}
+
 export interface AiUsageSummaryView {
 	totals: {
 		requests: number;

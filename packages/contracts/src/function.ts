@@ -154,6 +154,8 @@ export const functionBindingTypes = [
 	'assets',
 	// A managed user pool (IAM.md I28): `env.AUTH.verify(request)` verifies the pool's access token.
 	'auth',
+	// AI Gateway binding (AI.md N3): `env.AI.run(model, input)` calls the project's attached AI gateway.
+	'ai',
 ] as const;
 export type FunctionBindingType = (typeof functionBindingTypes)[number];
 
@@ -201,6 +203,7 @@ export const FUNCTION_BINDING_PHASE: Readonly<Record<FunctionBindingType, number
 	queue: 3,
 	assets: 2,
 	auth: 2,
+	ai: 2,
 });
 
 /**
@@ -227,6 +230,7 @@ export const FUNCTION_BINDING_IMPLEMENTED: Readonly<Record<FunctionBindingType, 
 	queue: true,
 	assets: true,
 	auth: true,
+	ai: true,
 });
 
 const textBindingSchema = z.object({
@@ -327,6 +331,10 @@ const authBindingSchema = z.object({
 		.regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/, 'Use the attached pool name.')
 		.optional(),
 });
+/** AI Gateway binding (docs/AI.md §10, N3): `env.AI.run(model, input)` using the project's attached gateway key. */
+const aiBindingSchema = z.object({
+	type: z.literal('ai'),
+});
 
 /**
  * One manifest binding: a capability the deploy asks the control plane to resolve.
@@ -347,6 +355,7 @@ export const functionBindingSchema = z.discriminatedUnion('type', [
 	cacheBindingSchema.extend({ name: bindingName }),
 	assetsBindingSchema.extend({ name: bindingName }),
 	authBindingSchema.extend({ name: bindingName }),
+	aiBindingSchema.extend({ name: bindingName }),
 ]);
 export type FunctionBinding = z.infer<typeof functionBindingSchema>;
 
@@ -430,6 +439,12 @@ export const functionRuntimeBindingSchema = z.discriminatedUnion('type', [
 		 * so `verify()` needs no network call; the next deploy picks up a rotated key.
 		 */
 		jwks: z.array(z.record(z.string(), z.unknown())).min(1).max(32),
+	}),
+	z.object({
+		type: z.literal('ai'),
+		name: bindingName,
+		/** Base URL of the Yoal AI Gateway (`https://ai.<contentDomain>/v1`). Key arrives via activation env `YOAL_AI_KEY`. */
+		baseUrl: z.string().url().max(512),
 	}),
 ]);
 export type FunctionRuntimeBinding = z.infer<typeof functionRuntimeBindingSchema>;
@@ -671,6 +686,8 @@ export function functionBindingSummary(binding: FunctionRuntimeBinding): string 
 			return 'assets (the project\'s static files)';
 		case 'auth':
 			return `user pool ${binding.poolId}`;
+		case 'ai':
+			return `AI gateway (${binding.baseUrl})`;
 	}
 }
 

@@ -1,6 +1,7 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import { projects, workloads } from '@yoal/db';
 import {
+	AI_FUNCTION_BINDING,
 	FUNCTION_DEFAULT_IDLE_STOP_SECONDS,
 	FUNCTION_DEFAULT_COMPATIBILITY_DATE,
 	FUNCTION_DEFAULT_MEMORY_MB,
@@ -309,10 +310,12 @@ export class FunctionService {
 		// Rebuild the attachment-owned AUTH binding from current attachments: a redeploy after an
 		// attach/detach must not keep verifying against a pool the project no longer uses.
 		const bindings: FunctionRuntimeBinding[] = (base.function?.bindings ?? []).filter(
-			(binding) => binding.type !== 'auth'
+			(binding) => binding.type !== 'auth' && binding.type !== 'ai',
 		);
 		if (this.ctx.userPools.soleAttachedPool(project.id))
 			bindings.push(await this.ctx.userPools.authBindingForProject(project.id));
+		if (this.ctx.ai.providers.hasGatewayAttachment(project.id))
+			bindings.push(this.ctx.ai.providers.aiBindingForProject(project.id));
 		const resolved = functionRuntimeSpecSchema.parse({
 			...base.function!,
 			bindings,
@@ -539,6 +542,13 @@ export class FunctionService {
 		);
 		if (!alreadyBound && this.ctx.userPools.soleAttachedPool(project.id))
 			bindings.push(await this.ctx.userPools.authBindingForProject(project.id));
+		// docs/AI.md §10 (Phase N3): attaching the AI gateway gives the function `env.AI` without a
+		// manifest change, unless it already declared one.
+		const alreadyAiBound = bindings.some(
+			(binding) => binding.type === 'ai' || binding.name === AI_FUNCTION_BINDING,
+		);
+		if (!alreadyAiBound && this.ctx.ai.providers.hasGatewayAttachment(project.id))
+			bindings.push(this.ctx.ai.providers.aiBindingForProject(project.id));
 		// App errors (docs/APP-ERRORS.md): a function sees the DSN as `env.SENTRY_DSN` without a
 		// manifest change, unless it already declared one.
 		const appErrorEnv = this.ctx.appErrors.consumerEnv(project.id);

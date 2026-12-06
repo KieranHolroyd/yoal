@@ -295,4 +295,72 @@ describe('AiService lifecycle (N1)', () => {
 		const afterRevoke = h.core.ai.gateway.desiredForNode('nod_warm', true)!;
 		expect(afterRevoke.keys.some((k) => k.id === minted.accessKey.id)).toBe(false);
 	});
+
+	test('N3 providers, aliases, ingress-only projection and Functions env.AI binding', () => {
+		// Create BYOK Anthropic & OpenAI-compatible provider connections (API key sealed, never returned)
+		const anth = h.core.ai.providers.createProvider(h.admin, {
+			name: 'anthropic',
+			kind: 'anthropic',
+			apiKey: 'sk-ant-secret-key-1234',
+			models: ['claude-sonnet-4-20250514'],
+		});
+		expect(anth.id.startsWith('aipc_')).toBe(true);
+		expect(anth.baseUrl).toBe('https://api.anthropic.com');
+		expect(anth.keyConfigured).toBe(true);
+		expect(anth.routePrefix).toBe('org_1/anthropic/');
+		expect(JSON.stringify(anth)).not.toContain('sk-ant-secret-key-1234');
+
+		// Non-admin deployer cannot create provider connections
+		expect(() =>
+			h.core.ai.providers.createProvider(h.deployer, {
+				name: 'unauth',
+				kind: 'openai-compatible',
+				apiKey: 'sk-nope',
+			}),
+		).toThrow();
+
+		// Create alias with ordered fallback chain & reject self-reference
+		expect(() =>
+			h.core.ai.providers.createAlias(h.admin, {
+				name: 'loop',
+				targets: [{ route: 'loop', weight: 1 }],
+			}),
+		).toThrow(/cannot target itself/i);
+
+		const alias = h.core.ai.providers.createAlias(h.admin, {
+			name: 'chat-default',
+			targets: [
+				{ route: 'org_1/qwen3-4b', weight: 1 },
+				{ route: 'org_1/anthropic/claude-sonnet-4-20250514', weight: 1 },
+			],
+		});
+		expect(alias.id.startsWith('aia_')).toBe(true);
+		expect(alias.routeName).toBe('org_1/chat-default');
+
+		// Ingress node receives decrypted providers + aliases; non-ingress gets null (Q3 / AI30)
+		expect(h.core.ai.gateway.desiredForNode('nod_warm', false)).toBeNull();
+		const desired = h.core.ai.gateway.desiredForNode('nod_warm', true)!;
+		const projectedAnth = desired.providers.find((p) => p.id === anth.id);
+		expect(projectedAnth?.apiKey).toBe('sk-ant-secret-key-1234');
+		expect(projectedAnth?.supportsResponses).toBe(false);
+		expect(desired.aliases.some((a) => a.name === 'chat-default')).toBe(true);
+
+		// Functions `env.AI` binding resolves for attached project and rejects unattached project
+		const proj = h.core.projects.requireRow(h.admin, 'demo-app');
+		const binding = h.core.ai.providers.aiBindingForProject(proj.id);
+		expect(binding).toEqual({
+			type: 'ai',
+			name: 'AI',
+			baseUrl: 'https://ai.sites.test/v1',
+		});
+
+		h.core.ai.gateway.detachProject(h.admin, proj);
+		expect(() => h.core.ai.providers.aiBindingForProject(proj.id)).toThrow(/not attached/i);
+
+		// Cleanup provider & alias
+		h.core.ai.providers.deleteAlias(h.admin, alias.id);
+		h.core.ai.providers.deleteProvider(h.admin, anth.id);
+		expect(h.core.ai.providers.listProviders(h.admin)).toEqual([]);
+		expect(h.core.ai.providers.listAliases(h.admin)).toEqual([]);
+	});
 });

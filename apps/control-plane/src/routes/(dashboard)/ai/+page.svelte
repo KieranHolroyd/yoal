@@ -67,6 +67,8 @@
 			<Tabs.List>
 				<Tabs.Trigger value="servers">Servers ({data.servers.length})</Tabs.Trigger>
 				<Tabs.Trigger value="models">Models ({data.models.length}/{data.catalogue.length})</Tabs.Trigger>
+				<Tabs.Trigger value="providers">Providers ({data.providers.length})</Tabs.Trigger>
+				<Tabs.Trigger value="aliases">Aliases ({data.aliases.length})</Tabs.Trigger>
 				<Tabs.Trigger value="keys">Keys ({data.keys.filter((k) => !k.revokedAt).length})</Tabs.Trigger>
 				<Tabs.Trigger value="usage">Usage</Tabs.Trigger>
 				<Tabs.Trigger value="playground">Playground</Tabs.Trigger>
@@ -449,6 +451,160 @@
 				{/if}
 			</Tabs.Content>
 
+			<!-- PROVIDERS TAB (BYOK, AI30) -->
+			<Tabs.Content value="providers" class="space-y-6 pt-4">
+				{#if data.canManageProviders}
+					<Card.Root>
+						<Card.Header>
+							<Card.Title class="text-base">Connect external AI provider (BYOK)</Card.Title>
+							<Card.Description>
+								Route OpenAI, OpenRouter, Groq, Together, Mistral or Anthropic behind your Yoal AI keys, limits, aliases and usage ledger. API keys are sealed at rest and decrypted only inside the ingress gateway.
+							</Card.Description>
+						</Card.Header>
+						<Card.Content>
+							<form method="POST" action="?/createProvider" use:enhance class="grid gap-3 md:grid-cols-6">
+								<div>
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="prov-name">Name</label>
+									<Input id="prov-name" name="name" placeholder="anthropic" required />
+								</div>
+								<div>
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="prov-kind">Adapter</label>
+									<select
+										id="prov-kind"
+										name="kind"
+										class="border-input bg-background flex h-9 w-full rounded-md border px-3 py-1 text-sm"
+									>
+										<option value="openai-compatible">openai-compatible</option>
+										<option value="anthropic">anthropic</option>
+									</select>
+								</div>
+								<div class="md:col-span-2">
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="prov-url">Base URL (optional)</label>
+									<Input id="prov-url" name="baseUrl" placeholder="https://api.openai.com/v1 or https://api.anthropic.com" />
+								</div>
+								<div class="md:col-span-2">
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="prov-key">API key (write-only)</label>
+									<Input id="prov-key" name="apiKey" type="password" placeholder="sk-…" required />
+								</div>
+								<div class="md:col-span-5">
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="prov-models">Allowed model IDs (comma-separated, blank = any)</label>
+									<Input id="prov-models" name="models" placeholder="claude-sonnet-4-20250514, claude-3-5-haiku-20241022" />
+								</div>
+								<div class="flex items-end">
+									<Button type="submit" class="w-full">Add provider</Button>
+								</div>
+							</form>
+						</Card.Content>
+					</Card.Root>
+				{/if}
+
+				<Card.Root>
+					<Card.Header>
+						<Card.Title class="text-base">Connected providers</Card.Title>
+					</Card.Header>
+					<Card.Content class="space-y-2">
+						{#if data.providers.length === 0}
+							<p class="text-sm text-muted-foreground">No external providers connected yet.</p>
+						{:else}
+							{#each data.providers as prov (prov.id)}
+								<div class="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
+									<div class="space-y-1">
+										<div class="flex items-center gap-2 font-medium">
+											<code>{prov.name}</code>
+											<Badge variant="outline">{prov.kind}</Badge>
+											<Badge variant={prov.enabled ? 'default' : 'secondary'}>
+												{prov.enabled ? 'enabled' : 'disabled'}
+											</Badge>
+										</div>
+										<div class="text-xs text-muted-foreground">
+											Route prefix: <code>{prov.routePrefix}&lt;model&gt;</code> · Upstream: <code>{prov.baseUrl}</code>
+											{#if prov.models.length > 0}
+												· Allowlist: {prov.models.join(', ')}
+											{/if}
+										</div>
+									</div>
+									{#if data.canManageProviders}
+										<form method="POST" action="?/deleteProvider" use:enhance>
+											<input type="hidden" name="id" value={prov.id} />
+											<Button type="submit" size="sm" variant="destructive">
+												<Trash2Icon class="mr-1 h-3.5 w-3.5" />Remove
+											</Button>
+										</form>
+									{/if}
+								</div>
+							{/each}
+						{/if}
+					</Card.Content>
+				</Card.Root>
+			</Tabs.Content>
+
+			<!-- ALIASES TAB (AI14) -->
+			<Tabs.Content value="aliases" class="space-y-6 pt-4">
+				{#if data.canManageAliases}
+					<Card.Root>
+						<Card.Header>
+							<Card.Title class="text-base">Create routing alias</Card.Title>
+							<Card.Description>
+								Point one stable model name (e.g. <code>chat-default</code>) at an ordered list of local servers and BYOK provider routes with automatic fallback on failure, rate-limit or timeout.
+							</Card.Description>
+						</Card.Header>
+						<Card.Content>
+							<form method="POST" action="?/createAlias" use:enhance class="grid gap-3 md:grid-cols-6">
+								<div>
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="alias-name">Alias name</label>
+									<Input id="alias-name" name="name" placeholder="chat-default" required />
+								</div>
+								<div class="md:col-span-3">
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="alias-targets">Ordered targets (comma-separated)</label>
+									<Input id="alias-targets" name="targets" placeholder="qwen3-4b, anthropic/claude-sonnet-4-20250514" required />
+								</div>
+								<div>
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="alias-timeout">Timeout (ms)</label>
+									<Input id="alias-timeout" name="timeoutMs" type="number" placeholder="30000" />
+								</div>
+								<div class="flex items-end">
+									<Button type="submit" class="w-full">Create alias</Button>
+								</div>
+							</form>
+						</Card.Content>
+					</Card.Root>
+				{/if}
+
+				<Card.Root>
+					<Card.Header>
+						<Card.Title class="text-base">Configured aliases</Card.Title>
+					</Card.Header>
+					<Card.Content class="space-y-2">
+						{#if data.aliases.length === 0}
+							<p class="text-sm text-muted-foreground">No aliases configured yet.</p>
+						{:else}
+							{#each data.aliases as alias (alias.id)}
+								<div class="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
+									<div class="space-y-1">
+										<div class="flex items-center gap-2 font-medium">
+											<code>{alias.name}</code>
+											<Badge variant="outline">{alias.targets.length} target{alias.targets.length === 1 ? '' : 's'}</Badge>
+										</div>
+										<div class="text-xs text-muted-foreground">
+											Chain: <code>{alias.targets.map((t) => t.route).join(' → ')}</code>
+											· Fallback on: {alias.fallbackOn.join(', ')}
+										</div>
+									</div>
+									{#if data.canManageAliases}
+										<form method="POST" action="?/deleteAlias" use:enhance>
+											<input type="hidden" name="id" value={alias.id} />
+											<Button type="submit" size="sm" variant="destructive">
+												<Trash2Icon class="mr-1 h-3.5 w-3.5" />Delete
+											</Button>
+										</form>
+									{/if}
+								</div>
+							{/each}
+						{/if}
+					</Card.Content>
+				</Card.Root>
+			</Tabs.Content>
+
 			<!-- PLAYGROUND TAB -->
 			<Tabs.Content value="playground" class="space-y-4 pt-4">
 				<Card.Root>
@@ -472,6 +628,9 @@
 									{/each}
 									{#each data.servers as srv (srv.id)}
 										<option value={srv.name}>{srv.name} (dedicated · {srv.tasks.join(', ')})</option>
+									{/each}
+									{#each data.aliases as alias (alias.id)}
+										<option value={alias.name}>{alias.name} (alias → {alias.targets[0]?.route ?? ''})</option>
 									{/each}
 								</select>
 							</div>

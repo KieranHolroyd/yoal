@@ -69,6 +69,7 @@ import { isFunctionTier } from '../runtime-tier.ts';
 import { newId, parseJson, sha256Hex } from '../util.ts';
 import { assertSafeModelFiles, computeManifestHash, getEngineDriver } from './engines.ts';
 import { AiGatewayService } from './gateway.ts';
+import { AiProviderService } from './providers.ts';
 
 export type AiModelRow = typeof aiModels.$inferSelect;
 export type AiServerRow = typeof aiServers.$inferSelect;
@@ -85,9 +86,11 @@ const ACTIVE_SERVER_STATUSES: AiServerStatus[] = ['pending', 'pulling', 'startin
  */
 export class AiService {
 	readonly gateway: AiGatewayService;
+	readonly providers: AiProviderService;
 
 	constructor(private readonly ctx: CoreContext) {
-		this.gateway = new AiGatewayService(ctx);
+		this.providers = new AiProviderService(ctx);
+		this.gateway = new AiGatewayService(ctx, this.providers);
 	}
 
 	isAiServerId(id: string): boolean {

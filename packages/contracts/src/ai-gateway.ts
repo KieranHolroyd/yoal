@@ -1,5 +1,6 @@
 import * as z from 'zod';
 import { aiEngines, aiProtocols, aiTasks, type AiEngineId, type AiEngineProtocol, type AiTask } from './ai.ts';
+import { aiGatewayAliasSchema, aiGatewayProviderSchema } from './ai-providers.ts';
 
 /**
  * AI Gateway contracts: desired state pushed to `ingress` nodes, `yoal_ai_` keys,
@@ -114,6 +115,8 @@ export const aiGatewayDesiredSchema = z.object({
 	/** Public JWKS JSON for verifying workload identity JWTs (`aud: 'ai'`). */
 	jwks: z.array(z.record(z.string(), z.unknown())).default([]),
 	routes: z.array(aiGatewayRouteSchema).default([]),
+	providers: z.array(aiGatewayProviderSchema).default([]),
+	aliases: z.array(aiGatewayAliasSchema).default([]),
 	keys: z.array(aiGatewayKeySchema).default([]),
 	/** Version/hash so agents skip unnecessary reloads. */
 	digest: z.string().regex(/^[a-f0-9]{64}$/),

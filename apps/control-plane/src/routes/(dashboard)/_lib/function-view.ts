@@ -124,6 +124,13 @@ export const BINDING_INFO: Readonly<Record<FunctionBindingType, BindingInfo>> = 
 		backing: "The attached pool's JWKS, verified in a sibling Worker",
 		wrangler: 'yoal.auth (added by a pool attachment)',
 		needs: 'A user pool attached to the function'
+	},
+	ai: {
+		label: 'AI gateway',
+		group: 'services',
+		backing: 'Calls the Yoal AI Gateway via a sibling Worker using YOAL_AI_KEY',
+		wrangler: 'ai (added by an AI gateway attachment)',
+		needs: 'AI gateway attached to the project'
 	}
 };
 

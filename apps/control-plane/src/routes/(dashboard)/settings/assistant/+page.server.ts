@@ -28,10 +28,12 @@ import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = ({ locals }) => {
 	const principal = requireOwnerPage(locals);
+	const contentDomain = process.env.YOAL_CONTENT_DOMAIN?.trim();
 	return {
 		...configState(),
 		...policyState(),
 		assistant: currentSection('assistant'),
+		yoalAiBaseUrl: contentDomain ? `https://ai.${contentDomain}/v1` : '',
 		agent: agentDetail(),
 		catalog: assistantTools(principal)
 			.map(({ name, title, description, destructive }) => ({

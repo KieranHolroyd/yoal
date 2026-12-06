@@ -1,11 +1,15 @@
 import { fail } from '@sveltejs/kit';
 import {
+	aiAliasCreateSchema,
 	aiKeyCreateSchema,
+	aiProviderCreateSchema,
 	aiServerCreateSchema,
 	hasPermission,
+	type AiAliasView,
 	type AiCatalogueEntryView,
 	type AiKeyView,
 	type AiModelView,
+	type AiProviderView,
 	type AiServerView,
 	type AiSharedModelView,
 	type AiUsageSummaryView
@@ -16,8 +20,8 @@ import { failStatus, formString, toFormFailure } from '../_lib/errors.js';
 import { fieldErrorsFrom, optionalNumber } from '../databases/_lib/forms.server.js';
 import type { Actions, PageServerLoad } from './$types';
 
-type AiTab = 'servers' | 'models' | 'keys' | 'usage' | 'playground';
-const VALID_TABS = new Set<AiTab>(['servers', 'models', 'keys', 'usage', 'playground']);
+type AiTab = 'servers' | 'models' | 'providers' | 'aliases' | 'keys' | 'usage' | 'playground';
+const VALID_TABS = new Set<AiTab>(['servers', 'models', 'providers', 'aliases', 'keys', 'usage', 'playground']);
 
 /** AI models, model servers, gateway keys, usage and playground (docs/AI.md N1–N2). */
 export const load: PageServerLoad = ({ locals, url }) => {
@@ -29,6 +33,8 @@ export const load: PageServerLoad = ({ locals, url }) => {
 	let models: AiModelView[] = [];
 	let servers: AiServerView[] = [];
 	let shared: AiSharedModelView[] = [];
+	let providers: AiProviderView[] = [];
+	let aliases: AiAliasView[] = [];
 	let keys: AiKeyView[] = [];
 	let usage: AiUsageSummaryView | null = null;
 	let denied = false;
@@ -38,6 +44,8 @@ export const load: PageServerLoad = ({ locals, url }) => {
 		models = core.ai.listModels(principal);
 		servers = core.ai.listServers(principal);
 		shared = core.ai.gateway.listSharedModels(principal);
+		providers = core.ai.providers.listProviders(principal);
+		aliases = core.ai.providers.listAliases(principal);
 		keys = core.ai.gateway.listKeys(principal);
 		usage = core.ai.gateway.queryUsage(principal);
 	} catch {
@@ -60,6 +68,8 @@ export const load: PageServerLoad = ({ locals, url }) => {
 		models,
 		servers,
 		shared,
+		providers,
+		aliases,
 		keys,
 		usage,
 		projects,
@@ -67,7 +77,9 @@ export const load: PageServerLoad = ({ locals, url }) => {
 		canCreateServer: hasPermission(principal, 'aiServer:create'),
 		canUpdateServer: hasPermission(principal, 'aiServer:update'),
 		canDeleteServer: hasPermission(principal, 'aiServer:delete'),
-		canManageKeys: hasPermission(principal, 'accessKey:create')
+		canManageKeys: hasPermission(principal, 'accessKey:create'),
+		canManageProviders: hasPermission(principal, 'aiModel:create'),
+		canManageAliases: hasPermission(principal, 'aiPolicy:update')
 	};
 };
 
@@ -203,6 +215,76 @@ export const actions: Actions = {
 		try {
 			core.ai.gateway.setSharedOrgEnabled(principal, { serverId, enabled });
 			return { ok: true, message: enabled ? 'Enabled shared model for this org.' : 'Disabled shared model for this org.' };
+		} catch (error) {
+			return fail(failStatus(error), toFormFailure(error));
+		}
+	},
+
+	createProvider: async ({ request, locals }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const name = formString(data, 'name');
+		const kind = formString(data, 'kind') === 'anthropic' ? ('anthropic' as const) : ('openai-compatible' as const);
+		const baseUrl = formString(data, 'baseUrl') || undefined;
+		const apiKey = formString(data, 'apiKey');
+		const modelsRaw = formString(data, 'models');
+		const models = modelsRaw ? modelsRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
+		const input = { name, kind, baseUrl, apiKey, models };
+		const parsed = aiProviderCreateSchema.safeParse(input);
+		if (!parsed.success) {
+			return fail(400, { message: 'Check the highlighted provider fields.', fieldErrors: fieldErrorsFrom(parsed.error.issues) });
+		}
+		try {
+			core.ai.providers.createProvider(principal, input);
+			return { ok: true, message: `Added provider connection "${name}".` };
+		} catch (error) {
+			return fail(failStatus(error), toFormFailure(error));
+		}
+	},
+
+	deleteProvider: async ({ request, locals }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const id = formString(data, 'id');
+		try {
+			core.ai.providers.deleteProvider(principal, id);
+			return { ok: true, message: 'Removed provider connection.' };
+		} catch (error) {
+			return fail(failStatus(error), toFormFailure(error));
+		}
+	},
+
+	createAlias: async ({ request, locals }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const name = formString(data, 'name');
+		const targetsRaw = formString(data, 'targets');
+		const targets = targetsRaw
+			.split(/[\n,]/)
+			.map((s) => s.trim())
+			.filter(Boolean)
+			.map((route) => ({ route, weight: 1 }));
+		const timeoutMs = optionalNumber(formString(data, 'timeoutMs'));
+		const input = { name, targets, timeoutMs: timeoutMs ?? null };
+		const parsed = aiAliasCreateSchema.safeParse(input);
+		if (!parsed.success) {
+			return fail(400, { message: 'Check the alias name and targets.', fieldErrors: fieldErrorsFrom(parsed.error.issues) });
+		}
+		try {
+			core.ai.providers.createAlias(principal, input);
+			return { ok: true, message: `Created alias "${name}".` };
+		} catch (error) {
+			return fail(failStatus(error), toFormFailure(error));
+		}
+	},
+
+	deleteAlias: async ({ request, locals }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const id = formString(data, 'id');
+		try {
+			core.ai.providers.deleteAlias(principal, id);
+			return { ok: true, message: 'Deleted alias.' };
 		} catch (error) {
 			return fail(failStatus(error), toFormFailure(error));
 		}

@@ -67,14 +67,17 @@
 		}
 	}
 
-	// Switching to OpenRouter sets its canonical base URL. Switching away restores the OpenAI one.
+	// Switching to OpenRouter or Yoal AI sets their canonical base URL. Switching away restores OpenAI.
 	$effect(() => {
 		if (provider === 'openrouter') {
-			if (!baseUrl || baseUrl === 'https://api.openai.com/v1')
+			if (!baseUrl || baseUrl === 'https://api.openai.com/v1' || baseUrl === data.yoalAiBaseUrl)
 				baseUrl = 'https://openrouter.ai/api/v1';
 			// OpenRouter ids are namespaced (`vendor/model`). Clear a bare id from another provider.
 			if (model && !model.includes('/')) model = '';
-		} else if (baseUrl === 'https://openrouter.ai/api/v1') {
+		} else if (provider === 'yoal' && data.yoalAiBaseUrl) {
+			if (!baseUrl || baseUrl === 'https://api.openai.com/v1' || baseUrl === 'https://openrouter.ai/api/v1')
+				baseUrl = data.yoalAiBaseUrl;
+		} else if (baseUrl === 'https://openrouter.ai/api/v1' || (data.yoalAiBaseUrl && baseUrl === data.yoalAiBaseUrl)) {
 			baseUrl = 'https://api.openai.com/v1';
 		}
 	});
@@ -338,14 +341,14 @@
 		<Field.Field data-invalid={fieldErrors.provider ? true : undefined}>
 			<Field.Label for="assistant-provider">Provider</Field.Label>
 			<NativeSelect.Root id="assistant-provider" name="provider" bind:value={provider}>
+				<NativeSelect.Option value="yoal">Yoal AI Gateway (local / aliases)</NativeSelect.Option>
 				<NativeSelect.Option value="openai-compatible">OpenAI-compatible</NativeSelect.Option>
 				<NativeSelect.Option value="openai">OpenAI</NativeSelect.Option>
 				<NativeSelect.Option value="openrouter">OpenRouter</NativeSelect.Option>
 				<NativeSelect.Option value="ollama">Ollama</NativeSelect.Option>
 			</NativeSelect.Root>
 			<Field.Description>
-				One protocol covers OpenAI, OpenRouter, vLLM, LM Studio and Ollama's
-				<code class="font-mono text-xs">/v1</code> endpoint.
+				Use <strong>Yoal AI Gateway</strong> to route the assistant through your own Yoal AI keys, aliases and local CPU/GPU models, or point at any OpenAI-compatible <code class="font-mono text-xs">/v1</code> endpoint.
 			</Field.Description>
 		</Field.Field>
 

@@ -4172,3 +4172,49 @@ export const aiSharedOrgSettings = sqliteTable(
 	},
 	(t) => [primaryKey({ columns: [t.serverId, t.orgId] })],
 );
+
+/** Org BYOK AI provider connections (`aipc_`, 0153, AI30). */
+export const aiProviders = sqliteTable(
+	'ai_providers',
+	{
+		id: text('id').primaryKey(),
+		orgId: text('org_id').notNull(),
+		name: text('name').notNull(),
+		kind: text('kind', { enum: ['openai-compatible', 'anthropic'] }).notNull(),
+		baseUrl: text('base_url').notNull(),
+		/** Envelope-encrypted provider API key (never returned in API views or MCP). */
+		apiKeySealed: text('api_key_sealed').notNull(),
+		modelsJson: text('models_json').notNull().default('[]'),
+		headersJson: text('headers_json').notNull().default('{}'),
+		enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+		createdBy: text('created_by').notNull(),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [
+		uniqueIndex('ai_providers_org_name_idx').on(t.orgId, t.name),
+		index('ai_providers_org_idx').on(t.orgId),
+	],
+);
+
+/** Org AI routing aliases with ordered targets and fallback rules (`aia_`, 0153, AI14). */
+export const aiAliases = sqliteTable(
+	'ai_aliases',
+	{
+		id: text('id').primaryKey(),
+		orgId: text('org_id').notNull(),
+		name: text('name').notNull(),
+		targetsJson: text('targets_json').notNull().default('[]'),
+		fallbackOnJson: text('fallback_on_json')
+			.notNull()
+			.default('["unavailable","overloaded","timeout","rate_limited"]'),
+		timeoutMs: integer('timeout_ms'),
+		createdBy: text('created_by').notNull(),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [
+		uniqueIndex('ai_aliases_org_name_idx').on(t.orgId, t.name),
+		index('ai_aliases_org_idx').on(t.orgId),
+	],
+);

@@ -57,3 +57,9 @@ declare module '*/function-bindings/src/d1.js' {
 	const text: string;
 	export default text;
 }
+
+/** `import aiWorker from '…/packages/function-bindings/src/ai.js' with { type: 'text' }` (Bun). */
+declare module '*/function-bindings/src/ai.js' {
+	const text: string;
+	export default text;
+}

@@ -1,9 +1,34 @@
 import { randomUUID } from 'node:crypto';
-import type { AiGatewayCopy, AiGatewayDesired, AiGatewayRoute, AiTask, AiUsageRecord } from '@yoal/contracts';
+import type {
+	AiAliasFallbackReason,
+	AiGatewayAlias,
+	AiGatewayCopy,
+	AiGatewayDesired,
+	AiGatewayProvider,
+	AiGatewayRoute,
+	AiTask,
+	AiUsageRecord,
+} from '@yoal/contracts';
 import { GatewayAuthIndex, isModelAllowed, type AuthenticatedCaller } from './auth.ts';
 import { GatewayLimiter } from './limits.ts';
+import {
+	classifyStatusFallbackReason,
+	invokeAnthropic,
+	invokeOpenAiCompatible,
+} from './providers.ts';
 import { estimateRequestTokens, meterOpenAiSseStream, resolveMediaBytes } from './translate.ts';
 import { GatewayUsageTracker } from './usage.ts';
+
+type ResolvedTarget =
+	| { kind: 'local'; route: AiGatewayRoute; routeName: string }
+	| { kind: 'provider'; provider: AiGatewayProvider; providerModel: string; routeName: string };
+
+interface ExecutionPlan {
+	targets: ResolvedTarget[];
+	fallbackOn: Set<AiAliasFallbackReason>;
+	timeoutMs: number | null;
+	aliasName: string | null;
+}
 
 export interface AiGatewayRuntimeOptions {
 	/** Optional override for calling upstream engines and external media URLs (used in tests). */
@@ -177,20 +202,85 @@ export class AiGatewayApp {
 			return errorJson(404, 'not_found', `Unknown gateway route ${path}.`, requestId);
 		}
 
-		const resolved = this.resolveRoute(caller, requestedModel, task);
-		if (!resolved.ok) {
-			return errorJson(resolved.status, resolved.code, resolved.message, requestId);
+		const planRes = this.resolveExecutionPlan(caller, requestedModel, task);
+		if (!planRes.ok) {
+			return errorJson(planRes.status, planRes.code, planRes.message, requestId);
 		}
-		const route = resolved.route;
+		const plan = planRes.plan;
+
+		let lastResponse: Response | null = null;
+		let firstFailedRoute: string | null = null;
+
+		for (let idx = 0; idx < plan.targets.length; idx++) {
+			const target = plan.targets[idx]!;
+			const hasNext = idx + 1 < plan.targets.length;
+			const attempt = await this.executeTarget({
+				target,
+				path,
+				task,
+				body,
+				caller,
+				requestId,
+				timeoutMs: plan.timeoutMs,
+				fallbackFrom: firstFailedRoute,
+			});
+
+			if (!attempt.retryableReason || !hasNext || !plan.fallbackOn.has(attempt.retryableReason)) {
+				return attempt.response;
+			}
+			if (!firstFailedRoute) firstFailedRoute = target.routeName;
+			lastResponse = attempt.response;
+		}
+
+		return (
+			lastResponse ??
+			errorJson(503, 'model_unavailable', `All targets for "${requestedModel}" failed.`, requestId)
+		);
+	}
+
+	private async executeTarget(opts: {
+		target: ResolvedTarget;
+		path: string;
+		task: AiTask;
+		body: Record<string, unknown>;
+		caller: AuthenticatedCaller;
+		requestId: string;
+		timeoutMs: number | null;
+		fallbackFrom: string | null;
+	}): Promise<{ response: Response; retryableReason?: AiAliasFallbackReason }> {
+		const { target, path, task, body, caller, requestId, timeoutMs, fallbackFrom } = opts;
+		const fallbackHeaders: Record<string, string> = fallbackFrom
+			? { 'x-yoal-fallback-from': fallbackFrom, 'x-yoal-route': target.routeName }
+			: { 'x-yoal-route': target.routeName };
+
+		if (target.kind === 'provider') {
+			return await this.executeProviderTarget({
+				provider: target.provider,
+				providerModel: target.providerModel,
+				routeName: target.routeName,
+				path,
+				task,
+				body,
+				caller,
+				requestId,
+				timeoutMs,
+				fallbackHeaders,
+			});
+		}
+
+		const route = target.route;
 
 		// `/v1/responses` is stateless pass-through only for engines that natively speak it (Q6).
 		if (path === '/v1/responses' && !route.supportsResponses) {
-			return errorJson(
-				400,
-				'unsupported_endpoint',
-				`Model "${route.routeName}" (${route.engine}) does not support /v1/responses; use /v1/chat/completions.`,
-				requestId,
-			);
+			return {
+				response: errorJson(
+					400,
+					'unsupported_endpoint',
+					`Model "${route.routeName}" (${route.engine}) does not support /v1/responses; use /v1/chat/completions.`,
+					requestId,
+					fallbackHeaders,
+				),
+			};
 		}
 
 		const estTokens = task === 'chat' || task === 'embed' ? estimateRequestTokens(body) : 0;
@@ -201,23 +291,30 @@ export class AiGatewayApp {
 			sharedPerOrgLimit: route.perOrgConcurrency,
 		});
 		if (!limitDecision.ok) {
-			return errorJson(
-				limitDecision.status,
-				limitDecision.code,
-				limitDecision.message,
-				requestId,
-				limitDecision.headers,
-			);
+			return {
+				retryableReason: limitDecision.status === 429 ? 'rate_limited' : undefined,
+				response: errorJson(
+					limitDecision.status,
+					limitDecision.code,
+					limitDecision.message,
+					requestId,
+					{ ...limitDecision.headers, ...fallbackHeaders },
+				),
+			};
 		}
 
 		const reservation = limitDecision.reservation;
+		const mergedHeaders = { ...reservation.headers, ...fallbackHeaders };
 		const copyRes = await this.pickOrWakeCopy(route);
 		if (!copyRes.ok) {
 			reservation.release(0);
-			return errorJson(copyRes.status, copyRes.code, copyRes.message, requestId, {
-				...reservation.headers,
-				...(copyRes.retryAfter ? { 'retry-after': String(copyRes.retryAfter) } : {}),
-			});
+			return {
+				retryableReason: copyRes.code === 'model_starting' ? 'timeout' : 'unavailable',
+				response: errorJson(copyRes.status, copyRes.code, copyRes.message, requestId, {
+					...mergedHeaders,
+					...(copyRes.retryAfter ? { 'retry-after': String(copyRes.retryAfter) } : {}),
+				}),
+			};
 		}
 
 		const copy = copyRes.copy;
@@ -228,29 +325,32 @@ export class AiGatewayApp {
 			if (c <= 1) this.copyInFlight.delete(copy.copyId);
 			else this.copyInFlight.set(copy.copyId, c - 1);
 		};
+		const taggedReservation = {
+			release: (actualTokens: number) => reservation.release(actualTokens),
+			headers: mergedHeaders,
+		};
 
 		try {
+			let res: Response;
 			if (path === '/v1/chat/completions' || path === '/v1/completions' || path === '/v1/responses') {
-				return await this.proxyOpenAiText(path, body, caller, route, copy, requestId, reservation, startedAt, decCopy);
+				res = await this.proxyOpenAiText(path, body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy);
+			} else if (path === '/v1/embeddings') {
+				res = await this.handleEmbeddings(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy);
+			} else if (path === '/v1/rerank') {
+				res = await this.handleRerank(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy);
+			} else if (path === '/v1/moderations') {
+				res = await this.handleModerations(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy);
+			} else if (path === '/v1/read') {
+				res = await this.handleRead(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy);
+			} else if (path === '/v1/audio/speech') {
+				res = await this.handleSpeak(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy);
+			} else {
+				decCopy();
+				reservation.release(0);
+				return { response: errorJson(404, 'not_found', `Unknown path ${path}.`, requestId, fallbackHeaders) };
 			}
-			if (path === '/v1/embeddings') {
-				return await this.handleEmbeddings(body, caller, route, copy, requestId, reservation, startedAt, decCopy);
-			}
-			if (path === '/v1/rerank') {
-				return await this.handleRerank(body, caller, route, copy, requestId, reservation, startedAt, decCopy);
-			}
-			if (path === '/v1/moderations') {
-				return await this.handleModerations(body, caller, route, copy, requestId, reservation, startedAt, decCopy);
-			}
-			if (path === '/v1/read') {
-				return await this.handleRead(body, caller, route, copy, requestId, reservation, startedAt, decCopy);
-			}
-			if (path === '/v1/audio/speech') {
-				return await this.handleSpeak(body, caller, route, copy, requestId, reservation, startedAt, decCopy);
-			}
-			decCopy();
-			reservation.release(0);
-			return errorJson(404, 'not_found', `Unknown path ${path}.`, requestId);
+			const retryableReason = !res.ok ? classifyStatusFallbackReason(res.status) : undefined;
+			return { response: res, retryableReason };
 		} catch (error) {
 			decCopy();
 			reservation.release(0);
@@ -265,13 +365,155 @@ export class AiGatewayApp {
 				error: true,
 				latencyMs: performance.now() - startedAt,
 			});
-			return errorJson(
-				502,
-				'model_unavailable',
-				error instanceof Error ? error.message : 'Upstream model server error.',
-				requestId,
-				{ ...reservation.headers, 'x-yoal-copy': copy.copyId },
-			);
+			const isTimeout = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+			return {
+				retryableReason: isTimeout ? 'timeout' : 'unavailable',
+				response: errorJson(
+					isTimeout ? 504 : 502,
+					isTimeout ? 'timeout' : 'model_unavailable',
+					error instanceof Error ? error.message : 'Upstream model server error.',
+					requestId,
+					{ ...mergedHeaders, 'x-yoal-copy': copy.copyId },
+				),
+			};
+		}
+	}
+
+	private async executeProviderTarget(opts: {
+		provider: AiGatewayProvider;
+		providerModel: string;
+		routeName: string;
+		path: string;
+		task: AiTask;
+		body: Record<string, unknown>;
+		caller: AuthenticatedCaller;
+		requestId: string;
+		timeoutMs: number | null;
+		fallbackHeaders: Record<string, string>;
+	}): Promise<{ response: Response; retryableReason?: AiAliasFallbackReason }> {
+		const { provider, providerModel, routeName, path, task, body, caller, requestId, timeoutMs, fallbackHeaders } = opts;
+
+		if (path === '/v1/responses' && !provider.supportsResponses) {
+			return {
+				response: errorJson(
+					400,
+					'unsupported_endpoint',
+					`Provider "${provider.name}" (${provider.kind}) does not support /v1/responses; use /v1/chat/completions.`,
+					requestId,
+					fallbackHeaders,
+				),
+			};
+		}
+
+		if (provider.kind === 'anthropic' && path !== '/v1/chat/completions') {
+			return {
+				response: errorJson(
+					400,
+					'unsupported_endpoint',
+					`Anthropic provider "${provider.name}" supports /v1/chat/completions only.`,
+					requestId,
+					fallbackHeaders,
+				),
+			};
+		}
+
+		const estTokens = task === 'chat' || task === 'embed' ? estimateRequestTokens(body) : 0;
+		const limitDecision = this.limiter.acquire({
+			caller,
+			estimatedTokens: estTokens,
+			sharedServerId: null,
+			sharedPerOrgLimit: 0,
+		});
+		if (!limitDecision.ok) {
+			return {
+				retryableReason: limitDecision.status === 429 ? 'rate_limited' : undefined,
+				response: errorJson(
+					limitDecision.status,
+					limitDecision.code,
+					limitDecision.message,
+					requestId,
+					{ ...limitDecision.headers, ...fallbackHeaders },
+				),
+			};
+		}
+
+		const reservation = limitDecision.reservation;
+		const startedAt = performance.now();
+		const signal = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
+		let settled = false;
+		const settleUsage = (summary: {
+			inputTokens: number;
+			outputTokens: number;
+			cachedTokens: number;
+			ttftMs?: number;
+			error?: boolean;
+		}) => {
+			if (settled) return;
+			settled = true;
+			reservation.release(summary.inputTokens + summary.outputTokens);
+			this.usage.record({
+				orgId: caller.orgId,
+				projectId: caller.projectId,
+				keyId: caller.keyId,
+				serverId: null,
+				route: routeName,
+				task,
+				error: summary.error,
+				inputTokens: summary.inputTokens,
+				outputTokens: summary.outputTokens,
+				cachedTokens: summary.cachedTokens,
+				latencyMs: performance.now() - startedAt,
+				ttftMs: summary.ttftMs,
+			});
+		};
+
+		try {
+			const extraHeaders = { ...reservation.headers, ...fallbackHeaders };
+			const result =
+				provider.kind === 'anthropic'
+					? await invokeAnthropic({
+							provider,
+							providerModel,
+							routeName,
+							body,
+							requestId,
+							extraHeaders,
+							fetchFn: this.fetchFn,
+							signal,
+							startedAt,
+							onUsage: settleUsage,
+						})
+					: await invokeOpenAiCompatible({
+							provider,
+							providerModel,
+							routeName,
+							path,
+							body,
+							requestId,
+							extraHeaders,
+							fetchFn: this.fetchFn,
+							signal,
+							startedAt,
+							onUsage: settleUsage,
+						});
+
+			if (!result.response.ok) {
+				settleUsage({ inputTokens: 0, outputTokens: 0, cachedTokens: 0, error: true });
+			}
+			return result;
+		} catch (error) {
+			settleUsage({ inputTokens: 0, outputTokens: 0, cachedTokens: 0, error: true });
+			const isTimeout = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+			return {
+				retryableReason: isTimeout ? 'timeout' : 'unavailable',
+				response: errorJson(
+					isTimeout ? 504 : 502,
+					isTimeout ? 'timeout' : 'model_unavailable',
+					error instanceof Error ? error.message : 'External provider request failed.',
+					requestId,
+					{ ...reservation.headers, ...fallbackHeaders },
+				),
+			};
 		}
 	}
 
@@ -279,21 +521,61 @@ export class AiGatewayApp {
 
 	private handleListModels(caller: AuthenticatedCaller, requestId: string): Response {
 		const visible = this.state.routes.filter((r) => this.callerCanUseRoute(caller, r));
+		const data: Array<Record<string, unknown>> = visible.map((r) => ({
+			id: r.routeName,
+			object: 'model',
+			created: 1765000000,
+			owned_by: r.scope === 'shared' ? 'yoal' : r.orgId ?? 'org',
+			yoal: {
+				kind: 'server',
+				short_name: r.shortName,
+				engine: r.engine,
+				tasks: r.tasks,
+				scope: r.scope,
+			},
+		}));
+
+		for (const alias of this.state.aliases ?? []) {
+			if (alias.orgId !== caller.orgId) continue;
+			if (!isModelAllowed(caller.models, alias.routeName, alias.name)) continue;
+			data.push({
+				id: alias.name,
+				object: 'model',
+				created: 1765000000,
+				owned_by: alias.orgId,
+				yoal: {
+					kind: 'alias',
+					route_name: alias.routeName,
+					targets: alias.targets.map((t) => t.route),
+				},
+			});
+		}
+
+		for (const provider of this.state.providers ?? []) {
+			if (provider.orgId !== caller.orgId) continue;
+			for (const modelId of provider.models) {
+				const routeName = `${provider.orgId}/${provider.name}/${modelId}`;
+				const shortRoute = `${provider.name}/${modelId}`;
+				if (!isModelAllowed(caller.models, routeName, shortRoute)) continue;
+				data.push({
+					id: routeName,
+					object: 'model',
+					created: 1765000000,
+					owned_by: provider.orgId,
+					yoal: {
+						kind: 'provider',
+						provider: provider.name,
+						provider_kind: provider.kind,
+						provider_model: modelId,
+					},
+				});
+			}
+		}
+
 		return new Response(
 			JSON.stringify({
 				object: 'list',
-				data: visible.map((r) => ({
-					id: r.routeName,
-					object: 'model',
-					created: 1765000000,
-					owned_by: r.scope === 'shared' ? 'yoal' : r.orgId ?? 'org',
-					yoal: {
-						short_name: r.shortName,
-						engine: r.engine,
-						tasks: r.tasks,
-						scope: r.scope,
-					},
-				})),
+				data,
 			}),
 			{
 				status: 200,
@@ -895,42 +1177,184 @@ export class AiGatewayApp {
 		return isModelAllowed(caller.models, route.routeName, route.shortName);
 	}
 
+	private resolveProviderTarget(
+		caller: AuthenticatedCaller,
+		requested: string,
+		checkKeyAllowlist: boolean,
+	): { ok: true; target: ResolvedTarget } | { ok: false; status: number; code: string; message: string } | null {
+		const providers = (this.state.providers ?? []).filter((p) => p.orgId === caller.orgId);
+		if (providers.length === 0) return null;
+
+		const parts = requested.split('/');
+		let provider: AiGatewayProvider | undefined;
+		let providerModel = '';
+
+		// `<org>/<provider>/<provider-model...>` (model id itself may contain slashes, e.g. OpenRouter `anthropic/claude-3.5`)
+		if (parts.length >= 3 && parts[0] === caller.orgId) {
+			provider = providers.find((p) => p.name === parts[1]);
+			if (provider) providerModel = parts.slice(2).join('/');
+		} else if (parts.length >= 2) {
+			// Shorthand `<provider>/<provider-model...>` scoped to caller's org
+			provider = providers.find((p) => p.name === parts[0]);
+			if (provider) providerModel = parts.slice(1).join('/');
+		}
+
+		if (!provider || !providerModel) return null;
+
+		if (provider.models.length > 0 && !provider.models.includes(providerModel)) {
+			return {
+				ok: false,
+				status: 403,
+				code: 'model_not_allowed',
+				message: `Model "${providerModel}" is not in provider "${provider.name}" allowlist.`,
+			};
+		}
+
+		const routeName = `${provider.orgId}/${provider.name}/${providerModel}`;
+		const shortRoute = `${provider.name}/${providerModel}`;
+		if (checkKeyAllowlist && !isModelAllowed(caller.models, routeName, shortRoute)) {
+			return {
+				ok: false,
+				status: 403,
+				code: 'model_not_allowed',
+				message: `Caller is not permitted to invoke model "${routeName}".`,
+			};
+		}
+
+		return {
+			ok: true,
+			target: { kind: 'provider', provider, providerModel, routeName },
+		};
+	}
+
+	private resolveSingleTarget(
+		caller: AuthenticatedCaller,
+		requested: string,
+		task: AiTask,
+		checkKeyAllowlist: boolean,
+	): { ok: true; target: ResolvedTarget } | { ok: false; status: number; code: string; message: string } {
+		// 1. Try local/shared model server routes
+		let match = this.state.routes.find((r) => r.routeName === requested);
+		if (!match) {
+			match =
+				this.state.routes.find(
+					(r) => r.scope === 'dedicated' && r.orgId === caller.orgId && (r.shortName === requested || r.modelName === requested),
+				) ??
+				this.state.routes.find((r) => r.scope === 'shared' && (r.shortName === requested || r.modelName === requested));
+		}
+		if (match) {
+			if (match.scope === 'dedicated' && match.orgId !== caller.orgId) {
+				return { ok: false, status: 404, code: 'model_not_found', message: `Model "${requested}" was not found.` };
+			}
+			if (match.scope === 'shared' && match.disabledOrgIds.includes(caller.orgId)) {
+				return {
+					ok: false,
+					status: 403,
+					code: 'model_not_allowed',
+					message: `Shared model "${match.routeName}" is disabled for this organisation.`,
+				};
+			}
+			if (checkKeyAllowlist && !this.callerCanUseRoute(caller, match)) {
+				return {
+					ok: false,
+					status: 403,
+					code: 'model_not_allowed',
+					message: `Caller is not permitted to invoke model "${match.routeName}".`,
+				};
+			}
+			if (!match.tasks.includes(task)) {
+				return {
+					ok: false,
+					status: 400,
+					code: 'unsupported_task',
+					message: `Model "${match.routeName}" does not serve task "${task}".`,
+				};
+			}
+			return { ok: true, target: { kind: 'local', route: match, routeName: match.routeName } };
+		}
+
+		// 2. Try org BYOK provider connections (`<org>/<provider>/<model>` or `<provider>/<model>`)
+		const provRes = this.resolveProviderTarget(caller, requested, checkKeyAllowlist);
+		if (provRes) return provRes;
+
+		return { ok: false, status: 404, code: 'model_not_found', message: `Model "${requested}" was not found.` };
+	}
+
+	private resolveExecutionPlan(
+		caller: AuthenticatedCaller,
+		requested: string,
+		task: AiTask,
+	): { ok: true; plan: ExecutionPlan } | { ok: false; status: number; code: string; message: string } {
+		// 1. Check caller's org aliases first (`<org>/<alias>` or bare `<alias>`).
+		const alias: AiGatewayAlias | undefined = (this.state.aliases ?? []).find(
+			(a) => a.orgId === caller.orgId && (a.routeName === requested || a.name === requested),
+		);
+		if (alias) {
+			if (!isModelAllowed(caller.models, alias.routeName, alias.name)) {
+				return {
+					ok: false,
+					status: 403,
+					code: 'model_not_allowed',
+					message: `Caller is not permitted to invoke alias "${alias.name}".`,
+				};
+			}
+			const resolvedTargets: ResolvedTarget[] = [];
+			let firstErr: { status: number; code: string; message: string } | null = null;
+			for (const entry of alias.targets) {
+				// Key permission was verified against the alias itself; targets still check org/shared/provider rules.
+				const t = this.resolveSingleTarget(caller, entry.route, task, false);
+				if (t.ok) {
+					resolvedTargets.push(t.target);
+				} else if (!firstErr) {
+					firstErr = t;
+				}
+			}
+			if (resolvedTargets.length === 0) {
+				return firstErr
+					? { ok: false, ...firstErr }
+					: { ok: false, status: 503, code: 'model_unavailable', message: `Alias "${alias.name}" has no available targets.` };
+			}
+			return {
+				ok: true,
+				plan: {
+					targets: resolvedTargets,
+					fallbackOn: new Set(alias.fallbackOn),
+					timeoutMs: alias.timeoutMs,
+					aliasName: alias.name,
+				},
+			};
+		}
+
+		// 2. Single direct target (local server or BYOK provider).
+		const single = this.resolveSingleTarget(caller, requested, task, true);
+		if (!single.ok) return single;
+		return {
+			ok: true,
+			plan: {
+				targets: [single.target],
+				fallbackOn: new Set(),
+				timeoutMs: null,
+				aliasName: null,
+			},
+		};
+	}
+
 	private resolveRoute(
 		caller: AuthenticatedCaller,
 		requested: string,
 		task: AiTask,
 	): { ok: true; route: AiGatewayRoute } | { ok: false; status: number; code: string; message: string } {
-		// 1. Exact routeName match (`<org>/<server>` or `yoal/<shared>`).
-		let match = this.state.routes.find((r) => r.routeName === requested);
-		// 2. Bare name resolves inside caller's org first, then shared models (§7.3).
-		if (!match) {
-			match =
-				this.state.routes.find((r) => r.scope === 'dedicated' && r.orgId === caller.orgId && (r.shortName === requested || r.modelName === requested)) ??
-				this.state.routes.find((r) => r.scope === 'shared' && (r.shortName === requested || r.modelName === requested));
-		}
-		if (!match) {
-			return { ok: false, status: 404, code: 'model_not_found', message: `Model "${requested}" was not found.` };
-		}
-		if (match.scope === 'dedicated' && match.orgId !== caller.orgId) {
-			return { ok: false, status: 404, code: 'model_not_found', message: `Model "${requested}" was not found.` };
-		}
-		if (!this.callerCanUseRoute(caller, match)) {
-			return {
-				ok: false,
-				status: 403,
-				code: 'model_not_allowed',
-				message: `Caller is not permitted to invoke model "${match.routeName}".`,
-			};
-		}
-		if (!match.tasks.includes(task)) {
+		const single = this.resolveSingleTarget(caller, requested, task, true);
+		if (!single.ok) return single;
+		if (single.target.kind !== 'local') {
 			return {
 				ok: false,
 				status: 400,
-				code: 'unsupported_task',
-				message: `Model "${match.routeName}" does not serve task "${task}".`,
+				code: 'unsupported_endpoint',
+				message: `Audio transcription on "${single.target.routeName}" requires a local Whisper server.`,
 			};
 		}
-		return { ok: true, route: match };
+		return { ok: true, route: single.target.route };
 	}
 
 	private async pickOrWakeCopy(
