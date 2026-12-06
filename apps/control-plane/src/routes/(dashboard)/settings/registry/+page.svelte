@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 	import PackageIcon from '@lucide/svelte/icons/package';
@@ -35,7 +36,7 @@
 	let registryOpen = $state(false);
 	let editOpen = $state(false);
 	let editing = $state<RegistryCredentialView | null>(null);
-	let s3Mode = $state<'disk' | 'managed' | 'external' | 'platform'>(data.registry.s3?.mode ?? 'disk');
+	let s3Mode = $state<'disk' | 'managed' | 'external' | 'platform'>(untrack(() => data.registry.s3?.mode ?? 'disk'));
 	function edit(credential: RegistryCredentialView) {
 		editing = credential;
 		editOpen = true;

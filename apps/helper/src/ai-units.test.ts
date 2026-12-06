@@ -51,6 +51,7 @@ describe('Helper AI server validation & Quadlet rendering (AI8)', () => {
 			image: workload.image!,
 			envFile: '/run/yoal/workloads/ais_0123456789abcdef/env',
 			dataDir: '/var/lib/yoal/workloads/ais_0123456789abcdef',
+			secretsDir: null,
 		});
 
 		expect(unit).toContain('ReadOnly=true');
