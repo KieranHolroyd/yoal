@@ -66,7 +66,8 @@ What was in the tree before the build (verified 2026-11-25). The rest of this do
   There is also `k8s_pod_logs` (0117) and ClickHouse `function_tail_events` (JSON blobs, 30 days). Every message is
   plain text with a four-value `level` and no attributes. Messages are capped at 16 KB, with ANSI stripped.
 - **Capture.** Workloads write to journald. The helper reads `journalctl -o json` by cursor. The agent polls every
-  2 s and POSTs to `/api/agent/logs`, and `LogService.append*` inserts. The builder and pipeline step runner POST
+  2 s and POSTs to `/api/agent/logs`, and `LogService.append*` inserts. Since D290 the helper answers those polls
+  from one long-lived `journalctl --follow` and spawns a cursor read only when it cannot prove its buffer complete. The builder and pipeline step runner POST
   their own lines.
 - **Search** is `instr(lower(message), lower(q))`, a full scan (`packages/core/src/logs.ts:509`). The project REST
   API has no time range. `LogsPanel` only filters rows it has already loaded.

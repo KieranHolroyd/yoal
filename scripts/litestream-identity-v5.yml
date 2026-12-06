@@ -8,6 +8,12 @@
 # be restored into the control plane. Its own prefix, apart from the 0.3 lineage
 # (yoal/identity-sqlite/), which 0.5 cannot read.
 
+# Warnings and errors only. At info, Litestream logs a compaction or retention line every few
+# seconds; the agent ships those into the platform logs, which is a SQLite write that Litestream
+# then replicates and logs about again: a loop that kept an idle box writing (~430 rows/hour).
+logging:
+  level: warn
+
 dbs:
   - path: /var/lib/yoal/identity/identity.db
     # Its own state directory: 0.3 keeps `.<db>-litestream` beside the database in another layout,

@@ -2,6 +2,7 @@ import { loadHelperConfig } from './config.ts';
 import { PublicDbManager } from './public-db.ts';
 import { startHelperServer, type RunningHelper } from './server.ts';
 import { spawnRunner, SystemdDriver } from './systemd.ts';
+import { JournalTail } from './journal-tail.ts';
 import { NodeUpdater } from './node-update.ts';
 import { WireguardManager } from './wireguard.ts';
 import { NetworkManager } from './network.ts';
@@ -50,6 +51,11 @@ export async function runHelper(options: RunHelperOptions = {}): Promise<void> {
 		throw new Error(`yoal-helper must run as root (uid 0); running as uid ${uid}`);
 	}
 
+	// One journal follower answers the agent's log polls instead of a journalctl per unit per poll.
+	const journalTail = new JournalTail({
+		journalctlPath: config.journalctlPath,
+		log: (level, message) => log(level, message),
+	});
 	const driver = new SystemdDriver({
 		runner: spawnRunner(),
 		unitDir: config.unitDir,
@@ -63,6 +69,7 @@ export async function runHelper(options: RunHelperOptions = {}): Promise<void> {
 		nodePath: config.nodePath,
 		systemctlPath: config.systemctlPath,
 		journalctlPath: config.journalctlPath,
+		journalTail,
 		podmanPath: config.podmanPath,
 		opensslPath: config.opensslPath,
 		apparmorProfile: config.apparmorProfile,
@@ -85,6 +92,7 @@ export async function runHelper(options: RunHelperOptions = {}): Promise<void> {
 		log('info', 'Shutting down');
 		// Workloads stay running: the agent owns their lifecycle, the helper only renders them.
 		await containers?.closeAll().catch(() => undefined);
+		journalTail.close();
 		await helper?.stop().catch(() => undefined);
 		helper = null;
 	};

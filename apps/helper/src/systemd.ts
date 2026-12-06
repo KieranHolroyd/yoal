@@ -195,6 +195,7 @@ import {
 	takeStudioPrincipalEnv,
 	withKeyValueStudioUser,
 } from './studio-principal.ts';
+import type { JournalTail } from './journal-tail.ts';
 import {
 	CLICKHOUSE_CONFIG_DIR,
 	CLICKHOUSE_CONFIG_DIRNAME,
@@ -353,6 +354,8 @@ export interface SystemdDriverOptions {
 	workerdDir?: string;
 	systemctlPath?: string;
 	journalctlPath?: string;
+	/** Serve log reads from one long-lived journal follower (journal-tail.ts); tests leave it off. */
+	journalTail?: JournalTail | null;
 	/** Absolute podman binary used by the fixed database dump/restore verbs. */
 	podmanPath?: string;
 	/** Absolute openssl used to generate per-database certificates (DB_TLS). */
@@ -418,6 +421,7 @@ export class SystemdDriver {
 	private readonly workerdDir: string;
 	private readonly systemctlPath: string;
 	private readonly journalctlPath: string;
+	private readonly journalTail: JournalTail | null;
 	private readonly podmanPath: string;
 	private readonly opensslPath: string;
 	private readonly mkfsExt4Path: string;
@@ -464,6 +468,7 @@ export class SystemdDriver {
 			options.journalctlPath ?? '/usr/bin/journalctl',
 			'journalctlPath',
 		);
+		this.journalTail = options.journalTail ?? null;
 		this.podmanPath = assertAbsolutePath(options.podmanPath ?? '/usr/bin/podman', 'podmanPath');
 		this.opensslPath = assertAbsolutePath(options.opensslPath ?? '/usr/bin/openssl', 'opensslPath');
 		this.mkfsExt4Path = assertAbsolutePath(options.mkfsExt4Path ?? '/usr/sbin/mkfs.ext4', 'mkfsExt4Path');
@@ -3490,7 +3495,11 @@ END $$;`];
 		return this.readJournal(matches, lines, options.cursor, unit, true);
 	}
 
-	/** The fixed journalctl argv shared by the workload and platform log verbs. */
+	/**
+	 * The fixed journalctl argv shared by the workload and platform log verbs. With a journal
+	 * follower (main.ts), reads it can prove complete are answered from memory and only the rest
+	 * spawn journalctl (journal-tail.ts).
+	 */
 	private async readJournal(
 		units: string[],
 		lines: number,
@@ -3498,6 +3507,13 @@ END $$;`];
 		label: string,
 		tolerateNoEntries = false,
 	): Promise<HelperLogResult> {
+		const cursor = cursorOption?.trim() || undefined;
+		const tail = this.journalTail;
+		if (tail) {
+			const served = tail.read(units, cursor, lines);
+			if (served) return served;
+		}
+		const ticket = tail?.begin(units) ?? null;
 		const args = [
 			this.journalctlPath,
 			...units.flatMap((unit) => ['-u', unit]),
@@ -3508,18 +3524,21 @@ END $$;`];
 			'-n',
 			String(lines),
 		];
-		const cursor = cursorOption?.trim();
 		if (cursor) args.push('--after-cursor', cursor);
 		const result = await this.runner.run(args);
 		if (result.code !== 0) {
 			const detail = result.stderr.trim() || result.stdout.trim() || 'no output';
 			// Platform units that are not installed on this node (no control plane on a worker, no
 			// ClickHouse) are normal; some journalctl versions exit non-zero on "No entries".
-			if (tolerateNoEntries && !result.stdout.trim() && /no entries/i.test(detail))
-				return { entries: [], nextCursor: cursor ?? null };
+			if (tolerateNoEntries && !result.stdout.trim() && /no entries/i.test(detail)) {
+				const empty: HelperLogResult = { entries: [], nextCursor: cursor ?? null };
+				tail?.anchor(ticket, empty, true, Boolean(cursor));
+				return empty;
+			}
 			throw new Error(`journalctl for ${label} failed (${result.code}): ${detail.slice(0, 500)}`);
 		}
 		const entries: HelperLogEntry[] = [];
+		let records = 0;
 		for (const line of result.stdout.split('\n')) {
 			const trimmed = line.trim();
 			if (!trimmed) continue;
@@ -3529,14 +3548,19 @@ END $$;`];
 			} catch {
 				continue;
 			}
+			records += 1;
 			const entry = toLogEntry(record);
 			if (entry) entries.push(entry);
 		}
 		entries.sort((a, b) => a.ts - b.ts);
-		return {
+		const read: HelperLogResult = {
 			entries,
 			nextCursor: entries.at(-1)?.cursor ?? cursor ?? null,
 		};
+		// A tail read (no cursor) is the newest entries; a cursor read saw everything unless the
+		// line limit cut it short.
+		tail?.anchor(ticket, read, !cursor || records < lines, Boolean(cursor));
+		return read;
 	}
 
 	/**
