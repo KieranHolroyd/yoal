@@ -30,17 +30,17 @@ async function time(label: string, fn: () => Promise<unknown>) {
   await fn(); const runs = 5; const s = performance.now(); for (let i = 0; i < runs; i++) await fn();
   console.log(label.padEnd(44), ((performance.now() - s) / runs).toFixed(2), 'ms');
 }
-await time('search 1 scope 15m', () => store.search(rd(b1, null, 15 * 60_000), { limit: 200 }));
-await time('search 1 scope 24h', () => store.search(rd(b1, null, DAY), { limit: 200 }));
-await time('search 1 scope 7d', () => store.search(rd(b1, null, 7 * DAY), { limit: 200 }));
-await time('search 2 scopes 24h', () => store.search(rd(b, null, DAY), { limit: 200 }));
-await time('search level>=error 24h', () => store.search(rd(b1, { type: 'field', field: { kind: 'builtin', name: 'level' }, op: 'gte', value: 'error' }, DAY), { limit: 200 }));
-await time('search text needle-xyz 7d', () => store.search(rd(b1, { type: 'text', value: 'needle-xyz', phrase: false }, 7 * DAY), { limit: 200 }));
-await time('search text timeout 24h', () => store.search(rd(b1, { type: 'text', value: 'timeout', phrase: false }, DAY), { limit: 200 }));
+await time('search 1 scope 15m', () => store.search(rd(b1, null, 15 * 60_000), { limit: 200, order: 'desc' }));
+await time('search 1 scope 24h', () => store.search(rd(b1, null, DAY), { limit: 200, order: 'desc' }));
+await time('search 1 scope 7d', () => store.search(rd(b1, null, 7 * DAY), { limit: 200, order: 'desc' }));
+await time('search 2 scopes 24h', () => store.search(rd(b, null, DAY), { limit: 200, order: 'desc' }));
+await time('search level>=error 24h', () => store.search(rd(b1, { type: 'field', field: { kind: 'builtin', name: 'level' }, op: 'gte', value: 'error' }, DAY), { limit: 200, order: 'desc' }));
+await time('search text needle-xyz 7d', () => store.search(rd(b1, { type: 'text', value: 'needle-xyz', phrase: false }, 7 * DAY), { limit: 200, order: 'desc' }));
+await time('search text timeout 24h', () => store.search(rd(b1, { type: 'text', value: 'timeout', phrase: false }, DAY), { limit: 200, order: 'desc' }));
 await time('histogram 1 scope 24h', () => store.histogram(rd(b1, null, DAY), { buckets: 60 }));
 await time('histogram 1 scope 7d', () => store.histogram(rd(b1, null, 7 * DAY), { buckets: 60 }));
-const page1 = await store.search(rd(b1, null, DAY), { limit: 200 });
-await time('search page 2 (cursor) 24h', () => store.search(rd(b1, null, DAY), { limit: 200, cursor: page1.cursor.older! }));
+const page1 = await store.search(rd(b1, null, DAY), { limit: 200, order: 'desc' });
+await time('search page 2 (cursor) 24h', () => store.search(rd(b1, null, DAY), { limit: 200, order: 'desc', cursor: page1.cursor.older! }));
 if (process.env.PLAN) {
   const { compileSourceWhere, compileSqliteFilter } = await import('./sqlite-compiler.ts');
   const { SQLITE_LOG_SOURCES } = await import('./sqlite-sources.ts');
