@@ -400,15 +400,19 @@ describe('reissue when an ingress leaves', () => {
 		const f = fixture();
 		const a = f.addIngress('a', '10.47.0.2');
 		const b = f.addIngress('b', '10.47.0.3');
-		const first = issue(f, a.id, 'app.sites.test', 30);
+		// 90-day pairs sit well outside the 30-day renewal window, so only the role change can make the
+		// host due. A 30-day pair sat exactly on the window edge and flipped with openssl's
+		// second-truncated notAfter.
+		const first = issue(f, a.id, 'app.sites.test', 90);
 		const before = f.core.certificates.fingerprint();
+		expect(f.core.certificates.sweep().due).toEqual([]);
 
 		// Both an explicit role change and node removal reach the same path; the role change is the
 		// one a drain-then-remove follows (CLUSTERING §7.4 "Remove").
 		f.core.nodes.update(f.owner, b.id, { roles: ['compute'] });
 		expect(f.core.certificates.sweep().due).toEqual(['app.sites.test']);
 
-		const issuer = new FakeIssuer(30);
+		const issuer = new FakeIssuer(90);
 		f.core.certificates.setIssuer(issuer);
 		const renewal = await f.core.certificates.renewDue({ force: true });
 		expect(renewal.renewed).toEqual(['app.sites.test']);
