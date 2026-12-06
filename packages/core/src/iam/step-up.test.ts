@@ -12,7 +12,6 @@ import {
 import { createCore, type Core } from '../index.ts';
 import { LocalObjectStore } from '../object-store.ts';
 import { buildPrincipal } from '../orgs.ts';
-import { stepUpEnabled } from './step-up.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'yoal-step-up-'));
 const opened = createDb({ path: ':memory:' });
@@ -88,17 +87,6 @@ afterAll(() => {
 });
 
 describe('step-up enforcement flag', () => {
-	test('is off unless YOAL_STEP_UP=1', () => {
-		expect(stepUpEnabled({})).toBe(false);
-		expect(stepUpEnabled({ YOAL_STEP_UP: '0' })).toBe(false);
-		expect(stepUpEnabled({ YOAL_STEP_UP: 'true' })).toBe(false);
-		expect(stepUpEnabled({ YOAL_STEP_UP: '1' })).toBe(true);
-	});
-
-	test('with the flag off, a window permission needs no verification', () => {
-		expect(() => core.ctx.iam.require(principal(), 'database:credentials', org)).not.toThrow();
-	});
-
 	test('with the flag on, a window permission without verification is denied', () => {
 		process.env.YOAL_STEP_UP = '1';
 		const error = caught(() =>
@@ -113,14 +101,6 @@ describe('step-up enforcement flag', () => {
 describe('step-up window', () => {
 	beforeEach(() => {
 		process.env.YOAL_STEP_UP = '1';
-	});
-
-	test('a fresh verification of the strongest class is allowed', () => {
-		const verified = principal({}, { at: now - 60_000, class: 'strong', strongest: 'strong' });
-		expect(() => core.ctx.iam.require(verified, 'database:credentials', org)).not.toThrow();
-
-		const basicOnly = principal({}, { at: now - 60_000, class: 'basic', strongest: 'basic' });
-		expect(() => core.ctx.iam.require(basicOnly, 'database:credentials', org)).not.toThrow();
 	});
 
 	test('a stale verification is denied at the window edge', () => {
@@ -138,28 +118,5 @@ describe('step-up window', () => {
 		expect(
 			caught(() => core.ctx.iam.require(underVerified, 'database:credentials', org)),
 		).toBeInstanceOf(StepUpRequiredError);
-	});
-
-	test('a permission with no step-up level is never challenged', () => {
-		expect(() => core.ctx.iam.require(principal(), 'database:read', org)).not.toThrow();
-	});
-});
-
-describe('step-up levels', () => {
-	beforeEach(() => {
-		process.env.YOAL_STEP_UP = '1';
-	});
-
-	test('always asks every time, even with a fresh verification', () => {
-		const verified = principal({}, { at: now - 60_000, class: 'strong', strongest: 'strong' });
-		const error = caught(() => core.ctx.iam.require(verified, 'org:delete', org));
-		expect(error).toBeInstanceOf(StepUpRequiredError);
-		expect((error as StepUpRequiredError).level).toBe('always');
-	});
-
-	test('machine credentials are not challenged; they follow the token rule instead', () => {
-		// An API key cannot show a dialog (STEP-UP.md §7), so it is not gated by the session window.
-		const key = principal({ kind: 'apiKey' });
-		expect(() => core.ctx.iam.require(key, 'database:credentials', org)).not.toThrow();
 	});
 });

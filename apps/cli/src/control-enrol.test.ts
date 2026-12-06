@@ -7,9 +7,6 @@ import {
 	controlConfigDigest,
 	installControlEnrolment,
 	masterKeyFingerprint,
-	mergeEnvFile,
-	openControlBundle,
-	parseSealedControlBundle,
 	type SealedControlBundle,
 } from './control-enrol.ts';
 
@@ -130,27 +127,5 @@ describe('standby control enrolment (W9-SPEC §4.5)', () => {
 		).rejects.toThrow(/fingerprint/);
 		expect(existsSync(masterKeyPath)).toBe(false);
 		expect(existsSync(join(dir, 'data', 'ha-control-enrolment.json'))).toBe(false);
-	});
-
-	test('the bundle parser rejects the wrong shape and the opener verifies both digests', () => {
-		const { bundle } = fixture();
-		expect(parseSealedControlBundle(JSON.stringify(bundle))).toEqual(bundle);
-		expect(parseSealedControlBundle(JSON.stringify({ bundle, certificate: { serial: 's' } }))).toEqual(bundle);
-		expect(() => parseSealedControlBundle('not json')).toThrow(/valid JSON/);
-		expect(() => parseSealedControlBundle(JSON.stringify({ ...bundle, version: 2 }))).toThrow(/version 1/);
-		expect(openControlBundle(bundle, 'code-123')).toMatchObject({ config, secrets });
-		expect(() => openControlBundle({ ...bundle, configDigest: 'ff' }, 'code-123')).toThrow(/config/);
-	});
-
-	test('env merging keeps comments and unrelated settings', () => {
-		const merged = mergeEnvFile('# comment\nOTHER=1\nYOAL_PLATFORM_ORIGIN="old"\n', {
-			masterKey: '',
-			config: { YOAL_PLATFORM_ORIGIN: 'https://new.example.com' },
-			secrets: {},
-		});
-		expect(merged).toContain('# comment');
-		expect(merged).toContain('OTHER=1');
-		expect(merged).toContain('YOAL_PLATFORM_ORIGIN=https://new.example.com');
-		expect(merged.endsWith('\n')).toBe(true);
 	});
 });

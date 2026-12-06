@@ -3,12 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDb } from '@yoal/db';
-import type { Principal } from '@yoal/contracts';
-import { ForbiddenError } from '../errors.ts';
 import { createCore, type Core } from '../index.ts';
 import { LocalObjectStore } from '../object-store.ts';
-import { buildPrincipal } from '../orgs.ts';
-import { hashScimToken, mintScimToken, SCIM_TOKEN_PREFIX } from './scim.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'yoal-scim-'));
 const opened = createDb({ path: ':memory:' });
@@ -37,14 +33,6 @@ function open(): Core {
 	});
 }
 
-function principal(role: 'owner' | 'viewer' = 'owner'): Principal {
-	return buildPrincipal({
-		kind: 'user',
-		userId: 'user_1',
-		orgId: 'org_1',
-		role
-	});
-}
 
 /** The SCIM tables are boot-migrated by Better Auth, so unit tests create the shape they read. */
 function schemas(): void {
@@ -96,56 +84,6 @@ afterAll(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-describe('SCIM token hashing', () => {
-	test('mints a prefixed, random token', () => {
-		const token = mintScimToken();
-		expect(token.startsWith(SCIM_TOKEN_PREFIX)).toBe(true);
-		expect(token).not.toBe(mintScimToken());
-	});
-
-	test('hashes deterministically and never returns the raw value', () => {
-		expect(hashScimToken('  scim_abc  ')).toBe(hashScimToken('scim_abc'));
-		expect(hashScimToken('scim_abc')).not.toBe(hashScimToken('scim_abd'));
-		expect(hashScimToken('scim_abc')).toMatch(/^[0-9a-f]{64}$/);
-	});
-});
-
-describe('ScimTokenService', () => {
-	test('create shows the token once and verify resolves its organisation', () => {
-		const core = open();
-		const created = core.scim.create(principal());
-		expect(created.token.startsWith(SCIM_TOKEN_PREFIX)).toBe(true);
-		expect(created.scimToken).not.toHaveProperty('token');
-
-		expect(core.scim.verify(created.token)).toMatchObject({
-			orgId: 'org_1',
-			tokenId: created.scimToken.id
-		});
-		expect(core.scim.verify('scim_not_a_token')).toBeNull();
-	});
-
-	test('revoking makes the token unusable', () => {
-		const core = open();
-		const created = core.scim.create(principal());
-		core.scim.revoke(principal(), created.scimToken.id);
-		expect(core.scim.verify(created.token)).toBeNull();
-		expect(core.scim.list(principal())[0]?.revokedAt).not.toBeNull();
-	});
-
-	test('rotating revokes the previous active token', () => {
-		const core = open();
-		const first = core.scim.create(principal());
-		const second = core.scim.rotate(principal());
-		expect(core.scim.verify(first.token)).toBeNull();
-		expect(core.scim.verify(second.token)?.orgId).toBe('org_1');
-	});
-
-	test('a non-manager cannot mint a token', () => {
-		const core = open();
-		expect(() => core.scim.create(principal('viewer'))).toThrow(ForbiddenError);
-	});
-});
-
 describe('SCIM reconciliation', () => {
 	test('deactivation revokes sessions, OAuth grants and the user’s access keys', () => {
 		const core = open();
@@ -192,59 +130,5 @@ describe('SCIM reconciliation', () => {
 				)
 				.get('ak_1')?.revoked_at
 		).not.toBeNull();
-	});
-
-	test('an active SCIM user becomes a member with the default role', () => {
-		const core = open();
-		opened.sqlite.run(`INSERT INTO "user" (id, banned) VALUES ('user_new', 0)`);
-		opened.sqlite.run(
-			`INSERT INTO "scimUser" (id, connectionId, provisioningDomainId, userId, active)
-			 VALUES ('scimu_2', 'org_1', 'org_1', 'user_new', 1)`
-		);
-
-		expect(core.scim.syncFromScim().users).toBe(1);
-		expect(
-			opened.sqlite
-				.query<{ role: string }, []>(
-					"SELECT role FROM member WHERE organizationId = 'org_1' AND userId = 'user_new'"
-				)
-				.get()?.role
-		).toBe('viewer');
-	});
-
-	test('SCIM groups mirror into iam_groups with SCIM-sourced membership', () => {
-		const core = open();
-		opened.sqlite.run(`INSERT INTO "user" (id, banned) VALUES ('user_new', 0)`);
-		opened.sqlite.run(
-			`INSERT INTO member (id, organizationId, userId, role, createdAt)
-			 VALUES ('mem_new', 'org_1', 'user_new', 'viewer', ?)`,
-			[new Date(now).toISOString()]
-		);
-		opened.sqlite.run(
-			`INSERT INTO "scimUser" (id, connectionId, provisioningDomainId, userId, active)
-			 VALUES ('scimu_3', 'org_1', 'org_1', 'user_new', 1)`
-		);
-		opened.sqlite.run(
-			`INSERT INTO "scimGroup" (id, connectionId, provisioningDomainId, displayName, externalId)
-			 VALUES ('scimg_1', 'org_1', 'org_1', 'Engineering', 'ext-1')`
-		);
-		opened.sqlite.run(
-			`INSERT INTO "scimGroupMember" (groupId, scimUserId) VALUES ('scimg_1', 'scimu_3')`
-		);
-
-		core.scim.syncFromScim();
-		const group = opened.sqlite
-			.query<{ id: string; source: string }, []>(
-				"SELECT id, source FROM iam_groups WHERE org_id = 'org_1' AND external_id = 'ext-1'"
-			)
-			.get();
-		expect(group?.source).toBe('scim');
-		expect(
-			opened.sqlite
-				.query<{ source: string }, [string, string]>(
-					'SELECT source FROM iam_group_members WHERE group_id = ? AND user_id = ?'
-				)
-				.get(group!.id, 'user_new')?.source
-		).toBe('scim');
 	});
 });

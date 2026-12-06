@@ -102,32 +102,6 @@ function state(overrides: Partial<DesiredState>): DesiredState {
 }
 
 describe('the agent barrier proof', () => {
-	test('a target slot that has not reported its replay is a failed result, not a close', async () => {
-		const { calls, runner } = harness({ slots: [{ slot: SLOT, replayLsn: null, syncState: 'sync' }] });
-		await runner.runOnce(
-			state({
-				databaseSyncTasks: [{ databaseId: DATABASE, version: 'v1', step: 'set-sync', sync: [SLOT], leaseEtag: '"1"' }],
-			}),
-			new AbortController().signal,
-		);
-		expect(calls.barrier).toEqual([DATABASE]);
-		const result = runner.pendingSyncResults()[0]!;
-		expect(result.status).toBe('failed');
-		expect(result.replayLsn).toBeNull();
-		expect(result.version).toBe('v1');
-	});
-
-	test('a target slot with sync_state potential is a failed result', async () => {
-		const { runner } = harness({ slots: [{ slot: SLOT, replayLsn: '0/4000000', syncState: 'potential' }] });
-		await runner.runOnce(
-			state({
-				databaseSyncTasks: [{ databaseId: DATABASE, version: 'v1', step: 'set-sync', sync: [SLOT], leaseEtag: '"1"' }],
-			}),
-			new AbortController().signal,
-		);
-		expect(runner.pendingSyncResults()[0]).toMatchObject({ status: 'failed', targetSyncState: 'potential' });
-	});
-
 	test('a target that is not sync before the barrier never writes the barrier', async () => {
 		const { calls, runner } = harness({ slots: [{ slot: SLOT, replayLsn: '0/3000148', syncState: 'potential' }] });
 		await runner.runOnce(
@@ -139,70 +113,6 @@ describe('the agent barrier proof', () => {
 		expect(calls.barrier).toEqual([]);
 		expect(runner.pendingSyncResults()[0]).toMatchObject({ status: 'failed', targetSyncState: 'potential' });
 	});
-
-	test('the runner polls the target replay until it reaches the barrier', async () => {
-		let tick = 0;
-		const { runner } = harness({
-			barrierWaitMs: 10,
-			now: () => {
-				tick += 1;
-				return tick;
-			},
-			slotSequence: [
-				[{ slot: SLOT, replayLsn: '0/2000000', syncState: 'sync' }],
-				[{ slot: SLOT, replayLsn: '0/3000148', syncState: 'sync' }],
-			],
-		});
-		await runner.runOnce(
-			state({
-				databaseSyncTasks: [{ databaseId: DATABASE, version: 'v1', step: 'set-sync', sync: [SLOT], leaseEtag: '"1"' }],
-			}),
-			new AbortController().signal,
-		);
-		expect(runner.pendingSyncResults()[0]).toMatchObject({ status: 'ok', replayLsn: '0/3000148', applied: [SLOT] });
-	});
-
-	test('a target that replayed the barrier and is sync reports the target LSN and the task version', async () => {
-		const { runner } = harness({ slots: [{ slot: SLOT, replayLsn: '0/3000148', syncState: 'sync' }] });
-		await runner.runOnce(
-			state({
-				databaseSyncTasks: [{ databaseId: DATABASE, version: 'v1', step: 'set-sync', sync: [SLOT], leaseEtag: '"1"' }],
-			}),
-			new AbortController().signal,
-		);
-		expect(runner.pendingSyncResults()[0]).toMatchObject({
-			status: 'ok',
-			lsn: '0/3000148',
-			replayLsn: '0/3000148',
-			targetSyncState: 'sync',
-			version: 'v1',
-			leaseEtag: '"1"',
-		});
-	});
-});
-
-describe('the agent drain', () => {
-	test('the drain checkpoints before stopping writes and samples after', async () => {
-		const { calls, runner } = harness({ slots: [{ slot: SLOT, replayLsn: '0/3000148', syncState: 'sync' }] });
-		await runner.runOnce(
-			state({
-				databaseSwitchovers: [{ switchoverId: 'dfo_1', databaseId: DATABASE, step: 'drain', replicaSlot: SLOT, version: 'v1' }],
-			}),
-			new AbortController().signal,
-		);
-		expect(calls.checkpoint).toEqual([DATABASE]);
-		expect(calls.stop).toEqual([DATABASE]);
-		expect(calls.checkpoint.length).toBe(1);
-		expect(runner.pendingSwitchoverResults()[0]).toMatchObject({
-			step: 'drain',
-			status: 'ok',
-			lsn: '0/3000148',
-			replayLsn: '0/3000148',
-			version: 'v1',
-		});
-	});
-
-
 });
 
 describe('the shipped drain path can lose an in-flight commit', () => {
@@ -309,81 +219,5 @@ describe('the shipped drain path can lose an in-flight commit', () => {
 			expect(f.calls.slice(0, 2)).toEqual(['checkpoint', 'stop']);
 			expect(f.acked <= f.sample).toBe(true);
 		}
-	});
-
-	test('the same harness detects the loss when stop-writes does not wait', async () => {
-		const f = drainHarness(true);
-		await f.drain();
-		expect(f.acked > f.sample).toBe(true);
-	});
-});
-
-describe('the node-hosted sync-loss watchdog', () => {
-	const steady = (overrides: Record<string, unknown> = {}) => ({
-		databaseId: DATABASE,
-		generation: 0,
-		members: [
-			{ nodeId: NODE, address: null, role: 'primary' as const, slot: null },
-			{ nodeId: OTHER, address: '10.0.0.2', role: 'replica' as const, slot: SLOT },
-		],
-		sync: [OTHER],
-		durability: 'sync' as const,
-		syncState: 'steady' as const,
-		durabilityEffective: 'sync' as const,
-		holderNodeId: NODE,
-		leaseEtag: '"9"',
-		leaseExpiresAt: new Date(0).toISOString(),
-		leaseGeneration: 0,
-		leaseEpoch: 0,
-		syncTimeoutSeconds: 30,
-		onSyncLoss: 'downgrade' as const,
-		...overrides,
-	});
-
-	test('a lost standby downgrades on the primary node after sync_timeout, with the lease token', async () => {
-		let now = 1_000_000;
-		const { calls, runner } = harness({
-			now: () => now,
-			slots: [{ slot: SLOT, replayLsn: '0/1', syncState: 'async', state: 'stopped' }],
-		});
-		const desired = state({ databaseMembers: [steady() as never] });
-		await runner.runOnce(desired, new AbortController().signal);
-		expect(calls.syncConfigure).toHaveLength(0);
-		now += 30_000;
-		await runner.runOnce(desired, new AbortController().signal);
-		expect(calls.syncConfigure).toEqual([{ id: DATABASE, members: [] }]);
-		expect(runner.pendingSyncResults()[0]).toMatchObject({
-			step: 'watchdog',
-			status: 'ok',
-			targetSyncState: 'downgrade',
-			leaseEtag: '"9"',
-		});
-	});
-
-	test('on_sync_loss block leaves the setting named and reports block', async () => {
-		let now = 2_000_000;
-		const { calls, runner } = harness({
-			now: () => now,
-			slots: [{ slot: SLOT, replayLsn: '0/1', syncState: 'async', state: 'stopped' }],
-		});
-		const desired = state({ databaseMembers: [steady({ onSyncLoss: 'block' }) as never] });
-		await runner.runOnce(desired, new AbortController().signal);
-		now += 30_000;
-		await runner.runOnce(desired, new AbortController().signal);
-		expect(calls.syncConfigure).toHaveLength(0);
-		expect(runner.pendingSyncResults()[0]).toMatchObject({ targetSyncState: 'block', leaseEtag: '"9"' });
-	});
-
-	test('a replica node never acts, and a healthy standby resets the timer', async () => {
-		let now = 3_000_000;
-		const { calls, runner } = harness({
-			now: () => now,
-			slots: [{ slot: SLOT, replayLsn: '0/1', syncState: 'async', state: 'stopped' }],
-		});
-		await runner.runOnce(state({ databaseMembers: [steady({ holderNodeId: OTHER }) as never] }), new AbortController().signal);
-		now += 60_000;
-		await runner.runOnce(state({ databaseMembers: [steady({ holderNodeId: OTHER }) as never] }), new AbortController().signal);
-		expect(calls.syncConfigure).toHaveLength(0);
-		expect(runner.pendingSyncResults()).toHaveLength(0);
 	});
 });

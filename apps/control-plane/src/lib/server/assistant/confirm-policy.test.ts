@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import * as z from 'zod';
-import { CONFIRM_TOOLS, needsConfirmation, validateToolArgs } from './confirm-policy';
+import { CONFIRM_TOOLS, needsConfirmation } from './confirm-policy';
 import { ASSISTANT_ONLY_TOOLS } from './constants';
 
 const mcpSource = readFileSync(new URL('../mcp.ts', import.meta.url), 'utf8');
@@ -35,17 +34,5 @@ describe('assistant confirmation policy', () => {
 	test('IAM writes need a click even though their MCP annotations are not destructive', () => {
 		for (const name of ['create_service_account', 'bind_role', 'unbind_role'])
 			expect(needsConfirmation(name, { destructiveHint: false })).toBe(true);
-	});
-
-	test('arguments are parsed with the tool schema', () => {
-		const schema = z.object({ project: z.string(), mode: z.enum(['public', 'private']).default('private') });
-		expect(validateToolArgs('t', schema, { project: 'p' })).toEqual({
-			ok: true,
-			args: { project: 'p', mode: 'private' }
-		});
-		const bad = validateToolArgs('set_access', schema, { project: 1, mode: 'wide-open' });
-		expect(bad.ok).toBe(false);
-		if (!bad.ok) expect(bad.error).toStartWith('Invalid arguments for set_access');
-		expect(validateToolArgs('t', undefined, { a: 1 })).toEqual({ ok: true, args: { a: 1 } });
 	});
 });

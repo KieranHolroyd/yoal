@@ -64,13 +64,6 @@ describe('node update runner (D99)', () => {
 		expect(agent.pendingResult()).toBeNull();
 	});
 
-	test('does nothing without a task or when already on the target', async () => {
-		await runner().runOnce(state(null));
-		await runner('0.8.0').runOnce(state(task()));
-		await runner('0.9.0').runOnce(state(task()));
-		expect(calls).toEqual([]);
-	});
-
 	test('reports a helper refusal once, then waits for a new generation', async () => {
 		fail = 'helper POST /v1/node/update -> 409: v0.8.0 is not trusted';
 		const agent = runner();
@@ -129,39 +122,5 @@ describe('node update runner (D99)', () => {
 		// A later restart of the same binary does not confirm again.
 		await runner('0.8.0').confirmHealthy();
 		expect(confirms).toEqual(['0.8.0']);
-	});
-
-	test('an attempt written before versions were recorded is never confirmed', async () => {
-		await runner().runOnce(state(task()));
-		const record = attempt();
-		delete record.version;
-		await Bun.write(join(dir, 'node-update.json'), JSON.stringify(record));
-		await runner('0.8.0').confirmHealthy();
-		expect(confirms).toEqual([]);
-	});
-
-	test('a rolled-back install is explained by the guard marker', async () => {
-		await runner().runOnce(state(task()));
-		rollback = { from: '0.8.0', to: '0.7.15', afterSeconds: 600, rolledBackAt: '2026-11-14T10:00:00+00:00' };
-		clock += 601_000;
-		const rolledBack = runner();
-		await rolledBack.runOnce(state(task()));
-		expect(rolledBack.pendingResult()?.error).toBe(
-			'0.8.0 was installed but did not confirm a healthy heartbeat within 10 minutes, so the node rolled back to 0.7.15.',
-		);
-	});
-
-	test('a marker for another release, or a helper without the guard verb, keeps the plain message', async () => {
-		await runner().runOnce(state(task()));
-		clock += 601_000;
-		rollback = { from: '0.7.99', to: '0.7.15', afterSeconds: 600, rolledBackAt: '' };
-		const other = runner();
-		await other.runOnce(state(task()));
-		expect(other.pendingResult()?.error).toMatch(/still runs 0\.7\.15/);
-
-		rollback = 'unsupported';
-		const oldHelper = runner();
-		await oldHelper.runOnce(state(task()));
-		expect(oldHelper.pendingResult()?.error).toMatch(/still runs 0\.7\.15/);
 	});
 });

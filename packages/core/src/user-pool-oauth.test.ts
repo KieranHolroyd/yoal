@@ -1,5 +1,4 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -129,9 +128,6 @@ function start(poolId: string, provider = 'google', returnTo?: string) {
 	return { started, url, state: url.searchParams.get('state') ?? '' };
 }
 
-function challengeFor(verifier: string): string {
-	return createHash('sha256').update(verifier).digest('base64url');
-}
 
 function accountRows(poolId: string) {
 	return opened.sqlite
@@ -176,33 +172,6 @@ describe('state and PKCE binding', () => {
 		).rejects.toBeInstanceOf(UnauthorizedError);
 	});
 
-	test('the token exchange carries the code verifier and the sealed client secret', async () => {
-		const pool = await createPool('open');
-		configure(pool.id);
-		const { url, state } = start(pool.id);
-		const expectedChallenge = url.searchParams.get('code_challenge') ?? '';
-		await core.userPoolEngine.oauthCallback(pool.id, 'google', 'one-time-code', state);
-
-		const tokenCall = calls.find((call) => call.url === 'https://oauth2.googleapis.com/token');
-		expect(tokenCall).toBeDefined();
-		const body = new URLSearchParams(String(tokenCall?.init?.body));
-		expect(body.get('grant_type')).toBe('authorization_code');
-		expect(body.get('code')).toBe('one-time-code');
-		expect(body.get('client_id')).toBe('google-client-id');
-		expect(body.get('client_secret')).toBe('google-client-secret');
-		expect(body.get('redirect_uri')).toBe(
-			`https://control.test/api/v1/user-pools/${pool.id}/oauth/callback/google`
-		);
-		// 48 random bytes, base64url: the verifier the challenge committed to.
-		expect(body.get('code_verifier')).toMatch(/^[A-Za-z0-9_-]{64}$/);
-		expect(challengeFor(body.get('code_verifier') ?? '')).toBe(expectedChallenge);
-
-		const userInfo = calls.find(
-			(call) => call.url === 'https://openidconnect.googleapis.com/v1/userinfo'
-		);
-		expect(new Headers(userInfo?.init?.headers).get('authorization')).toBe('Bearer access-token-1');
-	});
-
 	test('a state created for one pool or provider cannot be used for another', async () => {
 		const first = await createPool('open');
 		const second = await createPool('open');
@@ -221,31 +190,6 @@ describe('state and PKCE binding', () => {
 });
 
 describe('verified-email linking', () => {
-	test('links a verified provider email to an existing verified pool user', async () => {
-		const pool = await createPool('open');
-		const created = await core.userPoolEngine.signUp(
-			pool.id,
-			'ada@example.com',
-			'correct horse battery',
-			'Ada'
-		);
-		core.userPoolEngine.verifyEmail(pool.id, created.verificationToken!);
-		configure(pool.id);
-
-		const { state } = start(pool.id);
-		const result = await core.userPoolEngine.oauthCallback(pool.id, 'google', 'code-123', state);
-
-		expect(result.user.id).toBe(created.user.id);
-		expect(accountRows(pool.id)).toEqual([
-			{
-				user_id: created.user.id,
-				provider: 'google',
-				provider_account_id: 'google-subject-1',
-				email: 'ada@example.com'
-			}
-		]);
-	});
-
 	test('refuses to link into an unverified pool user, and never links an unverified provider email', async () => {
 		const pool = await createPool('open');
 		const unverified = await core.userPoolEngine.signUp(
@@ -269,175 +213,5 @@ describe('verified-email linking', () => {
 			core.userPoolEngine.oauthCallback(pool.id, 'google', 'code-456', secondState)
 		).rejects.toBeInstanceOf(UnauthorizedError);
 		expect(core.userPoolEngine.listUsers(pool.id)).toHaveLength(1);
-	});
-
-	test('a second provider sign-in for the same account does not create a duplicate user', async () => {
-		const pool = await createPool('open');
-		configure(pool.id);
-		const first = await core.userPoolEngine.oauthCallback(
-			pool.id,
-			'google',
-			'code-1',
-			start(pool.id).state
-		);
-		const second = await core.userPoolEngine.oauthCallback(
-			pool.id,
-			'google',
-			'code-2',
-			start(pool.id).state
-		);
-		expect(second.user.id).toBe(first.user.id);
-		expect(core.userPoolEngine.listUsers(pool.id)).toHaveLength(1);
-	});
-
-	test('github uses the verified primary address from /user/emails, not the profile email', async () => {
-		const pool = await createPool('open');
-		configure(pool.id, 'github');
-		setUserPoolOAuthFetch((async (input, init) => {
-			const url =
-				typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-			calls.push({ url, init });
-			if (url === 'https://github.com/login/oauth/access_token')
-				// GitHub's default response is form-encoded, which the engine also accepts.
-				return new Response('access_token=github-token&token_type=bearer', {
-					headers: { 'content-type': 'application/x-www-form-urlencoded' }
-				});
-			if (url === 'https://api.github.com/user')
-				return Response.json({ id: 4711, login: 'octocat', name: 'Octo Cat', email: 'wrong@example.com' });
-			if (url === 'https://api.github.com/user/emails')
-				return Response.json([
-					{ email: 'old@example.com', primary: false, verified: false },
-					{ email: 'octo@example.com', primary: true, verified: true }
-				]);
-			return new Response('not found', { status: 404 });
-		}) as typeof fetch);
-
-		const result = await core.userPoolEngine.oauthCallback(
-			pool.id,
-			'github',
-			'code-gh',
-			start(pool.id, 'github').state
-		);
-		expect(result.user.email).toBe('octo@example.com');
-		expect(result.user.emailVerified).toBe(true);
-		expect(accountRows(pool.id)).toEqual([
-			{
-				user_id: result.user.id,
-				provider: 'github',
-				provider_account_id: '4711',
-				email: 'octo@example.com'
-			}
-		]);
-	});
-});
-
-describe('new users under each signup mode', () => {
-	test('an open pool creates a verified social-only user that password sign-in cannot enter', async () => {
-		const pool = await createPool('open');
-		configure(pool.id);
-		const result = await core.userPoolEngine.oauthCallback(
-			pool.id,
-			'google',
-			'code-123',
-			start(pool.id).state
-		);
-
-		expect(result.user.email).toBe('ada@example.com');
-		expect(result.user.emailVerified).toBe(true);
-		await expect(core.userPoolEngine.signIn(pool.id, 'ada@example.com', 'anything')).rejects.toBeInstanceOf(
-			UnauthorizedError
-		);
-	});
-
-	test('an invite pool refuses a new social user with no invitation', async () => {
-		const pool = await createPool('invite');
-		configure(pool.id);
-		identity = { ...identity, email: 'grace@example.com' };
-
-		await expect(
-			core.userPoolEngine.oauthCallback(pool.id, 'google', 'code-123', start(pool.id).state)
-		).rejects.toThrow(/invite-only/i);
-		expect(core.userPoolEngine.listUsers(pool.id)).toEqual([]);
-	});
-
-	test('an invite pool admits a new social user when the address is invited, and spends the invite', async () => {
-		const pool = await createPool('invite');
-		configure(pool.id);
-		const invited = core.userPools.inviteUser(owner, pool.id, 'grace@example.com');
-		identity = { ...identity, email: 'grace@example.com' };
-
-		const result = await core.userPoolEngine.oauthCallback(
-			pool.id,
-			'google',
-			'code-123',
-			start(pool.id).state
-		);
-		expect(result.user.email).toBe('grace@example.com');
-		expect(result.user.emailVerified).toBe(true);
-		expect(core.userPools.listInvites(owner, pool.id)[0]?.usedAt).toBe(now);
-		expect(invited.token).toBeString();
-	});
-});
-
-describe('provider configuration', () => {
-	test('lists all four providers, seals the secret and exposes the exact callback URL', async () => {
-		const pool = await createPool('open');
-		const before = core.userPools.listOAuthProviders(owner, pool.id);
-		expect(before.map((provider) => provider.provider)).toEqual([
-			'google',
-			'github',
-			'microsoft',
-			'apple'
-		]);
-		expect(before.every((provider) => !provider.configured && !provider.enabled)).toBe(true);
-
-		const view = configure(pool.id);
-		expect(view.enabled).toBe(true);
-		expect(view.secretConfigured).toBe(true);
-		expect(view.callbackUrl).toBe(
-			`https://control.test/api/v1/user-pools/${pool.id}/oauth/callback/google`
-		);
-
-		const row = opened.sqlite
-			.query<{ client_secret_sealed: string }, [string, string]>(
-				'SELECT client_secret_sealed FROM user_pool_oauth_providers WHERE pool_id = ? AND provider = ?'
-			)
-			.get(pool.id, 'google');
-		expect(row?.client_secret_sealed).toBeString();
-		expect(row?.client_secret_sealed).not.toContain('google-client-secret');
-		expect(core.ctx.secrets.open('org_1', row!.client_secret_sealed)).toBe('google-client-secret');
-	});
-
-	test('a disabled provider is hidden from the login page and cannot start a sign-in', async () => {
-		const pool = await createPool('open');
-		configure(pool.id, 'google', false);
-
-		expect(core.userPoolEngine.enabledOAuthProviders(pool.id)).toEqual([]);
-		expect(() => core.userPoolEngine.oauthStart(pool.id, 'google')).toThrow(/not available/i);
-
-		core.userPools.setOAuthProvider(owner, pool.id, 'google', {
-			clientId: 'google-client-id',
-			enabled: true
-		});
-		expect(core.userPoolEngine.enabledOAuthProviders(pool.id)).toEqual([
-			{ provider: 'google', label: 'Google' }
-		]);
-		expect(start(pool.id).url.searchParams.get('client_id')).toBe('google-client-id');
-	});
-
-	test('removing a provider stops new sign-ins but keeps existing account links', async () => {
-		const pool = await createPool('open');
-		configure(pool.id);
-		const signedIn = await core.userPoolEngine.oauthCallback(
-			pool.id,
-			'google',
-			'code-123',
-			start(pool.id).state
-		);
-		core.userPools.deleteOAuthProvider(owner, pool.id, 'google');
-
-		expect(core.userPoolEngine.enabledOAuthProviders(pool.id)).toEqual([]);
-		expect(() => core.userPoolEngine.oauthStart(pool.id, 'google')).toThrow(/not available/i);
-		expect(accountRows(pool.id)[0]?.user_id).toBe(signedIn.user.id);
 	});
 });

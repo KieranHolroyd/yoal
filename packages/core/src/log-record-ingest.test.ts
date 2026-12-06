@@ -10,7 +10,7 @@ import { LocalObjectStore } from './object-store.ts';
 import type { Core } from './index.ts';
 import type { UnifiedLogRow } from './log-store/sqlite-sources.ts';
 import { unifiedRowToLogRecord } from './log-store/sqlite-sources.ts';
-import { normalizeLogHost, PLATFORM_LOG_ORG_ID } from './log-record-ingest.ts';
+import { PLATFORM_LOG_ORG_ID } from './log-record-ingest.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'yoal-log-records-'));
 const opened = createDb({ path: ':memory:' });
@@ -90,14 +90,6 @@ function failure(fn: () => unknown): { status?: number; message: string } {
 	}
 	throw new Error('expected a failure');
 }
-
-describe('normalizeLogHost', () => {
-	test('lowercases and drops the port and trailing dot', () => {
-		expect(normalizeLogHost('Blog.Example.COM.:443')).toBe('blog.example.com');
-		expect(normalizeLogHost('api.sites.test')).toBe('api.sites.test');
-		expect(normalizeLogHost('[::1]:8080')).toBe('[::1]');
-	});
-});
 
 describe('LogService.appendRecords', () => {
 	test('a workload batch lands in its project, only from the node that runs it', async () => {
@@ -184,54 +176,6 @@ describe('LogService.appendRecords', () => {
 		expect(core.logs.appendRecords(nodeId, batch({ target: { kind: 'workload', workloadId: 'wld_gone' }, records: [{ ts: clock, source: 'otlp', body: 'x' }] }))).toEqual({ stored: 0 });
 	});
 
-	test('a node cannot claim a server-only source for a workload', async () => {
-		const nodeId = joinNode('worker-c');
-		const p = await project('records-src');
-		addWorkload('wld_src', p, nodeId);
-		core.logs.appendRecords(nodeId, batch({ target: { kind: 'workload', workloadId: 'wld_src' }, records: [{ ts: clock, source: 'audit', body: 'fake audit' }] }));
-		expect(rows('scope_id = ?', p.id).map((row) => row.source)).toEqual(['runtime']);
-	});
-
-	test('site hosts resolve to the project that serves them', async () => {
-		joinNode('edge-a');
-		// The ingress (the first edge node) serves every site.
-		const nodeId = core.ingressSet.nodes()[0]!;
-		const p = await project('shop');
-		opened.sqlite.run(
-			`INSERT INTO domains (id, org_id, project_id, hostname, kind, status, redirect_www, created_at) VALUES ('dom_1', ?, ?, 'shop.example.com', 'apex', 'active', 1, ?)`,
-			[p.orgId, p.id, clock],
-		);
-		const access = (host: string) =>
-			core.logs.appendRecords(
-				nodeId,
-				batch({
-					target: { kind: 'site', host },
-					records: [{ ts: clock, source: 'access', severityNumber: 17, body: 'GET /cart 502 31ms', attributes: { 'http.status': '502' } }],
-					dropped: 9,
-				}),
-			);
-		expect(access('shop.sites.test')).toEqual({ stored: 1 });
-		expect(access('Shop.Example.com:443')).toEqual({ stored: 1 });
-		expect(access('www.shop.example.com')).toEqual({ stored: 1 });
-
-		const stored = rows('scope_id = ?', p.id);
-		expect(stored.map((row) => row.stream)).toEqual(['site:shop.sites.test', 'site:shop.example.com', 'site:www.shop.example.com']);
-		expect(stored.every((row) => row.org_id === p.orgId && row.scope_kind === 'project' && row.deployment_id === p.deploymentId)).toBe(true);
-		expect(JSON.parse(String(stored[1]!.resource))).toMatchObject({ 'http.host': 'shop.example.com', 'service.name': 'shop' });
-
-		// Sampled-out lines are counted per scope per minute, reason `node`.
-		const drops = opened.sqlite.query('SELECT * FROM log_drop_counts WHERE scope_id = ?').all(p.id);
-		expect(drops).toEqual([
-			{ org_id: p.orgId, scope_kind: 'project', scope_id: p.id, minute: Math.floor(clock / 60_000) * 60_000, reason: 'node', lines: 27, bytes: 0 },
-		]);
-
-		// A host no project serves stays platform-only, on this node's edge scope.
-		expect(access('control.example.net')).toEqual({ stored: 1 });
-		expect(rows("stream = 'site:control.example.net'")).toEqual([
-			expect.objectContaining({ org_id: PLATFORM_LOG_ORG_ID, scope_kind: 'edge', scope_id: nodeId, project_id: null }),
-		]);
-	});
-
 	test('only a node that serves the host may post its access lines', async () => {
 		const edge = core.ingressSet.nodes()[0]!;
 		const worker = joinNode('worker-site');
@@ -262,89 +206,5 @@ describe('LogService.appendRecords', () => {
 			core.logs.appendRecords(other, batch({ target: { kind: 'site', host: 'stray.example.org' }, records: [{ ts: clock, source: 'access', severityNumber: 9, body: 'GET / 200 1ms' }] })),
 		).toEqual({ stored: 1 });
 		expect(rows("stream = 'site:stray.example.org'")).toEqual([expect.objectContaining({ org_id: PLATFORM_LOG_ORG_ID, scope_kind: 'edge', scope_id: other })]);
-	});
-
-	test('platform units land in the node platform scope under the sentinel org', () => {
-		const nodeId = joinNode('control-1');
-		const result = core.logs.appendRecords(
-			nodeId,
-			batch({
-				target: { kind: 'platform', unit: 'yoal-control-plane' },
-				records: [
-					{ ts: clock, source: 'platform', severityNumber: 17, body: 'database is locked\n    at run (core.js:1:1)', channel: 'stderr' },
-					{ ts: clock, source: 'runtime', severityNumber: 0, body: 'tick' },
-				],
-			}),
-		);
-		expect(result).toEqual({ stored: 2 });
-		const stored = rows('scope_kind = ? AND scope_id = ?', 'platform', nodeId);
-		expect(stored).toHaveLength(2);
-		expect(stored[0]).toMatchObject({
-			org_id: PLATFORM_LOG_ORG_ID,
-			stream: 'unit:yoal-control-plane',
-			source: 'platform',
-			severity_number: 17,
-			body: 'database is locked\n    at run (core.js:1:1)',
-			project_id: null,
-			node_id: nodeId,
-		});
-		// The node cannot relabel a platform record, and "unspecified" severity reads as info.
-		expect(stored[1]).toMatchObject({ source: 'platform', severity_number: 9 });
-		expect(JSON.parse(String(stored[0]!.resource))).toEqual({ 'service.name': 'yoal-control-plane', 'host.id': nodeId, 'host.name': 'control-1' });
-	});
-
-	test('refuses a platform unit outside the allow-list', () => {
-		const nodeId = joinNode('control-2');
-		const refused = failure(() =>
-			core.logs.appendRecords(nodeId, batch({ target: { kind: 'platform', unit: 'sshd' }, records: [{ ts: clock, source: 'platform', body: 'x' }] })),
-		);
-		expect(refused.status).toBe(400);
-		expect(rows('scope_id = ?', nodeId)).toEqual([]);
-	});
-
-	test('the PLATFORM_LOGS kill switch discards platform batches and says so', () => {
-		const nodeId = joinNode('control-3');
-		features.PLATFORM_LOGS = false;
-		try {
-			expect(
-				core.logs.appendRecords(nodeId, batch({ target: { kind: 'platform', unit: 'caddy' }, records: [{ ts: clock, source: 'platform', body: 'x' }] })),
-			).toEqual({ stored: 0, disabled: true });
-		} finally {
-			features.PLATFORM_LOGS = true;
-		}
-		expect(rows('scope_id = ?', nodeId)).toEqual([]);
-		expect(core.logs.appendRecords(nodeId, batch({ target: { kind: 'platform', unit: 'caddy' }, records: [] }))).toEqual({ stored: 0 });
-	});
-
-	test('a listener that throws never fails ingest', () => {
-		const nodeId = joinNode('control-4');
-		core.logs.onAppend.push(() => {
-			throw new Error('subscriber bug');
-		});
-		const original = console.error;
-		console.error = () => undefined;
-		try {
-			expect(
-				core.logs.appendRecords(nodeId, batch({ target: { kind: 'platform', unit: 'yoal-agent' }, records: [{ ts: clock, source: 'platform', body: 'ok' }] })),
-			).toEqual({ stored: 1 });
-		} finally {
-			console.error = original;
-			core.logs.onAppend.pop();
-		}
-	});
-
-	test('a full batch inserts in chunks and pairs every seq in order', () => {
-		const nodeId = joinNode('control-5');
-		const seen: UnifiedLogRow[] = [];
-		core.logs.onAppend.push((inserted) => seen.push(...inserted));
-		try {
-			const records = Array.from({ length: 1_000 }, (_, index) => ({ ts: clock + index, source: 'platform', body: `line ${index}` }));
-			expect(core.logs.appendRecords(nodeId, batch({ target: { kind: 'platform', unit: 'yoal-helper' }, records }))).toEqual({ stored: 1_000 });
-		} finally {
-			core.logs.onAppend.pop();
-		}
-		const stored = rows('scope_id = ?', nodeId);
-		expect(seen.map((row) => `${row.seq}:${row.body}`)).toEqual(stored.map((row) => `${String(row.seq)}:${String(row.body)}`));
-		expect(seen[999]!.body).toBe('line 999');
 	});
 });

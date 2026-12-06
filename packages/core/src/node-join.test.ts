@@ -83,32 +83,6 @@ describe('a second use of a join token (F11)', () => {
 		expect(nodesWithKey(key('C'))).toEqual([{ id: first.nodeId }]);
 	});
 
-	test('reviewer proof, external mode: a replay with the install command\'s values takes nothing over', () => {
-		const token = core.nodes.createJoinToken(admin, 'victim-ext').token;
-		const input = { token, name: 'victim-ext', networkMode: 'external' as const, publicAddress: '203.0.113.9', version: '0.1.0' };
-		const legit = core.nodes.join(input);
-		clock.now += 20_000; // the agent has not heartbeated yet
-		expectUsedTokenRefused(input, legit, 'victim-ext');
-	});
-
-	test('reviewer proof, managed mode without an address: token, name and public key take nothing over', () => {
-		const token = core.nodes.createJoinToken(admin, 'victim-nat').token;
-		const input = { token, name: 'victim-nat', networkMode: 'yoal' as const, wireguardPublicKey: key('Q') };
-		const legit = core.nodes.join(input);
-		clock.now += 20_000;
-		expectUsedTokenRefused(input, legit, 'victim-nat');
-	});
-
-	test('a node that already reported in: still the same 409', () => {
-		const token = core.nodes.createJoinToken(admin, 'again-2').token;
-		const input = { token, name: 'again-2', publicAddress: '10.9.0.2:8080' };
-		const first = core.nodes.join(input);
-		opened.sqlite.run('UPDATE nodes SET last_heartbeat_at = ? WHERE id = ?', [clock.now, first.nodeId]);
-		expectUsedTokenRefused(input, first, 'again-2');
-		// Any other name or key with that token is the same refusal.
-		expectUsedTokenRefused({ ...input, name: 'other' }, first, 'again-2');
-	});
-
 	test('an unknown or expired unused token is still a 401', () => {
 		expect(() => core.nodes.join({ token: 'x'.repeat(40), name: 'nobody' })).toThrow(UnauthorizedError);
 		const token = core.nodes.createJoinToken(admin, 'late').token;

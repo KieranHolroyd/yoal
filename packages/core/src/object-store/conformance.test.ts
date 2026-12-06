@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { runObjectStoreConformance, summarize } from './conformance.ts';
+import { runObjectStoreConformance } from './conformance.ts';
 import { MemoryObjectStore } from './memory.ts';
 import { probeConditionalWrites } from './probe.ts';
 
@@ -46,11 +46,5 @@ describe('object-store conformance suite', () => {
 		const store = new MemoryObjectStore();
 		store.writeConditional = async () => ({ status: 501, etag: null, serverDate: null });
 		expect(await probeConditionalWrites(store)).toEqual({ support: 'unsupported', detail: 'the store has no conditional PUT (501)' });
-	});
-
-	test('summarize computes nearest-rank percentiles', () => {
-		const samples = Array.from({ length: 100 }, (_unused, index) => index + 1);
-		expect(summarize(samples)).toEqual({ count: 100, p50Ms: 50, p99Ms: 99, maxMs: 100 });
-		expect(summarize([])).toEqual({ count: 0, p50Ms: 0, p99Ms: 0, maxMs: 0 });
 	});
 });

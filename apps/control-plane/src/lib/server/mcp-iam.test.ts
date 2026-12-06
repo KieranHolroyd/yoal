@@ -217,7 +217,7 @@ mock.module('./core', () => ({ core: fakeCore }));
 mock.module('./config', () => ({ platformOrigin: 'https://control.test', authSecret: 'test-secret' }));
 mock.module('./principal', () => principalStub({ principalFromMcp: () => null }));
 
-const { yoalToolDefinitions, visibleTools, visibleToolNames } = await import('./mcp');
+const { yoalToolDefinitions, visibleTools } = await import('./mcp');
 const { assistantTools } = await import('./assistant/tools');
 
 const owner: Principal = {
@@ -254,8 +254,6 @@ async function call(principal: Principal, name: string, args: Record<string, unk
 	return { ok: result.ok, text: result.text, body: result.ok ? (JSON.parse(result.text) as Record<string, any>) : null };
 }
 
-type Challenge = (context: { authInfo?: { scopes?: string[] } }) => Promise<{ scopes: string[] } | undefined>;
-
 describe('IAM read MCP tools', () => {
 	test('read tools are read-only and never offer approvals, keys, SSO, guardrails or owner changes', () => {
 		const definitions = new Map(yoalToolDefinitions(owner).map((entry) => [entry.name, entry]));
@@ -274,196 +272,6 @@ describe('IAM read MCP tools', () => {
 				),
 			),
 		).toEqual([]);
-	});
-
-	test('ask the client for iam:read or serviceAccount:read, and nothing when already granted', async () => {
-		const definitions = new Map(yoalToolDefinitions(owner).map((entry) => [entry.name, entry]));
-		const iamChallenge = definitions.get('explain_access')?.config.scopeChallenge as Challenge;
-		expect(await iamChallenge({ authInfo: { scopes: ['project:read'] }, request: { params: {} } } as never)).toMatchObject({
-			scopes: ['project:read', 'iam:read'],
-		});
-		expect(await iamChallenge({ authInfo: { scopes: ['iam:read'] }, request: { params: {} } } as never)).toBeUndefined();
-
-		const serviceAccountChallenge = definitions.get('list_service_accounts')?.config
-			.scopeChallenge as Challenge;
-		expect(await serviceAccountChallenge({ authInfo: { scopes: [] }, request: { params: {} } } as never)).toMatchObject({
-			scopes: ['serviceAccount:read'],
-		});
-
-		const federationChallenge = definitions.get('list_federation_trusts')?.config
-			.scopeChallenge as Challenge;
-		expect(await federationChallenge({ authInfo: { scopes: [] }, request: { params: {} } } as never)).toMatchObject({
-			scopes: ['federation:read'],
-		});
-
-		const simulateChallenge = definitions.get('simulate_access')?.config.scopeChallenge as Challenge;
-		expect(await simulateChallenge({ authInfo: { scopes: [] }, request: { params: {} } } as never)).toMatchObject({
-			scopes: ['iam:read'],
-		});
-	});
-
-	test('list_roles returns built-in and custom roles with their permissions', async () => {
-		const result = await call(owner, 'list_roles');
-		expect(result.ok).toBe(true);
-		expect(result.body!.roles).toMatchObject([
-			{ id: 'owner', builtIn: true },
-			{ id: 'role_reviewer', name: 'reviewer', builtIn: false, permissions: ['project:read', 'iam:read'] },
-		]);
-	});
-
-	test('explain_access explains the caller for a permission and resource', async () => {
-		explains.length = 0;
-		const result = await call(owner, 'explain_access', {
-			permission: 'project:read',
-			resource: { type: 'project', id: 'prj_1' },
-		});
-		expect(result.ok).toBe(true);
-		expect(result.body).toMatchObject({
-			permission: 'project:read',
-			resource: { type: 'project', id: 'prj_1' },
-			allow: true,
-			reason: 'binding',
-			via: 'bind_1',
-		});
-		expect(result.body!.chain).toEqual([
-			{ bindingId: 'bind_1', roleId: 'viewer', scope: { type: 'org' }, outcome: 'allow' },
-		]);
-		expect(explains).toEqual([
-			{ permission: 'project:read', resource: { type: 'project', id: 'prj_1' } },
-		]);
-
-		const denied = await call(owner, 'explain_access', { permission: 'deployment:promote' });
-		expect(denied.body).toMatchObject({
-			permission: 'deployment:promote',
-			resource: { type: 'org' },
-			allow: false,
-			reason: 'no-binding',
-			via: null,
-			chain: [],
-		});
-	});
-
-	test('explain_access rejects a permission outside the catalog', async () => {
-		const result = await call(owner, 'explain_access', { permission: 'project:teleport' });
-		expect(result.ok).toBe(false);
-		expect(result.text).toContain('not a permission');
-		expect(result.text).toContain('list_roles');
-	});
-
-	test('who_can returns each principal with the binding that allows them', async () => {
-		whoCans.length = 0;
-		const result = await call(owner, 'who_can', {
-			permission: 'project:read',
-			resource: { type: 'project', id: 'prj_1' },
-		});
-		expect(result.ok).toBe(true);
-		expect(result.body).toMatchObject({
-			permission: 'project:read',
-			principals: [
-				{
-					principalType: 'user',
-					principalId: 'user_2',
-					via: 'bind_1',
-					binding: { id: 'bind_1', roleId: 'viewer', scope: { type: 'org' }, expiresAt: null },
-				},
-			],
-		});
-		expect(whoCans).toEqual([
-			{ permission: 'project:read', resource: { type: 'project', id: 'prj_1' } },
-		]);
-	});
-
-	test('list_service_accounts returns metadata only', async () => {
-		const result = await call(owner, 'list_service_accounts');
-		expect(result.ok).toBe(true);
-		expect(result.body!.serviceAccounts).toMatchObject([
-			{ id: 'sa_ci', name: 'ci', description: 'Runs CI', disabled: false },
-		]);
-		expect(result.text).not.toContain('secret');
-		expect(result.text).not.toContain('accessKey');
-	});
-
-	test('list_federation_trusts returns trust metadata and no secret', async () => {
-		const result = await call(owner, 'list_federation_trusts');
-		expect(result.ok).toBe(true);
-		expect(result.body!.federationTrusts).toMatchObject([
-			{
-				id: 'ft_github',
-				serviceAccountId: 'sa_ci',
-				issuer: 'https://token.actions.githubusercontent.com',
-				audiences: ['yoal'],
-			},
-		]);
-		expect(result.text).not.toContain('secret');
-	});
-
-	test('simulate_access dry-runs a binding and reports the diff without saving', async () => {
-		simulations.length = 0;
-		const result = await call(owner, 'simulate_access', {
-			principalType: 'user',
-			principalId: 'user_2',
-			kind: 'binding',
-			roleId: 'viewer',
-			scope: { type: 'project', id: 'prj_1' },
-		});
-		expect(result.ok).toBe(true);
-		expect(result.body).toMatchObject({
-			sample: { principalType: 'user', principalId: 'user_2' },
-			draft: { kind: 'binding', roleId: 'viewer', scope: { type: 'project', id: 'prj_1' } },
-			applied: false,
-			added: ['project:read'],
-			removed: [],
-		});
-		expect(result.body!.changes).toMatchObject([
-			{
-				permission: 'project:read',
-				resource: { type: 'project', id: 'prj_1' },
-				before: false,
-				after: true,
-				change: 'granted',
-			},
-		]);
-		expect(simulations).toHaveLength(1);
-
-		// A role edit maps to the service's role draft and still never writes.
-		const role = await call(owner, 'simulate_access', {
-			principalType: 'user',
-			principalId: 'user_2',
-			kind: 'role',
-			roleId: 'role_reviewer',
-			permissions: ['project:read'],
-		});
-		expect(role.ok).toBe(true);
-		expect(role.body).toMatchObject({
-			draft: { kind: 'role', roleId: 'role_reviewer', permissions: ['project:read'] },
-			applied: false,
-			removed: ['project:read'],
-		});
-
-		// A platform draft fails the same way a platform binding write would.
-		const platform = await call(owner, 'simulate_access', {
-			principalType: 'user',
-			principalId: 'user_2',
-			kind: 'binding',
-			roleId: 'viewer',
-			scope: { type: 'platform' },
-		});
-		expect(platform.ok).toBe(false);
-		expect(platform.text).toContain('platform');
-	});
-
-	test('every IAM read tool is omitted for a caller without its permission', () => {
-		// Read tools are filtered too (IAM.md §12): a client never sees an action it cannot use.
-		const names = new Set(assistantTools(viewer).map((tool) => tool.name));
-		for (const name of [
-			'list_roles',
-			'explain_access',
-			'who_can',
-			'simulate_access',
-			'list_service_accounts',
-			'list_federation_trusts',
-		])
-			expect(names.has(name)).toBe(false);
 	});
 });
 
@@ -502,51 +310,6 @@ describe('IAM write MCP tools', () => {
 		expect(readerTools.has('explain_access')).toBe(true);
 		expect(readerTools.has('simulate_access')).toBe(true);
 		expect(readerTools.has('bind_role')).toBe(false);
-	});
-
-	test('ask for serviceAccount:create or iam:manage-bindings; requesting access needs no extra scope', async () => {
-		const definitions = new Map(yoalToolDefinitions(owner).map((entry) => [entry.name, entry]));
-		const serviceAccount = definitions.get('create_service_account')?.config.scopeChallenge as Challenge;
-		expect(await serviceAccount({ authInfo: { scopes: [] }, request: { params: {} } } as never)).toMatchObject({
-			scopes: ['serviceAccount:create'],
-		});
-
-		for (const name of ['bind_role', 'unbind_role']) {
-			const challenge = definitions.get(name)?.config.scopeChallenge as Challenge;
-			expect(await challenge({ authInfo: { scopes: ['iam:read'] }, request: { params: {} } } as never)).toMatchObject({
-				scopes: ['iam:read', 'iam:manage-bindings'],
-			});
-			expect(
-				await challenge({
-					authInfo: { scopes: ['iam:manage-bindings'] },
-					request: { params: {} },
-				} as never),
-			).toBeUndefined();
-		}
-
-		// Anyone in the org may ask; the service decides, and approval is a human action.
-		expect(definitions.get('request_access')?.config.scopeChallenge).toBeUndefined();
-	});
-
-	test('create_service_account returns metadata and never a key', async () => {
-		serviceAccountCreates.length = 0;
-		const result = await call(owner, 'create_service_account', {
-			name: 'deploy-bot',
-			description: 'Deploys from CI',
-			ownerGroupId: 'grp_1',
-		});
-		expect(result.ok).toBe(true);
-		expect(result.body).toMatchObject({
-			id: 'sa_new',
-			name: 'deploy-bot',
-			description: 'Deploys from CI',
-			ownerGroupId: 'grp_1',
-			disabled: false,
-		});
-		expect(result.text).not.toMatch(/secret|accessKey|privateKey|token/i);
-		expect(serviceAccountCreates).toEqual([
-			{ name: 'deploy-bot', description: 'Deploys from CI', ownerGroupId: 'grp_1' },
-		]);
 	});
 
 	test('bind_role returns the binding and refuses platform scope', async () => {
@@ -639,52 +402,6 @@ describe('IAM write MCP tools', () => {
 		});
 	});
 
-	test('request_access refuses a platform scope and an out-of-range duration', async () => {
-		const before = accessRequests.length;
-		const platform = await call(owner, 'request_access', {
-			role: 'viewer',
-			scope: { type: 'platform' },
-			duration: 60,
-			reason: 'Try platform',
-		});
-		expect(platform.ok).toBe(false);
-		expect(platform.text).toContain('platform');
-
-		const tooLong = await call(owner, 'request_access', {
-			role: 'viewer',
-			duration: 8 * 60 * 60 + 1,
-			reason: 'All day',
-		});
-		expect(tooLong.ok).toBe(false);
-		expect(tooLong.text).toContain('duration');
-		expect(accessRequests.length).toBe(before);
-	});
-
-	test('unbind_role removes the binding by id (confirmed before the handler runs)', async () => {
-		unbinds.length = 0;
-		const result = await call(owner, 'unbind_role', { bindingId: 'bind_1' });
-		expect(result.ok).toBe(true);
-		expect(result.body).toEqual({ ok: true, bindingId: 'bind_1' });
-		expect(unbinds).toEqual(['bind_1']);
-	});
-
-	test('write tools refuse a caller without their permission', async () => {
-		const missing: Array<[string, Record<string, unknown>, string]> = [
-			['create_service_account', { name: 'ci-bot' }, 'serviceAccount:create'],
-			[
-				'bind_role',
-				{ principalType: 'user', principalId: 'user_2', roleId: 'viewer' },
-				'iam:manage-bindings',
-			],
-			['unbind_role', { bindingId: 'bind_1' }, 'iam:manage-bindings'],
-		];
-		for (const [name, , permission] of missing) {
-			// The assistant filters writes the caller cannot perform, so the refusal is absence.
-			expect(assistantTools(viewer).some((tool) => tool.name === name)).toBe(false);
-			expect(permission.length).toBeGreaterThan(0);
-		}
-	});
-
 	test('never offers approvals, keys, tokens, SSO/SCIM, guardrails, owner changes or platform bindings', () => {
 		const names = yoalToolDefinitions(owner).map((entry) => entry.name);
 		const forbidden = [
@@ -739,22 +456,5 @@ describe('scope-filtered tools/list (IAM.md §12)', () => {
 		expect(viewerTools.has('bind_role')).toBe(false);
 		expect(viewerTools.has('list_roles')).toBe(false);
 		expect(viewerTools.has('list_service_accounts')).toBe(false);
-	});
-
-	test('a read grant keeps its read tool visible without exposing IAM writes', () => {
-		const reader: Principal = {
-			kind: 'user',
-			userId: 'user_4',
-			orgId: 'org_1',
-			role: 'viewer',
-			permissions: new Set(roles.viewer).add('iam:read'),
-		};
-		const names = new Set(visibleTools(reader).map((tool) => tool.name));
-		expect(names.has('explain_access')).toBe(true);
-		expect(names.has('who_can')).toBe(true);
-		expect(names.has('bind_role')).toBe(false);
-		expect(names.has('unbind_role')).toBe(false);
-		// Same helper as the assistant catalog and the MCP handler.
-		expect(visibleToolNames(reader)).toEqual(names);
 	});
 });

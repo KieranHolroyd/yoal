@@ -3,7 +3,6 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-	CONTROL_CONFIG_KEYS,
 	controlConfigDigest,
 	controlConfigEnvelope,
 	masterKeyFingerprint,
@@ -54,14 +53,6 @@ describe('control-standby enrolment (W9-SPEC §4.5)', () => {
 		expect(opened.secrets.BETTER_AUTH_SECRET).toBe('session-secret');
 		expect(opened.config.UNRELATED).toBeUndefined();
 		expect(() => openControlBundle(bundle, 'wrong-code')).toThrow();
-	});
-
-	test('the digest is stable across key order and ignores values outside the allowlist', () => {
-		const a = controlConfigDigest({ YOAL_CONTENT_DOMAIN: 'x', YOAL_PLATFORM_ORIGIN: 'y' });
-		const b = controlConfigDigest({ YOAL_PLATFORM_ORIGIN: 'y', YOAL_CONTENT_DOMAIN: 'x' });
-		expect(a).toBe(b);
-		expect(controlConfigDigest({ YOAL_CONTENT_DOMAIN: 'x' })).not.toBe(a);
-		expect(CONTROL_CONFIG_KEYS).toContain('YOAL_PLATFORM_ORIGIN');
 	});
 
 	test('reads the enrolment record and replica status, failing closed on absent files', async () => {

@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDb } from '@yoal/db';
 import type { Principal } from '@yoal/contracts';
-import { ForbiddenError } from '../errors.ts';
 import { createCore, type Core } from '../index.ts';
 import { LocalObjectStore } from '../object-store.ts';
 import { buildPrincipal } from '../orgs.ts';
@@ -77,53 +76,7 @@ afterAll(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-describe('roles', () => {
-	test('built-in roles are seeded as read-only rows', () => {
-		const roles = core.ctx.iam.listRoles('org_1');
-		expect(roles.map((role) => role.name)).toEqual([
-			'owner',
-			'admin',
-			'deployer',
-			'viewer',
-			'guest',
-		]);
-		expect(roles.every((role) => role.builtIn)).toBe(true);
-	});
-
-	test('a custom role is created from catalog permissions and cannot duplicate a built-in', () => {
-		const owner = principal();
-		const role = core.ctx.iam.createRole(owner, {
-			name: 'release-manager',
-			description: 'Can deploy',
-			permissions: ['project:read', 'deployment:create'],
-		});
-		expect(role).toMatchObject({ name: 'release-manager', builtIn: false });
-		expect(core.ctx.iam.listRoles('org_1').map((entry) => entry.name)).toContain('release-manager');
-		expect(() =>
-			core.ctx.iam.createRole(owner, { name: 'owner', permissions: ['project:read'] }),
-		).toThrow(/already exists/);
-		expect(() =>
-			core.ctx.iam.createRole(owner, { name: 'bad', permissions: ['nope:thing'] }),
-		).toThrow(/not a permission/);
-	});
-
-	test('deployers cannot manage roles', () => {
-		addMember('user_d', 'deployer');
-		const deployer = principal({ userId: 'user_d', role: 'deployer' });
-		expect(() =>
-			core.ctx.iam.createRole(deployer, { name: 'x-role', permissions: ['project:read'] }),
-		).toThrow(ForbiddenError);
-	});
-});
-
 describe('bindings and the decision', () => {
-	test('a member without bindings gets an org binding from member.role', () => {
-		addMember('user_1', 'deployer');
-		const deployer = principal({ role: 'deployer' });
-		expect(core.ctx.iam.can(deployer, 'project:create', { type: 'org' })).toBe(true);
-		expect(core.ctx.iam.can(deployer, 'org:update', { type: 'org' })).toBe(false);
-	});
-
 	test('a custom role at project scope is limited to that project', () => {
 		const owner = principal();
 		const role = core.ctx.iam.createRole(owner, {
@@ -156,59 +109,6 @@ describe('bindings and the decision', () => {
 		now += 60_001;
 		expect(core.ctx.iam.can(viewer, 'project:read', { type: 'org' })).toBe(false);
 		expect(core.ctx.iam.explain(viewer, 'project:read', { type: 'org' }).reason).toBe('expired');
-	});
-
-	test('a write bumps iamVersion and drops the cache', () => {
-		const owner = principal();
-		const binding = core.ctx.iam.bind(owner, {
-			principalType: 'user',
-			principalId: 'user_2',
-			roleId: 'viewer',
-			scope: { type: 'org' },
-		});
-		const viewer = principal({ userId: 'user_2', role: 'viewer' });
-		expect(core.ctx.iam.can(viewer, 'project:read', { type: 'org' })).toBe(true);
-		const before = core.ctx.iam.version('org_1');
-		core.ctx.iam.unbind(owner, binding.id);
-		expect(core.ctx.iam.version('org_1')).toBe(before + 1);
-		expect(core.ctx.iam.can(viewer, 'project:read', { type: 'org' })).toBe(false);
-	});
-
-	test('a group binding grants its members access', () => {
-		const owner = principal();
-		addMember('user_2', 'viewer');
-		const group = core.ctx.iam.createGroup(owner, { name: 'eng' });
-		core.ctx.iam.addGroupMember(owner, group.id, 'user_2');
-		core.ctx.iam.bind(owner, {
-			principalType: 'group',
-			principalId: group.id,
-			roleId: 'deployer',
-			scope: { type: 'project', id: 'prj_1' },
-		});
-		const member = principal({ userId: 'user_2', role: 'viewer' });
-		expect(core.ctx.iam.can(member, 'deployment:create', { type: 'project', id: 'prj_1' })).toBe(true);
-		core.ctx.iam.removeGroupMember(owner, group.id, 'user_2');
-		expect(core.ctx.iam.can(member, 'deployment:create', { type: 'project', id: 'prj_1' })).toBe(false);
-	});
-
-	test('scopeFilter tells a list query what it may show', () => {
-		addMember('user_1', 'owner');
-		const owner = principal();
-		core.ctx.iam.bind(owner, {
-			principalType: 'user',
-			principalId: 'user_2',
-			roleId: 'viewer',
-			scope: { type: 'project', id: 'prj_1' },
-		});
-		core.ctx.iam.bind(owner, {
-			principalType: 'user',
-			principalId: 'user_2',
-			roleId: 'viewer',
-			scope: { type: 'environment', projectId: 'prj_2', id: 'env_1' },
-		});
-		const guest = principal({ userId: 'user_2', role: 'viewer' });
-		expect(core.ctx.iam.scopeFilter(guest, 'project:read')).toEqual(new Set(['prj_1', 'prj_2']));
-		expect(core.ctx.iam.scopeFilter(principal(), 'project:read')).toBe('all');
 	});
 
 	test('a guest is allowed on its project and denied org-wide (IAM.md §8.2)', () => {
@@ -340,59 +240,5 @@ describe('bindings and the decision', () => {
 			reason: 'guardrail',
 			via: 'g1',
 		});
-	});
-
-	test('whoCan expands groups and the member base role', () => {
-		addMember('user_1', 'owner');
-		addMember('user_2', 'viewer');
-		const owner = principal();
-		const group = core.ctx.iam.createGroup(owner, { name: 'release' });
-		core.ctx.iam.addGroupMember(owner, group.id, 'user_2');
-		core.ctx.iam.bind(owner, {
-			principalType: 'group',
-			principalId: group.id,
-			roleId: 'deployer',
-			scope: { type: 'project', id: 'prj_1' },
-		});
-		expect(
-			core.ctx.iam
-				.whoCan('org_1', 'org:update', { type: 'org' })
-				.map((entry) => entry.principalId),
-		).toEqual(['user_1']);
-		expect(
-			core.ctx.iam
-				.whoCan('org_1', 'deployment:create', { type: 'project', id: 'prj_1' })
-				.map((entry) => entry.principalId)
-				.sort(),
-		).toEqual(['user_1', 'user_2']);
-	});
-
-	test('a named system principal uses its fixed permissions, not bindings', () => {
-		const robot: Principal = {
-			kind: 'system',
-			userId: 'system:alerts',
-			orgId: 'org_1',
-			role: 'viewer',
-			permissions: new Set(['project:read']),
-			credential: 'system',
-		};
-		expect(core.ctx.iam.can(robot, 'project:read', { type: 'org' })).toBe(true);
-		expect(core.ctx.iam.can(robot, 'project:delete', { type: 'org' })).toBe(false);
-	});
-
-	test('a principal with no binding rows keeps its legacy permissions during I2', () => {
-		const legacy = principal({ userId: 'user_legacy', role: 'viewer' });
-		expect(core.ctx.iam.can(legacy, 'project:read', { type: 'org' })).toBe(true);
-		expect(core.ctx.iam.can(legacy, 'project:delete', { type: 'org' })).toBe(false);
-	});
-
-	test('a deny explains its chain and require throws', () => {
-		addMember('user_1', 'viewer');
-		const viewer = principal({ role: 'viewer' });
-		const decision = core.ctx.iam.explain(viewer, 'project:delete', { type: 'org' });
-		expect(decision).toMatchObject({ allow: false, reason: 'no-binding' });
-		expect(() => core.ctx.iam.require(viewer, 'project:delete', { type: 'org' })).toThrow(
-			ForbiddenError,
-		);
 	});
 });

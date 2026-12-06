@@ -27,7 +27,7 @@ import { formatValue } from '../../dashboards/_lib/units.js';
 /**
  * Pure helpers for the alerts pages (docs/ALERTS.md, D108): rule drafts with the contract's
  * defaults, threshold units, the one-line query summary, durations and label display. No Svelte
- * imports, so `rules.test.ts` runs under `bun test`.
+ * imports.
  */
 
 /** The contract's defaults (`alertRuleInputSchema`), with a usable starter query. */

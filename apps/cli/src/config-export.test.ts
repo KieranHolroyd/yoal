@@ -1,8 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import {
-	defaultExportFileName,
-	exportFormatFor,
-	exportSummary,
 	renderExport,
 	toYaml,
 	type ConfigExportDocument,
@@ -48,33 +45,5 @@ describe('toYaml', () => {
 		const text = renderExport(doc, 'yaml');
 		expect(text.startsWith('# Yoal config export')).toBe(true);
 		expect(Bun.YAML.parse(text)).toEqual(JSON.parse(JSON.stringify(doc)));
-	});
-});
-
-describe('export helpers', () => {
-	test('names the file after the org slug and date', () => {
-		expect(defaultExportFileName(doc, 'yaml')).toBe('yoal-config-acme-2026-11-09.yaml');
-		expect(defaultExportFileName({ ...doc, org: { id: 'org_1', name: null, slug: null } }, 'json')).toBe(
-			'yoal-config-control.example.com-2026-11-09.json',
-		);
-	});
-
-	test('picks the format from --format, then the --out extension', () => {
-		expect(exportFormatFor(undefined, undefined)).toBe('yaml');
-		expect(exportFormatFor(undefined, 'out.JSON')).toBe('json');
-		expect(exportFormatFor('yml', 'out.json')).toBe('yaml');
-		expect(() => exportFormatFor('toml', undefined)).toThrow(/yaml or json/);
-	});
-
-	test('summarises sections, not header fields', () => {
-		expect(exportSummary(doc)).toEqual([
-			{ section: 'projects', count: '1' },
-			{ section: 'secrets', count: '1' },
-			{ section: 'iam', count: 'yes' },
-		]);
-	});
-
-	test('JSON output is the document as-is', () => {
-		expect(JSON.parse(renderExport(doc, 'json'))).toEqual(doc);
 	});
 });

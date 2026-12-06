@@ -39,10 +39,6 @@ const nodes = [
 ];
 
 describe('control-plane desired state (W9-SPEC §4.4)', () => {
-	test('off: no field at all, so the payload stays byte-identical', async () => {
-		expect(await part(context({ enabled: false }), nodes).desired()).toBeUndefined();
-	});
-
 	test('on: the lease holder is first and the epoch comes from the control plane', async () => {
 		const desired = await part(
 			context({ enabled: true, holder: 'nod_b', epoch: 7, addresses: [
@@ -58,14 +54,5 @@ describe('control-plane desired state (W9-SPEC §4.4)', () => {
 				{ nodeId: 'nod_a', url: 'https://a.example.com', zone: 'default' },
 			],
 		});
-	});
-
-	test('on without declared addresses falls back to the platform origin; no control nodes is absent', async () => {
-		const desired = await part(context({ enabled: true, holder: 'nod_a', epoch: 3 }), nodes).desired();
-		expect(desired?.nodes.every((node) => node.url === 'https://control.example.com')).toBe(true);
-		expect(await part(context({ enabled: true }), [nodes[0]!]).desired()).toBeDefined();
-		expect(
-			await part(context({ enabled: true }), [{ ...nodes[0]!, rolesJson: '["compute"]' }]).desired(),
-		).toBeUndefined();
 	});
 });

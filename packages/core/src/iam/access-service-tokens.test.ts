@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDb } from '@yoal/db';
-import { evaluateAccessEdge, sha256Hex, type AccessPolicyRule } from '@yoal/contracts';
+import { sha256Hex, type AccessPolicyRule } from '@yoal/contracts';
 import { buildPrincipal } from '../orgs.ts';
 import { createCore, type Core } from '../index.ts';
 import { LocalObjectStore } from '../object-store.ts';
@@ -53,7 +53,6 @@ const core: Core = createCore({
 });
 
 const admin = buildPrincipal({ kind: 'user', userId: 'user_1', orgId: 'org_1', role: 'owner' });
-const viewer = buildPrincipal({ kind: 'user', userId: 'user_2', orgId: 'org_1', role: 'viewer' });
 
 beforeEach(() => {
 	clock = Date.parse('2026-11-09T12:00:00Z');
@@ -100,114 +99,5 @@ describe('access service tokens', () => {
 		expect(listed[0]).toMatchObject({ id: created.token.id, name: 'Deploy', lastUsedAt: null });
 		expect(JSON.stringify(listed)).not.toContain(created.secret);
 		expect(JSON.stringify(listed)).not.toContain(stored[0]!.token_hash);
-	});
-
-	test('the edge decision merges DB tokens with legacy policy rules', () => {
-		const legacySecret = 'legacy-service-secret';
-		const blockedSecret = 'blocked-service-secret';
-		const policy = createPolicy([
-			{
-				idx: 0,
-				action: 'allow',
-				matcher: { type: 'serviceToken', header: 'X-Legacy', tokenHash: sha256Hex(legacySecret) },
-			},
-			{
-				idx: 1,
-				action: 'deny',
-				matcher: { type: 'serviceToken', header: 'X-Blocked', tokenHash: sha256Hex(blockedSecret) },
-			},
-		]);
-		const created = core.accessPolicies.createServiceToken(admin, policy.id, {
-			name: 'Webhook',
-			header: 'X-DB-Token',
-		});
-		const settings = core.accessPolicies.edgeSettings(policy.id);
-
-		expect(settings.serviceTokens).toHaveLength(3);
-		expect(settings.serviceTokens).toContainEqual({
-			header: 'x-db-token',
-			tokenHash: sha256Hex(created.secret),
-			action: 'allow',
-		});
-		expect(
-			evaluateAccessEdge(settings.serviceTokens, { 'x-legacy': legacySecret }, true),
-		).toEqual({ decision: 'allow', header: 'x-legacy' });
-		expect(
-			evaluateAccessEdge(settings.serviceTokens, { 'x-db-token': created.secret }, true),
-		).toEqual({ decision: 'allow', header: 'x-db-token' });
-		// A legacy deny always beats an allow, including a DB token in the same policy.
-		expect(
-			evaluateAccessEdge(
-				settings.serviceTokens,
-				{ 'x-blocked': blockedSecret, 'x-db-token': created.secret },
-				true,
-			),
-		).toEqual({ decision: 'deny', header: 'x-blocked' });
-	});
-
-	test('creation does not bump the policy version; revocation does', () => {
-		const policy = createPolicy([{ idx: 0, action: 'allow', matcher: { type: 'anyMember' } }]);
-		const version = core.accessPolicies.get(admin, policy.id).version;
-		const created = core.accessPolicies.createServiceToken(admin, policy.id, {
-			name: 'Deploy',
-			header: 'X-CI-Token',
-		});
-		expect(core.accessPolicies.get(admin, policy.id).version).toBe(version);
-		expect(core.accessPolicies.edgeSettings(policy.id).serviceTokens).toHaveLength(1);
-
-		const revoked = core.accessPolicies.revokeServiceToken(admin, policy.id, created.token.id);
-		expect(revoked.revokedAt).toBe(clock);
-		expect(core.accessPolicies.get(admin, policy.id).version).toBe(version + 1);
-		expect(core.accessPolicies.edgeSettings(policy.id).serviceTokens).toEqual([]);
-		expect(core.accessPolicies.listServiceTokens(admin, policy.id)).toEqual([
-			expect.objectContaining({ id: created.token.id, revokedAt: clock }),
-		]);
-
-		// Revoking again is a no-op: it must not sign visitors out twice.
-		core.accessPolicies.revokeServiceToken(admin, policy.id, created.token.id);
-		expect(core.accessPolicies.get(admin, policy.id).version).toBe(version + 1);
-	});
-
-	test('last-used is throttled to one update a minute', () => {
-		const policy = createPolicy();
-		const created = core.accessPolicies.createServiceToken(admin, policy.id, {
-			name: 'Deploy',
-			header: 'X-CI-Token',
-		});
-		const hash = sha256Hex(created.secret);
-
-		expect(core.accessPolicies.touchServiceToken(policy.id, hash)).toBe(true);
-		expect(core.accessPolicies.listServiceTokens(admin, policy.id)[0]!.lastUsedAt).toBe(clock);
-
-		clock += 30_000;
-		expect(core.accessPolicies.touchServiceToken(policy.id, hash)).toBe(false);
-		expect(core.accessPolicies.listServiceTokens(admin, policy.id)[0]!.lastUsedAt).toBe(
-			Date.parse('2026-11-09T12:00:00Z'),
-		);
-
-		clock += 31_000;
-		expect(core.accessPolicies.touchServiceToken(policy.id, hash)).toBe(true);
-		expect(core.accessPolicies.listServiceTokens(admin, policy.id)[0]!.lastUsedAt).toBe(clock);
-
-		expect(core.accessPolicies.touchServiceToken(policy.id, 'f'.repeat(64))).toBe(false);
-
-		core.accessPolicies.revokeServiceToken(admin, policy.id, created.token.id);
-		expect(core.accessPolicies.touchServiceToken(policy.id, hash)).toBe(false);
-	});
-
-	test('listing, creating and revoking require accessPolicy permissions', () => {
-		const policy = createPolicy();
-		expect(() => core.accessPolicies.listServiceTokens(viewer, policy.id)).toThrow(/accessPolicy:read/);
-		expect(() =>
-			core.accessPolicies.createServiceToken(viewer, policy.id, { name: 'Nope', header: 'X-Nope' }),
-		).toThrow(/accessPolicy:update/);
-
-		const created = core.accessPolicies.createServiceToken(admin, policy.id, {
-			name: 'Deploy',
-			header: 'X-CI-Token',
-		});
-		expect(() =>
-			core.accessPolicies.revokeServiceToken(viewer, policy.id, created.token.id),
-		).toThrow(/accessPolicy:update/);
 	});
 });

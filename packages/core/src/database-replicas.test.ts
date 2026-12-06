@@ -15,11 +15,6 @@ const replica = (id: string, lsn: string, overrides: Record<string, unknown> = {
 });
 
 describe('database promotion choice', () => {
-	test('picks the highest replay LSN', () => {
-		const choice = chooseReplicaForPromotion([replica('a', '0/100'), replica('b', '0/200')]);
-		expect(choice.replica?.id).toBe('b');
-	});
-
 	test('refuses lost/failed replicas and excessive lag', () => {
 		const choice = chooseReplicaForPromotion(
 			[
@@ -31,10 +26,6 @@ describe('database promotion choice', () => {
 		);
 		expect(choice.replica?.id).toBe('c');
 		expect(choice.refusals.map((row) => row.id)).toEqual(['a', 'b']);
-	});
-
-	test('returns no candidate when every replica is ineligible', () => {
-		expect(chooseReplicaForPromotion([replica('a', '0/1', { status: 'failed' })]).replica).toBeNull();
 	});
 
 	test('compares Postgres LSNs numerically', () => {

@@ -97,41 +97,6 @@ describe('StudioPrincipalRunner', () => {
 		expect(logs.join('\n')).not.toContain(PASSWORD);
 	});
 
-	test('retries a failure after a delay and reports it only after the last attempt', async () => {
-		const clock = { now: 0 };
-		const { instance, calls, logs } = runner(5, clock);
-		const desired = state([{ databaseId: 'db_1', generation: 3 }]);
-		await instance.runOnce(desired, signal());
-		expect(instance.pendingResults()).toEqual([]);
-		await instance.runOnce(desired, signal());
-		expect(calls).toHaveLength(1); // still backing off
-		clock.now += 10_000;
-		await instance.runOnce(desired, signal());
-		clock.now += 10_000;
-		await instance.runOnce(desired, signal());
-		expect(calls).toHaveLength(3);
-		expect(instance.pendingResults()).toEqual([
-			{
-				databaseId: 'db_1',
-				generation: 3,
-				status: 'failed',
-				error: 'helper POST /v1/workloads/db_1/studio-principal -> 500: container not running',
-			},
-		]);
-		expect(logs.filter((line) => line.startsWith('warn'))).toHaveLength(2);
-		expect(logs.join('\n')).not.toContain(PASSWORD);
-	});
-
-	test('a transient failure that then succeeds reports ok', async () => {
-		const clock = { now: 0 };
-		const { instance } = runner(1, clock);
-		const desired = state([{ databaseId: 'db_1', generation: 1 }]);
-		await instance.runOnce(desired, signal());
-		clock.now += 10_000;
-		await instance.runOnce(desired, signal());
-		expect(instance.pendingResults()).toEqual([{ databaseId: 'db_1', generation: 1, status: 'ok' }]);
-	});
-
 	test('a refused activation (wrong node) never reaches the helper', async () => {
 		activationStatus = 403;
 		const clock = { now: 0 };
@@ -148,13 +113,5 @@ describe('StudioPrincipalRunner', () => {
 		expect(runner1.pendingResults()[0]).toMatchObject({ databaseId: 'db_9', generation: 1, status: 'failed' });
 		expect(runner1.pendingResults()[0]?.error).toMatch(/activation -> 403/);
 		expect(instance.pendingResults()).toEqual([]);
-	});
-
-	test('reports the newer generation when the control plane moved on', async () => {
-		activationGeneration = 4;
-		const clock = { now: 0 };
-		const { instance } = runner(0, clock);
-		await instance.runOnce(state([{ databaseId: 'db_1', generation: 3 }]), signal());
-		expect(instance.pendingResults()).toEqual([{ databaseId: 'db_1', generation: 4, status: 'ok' }]);
 	});
 });

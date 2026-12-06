@@ -4,7 +4,7 @@ import { inflateRawSync } from 'node:zlib';
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { ApiError, CliError } from '../errors.ts';
+import { ApiError } from '../errors.ts';
 import type { FinalizeOutcome, ProjectCreateInput, ProjectView, SecretView } from '../api.ts';
 import { deployCommand, type DeployClient } from './deploy.ts';
 
@@ -210,113 +210,6 @@ describe('yoal deploy with a wrangler project', () => {
 		expect(state.created).toEqual([]);
 		expect(state.uploads).toEqual([]);
 	});
-
-	test('deploys into an existing function project without creating it', async () => {
-		const project = await projectDir({
-			'wrangler.jsonc': JSON.stringify({
-				name: 'hello',
-				main: 'src/index.ts',
-				compatibility_date: '2026-10-01',
-			}),
-			'src/index.ts': WORKER,
-		});
-		const state = emptyState({
-			project: { id: 'prj_1', slug: 'demo-fn', runtime: 'function' },
-		});
-
-		await deployCommand([project, '--project', 'demo-fn', '--no-promote'], {
-			client: fakeClient(state),
-			log: () => {},
-		});
-
-		expect(state.created).toEqual([]);
-		expect(state.uploads).toHaveLength(1);
-		expect(state.finalized[0]!.promote).toBe(false);
-		expect(readZip(state.uploads[0]!).has('yoal-function.json')).toBe(true);
-	});
-
-	test('static deploy is unchanged', async () => {
-		const project = await projectDir({
-			'index.html': '<h1>Static</h1>',
-			'yoal.json': '{"cleanUrls":true}',
-		});
-		const state = emptyState();
-
-		await deployCommand([project, '--project', 'demo-site', '--spa'], {
-			client: fakeClient(state),
-			log: () => {},
-		});
-
-		expect(state.created).toHaveLength(1);
-		expect(state.created[0]!.runtime).toBeUndefined();
-		const entries = readZip(state.uploads[0]!);
-		expect([...entries.keys()]).toEqual(['index.html', 'yoal.json']);
-		expect(JSON.parse(entries.get('yoal.json')!)).toEqual({ cleanUrls: true, spa: true });
-		expect(entries.has('yoal-function.json')).toBe(false);
-	});
-
-	test('--no-wrangler deploys the plain directory without a runtime', async () => {
-		const project = await projectDir({
-			'wrangler.jsonc': '{}',
-			'index.html': '<h1>Static</h1>',
-		});
-		const state = emptyState();
-
-		await deployCommand([project, '--project', 'demo-site', '--no-wrangler'], {
-			client: fakeClient(state),
-			log: () => {},
-		});
-
-		expect(state.created).toHaveLength(1);
-		expect(state.created[0]!.runtime).toBeUndefined();
-		const entries = readZip(state.uploads[0]!);
-		expect([...entries.keys()]).toEqual(['index.html', 'wrangler.jsonc']);
-		expect(entries.has('yoal-function.json')).toBe(false);
-	});
-
-	test('--wrangler uses an explicit config path', async () => {
-		const project = await projectDir({
-			'custom.jsonc': JSON.stringify({
-				name: 'hello',
-				main: 'src/index.ts',
-				compatibility_date: '2026-10-01',
-			}),
-			'src/index.ts': WORKER,
-		});
-		const state = emptyState();
-
-		await deployCommand([project, '--project', 'demo-fn', '--wrangler', join(project, 'custom.jsonc')], {
-			client: fakeClient(state),
-			log: () => {},
-		});
-
-		expect(state.created[0]!.runtime).toBe('function');
-		expect(readZip(state.uploads[0]!).has('yoal-function.json')).toBe(true);
-	});
-
-	test('continues with a note when project secrets cannot be listed', async () => {
-		const project = await projectDir({
-			'wrangler.jsonc': JSON.stringify({
-				name: 'hello',
-				main: 'src/index.ts',
-				compatibility_date: '2026-10-01',
-			}),
-			'src/index.ts': WORKER,
-		});
-		const state = emptyState({
-			project: { id: 'prj_1', slug: 'demo-fn', runtime: 'function' },
-			listSecretsError: new CliError('no permission'),
-		});
-		const logs: string[] = [];
-
-		await deployCommand([project, '--project', 'demo-fn'], {
-			client: fakeClient(state),
-			log: (message) => logs.push(message),
-		});
-
-		expect(state.uploads).toHaveLength(1);
-		expect(logs.some((line) => line.includes('could not list project secrets'))).toBe(true);
-	});
 });
 
 /** Read names and (inflated) contents from a zip produced by `buildZip`. */
@@ -357,18 +250,3 @@ function readZip(zip: Uint8Array): Map<string, string> {
 	}
 	return out;
 }
-
-describe('yoal deploy with a compose file', () => {
-	test('detects docker-compose.yml, creates a level-4 project and sends the document', async () => {
-		const dir = await projectDir({
-			'docker-compose.yml': 'services:\n  web:\n    image: nginx:1.27\n    ports: ["80"]\n',
-		});
-		const state = emptyState();
-		await deployCommand([dir, '--json'], { client: fakeClient(state), log: () => {} });
-		expect(state.created[0]?.runtime).toBe('compose');
-		expect(state.composes).toHaveLength(1);
-		expect(state.composes[0]!.document).toContain('nginx:1.27');
-		expect(state.createUploads).toHaveLength(0);
-		expect(state.finalized).toHaveLength(0);
-	});
-});

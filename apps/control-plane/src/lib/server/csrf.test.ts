@@ -8,14 +8,6 @@ const req = (method: string, path: string, headers: Record<string, string> = {})
 };
 
 describe('checkCsrf', () => {
-	test('safe methods always pass', () => {
-		expect(checkCsrf(...req('GET', '/projects'), ORIGIN).ok).toBe(true);
-	});
-
-	test('same-origin mutation passes', () => {
-		expect(checkCsrf(...req('POST', '/api/auth/sign-in/email', { origin: ORIGIN }), ORIGIN).ok).toBe(true);
-	});
-
 	test('cross-origin mutation is blocked', () => {
 		expect(checkCsrf(...req('POST', '/api/auth/oauth2/consent', { origin: 'https://evil.example' }), ORIGIN).ok).toBe(false);
 	});

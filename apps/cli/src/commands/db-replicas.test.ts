@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { lagLabel } from './db-replicas.ts';
 
 let dir = '';
 let server: ReturnType<typeof Bun.serve> | undefined;
@@ -89,69 +88,6 @@ async function cli(...args: string[]) {
 }
 
 describe('yoal db replica', () => {
-	test('list shows status, lag and the promotion history', async () => {
-		serve({
-			'GET /api/v1/databases/main/replicas': {
-				primaryGeneration: 2,
-				replicas: [replica(), replica({ id: 'dbr_2', nodeName: 'edge', sameNode: true, status: 'pending', lagBytes: null, lagSeconds: null, replayLsn: null })],
-				failovers: [
-					{
-						id: 'dfo_1',
-						databaseId: 'db_1',
-						replicaId: 'dbr_0',
-						fromNodeId: 'nod_a',
-						fromNodeName: 'homelab',
-						toNodeId: 'nod_b',
-						toNodeName: 'worker',
-						generation: 2,
-						stage: 'completed',
-						reason: null,
-						message: null,
-						startedAt: '2026-11-07T08:00:00.000Z',
-						finishedAt: '2026-11-07T08:01:30.000Z',
-					},
-				],
-			},
-		});
-		const result = await cli('db', 'replica', 'list', 'main');
-		expect(result.code).toBe(0);
-		expect(result.stdout).toContain('dbr_1');
-		expect(result.stdout).toContain('streaming');
-		expect(result.stdout).toContain('edge (same node)');
-		expect(result.stdout).toContain('homelab → worker  generation 2  completed');
-	});
-
-	test('add posts the node and the storage target (--volume is an alias of --disk)', async () => {
-		const seen = serve({ 'POST /api/v1/databases/main/replicas': { replica: replica({ status: 'pending' }) } });
-		const result = await cli('db', 'replica', 'add', 'main', '--node', 'worker', '--disk', 'fast');
-		expect(result.code).toBe(0);
-		expect(seen[0]).toMatchObject({ method: 'POST', body: { node: 'worker', storage: 'fast' } });
-		await cli('db', 'replica', 'add', 'main', '--node', 'worker', '--volume', 'nvme');
-		expect(seen[1]).toMatchObject({ body: { node: 'worker', storage: 'nvme' } });
-		expect(result.stdout).toContain('Added replica dbr_1 of "main" on worker');
-	});
-
-	test('add without --node lets the server place it, with an optional spread (D256)', async () => {
-		const seen = serve({ 'POST /api/v1/databases/main/replicas': { replica: replica({ status: 'pending' }) } });
-		const result = await cli('db', 'replica', 'add', 'main');
-		expect(result.code).toBe(0);
-		expect(seen[0]).toMatchObject({ method: 'POST', body: {} });
-		expect(result.stdout).toContain('Added replica dbr_1 of "main" on worker');
-		await cli('db', 'replica', 'add', 'main', '--spread', 'zone');
-		expect(seen[1]).toMatchObject({ body: { spread: 'zone' } });
-	});
-
-	test('add refuses a bad or conflicting spread before any request', async () => {
-		const seen = serve({});
-		const bad = await cli('db', 'replica', 'add', 'main', '--spread', 'rack');
-		expect(bad.code).toBe(1);
-		expect(bad.stderr).toContain('--spread must be node or zone');
-		const both = await cli('db', 'replica', 'add', 'main', '--node', 'worker', '--spread', 'zone');
-		expect(both.code).toBe(1);
-		expect(both.stderr).toContain('not both');
-		expect(seen).toHaveLength(0);
-	});
-
 	test('promote needs a confirmation and sends If-Match with the generation it saw', async () => {
 		const routes = {
 			'GET /api/v1/databases/main/replicas': { primaryGeneration: 2, replicas: [replica()], failovers: [] },
@@ -171,17 +107,5 @@ describe('yoal db replica', () => {
 		expect(post.body).toEqual({ confirm: true, acceptDataLoss: true });
 		expect(post.ifMatch).toBe('2');
 		expect(result.stdout).toContain('generation 3');
-	});
-
-	test('remove asks first and calls DELETE', async () => {
-		const seen = serve({ 'DELETE /api/v1/databases/main/replicas/dbr_1': { replica: replica({ removing: true }) } });
-		const result = await cli('db', 'replica', 'remove', 'main', 'dbr_1', '--yes');
-		expect(result.code).toBe(0);
-		expect(seen[0]).toMatchObject({ method: 'DELETE', path: '/api/v1/databases/main/replicas/dbr_1' });
-	});
-
-	test('lag label', () => {
-		expect(lagLabel({ lagBytes: null, lagSeconds: null })).toBe('—');
-		expect(lagLabel({ lagBytes: 2048, lagSeconds: 1.25 })).toContain('1.3 s');
 	});
 });

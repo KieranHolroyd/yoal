@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDb } from '@yoal/db';
-import { DEFAULT_FEATURES, workloadSpecSchema, type FeatureFlags, type WorkloadStatus } from '@yoal/contracts';
+import { DEFAULT_FEATURES, type FeatureFlags, type WorkloadStatus } from '@yoal/contracts';
 import { buildPrincipal } from './orgs.ts';
 import { createCore } from './index.ts';
 import { LocalObjectStore } from './object-store.ts';

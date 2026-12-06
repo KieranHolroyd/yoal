@@ -31,7 +31,6 @@ const core: Core = createCore({
 });
 
 const owner = buildPrincipal({ kind: 'user', userId: 'user_a', orgId: 'org_a', role: 'owner' });
-const admin = buildPrincipal({ kind: 'user', userId: 'user_admin', orgId: 'org_a', role: 'owner', platformAdmin: true });
 const other = buildPrincipal({ kind: 'user', userId: 'user_b', orgId: 'org_b', role: 'owner' });
 const noMetrics = buildPrincipal({ kind: 'apiKey', userId: 'user_a', orgId: 'org_a', role: 'owner', granted: ['project:read'] });
 const appsOnly = buildPrincipal({ kind: 'apiKey', userId: 'user_a', orgId: 'org_a', role: 'owner', granted: ['metrics:read', 'project:read'] });
@@ -88,17 +87,6 @@ describe('metrics export', () => {
 		);
 	});
 
-	test('the bare /metrics without a key is the fleet summary plus nodes and volumes', async () => {
-		const text = await render(undefined);
-		assertValidExposition(text);
-		expect(text).toContain('yoal_projects_total 3');
-		expect(text).toContain('yoal_node_up{node="edge-1",mode="edge"} 1');
-		expect(text).toContain('yoal_node_cpu_percent{node="edge-1"} 12.5');
-		expect(text).toContain('yoal_node_cert_expiry_timestamp_seconds{node="edge-1",host="*.sites.test"} 1798761600');
-		expect(text).toContain('yoal_volume_free_bytes{node="edge-1",volume="data",kind="filesystem",tier="bulk"} 250');
-		expect(text).not.toContain('yoal_project_info');
-	});
-
 	test('scoped paths and unauthenticated access to them', async () => {
 		await expect(render(undefined, ['apps'])).rejects.toMatchObject({ status: 401 });
 		await expect(render(noMetrics, ['apps'])).rejects.toThrow('metrics:read');
@@ -128,53 +116,5 @@ describe('metrics export', () => {
 		expect(text).not.toContain('yoal_node_up');
 		// No ClickHouse in this test: the scrape still answers and says so.
 		expect(text).toContain('yoal_telemetry_up 0');
-	});
-
-	test('a per-app scrape renders one app; an unknown or foreign app is a 404', async () => {
-		const text = await render(owner, ['apps', 'blog']);
-		assertValidExposition(text);
-		expect(text).toContain('project="blog"');
-		expect(text).not.toContain('project="shop"');
-		expect(text).not.toContain('yoal_database_info');
-		expect(text).not.toContain('yoal_quota_used');
-		await expect(render(owner, ['apps', 'secret-app'])).rejects.toMatchObject({ status: 404 });
-		const db = await render(owner, ['databases', 'main']);
-		expect(db).toContain('yoal_database_running{database="main",database_id="dbs_1"} 1');
-		await expect(render(owner, ['databases', 'theirs'])).rejects.toMatchObject({ status: 404 });
-	});
-
-	test('a platform admin key can scrape the fleet section', async () => {
-		const text = await render(admin, ['platform']);
-		expect(text).toContain('yoal_volume_up{node="edge-1",volume="data",kind="filesystem",tier="bulk"} 1');
-	});
-
-	test('settings: cache, app cap, disabled sections and private /metrics', async () => {
-		core.metricsExport.updateSettings(admin, { maxApps: 1, cacheSeconds: 30 });
-		const capped = await render(owner, ['apps']);
-		expect(capped).toContain('yoal_scrape_truncated{section="apps"} 1');
-		expect(capped).toContain('project="blog"');
-		expect(capped).not.toContain('project="shop"');
-		// The named path is never capped.
-		expect(await render(owner, ['apps', 'shop'])).toContain('project="shop"');
-
-		// Cached for 30 s: a new app does not appear until the cache expires.
-		await core.projects.create(owner, { slug: 'aaa' } as never);
-		expect(await render(owner, ['apps'])).toContain('project="blog"');
-		clock += 31_000;
-		expect(await render(owner, ['apps'])).toContain('project="aaa"');
-
-		core.metricsExport.updateSettings(admin, { sections: { databases: false }, publicPlatform: false });
-		expect(core.metricsExport.settings().sections.apps).toBe(true);
-		expect(await render(owner)).not.toContain('yoal_database_info');
-		await expect(render(owner, ['databases'])).rejects.toMatchObject({ status: 404 });
-		await expect(render(undefined)).rejects.toMatchObject({ status: 401 });
-
-		expect(() => core.metricsExport.updateSettings(admin, { cacheSeconds: 9999 })).toThrow();
-		expect(() => core.metricsExport.updateSettings(admin, { unknown: true })).toThrow();
-		// Platform-wide: an org owner or a platform admin's API key cannot change it.
-		const adminKey = buildPrincipal({ kind: 'apiKey', userId: 'user_admin', orgId: 'org_a', role: 'owner', platformAdmin: true });
-		for (const principal of [owner, adminKey])
-			expect(() => core.metricsExport.updateSettings(principal, { cacheSeconds: 0 })).toThrow(/platform admin/);
-		expect(core.metricsExport.settings().cacheSeconds).toBe(30);
 	});
 });

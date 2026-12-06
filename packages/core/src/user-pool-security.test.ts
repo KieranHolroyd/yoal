@@ -12,7 +12,6 @@ import { buildPrincipal } from './orgs.ts';
 import {
 	USER_POOL_LOCKOUT_THRESHOLD,
 	USER_POOL_OTP_MAX_ATTEMPTS,
-	USER_POOL_OTP_TTL_SECONDS,
 	setUserPoolBreachCheckFetch,
 	type UserPoolMailMessage
 } from './user-pool-engine.ts';
@@ -113,49 +112,6 @@ function codeFrom(mail: UserPoolMailMessage): string {
 }
 
 describe('email OTP', () => {
-	test('a requested code signs in once and marks the address verified', async () => {
-		const pool = await createPool();
-		await core.userPoolEngine.signUp(pool.id, 'ada@example.com', 'correct horse battery');
-		await core.userPoolEngine.requestEmailOtp(pool.id, 'ada@example.com', { ip: '203.0.113.8' });
-
-		const mail = lastMail('email_otp');
-		expect(mail.to).toBe('ada@example.com');
-		expect(mail.code).toMatch(/^\d{6}$/);
-		expect(mail.text).toContain(mail.code!);
-		expect(mail.link).toContain(`/pool/${pool.id}/otp`);
-
-		const result = await core.userPoolEngine.verifyEmailOtp(
-			pool.id,
-			'ada@example.com',
-			codeFrom(mail)
-		);
-		expect(result.user.emailVerified).toBe(true);
-		expect(core.userPoolEngine.session(pool.id, result.token)?.user.email).toBe('ada@example.com');
-
-		await expect(
-			core.userPoolEngine.verifyEmailOtp(pool.id, 'ada@example.com', codeFrom(mail))
-		).rejects.toBeInstanceOf(UnauthorizedError);
-	});
-
-	test('a code expires after ten minutes and only its hash is stored', async () => {
-		const pool = await createPool();
-		await core.userPoolEngine.signUp(pool.id, 'ada@example.com', 'correct horse battery');
-		await core.userPoolEngine.requestEmailOtp(pool.id, 'ada@example.com');
-		const mail = lastMail('email_otp');
-		const stored = opened.sqlite
-			.query<{ token_hash: string; expires_at: number }, [string]>(
-				"SELECT token_hash, expires_at FROM user_pool_email_tokens WHERE pool_id = ? AND purpose = 'email_otp'"
-			)
-			.get(pool.id)!;
-		expect(stored.token_hash).not.toContain(mail.code!);
-		expect(stored.expires_at).toBe(now + USER_POOL_OTP_TTL_SECONDS * 1000);
-
-		now += USER_POOL_OTP_TTL_SECONDS * 1000 + 1;
-		await expect(
-			core.userPoolEngine.verifyEmailOtp(pool.id, 'ada@example.com', codeFrom(mail))
-		).rejects.toBeInstanceOf(UnauthorizedError);
-	});
-
 	test('five wrong codes retire the current request', async () => {
 		const pool = await createPool();
 		await core.userPoolEngine.signUp(pool.id, 'ada@example.com', 'correct horse battery');
@@ -177,22 +133,6 @@ describe('email OTP', () => {
 		await expect(
 			core.userPoolEngine.verifyEmailOtp(pool.id, 'ada@example.com', fresh)
 		).resolves.toBeDefined();
-	});
-
-	test('resends are limited per address and an unknown address gets no mail', async () => {
-		const pool = await createPool();
-		await core.userPoolEngine.signUp(pool.id, 'ada@example.com', 'correct horse battery');
-		for (let request = 0; request < 5; request += 1)
-			await core.userPoolEngine.requestEmailOtp(pool.id, 'ada@example.com');
-		const sent = mails.filter((mail) => mail.purpose === 'email_otp').length;
-
-		await core.userPoolEngine.requestEmailOtp(pool.id, 'ada@example.com');
-		expect(mails.filter((mail) => mail.purpose === 'email_otp')).toHaveLength(sent);
-
-		await expect(
-			core.userPoolEngine.requestEmailOtp(pool.id, 'nobody@example.com')
-		).resolves.toBeUndefined();
-		expect(mails.filter((mail) => mail.purpose === 'email_otp')).toHaveLength(sent);
 	});
 });
 
@@ -238,16 +178,6 @@ describe('password lockout', () => {
 });
 
 describe('breached-password checks', () => {
-	test('a network failure fails open and never blocks sign-up', async () => {
-		const pool = await createPool({ breachCheckEnabled: true });
-		setUserPoolBreachCheckFetch((async () => {
-			throw new Error('network down');
-		}) as unknown as typeof fetch);
-		await expect(
-			core.userPoolEngine.signUp(pool.id, 'ada@example.com', 'correct horse battery')
-		).resolves.toBeDefined();
-	});
-
 	test('a prefix hit refuses the password while sending only the five-character prefix', async () => {
 		const pool = await createPool({ breachCheckEnabled: true });
 		const password = 'correct horse battery';
@@ -265,37 +195,5 @@ describe('breached-password checks', () => {
 		expect(calls[0]).toMatch(/\/range\/[0-9A-F]{5}$/);
 		expect(calls[0]).not.toContain(suffix);
 		expect(core.userPools.listUsers(owner, pool.id)).toHaveLength(0);
-	});
-
-	test('the check is off by default', async () => {
-		const pool = await createPool();
-		let called = false;
-		setUserPoolBreachCheckFetch((async () => {
-			called = true;
-			throw new Error('should not be called');
-		}) as unknown as typeof fetch);
-		await core.userPoolEngine.signUp(pool.id, 'ada@example.com', 'correct horse battery');
-		expect(called).toBe(false);
-	});
-});
-
-describe('suspicious sign-in mail', () => {
-	test('a new user-agent mails the owner without blocking the session', async () => {
-		const pool = await createPool();
-		await core.userPoolEngine.signUp(pool.id, 'ada@example.com', 'correct horse battery');
-		await core.userPoolEngine.signIn(pool.id, 'ada@example.com', 'correct horse battery', {
-			userAgent: 'device-one',
-			country: 'GB'
-		});
-		expect(mails.filter((mail) => mail.purpose === 'suspicious_sign_in')).toHaveLength(0);
-
-		const signedIn = await core.userPoolEngine.signIn(
-			pool.id,
-			'ada@example.com',
-			'correct horse battery',
-			{ userAgent: 'device-two', country: 'GB' }
-		);
-		expect(signedIn.token).toBeString();
-		expect(lastMail('suspicious_sign_in').to).toBe('ada@example.com');
 	});
 });

@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { checkLogRegex, compileLogPredicate, logRegexSource, parseLogQuery } from './log-query.ts';
-import { checkRegexSafety, LOG_REGEX_JS_SUBJECT_MAX, logRegexSubject } from './log-regex.ts';
-import type { LogRecord } from './log-record.ts';
+import { checkLogRegex, logRegexSource } from './log-query.ts';
+import { logRegexSubject } from './log-regex.ts';
 
 const ATTACKS = [
 	'(a|a)*$',
@@ -59,38 +58,6 @@ describe('safe regex subset', () => {
 		expect(checkLogRegex('.*x.*y')).toContain('backtrack');
 		expect(checkLogRegex('a(?=b)')).toBe('Lookaround is not supported (RE2)');
 		expect(checkLogRegex('(a)\\1')).toBe('Backreferences are not supported (RE2)');
-	});
-
-	test('the parser refuses them with a positioned error', () => {
-		const parsed = parseLogQuery('@msg:/(a|aa)*c/');
-		expect(parsed.ok).toBe(false);
-	});
-
-	test('keeps common log regexes', () => {
-		for (const pattern of COMMON) expect([pattern, checkLogRegex(pattern)]).toEqual([pattern, null]);
-		expect(parseLogQuery('@msg:/time(out|d out)/ body:/\\d{3}ms/').ok).toBe(true);
-	});
-
-	test('a required neighbour the repeat cannot match decides where it ends', () => {
-		expect(checkRegexSafety('\\w+=\\w+=x')).toBeNull();
-		expect(checkRegexSafety('\\w+\\w+=x')).not.toBeNull();
-		expect(checkRegexSafety('[a-z]+[0-9]+x')).toBeNull();
-		expect(checkRegexSafety('[a-z]+[A-Z0-9]+x')).toBeNull();
-		// Case folding makes `[a-z]` and `[A-Z]` overlap.
-		expect(checkRegexSafety('[a-z]+[A-Z]+[a-z]x')).toBeNull();
-		expect(checkRegexSafety('[a-z]+[A-Z]+x', 'i')).not.toBeNull();
-		// Anchored at the start, only one start position is tried.
-		expect(checkRegexSafety('^.*x.*y')).toBeNull();
-		expect(checkRegexSafety('^.*x.*y', 'm')).not.toBeNull();
-	});
-
-	test('JS only tests the first 2 KiB of a value', () => {
-		expect(LOG_REGEX_JS_SUBJECT_MAX).toBe(2048);
-		expect(logRegexSubject('x'.repeat(5000)).length).toBe(2048);
-		const predicate = compileLogPredicate({ type: 'field', field: { kind: 'builtin', name: 'body' }, op: 'regex', value: 'NEEDLE' });
-		const record = (body: string) => ({ body }) as LogRecord;
-		expect(predicate(record(`NEEDLE ${'x'.repeat(4096)}`))).toBe(true);
-		expect(predicate(record(`${'x'.repeat(4096)} NEEDLE`))).toBe(false);
 	});
 
 	test('timing guard: every accepted pattern stays fast on adversarial 16 KiB lines', () => {

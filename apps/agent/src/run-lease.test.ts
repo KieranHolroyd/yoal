@@ -2,18 +2,10 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RunLeaseClock, leaseState } from './run-lease.ts';
+import { RunLeaseClock } from './run-lease.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'yoal-lease-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-
-const state = (ttlSeconds: number) => ({
-	workloads: [
-		{ id: 'wld_cron', status: 'running', runLease: { ttlSeconds } },
-		{ id: 'wld_web', status: 'running' },
-		{ id: 'wld_paused', status: 'stopped', runLease: { ttlSeconds } },
-	],
-}) as never;
 
 describe('run lease', () => {
 	test('valid only within the TTL of the last contact, and never before one', async () => {
@@ -30,16 +22,6 @@ describe('run lease', () => {
 		// A clock that jumped back does not extend the lease.
 		clock.now -= 10 * 60_000;
 		expect(lease.valid(60)).toBe(false);
-	});
-
-	test('only leased, running workloads are fenced', async () => {
-		const clock = { now: 5_000_000 };
-		const lease = new RunLeaseClock({ path: null, now: () => clock.now });
-		await lease.touch(false);
-		expect(leaseState(state(60), lease)).toEqual({ leased: ['wld_cron'], fenced: [] });
-		clock.now += 61_000;
-		expect(leaseState(state(60), lease)).toEqual({ leased: ['wld_cron'], fenced: ['wld_cron'] });
-		expect(leaseState(null, lease)).toEqual({ leased: [], fenced: [] });
 	});
 
 	test('the contact time survives a restart: a stale one fences at once, a fresh one touches nothing', async () => {

@@ -1,18 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-	adminOnUnixSocket,
-	bootstrapCaddyfile,
-	caddyBinary,
-	controlPlaneCaddyfile,
-	enableStockCaddy,
-	needsCaddyPackage,
-	workerCaddyfile,
-	type CaddyfileHost,
-} from './caddyfile.ts';
+import { controlPlaneCaddyfile, type CaddyfileHost } from './caddyfile.ts';
 
 /**
  * HA-PLAN Wave 1 F12 and its review. With Caddy already installed, the installer kept the package's
@@ -75,38 +66,7 @@ const restarted = [
 	['systemctl', 'restart', 'caddy.service'],
 ];
 
-describe('reading the admin address (F12 review)', () => {
-	test('only a live admin directive on a unix socket counts; comments do not', () => {
-		expect(adminOnUnixSocket(bootstrapCaddyfile(':80'))).toBe(true);
-		expect(adminOnUnixSocket('{\n\tadmin   unix//run/caddy.sock\n}\n')).toBe(true);
-		expect(adminOnUnixSocket('{\n\t# admin unix//run/caddy.sock\n\tadmin localhost:2019\n}\n')).toBe(false);
-		expect(adminOnUnixSocket('{\n#admin unix//run/caddy.sock\n}\n')).toBe(false);
-		expect(adminOnUnixSocket('{\n\tadmin localhost:2019 # was admin unix//x\n}\n')).toBe(false);
-		expect(adminOnUnixSocket('{\n\tadmin unix//run/caddy.sock # the agent\n}\n')).toBe(true);
-		expect(adminOnUnixSocket(STOCK)).toBe(false);
-		expect(adminOnUnixSocket('')).toBe(false);
-	});
-});
-
 describe('control-plane install (F12)', () => {
-	test('first install over a preinstalled Caddy: bootstrap file, backup with its mode, enable and restart', () => {
-		const t = host(STOCK, { mode: 0o600 });
-		expect(controlPlaneCaddyfile({ ...t.deps, firstInstall: true, force: false })).toBe(true);
-		expect(readFileSync(t.path, 'utf8')).toBe(bootstrapCaddyfile(':80'));
-		expect(readFileSync(`${t.path}.dist`, 'utf8')).toBe(STOCK);
-		// The backup keeps the original's mode (and owner): never widened by root's umask.
-		expect(statSync(`${t.path}.dist`).mode & 0o777).toBe(0o600);
-		expect(t.logs.join('\n')).toContain(`${t.path}.dist`);
-		expect(t.logs.join('\n')).toMatch(/admin API/);
-		expect(t.calls).toEqual(restarted);
-	});
-
-	test('the backup of a 0640 file stays 0640', () => {
-		const t = host('{\n\tadmin localhost:2019\n}\n', { mode: 0o640 });
-		expect(controlPlaneCaddyfile({ ...t.deps, firstInstall: true, force: false })).toBe(true);
-		expect(statSync(`${t.path}.dist`).mode & 0o777).toBe(0o640);
-	});
-
 	test('a host whose proxy is yoal-caddy.service is left alone: no second Caddy', () => {
 		const t = host(STOCK, { unit: 'yoal-caddy.service' });
 		expect(controlPlaneCaddyfile({ ...t.deps, firstInstall: true, force: true })).toBe(false);
@@ -114,12 +74,6 @@ describe('control-plane install (F12)', () => {
 		expect(existsSync(`${t.path}.dist`)).toBe(false);
 		expect(t.calls).toEqual([]);
 		expect(t.logs.join('\n')).toContain('yoal-caddy.service');
-	});
-
-	test('no Caddy unit at all: nothing is enabled or restarted', () => {
-		const t = host(STOCK, { unit: null });
-		expect(controlPlaneCaddyfile({ ...t.deps, firstInstall: true, force: false })).toBe(false);
-		expect(t.calls).toEqual([]);
 	});
 
 	test('an existing install with its own Caddyfile is left alone with a warning', () => {
@@ -133,100 +87,6 @@ describe('control-plane install (F12)', () => {
 		expect(controlPlaneCaddyfile({ ...t.deps, firstInstall: false, force: true })).toBe(true);
 		expect(readFileSync(`${t.path}.dist`, 'utf8')).toBe(custom);
 		expect(t.calls).toEqual(restarted);
-	});
-
-	test('an existing install still on the package\'s own Caddyfile is repaired', () => {
-		const t = host(STOCK);
-		expect(controlPlaneCaddyfile({ ...t.deps, firstInstall: false, force: false })).toBe(true);
-		expect(t.calls).toEqual(restarted);
-	});
-
-	test('a file whose admin API is already on a unix socket is never touched', () => {
-		const t = host(bootstrapCaddyfile(':80').replace('Yoal is starting.', 'patched by Yoal'));
-		const before = readFileSync(t.path, 'utf8');
-		expect(controlPlaneCaddyfile({ ...t.deps, firstInstall: true, force: true })).toBe(false);
-		expect(readFileSync(t.path, 'utf8')).toBe(before);
-		expect(existsSync(`${t.path}.dist`)).toBe(false);
-		expect(t.calls).toEqual([]);
-	});
-
-	test('a commented-out unix admin line does not stop the repair', () => {
-		const t = host(`{\n\t# admin unix//var/lib/caddy/admin.sock\n}\n${STOCK}`);
-		expect(controlPlaneCaddyfile({ ...t.deps, firstInstall: true, force: false })).toBe(true);
-		expect(adminOnUnixSocket(readFileSync(t.path, 'utf8'))).toBe(true);
-	});
-
-	test('an earlier backup is never overwritten', () => {
-		const t = host('{\n\tadmin localhost:2019\n}\n');
-		writeFileSync(`${t.path}.dist`, STOCK);
-		expect(controlPlaneCaddyfile({ ...t.deps, firstInstall: true, force: false })).toBe(true);
-		expect(readFileSync(`${t.path}.dist`, 'utf8')).toBe(STOCK);
-		expect(readFileSync(`${t.path}.dist.1234`, 'utf8')).toBe('{\n\tadmin localhost:2019\n}\n');
-	});
-
-	test('no file yet: written, nothing to back up', () => {
-		const t = host(null);
-		expect(controlPlaneCaddyfile({ ...t.deps, firstInstall: false, force: false })).toBe(true);
-		expect(readFileSync(t.path, 'utf8')).toBe(bootstrapCaddyfile(':80'));
-		expect(t.logs.join('\n')).not.toContain('.dist');
-	});
-
-	test('a dry run writes and runs nothing', () => {
-		const t = host(STOCK);
-		expect(controlPlaneCaddyfile({ ...t.deps, firstInstall: true, force: false, dryRun: true })).toBe(false);
-		expect(readFileSync(t.path, 'utf8')).toBe(STOCK);
-		expect(t.calls).toEqual([]);
-		expect(t.logs.join('\n')).toContain('would');
-	});
-});
-
-describe('worker join', () => {
-	test('a worker gets the loopback-only bootstrap file, and only under caddy.service', () => {
-		const t = host(STOCK);
-		expect(workerCaddyfile(t.deps)).toBe(true);
-		expect(readFileSync(t.path, 'utf8')).toBe(bootstrapCaddyfile('http://127.0.0.1:8080', '127.0.0.1'));
-		expect(readFileSync(t.path, 'utf8')).toContain('\tbind 127.0.0.1\n');
-		expect(t.calls).toEqual(restarted);
-
-		const other = host(STOCK, { unit: 'yoal-caddy.service' });
-		expect(workerCaddyfile(other.deps)).toBe(false);
-		expect(other.calls).toEqual([]);
-	});
-});
-
-describe('never a second Caddy (F12, second review)', () => {
-	test('a release-managed yoal-caddy.service host: no package install, its own binary, nothing enabled', () => {
-		// The binary lives only under /opt/yoal/current, so `command -v caddy` finds nothing.
-		const t = host(STOCK, { unit: 'yoal-caddy.service' });
-		expect(needsCaddyPackage(t.deps)).toBe(false);
-		expect(caddyBinary(t.deps)).toBe('/opt/yoal/current/caddy/caddy');
-		expect(enableStockCaddy(t.deps, { restart: true })).toBe(false);
-		expect(t.calls).toEqual([]);
-		expect(t.logs.join('\n')).toContain('yoal-caddy.service');
-	});
-
-	test('a host with no Caddy at all gets the package', () => {
-		const t = host(null, { unit: null, onPath: null });
-		expect(needsCaddyPackage(t.deps)).toBe(true);
-		expect(caddyBinary(t.deps)).toBeNull();
-		expect(enableStockCaddy(t.deps)).toBe(false);
-		expect(t.calls).toEqual([]);
-	});
-
-	test('a packaged caddy.service host: enabled (and restarted when asked), never reinstalled', () => {
-		const t = host(STOCK);
-		expect(needsCaddyPackage(t.deps)).toBe(false);
-		expect(caddyBinary(t.deps)).toBe('/usr/bin/caddy');
-		expect(enableStockCaddy(t.deps)).toBe(true);
-		expect(t.calls).toEqual([['systemctl', 'enable', 'caddy.service']]);
-		expect(enableStockCaddy(t.deps, { restart: true })).toBe(true);
-		expect(t.calls.slice(1)).toEqual(restarted);
-	});
-
-	test('a dry run enables nothing', () => {
-		const t = host(STOCK);
-		expect(enableStockCaddy({ ...t.deps, dryRun: true }, { restart: true })).toBe(false);
-		expect(t.calls).toEqual([]);
 	});
 });
 

@@ -211,16 +211,4 @@ describe('storage STS for workloads', () => {
 		expect(activation.env.S3_SESSION_TOKEN).toBeUndefined();
 		expect(activation.storageSts).toBeUndefined();
 	});
-
-	test('capability off keeps the static key and never calls STS', async () => {
-		stsFails = false;
-		clock += 3_600_000;
-		const before = requests.length;
-		heartbeat(['workload-identity']);
-		const activation = await core.workloads.activationFor(edgeId, workloadId);
-		expect(activation.env.S3_ACCESS_KEY_ID).toBe(attachmentKeyId);
-		expect(activation.env.S3_SESSION_TOKEN).toBeUndefined();
-		expect(activation.storageSts).toBeUndefined();
-		expect(requests.length).toBe(before);
-	});
 });

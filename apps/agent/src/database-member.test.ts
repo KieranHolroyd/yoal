@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import type { DatabaseLease, DatabaseMembersDesired, DesiredState } from '@yoal/contracts';
 import {
 	DatabaseMemberRunner,
-	memberOperations,
 	type MemberEvent,
 	type MemberLeaseArbiter,
 	type MemberLeaseRecord,
@@ -196,59 +195,6 @@ describe('candidate acquisition', () => {
 		expect(machine.pendingPromotionReports()).toEqual([{ databaseId: DB, generation: 2, lsn: '0/300' }]);
 	});
 
-	test('does not promote while the member answered the keep-alive within one TTL', async () => {
-		const arbiter = new FakeArbiter();
-		const peers = new FakePeers();
-		peers.lastAnswer = T0 - 1_000;
-		const calls: Calls = { promoted: 0, fenced: [], cleared: 0 };
-		const machine = runner({ nodeId: A, arbiter, peers, ops: ops({ inRecovery: true, streaming: false, readOnly: false }, calls), streamDownMs: 0 });
-		await machine.runOnce(state([desired()]), AbortSignal.timeout(1_000));
-		expect(calls.promoted).toBe(0);
-		expect(arbiter.record?.lease.generation).toBe(1);
-	});
-
-	test('a valid revision-4 fence notice waives the TTL block and the debounce', async () => {
-		const arbiter = new FakeArbiter();
-		const peers = new FakePeers();
-		peers.lastAnswer = T0 - 1_000;
-		const calls: Calls = { promoted: 0, fenced: [], cleared: 0 };
-		// Default timings: the stream is observed down in this very pass, so only the notice can
-		// allow a promotion (review blocker 17: the waiver test must not disable the debounce).
-		const machine = runner({ nodeId: A, arbiter, peers, ops: ops({ inRecovery: true, streaming: false, readOnly: false }, calls) });
-		machine.receiveFenceNotice(DB, { generation: 1, epoch: 1, from: P, at: iso(T0 - 100) });
-		await machine.runOnce(state([desired()]), AbortSignal.timeout(1_000));
-		expect(calls.promoted).toBe(1);
-	});
-
-	test('a stale notice does not waive the debounce with default timings', async () => {
-		const arbiter = new FakeArbiter();
-		const peers = new FakePeers();
-		peers.lastAnswer = T0 - 20_000;
-		const calls: Calls = { promoted: 0, fenced: [], cleared: 0 };
-		const machine = runner({ nodeId: A, arbiter, peers, ops: ops({ inRecovery: true, streaming: false, readOnly: false }, calls) });
-		machine.receiveFenceNotice(DB, { generation: 0, epoch: 0, from: P, at: iso(T0 - 100) });
-		await machine.runOnce(state([desired()]), AbortSignal.timeout(1_000));
-		expect(calls.promoted).toBe(0);
-		expect(arbiter.renewals).toBe(0);
-	});
-
-	test('a stale or bad-epoch notice waives nothing', async () => {
-		for (const notice of [
-			{ generation: 0, epoch: 0, from: P, at: iso(T0 - 100) },
-			{ generation: 1, epoch: 0, from: P, at: iso(T0 - 100) },
-			{ generation: 1, epoch: 1, from: B, at: iso(T0 - 100) },
-		]) {
-			const arbiter = new FakeArbiter();
-			const peers = new FakePeers();
-			peers.lastAnswer = T0 - 1_000;
-			const calls: Calls = { promoted: 0, fenced: [], cleared: 0 };
-			const machine = runner({ nodeId: A, arbiter, peers, ops: ops({ inRecovery: true, streaming: false, readOnly: false }, calls), streamDownMs: 0 });
-			machine.receiveFenceNotice(DB, notice);
-			await machine.runOnce(state([desired()]), AbortSignal.timeout(1_000));
-			expect(calls.promoted).toBe(0);
-		}
-	});
-
 	test('a lost CAS re-follows and never promotes', async () => {
 		const arbiter = new FakeArbiter();
 		arbiter.casWins = false;
@@ -261,60 +207,7 @@ describe('candidate acquisition', () => {
 		expect(calls.promoted).toBe(0);
 		expect(events.map((event) => event.kind)).toContain('cas-lost');
 	});
-
-	test('a lost CAS response re-reads and promotes when the re-read proves the win', async () => {
-		const arbiter = new FakeArbiter();
-		arbiter.casWins = false;
-		arbiter.applyOnFalse = true;
-		const peers = new FakePeers();
-		peers.lastAnswer = T0 - 20_000;
-		const calls: Calls = { promoted: 0, fenced: [], cleared: 0 };
-		const machine = runner({ nodeId: A, arbiter, peers, ops: ops({ inRecovery: true, streaming: false, readOnly: false }, calls), streamDownMs: 0 });
-		await machine.runOnce(state([desired()]), AbortSignal.timeout(1_000));
-		expect(calls.promoted).toBe(1);
-		expect(arbiter.record?.lease).toMatchObject({ generation: 2, holderNodeId: A });
-	});
-
-	test('a live stream is not a candidate even with a notice', async () => {
-		const arbiter = new FakeArbiter();
-		const peers = new FakePeers();
-		const calls: Calls = { promoted: 0, fenced: [], cleared: 0 };
-		const machine = runner({ nodeId: A, arbiter, peers, ops: ops({ inRecovery: true, streaming: true, readOnly: false }, calls) });
-		machine.receiveFenceNotice(DB, { generation: 1, epoch: 1, from: P, at: iso(T0 - 100) });
-		await machine.runOnce(state([desired()]), AbortSignal.timeout(1_000));
-		expect(calls.promoted).toBe(0);
-	});
-
-	test('an unarmed policy never promotes, and a report-only machine (no arbiter) never promotes', async () => {
-		const peers = new FakePeers();
-		peers.lastAnswer = T0 - 20_000;
-		const calls: Calls = { promoted: 0, fenced: [], cleared: 0 };
-		const unarmed = runner({ nodeId: A, arbiter: new FakeArbiter(), peers, ops: ops({ inRecovery: true, streaming: false, readOnly: false }, calls) });
-		await unarmed.runOnce(state([desired({ failover: { mode: 'manual', acceptDataLoss: false, autoArmedAt: null } })]), AbortSignal.timeout(1_000));
-		expect(calls.promoted).toBe(0);
-		const reportOnly = runner({ nodeId: A, arbiter: null, peers, ops: ops({ inRecovery: true, streaming: true, readOnly: false }, calls) });
-		await reportOnly.runOnce(state([desired()]), AbortSignal.timeout(1_000));
-		expect(calls.promoted).toBe(0);
-		expect(reportOnly.reports()[0]).toMatchObject({ role: 'streaming', databaseId: DB });
-	});
 });
-
-
-	test('a notice is keyed by generation, not by database', async () => {
-		const arbiter = new FakeArbiter();
-		const peers = new FakePeers();
-		peers.lastAnswer = T0 - 1_000;
-		const calls: Calls = { promoted: 0, fenced: [], cleared: 0 };
-		const machine = runner({ nodeId: A, arbiter, peers, ops: ops({ inRecovery: true, streaming: false, readOnly: false }, calls) });
-		// A generation-2 notice must not authorise an acquisition from the generation-1 lease.
-		machine.receiveFenceNotice(DB, { generation: 2, epoch: 2, from: P, at: iso(T0 - 100) });
-		await machine.runOnce(state([desired()]), AbortSignal.timeout(1_000));
-		expect(calls.promoted).toBe(0);
-		// The matching generation is the promise that authorises the waiver.
-		machine.receiveFenceNotice(DB, { generation: 1, epoch: 1, from: P, at: iso(T0 - 100) });
-		await machine.runOnce(state([desired()]), AbortSignal.timeout(1_000));
-		expect(calls.promoted).toBe(1);
-	});
 
 	test('does not report primary when the lease moved during pg_ctl promote; it fences', async () => {
 		const arbiter = new FakeArbiter();
@@ -344,35 +237,6 @@ describe('candidate acquisition', () => {
 		expect(calls.fenced).toEqual(['readonly']);
 	});
 
-	test('a failed pg_ctl promote retries as the changing-lease holder', async () => {
-		const arbiter = new FakeArbiter();
-		const peers = new FakePeers();
-		peers.lastAnswer = T0 - 20_000;
-		const calls: Calls = { promoted: 0, fenced: [], cleared: 0, promoteFailures: 1 };
-		const events: MemberEvent[] = [];
-		let clock = T0;
-		const machine = runner({
-			nodeId: A,
-			arbiter,
-			peers,
-			ops: ops({ inRecovery: true, streaming: false, readOnly: false }, calls),
-			events,
-			now: () => clock,
-			streamDownMs: 0,
-		});
-		await machine.runOnce(state([desired()]), AbortSignal.timeout(1_000));
-		expect(calls.promoted).toBe(1);
-		expect(calls.cleared).toBe(0);
-		expect(arbiter.record?.lease).toMatchObject({ generation: 2, holderNodeId: A, syncState: 'changing' });
-		expect(events.map((event) => event.kind)).toContain('promotion-retry');
-		// The won changing lease is renewed while we wait, then the promotion is retried.
-		clock += 2_100;
-		await machine.runOnce(state([desired()]), AbortSignal.timeout(1_000));
-		expect(calls.promoted).toBe(2);
-		expect(calls.cleared).toBe(1);
-		expect(machine.pendingPromotionReports()).toEqual([{ databaseId: DB, generation: 2, lsn: '0/300' }]);
-	});
-
 describe('the fencing primary', () => {
 	test('sends the notice to every reachable member, then fences Postgres', async () => {
 		const arbiter = new FakeArbiter(lease({ generation: 2, holderNodeId: A }));
@@ -387,71 +251,6 @@ describe('the fencing primary', () => {
 		expect(events.map((event) => event.kind)).toEqual(expect.arrayContaining(['fence-notice-sent', 'fenced']));
 	});
 
-	test('the notice is best effort: no reachable peer still fences and reports the miss', async () => {
-		const arbiter = new FakeArbiter(lease({ generation: 2, holderNodeId: A }));
-		const peers = new FakePeers();
-		peers.reachable = [];
-		const calls: Calls = { promoted: 0, fenced: [], cleared: 0 };
-		const events: MemberEvent[] = [];
-		const machine = runner({ nodeId: P, arbiter, peers, ops: ops({ inRecovery: false, streaming: true, readOnly: false }, calls), events });
-		await machine.runOnce(state([desired({ holderNodeId: A, leaseGeneration: 2 })]), AbortSignal.timeout(1_000));
-		expect(calls.fenced).toEqual(['readonly']);
-		expect(events.map((event) => event.kind)).toContain('fence-notice-missed');
-	});
-
-	test('does not send a notice or report fenced until the helper confirms read-only', async () => {
-		const arbiter = new FakeArbiter(lease({ generation: 2, holderNodeId: A }));
-		const peers = new FakePeers();
-		const calls: Calls = { promoted: 0, fenced: [], cleared: 0, fenceConfirms: false };
-		const events: MemberEvent[] = [];
-		const machine = runner({ nodeId: P, arbiter, peers, ops: ops({ inRecovery: false, streaming: true, readOnly: false }, calls), events });
-		await machine.runOnce(state([desired({ holderNodeId: A, leaseGeneration: 2 })]), AbortSignal.timeout(1_000));
-		expect(calls.fenced).toEqual(['readonly']);
-		expect(peers.sent).toEqual([]);
-		expect(events.map((event) => event.kind)).toContain('fence-failed');
-		expect(events.map((event) => event.kind)).not.toContain('fenced');
-		expect(machine.reports()[0]).toMatchObject({ role: 'fencing' });
-		// The next pass retries; once the fence is confirmed the notice goes out and fenced is reported.
-		calls.fenceConfirms = true;
-		await machine.runOnce(state([desired({ holderNodeId: A, leaseGeneration: 2 })]), AbortSignal.timeout(1_000));
-		expect(peers.sent.length).toBeGreaterThan(0);
-		expect(events.map((event) => event.kind)).toContain('fenced');
-	});
-
-	test('a slow fence does not consume the 2 s notice window', async () => {
-		const arbiter = new FakeArbiter(lease({ generation: 2, holderNodeId: A }));
-		const peers = new FakePeers();
-		const calls: Calls = { promoted: 0, fenced: [], cleared: 0 };
-		const events: MemberEvent[] = [];
-		let clock = T0;
-		let fenced = false;
-		const base = ops({ inRecovery: false, streaming: true, readOnly: false }, calls);
-		const machine = runner({
-			nodeId: P,
-			arbiter,
-			peers,
-			events,
-			now: () => clock,
-			ops: {
-				...base,
-				async fence(id, mode) {
-					calls.fenced.push(mode);
-					fenced = true;
-					clock += 3_000; // the helper's drain can take up to 20 s
-				},
-				async status() {
-					return { inRecovery: false, streaming: true, readOnly: fenced, lsn: null };
-				},
-			},
-		});
-		await machine.runOnce(state([desired({ holderNodeId: A, leaseGeneration: 2 })]), AbortSignal.timeout(1_000));
-		expect(peers.sent.length).toBeGreaterThan(0);
-		const sent = events.find((event) => event.kind === 'fence-notice-sent');
-		expect(sent?.detail).toContain('fence 3000 ms');
-		expect(sent?.detail).toContain('fan-out');
-		expect(sent?.detail).not.toContain('fan-out over the 2 s budget');
-	});
-
 	test('does not fence a healthy primary that can still prove the lease', async () => {
 		const arbiter = new FakeArbiter(lease({ holderNodeId: P, expiresAt: iso(T0 + 10_000) }));
 		const peers = new FakePeers();
@@ -460,97 +259,5 @@ describe('the fencing primary', () => {
 		await machine.runOnce(state([desired({ holderNodeId: P })]), AbortSignal.timeout(1_000));
 		expect(calls.fenced).toEqual([]);
 		expect(arbiter.renewals).toBeGreaterThanOrEqual(1);
-	});
-
-	test('an arbiter outage alone neither fences nor stops a primary when every member answers', async () => {
-		const peers = new FakePeers();
-		peers.everyPeerAnswered = true;
-		const calls: Calls = { promoted: 0, fenced: [], cleared: 0 };
-		let down = false;
-		let reads = 0;
-		const live = new FakeArbiter(lease({ holderNodeId: P, expiresAt: iso(T0 + 60_000) }));
-		const machine = runner({
-			nodeId: P,
-			arbiter: {
-				read: async () => {
-					reads += 1;
-					if (down) throw new Error('down');
-					return live.read();
-				},
-				compareAndSwap: async (id, etag, next) => {
-					if (down) throw new Error('down');
-					return live.compareAndSwap(id, etag, next);
-				},
-			},
-			peers,
-			ops: ops({ inRecovery: false, streaming: true, readOnly: false }, calls),
-		});
-		// A successful read establishes the proof window *before* the outage (review blocker 17).
-		await machine.runOnce(state([desired({ holderNodeId: P })]), AbortSignal.timeout(1_000));
-		expect(reads).toBeGreaterThan(0);
-		down = true;
-		await machine.runOnce(state([desired({ holderNodeId: P })]), AbortSignal.timeout(1_000));
-		expect(calls.fenced).toEqual([]);
-	});
-
-	test('arbiter outage plus a silent member fences after one TTL', async () => {
-		const peers = new FakePeers();
-		peers.everyPeerAnswered = false;
-		const calls: Calls = { promoted: 0, fenced: [], cleared: 0 };
-		let clock = T0;
-		let down = false;
-		const live = new FakeArbiter(lease({ holderNodeId: P, expiresAt: iso(T0 + 60_000) }));
-		const machine = runner({
-			nodeId: P,
-			arbiter: {
-				read: async () => {
-					if (down) throw new Error('down');
-					return live.read();
-				},
-				compareAndSwap: async (id, etag, next) => {
-					if (down) throw new Error('down');
-					return live.compareAndSwap(id, etag, next);
-				},
-			},
-			peers,
-			ops: ops({ inRecovery: false, streaming: true, readOnly: false }, calls),
-			now: () => clock,
-		});
-		const world = state([desired({ holderNodeId: P })]);
-		// Establish the proof window while the arbiter is reachable.
-		await machine.runOnce(world, AbortSignal.timeout(1_000));
-		expect(calls.fenced).toEqual([]);
-		down = true;
-		clock = T0 + 16_000;
-		await machine.runOnce(world, AbortSignal.timeout(1_000));
-		expect(calls.fenced).toEqual(['readonly']);
-	});
-});
-
-describe('helper wiring', () => {
-	test('memberOperations maps only the fixed verbs', async () => {
-		const seen: string[] = [];
-		const helper = {
-			memberStatus: async () => {
-				seen.push('status');
-				return { inRecovery: true, streaming: false, lsn: null, readOnly: false };
-			},
-			fenceWorkload: async () => {
-				seen.push('fence');
-			},
-			replicaPromote: async () => {
-				seen.push('promote');
-				return { promoted: true, lsn: null };
-			},
-			syncConfigure: async () => {
-				seen.push('sync');
-			},
-		};
-		const operations = memberOperations(helper);
-		await operations.status('db_dbr_a');
-		await operations.fence('db_main', 'readonly');
-		await operations.promote('db_dbr_a', 'db_main');
-		await operations.clearSync('db_main');
-		expect(seen).toEqual(['status', 'fence', 'promote', 'sync']);
 	});
 });

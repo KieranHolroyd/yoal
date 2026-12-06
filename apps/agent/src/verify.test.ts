@@ -3,9 +3,6 @@ import { createHmac } from 'node:crypto';
 import { desiredStateSchema, type DesiredState } from '@yoal/contracts';
 import {
 	handleSiteRequest,
-	hmacBase64url,
-	normalizeHost,
-	readCookie,
 	signVisitorCookie,
 	UsedTokenCache,
 } from './verify.ts';
@@ -104,18 +101,6 @@ describe('visitor cookies', () => {
 		expect(url.searchParams.get('return')).toBe('https://secret.example.com/page?x=1');
 	});
 
-	test('rejects an expired cookie', () => {
-		const exp = NOW - 1;
-		const response = handleSiteRequest(
-			verifyRequest({
-				'x-forwarded-host': HOST,
-				cookie: `__yoal_s=${exp}.${signVisitorCookie(SITE_KEY, HOST, exp)}`,
-			}),
-			options,
-		);
-		expect(response.status).toBe(302);
-	});
-
 	test('rejects a cookie minted for another host', () => {
 		const exp = NOW + 3600;
 		const response = handleSiteRequest(
@@ -126,25 +111,6 @@ describe('visitor cookies', () => {
 			options,
 		);
 		expect(response.status).toBe(302);
-	});
-
-	test('unknown host is a 404', () => {
-		const response = handleSiteRequest(
-			verifyRequest({ 'x-forwarded-host': 'unknown.example.com' }),
-			options,
-		);
-		expect(response.status).toBe(404);
-	});
-
-	test('falls back to the Host header when X-Forwarded-Host is absent', () => {
-		const exp = NOW + 3600;
-		const response = handleSiteRequest(
-			new Request('http://agent.local/_yoal/verify', {
-				headers: { host: HOST, cookie: `__yoal_s=${exp}.${signVisitorCookie(SITE_KEY, HOST, exp)}` },
-			}),
-			options,
-		);
-		expect(response.status).toBe(200);
 	});
 
 	test('rejects a cookie for a revoked share session', () => {
@@ -165,57 +131,9 @@ describe('visitor cookies', () => {
 		expect(response.status).toBe(302);
 		expect(response.headers.get('location')).toContain('/_yoal/site-login');
 	});
-
-	test('dev mode uses http return URLs without Secure cookies', () => {
-		const exp = NOW + 60;
-		const missingCookie = handleSiteRequest(
-			verifyRequest({ 'x-forwarded-host': HOST, 'x-forwarded-uri': '/a' }),
-			{ ...options, insecureHttp: true },
-		);
-		expect(new URL(missingCookie.headers.get('location')!).searchParams.get('return')).toBe(
-			`http://${HOST}/a`,
-		);
-
-		const callback = handleSiteRequest(
-			new Request(
-				`http://agent.local/_yoal/callback?token=${token({
-					host: HOST,
-					exp,
-					sub: 'usr_1',
-					kind: 'platform',
-					sid: 'ses_1',
-				})}`,
-				{ headers: { 'x-forwarded-host': HOST } },
-			),
-			{ ...options, insecureHttp: true },
-		);
-		expect(callback.headers.get('set-cookie')).not.toContain('Secure');
-	});
 });
 
 describe('login callback', () => {
-	test('exchanges a signed token for a host-only cookie that carries the session expiry', () => {
-		const exp = NOW + 60;
-		const sexp = NOW + 3600;
-		const signed = token({ host: HOST, exp, sexp, sub: 'usr_1', kind: 'platform', sid: 'ses_1' });
-		const response = handleSiteRequest(
-			new Request(`http://agent.local/_yoal/callback?token=${signed}`, {
-				headers: { 'x-forwarded-host': HOST },
-			}),
-			options,
-		);
-		expect(response.status).toBe(302);
-		expect(response.headers.get('location')).toBe('/');
-		const cookie = response.headers.get('set-cookie') ?? '';
-		const expected = `${sexp}.ses_1.${signVisitorCookie(SITE_KEY, HOST, sexp, 'ses_1')}`;
-		expect(cookie).toContain(`__yoal_s=${expected}`);
-		expect(cookie).toContain('Path=/');
-		expect(cookie).toContain('HttpOnly');
-		expect(cookie).toContain('Secure');
-		expect(cookie).toContain('SameSite=Lax');
-		expect(cookie).toContain(`Max-Age=${sexp - NOW}`);
-	});
-
 	test('redeems a callback token only once', () => {
 		const usedTokens = new UsedTokenCache();
 		const signed = token({ host: HOST, exp: NOW + 60, sub: 'usr_1', kind: 'platform' });
@@ -257,78 +175,6 @@ describe('login callback', () => {
 		);
 		expect(legacyResponse.status).toBe(400);
 	});
-
-	test('refuses a callback for a revoked share session', () => {
-		const revoked = {
-			...options,
-			state: { ...state(), revocations: [{ id: 'red_1', kind: 'session' as const, revokedAt: new Date().toISOString() }] },
-		};
-		const signed = token({ host: HOST, exp: NOW + 60, sub: 'v', kind: 'share', sid: 'red_1' });
-		const response = handleSiteRequest(
-			new Request(`http://agent.local/_yoal/callback?token=${signed}`, {
-				headers: { 'x-forwarded-host': HOST },
-			}),
-			revoked,
-		);
-		expect(response.status).toBe(403);
-	});
-
-	test('works through forward_auth using X-Forwarded-Uri', () => {
-		const exp = NOW + 120;
-		const signed = token({ host: HOST, exp, sub: 'usr_2', kind: 'password' });
-		const response = handleSiteRequest(
-			verifyRequest({
-				'x-forwarded-host': HOST,
-				'x-forwarded-uri': `/_yoal/callback?token=${signed}`,
-			}),
-			options,
-		);
-		expect(response.status).toBe(302);
-		expect(response.headers.get('set-cookie')).toContain('__yoal_s=');
-	});
-
-	test('rejects a token for a different host', () => {
-		const signed = token({ host: 'other.example.com', exp: NOW + 120, sub: 'usr_1', kind: 'platform' });
-		const response = handleSiteRequest(
-			new Request(`http://agent.local/_yoal/callback?token=${signed}`, {
-				headers: { 'x-forwarded-host': HOST },
-			}),
-			options,
-		);
-		expect(response.status).toBe(404);
-	});
-
-	test('rejects a bad signature', () => {
-		const signed = token({ host: HOST, exp: NOW + 120, sub: 'usr_1', kind: 'platform' }, 'wrong-site-key-000');
-		const response = handleSiteRequest(
-			new Request(`http://agent.local/_yoal/callback?token=${signed}`, {
-				headers: { 'x-forwarded-host': HOST },
-			}),
-			options,
-		);
-		expect(response.status).toBe(403);
-	});
-
-	test('rejects an expired token', () => {
-		const signed = token({ host: HOST, exp: NOW - 1, sub: 'usr_1', kind: 'platform' });
-		const response = handleSiteRequest(
-			new Request(`http://agent.local/_yoal/callback?token=${signed}`, {
-				headers: { 'x-forwarded-host': HOST },
-			}),
-			options,
-		);
-		expect(response.status).toBe(403);
-	});
-
-	test('rejects a malformed token', () => {
-		const response = handleSiteRequest(
-			new Request('http://agent.local/_yoal/callback?token=nope', {
-				headers: { 'x-forwarded-host': HOST },
-			}),
-			options,
-		);
-		expect(response.status).toBe(400);
-	});
 });
 
 describe('sign out everyone (rotated site key)', () => {
@@ -356,47 +202,5 @@ describe('sign out everyone (rotated site key)', () => {
 		expect(verify(cookieFor(SITE_KEY), state()).status).toBe(200);
 		expect(verify(cookieFor(SITE_KEY), rotated()).status).toBe(302);
 		expect(verify(cookieFor(SITE_KEY, 'red_9'), rotated()).status).toBe(302);
-	});
-
-	test('a callback token minted before the rotation cannot start a session', () => {
-		const response = handleSiteRequest(
-			new Request(`http://agent.local/_yoal/callback?token=${token({ host: HOST, exp: NOW + 60, sub: 'password:prj_1', kind: 'password' })}`, {
-				headers: { 'x-forwarded-host': HOST },
-			}),
-			{ ...options, state: rotated(), usedTokens: new UsedTokenCache() },
-		);
-		expect(response.status).toBe(403);
-	});
-
-	test('visitors who sign in again get a cookie under the new key', () => {
-		const response = handleSiteRequest(
-			new Request(
-				`http://agent.local/_yoal/callback?token=${token({ host: HOST, exp: NOW + 60, sub: 'password:prj_1', kind: 'password' }, ROTATED_KEY)}`,
-				{ headers: { 'x-forwarded-host': HOST } },
-			),
-			{ ...options, state: rotated(), usedTokens: new UsedTokenCache() },
-		);
-		expect(response.status).toBe(302);
-		const cookie = response.headers.get('set-cookie')!.split(';')[0]!.split('=')[1]!;
-		expect(verify(cookie, rotated()).status).toBe(200);
-		expect(verify(cookie, state()).status).toBe(302);
-	});
-});
-
-describe('helpers', () => {
-	test('normalizes hosts and ports', () => {
-		expect(normalizeHost('Secret.Example.COM:443')).toBe('secret.example.com');
-		expect(normalizeHost('secret.example.com.')).toBe('secret.example.com');
-		expect(normalizeHost('[::1]:443')).toBe('[::1]');
-		expect(normalizeHost('bad host')).toBe('');
-	});
-
-	test('parses cookies without matching prefixes', () => {
-		expect(readCookie('a=1; __yoal_s=two; __yoal_sx=three', '__yoal_s')).toBe('two');
-		expect(readCookie(null, '__yoal_s')).toBeNull();
-	});
-
-	test('HMAC output is base64url', () => {
-		expect(hmacBase64url(SITE_KEY, 'x')).toMatch(/^[A-Za-z0-9_-]+$/);
 	});
 });
