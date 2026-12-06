@@ -71,6 +71,7 @@ import { ContainerConsoleService } from './container-console.ts';
 import { CloudShellService } from './cloud-shells.ts';
 import { StorageService } from './storage-instances.ts';
 import { BrokerService } from './brokers.ts';
+import { AiService } from './ai/index.ts';
 import { KubernetesService } from './kubernetes.ts';
 import { EmailService, type EmailServiceOptions } from './email.ts';
 import { cloudflareConfigFromEnv, HttpCloudflareClient } from './domains.ts';
@@ -218,6 +219,7 @@ export * from './container-console.ts';
 export * from './cloud-shells.ts';
 export * from './storage-instances.ts';
 export * from './brokers.ts';
+export * from './ai/index.ts';
 export * from './kubernetes.ts';
 export * from './kubernetes-manifests.ts';
 export * from './kubernetes-api.ts';
@@ -336,6 +338,7 @@ export interface Core {
 	cloudShells: CloudShellService;
 	storage: StorageService;
 	brokers: BrokerService;
+	ai: AiService;
 	kubernetes: KubernetesService;
 	events: EventService;
 	nodeTasks: NodeTaskService;
@@ -557,6 +560,7 @@ export function createCore(options: CoreOptions): Core {
 	ctx.cloudShells = new CloudShellService(ctx);
 	ctx.storage = new StorageService(ctx);
 	ctx.brokers = new BrokerService(ctx);
+	ctx.ai = new AiService(ctx);
 	ctx.kubernetes = new KubernetesService(ctx);
 	ctx.email = new EmailService(ctx, options.email ?? defaultEmailOptions());
 	// Pool mail (verification, magic link, reset and invite) uses the platform's sender or the
@@ -686,6 +690,7 @@ export function createCore(options: CoreOptions): Core {
 		cloudShells: ctx.cloudShells,
 		storage: ctx.storage,
 		brokers: ctx.brokers,
+		ai: ctx.ai,
 		kubernetes: ctx.kubernetes,
 		email: ctx.email,
 		events: ctx.events,

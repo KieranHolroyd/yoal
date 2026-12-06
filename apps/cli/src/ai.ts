@@ -1,0 +1,98 @@
+/** Pure wire types and formatters for `yoal ai` (docs/AI.md). */
+
+export interface AiCatalogueEntryView {
+	id: string;
+	name: string;
+	displayName: string;
+	description: string;
+	tasks: string[];
+	engine: string;
+	format: string;
+	bytes: number;
+	profile: { minMemoryMb: number; devices: string[] };
+	licence: { spdx?: string; custom?: string; commercialUse: string; conditions?: string[] };
+	enabled: boolean;
+	modelId: string | null;
+	benchmarkNote?: string;
+}
+
+export interface AiModelView {
+	id: string;
+	scope: string;
+	name: string;
+	tasks: string[];
+	engine: string;
+	format: string;
+	bytes: number;
+	status: string;
+	profile: { minMemoryMb: number };
+	licence: { spdx?: string; custom?: string };
+}
+
+export interface AiServerAttachmentView {
+	projectId: string;
+	projectSlug: string;
+	envPrefix: string;
+}
+
+export interface AiServerView {
+	id: string;
+	name: string;
+	modelName: string;
+	tasks: string[];
+	engine: string;
+	engineVersion: string;
+	protocol: string;
+	nodeId: string | null;
+	hostPort: number | null;
+	memoryMb: number;
+	cpus: number;
+	status: string;
+	attachments: AiServerAttachmentView[];
+}
+
+export function formatAiBytes(bytes: number): string {
+	if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(2)} GB`;
+	if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(0)} MB`;
+	if (bytes >= 1e3) return `${(bytes / 1e3).toFixed(0)} KB`;
+	return `${bytes} B`;
+}
+
+export function formatCatalogueRows(entries: readonly AiCatalogueEntryView[]): string[][] {
+	return entries.map((e) => [
+		e.id,
+		e.name,
+		e.engine,
+		e.tasks.join(','),
+		formatAiBytes(e.bytes),
+		`${e.profile.minMemoryMb} MB`,
+		e.licence.spdx ?? e.licence.custom ?? 'custom',
+		e.enabled ? 'enabled' : 'disabled',
+	]);
+}
+
+export function formatModelRows(models: readonly AiModelView[]): string[][] {
+	return models.map((m) => [
+		m.name,
+		m.scope,
+		m.engine,
+		m.tasks.join(','),
+		formatAiBytes(m.bytes),
+		`${m.profile.minMemoryMb} MB`,
+		m.licence.spdx ?? m.licence.custom ?? 'custom',
+		m.status,
+	]);
+}
+
+export function formatServerRows(servers: readonly AiServerView[]): string[][] {
+	return servers.map((s) => [
+		s.name,
+		s.status,
+		s.modelName,
+		s.engine,
+		`${s.memoryMb} MB`,
+		`${s.cpus}`,
+		s.hostPort ? `127.0.0.1:${s.hostPort}` : '-',
+		s.attachments.map((a) => `${a.projectSlug}(${a.envPrefix})`).join(', ') || '-',
+	]);
+}

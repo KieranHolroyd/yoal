@@ -62,6 +62,7 @@ export class ReleaseState extends DesiredStatePart {
 			...this.ctx.databaseReplicas.desiredForNode(node.id),
 			...this.ctx.storage.desiredForNode(node.id),
 			...this.ctx.brokers.desiredForNode(node.id),
+			...this.ctx.ai.desiredForNode(node.id),
 			// Kubernetes machines (docs/KUBERNETES.md).
 			...this.ctx.kubernetes.desiredForNode(node.id),
 			// The platform registry (docs/REGISTRY.md G1) on its node.

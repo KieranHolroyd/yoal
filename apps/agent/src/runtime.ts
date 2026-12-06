@@ -17,6 +17,7 @@ import { renderFunctionShim } from './function-shim.ts';
 import { renderPythonFunctionShim } from './function-shim-python.ts';
 import type { StorageTarget, StorageTargetSource } from './storage-admin.ts';
 import type { BrokerStatsTarget, BrokerTargetSource } from './broker-stats.ts';
+import { AiModelCache } from './ai-cache.ts';
 import type { HelperApi, HelperWorkloadStatus } from './helper-client.ts';
 import type { ReleaseManager } from './releases.ts';
 import { atomicWriteFile } from './state.ts';
@@ -182,6 +183,10 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 	private readonly purgedStoragePending = new Set<string>();
 	/** Purged broker ids not yet acknowledged by a heartbeat (D111). */
 	private readonly purgedBrokerPending = new Set<string>();
+	/** Purged AI server ids not yet acknowledged by a heartbeat (docs/AI.md). */
+	private readonly purgedAiServerPending = new Set<string>();
+	/** Content-addressed local weight cache for AI model servers (AI6). */
+	readonly aiCache: AiModelCache;
 	/** Purged Kubernetes machine ids not yet acknowledged by a heartbeat (docs/KUBERNETES.md). */
 	private readonly purgedKubernetesPending = new Set<string>();
 	private readonly purgedCloudShellPending = new Set<string>();
@@ -232,6 +237,7 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 		this.onIdentity = options.onIdentity;
 		this.ensureIdentity = options.ensureIdentity;
 		this.extraEnv = options.extraEnv;
+		this.aiCache = new AiModelCache();
 	}
 
 	/** True when a previous converge left work behind and the retry window has passed. */
@@ -458,6 +464,15 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 		for (const id of ids) this.purgedBrokerPending.delete(id);
 	}
 
+	/** Purged AI server ids for the next heartbeat's `purgedAiServers`. */
+	pendingPurgedAiServers(): string[] {
+		return [...this.purgedAiServerPending].sort();
+	}
+
+	acknowledgePurgedAiServers(ids: readonly string[]): void {
+		for (const id of ids) this.purgedAiServerPending.delete(id);
+	}
+
 	/** Purged Kubernetes machine ids for the next heartbeat's `purgedKubernetes`. */
 	pendingPurgedKubernetes(): string[] {
 		return [...this.purgedKubernetesPending].sort();
@@ -574,10 +589,19 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 		const databasePurgeFailed = await this.purgeManaged('database', state.databasePurges ?? [], listedIds, signal);
 		const storagePurgeFailed = await this.purgeManaged('storage', state.storagePurges ?? [], listedIds, signal);
 		const brokerPurgeFailed = await this.purgeManaged('broker', state.brokerPurges ?? [], listedIds, signal);
+		const aiServerPurgeFailed = await this.purgeManaged('ai server', state.aiServerPurges ?? [], listedIds, signal);
 		const kubernetesPurgeFailed = await this.purgeManaged('kubernetes', state.kubernetesPurges ?? [], listedIds, signal);
 		const cloudShellPurgeFailed = await this.purgeManaged('cloud shell', state.cloudShellPurges ?? [], listedIds, signal);
 		const purgeFailed =
-			databasePurgeFailed || storagePurgeFailed || brokerPurgeFailed || kubernetesPurgeFailed || cloudShellPurgeFailed;
+			databasePurgeFailed || storagePurgeFailed || brokerPurgeFailed || aiServerPurgeFailed || kubernetesPurgeFailed || cloudShellPurgeFailed;
+
+		// Evict unreferenced cached model revisions once over the local cache cap (AI6).
+		const activeModelHashes = new Set(
+			desired.map((w) => w.aiServer?.manifestHash).filter((h): h is string => Boolean(h)),
+		);
+		await this.aiCache.pruneLru(activeModelHashes).catch((err) => {
+			this.log('warn', `AI model cache prune failed: ${errorText(err)}`);
+		});
 
 		if (desired.length === 0) {
 			if (purgeFailed) this.scheduleRetry();
@@ -632,7 +656,7 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 	 * its heartbeat is not purged twice. Returns true when a purge failed and needs a retry.
 	 */
 	private async purgeManaged(
-		kind: 'database' | 'storage' | 'broker' | 'kubernetes' | 'cloud shell',
+		kind: 'database' | 'storage' | 'broker' | 'ai server' | 'kubernetes' | 'cloud shell',
 		ids: readonly string[],
 		listedIds: ReadonlySet<string>,
 		signal: AbortSignal,
@@ -644,9 +668,11 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 					? this.purgedStoragePending
 					: kind === 'broker'
 						? this.purgedBrokerPending
-						: kind === 'kubernetes'
-							? this.purgedKubernetesPending
-							: this.purgedCloudShellPending;
+						: kind === 'ai server'
+							? this.purgedAiServerPending
+							: kind === 'kubernetes'
+								? this.purgedKubernetesPending
+								: this.purgedCloudShellPending;
 		let failed = false;
 		for (const id of new Set(ids)) {
 			if (signal.aborted) return true;
@@ -822,6 +848,16 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 				}
 				// Stopped or failed: fall through and apply again. A crash loop or an operator
 				// `systemctl stop` must recover on the next retry without a new deployment.
+			}
+
+			// Download and verify model weights on the host before starting the offline container (AI6).
+			if (workload.aiServer?.source) {
+				this.log('info', `Ensuring AI model cache for ${workload.id} (${workload.aiServer.modelName})`);
+				await this.aiCache.ensureCached(
+					workload.aiServer.manifestHash,
+					workload.aiServer.source,
+					workload.aiServer.taskManifest,
+				);
 			}
 
 			// Secret values exist only in this variable and the helper's runtime dir.
@@ -1355,6 +1391,22 @@ export function workloadFingerprint(workload: WorkloadDesired): string {
 			: {}),
 		// Only present for brokers; the store cap is written into the rendered config.
 		...(workload.broker ? { broker: workload.broker } : {}),
+		// AI model servers: engine, manifestHash, args and env are rendered into the unit.
+		...(workload.aiServer
+			? {
+					aiServer: {
+						engine: workload.aiServer.engine,
+						engineVersion: workload.aiServer.engineVersion,
+						modelName: workload.aiServer.modelName,
+						manifestHash: workload.aiServer.manifestHash,
+						containerPort: workload.aiServer.containerPort,
+						readinessPath: workload.aiServer.readinessPath,
+						args: workload.aiServer.args,
+						engineEnv: workload.aiServer.engineEnv,
+						shmSizeMb: workload.aiServer.shmSizeMb,
+					},
+				}
+			: {}),
 		// Kubernetes machines: minor, role, tier and API host are all rendered into the unit.
 		...(workload.kubernetes ? { kubernetes: workload.kubernetes } : {}),
 		// A cloud shell's disk size is rendered into its mount (D236).
@@ -1386,6 +1438,7 @@ export function withOptionalSpec(workload: WorkloadDesired): WorkloadDesired {
 		database?: WorkloadDesired['database'];
 		objectStorage?: WorkloadDesired['objectStorage'];
 		broker?: WorkloadDesired['broker'];
+		aiServer?: WorkloadDesired['aiServer'];
 		compose?: WorkloadDesired['compose'];
 	} = {};
 	if (Array.isArray(candidate.command) && candidate.command.every((arg) => typeof arg === 'string'))
@@ -1426,6 +1479,19 @@ export function withOptionalSpec(workload: WorkloadDesired): WorkloadDesired {
 			engine: workload.broker.engine,
 			version: workload.broker.version,
 			storageMb: workload.broker.storageMb,
+		};
+	// Strip agent-only download source/manifest before forwarding AI server profile to the helper.
+	if (workload.aiServer)
+		extras.aiServer = {
+			engine: workload.aiServer.engine,
+			engineVersion: workload.aiServer.engineVersion,
+			modelName: workload.aiServer.modelName,
+			manifestHash: workload.aiServer.manifestHash,
+			containerPort: workload.aiServer.containerPort,
+			readinessPath: workload.aiServer.readinessPath,
+			args: workload.aiServer.args,
+			engineEnv: workload.aiServer.engineEnv,
+			...(workload.aiServer.shmSizeMb !== undefined ? { shmSizeMb: workload.aiServer.shmSizeMb } : {}),
 		};
 	// The lease is the agent's rule, not part of the unit: the helper never sees it.
 	const { runLease: _lease, ...unit } = workload;

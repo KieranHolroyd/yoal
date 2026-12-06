@@ -41,6 +41,8 @@ export const platformPermissions = [
 	'platform:quotas',
 	/** List every organisation; create, suspend, restore and purge them (docs/ORGANISATIONS.md O11). */
 	'platform:orgs',
+	/** Manage the platform AI catalogue, licence acceptances and shared models (docs/AI.md AI26). */
+	'platform:ai',
 ] as const;
 
 export type PlatformPermission = (typeof platformPermissions)[number];

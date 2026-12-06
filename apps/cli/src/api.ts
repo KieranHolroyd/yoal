@@ -10,6 +10,7 @@
 import type { HaChecksReport, HaDrillAllView, HaDrillRunView, HaDrillScenarioView, HaInitApplyView, HaInitPlanView } from './ha-checks.ts';
 import { platformOrigin } from './config.ts';
 import { ApiError, CliError } from './errors.ts';
+import type { AiCatalogueEntryView, AiModelView, AiServerAttachmentView, AiServerView } from './ai.ts';
 import type {
 	DatabaseDurabilityStatus,
 	DatabaseFailoverDrill,
@@ -2753,6 +2754,74 @@ export class ApiClient {
 		return this.request(
 			'DELETE',
 			`/api/v1/projects/${encodeURIComponent(project)}/brokers/${encodeURIComponent(name)}`,
+		);
+	}
+
+	// ---------------------------------------------------------------- AI (docs/AI.md)
+
+	async listAiCatalogue(): Promise<{ catalogue: AiCatalogueEntryView[]; raw: unknown }> {
+		const raw = await this.request('GET', '/api/v1/ai/catalogue');
+		return { catalogue: (asArray(asRecord(raw)?.catalogue) ?? []) as AiCatalogueEntryView[], raw };
+	}
+
+	async enableAiCatalogueModel(
+		id: string,
+		acceptedConditions: string[] = [],
+	): Promise<{ model: AiModelView; raw: unknown }> {
+		const raw = await this.request('POST', `/api/v1/ai/catalogue/${encodeURIComponent(id)}/enable`, {
+			body: { acceptedConditions },
+		});
+		return { model: asRecord(raw)?.model as unknown as AiModelView, raw };
+	}
+
+	async listAiModels(): Promise<{ models: AiModelView[]; raw: unknown }> {
+		const raw = await this.request('GET', '/api/v1/ai/models');
+		return { models: (asArray(asRecord(raw)?.models) ?? []) as AiModelView[], raw };
+	}
+
+	async listAiServers(): Promise<{ servers: AiServerView[]; raw: unknown }> {
+		const raw = await this.request('GET', '/api/v1/ai/servers');
+		return { servers: (asArray(asRecord(raw)?.servers) ?? []) as AiServerView[], raw };
+	}
+
+	async getAiServer(name: string): Promise<{ server: AiServerView; raw: unknown }> {
+		const raw = await this.request('GET', `/api/v1/ai/servers/${encodeURIComponent(name)}`);
+		return { server: asRecord(raw)?.server as unknown as AiServerView, raw };
+	}
+
+	async createAiServer(input: Record<string, unknown>): Promise<{ server: AiServerView; raw: unknown }> {
+		const raw = await this.request('POST', '/api/v1/ai/servers', { body: input });
+		return { server: asRecord(raw)?.server as unknown as AiServerView, raw };
+	}
+
+	async restartAiServer(name: string): Promise<{ server: AiServerView; raw: unknown }> {
+		const raw = await this.request('POST', `/api/v1/ai/servers/${encodeURIComponent(name)}/restart`);
+		return { server: asRecord(raw)?.server as unknown as AiServerView, raw };
+	}
+
+	async deleteAiServer(name: string, purge = false): Promise<unknown> {
+		return this.request('DELETE', `/api/v1/ai/servers/${encodeURIComponent(name)}${purge ? '?purge=1' : ''}`);
+	}
+
+	async attachAiServer(
+		project: string,
+		input: { server: string; envPrefix?: string },
+	): Promise<{ attachment: AiServerAttachmentView; warning: string | null; raw: unknown }> {
+		const raw = await this.request('POST', `/api/v1/projects/${encodeURIComponent(project)}/ai-servers`, {
+			body: input,
+		});
+		const record = asRecord(raw);
+		return {
+			attachment: record?.attachment as unknown as AiServerAttachmentView,
+			warning: typeof record?.warning === 'string' ? record.warning : null,
+			raw,
+		};
+	}
+
+	async detachAiServer(project: string, server: string): Promise<unknown> {
+		return this.request(
+			'DELETE',
+			`/api/v1/projects/${encodeURIComponent(project)}/ai-servers/${encodeURIComponent(server)}`,
 		);
 	}
 

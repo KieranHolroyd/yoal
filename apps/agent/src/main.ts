@@ -2023,6 +2023,8 @@ class AgentRuntime {
 		const purgedDatabases = this.workloads.pendingPurgedDatabases();
 		const purgedStorage = this.workloads.pendingPurgedStorage();
 		const purgedBrokers = this.workloads.pendingPurgedBrokers();
+		const purgedAiServers = this.workloads.pendingPurgedAiServers();
+		const aiModelCache = await this.workloads.aiCache.listEntries().catch(() => []);
 		const purgedKubernetes = this.workloads.pendingPurgedKubernetes();
 		const purgedCloudShells = this.workloads.pendingPurgedCloudShells();
 		const kubernetesComponent = readKubernetesComponent();
@@ -2119,6 +2121,8 @@ class AgentRuntime {
 			...(purgedDatabases.length > 0 ? { purgedDatabases } : {}),
 			...(purgedStorage.length > 0 ? { purgedStorage } : {}),
 			...(purgedBrokers.length > 0 ? { purgedBrokers } : {}),
+			...(purgedAiServers.length > 0 ? { purgedAiServers } : {}),
+			...(aiModelCache.length > 0 ? { aiModelCache } : {}),
 			...(purgedKubernetes.length > 0 ? { purgedKubernetes } : {}),
 			...(purgedCloudShells.length > 0 ? { purgedCloudShells } : {}),
 			...(kubernetesComponent ? { kubernetes: kubernetesComponent } : {}),
@@ -2186,6 +2190,7 @@ class AgentRuntime {
 		this.workloads.acknowledgePurgedDatabases(purgedDatabases);
 		this.workloads.acknowledgePurgedStorage(purgedStorage);
 		this.workloads.acknowledgePurgedBrokers(purgedBrokers);
+		this.workloads.acknowledgePurgedAiServers(purgedAiServers);
 		this.workloads.acknowledgePurgedKubernetes(purgedKubernetes);
 		this.workloads.acknowledgePurgedCloudShells(purgedCloudShells);
 		this.kubernetes.acknowledge(kubernetesStatus);

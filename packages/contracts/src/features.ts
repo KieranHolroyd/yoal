@@ -49,6 +49,14 @@ export const FEATURE_FLAGS = {
 		area: 'queues',
 		description: 'Create managed queue brokers (NATS with JetStream) and attach them to apps (docs/BROKERS.md).'
 	},
+	AI: {
+		name: 'AI',
+		// docs/AI.md: managed AI model servers, catalogue and gateway. Purely additive (no model runs
+		// until enabled/created), so it ships on; set YOAL_FEATURE_AI=0 to hide surfaces and refuse creates.
+		default: true,
+		area: 'workloads',
+		description: 'Run managed AI model servers (embeddings, OCR, moderation, speech, chat) and attach them to apps (docs/AI.md).'
+	},
 	KUBERNETES: {
 		name: 'KUBERNETES',
 		// docs/KUBERNETES.md: purely additive. Nothing runs until an operator installs the optional

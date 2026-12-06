@@ -56,6 +56,7 @@ const commands: Record<string, CommandLoader> = {
 	broker: () => import('./commands/broker.ts').then((m) => m.brokerCommand),
 	brokers: () => import('./commands/broker.ts').then((m) => m.brokerCommand),
 	queue: () => import('./commands/broker.ts').then((m) => m.brokerCommand),
+	ai: () => import('./commands/ai.ts').then((m) => m.aiCommand),
 	k8s: () => import('./commands/k8s.ts').then((m) => m.k8sCommand),
 	kubernetes: () => import('./commands/k8s.ts').then((m) => m.k8sCommand),
 	function: () => import('./commands/function.ts').then((m) => m.functionCommand),
@@ -162,6 +163,7 @@ Commands:
   storage [list|create|info|buckets|…]       Managed S3-compatible object storage (\`yoal storage --help\`)
   broker [list|create|info|attach|…]         Managed queue brokers, NATS with JetStream (\`yoal broker --help\`)
                                              Queue tools: send, peek, redrive, queue-purge, …
+  ai [catalogue|models|servers]              Managed AI models and CPU model servers (\`yoal ai --help\`)
   k8s [list|create|get|kubeconfig|token|…]   Managed Kubernetes (k3s) clusters; kubectl via \`yoal k8s kubeconfig\` (\`yoal k8s --help\`)
   function [invoke|cron]                     Test a function on its node: a request, or a cron run now (\`yoal function --help\`)
   jobs [list|create|run|runs|logs|…]       Cron jobs and manual commands on an app (\`yoal jobs --help\`)

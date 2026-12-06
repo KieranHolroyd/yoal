@@ -91,6 +91,7 @@
 			| '/(dashboard)/databases'
 			| '/(dashboard)/storage'
 			| '/(dashboard)/brokers'
+			| '/(dashboard)/ai'
 			| '/(dashboard)/kubernetes'
 			| '/(dashboard)/email'
 			| '/(dashboard)/deployments'
@@ -160,6 +161,14 @@
 					path: '/brokers',
 					icon: InboxIcon,
 					feature: 'brokers'
+				},
+				{
+					label: 'AI',
+					href: '/(dashboard)/ai',
+					path: '/ai',
+					icon: SparklesIcon,
+					feature: 'ai',
+					permission: 'ai:read'
 				},
 				{
 					label: 'Kubernetes',

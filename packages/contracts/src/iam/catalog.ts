@@ -29,6 +29,8 @@ export type ScopeType =
 	| 'database'
 	| 'storage'
 	| 'broker'
+	| 'aiServer'
+	| 'aiModel'
 	| 'kubernetesCluster'
 	| 'emailDomain'
 	| 'shareLink'
@@ -97,6 +99,11 @@ export const statements = {
 	database: ['create', 'read', 'update', 'delete', 'credentials', 'console', 'expose'],
 	storage: ['create', 'read', 'update', 'delete', 'credentials'],
 	broker: ['create', 'read', 'update', 'delete', 'credentials'],
+	// AI model servers, models and gateway invocation (docs/AI.md §11.7, AI26).
+	ai: ['read', 'invoke'],
+	aiServer: ['create', 'read', 'update', 'delete', 'expose'],
+	aiModel: ['create', 'read', 'delete'],
+	aiPolicy: ['read', 'update'],
 	// Managed Kubernetes (docs/KUBERNETES.md): the cluster resource, plus the in-cluster groups a
 	// token carries (`view`, `edit`, `admin` → view/edit/cluster-admin, K9) and the break-glass
 	// admin certificate (`credentials`, K10).
@@ -162,11 +169,15 @@ const RESOURCE_SCOPES: Record<Resource, readonly ScopeType[]> = {
 	database: ['org', 'project', 'database'],
 	storage: ['org', 'project', 'storage'],
 	broker: ['org', 'project', 'broker'],
+	ai: ['org', 'project', 'aiModel'],
+	aiServer: ['org', 'project', 'aiServer'],
+	aiModel: ['org', 'aiModel'],
+	aiPolicy: ['org', 'project'],
 	kubernetes: ['org', 'kubernetesCluster'],
 	email: ['org', 'emailDomain'],
 	shareLink: ['org', 'project'],
 	// Records live in projects and in the managed-service scopes (docs/LOGS.md §10.5).
-	logs: ['org', 'project', 'environment', 'database', 'storage', 'broker', 'kubernetesCluster', 'pipelineRepository'],
+	logs: ['org', 'project', 'environment', 'database', 'storage', 'broker', 'aiServer', 'kubernetesCluster', 'pipelineRepository'],
 	logQuery: ['org'],
 	container: ['org', 'project', 'environment', 'container'],
 	cloudShell: ['org'],
@@ -199,6 +210,7 @@ const RISK_BY_ACTION: Record<string, Risk> = {
 	dispatch: 'write',
 	approve: 'write',
 	acknowledge: 'write',
+	invoke: 'write',
 	invite: 'write',
 	'update-role': 'write',
 	'manage-users': 'write',
@@ -239,6 +251,8 @@ const RISK_OVERRIDE: Partial<Record<Permission, Risk>> = {
 	'kubernetes:admin': 'secret',
 	// Opening a database to the internet (D241): step-up like a secret, never over MCP.
 	'database:expose': 'secret',
+	// Opening an AI model server to public direct access (AI26): step-up, session-only, never MCP.
+	'aiServer:expose': 'secret',
 	// Deleting a saved log query loses nothing but a bookmark (docs/LOGS.md §7.2).
 	'logQuery:delete': 'write',
 	// Pipe stages and Why? read logs; the separate permission only lets a key be narrowed (§10.5).
@@ -286,6 +300,7 @@ const TOKEN_DENY: readonly Permission[] = [
 const TOKEN_SESSION_ONLY: readonly Permission[] = [
 	// Renaming an org keeps the old "own dashboard session only" rule it has today.
 	'org:update',
+	'aiServer:expose',
 ];
 
 /**
@@ -322,6 +337,7 @@ const MCP_DENY: readonly Permission[] = [
 	'org:transfer',
 	// A model never opens a database to the internet (D241, D29).
 	'database:expose',
+	'aiServer:expose',
 ];
 
 /** The Risky actions each permission inherits when nothing more specific is set. */

@@ -287,6 +287,8 @@ export interface WorkloadDesired {
 	 * cap matter: image, user, mounts, config and container port come from `BROKER_ENGINES`.
 	 */
 	broker?: WorkloadBroker;
+	/** Managed AI model server profile (docs/AI.md AI8): offline read-only container + weights cache. */
+	aiServer?: WorkloadAiServer;
 	/** A managed Kubernetes machine (docs/KUBERNETES.md); image, flags and mounts are the helper's. */
 	kubernetes?: WorkloadKubernetes;
 	/**
@@ -759,6 +761,116 @@ export interface WorkloadBroker {
 /** Workload ids of brokers carry this prefix; `purge` accepts them too. */
 export const BROKER_ID_PREFIX = 'mq_';
 
+/** Workload ids of managed AI model servers carry this prefix (docs/AI.md AI7). */
+export const AI_SERVER_ID_PREFIX = 'ais_';
+/** Host directory holding verified content-addressed model weight revisions (docs/AI.md AI6). */
+export const AI_MODELS_ROOT = '/var/lib/yoal/models';
+/** Internal Podman network with `Internal=true` (zero outbound internet egress, AI8). */
+export const AI_INTERNAL_NETWORK = 'yoal-ai-internal';
+
+export const AI_ENGINE_IDS = ['vllm', 'llama.cpp', 'tei', 'yoal-tasks', 'whisper', 'custom'] as const;
+export type AiEngineId = (typeof AI_ENGINE_IDS)[number];
+
+export interface WorkloadAiServer {
+	engine: AiEngineId;
+	engineVersion: string;
+	modelName: string;
+	manifestHash: string;
+	containerPort: number;
+	readinessPath: string;
+	args: string[];
+	engineEnv: Record<string, string>;
+	shmSizeMb?: number;
+}
+
+/** Fixed image prefix allowlist per built-in engine (AI8). */
+const AI_ENGINE_IMAGE_PREFIXES: Record<Exclude<AiEngineId, 'custom'>, readonly string[]> = {
+	'yoal-tasks': ['ghcr.io/kieranholroyd/yoal-tasks:'],
+	'llama.cpp': ['ghcr.io/ggml-org/llama.cpp:'],
+	tei: ['ghcr.io/huggingface/text-embeddings-inference:'],
+	whisper: ['ghcr.io/kieranholroyd/yoal-whisper:'],
+	vllm: ['docker.io/vllm/vllm-openai:', 'public.ecr.aws/q9t5s3a7/vllm-cpu-release-repo:'],
+};
+
+const AI_FORBIDDEN_ARG_PATTERNS = [/--trust-remote-code/i, /VLLM_SERVER_DEV_MODE/i, /[\r\n\0]/];
+
+export function aiServerAlias(id: string): string {
+	return `ais-${id.replace(/^ais_/, '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 12)}`;
+}
+
+export function assertAiServerId(value: unknown, label = 'ai server id'): string {
+	const id = assertId(value, label);
+	if (!id.startsWith(AI_SERVER_ID_PREFIX) || id.length === AI_SERVER_ID_PREFIX.length)
+		throw new ValidationError(`${label} must start with "${AI_SERVER_ID_PREFIX}"`);
+	return id;
+}
+
+export function parseAiServer(value: unknown, label = 'workload.aiServer'): WorkloadAiServer {
+	const record = assertRecord(value, label);
+	const engine = record.engine;
+	if (typeof engine !== 'string' || !(AI_ENGINE_IDS as readonly string[]).includes(engine))
+		throw new ValidationError(`${label}.engine must be one of ${AI_ENGINE_IDS.join(', ')}`);
+	if (engine === 'custom')
+		throw new ValidationError(`${label}.engine "custom" is not enabled yet`);
+	const engineVersion = record.engineVersion;
+	if (typeof engineVersion !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(engineVersion))
+		throw new ValidationError(`${label}.engineVersion is invalid`);
+	const modelName = record.modelName;
+	if (typeof modelName !== 'string' || !/^[a-z0-9][a-z0-9.-]{0,78}[a-z0-9]$/.test(modelName))
+		throw new ValidationError(`${label}.modelName is invalid`);
+	const manifestHash = record.manifestHash;
+	if (typeof manifestHash !== 'string' || !/^[a-f0-9]{64}$/.test(manifestHash))
+		throw new ValidationError(`${label}.manifestHash must be a 64-character hex SHA-256`);
+	const containerPort = assertPort(record.containerPort, `${label}.containerPort`);
+	const readinessPath = record.readinessPath;
+	if (typeof readinessPath !== 'string' || !readinessPath.startsWith('/') || readinessPath.length > 128 || /[\s\r\n\0]/.test(readinessPath))
+		throw new ValidationError(`${label}.readinessPath must be a clean HTTP path`);
+
+	const rawArgs = record.args === undefined ? [] : record.args;
+	if (!Array.isArray(rawArgs) || rawArgs.length > 64)
+		throw new ValidationError(`${label}.args must be an array of at most 64 strings`);
+	const args: string[] = [];
+	for (let i = 0; i < rawArgs.length; i++) {
+		const item = rawArgs[i];
+		if (typeof item !== 'string' || item.length === 0 || item.length > 512)
+			throw new ValidationError(`${label}.args[${i}] must be a non-empty string`);
+		if (AI_FORBIDDEN_ARG_PATTERNS.some((re) => re.test(item)))
+			throw new ValidationError(`${label}.args[${i}] contains a forbidden option`);
+		args.push(item);
+	}
+
+	const rawEnv = record.engineEnv === undefined ? {} : assertRecord(record.engineEnv, `${label}.engineEnv`);
+	const engineEnv: Record<string, string> = {};
+	for (const [k, v] of Object.entries(rawEnv)) {
+		if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(k)) throw new ValidationError(`${label}.engineEnv.${k} has an invalid name`);
+		if (typeof v !== 'string' || v.length > 512 || /[\r\n\0]/.test(v))
+			throw new ValidationError(`${label}.engineEnv.${k} has an invalid value`);
+		if (k === 'VLLM_SERVER_DEV_MODE')
+			throw new ValidationError(`${label}.engineEnv.${k} is forbidden`);
+		engineEnv[k] = v;
+	}
+
+	const shmSizeMb =
+		record.shmSizeMb === undefined ? undefined : assertInteger(record.shmSizeMb, `${label}.shmSizeMb`, 16, 65536);
+
+	return {
+		engine: engine as AiEngineId,
+		engineVersion,
+		modelName,
+		manifestHash,
+		containerPort,
+		readinessPath,
+		args,
+		engineEnv,
+		...(shmSizeMb !== undefined ? { shmSizeMb } : {}),
+	};
+}
+
+export function isAllowedAiImage(engine: AiEngineId, image: string): boolean {
+	if (engine === 'custom') return false;
+	return AI_ENGINE_IMAGE_PREFIXES[engine].some((prefix) => image.startsWith(prefix));
+}
+
 /** The image the helper runs for a broker profile. */
 export function brokerImage(broker: WorkloadBroker): string {
 	return BROKER_ENGINES[broker.engine].image(broker.version);
@@ -797,7 +909,7 @@ export function assertBrokerId(value: unknown, label = 'broker id'): string {
 /** A managed-service id (`db_`, `st_` or `mq_`): the only ids whose data dir `purge` may delete. */
 export function assertManagedId(value: unknown, label = 'managed id'): string {
 	const id = assertId(value, label);
-	for (const prefix of [DATABASE_ID_PREFIX, STORAGE_ID_PREFIX, BROKER_ID_PREFIX, REGISTRY_ID_PREFIX, KUBERNETES_ID_PREFIX, CLOUD_SHELL_ID_PREFIX]) {
+	for (const prefix of [DATABASE_ID_PREFIX, STORAGE_ID_PREFIX, BROKER_ID_PREFIX, AI_SERVER_ID_PREFIX, REGISTRY_ID_PREFIX, KUBERNETES_ID_PREFIX, CLOUD_SHELL_ID_PREFIX]) {
 		if (id.startsWith(prefix) && id.length > prefix.length) return id;
 	}
 	throw new ValidationError(
@@ -1401,7 +1513,7 @@ export function parseWorkload(value: unknown): WorkloadDesired {
 		workloadCompose = parseWorkloadCompose(record.compose);
 		// Services carry their own images and commands; the workload-level fields would be ignored
 		// or, worse, silently shadow one service's setting.
-		for (const key of ['image', 'command', 'database', 'objectStorage', 'broker', 'kubernetes', 'registry', 'runner', 'pooler', 'volumeId'] as const)
+		for (const key of ['image', 'command', 'database', 'objectStorage', 'broker', 'aiServer', 'kubernetes', 'registry', 'runner', 'pooler', 'volumeId'] as const)
 			if (record[key] !== undefined) throw new ValidationError(`Compose workloads cannot set workload.${key}`);
 		if (record.socketActivation === true)
 			throw new ValidationError('Compose services are containers; socket activation is for process apps');
@@ -1420,7 +1532,7 @@ export function parseWorkload(value: unknown): WorkloadDesired {
 		// Functions are HTTP-only and run the pinned binary, never an image or a command.
 		if (record.ingress !== undefined)
 			throw new ValidationError('Function workloads must have HTTP ingress; workload.ingress must be omitted');
-		for (const key of ['image', 'command', 'database', 'objectStorage', 'broker', 'kubernetes', 'runner', 'pooler', 'volumeId'] as const) {
+		for (const key of ['image', 'command', 'database', 'objectStorage', 'broker', 'aiServer', 'kubernetes', 'runner', 'pooler', 'volumeId'] as const) {
 			if (record[key] !== undefined)
 				throw new ValidationError(`Function workloads cannot set workload.${key}`);
 		}
@@ -1438,6 +1550,9 @@ export function parseWorkload(value: unknown): WorkloadDesired {
 	const broker = record.broker === undefined ? undefined : parseBroker(record.broker);
 	if (broker && (database || objectStorage))
 		throw new ValidationError('A workload cannot have a broker profile together with another managed profile');
+	const aiServer = record.aiServer === undefined ? undefined : parseAiServer(record.aiServer);
+	if (aiServer && (database || objectStorage || broker))
+		throw new ValidationError('A workload cannot have an aiServer profile together with another managed profile');
 	let registry: WorkloadRegistry | undefined;
 	try {
 		registry = record.registry === undefined ? undefined : parseRegistryProfile(record.registry);
@@ -1445,10 +1560,10 @@ export function parseWorkload(value: unknown): WorkloadDesired {
 		if (error instanceof RegistryValidationError) throw new ValidationError(error.message);
 		throw error;
 	}
-	if (registry && (database || objectStorage || broker))
+	if (registry && (database || objectStorage || broker || aiServer))
 		throw new ValidationError('A workload cannot have a registry profile together with another managed profile');
 	const kubernetes = record.kubernetes === undefined ? undefined : parseKubernetes(record.kubernetes);
-	if (kubernetes && (database || objectStorage || broker || registry))
+	if (kubernetes && (database || objectStorage || broker || aiServer || registry))
 		throw new ValidationError('A workload cannot have a kubernetes profile together with another managed profile');
 	const id = assertId(record.id, 'workload.id');
 	const orgId = record.orgId === undefined ? undefined : assertId(record.orgId, 'workload.orgId');
@@ -1499,6 +1614,16 @@ export function parseWorkload(value: unknown): WorkloadDesired {
 	} else if (id.startsWith(BROKER_ID_PREFIX)) {
 		throw new ValidationError(`workload.id prefix "${BROKER_ID_PREFIX}" is reserved for queue brokers`);
 	}
+	if (aiServer) {
+		if (runtime !== 'container') throw new ValidationError('AI server workloads must use the container runtime');
+		if (!image || !isAllowedAiImage(aiServer.engine, image))
+			throw new ValidationError(`workload.image "${image ?? ''}" is not allowed for AI engine "${aiServer.engine}"`);
+		assertAiServerId(id, 'workload.id');
+		if (secrets.some((secret) => secret.delivery === 'file'))
+			throw new ValidationError('AI server workloads cannot mount file secrets');
+	} else if (id.startsWith(AI_SERVER_ID_PREFIX)) {
+		throw new ValidationError(`workload.id prefix "${AI_SERVER_ID_PREFIX}" is reserved for AI model servers`);
+	}
 	if (kubernetes) {
 		if (runtime !== 'container') throw new ValidationError('Kubernetes machines must use the container runtime');
 		const expected = kubernetesReleaseImage(kubernetes.release);
@@ -1530,7 +1655,7 @@ export function parseWorkload(value: unknown): WorkloadDesired {
 		const diskMb = assertInteger(profile.diskMb, 'workload.cloudShell.diskMb', CLOUD_SHELL_DISK_MB.min, CLOUD_SHELL_DISK_MB.max);
 		if (runtime !== 'container') throw new ValidationError('Cloud shells must use the container runtime');
 		if (!CLOUD_SHELL_ID.test(id)) throw new ValidationError(`Cloud shells need an id like "${CLOUD_SHELL_ID_PREFIX}…"`);
-		if (database || objectStorage || broker || registry || kubernetes)
+		if (database || objectStorage || broker || aiServer || registry || kubernetes)
 			throw new ValidationError('A cloud shell cannot have another managed profile');
 		if (record.ingress !== 'none') throw new ValidationError('Cloud shells are workers (ingress "none")');
 		if (secrets.length > 0) throw new ValidationError('Cloud shells take no secrets');
@@ -1590,12 +1715,13 @@ export function parseWorkload(value: unknown): WorkloadDesired {
 	}
 	if (objectStorage) workload.objectStorage = objectStorage;
 	if (broker) workload.broker = broker;
+	if (aiServer) workload.aiServer = aiServer;
 	if (kubernetes) workload.kubernetes = kubernetes;
 	if (registry) workload.registry = registry;
 	if (cloudShell) workload.cloudShell = cloudShell;
 	if (record.ingress !== undefined) {
 		if (record.ingress !== 'none') throw new ValidationError('workload.ingress must be "none" when present');
-		if (database || objectStorage || broker || registry || kubernetes) throw new ValidationError('Managed services cannot be workers');
+		if (database || objectStorage || broker || aiServer || registry || kubernetes) throw new ValidationError('Managed services cannot be workers');
 		workload.ingress = 'none';
 	}
 	if (record.runner !== undefined) {
@@ -1609,7 +1735,7 @@ export function parseWorkload(value: unknown): WorkloadDesired {
 	if (record.identity !== undefined) {
 		if (record.identity !== true) throw new ValidationError('workload.identity must be true when present');
 		if (runtime === 'function') throw new ValidationError('Function workloads do not get a workload identity');
-		if (database || objectStorage || broker || registry || kubernetes)
+		if (database || objectStorage || broker || aiServer || registry || kubernetes)
 			throw new ValidationError('Managed services do not get a workload identity');
 		if (workload.runner) throw new ValidationError('Ephemeral runners do not get a workload identity');
 		workload.identity = true;
@@ -1617,7 +1743,7 @@ export function parseWorkload(value: unknown): WorkloadDesired {
 	if (record.addHosts !== undefined) {
 		if (runtime !== 'container' && runtime !== 'compose')
 			throw new ValidationError('Only container and compose workloads may set workload.addHosts');
-		if (database || objectStorage || broker || registry || kubernetes)
+		if (database || objectStorage || broker || aiServer || registry || kubernetes)
 			throw new ValidationError('Managed services do not take workload.addHosts');
 		const addHosts = parseAddHosts(record.addHosts);
 		if (addHosts.length > 0) workload.addHosts = addHosts;
@@ -1632,7 +1758,7 @@ export function parseWorkload(value: unknown): WorkloadDesired {
 		workload.volumeId = volumeId;
 	}
 	if (record.stopTimeoutSeconds !== undefined) {
-		if (database || objectStorage || broker || registry || kubernetes)
+		if (database || objectStorage || broker || aiServer || registry || kubernetes)
 			throw new ValidationError('workload.stopTimeoutSeconds is only valid for apps');
 		workload.stopTimeoutSeconds = assertInteger(record.stopTimeoutSeconds, 'workload.stopTimeoutSeconds', 1, 3_600);
 	}

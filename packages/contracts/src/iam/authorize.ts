@@ -29,6 +29,8 @@ export type ScopeRef =
 				| 'database'
 				| 'storage'
 				| 'broker'
+				| 'aiServer'
+				| 'aiModel'
 				| 'kubernetesCluster'
 				| 'emailDomain'
 				| 'shareLink'

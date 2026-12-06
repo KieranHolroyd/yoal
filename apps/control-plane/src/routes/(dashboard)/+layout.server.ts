@@ -126,6 +126,7 @@ export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 			manageQuotas: core.ctx.platformIam.can(principal, 'platform:quotas'),
 			/** Settings → Organisations and creating an org for someone else (docs/ORGANISATIONS.md O11). */
 			manageOrgs: core.ctx.platformIam.allows(principal, 'platform:orgs'),
+			manageAi: core.ctx.platformIam.allows(principal, 'platform:ai'),
 			manageApiKeys: hasPermission(principal, 'apiKey:create'),
 			seeMemberEmails: hasPermission(principal, 'iam:read')
 		},
@@ -138,6 +139,7 @@ export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 		features: {
 			functions: features.FUNCTIONS,
 			brokers: features.BROKERS,
+			ai: features.AI,
 			/** Cron schedules (docs/CRON.md); hidden while `YOAL_FEATURE_CRON` is off. */
 			cron: features.CRON,
 			email: features.EMAIL,

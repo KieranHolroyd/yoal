@@ -1733,6 +1733,7 @@ export class WorkloadService {
 		if (this.ctx.databases.isDatabaseId(desiredId)) return this.ctx.databases.activation(nodeId, desiredId);
 		if (this.ctx.storage.isStorageId(desiredId)) return this.ctx.storage.activation(nodeId, desiredId);
 		if (this.ctx.brokers.isBrokerId(desiredId)) return this.ctx.brokers.activation(nodeId, desiredId);
+		if (this.ctx.ai.isAiServerId(desiredId)) return this.ctx.ai.activation(nodeId, desiredId);
 		if (this.ctx.kubernetes.isMachineId(desiredId)) return this.ctx.kubernetes.activation(nodeId, desiredId);
 		if (this.ctx.registry.isRegistryId(desiredId)) return this.ctx.registry.activation(nodeId, desiredId);
 		if (this.ctx.cloudShells.isShellId(desiredId)) return this.ctx.cloudShells.activation(nodeId, desiredId);
@@ -1794,6 +1795,7 @@ export class WorkloadService {
 			...this.ctx.email.consumerEnv(row.projectId),
 			// The node that asks is the node the copy runs on: its loopback endpoints, not copy 0's.
 			...this.ctx.brokers.consumerEnv(row.projectId, nodeId, spec.runtime),
+			...this.ctx.ai.consumerEnv(row.projectId, nodeId, spec.runtime),
 			...this.ctx.storage.consumerEnv(row.projectId, nodeId, spec.runtime),
 			...this.ctx.databases.consumerEnv(row.projectId, nodeId, spec.runtime),
 			...this.ctx.userPools.consumerEnv(row.projectId),
@@ -2539,6 +2541,7 @@ export class WorkloadService {
 					this.ctx.databases.requiredNode(projectId),
 					this.ctx.storage.requiredNode(projectId),
 					this.ctx.brokers.requiredNode(projectId),
+					this.ctx.ai.requiredNode(projectId),
 				].filter((id): id is string => id !== null),
 			),
 		];
@@ -2566,6 +2569,7 @@ export class WorkloadService {
 			this.ctx.databases.consumerVersion(projectId, nodeId, runtime),
 			this.ctx.storage.consumerVersion(projectId, nodeId, runtime),
 			this.ctx.brokers.consumerVersion(projectId, nodeId, runtime),
+			this.ctx.ai.consumerVersion(projectId, nodeId, runtime),
 			this.ctx.userPools.consumerVersion(projectId),
 			this.ctx.email.consumerVersion(projectId),
 			this.ctx.appVolumes.projectVersion(projectId),
@@ -2810,6 +2814,8 @@ export class WorkloadService {
 		for (const [nodeId, total] of this.ctx.storage.reservedByNode())
 			reserved.set(nodeId, (reserved.get(nodeId) ?? 0) + total);
 		for (const [nodeId, total] of this.ctx.brokers.reservedByNode())
+			reserved.set(nodeId, (reserved.get(nodeId) ?? 0) + total);
+		for (const [nodeId, total] of this.ctx.ai.reservedByNode())
 			reserved.set(nodeId, (reserved.get(nodeId) ?? 0) + total);
 		for (const [nodeId, total] of this.ctx.kubernetes.reservedByNode())
 			reserved.set(nodeId, (reserved.get(nodeId) ?? 0) + total);

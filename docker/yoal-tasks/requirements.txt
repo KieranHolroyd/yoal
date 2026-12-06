@@ -1,0 +1,7 @@
+onnxruntime==1.21.0
+numpy==2.2.4
+pillow==11.1.0
+pypdfium2==4.30.1
+rapidocr==2.0.7
+kokoro-onnx==0.4.9
+soundfile==0.13.1

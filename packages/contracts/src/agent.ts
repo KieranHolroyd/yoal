@@ -41,6 +41,7 @@ import { workloadDesiredSchema, workloadStatuses } from './workload.ts';
 import { STORAGE_STS_CAPABILITY } from './object-storage.ts';
 import { databaseMetricBucketSchema, databaseSnapshotSchema } from './database.ts';
 import { brokerMetricBucketSchema, brokerQueueSnapshotSchema } from './broker.ts';
+import { AI_SERVERS_CAPABILITY, aiModelCacheEntrySchema } from './ai.ts';
 import {
 	kubernetesBackupResultSchema,
 	kubernetesBackupTaskSchema,
@@ -412,6 +413,8 @@ export const desiredStateSchema = z.object({
 	storagePurges: z.array(z.string()).default([]),
 	/** Purged queue brokers whose data dir this node must delete, then report (D111). */
 	brokerPurges: z.array(z.string()).default([]),
+	/** Purged AI model servers whose unit/data this node must remove, then report (docs/AI.md). */
+	aiServerPurges: z.array(z.string().regex(/^ais_[A-Za-z0-9]{1,64}$/)).optional(),
 	/** Purged Kubernetes machines whose data dir this node must delete, then report. */
 	kubernetesPurges: z.array(z.string()).default([]),
 	/**
@@ -579,6 +582,8 @@ export const nodeCapabilities = [
 	WORKLOAD_INVOKE_CAPABILITY,
 	// PITR repositories on network shares (D292): share activations and `database.pitr.repoShare`.
 	PITR_SHARE_REPOS_CAPABILITY,
+	// AI model servers (docs/AI.md): downloads verified model weights and renders `ais_*` units.
+	AI_SERVERS_CAPABILITY,
 ] as const;
 export type NodeCapability = (typeof nodeCapabilities)[number];
 
@@ -709,6 +714,10 @@ export const heartbeatSchema = z.object({
 	purgedStorage: z.array(z.string()).optional(),
 	/** Broker ids whose data dir was deleted after a `brokerPurges` entry (D111). */
 	purgedBrokers: z.array(z.string()).optional(),
+	/** AI server ids whose unit/data was deleted after an `aiServerPurges` entry (docs/AI.md). */
+	purgedAiServers: z.array(z.string().max(100)).max(200).optional(),
+	/** Cached model revisions currently on disk in `/var/lib/yoal/models` (docs/AI.md §5.4). */
+	aiModelCache: z.array(aiModelCacheEntrySchema).max(200).optional(),
 	/** Kubernetes machine ids whose data dir was deleted after a `kubernetesPurges` entry. */
 	purgedKubernetes: z.array(z.string()).optional(),
 	/** Cloud shell ids whose home disk was deleted after a `cloudShellPurges` entry (D236). */

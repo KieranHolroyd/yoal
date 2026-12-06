@@ -630,6 +630,7 @@ export class NodeService {
 				this.ctx.databases.applyHeartbeat(node.id, input.workloads);
 				this.ctx.storage.applyHeartbeat(node.id, input.workloads);
 				this.ctx.brokers.applyHeartbeat(node.id, input.workloads);
+				this.ctx.ai.applyHeartbeat(node.id, input.workloads);
 				this.ctx.kubernetes.applyHeartbeat(node.id, input.workloads);
 				this.ctx.registry.applyHeartbeat(node.id, input.workloads);
 				this.ctx.cloudShells.applyHeartbeat(node.id, input.workloads, input.actualStateVersion);
@@ -674,6 +675,8 @@ export class NodeService {
 			}
 			if (input.purgedStorage?.length) this.ctx.storage.applyPurged(node.id, input.purgedStorage);
 			if (input.purgedBrokers?.length) this.ctx.brokers.applyPurged(node.id, input.purgedBrokers);
+			if (input.purgedAiServers?.length) this.ctx.ai.applyPurged(node.id, input.purgedAiServers);
+			if (input.aiModelCache) this.ctx.ai.applyModelCache(node.id, input.aiModelCache);
 			if (input.purgedKubernetes?.length) this.ctx.kubernetes.applyPurged(node.id, input.purgedKubernetes);
 			if (input.purgedCloudShells?.length) this.ctx.cloudShells.applyPurged(node.id, input.purgedCloudShells);
 			if (input.kubernetesStatus?.length) this.ctx.kubernetes.ingestStatus(node.id, input.kubernetesStatus);
@@ -1469,6 +1472,10 @@ export class NodeService {
 			registryMirror: this.ctx.registry.mirrorForNodes(),
 			storagePurges: this.ctx.storage.purgesForNode(node.id),
 			brokerPurges: this.ctx.brokers.purgesForNode(node.id),
+			...(() => {
+				const purges = this.ctx.ai.purgesForNode(node.id);
+				return purges.length > 0 ? { aiServerPurges: purges } : {};
+			})(),
 			kubernetesPurges: this.ctx.kubernetes.purgesForNode(node.id),
 			// Reset cloud shells whose home disk this node deletes (D236); absent while empty.
 			...(() => {

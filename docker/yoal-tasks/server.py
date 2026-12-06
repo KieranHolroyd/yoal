@@ -1,0 +1,358 @@
+"""
+yoal-tasks: lean, offline, ONNX-only CPU inference server (docs/AI.md §4.3).
+
+Loads one head from YOAL_MODEL_DIR using `yoal-task.json` (mounted read-only, no egress):
+  - classify-image : ViT/CLIP ONNX image classification (e.g. Falconsai NSFW int8)
+  - ocr            : PP-OCRv5 ONNX via RapidOCR + pypdfium2 PDF rasterisation
+  - speak          : Kokoro-82M ONNX text-to-speech (WAV output)
+  - raster-pdf     : pypdfium2 PDF page rasterisation (always available)
+
+Endpoints:
+  GET  /healthz
+  GET  /metrics
+  POST /tasks/classify-image
+  POST /tasks/ocr
+  POST /tasks/raster-pdf
+  POST /tasks/speak
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from PIL import Image
+
+MODEL_DIR = Path(os.environ.get("YOAL_MODEL_DIR", "/models/default"))
+MODEL_NAME = os.environ.get("YOAL_MODEL_NAME", MODEL_DIR.name)
+CPU_THREADS = max(1, int(os.environ.get("YOAL_CPU_THREADS", "4")))
+PORT = int(os.environ.get("YOAL_PORT", "8000"))
+MAX_BODY_BYTES = int(os.environ.get("YOAL_MAX_BODY_BYTES", str(25 * 1024 * 1024)))
+
+_metrics_lock = threading.Lock()
+_metrics = {
+    "requests_total": 0,
+    "errors_total": 0,
+    "inflight": 0,
+    "latency_seconds_sum": 0.0,
+}
+
+
+def load_manifest() -> dict[str, Any]:
+    manifest_path = MODEL_DIR / "yoal-task.json"
+    if not manifest_path.exists():
+        raise RuntimeError(f"Missing {manifest_path}")
+    return json.loads(manifest_path.read_text(encoding="utf-8"))
+
+
+class ClassifyImageHead:
+    def __init__(self, manifest: dict[str, Any]) -> None:
+        import onnxruntime as ort
+
+        model_path = MODEL_DIR / manifest["modelFile"]
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = CPU_THREADS
+        opts.inter_op_num_threads = 1
+        self.sess = ort.InferenceSession(str(model_path), sess_options=opts, providers=["CPUExecutionProvider"])
+        self.input_name = self.sess.get_inputs()[0].name
+        self.input_size = tuple(manifest.get("inputSize", [224, 224]))
+        self.mean = np.array(manifest.get("mean", [0.5, 0.5, 0.5]), dtype=np.float32)
+        self.std = np.array(manifest.get("std", [0.5, 0.5, 0.5]), dtype=np.float32)
+        self.labels: list[str] = list(manifest.get("labels", ["normal", "nsfw"]))
+        self.flagged_labels = set(manifest.get("flaggedLabels", ["nsfw"]))
+        self.default_threshold = float(manifest.get("defaultThreshold", 0.7))
+
+    def run(self, image_bytes: bytes, threshold: float | None = None) -> dict[str, Any]:
+        img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        img = img.resize((self.input_size[0], self.input_size[1]), Image.BILINEAR)
+        arr = np.asarray(img, dtype=np.float32) / 255.0
+        arr = (arr - self.mean) / self.std
+        arr = np.transpose(arr, (2, 0, 1))[None, ...]
+        logits = self.sess.run(None, {self.input_name: arr})[0][0]
+        exps = np.exp(logits - np.max(logits))
+        probs = (exps / np.sum(exps)).tolist()
+
+        scores = {label: round(float(probs[i]), 6) for i, label in enumerate(self.labels) if i < len(probs)}
+        cutoff = self.default_threshold if threshold is None else float(threshold)
+        flagged_hit = [lbl for lbl in self.flagged_labels if scores.get(lbl, 0.0) >= cutoff]
+        return {
+            "model": MODEL_NAME,
+            "scores": scores,
+            "flagged": len(flagged_hit) > 0,
+            "flagged_labels": flagged_hit,
+            "threshold": cutoff,
+        }
+
+
+class OcrHead:
+    def __init__(self, manifest: dict[str, Any]) -> None:
+        from rapidocr import EngineType, RapidOCR
+
+        det_path = str(MODEL_DIR / manifest["detFile"])
+        rec_path = str(MODEL_DIR / manifest["recFile"])
+        dict_path = str(MODEL_DIR / manifest["dictFile"])
+        self.ocr = RapidOCR(
+            params={
+                "EngineConfig.onnxruntime.intra_op_num_threads": CPU_THREADS,
+                "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+                "Det.engine_type": EngineType.ONNXRUNTIME,
+                "Det.model_path": det_path,
+                "Rec.engine_type": EngineType.ONNXRUNTIME,
+                "Rec.model_path": rec_path,
+                "Rec.rec_keys_path": dict_path,
+                "Global.use_cls": False,
+            }
+        )
+
+    def _ocr_image(self, img: Image.Image, page_index: int) -> dict[str, Any]:
+        rgb = img.convert("RGB")
+        arr = np.array(rgb)
+        res = self.ocr(arr)
+        blocks: list[dict[str, Any]] = []
+        lines: list[str] = []
+
+        boxes = getattr(res, "boxes", None)
+        txts = getattr(res, "txts", None)
+        scores = getattr(res, "scores", None)
+        if txts is not None:
+            for i, txt in enumerate(txts):
+                line = str(txt)
+                lines.append(line)
+                box_coords = [0.0, 0.0, 0.0, 0.0]
+                if boxes is not None and i < len(boxes):
+                    pts = np.asarray(boxes[i], dtype=np.float32)
+                    box_coords = [
+                        round(float(pts[:, 0].min()), 1),
+                        round(float(pts[:, 1].min()), 1),
+                        round(float(pts[:, 0].max()), 1),
+                        round(float(pts[:, 1].max()), 1),
+                    ]
+                conf = round(float(scores[i]), 4) if scores is not None and i < len(scores) else 1.0
+                blocks.append({"type": "line", "text": line, "box": box_coords, "confidence": conf})
+
+        text = "\n".join(lines)
+        return {
+            "index": page_index,
+            "width": rgb.width,
+            "height": rgb.height,
+            "text": text,
+            "markdown": text,
+            "blocks": blocks,
+        }
+
+    def run(self, raw_bytes: bytes, mime: str, max_pages: int = 50) -> dict[str, Any]:
+        pages: list[dict[str, Any]] = []
+        if mime == "application/pdf" or raw_bytes[:4] == b"%PDF":
+            import pypdfium2 as pdfium
+
+            doc = pdfium.PdfDocument(raw_bytes)
+            try:
+                count = min(len(doc), max(1, max_pages))
+                for idx in range(count):
+                    pil = doc[idx].render(scale=2.0).to_pil()
+                    pages.append(self._ocr_image(pil, idx + 1))
+            finally:
+                doc.close()
+        else:
+            img = Image.open(io.BytesIO(raw_bytes))
+            pages.append(self._ocr_image(img, 1))
+        return {"model": MODEL_NAME, "pages": pages, "usage": {"pages": len(pages)}}
+
+
+class SpeakHead:
+    def __init__(self, manifest: dict[str, Any]) -> None:
+        from kokoro_onnx import Kokoro
+
+        model_path = str(MODEL_DIR / manifest["modelFile"])
+        voices_path = str(MODEL_DIR / manifest["voicesFile"])
+        self.default_voice = str(manifest.get("defaultVoice", "af_heart"))
+        self.kokoro = Kokoro(model_path, voices_path)
+
+    def run(self, text: str, voice: str | None = None, speed: float = 1.0, lang: str = "en-us") -> tuple[bytes, float]:
+        import soundfile as sf
+
+        samples, sr = self.kokoro.create(
+            text,
+            voice=voice or self.default_voice,
+            speed=max(0.25, min(4.0, float(speed))),
+            lang=lang,
+        )
+        buf = io.BytesIO()
+        sf.write(buf, samples, sr, format="WAV")
+        return buf.getvalue(), len(samples) / float(sr)
+
+
+def raster_pdf_bytes(raw_bytes: bytes, max_pages: int = 50, scale: float = 2.0) -> dict[str, Any]:
+    import pypdfium2 as pdfium
+
+    doc = pdfium.PdfDocument(raw_bytes)
+    out = []
+    try:
+        count = min(len(doc), max(1, max_pages))
+        for idx in range(count):
+            pil = doc[idx].render(scale=scale).to_pil()
+            buf = io.BytesIO()
+            pil.save(buf, format="PNG")
+            out.append(
+                {
+                    "index": idx + 1,
+                    "width": pil.width,
+                    "height": pil.height,
+                    "png_base64": base64.b64encode(buf.getvalue()).decode("ascii"),
+                }
+            )
+    finally:
+        doc.close()
+    return {"pages": out, "usage": {"pages": len(out)}}
+
+
+MANIFEST = load_manifest()
+HEAD_KIND = str(MANIFEST.get("head", ""))
+if HEAD_KIND == "classify-image":
+    HEAD: Any = ClassifyImageHead(MANIFEST)
+elif HEAD_KIND == "ocr":
+    HEAD = OcrHead(MANIFEST)
+elif HEAD_KIND == "speak":
+    HEAD = SpeakHead(MANIFEST)
+else:
+    raise RuntimeError(f"Unsupported yoal-tasks head: {HEAD_KIND!r}")
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+    def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_body(self) -> bytes:
+        length = int(self.headers.get("Content-Length", "0"))
+        if length < 0 or length > MAX_BODY_BYTES:
+            raise ValueError(f"Request body exceeds limit ({MAX_BODY_BYTES} bytes)")
+        return self.rfile.read(length) if length > 0 else b""
+
+    def do_GET(self) -> None:
+        if self.path == "/healthz":
+            self._send_json(200, {"ok": True, "head": HEAD_KIND, "model": MODEL_NAME})
+            return
+        if self.path == "/metrics":
+            with _metrics_lock:
+                lines = [
+                    "# TYPE yoal_tasks_requests_total counter",
+                    f"yoal_tasks_requests_total {_metrics['requests_total']}",
+                    "# TYPE yoal_tasks_errors_total counter",
+                    f"yoal_tasks_errors_total {_metrics['errors_total']}",
+                    "# TYPE yoal_tasks_inflight gauge",
+                    f"yoal_tasks_inflight {_metrics['inflight']}",
+                    "# TYPE yoal_tasks_latency_seconds_sum counter",
+                    f"yoal_tasks_latency_seconds_sum {_metrics['latency_seconds_sum']:.6f}",
+                ]
+            body = ("\n".join(lines) + "\n").encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; version=0.0.4")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self._send_json(404, {"error": "not_found"})
+
+    def do_POST(self) -> None:
+        t0 = time.perf_counter()
+        with _metrics_lock:
+            _metrics["requests_total"] += 1
+            _metrics["inflight"] += 1
+        try:
+            body = self._read_body()
+            ctype = self.headers.get("Content-Type", "application/octet-stream").split(";")[0].strip().lower()
+
+            if self.path == "/tasks/classify-image":
+                if HEAD_KIND != "classify-image":
+                    self._send_json(400, {"error": f"Server head is {HEAD_KIND}, not classify-image"})
+                    return
+                threshold = None
+                raw_bytes = body
+                if ctype == "application/json":
+                    data = json.loads(body.decode("utf-8"))
+                    raw_bytes = base64.b64decode(data["data"])
+                    threshold = data.get("threshold")
+                self._send_json(200, HEAD.run(raw_bytes, threshold=threshold))
+                return
+
+            if self.path == "/tasks/ocr":
+                if HEAD_KIND != "ocr":
+                    self._send_json(400, {"error": f"Server head is {HEAD_KIND}, not ocr"})
+                    return
+                raw_bytes = body
+                mime = ctype
+                max_pages = 50
+                if ctype == "application/json":
+                    data = json.loads(body.decode("utf-8"))
+                    raw_bytes = base64.b64decode(data["data"])
+                    mime = str(data.get("mime", "application/octet-stream"))
+                    max_pages = int(data.get("max_pages", 50))
+                self._send_json(200, HEAD.run(raw_bytes, mime=mime, max_pages=max_pages))
+                return
+
+            if self.path == "/tasks/raster-pdf":
+                raw_bytes = body
+                max_pages = 50
+                if ctype == "application/json":
+                    data = json.loads(body.decode("utf-8"))
+                    raw_bytes = base64.b64decode(data["data"])
+                    max_pages = int(data.get("max_pages", 50))
+                self._send_json(200, raster_pdf_bytes(raw_bytes, max_pages=max_pages))
+                return
+
+            if self.path == "/tasks/speak":
+                if HEAD_KIND != "speak":
+                    self._send_json(400, {"error": f"Server head is {HEAD_KIND}, not speak"})
+                    return
+                data = json.loads(body.decode("utf-8"))
+                wav, duration_s = HEAD.run(
+                    text=str(data["input"]),
+                    voice=data.get("voice"),
+                    speed=float(data.get("speed", 1.0)),
+                    lang=str(data.get("lang", "en-us")),
+                )
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("X-Yoal-Audio-Seconds", f"{duration_s:.3f}")
+                self.send_header("Content-Length", str(len(wav)))
+                self.end_headers()
+                self.wfile.write(wav)
+                return
+
+            self._send_json(404, {"error": "not_found"})
+        except ValueError as exc:
+            with _metrics_lock:
+                _metrics["errors_total"] += 1
+            self._send_json(400, {"error": str(exc)})
+        except Exception as exc:
+            with _metrics_lock:
+                _metrics["errors_total"] += 1
+            self._send_json(500, {"error": str(exc)})
+        finally:
+            elapsed = time.perf_counter() - t0
+            with _metrics_lock:
+                _metrics["inflight"] -= 1
+                _metrics["latency_seconds_sum"] += elapsed
+
+
+if __name__ == "__main__":
+    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    srv.serve_forever()

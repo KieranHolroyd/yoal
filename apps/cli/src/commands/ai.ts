@@ -1,0 +1,246 @@
+import { parseArgs, rejectExtraPositionals, requirePositional, type FlagSpec } from '../args.ts';
+import { formatAiBytes, formatCatalogueRows, formatModelRows, formatServerRows } from '../ai.ts';
+import { UsageError } from '../errors.ts';
+import { printJson, renderTable } from '../output.ts';
+import { authenticatedClient } from './common.ts';
+
+/** Managed AI models and model servers (docs/AI.md). */
+
+const usage = `Usage: yoal ai <group> <command> [options]
+
+Groups:
+  catalogue                                 List platform AI catalogue entries with licences
+  models [list|enable <id>]                 List enabled/org models or enable a catalogue entry
+  servers [list|create|info|attach|detach|restart|delete]
+                                            Manage CPU AI model servers
+
+Examples:
+  yoal ai catalogue
+  yoal ai models enable falconsai-nsfw-int8
+  yoal ai servers create nsfw-cpu --model nsfw --project my-app
+  yoal ai servers list
+  yoal ai servers attach my-app nsfw-cpu --prefix YOAL_AI_NSFW
+  yoal ai servers restart nsfw-cpu
+  yoal ai servers delete nsfw-cpu
+`;
+
+const jsonFlag: FlagSpec = {
+	json: { type: 'boolean' },
+	help: { type: 'boolean', short: 'h' },
+};
+
+const createServerFlags: FlagSpec = {
+	model: { type: 'string', short: 'm' },
+	memory: { type: 'string' },
+	cpus: { type: 'string' },
+	project: { type: 'string', short: 'p' },
+	prefix: { type: 'string' },
+	node: { type: 'string' },
+	json: { type: 'boolean' },
+	help: { type: 'boolean', short: 'h' },
+};
+
+const attachFlags: FlagSpec = {
+	prefix: { type: 'string' },
+	json: { type: 'boolean' },
+	help: { type: 'boolean', short: 'h' },
+};
+
+const deleteFlags: FlagSpec = {
+	purge: { type: 'boolean' },
+	json: { type: 'boolean' },
+	help: { type: 'boolean', short: 'h' },
+};
+
+const enableFlags: FlagSpec = {
+	accept: { type: 'string', multiple: true },
+	json: { type: 'boolean' },
+	help: { type: 'boolean', short: 'h' },
+};
+
+export async function aiCommand(argv: string[]): Promise<void> {
+	const group = argv[0];
+	if (!group || group === '--help' || group === '-h' || group === 'help') {
+		process.stdout.write(usage);
+		return;
+	}
+
+	if (group === 'catalogue' || group === 'catalog') {
+		const parsed = parseArgs(argv.slice(1), jsonFlag);
+		if (parsed.has('help')) {
+			process.stdout.write(usage);
+			return;
+		}
+		rejectExtraPositionals(parsed, 0, 'yoal ai catalogue');
+		const client = await authenticatedClient();
+		const { catalogue, raw } = await client.listAiCatalogue();
+		if (parsed.has('json')) return printJson(raw);
+		if (catalogue.length === 0) {
+			process.stdout.write('No AI catalogue entries found.\n');
+			return;
+		}
+		process.stdout.write(
+			`${renderTable(
+				['ID', 'MODEL', 'ENGINE', 'TASKS', 'WEIGHTS', 'MIN RAM', 'LICENCE', 'STATE'],
+				formatCatalogueRows(catalogue),
+			)}\n`,
+		);
+		return;
+	}
+
+	if (group === 'models' || group === 'model') {
+		const sub = argv[1] && !argv[1].startsWith('-') ? argv[1] : 'list';
+		const rest = argv[1] && !argv[1].startsWith('-') ? argv.slice(2) : argv.slice(1);
+		if (sub === 'list' || sub === 'ls') {
+			const parsed = parseArgs(rest, jsonFlag);
+			rejectExtraPositionals(parsed, 0, 'yoal ai models list');
+			const client = await authenticatedClient();
+			const { models, raw } = await client.listAiModels();
+			if (parsed.has('json')) return printJson(raw);
+			if (models.length === 0) {
+				process.stdout.write('No enabled AI models. Run `yoal ai catalogue` and `yoal ai models enable <id>`.\n');
+				return;
+			}
+			process.stdout.write(
+				`${renderTable(
+					['NAME', 'SCOPE', 'ENGINE', 'TASKS', 'WEIGHTS', 'MIN RAM', 'LICENCE', 'STATUS'],
+					formatModelRows(models),
+				)}\n`,
+			);
+			return;
+		}
+		if (sub === 'enable') {
+			const parsed = parseArgs(rest, enableFlags);
+			const id = requirePositional(parsed, 0, 'catalogue id');
+			rejectExtraPositionals(parsed, 1, 'yoal ai models enable');
+			const accepted = parsed.strings('accept');
+			const client = await authenticatedClient();
+			const { model, raw } = await client.enableAiCatalogueModel(id, accepted);
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(`Enabled model ${model.name} (${model.engine}, ${formatAiBytes(model.bytes)}).\n`);
+			return;
+		}
+		throw new UsageError(`Unknown ai models command "${sub}".\n\n${usage}`);
+	}
+
+	if (group === 'servers' || group === 'server') {
+		const sub = argv[1] && !argv[1].startsWith('-') ? argv[1] : 'list';
+		const rest = argv[1] && !argv[1].startsWith('-') ? argv.slice(2) : argv.slice(1);
+		const client = await authenticatedClient();
+
+		if (sub === 'list' || sub === 'ls') {
+			const parsed = parseArgs(rest, jsonFlag);
+			rejectExtraPositionals(parsed, 0, 'yoal ai servers list');
+			const { servers, raw } = await client.listAiServers();
+			if (parsed.has('json')) return printJson(raw);
+			if (servers.length === 0) {
+				process.stdout.write('No AI model servers.\n');
+				return;
+			}
+			process.stdout.write(
+				`${renderTable(
+					['NAME', 'STATUS', 'MODEL', 'ENGINE', 'RAM', 'CPUS', 'LOOPBACK', 'ATTACHMENTS'],
+					formatServerRows(servers),
+				)}\n`,
+			);
+			return;
+		}
+
+		if (sub === 'create') {
+			const parsed = parseArgs(rest, createServerFlags);
+			const name = requirePositional(parsed, 0, 'server name');
+			rejectExtraPositionals(parsed, 1, 'yoal ai servers create');
+			const model = parsed.string('model');
+			if (!model) throw new UsageError('Missing required flag --model <name>.');
+			const body: Record<string, unknown> = { name, model };
+			const mem = parsed.string('memory');
+			if (mem) body.memoryMb = Number(mem);
+			const cpus = parsed.string('cpus');
+			if (cpus) body.cpus = Number(cpus);
+			const project = parsed.string('project');
+			if (project) body.project = project;
+			const prefix = parsed.string('prefix');
+			if (prefix) body.envPrefix = prefix.toUpperCase();
+			const node = parsed.string('node');
+			if (node) body.nodeId = node;
+
+			const { server, raw } = await client.createAiServer(body);
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(
+				`Created AI server ${server.name} (${server.modelName} on ${server.engine}, ${server.memoryMb} MB RAM).\n`,
+			);
+			return;
+		}
+
+		if (sub === 'info' || sub === 'show') {
+			const parsed = parseArgs(rest, jsonFlag);
+			const name = requirePositional(parsed, 0, 'server name');
+			rejectExtraPositionals(parsed, 1, 'yoal ai servers info');
+			const { server, raw } = await client.getAiServer(name);
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(
+				[
+					`Name:       ${server.name} (${server.id})`,
+					`Status:     ${server.status}`,
+					`Model:      ${server.modelName} (${server.tasks.join(', ')})`,
+					`Engine:     ${server.engine} ${server.engineVersion} (${server.protocol})`,
+					`Resources:  ${server.memoryMb} MB RAM, ${server.cpus} vCPU`,
+					`Loopback:   ${server.hostPort ? `127.0.0.1:${server.hostPort}` : '-'}`,
+					`Attached:   ${server.attachments.map((a) => `${a.projectSlug} (${a.envPrefix}_URL)`).join(', ') || 'none'}`,
+				].join('\n') + '\n',
+			);
+			return;
+		}
+
+		if (sub === 'attach') {
+			const parsed = parseArgs(rest, attachFlags);
+			const project = requirePositional(parsed, 0, 'project');
+			const server = requirePositional(parsed, 1, 'server');
+			rejectExtraPositionals(parsed, 2, 'yoal ai servers attach');
+			const prefix = parsed.string('prefix');
+			const res = await client.attachAiServer(project, {
+				server,
+				...(prefix ? { envPrefix: prefix.toUpperCase() } : {}),
+			});
+			if (parsed.has('json')) return printJson(res.raw);
+			process.stdout.write(`Attached ${server} to ${project} (${res.attachment.envPrefix}_URL).\n`);
+			if (res.warning) process.stdout.write(`Note: ${res.warning}\n`);
+			return;
+		}
+
+		if (sub === 'detach') {
+			const parsed = parseArgs(rest, jsonFlag);
+			const project = requirePositional(parsed, 0, 'project');
+			const server = requirePositional(parsed, 1, 'server');
+			rejectExtraPositionals(parsed, 2, 'yoal ai servers detach');
+			const raw = await client.detachAiServer(project, server);
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(`Detached ${server} from ${project}.\n`);
+			return;
+		}
+
+		if (sub === 'restart') {
+			const parsed = parseArgs(rest, jsonFlag);
+			const name = requirePositional(parsed, 0, 'server name');
+			rejectExtraPositionals(parsed, 1, 'yoal ai servers restart');
+			const { server, raw } = await client.restartAiServer(name);
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(`Restarting AI server ${server.name}.\n`);
+			return;
+		}
+
+		if (sub === 'delete' || sub === 'rm') {
+			const parsed = parseArgs(rest, deleteFlags);
+			const name = requirePositional(parsed, 0, 'server name');
+			rejectExtraPositionals(parsed, 1, 'yoal ai servers delete');
+			const raw = await client.deleteAiServer(name, parsed.has('purge'));
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(`Deleted AI server ${name}.\n`);
+			return;
+		}
+
+		throw new UsageError(`Unknown ai servers command "${sub}".\n\n${usage}`);
+	}
+
+	throw new UsageError(`Unknown ai group "${group}".\n\n${usage}`);
+}

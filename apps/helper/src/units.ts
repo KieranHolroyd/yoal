@@ -1,8 +1,11 @@
 import { REGISTRY_CONFIG_MOUNT, REGISTRY_ENGINES, registryImage } from './registry.ts';
 import {
+	AI_INTERNAL_NETWORK,
+	AI_MODELS_ROOT,
 	BROKER_ENGINES,
 	DATABASE_ENGINES,
 	STORAGE_ENGINES,
+	aiServerAlias,
 	brokerAlias,
 	brokerImage,
 	type DatabaseEngine as DatabaseEngineName,
@@ -210,12 +213,13 @@ function description(workload: WorkloadDesired): string {
 
 /** Quadlet `.network`: Quadlet turns it into `<name>-network.service`. */
 export function renderNetworkUnit(networkName: string = WORKLOAD_NETWORK): string {
+	const internal = networkName === AI_INTERNAL_NETWORK ? 'Internal=true\n' : '';
 	return `${UNIT_HEADER}[Unit]
 Description=Yoal workloads container network ${networkName}
 
 [Network]
 NetworkName=${networkName}
-`;
+${internal}`;
 }
 
 export function renderSliceUnit(memoryMb: number, cpuWeight = 200): string {
@@ -893,6 +897,13 @@ export function renderContainerUnit(options: ContainerUnitOptions): string {
 			serverConfigPath: options.serverConfigPath ?? null,
 			apparmorProfile: options.apparmorProfile ?? null,
 		});
+	if (workload.aiServer)
+		return renderAiServerUnit({
+			workload,
+			image: options.image,
+			envFile: options.envFile,
+			apparmorProfile: options.apparmorProfile ?? null,
+		});
 	const lines: string[] = [];
 	lines.push('[Unit]');
 	lines.push(`Description=${description(workload)} (container)`);
@@ -1537,6 +1548,71 @@ export function renderBrokerUnit(options: {
 	lines.push('Restart=on-failure');
 	lines.push('RestartSec=5');
 	// The first start pulls the image; a clean stop lets JetStream flush its stores.
+	lines.push('TimeoutStartSec=600');
+	lines.push('TimeoutStopSec=60');
+	lines.push(`MemoryMax=${workload.memoryMb}M`);
+	lines.push(`CPUQuota=${cpuQuota(workload.cpus)}`);
+	lines.push(`Slice=${WORKLOAD_SLICE}`);
+	lines.push('');
+	lines.push('[Install]');
+	lines.push('WantedBy=default.target');
+	return `${lines.join('\n')}\n`;
+}
+
+/**
+ * Managed AI model server container profile (docs/AI.md §6.3, AI8).
+ *
+ * Hardening properties:
+ *  - Read-only rootfs and read-only weights mount under `/var/lib/yoal/models/<manifestHash>`
+ *  - `UserNS=auto:size=65536`, `DropCapability=all`, `NoNewPrivileges=true`
+ *  - Attached strictly to `yoal-ai-internal.network` (`Internal=true`: zero outbound egress)
+ *  - Published on host loopback only (`127.0.0.1:<port>:<containerPort>`)
+ *  - `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` always enforced
+ */
+export function renderAiServerUnit(options: {
+	workload: WorkloadDesired;
+	image: string;
+	envFile: string;
+	apparmorProfile?: string | null;
+}): string {
+	const { workload } = options;
+	const ai = workload.aiServer;
+	if (!ai) throw new ValidationError('renderAiServerUnit needs an aiServer workload');
+
+	const lines: string[] = [];
+	lines.push('[Unit]');
+	lines.push(
+		`Description=Yoal AI server ${workload.id} (${workload.projectSlug}, ${ai.engine} ${ai.engineVersion}, ${ai.modelName})`,
+	);
+	lines.push('After=network-online.target');
+	lines.push('Wants=network-online.target');
+	lines.push('StartLimitIntervalSec=300');
+	lines.push('StartLimitBurst=10');
+	lines.push('');
+	lines.push('[Container]');
+	lines.push(`ContainerName=yoal-workload-${workload.id}`);
+	lines.push(`Image=${options.image}`);
+	if (ai.args.length > 0) {
+		lines.push(`Exec=${ai.args.map(quoteSystemdArg).join(' ')}`);
+	}
+	lines.push(`UserNS=${CONTAINER_USERNS}`);
+	lines.push(`PublishPort=127.0.0.1:${workload.port}:${ai.containerPort}`);
+	lines.push(`Network=${networkUnitName(AI_INTERNAL_NETWORK)}`);
+	lines.push(podmanArg('network-alias', aiServerAlias(workload.id)));
+	lines.push(`EnvironmentFile=${options.envFile}`);
+	lines.push('Environment=HF_HUB_OFFLINE=1');
+	lines.push('Environment=TRANSFORMERS_OFFLINE=1');
+	lines.push(`Volume=${AI_MODELS_ROOT}/${ai.manifestHash}:/models/${ai.modelName}:ro,Z`);
+	lines.push('Tmpfs=/tmp:rw,size=256m');
+	lines.push(`ShmSize=${ai.shmSizeMb ?? 64}m`);
+	lines.push('DropCapability=all');
+	lines.push('NoNewPrivileges=true');
+	lines.push('ReadOnly=true');
+	pushApparmor(lines, options.apparmorProfile);
+	lines.push('');
+	lines.push('[Service]');
+	lines.push('Restart=on-failure');
+	lines.push('RestartSec=5');
 	lines.push('TimeoutStartSec=600');
 	lines.push('TimeoutStopSec=60');
 	lines.push(`MemoryMax=${workload.memoryMb}M`);

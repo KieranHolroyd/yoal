@@ -1,0 +1,109 @@
+import { describe, expect, test } from 'bun:test';
+import {
+	AI_INTERNAL_NETWORK,
+	AI_MODELS_ROOT,
+	parseWorkload,
+} from './validate.ts';
+import { renderContainerUnit, renderNetworkUnit } from './units.ts';
+
+const validManifestHash = 'e'.repeat(64);
+
+function sampleWorkload(overrides: Record<string, unknown> = {}) {
+	return {
+		id: 'ais_0123456789abcdef',
+		projectId: 'ais_0123456789abcdef',
+		projectSlug: 'ai-nsfw-cpu',
+		deploymentId: 'ais_0123456789abcdef',
+		release: validManifestHash,
+		runtime: 'container',
+		status: 'running',
+		upstream: '127.0.0.1:14800',
+		image: 'ghcr.io/kieranholroyd/yoal-tasks:0.1',
+		port: 14800,
+		healthPath: '/healthz',
+		memoryMb: 512,
+		cpus: 2,
+		socketActivation: false,
+		activationVersion: 'f'.repeat(64),
+		env: {},
+		secrets: [],
+		aiServer: {
+			engine: 'yoal-tasks',
+			engineVersion: '0.1',
+			modelName: 'nsfw',
+			manifestHash: validManifestHash,
+			containerPort: 8000,
+			readinessPath: '/healthz',
+			args: [],
+			engineEnv: { YOAL_MODEL_DIR: '/models/nsfw', YOAL_CPU_THREADS: '4' },
+			shmSizeMb: 64,
+		},
+		...overrides,
+	};
+}
+
+describe('Helper AI server validation & Quadlet rendering (AI8)', () => {
+	test('renders read-only, UserNS=auto, internal no-egress network and read-only weights mount', () => {
+		const workload = parseWorkload(sampleWorkload());
+		const unit = renderContainerUnit({
+			workload,
+			image: workload.image!,
+			envFile: '/run/yoal/workloads/ais_0123456789abcdef/env',
+			dataDir: '/var/lib/yoal/workloads/ais_0123456789abcdef',
+		});
+
+		expect(unit).toContain('ReadOnly=true');
+		expect(unit).toContain('UserNS=auto:size=65536');
+		expect(unit).toContain('DropCapability=all');
+		expect(unit).toContain('NoNewPrivileges=true');
+		expect(unit).toContain(`Network=${AI_INTERNAL_NETWORK}.network`);
+		expect(unit).toContain('PublishPort=127.0.0.1:14800:8000');
+		expect(unit).toContain('Environment=HF_HUB_OFFLINE=1');
+		expect(unit).toContain('Environment=TRANSFORMERS_OFFLINE=1');
+		expect(unit).toContain(`Volume=${AI_MODELS_ROOT}/${validManifestHash}:/models/nsfw:ro,Z`);
+		expect(unit).toContain('ShmSize=64m');
+
+		const netUnit = renderNetworkUnit(AI_INTERNAL_NETWORK);
+		expect(netUnit).toContain('Internal=true');
+	});
+
+	test('rejects forbidden args, dev mode env, disallowed images and non-ais_ ids', () => {
+		expect(() =>
+			parseWorkload(
+				sampleWorkload({
+					aiServer: {
+						...sampleWorkload().aiServer,
+						args: ['--trust-remote-code'],
+					},
+				}),
+			),
+		).toThrow(/forbidden/i);
+
+		expect(() =>
+			parseWorkload(
+				sampleWorkload({
+					aiServer: {
+						...sampleWorkload().aiServer,
+						engineEnv: { VLLM_SERVER_DEV_MODE: '1' },
+					},
+				}),
+			),
+		).toThrow(/forbidden/i);
+
+		expect(() =>
+			parseWorkload(
+				sampleWorkload({
+					image: 'docker.io/evil/image:latest',
+				}),
+			),
+		).toThrow(/not allowed/i);
+
+		expect(() =>
+			parseWorkload(
+				sampleWorkload({
+					id: 'wld_12345',
+				}),
+			),
+		).toThrow(/must start with "ais_"/i);
+	});
+});

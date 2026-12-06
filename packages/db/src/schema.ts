@@ -3990,3 +3990,102 @@ export const backupTargetDefaults = sqliteTable(
 	},
 	(t) => [index('backup_target_defaults_target_idx').on(t.targetId)],
 );
+
+/** AI model catalogue & org-registered models (0151, docs/AI.md §5.1). */
+export const aiModels = sqliteTable(
+	'ai_models',
+	{
+		id: text('id').primaryKey(),
+		catalogueId: text('catalogue_id'),
+		scope: text('scope').notNull(),
+		orgId: text('org_id'),
+		name: text('name').notNull(),
+		tasksJson: text('tasks_json').notNull(),
+		engine: text('engine').notNull(),
+		sourceJson: text('source_json').notNull(),
+		format: text('format').notNull(),
+		bytes: integer('bytes').notNull().default(0),
+		manifestHash: text('manifest_hash').notNull(),
+		profileJson: text('profile_json').notNull(),
+		optionsJson: text('options_json').notNull().default('{}'),
+		licenceJson: text('licence_json').notNull(),
+		taskManifestJson: text('task_manifest_json'),
+		trustRemoteCode: integer('trust_remote_code', { mode: 'boolean' }).notNull().default(false),
+		status: text('status').notNull().default('ready'),
+		createdBy: text('created_by'),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [index('ai_models_org_idx').on(t.orgId)],
+);
+
+/** Platform-managed AI model servers (0151, docs/AI.md §6.1). */
+export const aiServers = sqliteTable(
+	'ai_servers',
+	{
+		id: text('id').primaryKey(),
+		scope: text('scope').notNull().default('dedicated'),
+		orgId: text('org_id'),
+		projectId: text('project_id'),
+		name: text('name').notNull(),
+		modelId: text('model_id').notNull(),
+		engine: text('engine').notNull(),
+		engineVersion: text('engine_version').notNull(),
+		nodeId: text('node_id'),
+		hostPort: integer('host_port'),
+		memoryMb: integer('memory_mb').notNull(),
+		cpus: real('cpus').notNull().default(2),
+		deviceJson: text('device_json').notNull(),
+		copies: integer('copies').notNull().default(1),
+		idleJson: text('idle_json').notNull(),
+		limitsJson: text('limits_json').notNull(),
+		directJson: text('direct_json').notNull(),
+		optionsJson: text('options_json').notNull().default('{}'),
+		restartGeneration: integer('restart_generation').notNull().default(1),
+		status: text('status').notNull().default('pending'),
+		statusReason: text('status_reason'),
+		deletedAt: integer('deleted_at'),
+		purgeAt: integer('purge_at'),
+		purgeRequestedAt: integer('purge_requested_at'),
+		createdBy: text('created_by'),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [
+		index('ai_servers_node_idx').on(t.nodeId),
+		index('ai_servers_deleted_idx').on(t.deletedAt),
+	],
+);
+
+/** Private direct-access attachments of an AI model server to a project (0151, docs/AI.md §8.1). */
+export const aiServerAttachments = sqliteTable(
+	'ai_server_attachments',
+	{
+		id: text('id').primaryKey(),
+		serverId: text('server_id').notNull(),
+		projectId: text('project_id').notNull(),
+		envPrefix: text('env_prefix').notNull(),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+	},
+	(t) => [
+		uniqueIndex('ai_server_attachments_server_project_idx').on(t.serverId, t.projectId),
+		uniqueIndex('ai_server_attachments_project_prefix_idx').on(t.projectId, t.envPrefix),
+		index('ai_server_attachments_project_idx').on(t.projectId),
+	],
+);
+
+/** Weight revisions currently cached on each node (0151, docs/AI.md §5.4). */
+export const aiNodeModelCache = sqliteTable(
+	'ai_node_model_cache',
+	{
+		nodeId: text('node_id').notNull(),
+		manifestHash: text('manifest_hash').notNull(),
+		bytes: integer('bytes').notNull().default(0),
+		lastUsedAt: integer('last_used_at').notNull(),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [
+		primaryKey({ columns: [t.nodeId, t.manifestHash] }),
+		index('ai_node_model_cache_hash_idx').on(t.manifestHash),
+	],
+);

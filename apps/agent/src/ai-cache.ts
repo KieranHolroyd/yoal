@@ -1,0 +1,225 @@
+import { createHash } from 'node:crypto';
+import { createWriteStream, promises as fs } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import type { AiModelCacheEntry, AiModelSource } from '@yoal/contracts';
+
+/**
+ * Content-addressed node-local AI model weight cache (docs/AI.md §5.4, AI6).
+ *
+ * Weights are downloaded and verified by the agent into `/var/lib/yoal/models/<manifestHash>/`
+ * via atomic staging + rename. Model containers receive only the completed directory read-only
+ * and run on an internal Podman network with zero outbound internet access.
+ */
+
+export const DEFAULT_AI_MODELS_ROOT = '/var/lib/yoal/models';
+const COMPLETE_MARKER = '.yoal-complete.json';
+const HEX64 = /^[a-f0-9]{64}$/;
+
+interface CompleteMeta {
+	manifestHash: string;
+	bytes: number;
+	completedAt: number;
+	lastUsedAt: number;
+}
+
+export interface AiModelCacheOptions {
+	rootDir?: string;
+	maxBytes?: number;
+	fetchFn?: typeof fetch;
+}
+
+export class AiModelCache {
+	readonly rootDir: string;
+	readonly maxBytes: number;
+	private readonly fetchFn: typeof fetch;
+	private readonly inFlight = new Map<string, Promise<string>>();
+
+	constructor(options: AiModelCacheOptions = {}) {
+		this.rootDir = options.rootDir ?? DEFAULT_AI_MODELS_ROOT;
+		this.maxBytes = options.maxBytes ?? 50 * 1024 * 1024 * 1024;
+		this.fetchFn = options.fetchFn ?? fetch;
+	}
+
+	dirFor(manifestHash: string): string {
+		if (!HEX64.test(manifestHash)) throw new Error(`Invalid manifestHash: ${manifestHash}`);
+		return join(this.rootDir, manifestHash);
+	}
+
+	/** Ensure all files for `manifestHash` are downloaded, verified, and atomically published. */
+	async ensureCached(
+		manifestHash: string,
+		source: AiModelSource,
+		taskManifest?: Record<string, unknown>,
+	): Promise<string> {
+		if (!HEX64.test(manifestHash)) throw new Error(`Invalid manifestHash: ${manifestHash}`);
+		const existing = this.inFlight.get(manifestHash);
+		if (existing) return existing;
+
+		const run = this.ensureCachedInner(manifestHash, source, taskManifest).finally(() => {
+			this.inFlight.delete(manifestHash);
+		});
+		this.inFlight.set(manifestHash, run);
+		return run;
+	}
+
+	private async ensureCachedInner(
+		manifestHash: string,
+		source: AiModelSource,
+		taskManifest?: Record<string, unknown>,
+	): Promise<string> {
+		await fs.mkdir(this.rootDir, { recursive: true, mode: 0o755 });
+		const finalDir = this.dirFor(manifestHash);
+		const markerPath = join(finalDir, COMPLETE_MARKER);
+
+		try {
+			const meta = JSON.parse(await fs.readFile(markerPath, 'utf8')) as CompleteMeta;
+			meta.lastUsedAt = Date.now();
+			await fs.writeFile(markerPath, JSON.stringify(meta), { mode: 0o644 });
+			return finalDir;
+		} catch {
+			// Cache miss or incomplete dir; download into staging.
+		}
+
+		if (source.kind !== 'hf' && source.kind !== 'url') {
+			throw new Error(`Model source kind "${source.kind}" is not supported by the N1 agent cache yet.`);
+		}
+
+		const stagingDir = join(this.rootDir, `.staging-${manifestHash}-${Date.now()}`);
+		await fs.mkdir(stagingDir, { recursive: true, mode: 0o755 });
+
+		let totalBytes = 0;
+		try {
+			for (const file of source.files) {
+				const safeRel = file.path;
+				if (safeRel.includes('..') || safeRel.startsWith('/')) {
+					throw new Error(`Refusing unsafe relative file path "${safeRel}"`);
+				}
+				const destPath = resolve(stagingDir, safeRel);
+				if (!destPath.startsWith(resolve(stagingDir) + '/')) {
+					throw new Error(`File path "${safeRel}" escapes staging directory`);
+				}
+				await fs.mkdir(dirname(destPath), { recursive: true, mode: 0o755 });
+
+				const url =
+					file.url ??
+					(source.kind === 'hf'
+						? `https://huggingface.co/${source.repo}/resolve/${source.revision}/${safeRel}`
+						: '');
+				if (!url) throw new Error(`Missing download URL for "${safeRel}"`);
+
+				const written = await this.downloadAndVerify(url, destPath, file.sha256);
+				totalBytes += written;
+			}
+
+			if (taskManifest) {
+				const manifestBody = JSON.stringify(taskManifest, null, 2);
+				await fs.writeFile(join(stagingDir, 'yoal-task.json'), manifestBody, { mode: 0o644 });
+				totalBytes += Buffer.byteLength(manifestBody);
+			}
+
+			const now = Date.now();
+			const meta: CompleteMeta = {
+				manifestHash,
+				bytes: totalBytes,
+				completedAt: now,
+				lastUsedAt: now,
+			};
+			await fs.writeFile(join(stagingDir, COMPLETE_MARKER), JSON.stringify(meta), { mode: 0o644 });
+
+			await fs.rm(finalDir, { recursive: true, force: true });
+			await fs.rename(stagingDir, finalDir);
+			return finalDir;
+		} catch (error) {
+			await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+			throw error;
+		}
+	}
+
+	private async downloadAndVerify(url: string, destPath: string, expectedSha256?: string): Promise<number> {
+		const res = await this.fetchFn(url, { redirect: 'follow' });
+		if (!res.ok || !res.body) {
+			throw new Error(`Download failed (${res.status}) for ${url}`);
+		}
+		const hasher = createHash('sha256');
+		const out = createWriteStream(destPath, { mode: 0o644 });
+		let bytes = 0;
+
+		try {
+			const reader = res.body.getReader();
+			while (true) {
+				const { value, done } = await reader.read();
+				if (done) break;
+				if (!value || value.byteLength === 0) continue;
+				hasher.update(value);
+				bytes += value.byteLength;
+				if (!out.write(value)) {
+					await new Promise<void>((resDrain, rejDrain) => {
+						out.once('drain', resDrain);
+						out.once('error', rejDrain);
+					});
+				}
+			}
+			await new Promise<void>((resEnd, rejEnd) => {
+				out.end((err?: Error | null) => (err ? rejEnd(err) : resEnd()));
+			});
+		} catch (error) {
+			out.destroy();
+			throw error;
+		}
+
+		const actualSha = hasher.digest('hex');
+		if (expectedSha256 && actualSha !== expectedSha256.toLowerCase()) {
+			throw new Error(
+				`SHA-256 mismatch for ${url}: expected ${expectedSha256.toLowerCase()}, got ${actualSha}`,
+			);
+		}
+		return bytes;
+	}
+
+	/** Report all complete cached model revisions for `Heartbeat.aiModelCache`. */
+	async listEntries(): Promise<AiModelCacheEntry[]> {
+		let names: string[];
+		try {
+			names = await fs.readdir(this.rootDir);
+		} catch {
+			return [];
+		}
+		const entries: AiModelCacheEntry[] = [];
+		for (const name of names) {
+			if (!HEX64.test(name)) continue;
+			try {
+				const raw = await fs.readFile(join(this.rootDir, name, COMPLETE_MARKER), 'utf8');
+				const meta = JSON.parse(raw) as CompleteMeta;
+				entries.push({
+					manifestHash: name,
+					bytes: Math.max(0, Math.floor(meta.bytes ?? 0)),
+					lastUsedAt: Math.max(0, Math.floor(meta.lastUsedAt ?? 0)),
+				});
+			} catch {
+				// Ignore incomplete/corrupt directories.
+			}
+		}
+		return entries.sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+	}
+
+	/** Evict oldest unused model directories when total cache size exceeds `maxBytes`. */
+	async pruneLru(activeManifestHashes: ReadonlySet<string>): Promise<string[]> {
+		const entries = await this.listEntries();
+		let total = entries.reduce((sum, e) => sum + e.bytes, 0);
+		if (total <= this.maxBytes) return [];
+
+		// Oldest lastUsedAt first.
+		const evictable = [...entries]
+			.filter((e) => !activeManifestHashes.has(e.manifestHash))
+			.sort((a, b) => a.lastUsedAt - b.lastUsedAt);
+
+		const removed: string[] = [];
+		for (const entry of evictable) {
+			if (total <= this.maxBytes) break;
+			await fs.rm(this.dirFor(entry.manifestHash), { recursive: true, force: true }).catch(() => {});
+			total -= entry.bytes;
+			removed.push(entry.manifestHash);
+		}
+		return removed;
+	}
+}

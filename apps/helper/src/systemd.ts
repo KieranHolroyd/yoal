@@ -119,6 +119,7 @@ import {
 } from './kubernetes.ts';
 import { AppVolumeData, type AppVolumeDataOptions } from './app-volumes.ts';
 import {
+	AI_INTERNAL_NETWORK,
 	BROKER_ENGINES,
 	DATABASE_ENGINES,
 	STORAGE_ENGINES,
@@ -754,6 +755,13 @@ export class SystemdDriver {
 		// The broker's user and password go only into its server config, never the container env (D111).
 		const brokerAuth = workload.broker ? takeBrokerAuth(env) : null;
 		if (workload.broker) Object.assign(env, brokerFixedEnv(workload.memoryMb));
+		// AI model servers receive only allowlisted engine env + forced offline flags (AI8).
+		if (workload.aiServer) {
+			Object.assign(env, workload.aiServer.engineEnv, {
+				HF_HUB_OFFLINE: '1',
+				TRANSFORMERS_OFFLINE: '1',
+			});
+		}
 		// A socket-activated Node app gets the fd-3 preload (D125). Its own NODE_OPTIONS moves from
 		// the env file into the unit, after the preload, because the env file would override it.
 		let nodeListen: { path: string; userNodeOptions?: string } | undefined;
@@ -956,7 +964,11 @@ export class SystemdDriver {
 					? await this.writeRegistryConfig(workload, registryFiles, workloadRuntimeDir)
 					: await this.writeKeyValueConfig(workload, env, workloadRuntimeDir, studioPassword);
 			if (serverConfigPath) changed = serverConfigPath.changed || changed;
-			// App containers run in their own user namespace; Podman needs the id range first.
+			// Ensure the internal no-egress Podman network exists for AI model servers (AI8).
+			if (workload.aiServer) {
+				if (await this.ensureNetworkUnit(AI_INTERNAL_NETWORK)) changed = true;
+			}
+			// App containers (and AI model servers) run in their own user namespace; Podman needs the id range first.
 			if (this.containerSubids && !workload.database && !workload.objectStorage && !workload.broker && !workload.registry)
 				await ensureContainerSubids(this.containerSubids);
 			// A read replica (C7) needs its start script and the agent's link directory first.
@@ -965,7 +977,7 @@ export class SystemdDriver {
 			// Registry credentials (R2) live beside the env file, root-only; podman reads them as root.
 			const authFile = join(workloadRuntimeDir, 'auth.json');
 			// Managed services pull the helper's own pinned images (D61) and never take credentials.
-			const appContainer = !workload.database && !workload.objectStorage && !workload.broker && !workload.registry;
+			const appContainer = !workload.database && !workload.objectStorage && !workload.broker && !workload.registry && !workload.aiServer;
 			const registryAuth = appContainer ? (activation.registryAuth ?? []) : [];
 			if (registryAuth.length > 0) await this.writeAtomic(authFile, renderRegistryAuthFile(registryAuth), 0o400);
 			else await this.removeIfExists(authFile);

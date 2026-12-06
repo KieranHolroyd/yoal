@@ -26,6 +26,7 @@ import type { ContainerConsoleService } from './container-console.ts';
 import type { CloudShellService } from './cloud-shells.ts';
 import type { StorageService } from './storage-instances.ts';
 import type { BrokerService } from './brokers.ts';
+import type { AiService } from './ai/index.ts';
 import type { KubernetesService } from './kubernetes.ts';
 import type { EmailService } from './email.ts';
 import type { EventService } from './events.ts';
@@ -169,6 +170,8 @@ export interface CoreContext {
 	storage: StorageService;
 	/** Managed queue brokers (D111). */
 	brokers: BrokerService;
+	/** Managed AI models and model servers (docs/AI.md). */
+	ai: AiService;
 	/** Managed Kubernetes clusters (docs/KUBERNETES.md). */
 	kubernetes: KubernetesService;
 	/** Email: Yoal's self-hosted SES (docs/EMAIL.md). */

@@ -40,6 +40,7 @@ export const roles = {
 		'database:create', 'database:read', 'database:update', 'database:credentials', 'database:console',
 		'storage:create', 'storage:read', 'storage:update', 'storage:credentials',
 		'broker:create', 'broker:read', 'broker:update', 'broker:credentials',
+		'ai:read', 'ai:invoke', 'aiServer:create', 'aiServer:read', 'aiServer:update', 'aiModel:read', 'aiPolicy:read',
 		'kubernetes:create', 'kubernetes:read', 'kubernetes:update', 'kubernetes:view', 'kubernetes:edit',
 		'email:read', 'email:send', 'email:update', 'email:credentials',
 		'shareLink:create', 'shareLink:read', 'shareLink:revoke',
@@ -55,7 +56,7 @@ export const roles = {
 	),
 	viewer: pick(
 		'project:read', 'deployment:read', 'domain:read', 'secret:read-metadata',
-		'build:read', 'database:read', 'storage:read', 'broker:read', 'email:read', 'shareLink:read', 'logs:read', 'metrics:read',
+		'build:read', 'database:read', 'storage:read', 'broker:read', 'ai:read', 'aiServer:read', 'aiModel:read', 'aiPolicy:read', 'email:read', 'shareLink:read', 'logs:read', 'metrics:read',
 		'logs:query', 'logQuery:create', 'logQuery:read', 'logQuery:update', 'logQuery:delete',
 		'kubernetes:read', 'kubernetes:view',
 		'container:inspect', 'image:pull',
