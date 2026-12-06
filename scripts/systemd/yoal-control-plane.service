@@ -69,6 +69,8 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 
 ReadWritePaths=/var/lib/yoal /run/yoal
+# Backup targets on network shares (D291); the helper mounts them owned by yoal.
+ReadWritePaths=-/mnt/yoal-shares
 
 [Install]
 WantedBy=multi-user.target

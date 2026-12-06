@@ -24,6 +24,9 @@ import { join } from 'node:path';
 import { CLICKHOUSE_UNIT } from './clickhouse.ts';
 import { credentialDirective, sealedPathFor } from '../install/master-key.ts';
 
+/** Where the helper mounts network shares; equals contracts `SHARE_MOUNT_ROOT`. */
+const SHARE_MOUNT_ROOT = '/mnt/yoal-shares';
+
 export const PRIMARY_UNIT = 'yoal-control-plane.service';
 export const STANDBY_UNIT = 'yoal-control-plane-standby.service';
 export const GUARD_UNIT = 'yoal-update-guard.service';
@@ -125,6 +128,10 @@ SystemCallErrorNumber=EPERM
 CapabilityBoundingSet=
 AmbientCapabilities=
 ReadWritePaths=${paths.varDir} ${paths.runDir}
+# Backup targets on network shares (D291): the helper mounts them here, owned by yoal. The "-"
+# keeps a node without shares starting; the mount root is root-owned 0755, so an unmounted share
+# has no directory the control plane could write into.
+ReadWritePaths=-${SHARE_MOUNT_ROOT}
 ${input.install ? '\n[Install]\nWantedBy=multi-user.target\n' : ''}`;
 }
 

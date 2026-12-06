@@ -1,6 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { s3StoreConfigured } from './s3-store.js';
 import {
+	LITESTREAM_NOT_LISTED,
+	litestreamLineage,
+	parseLitestreamUnit,
+	replicationFrom03,
+	replicationFrom05,
+	type LitestreamCommand,
+	type Replication
+} from './litestream-health.js';
+import {
 	existsSync,
 	mkdirSync,
 	readdirSync,
@@ -68,7 +77,8 @@ const paths = {
 	releaseMeta: env.YOAL_RELEASE_META ?? SELF_UPDATE_DEFAULTS.releaseMeta,
 	drillStatus: join(env.YOAL_RESTORE_DRILL_DIR ?? '/var/lib/yoal/drill', 'status.json'),
 	litestreamBin: PLATFORM_CONFIG_DEFAULTS.litestreamBin,
-	litestreamConfig: env.YOAL_LITESTREAM_CONFIG ?? PLATFORM_CONFIG_DEFAULTS.litestreamConfig,
+	litestreamConfig: PLATFORM_CONFIG_DEFAULTS.litestreamConfig,
+	litestreamUnit: env.YOAL_LITESTREAM_UNIT_FILE ?? '/etc/systemd/system/yoal-litestream.service',
 	backupsDir: join(dirname(env.YOAL_DATA_DIR ?? '/var/lib/yoal/data'), 'backups'),
 	dbPath: platformDbPath(env.YOAL_DATA_DIR ?? '.data')
 };
@@ -329,72 +339,98 @@ async function unitStates(units: string[]): Promise<Record<string, UnitState> | 
 	return states;
 }
 
-export interface Replication {
-	ok: boolean;
-	/** Newest replicated position (end of the latest generation). */
-	latestAt: string | null;
-	lagSeconds: number | null;
-	generations: number;
-	error?: string;
-}
+export type { Replication } from './litestream-health.js';
 
 let replicationCache: { at: number; value: Replication } | null = null;
+let replicationRun: Promise<Replication | null> | null = null;
 
-/** The next status read asks R2 again instead of using the one-minute cache. */
+/** The next status read asks R2 again instead of using the cached answer. */
 export function clearBackupHealthCache(): void {
 	replicationCache = null;
 }
 
 /**
- * Ask Litestream what R2 actually holds (`litestream generations`, v0.3). This is the real
- * signal: a running process with no recent objects is a silent failure (OPS §7.1).
+ * The Litestream that replicates the platform database: the installed unit's `ExecStart`
+ * (`restore.sh` and the drill read it the same way). `YOAL_LITESTREAM_CONFIG` overrides the config;
+ * without a readable unit, the 0.3 defaults.
+ */
+function litestreamCommand(): LitestreamCommand {
+	let unit: { bin: string; config: string } | null = null;
+	try {
+		unit = parseLitestreamUnit(readFileSync(paths.litestreamUnit, 'utf8'));
+	} catch {
+		unit = null;
+	}
+	const bin = unit?.bin ?? paths.litestreamBin;
+	const config = env.YOAL_LITESTREAM_CONFIG ?? unit?.config ?? paths.litestreamConfig;
+	return { bin, config, lineage: litestreamLineage(bin, config) };
+}
+
+/**
+ * What R2 actually holds, from the live lineage's Litestream. This is the real signal: a running
+ * process with no recent objects is a silent failure (OPS §7.1).
+ *
+ * Answers come from a cache: within a minute it is returned as is; after that it is still returned
+ * at once while one check refreshes it in the background, so a page never waits on R2 except for
+ * the very first read or an explicit refresh (`force`). Concurrent callers share one check.
  */
 async function replication({ force = false } = {}): Promise<Replication | null> {
-	if (!existsSync(paths.litestreamBin) || !existsSync(paths.litestreamConfig)) return null;
-	if (!force && replicationCache && Date.now() - replicationCache.at < 60_000)
+	const command = litestreamCommand();
+	if (!existsSync(command.bin) || !existsSync(command.config)) return null;
+	if (!force && replicationCache) {
+		if (Date.now() - replicationCache.at >= 60_000) void refreshReplication(command);
 		return replicationCache.value;
-	const result = await exec(
-		[paths.litestreamBin, 'generations', '-config', paths.litestreamConfig, paths.dbPath],
-		15_000
-	);
-	let value: Replication;
-	if (!result || result.code !== 0) {
-		value = {
+	}
+	return refreshReplication(command);
+}
+
+function refreshReplication(command: LitestreamCommand): Promise<Replication | null> {
+	replicationRun ??= checkReplication(command)
+		.then((value) => {
+			replicationCache = { at: Date.now(), value };
+			return value;
+		})
+		.catch(() => replicationCache?.value ?? null)
+		.finally(() => {
+			replicationRun = null;
+		});
+	return replicationRun;
+}
+
+async function checkReplication(command: LitestreamCommand): Promise<Replication> {
+	const base = [command.bin];
+	if (command.lineage === '0.5') {
+		const ltx = (level: string) =>
+			exec([...base, 'ltx', '-json', '-level', level, '-config', command.config, paths.dbPath], 15_000);
+		const [recent, status] = await Promise.all([
+			ltx('0'),
+			exec([...base, 'status', '-json', '-config', command.config, paths.dbPath], 5_000)
+		]);
+		if (!recent) return { ok: false, latestAt: null, lagSeconds: null, generations: 0, error: 'Litestream could not be run.' };
+		// Level 0 holds the newest uploads; after compaction it can be empty, and the daily snapshot
+		// (level 9) is the next small listing. Level 1 holds thousands of files.
+		let listing = recent.code === 0 ? recent.stdout : null;
+		if (listing !== null && /^\s*(\[\s*\]|null)?\s*$/.test(listing)) {
+			const snapshots = await ltx('9');
+			listing = snapshots && snapshots.code === 0 ? snapshots.stdout : null;
+		}
+		return replicationFrom05({
+			ltx: listing,
+			status: status && status.code === 0 ? status.stdout : null,
+			databasePath: paths.dbPath,
+			now: Date.now()
+		});
+	}
+	const result = await exec([...base, 'generations', '-config', command.config, paths.dbPath], 15_000);
+	if (!result || result.code !== 0)
+		return {
 			ok: false,
 			latestAt: null,
 			lagSeconds: null,
 			generations: 0,
-			error: result
-				? 'Litestream could not list the replica in R2.'
-				: 'Litestream could not be run.'
+			error: result ? LITESTREAM_NOT_LISTED : 'Litestream could not be run.'
 		};
-	} else {
-		let latest = 0;
-		let generations = 0;
-		for (const line of result.stdout.trim().split('\n').slice(1)) {
-			const columns = line.trim().split(/\s+/);
-			const end = Date.parse(columns.at(-1) ?? '');
-			if (!Number.isFinite(end)) continue;
-			generations++;
-			latest = Math.max(latest, end);
-		}
-		value = latest
-			? {
-					ok: true,
-					latestAt: new Date(latest).toISOString(),
-					lagSeconds: Math.max(0, Math.round((Date.now() - latest) / 1000)),
-					generations
-				}
-			: {
-					ok: false,
-					latestAt: null,
-					lagSeconds: null,
-					generations: 0,
-					error: 'No backups in R2 yet.'
-				};
-	}
-	replicationCache = { at: Date.now(), value };
-	return value;
+	return replicationFrom03(result.stdout, Date.now());
 }
 
 export function readDrillStatus(): RestoreDrillStatus | null {

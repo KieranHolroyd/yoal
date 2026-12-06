@@ -58,6 +58,7 @@ export const actions: Actions = {
 				exportPath: formString(data, 'exportPath'),
 				zone: formString(data, 'zone') || 'default',
 				readOnly: formBoolean(data, 'readOnly'),
+				encrypt: protocol === 'smb' && formBoolean(data, 'encrypt'),
 				...(credentials ? { credentials } : {}),
 			});
 		} catch (error) {

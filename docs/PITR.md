@@ -21,8 +21,9 @@ See [What still needs a live check](#what-still-needs-a-live-check).
 - **PostgreSQL 18 on the standard image only.** 16/17 run the alpine image and the D126 variants
   (`postgis`, `pg_cron`) have no pgBackRest build; enabling PITR on them is refused with the reason
   (`pitrUnsupportedReason`). Upgrade first.
-- **One repository per install**, from the control plane's environment: S3-compatible today; Azure
-  Blob and Google Cloud Storage with `PITR_REWIND` and their own `OBJECT_STORE_*` flags.
+- **The repository is the database's `pitr` backup location** (BACKUPS.md §2, D255): an
+  S3-compatible store; Azure Blob and Google Cloud Storage with `PITR_REWIND` and their own
+  `OBJECT_STORE_*` flags; or a folder on a network share mounted on the database's node (D292).
 - **Restores always create a new database on the source's node.** In-place restore and cross-node
   restore are out of scope.
 
@@ -132,6 +133,14 @@ TLS-only), `repo1-path=/<prefix>/<stanza>` scopes each database, retention is 4 
 (count), `repo1-cipher-type=none` (bucket encryption and access control), `archive-async=y` with a
 1 GiB push queue, zstd level 3, `process-max=2`, `start-fast=y`, file logging off (warnings go to the
 journal through stderr; a busy archive would otherwise fill the 64 MB `/tmp`).
+
+A repository on a network share (D292) has no remote settings: the unit bind-mounts
+`/mnt/yoal-shares/<share>/<prefix>/<stanza>` at `/var/lib/pgbackrest-repo` (no relabel; the share's
+group is added with `--group-add`) and the config says `repo1-type=cifs` (SMB) or `posix` (NFS)
+with `repo1-path=/var/lib/pgbackrest-repo`. `pitr/configure` creates the stanza folder only under a
+real mount (its device differs from the mount root's) and writes `share-repo.json` beside the
+config, so a restore's one-shot containers mount the same folder. If the share is not mounted the
+unit renders without the repository and archiving fails closed.
 
 `/run` is a tmpfs: after a reboot the files are gone and archive-push fails until the next task. The
 agent calls `pitr/configure` before **every** PITR task, and the control plane queues a `status`
@@ -318,11 +327,10 @@ first six):
   control; escrow for a pgBackRest cipher passphrase is not designed.
 - **Disabling keeps the repository.** Turning PITR off stops archiving and switches back to the
   standard image; the stanza's backups and WAL stay in the bucket until removed by hand.
-- **Backup-target integration is env-only.** Plan 05 (`0019_backup_targets.sql`) is expected to
-  supply the target row; this slice reads the repository from the environment and does not join
-  them yet. Logical backups record the target and location they were written to (0053,
-  DATABASES.md §8); when PITR joins backup targets, `database_pitr` needs the same record (the
-  repository a stanza was written to), so switching targets never points a restore at a
-  repository that does not hold the stanza's WAL.
+- **Share repositories (D292) are untested on a real node.** They need SMB `seal` support on the
+  NAS when encrypted, `virt_use_samba`/`virt_use_nfs` on SELinux hosts, and an NFS export
+  writable by uid 70. A replica unit gets no share mount, so a promotion with `PITR_REWIND` does
+  not carry a share repository across. Unmounting the share is not refused while a database
+  archives to it; archiving fails closed and the status shows it.
 - **The image digest is not pinned** until the workflow has published `18-1`; until then the helper
   accepts the tag.

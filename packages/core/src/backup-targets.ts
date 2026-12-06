@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
-import { appVolumes, appVolumeSnapshots, backupTargetDefaults, backupTargets, databaseBackups, databasePitr, databases, k8sBackups, k8sClusters } from '@yoal/db';
+import { appVolumes, appVolumeSnapshots, backupTargetDefaults, backupTargets, databaseBackups, databasePitr, databases, k8sBackups, k8sClusters, shareGrants, shareMounts, shares } from '@yoal/db';
 import {
 	backupTargetCreateSchema,
 	backupTargetUpdateSchema,
@@ -23,6 +23,7 @@ import {
 	type DatabaseBackupLocation,
 	type ObjectStoreCredentials,
 	type Principal,
+	shareMountPath,
 } from '@yoal/contracts';
 import { join } from 'node:path';
 import { featureEnabled } from './config.ts';
@@ -30,6 +31,7 @@ import type { CoreContext } from './context.ts';
 import { ConflictError, CoreError, NotFoundError, ValidationError } from './errors.ts';
 import { createObjectStore } from './object-store-factory.ts';
 import { LocalObjectStore, S3ObjectStore, type ObjectStore } from './object-store.ts';
+import { shareGrantCovers } from './shares.ts';
 import { newId, parseJson } from './util.ts';
 
 /**
@@ -98,7 +100,7 @@ interface TargetReferences {
 
 /** Location snapshot stored in `database_backups.location_json`. Never holds credentials. */
 export interface BackupLocationSnapshot {
-	kind: 'platform' | 'local' | 's3' | 'azure' | 'gcs';
+	kind: 'platform' | 'local' | 'share' | 's3' | 'azure' | 'gcs';
 	orgId?: string | null;
 	path?: string | null;
 	endpoint?: string | null;
@@ -137,6 +139,17 @@ export type RecordedStore =
 	  }
 	| { available: false; reason: string; location: DatabaseBackupLocation };
 
+/** A network share a backup target could live on (Settings → Backup targets, D291). */
+export interface BackupShareChoice {
+	name: string;
+	protocol: 'nfs' | 'smb';
+	encrypt: boolean;
+	/** The principal may put a platform target on it. */
+	platform: boolean;
+	/** Folders an org target may use (its read-write grants; '' is the whole share). */
+	orgFolders: string[];
+}
+
 /** Backup statuses whose object Yoal may still need to read or delete. */
 const RETAINED_BACKUP_STATUSES = ['pending', 'running', 'ok'] as const;
 const PLATFORM_STORE_NAME = 'platform object store';
@@ -163,6 +176,32 @@ export class BackupTargetService {
 		if (!row) throw new NotFoundError('Backup target');
 		this.ctx.iam.require(principal, 'database:read', { type: 'org' });
 		return this.toView(row);
+	}
+
+	/**
+	 * D291: the network shares this principal could keep a backup target on: every read-write share
+	 * for a platform admin (platform targets), and the shares with a read-write grant for the org,
+	 * with the folders that grant covers. Mount state is not known here; testing the target checks it.
+	 */
+	shareChoices(principal: Principal): BackupShareChoice[] {
+		this.ctx.iam.require(principal, 'database:read', { type: 'org' });
+		const rows = this.ctx.db.select().from(shares).where(eq(shares.readOnly, false)).all();
+		const grants = this.ctx.db
+			.select()
+			.from(shareGrants)
+			.where(and(eq(shareGrants.orgId, principal.orgId), eq(shareGrants.mode, 'rw')))
+			.all();
+		const platform = this.ctx.platformIam.canAdminister(principal);
+		return rows
+			.map((share) => ({
+				name: share.name,
+				protocol: share.protocol,
+				encrypt: share.encrypt,
+				platform,
+				orgFolders: grants.filter((grant) => grant.shareId === share.id).map((grant) => grant.pathPrefix),
+			}))
+			.filter((choice) => choice.platform || choice.orgFolders.length > 0)
+			.sort((a, b) => a.name.localeCompare(b.name));
 	}
 
 	/** Internal lookup used by signed local-object URLs; no principal is involved. */
@@ -197,8 +236,31 @@ export class BackupTargetService {
 		if (duplicate) throw new ConflictError(`A backup target named "${input.name}" already exists.`);
 		const now = this.ctx.now();
 		const id = newId('bt_');
+		const share = input.kind === 'share' ? this.requireShareFor(orgId, input.share, input.pathPrefix) : null;
 		const values =
-			input.kind === 'local'
+			input.kind === 'share'
+				? {
+						id,
+						orgId,
+						name: input.name,
+						// 0150 (D291): a share target is a local row on the share's mount point.
+						kind: 'local' as const,
+						shareId: share!.id,
+						path: shareMountPath(share!.name),
+						endpoint: null,
+						bucket: null,
+						region: null,
+						pathPrefix: input.pathPrefix,
+						forcePathStyle: true,
+						accessKeySealed: null,
+						secretSealed: null,
+						writeOnly: input.writeOnly,
+						objectLock: false,
+						status: 'pending' as const,
+						createdAt: now,
+						updatedAt: now,
+					}
+				: input.kind === 'local'
 				? {
 						id,
 						orgId,
@@ -286,10 +348,11 @@ export class BackupTargetService {
 				name: input.name,
 				kind: input.kind,
 				platform,
-				endpoint: input.kind === 'local' ? null : (input.endpoint ?? null),
+				endpoint: input.kind === 'local' || input.kind === 'share' ? null : (input.endpoint ?? null),
+				share: share?.name ?? null,
 				bucket: input.kind === 's3' ? input.bucket : input.kind === 'gcs' ? input.bucket : input.kind === 'azure' ? input.container : null,
 				writeOnly: input.writeOnly,
-				objectLock: input.kind === 's3' ? input.objectLock : input.kind === 'local' ? false : input.immutable,
+				objectLock: input.kind === 's3' ? input.objectLock : input.kind === 'local' || input.kind === 'share' ? false : input.immutable,
 				reconnectedBackups: reconnected,
 			},
 			result: 'ok',
@@ -304,7 +367,23 @@ export class BackupTargetService {
 		this.requireMutationsEnabled();
 		const input = backupTargetUpdateSchema.parse(raw);
 		const row = this.requireMutableRow(principal, id);
-		if (row.kind === 'local') {
+		if (row.kind === 'local' && row.shareId) {
+			if (
+				input.path !== undefined ||
+				input.endpoint !== undefined ||
+				input.bucket !== undefined ||
+				input.region !== undefined ||
+				input.forcePathStyle !== undefined ||
+				input.objectLock !== undefined ||
+				input.accessKeyId !== undefined ||
+				input.secretAccessKey !== undefined
+			)
+				throw new ValidationError('A network share target only has a name, folder (path prefix) and write-only setting.');
+			if (input.pathPrefix !== undefined && row.orgId !== null) {
+				const share = this.ctx.db.select().from(shares).where(eq(shares.id, row.shareId)).get();
+				if (share) this.requireShareFor(row.orgId, share.id, input.pathPrefix);
+			}
+		} else if (row.kind === 'local') {
 			if (
 				input.endpoint !== undefined ||
 				input.bucket !== undefined ||
@@ -635,6 +714,12 @@ export class BackupTargetService {
 		const problem = serviceProblem('pitr', target);
 		if (problem) throw new ConflictError(problem);
 		const pathPrefix = target.pathPrefix ? `${target.pathPrefix.replace(/\/+$/, '')}/pitr` : 'pitr';
+		if (target.kind === 'share') {
+			// D292: no credentials; the share is mounted on the database's node (pitr-store-gate.ts).
+			const share = row.shareId ? this.ctx.db.select().from(shares).where(eq(shares.id, row.shareId)).get() : undefined;
+			if (!share) throw new ConflictError(`The network share behind backup target "${target.name}" no longer exists.`);
+			return { share: { name: share.name, protocol: share.protocol, pathPrefix } };
+		}
 		if (target.kind === 'azure' || target.kind === 'gcs') {
 			if (!row.secretSealed || !target.store) throw new ConflictError(`Backup target "${target.name}" has no stored credentials.`);
 			const credentials = parseStoredCredentials(this.open(row.orgId, row.secretSealed));
@@ -652,6 +737,20 @@ export class BackupTargetService {
 			accessKeyId: this.open(row.orgId, row.accessKeySealed),
 			secretAccessKey: this.open(row.orgId, row.secretSealed),
 		};
+	}
+
+	/**
+	 * D292: whether a network share is mounted on a node, as its last heartbeat reported. A PITR
+	 * repository on a share reaches a database's desired state only while it is.
+	 */
+	shareMountedOn(shareName: string, nodeId: string): boolean {
+		const row = this.ctx.db
+			.select({ status: shareMounts.status })
+			.from(shareMounts)
+			.innerJoin(shares, eq(shares.id, shareMounts.shareId))
+			.where(and(eq(shares.name, shareName), eq(shareMounts.nodeId, nodeId)))
+			.get();
+		return row?.status === 'mounted';
 	}
 
 	private defaultRows(orgId: string): Array<typeof backupTargetDefaults.$inferSelect> {
@@ -732,13 +831,17 @@ export class BackupTargetService {
 
 	/** ObjectStore for a target row (or the synthetic local default). */
 	objectStore(target: BackupTargetView): ObjectStore {
-		if (target.kind === 'local') {
+		if (target.kind === 'local' || target.kind === 'share') {
 			if (!target.path) throw new ValidationError('A local backup target needs a path.');
 			return new LocalObjectStore(
 				target.pathPrefix ? join(target.path, target.pathPrefix) : target.path,
 				this.ctx.config.platformOrigin,
 				this.ctx.config.objectStoreSecret,
 				`/api/backup-targets/${encodeURIComponent(target.id)}/objects/`,
+				// D291: never write into the empty mount point of a share that is not mounted here.
+				target.kind === 'share'
+					? { mountPoint: target.path, notMounted: shareNotMountedMessage(target) }
+					: {},
 			);
 		}
 		const row = this.ctx.db.select().from(backupTargets).where(eq(backupTargets.id, target.id)).get();
@@ -769,7 +872,7 @@ export class BackupTargetService {
 	/** Local store + target for the signed `/api/backup-targets/:id/objects/` route. */
 	localStore(id: string): { target: BackupTargetView; store: LocalObjectStore } | null {
 		const target = this.getById(id);
-		if (!target || target.kind !== 'local' || !target.path) return null;
+		if (!target || (target.kind !== 'local' && target.kind !== 'share') || !target.path) return null;
 		const store = this.objectStore(target);
 		if (!(store instanceof LocalObjectStore)) return null;
 		return { target, store };
@@ -1005,7 +1108,7 @@ export class BackupTargetService {
 			: raw.error ?? 'The target did not pass the connection check.';
 		if (target.writeOnly && ok && checks.delete)
 			message += ' Warning: the key can delete objects, so it is not actually write-only.';
-		if (target.writeOnly && ok && target.kind === 'local')
+		if (target.writeOnly && ok && (target.kind === 'local' || target.kind === 'share'))
 			message += ' Warning: a local directory cannot enforce write-only; use filesystem permissions.';
 		if (target.objectLock && raw.objectLock === false)
 			message += ' Warning: object lock is recorded on the target but the bucket does not report it.';
@@ -1020,6 +1123,14 @@ export class BackupTargetService {
 	}
 
 	private toView(row: BackupTargetRow): BackupTargetView {
+		if (row.kind === 'local' && row.shareId) {
+			const share = this.ctx.db.select().from(shares).where(eq(shares.id, row.shareId)).get();
+			return {
+				...this.baseView(row),
+				kind: 'share',
+				share: share ? { id: share.id, name: share.name, protocol: share.protocol, encrypt: share.encrypt } : null,
+			};
+		}
 		// 0120 (HA-PLAN W3): an Azure or GCS target is an `s3`-kind row with `store_kind` set. Its
 		// credential is one sealed JSON in `secret_sealed`; `bucket`/`endpoint`/`region` and
 		// `access_key_sealed` stay NULL so a pre-0120 control plane refuses it.
@@ -1086,6 +1197,37 @@ export class BackupTargetService {
 			createdAt: now,
 			updatedAt: now,
 		};
+	}
+
+	/**
+	 * The share a new (or re-pointed) share target may use (D291): read-write, and for an org target
+	 * covered by one of the org's read-write grants. Mounting on the control plane's node is checked
+	 * when the target is tested and on every write, since only the node knows.
+	 */
+	private requireShareFor(orgId: string | null, ref: string, folder: string): typeof shares.$inferSelect {
+		const share =
+			this.ctx.db.select().from(shares).where(eq(shares.id, ref)).get() ??
+			this.ctx.db.select().from(shares).where(eq(shares.name, ref)).get();
+		if (!share) throw new NotFoundError(`Network share "${ref}"`);
+		if (share.readOnly)
+			throw new ValidationError(`Network share "${share.name}" is read-only. Make it read-write in Settings → Network shares first.`);
+		if (orgId !== null) {
+			const grants = this.ctx.db
+				.select()
+				.from(shareGrants)
+				.where(and(eq(shareGrants.shareId, share.id), eq(shareGrants.orgId, orgId)))
+				.all();
+			if (grants.length === 0) throw new NotFoundError(`Network share "${ref}"`);
+			if (!grants.some((grant) => grant.mode === 'rw' && shareGrantCovers(grant.pathPrefix, folder))) {
+				const prefixes = grants.filter((grant) => grant.mode === 'rw').map((grant) => grant.pathPrefix || '(the whole share)');
+				throw new ValidationError(
+					prefixes.length === 0
+						? `Your organisation can only read network share "${share.name}". Ask a platform admin for a read-write grant.`
+						: `Your organisation may write to network share "${share.name}" only under ${prefixes.join(', ')}. Choose a folder there.`,
+				);
+			}
+		}
+		return share;
 	}
 
 	private credentials(
@@ -1172,13 +1314,14 @@ function describeReferences(refs: TargetReferences): string | null {
 
 /**
  * Why a target cannot hold a service's backups, or null. PITR runs pgBackRest on the database's
- * node: it needs an object store (a local target is a directory on the control plane), a key that
- * can delete (expiry removes old backups and WAL) and no write-once lock for the same reason.
+ * node: it needs an object store or a network share (a local target is a directory on the control
+ * plane), a key that can delete (expiry removes old backups and WAL) and no write-once lock for the
+ * same reason. A share must also be mounted on the database's node (`pitr-store-gate.ts`).
  */
 export function serviceProblem(service: BackupService, target: BackupTargetView): string | null {
 	if (service !== 'pitr') return null;
 	if (target.kind === 'local')
-		return `"${target.name}" is a local directory on the control plane; point-in-time recovery needs an object store (S3, Azure or GCS) that the database's node can reach.`;
+		return `"${target.name}" is a local directory on the control plane; point-in-time recovery needs an object store (S3, Azure or GCS) or a network share that the database's node can reach.`;
 	if (target.writeOnly)
 		return `"${target.name}" is write-only; point-in-time recovery expires old backups and WAL, so its key must be able to delete.`;
 	if (target.objectLock)
@@ -1240,7 +1383,8 @@ function targetWithSnapshot(live: BackupTargetView, snapshot: BackupLocationSnap
 /** What makes two locations the same place: kind, directory or endpoint+bucket, and prefix. */
 function locationIdentity(snapshot: BackupLocationSnapshot): string {
 	const prefix = (snapshot.pathPrefix ?? '').replace(/^\/+|\/+$/g, '');
-	if (snapshot.kind === 'local') return `local|${(snapshot.path ?? '').replace(/\/+$/, '')}|${prefix}`;
+	// A share target is a local directory on the share's mount point (0150): the same place.
+	if (snapshot.kind === 'local' || snapshot.kind === 'share') return `local|${(snapshot.path ?? '').replace(/\/+$/, '')}|${prefix}`;
 	if (snapshot.kind === 'azure')
 		return `azure|${snapshot.account ?? ''}|${snapshot.bucket ?? ''}|${(snapshot.endpoint ?? '').replace(/\/+$/, '')}|${prefix}`;
 	if (snapshot.kind === 'gcs')
@@ -1254,7 +1398,7 @@ function locationIdentity(snapshot: BackupLocationSnapshot): string {
 export function locationUri(snapshot: BackupLocationSnapshot, key: string, platformKind: string): string {
 	const prefix = (snapshot.pathPrefix ?? '').replace(/^\/+|\/+$/g, '');
 	const keyed = prefix ? `${prefix}/${key}` : key;
-	if (snapshot.kind === 'local') return `file://${join(snapshot.path ?? '/', keyed)}`;
+	if (snapshot.kind === 'local' || snapshot.kind === 'share') return `file://${join(snapshot.path ?? '/', keyed)}`;
 	if (snapshot.kind === 's3') {
 		const where = snapshot.endpoint ?? `AWS ${snapshot.region ?? 'us-east-1'}`;
 		return `s3://${snapshot.bucket ?? '?'}/${keyed} (${where})`;
@@ -1268,6 +1412,14 @@ export function locationUri(snapshot: BackupLocationSnapshot, key: string, platf
 		return `gs://${snapshot.bucket ?? '?'}/${keyed} (${where})`;
 	}
 	return `${PLATFORM_STORE_NAME} (${platformKind}): ${key}`;
+}
+
+function shareNotMountedMessage(target: BackupTargetView): string {
+	const name = target.share?.name ?? target.path ?? 'the share';
+	return (
+		`Network share "${name}" is not mounted on this control plane's node (${target.path}), so backup target "${target.name}" cannot be used. ` +
+		'Mount it on that node in Settings → Network shares.'
+	);
 }
 
 function parseStoredCredentials(secret: string): ObjectStoreCredentials {

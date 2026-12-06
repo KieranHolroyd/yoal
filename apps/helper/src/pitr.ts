@@ -25,6 +25,13 @@ export const PITR_PGDATA = '/data/pgdata';
 export const PITR_CONFIG_DIRNAME = 'pgbackrest';
 export const PITR_CONFIG_FILENAME = 'pgbackrest.conf';
 export const PITR_PGPASS_FILENAME = 'pgpass';
+/**
+ * D292: where a repository on a network share is bind-mounted in the container. The host side is
+ * `<share mount>/<pathPrefix>/<stanza>`, so the container sees its own stanza and nothing else.
+ */
+export const PITR_CONTAINER_REPO_DIR = '/var/lib/pgbackrest-repo';
+/** D292: beside the config, the share a repository lives on, so a restore can mount it too. */
+export const PITR_SHARE_REPO_FILENAME = 'share-repo.json';
 /** HA-PLAN W3/W10: a GCS service-account key is a 0400 file beside the config, never inline. */
 export const PITR_GCS_KEY_FILENAME = 'gcs-key.json';
 export const PITR_GCS_KEY_PATH = `${PITR_CONTAINER_CONFIG_DIR}/${PITR_GCS_KEY_FILENAME}`;
@@ -51,7 +58,22 @@ export const PITR_RESTORE_ROLE = 'yoal_pitr_restore';
  * and `gcs` are HA-PLAN W3/W10 and only exist on an install whose node declares
  * `object-store-kinds`. The helper parses the store shape itself and never accepts a raw target.
  */
-export type PitrRepoConfig = PitrS3RepoConfig | PitrAzureRepoConfig | PitrGcsRepoConfig;
+export type PitrRepoConfig = PitrS3RepoConfig | PitrAzureRepoConfig | PitrGcsRepoConfig | PitrShareRepoConfig;
+/** A repository pgBackRest reaches over the network, with an endpoint. */
+export type PitrRemoteRepoConfig = Exclude<PitrRepoConfig, PitrShareRepoConfig>;
+
+/**
+ * D292: a repository in a folder on a network share mounted on this node. No credentials; the
+ * helper bind-mounts `<share mount>/<pathPrefix>/<stanza>` at `PITR_CONTAINER_REPO_DIR`.
+ */
+export interface PitrShareRepoConfig {
+	kind: 'share';
+	share: string;
+	protocol: 'nfs' | 'smb';
+	pathPrefix: string;
+}
+
+const SHARE_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/;
 
 export interface PitrS3RepoConfig {
 	kind: 's3';
@@ -236,6 +258,7 @@ export function parsePitrRepo(value: unknown, label = 'pitr.repo'): PitrRepoConf
 		throw new ValidationError(`${label} must be an object`);
 	const record = value as Record<string, unknown>;
 	if (record.store !== undefined) return parseObjectStoreRepo(record, label);
+	if (record.share !== undefined) return parseShareRepo(record.share, label);
 	if (record.kind !== 's3') throw new ValidationError(`${label}.kind must be "s3"`);
 
 	const bucket = clean(record.bucket, `${label}.bucket`, 63);
@@ -270,11 +293,29 @@ export function parsePitrRepo(value: unknown, label = 'pitr.repo'): PitrRepoConf
 	};
 }
 
+/** D292: `{ share: { name, protocol, pathPrefix } }` from the activation, validated here. */
+export function parseShareRepo(value: unknown, label = 'pitr.repo'): PitrShareRepoConfig {
+	if (typeof value !== 'object' || value === null || Array.isArray(value))
+		throw new ValidationError(`${label}.share must be an object`);
+	const record = value as Record<string, unknown>;
+	if (typeof record.name !== 'string' || !SHARE_NAME_PATTERN.test(record.name))
+		throw new ValidationError(`${label}.share.name is not a share name`);
+	if (record.protocol !== 'nfs' && record.protocol !== 'smb')
+		throw new ValidationError(`${label}.share.protocol must be "nfs" or "smb"`);
+	return { kind: 'share', share: record.name, protocol: record.protocol, pathPrefix: parseRepoPathPrefix(record.pathPrefix, `${label}.share`) };
+}
+
+/** The host directory a share repository's stanza lives in: `<root>/<share>/<pathPrefix>/<stanza>`. */
+export function pitrShareRepoHostDir(shareRoot: string, repo: PitrShareRepoConfig, stanza: string): string {
+	validatePitrStanza(stanza);
+	return [shareRoot.replace(/\/+$/, ''), repo.share, repo.pathPrefix, stanza].filter(Boolean).join('/');
+}
+
 /**
  * The endpoint host and (non-default) port pgBackRest connects to. A null endpoint is the
  * backend's default: AWS S3 for the region, `blob.core.windows.net`, or `storage.googleapis.com`.
  */
-export function pitrRepoEndpoint(repo: PitrRepoConfig): { host: string; port: number | null; tls: boolean } {
+export function pitrRepoEndpoint(repo: PitrRemoteRepoConfig): { host: string; port: number | null; tls: boolean } {
 	if (repo.kind === 's3') {
 		if (!repo.endpoint) return { host: `s3.${repo.region}.amazonaws.com`, port: null, tls: true };
 		const url = new URL(repo.endpoint);
@@ -352,10 +393,50 @@ export function renderPgBackRestConfig(options: PgBackRestConfigOptions): string
 	const { repo } = options;
 	validatePitrStanza(options.stanza);
 	if (!IDENTIFIER_PATTERN.test(options.pg1User)) throw new ValidationError('pitr pg1-user must be a plain identifier');
-	const repoPath = [repo.pathPrefix, options.stanza].filter(Boolean).join('/');
-	const endpoint = pitrRepoEndpoint(repo);
+	// A share repository is scoped to its stanza by the bind mount itself (D292).
+	const repoPath =
+		repo.kind === 'share' ? PITR_CONTAINER_REPO_DIR.slice(1) : [repo.pathPrefix, options.stanza].filter(Boolean).join('/');
 	const repoLines: string[] =
-		repo.kind === 's3'
+		repo.kind === 'share'
+			? // `cifs` is pgBackRest's posix driver without links or directory fsyncs, which SMB lacks.
+				[`repo1-type=${repo.protocol === 'smb' ? 'cifs' : 'posix'}`]
+			: renderRemoteRepoLines(repo);
+	const lines = [
+		'# Generated by yoal-helper (docs/PITR.md). Do not edit; changes are overwritten.',
+		'[global]',
+		...repoLines,
+		`repo1-path=/${repoPath}`,
+		'repo1-retention-full-type=count',
+		`repo1-retention-full=${PITR_RETENTION_FULL}`,
+		`repo1-retention-diff=${PITR_RETENTION_DIFF}`,
+		'repo1-cipher-type=none',
+		'archive-async=y',
+		// Past this, pgBackRest drops queued WAL rather than fill the data volume; the archive then
+		// reports failing and the next full backup restores a continuous window (docs/PITR.md).
+		'archive-push-queue-max=1GiB',
+		`spool-path=${PITR_SPOOL_PATH}`,
+		'compress-type=zst',
+		'compress-level=3',
+		'process-max=2',
+		'start-fast=y',
+		'log-level-console=warn',
+		'log-level-stderr=warn',
+		'log-level-file=off',
+		'lock-path=/tmp/pgbackrest-lock',
+		'',
+		`[${options.stanza}]`,
+		`pg1-path=${PITR_PGDATA}`,
+		`pg1-socket-path=${PITR_PG_SOCKET_PATH}`,
+		`pg1-user=${options.pg1User}`,
+		'',
+	];
+	return lines.join('\n');
+}
+
+/** pgBackRest's own S3, Azure or GCS client settings for a remote repository. */
+function renderRemoteRepoLines(repo: PitrRemoteRepoConfig): string[] {
+	const endpoint = pitrRepoEndpoint(repo);
+	return repo.kind === 's3'
 			? [
 					'repo1-type=s3',
 					`repo1-s3-bucket=${repo.bucket}`,
@@ -395,36 +476,6 @@ export function renderPgBackRestConfig(options: PgBackRestConfigOptions): string
 								]
 							: []),
 					];
-	const lines = [
-		'# Generated by yoal-helper (docs/PITR.md). Do not edit; changes are overwritten.',
-		'[global]',
-		...repoLines,
-		`repo1-path=/${repoPath}`,
-		'repo1-retention-full-type=count',
-		`repo1-retention-full=${PITR_RETENTION_FULL}`,
-		`repo1-retention-diff=${PITR_RETENTION_DIFF}`,
-		'repo1-cipher-type=none',
-		'archive-async=y',
-		// Past this, pgBackRest drops queued WAL rather than fill the data volume; the archive then
-		// reports failing and the next full backup restores a continuous window (docs/PITR.md).
-		'archive-push-queue-max=1GiB',
-		`spool-path=${PITR_SPOOL_PATH}`,
-		'compress-type=zst',
-		'compress-level=3',
-		'process-max=2',
-		'start-fast=y',
-		'log-level-console=warn',
-		'log-level-stderr=warn',
-		'log-level-file=off',
-		'lock-path=/tmp/pgbackrest-lock',
-		'',
-		`[${options.stanza}]`,
-		`pg1-path=${PITR_PGDATA}`,
-		`pg1-socket-path=${PITR_PG_SOCKET_PATH}`,
-		`pg1-user=${options.pg1User}`,
-		'',
-	];
-	return lines.join('\n');
 }
 
 /** The extra 0400 file a GCS repository needs (its service-account key); null for S3 and Azure. */
@@ -585,13 +636,17 @@ export function renderPgPass(user: string, password: string, host = '*', port = 
  * files) is bind-mounted, so an atomic rewrite of the config is visible to the running container
  * without a restart.
  */
-export function pitrPaths(runtimeDir: string, id: string): { dir: string; config: string; pgpass: string; gcsKey: string } {
+export function pitrPaths(
+	runtimeDir: string,
+	id: string,
+): { dir: string; config: string; pgpass: string; gcsKey: string; shareRepo: string } {
 	const dir = `${runtimeDir}/${id}/${PITR_CONFIG_DIRNAME}`;
 	return {
 		dir,
 		config: `${dir}/${PITR_CONFIG_FILENAME}`,
 		pgpass: `${dir}/${PITR_PGPASS_FILENAME}`,
 		gcsKey: `${dir}/${PITR_GCS_KEY_FILENAME}`,
+		shareRepo: `${dir}/${PITR_SHARE_REPO_FILENAME}`,
 	};
 }
 
@@ -664,6 +719,8 @@ export interface PitrOneShotOptions {
 	targetDataDir: string;
 	/** Host config directory of the SOURCE database (its stanza and repository). */
 	configDir: string;
+	/** D292: the source's repository on a network share, and the group that may write it. */
+	repoMount?: { hostDir: string; gid: number } | null;
 }
 
 /**
@@ -682,6 +739,10 @@ function oneShotMounts(options: PitrOneShotOptions): string[] {
 		`${options.targetDataDir}:/data:Z`,
 		'--volume',
 		`${options.configDir}:${PITR_CONTAINER_CONFIG_DIR}:ro,z`,
+		// No relabel: a network filesystem cannot take one (SELinux needs virt_use_samba/virt_use_nfs).
+		...(options.repoMount
+			? ['--volume', `${options.repoMount.hostDir}:${PITR_CONTAINER_REPO_DIR}`, '--group-add', String(options.repoMount.gid)]
+			: []),
 	];
 }
 

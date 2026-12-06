@@ -445,6 +445,8 @@ export const shares = sqliteTable(
 		exportPath: text('export_path').notNull(),
 		zone: text('zone').notNull().default('default'),
 		readOnly: integer('read_only', { mode: 'boolean' }).notNull().default(true),
+		/** SMB 3 encryption on the wire (`seal`, 0150). */
+		encrypt: integer('encrypt', { mode: 'boolean' }).notNull().default(false),
 		credentialsRef: text('credentials_ref'),
 		/** Sealed (platform key) JSON `{ username, password, domain? }` for SMB; never returned. */
 		credentialsSealed: text('credentials_sealed'),
@@ -1670,11 +1672,17 @@ export const backupTargets = sqliteTable(
 		storeOptionsJson: text('store_options_json').notNull().default('{}'),
 		/** Write-once retention in days; NULL means the bucket default (with `objectLock`) or none. */
 		immutableRetentionDays: integer('immutable_retention_days'),
+		/**
+		 * 0150 (D291): the network share a `local`-kind row lives on. `path` is the share's mount point
+		 * and `pathPrefix` the folder in it; the API calls this kind `share`.
+		 */
+		shareId: text('share_id'),
 		createdAt: integer('created_at').notNull().$defaultFn(now),
 		updatedAt: integer('updated_at').notNull().$defaultFn(now),
 	},
 	(t) => [
 		index('backup_targets_org_idx').on(t.orgId, t.createdAt),
+		index('backup_targets_share_idx').on(t.shareId),
 	],
 );
 

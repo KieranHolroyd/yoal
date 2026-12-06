@@ -111,7 +111,11 @@ are edited in place; changing a tier affects new services only.
 
 Network shares are defined under **Settings → Network shares** (D143). Mounting a share on a node
 makes it a disk on that node (tier `bulk`, marked *network*), named after the share unless
-renamed; unmounting removes the disk first.
+renamed; unmounting removes the disk first. SMB shares are mounted as the agent's `yoal` user
+(`uid=`/`gid=`, mode 0770) so the control plane and agent can write them; an SMB share can be marked
+*encrypted* (SMB 3 `seal`, D293), and the agent unmounts it again if the kernel did not seal it.
+NFS ownership is the export's. A read-write share can hold backup targets and PITR repositories
+(BACKUPS.md §1.1); it cannot become read-only or be deleted while it does.
 
 ### 3.1 Node protocol
 

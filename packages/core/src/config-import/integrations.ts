@@ -306,6 +306,16 @@ export function planIntegrations(ctx: ImportContext): void {
 				plan.create(step, () => core.backupTargets.create(principal, { name, kind: 'local', path: String(target.path), writeOnly: target.writeOnly === true } as never));
 				continue;
 			}
+			// D291: the same folder on a share of the same name, once a platform admin adds and grants it.
+			if (target.kind === 'share') {
+				const share = (target.share as { name?: unknown } | null | undefined)?.name;
+				if (typeof share === 'string') {
+					plan.create(step, () =>
+						core.backupTargets.create(principal, { name, kind: 'share', share, pathPrefix: String(target.pathPrefix ?? ''), writeOnly: target.writeOnly === true } as never),
+					);
+					continue;
+				}
+			}
 			plan.skip(step, 'S3 targets need their access keys, which are never exported');
 			plan.manualStep('backupTargets', name, `Add it again with its keys (bucket ${String(target.bucket)}, region ${String(target.region)}${target.endpoint ? `, endpoint ${String(target.endpoint)}` : ''})`);
 		}

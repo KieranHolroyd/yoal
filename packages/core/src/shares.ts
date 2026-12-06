@@ -1,5 +1,5 @@
 import { and, eq, inArray, or } from 'drizzle-orm';
-import { disks, nodes, shareGrants, shareMounts, shares } from '@yoal/db';
+import { backupTargets, disks, nodes, shareGrants, shareMounts, shares } from '@yoal/db';
 import {
 	shareCreateSchema,
 	shareCredentialsSchema,
@@ -84,6 +84,7 @@ export class ShareService {
 			exportPath: input.exportPath,
 			zone: input.zone,
 			readOnly: input.readOnly,
+			encrypt: input.encrypt,
 			credentialsRef: input.credentialsRef ?? null,
 			credentialsSealed: input.credentials ? this.sealCredentials(input.credentials) : null,
 			credentialsUsername: input.credentials?.username ?? null,
@@ -105,6 +106,7 @@ export class ShareService {
 				exportPath: row.exportPath,
 				zone: row.zone,
 				readOnly: row.readOnly,
+				encrypt: row.encrypt,
 				credentials: Boolean(row.credentialsSealed),
 			},
 			result: 'ok',
@@ -119,22 +121,32 @@ export class ShareService {
 		const definitionChange =
 			(input.server !== undefined && input.server !== row.server) ||
 			(input.exportPath !== undefined && input.exportPath !== row.exportPath) ||
-			(input.readOnly !== undefined && input.readOnly !== row.readOnly);
+			(input.readOnly !== undefined && input.readOnly !== row.readOnly) ||
+			(input.encrypt !== undefined && input.encrypt !== row.encrypt);
 		if (definitionChange) {
 			const mounted = this.mountRows(row.id);
 			if (mounted.length > 0)
 				throw new ConflictError(
-					`Share "${name}" is mounted on ${this.nodeNames(mounted).join(', ')}. Unmount it before changing the server, export or mode.`,
+					`Share "${name}" is mounted on ${this.nodeNames(mounted).join(', ')}. Unmount it before changing the server, export, mode or encryption.`,
 				);
 		}
 		if (input.credentials && row.protocol !== 'smb')
 			throw new ValidationError('NFS shares do not take a username or password.');
+		if (input.encrypt && row.protocol !== 'smb') throw new ValidationError('Only SMB shares can be encrypted on the wire.');
+		if (input.readOnly === true && !row.readOnly) {
+			const targets = this.backupTargetNames(row.id);
+			if (targets.length > 0)
+				throw new ConflictError(
+					`Share "${name}" holds the backup target${targets.length === 1 ? '' : 's'} ${targets.map((item) => `"${item}"`).join(', ')}, which need it read-write. Move or delete ${targets.length === 1 ? 'that target' : 'those targets'} first.`,
+				);
+		}
 		const now = this.ctx.now();
 		const changes: Partial<ShareRow> = { updatedAt: now };
 		if (input.server !== undefined) changes.server = input.server;
 		if (input.exportPath !== undefined) changes.exportPath = input.exportPath;
 		if (input.zone !== undefined) changes.zone = input.zone;
 		if (input.readOnly !== undefined) changes.readOnly = input.readOnly;
+		if (input.encrypt !== undefined) changes.encrypt = input.encrypt;
 		if (input.credentialsRef !== undefined) changes.credentialsRef = input.credentialsRef;
 		if (input.credentials !== undefined) {
 			changes.credentialsSealed = input.credentials ? this.sealCredentials(input.credentials) : null;
@@ -164,6 +176,11 @@ export class ShareService {
 			throw new ConflictError(
 				`Share "${name}" is still mounted on ${this.nodeNames(mounted).join(', ')}. Unmount it first.`,
 			);
+		const targets = this.backupTargetNames(row.id);
+		if (targets.length > 0)
+			throw new ConflictError(
+				`Share "${name}" holds the backup target${targets.length === 1 ? '' : 's'} ${targets.map((item) => `"${item}"`).join(', ')}. Delete ${targets.length === 1 ? 'it' : 'them'} in Settings → Backup targets first.`,
+			);
 		this.ctx.db.transaction(() => {
 			this.ctx.db.delete(shareGrants).where(eq(shareGrants.shareId, row.id)).run();
 			this.ctx.db.delete(shares).where(eq(shares.id, row.id)).run();
@@ -184,6 +201,13 @@ export class ShareService {
 		this.assertWrite(principal, 'storage:update');
 		const input = shareGrantsSchema.parse(raw);
 		const row = this.requireRow(name);
+		// An org's backup target on this share must stay inside a read-write grant (D291).
+		for (const target of this.orgBackupTargets(row.id)) {
+			if (!input.grants.some((grant) => grant.orgId === target.orgId && grant.mode === 'rw' && shareGrantCovers(grant.pathPrefix, target.pathPrefix)))
+				throw new ConflictError(
+					`Organisation ${target.orgId} keeps the backup target "${target.name}" in ${target.pathPrefix || 'the root'} of this share, so it needs a read-write grant that covers that folder. Delete the target first to remove the grant.`,
+				);
+		}
 		const now = this.ctx.now();
 		this.ctx.db.transaction(() => {
 			this.ctx.db.delete(shareGrants).where(eq(shareGrants.shareId, row.id)).run();
@@ -363,6 +387,7 @@ export class ShareService {
 				server: share.server,
 				exportPath: share.exportPath,
 				readOnly: share.readOnly,
+				...(share.protocol === 'smb' && share.encrypt ? { encrypt: true } : {}),
 				credentials: share.protocol === 'smb',
 				generation: String(share.generation),
 			}))
@@ -595,6 +620,7 @@ export class ShareService {
 			exportPath: row.exportPath,
 			zone: row.zone,
 			readOnly: row.readOnly,
+			encrypt: row.encrypt,
 			credentialsRef: row.credentialsRef,
 			hasCredentials: Boolean(row.credentialsSealed),
 			username: row.credentialsUsername,
@@ -603,6 +629,26 @@ export class ShareService {
 			createdAt: isoOrEpoch(row.createdAt),
 			updatedAt: isoOrEpoch(row.updatedAt),
 		};
+	}
+
+	/** Backup targets kept on a share (D291), by name. */
+	private backupTargetNames(shareId: string): string[] {
+		return this.ctx.db
+			.select({ name: backupTargets.name })
+			.from(backupTargets)
+			.where(eq(backupTargets.shareId, shareId))
+			.all()
+			.map((target) => target.name)
+			.sort();
+	}
+
+	private orgBackupTargets(shareId: string): Array<{ name: string; orgId: string; pathPrefix: string }> {
+		return this.ctx.db
+			.select({ name: backupTargets.name, orgId: backupTargets.orgId, pathPrefix: backupTargets.pathPrefix })
+			.from(backupTargets)
+			.where(eq(backupTargets.shareId, shareId))
+			.all()
+			.filter((target): target is { name: string; orgId: string; pathPrefix: string } => target.orgId !== null);
 	}
 
 	private requireRow(name: string): ShareRow {
@@ -626,6 +672,16 @@ export class ShareService {
 		if (this.ctx.platformIam.allows(principal, 'platform:storage')) return;
 		this.ctx.iam.require(principal, permission, { type: 'platform' });
 	}
+}
+
+/**
+ * Whether a grant's path prefix covers a folder in the share: the same folder or one below it. An
+ * empty prefix is the whole share. Compared by path segment, so `team` does not cover `team-b`.
+ */
+export function shareGrantCovers(grantPrefix: string, folder: string): boolean {
+	const grant = grantPrefix.replace(/^\/+|\/+$/g, '');
+	const path = folder.replace(/^\/+|\/+$/g, '');
+	return grant === '' || path === grant || path.startsWith(`${grant}/`);
 }
 
 /** ISO for a stored timestamp; a malformed row must not take Settings → Storage down. */

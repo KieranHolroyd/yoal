@@ -24,6 +24,7 @@ import {
 	PITR_RETENTION_DIFF,
 	PITR_RETENTION_FULL,
 	PITR_REWIND_CAPABILITY,
+	PITR_SHARE_REPOS_CAPABILITY,
 	PITR_STATUS_INTERVAL_MS,
 	DATABASE_POOLER_PORT_MAX,
 	DATABASE_POOLER_PORT_MIN,
@@ -80,6 +81,7 @@ import {
 	type DatabaseMetricPoint,
 	type DatabasePitrActivation,
 	type DatabasePitrStoreActivation,
+	type DatabasePitrShareActivation,
 	pitrRepositoryView,
 	type DatabasePitrResult,
 	type DatabasePitrStatus,
@@ -2524,7 +2526,7 @@ export class DatabaseService {
 	}
 
 	/** Repository credentials for one node task; never reaches desired state or SQLite. */
-	pitrActivation(nodeId: string, taskId: string): DatabasePitrActivation | DatabasePitrStoreActivation {
+	pitrActivation(nodeId: string, taskId: string): DatabasePitrActivation | DatabasePitrStoreActivation | DatabasePitrShareActivation {
 		this.requirePitrFeature();
 		const row = this.ctx.db
 			.select({ task: databasePitrTasks, db: databases, state: databasePitr })
@@ -2836,6 +2838,32 @@ export class DatabaseService {
 	 * while the flag is on, the policy is enabled and the engine/version/variant has a pgBackRest
 	 * build. Desired state and activation must agree, so both read it here.
 	 */
+	/**
+	 * D292: the network share a database's PITR repository lives on, while the share is mounted on
+	 * the database's node; null for any other repository or while it is not mounted. It is part of
+	 * the activation version, so the database re-renders (and mounts its repository) once the node
+	 * reports the share. A deleted target leaves it null and the activation endpoint explains why.
+	 */
+	private pitrRepoShare(
+		state: typeof databasePitr.$inferSelect | undefined,
+		nodeId: string,
+	): { name: string; protocol: 'nfs' | 'smb'; pathPrefix: string } | null {
+		if (!state?.targetId) return null;
+		const target = this.ctx.backupTargets.getById(state.targetId);
+		if (target?.kind !== 'share') return null;
+		// An older helper refuses an unknown `database.pitr` key, which would stop the database.
+		const node = this.ctx.db.select({ capabilitiesJson: nodes.capabilitiesJson }).from(nodes).where(eq(nodes.id, nodeId)).get();
+		if (!node || !nodeHasCapability(node, PITR_SHARE_REPOS_CAPABILITY)) return null;
+		let repo;
+		try {
+			repo = this.ctx.backupTargets.pitrRepository(state.targetId);
+		} catch {
+			return null;
+		}
+		if (!('share' in repo) || !repo.share) return null;
+		return this.ctx.backupTargets.shareMountedOn(repo.share.name, nodeId) ? repo.share : null;
+	}
+
 	private activePitr(row: DatabaseRow): typeof databasePitr.$inferSelect | undefined {
 		if (!databaseCapabilities(row.engine).pitr || !featureEnabled(this.ctx.config, 'PITR')) return undefined;
 		if (pitrUnsupportedReason(row.engine, row.version, row.variant) !== null) return undefined;
@@ -3234,6 +3262,7 @@ export class DatabaseService {
 				const capabilities = databaseCapabilities(row.engine);
 				const env = databaseContainerEnv(row);
 				const pitr = this.activePitr(row);
+				const repoShare = this.pitrRepoShare(pitr, nodeId);
 				const rewind = this.pitrRewindForNode(nodeId);
 				// HA-PLAN W10: a new database must have data checksums so pg_rewind can adopt it.
 				// Only new clusters run initdb, so an existing database keeps its files.
@@ -3259,7 +3288,7 @@ export class DatabaseService {
 					port: row.hostPort,
 					healthPath: '/',
 					socketActivation: false,
-					activationVersion: databaseActivationVersion(row, env, pitr?.stanza ?? null, tls, rewind && row.engine === 'postgres'),
+					activationVersion: databaseActivationVersion(row, env, pitr?.stanza ?? null, tls, rewind && row.engine === 'postgres', repoShare),
 					env,
 					secrets: [],
 					dataSizeMb: null,
@@ -3274,6 +3303,7 @@ export class DatabaseService {
 									pitr: {
 										stanza: pitr.stanza,
 										archiveTimeoutSeconds: PITR_ARCHIVE_TIMEOUT_SECONDS,
+										...(repoShare ? { repoShare } : {}),
 									},
 								}
 							: {}),
@@ -3320,6 +3350,7 @@ export class DatabaseService {
 				pitr?.stanza ?? null,
 				info.capabilities.tls && this.tlsEnabled(),
 				rewind,
+				this.pitrRepoShare(pitr, nodeId),
 			),
 			// Valkey/Redis also get the studio principal's password for their generated ACL (track G).
 			env: { [info.containerEnv.password]: ownerPassword, ...this.ctx.databaseStudio.principals.workloadEnv(row) },
@@ -4124,6 +4155,7 @@ function databaseActivationVersion(
 	pitrStanza: string | null = null,
 	tls = false,
 	pgRewind = false,
+	pitrShare: { name: string; protocol: string; pathPrefix: string } | null = null,
 ): string {
 	return sha256Hex(
 		JSON.stringify({
@@ -4143,6 +4175,8 @@ function databaseActivationVersion(
 			env,
 			extensions: row.extensionsJson,
 			pitrStanza,
+			// D292: omitted unless the repository is a mounted share, so no other database restarts.
+			...(pitrShare ? { pitrShare } : {}),
 			// A rotated secret must re-activate consumers even though the public spec is unchanged.
 			secret: sha256Hex(`${row.ownerSecret}:${row.monitorSecret}`),
 		}),

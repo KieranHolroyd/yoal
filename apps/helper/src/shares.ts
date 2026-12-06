@@ -10,6 +10,10 @@ import { defaultRunner, type CommandRunner } from './wireguard.ts';
  * volume inventory reports, so a mounted share can become a disk and be verified by source key
  * before a workload starts (D76).
  *
+ * SMB mounts are owned by the agent's user (`uid=`/`gid=`, mode 0770), so the control plane can keep
+ * backups on a share (D291), and `encrypt` adds SMB 3 encryption (`seal`). NFS ownership is the
+ * server's business.
+ *
  * NFS has no credentials. SMB writes a 0600 credentials file under `/run/yoal-shares` (tmpfs,
  * never inside the mount root) for the duration of the mount call only; the kernel keeps the
  * session afterwards. A failed mount is cleaned up and reported.
@@ -25,6 +29,8 @@ export interface ShareMount {
 	server: string;
 	exportPath: string;
 	readOnly: boolean;
+	/** SMB 3 encryption on the wire (`seal`); SMB only. */
+	encrypt?: boolean;
 	username?: string;
 	password?: string;
 	domain?: string;
@@ -35,6 +41,11 @@ export interface ShareMountStatus {
 	mounted: boolean;
 	mountPath: string;
 	error: string | null;
+	/**
+	 * Whether the mount carries SMB 3 encryption (`seal`), read back from the kernel's mount table.
+	 * A helper from before D291 never sets it, so the agent can refuse to trust an unencrypted mount.
+	 */
+	encrypted?: boolean;
 }
 
 export interface ShareMounterOptions {
@@ -43,6 +54,13 @@ export interface ShareMounterOptions {
 	/** Where SMB credential files live during a mount call (tmpfs). */
 	credentialsDir?: string;
 	runner?: CommandRunner;
+	/**
+	 * The account SMB files are presented as (the agent's user). Null leaves them root-owned, as
+	 * before D291. Resolved on every mount so a user created after the helper started is picked up.
+	 */
+	owner?: () => Promise<{ uid: number; gid: number } | null>;
+	/** The kernel mount table read to confirm `seal` (default `/proc/self/mounts`). */
+	mountsFile?: string;
 }
 
 export const DEFAULT_SHARE_ROOT = '/mnt/yoal-shares';
@@ -55,7 +73,7 @@ const SERVER_PATTERN = /^[A-Za-z0-9._:[\]-]+$/;
 /** No separators a credentials file or mount option could be split on. */
 const CREDENTIAL_PATTERN = /^[^\n\r\0]+$/;
 
-/** Fixed options; nothing here comes from the request except read-only vs read-write. */
+/** Fixed options; nothing here comes from the request except read-only vs read-write and `seal`. */
 const NFS_OPTIONS = ['hard', 'proto=tcp', 'noatime', 'nosuid', 'nodev'];
 const SMB_OPTIONS = ['vers=3.0', 'noatime', 'nosuid', 'nodev', 'mfsymlinks', 'file_mode=0770', 'dir_mode=0770'];
 
@@ -63,11 +81,15 @@ export class ShareMounter {
 	private readonly root: string;
 	private readonly credentialsDir: string;
 	private readonly runner: CommandRunner;
+	private readonly owner: () => Promise<{ uid: number; gid: number } | null>;
+	private readonly mountsFile: string;
 
 	constructor(options: ShareMounterOptions = {}) {
 		this.root = options.root ?? DEFAULT_SHARE_ROOT;
 		this.credentialsDir = options.credentialsDir ?? DEFAULT_SHARE_CREDENTIALS_DIR;
 		this.runner = options.runner ?? defaultRunner;
+		this.owner = options.owner ?? (async () => null);
+		this.mountsFile = options.mountsFile ?? '/proc/self/mounts';
 	}
 
 	/** Is each share mounted at its mount point? Read-only; never needs credentials. */
@@ -85,7 +107,8 @@ export class ShareMounter {
 		this.validate(share);
 		await fs.mkdir(this.root, { recursive: true, mode: 0o755 });
 		await fs.mkdir(mountPath, { recursive: true, mode: 0o755 });
-		if (await this.isMounted(mountPath)) return { id: share.id, mounted: true, mountPath, error: null };
+		if (await this.isMounted(mountPath))
+			return { id: share.id, mounted: true, mountPath, error: null, encrypted: await this.isSealed(mountPath) };
 		const options = [share.readOnly ? 'ro' : 'rw'];
 		let source: string;
 		let credentials: string | null = null;
@@ -97,7 +120,11 @@ export class ShareMounter {
 				const lines = [`username=${share.username}`, `password=${share.password}`];
 				if (share.domain) lines.push(`domain=${share.domain}`);
 				await fs.writeFile(credentials, `${lines.join('\n')}\n`, { mode: 0o600 });
-				options.push(...SMB_OPTIONS, `credentials=${credentials}`);
+				options.push(...SMB_OPTIONS);
+				const owner = await this.owner();
+				if (owner) options.push(`uid=${owner.uid}`, `gid=${owner.gid}`);
+				if (share.encrypt) options.push('seal');
+				options.push(`credentials=${credentials}`);
 				source = `//${share.server}${share.exportPath}`;
 			} else {
 				options.push(...NFS_OPTIONS);
@@ -113,7 +140,7 @@ export class ShareMounter {
 				mountPath,
 			]);
 			if (result.code !== 0) throw new Error(explainMountError(share.protocol, result.stderr.trim()));
-			return { id: share.id, mounted: true, mountPath, error: null };
+			return { id: share.id, mounted: true, mountPath, error: null, encrypted: await this.isSealed(mountPath) };
 		} catch (error) {
 			await this.removeMountPoint(mountPath);
 			return {
@@ -137,6 +164,17 @@ export class ShareMounter {
 		}
 		await this.removeMountPoint(mountPath);
 		return { id, mounted: false, error: null };
+	}
+
+	/** Whether the kernel lists `seal` among the mount's options. */
+	private async isSealed(mountPath: string): Promise<boolean> {
+		const table = await fs.readFile(this.mountsFile, 'utf8').catch(() => '');
+		for (const line of table.split('\n')) {
+			const [, target, , options] = line.split(' ');
+			// The mount table escapes spaces as \040; share paths never contain them (ID_PATTERN).
+			if (target === mountPath) return (options ?? '').split(',').includes('seal');
+		}
+		return false;
 	}
 
 	private async isMounted(mountPath: string): Promise<boolean> {
@@ -168,6 +206,8 @@ export class ShareMounter {
 		if (typeof share.readOnly !== 'boolean') throw new Error('readOnly must be a boolean');
 		if (share.protocol === 'nfs' && (share.username || share.password || share.domain))
 			throw new Error('NFS shares do not take SMB credentials');
+		if (share.encrypt !== undefined && typeof share.encrypt !== 'boolean') throw new Error('encrypt must be a boolean');
+		if (share.encrypt && share.protocol !== 'smb') throw new Error('only SMB shares can be encrypted');
 		for (const [name, value] of [
 			['username', share.username],
 			['password', share.password],
@@ -180,11 +220,28 @@ export class ShareMounter {
 	}
 }
 
+/**
+ * A local account's uid and gid from `/etc/passwd`, or null when it does not exist. Plain parsing,
+ * no `getent`: the agent's user is always a local system account.
+ */
+export async function localAccount(name: string, passwdPath = '/etc/passwd'): Promise<{ uid: number; gid: number } | null> {
+	const text = await fs.readFile(passwdPath, 'utf8').catch(() => '');
+	for (const line of text.split('\n')) {
+		const [user, , uid, gid] = line.split(':');
+		if (user !== name) continue;
+		const parsed = { uid: Number(uid), gid: Number(gid) };
+		return Number.isInteger(parsed.uid) && Number.isInteger(parsed.gid) && parsed.uid >= 0 && parsed.gid >= 0 ? parsed : null;
+	}
+	return null;
+}
+
 /** Turn the common mount failures into something an operator can act on. */
 export function explainMountError(protocol: 'nfs' | 'smb', stderr: string): string {
 	const text = stderr || 'mount failed';
 	if (/wrong fs type|bad option|helper program|mount\.(nfs|cifs).*not found/i.test(text))
 		return `${text} — install ${protocol === 'smb' ? 'cifs-utils' : 'nfs-common (Debian/Ubuntu) or nfs-utils'} on the node.`;
+	if (protocol === 'smb' && /error\(95\)|operation not supported/i.test(text))
+		return `${text} — the server may not support SMB 3 encryption; turn encryption off for this share or enable it on the server.`;
 	if (/permission denied|access denied|error\(13\)/i.test(text))
 		return `${text} — the server refused this node; check the export's allowed clients or the SMB username and password.`;
 	if (/no such file|error\(2\)|not exported/i.test(text))

@@ -6,7 +6,7 @@ import { JournalTail } from './journal-tail.ts';
 import { NodeUpdater } from './node-update.ts';
 import { WireguardManager } from './wireguard.ts';
 import { NetworkManager } from './network.ts';
-import { ShareMounter } from './shares.ts';
+import { localAccount, ShareMounter } from './shares.ts';
 import { DiskMounter } from './disks.ts';
 import { DEFAULT_POOL_PATHS, PoolInstaller, PoolManager, spawnPoolRunner } from './pools.ts';
 import { AgentEnvManager } from './node-env.ts';
@@ -141,7 +141,8 @@ export async function runHelper(options: RunHelperOptions = {}): Promise<void> {
 			firewall: (rules) => publicDb.applyFirewall(rules),
 			copyTls: (names) => publicDb.copyTls(names),
 		},
-		shares: new ShareMounter(),
+		// SMB files are presented as the agent's user so the control plane can keep backups there (D291).
+		shares: new ShareMounter({ owner: () => localAccount('yoal') }),
 		disks: new DiskMounter(),
 		// Disk pools (D268): the signed `yoal-pool` artifact, resolved and verified disks only.
 		pools: new PoolManager({

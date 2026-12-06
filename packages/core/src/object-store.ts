@@ -213,6 +213,17 @@ function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
+export interface LocalObjectStoreOptions {
+	/**
+	 * A mount point the root must live on (a network share, D291). Every operation first checks that
+	 * something is mounted there, so a dropped share fails the backup instead of filling the empty
+	 * directory underneath it.
+	 */
+	mountPoint?: string;
+	/** The error when `mountPoint` is not mounted. */
+	notMounted?: string;
+}
+
 export class LocalObjectStore implements ObjectStore {
 	readonly kind = 'local' as const;
 	constructor(
@@ -221,7 +232,17 @@ export class LocalObjectStore implements ObjectStore {
 		private readonly signingSecret: string,
 		/** Path the signed URL is served from; backup targets mount their own object route. */
 		private readonly urlBase = '/api/objects/',
+		private readonly options: LocalObjectStoreOptions = {},
 	) {}
+
+	/** Throws unless `mountPoint` (if any) is a mount: its device differs from its parent's. */
+	private async ready(): Promise<void> {
+		const mountPoint = this.options.mountPoint;
+		if (!mountPoint) return;
+		const [self, parent] = await Promise.all([stat(mountPoint).catch(() => null), stat(dirname(mountPoint)).catch(() => null)]);
+		if (!self?.isDirectory() || !parent || self.dev === parent.dev)
+			throw new Error(this.options.notMounted ?? `${mountPoint} is not mounted.`);
+	}
 
 	private path(key: string): string {
 		const full = resolve(join(this.root, normalize(key)));
@@ -231,12 +252,14 @@ export class LocalObjectStore implements ObjectStore {
 
 	async put(key: string, data: Uint8Array, _contentType?: string): Promise<void> {
 		const path = this.path(key);
+		await this.ready();
 		await mkdir(dirname(path), { recursive: true });
 		await writeFile(path, data);
 	}
 
 	async putStream(key: string, body: ObjectStoreBody, _contentType?: string, size?: number): Promise<void> {
 		const path = this.path(key);
+		await this.ready();
 		await mkdir(dirname(path), { recursive: true });
 		// Write beside the destination then rename, so a failed/aborted stream never replaces a
 		// previously complete object.
@@ -260,11 +283,14 @@ export class LocalObjectStore implements ObjectStore {
 	}
 
 	async get(key: string): Promise<Uint8Array> {
-		return new Uint8Array(await readFile(this.path(key)));
+		const path = this.path(key);
+		await this.ready();
+		return new Uint8Array(await readFile(path));
 	}
 
 	async getStream(key: string): Promise<ObjectStoreStream> {
 		const path = this.path(key);
+		await this.ready();
 		const info = await stat(path);
 		if (!info.isFile()) throw new Error(`Object not found: ${key}`);
 		return {
@@ -274,7 +300,9 @@ export class LocalObjectStore implements ObjectStore {
 	}
 
 	async delete(key: string): Promise<void> {
-		await rm(this.path(key), { force: true });
+		const path = this.path(key);
+		await this.ready();
+		await rm(path, { force: true });
 	}
 
 	async exists(key: string): Promise<boolean> {
@@ -298,6 +326,8 @@ export class LocalObjectStore implements ObjectStore {
 		const base = resolve(this.root);
 		const start = resolve(join(base, normalize(prefix)));
 		if (start !== base && !start.startsWith(base + '/')) throw new Error('Invalid object prefix');
+		// A share that is not mounted must not list as empty: retention would think nothing is there.
+		await this.ready();
 		let entries: string[];
 		try {
 			entries = (await readdir(start, { recursive: true })) as string[];
@@ -337,6 +367,7 @@ export class LocalObjectStore implements ObjectStore {
 		const checks: ObjectStoreTestChecks = { head: false, put: false, list: false, delete: false };
 		const key = `yoal/healthcheck/${randomUUID()}.txt`;
 		try {
+			await this.ready();
 			await mkdir(this.root, { recursive: true });
 			checks.head = (await stat(this.root)).isDirectory();
 			const data = new TextEncoder().encode(`yoal connection test ${new Date().toISOString()}\n`);

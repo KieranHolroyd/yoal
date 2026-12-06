@@ -3275,7 +3275,8 @@ function buildServer(
 		{
 			title: 'Create backup target',
 			description:
-				'Create a local directory or S3-compatible backup target (R2, RustFS, MinIO, Garage, Backblaze, Wasabi). ' +
+				'Create a local directory, network share (a folder on a read-write SMB/NFS share from Settings → Network shares, kind "share") ' +
+				'or S3-compatible backup target (R2, RustFS, MinIO, Garage, Backblaze, Wasabi). ' +
 				'Credentials are sealed and never returned here; use the dashboard or API for the one-time reveal. ' +
 				'Test it with test_backup_target before relying on it.',
 			inputSchema: backupTargetCreateSchema,

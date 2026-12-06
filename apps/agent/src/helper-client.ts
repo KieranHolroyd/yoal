@@ -759,13 +759,15 @@ export class HelperClient
 	async mountShare(
 		share: Parameters<HelperShareApi['mountShare']>[0],
 		signal?: AbortSignal,
-	): Promise<{ id: string; mounted: boolean; error: string | null }> {
+	): Promise<{ id: string; mounted: boolean; error: string | null; encrypted?: boolean }> {
 		const body = asRecord(await this.request('POST', '/v1/shares/mount', { share }, SHARE_MOUNT_TIMEOUT_MS, signal));
 		const record = asRecord(body.share);
 		return {
 			id: String(record.id),
 			mounted: record.mounted === true,
 			error: typeof record.error === 'string' ? record.error : null,
+			// Absent from a helper before D291; the share runner treats that as "not encrypted".
+			...(typeof record.encrypted === 'boolean' ? { encrypted: record.encrypted } : {}),
 		};
 	}
 

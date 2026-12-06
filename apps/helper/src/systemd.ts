@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { DEFAULT_SHARE_ROOT } from './shares.ts';
 import { platformLogMatches } from './platform-logs.ts';
 import { VolumeProfiler } from './volume-profile.ts';
 import { pruneNodeImages, type ImagePruneResult } from './images.ts';
@@ -153,6 +154,9 @@ import {
 	parsePgBackRestInfo,
 	parsePitrBackupType,
 	parsePitrRepo,
+	parseShareRepo,
+	pitrShareRepoHostDir,
+	type PitrShareRepoConfig,
 	parsePitrStanza,
 	pgRewindFailureKind,
 	pitrContainerName,
@@ -327,6 +331,8 @@ export interface SystemdDriverOptions {
 	registriesConfDir?: string;
 	/** Root's default Podman auth file (G4 node login), normally /run/containers/0/auth.json. */
 	rootAuthFile?: string;
+	/** Where the helper mounts network shares (D291/D292); normally /mnt/yoal-shares. */
+	shareRoot?: string;
 	/** Root-owned runtime directory for env files and sockets, normally /run/yoal-workloads. */
 	runtimeDir: string;
 	/** Root for per-workload identity tokens, normally /run/yoal/identity (IAM.md I18). */
@@ -411,6 +417,7 @@ export class SystemdDriver {
 	private readonly registriesConfDir: string;
 	private readonly rootAuthFile: string;
 	private readonly runtimeDir: string;
+	private readonly shareRoot: string;
 	private readonly identityDir: string;
 	private readonly stateDir: string;
 	private readonly volumeRegistryFile: string;
@@ -450,6 +457,7 @@ export class SystemdDriver {
 		this.registriesConfDir = assertAbsolutePath(options.registriesConfDir ?? '/etc/containers/registries.conf.d', 'registriesConfDir');
 		this.rootAuthFile = assertAbsolutePath(options.rootAuthFile ?? '/run/containers/0/auth.json', 'rootAuthFile');
 		this.runtimeDir = assertAbsolutePath(options.runtimeDir, 'runtimeDir');
+		this.shareRoot = assertAbsolutePath(options.shareRoot ?? DEFAULT_SHARE_ROOT, 'shareRoot');
 		this.identityDir = assertAbsolutePath(options.identityDir ?? '/run/yoal/identity', 'identityDir');
 		this.stateDir = assertAbsolutePath(options.stateDir, 'stateDir');
 		this.volumeRegistryFile = assertAbsolutePath(
@@ -932,6 +940,16 @@ export class SystemdDriver {
 			// The pgBackRest config directory is a bind-mount source, so it must exist before the
 			// unit starts; `pitr/configure` fills it (docs/PITR.md).
 			const pitrConfigDir = workload.database?.pitr ? await this.ensurePitrConfigDir(workload.id) : null;
+			// D292: a repository on a network share is mounted only while the share is; otherwise the
+			// unit renders without it and archiving fails closed until the control plane re-sends it.
+			const pitrRepoMount =
+				workload.database?.pitr?.repoShare && pitrConfigDir
+					? await this.preparePitrShareRepo(
+							parseShareRepo(workload.database.pitr.repoShare, 'database.pitr.repoShare'),
+							validatePitrStanza(workload.database.pitr.stanza, 'database.pitr.stanza'),
+							false,
+						)
+					: null;
 			const serverConfigPath = brokerAuth
 				? await this.writeBrokerConfig(workload, brokerAuth, workloadRuntimeDir)
 				: registryFiles
@@ -964,6 +982,7 @@ export class SystemdDriver {
 								stanza: workload.database.pitr.stanza,
 								configDir: pitrConfigDir,
 								archiveTimeoutSeconds: workload.database.pitr.archiveTimeoutSeconds,
+								repoMount: pitrRepoMount,
 							},
 						}
 					: {}),
@@ -2358,6 +2377,11 @@ END $$;`];
 		];
 		const key = renderPgBackRestKey(repo);
 		if (key) files.push([paths.gcsKey, key]);
+		if (repo.kind === 'share') {
+			// Refuse now, with a clear reason, rather than let archive-push fail inside the container.
+			await this.preparePitrShareRepo(repo, stanza, true);
+			files.push([paths.shareRepo, `${JSON.stringify({ name: repo.share, protocol: repo.protocol, pathPrefix: repo.pathPrefix })}\n`]);
+		}
 		for (const [path, content] of files) {
 			// Podman may once have created a directory at a bind-mount source (pre-0070 layout).
 			const stat = await fs.lstat(path).catch(() => null);
@@ -2368,6 +2392,7 @@ END $$;`];
 		}
 		// A repository kind change must not leave a stale key behind (it is a credential).
 		if (!key) await fs.rm(paths.gcsKey, { force: true });
+		if (repo.kind !== 'share') await fs.rm(paths.shareRepo, { force: true });
 		return { stanza, configPath: paths.config };
 	}
 
@@ -2532,7 +2557,10 @@ END $$;`];
 		});
 		const targetDir = await this.dataDirFor(targetDatabaseId);
 		const scrub = (text: string) => text.split(targetEnv.password).join('***');
-		const oneShot = { podmanPath: this.podmanPath, image, targetId: targetDatabaseId, targetDataDir: targetDir, configDir };
+		// D292: a repository on a network share is mounted into the one-shots as well.
+		const shareRepo = await fs.readFile(pitrPaths(this.runtimeDir, id).shareRepo, 'utf8').catch(() => null);
+		const repoMount = shareRepo ? await this.preparePitrShareRepo(parseShareRepo(JSON.parse(shareRepo)), stanza, true) : null;
+		const oneShot = { podmanPath: this.podmanPath, image, targetId: targetDatabaseId, targetDataDir: targetDir, configDir, repoMount };
 		const recovery = pitrRecoveryContainerName(targetDatabaseId);
 		const removeOneShots = async () => {
 			for (const name of [pitrRestoreContainerName(targetDatabaseId), recovery])
@@ -2628,6 +2656,37 @@ END $$;`];
 			await Bun.sleep(this.restorePollMs);
 		}
 		throw new Error('Recovery did not reach the target time in time; the restore was abandoned.');
+	}
+
+	/**
+	 * D292: the stanza folder of a repository on a network share, created if missing, and the group
+	 * that may write it (the share root's: the agent's group for SMB, the server's for NFS). Null when
+	 * the share is not mounted here, unless `required`, which throws instead. Never creates anything
+	 * under an unmounted mount point: that would put the repository on the node's own disk.
+	 */
+	private async preparePitrShareRepo(
+		repo: PitrShareRepoConfig,
+		stanza: string,
+		required: boolean,
+	): Promise<{ hostDir: string; gid: number } | null> {
+		const mountPoint = join(this.shareRoot, repo.share);
+		const [self, parent] = await Promise.all([fs.stat(mountPoint).catch(() => null), fs.stat(this.shareRoot).catch(() => null)]);
+		if (!self?.isDirectory() || !parent || self.dev === parent.dev) {
+			if (required)
+				throw new ValidationError(
+					`Network share "${repo.share}" is not mounted on this node, so its point-in-time recovery repository cannot be reached.`,
+				);
+			return null;
+		}
+		const hostDir = pitrShareRepoHostDir(this.shareRoot, repo, stanza);
+		await fs.mkdir(hostDir, { recursive: true, mode: 0o770 });
+		const created = await fs.lstat(hostDir);
+		if (!created.isDirectory() || created.dev !== self.dev)
+			throw new ValidationError(`${hostDir} is not a directory on network share "${repo.share}"`);
+		// NFS keeps real ownership: hand the stanza folder to the engine user. SMB presents every file
+		// as the mount's uid/gid, so a chown there is refused and meaningless.
+		if (repo.protocol === 'nfs') await this.chown(hostDir, DATABASE_ENGINES.postgres.uid, DATABASE_ENGINES.postgres.gid).catch(() => undefined);
+		return { hostDir, gid: self.gid };
 	}
 
 	/** The per-database pgBackRest config directory: a real 0700 directory owned by uid 70. */

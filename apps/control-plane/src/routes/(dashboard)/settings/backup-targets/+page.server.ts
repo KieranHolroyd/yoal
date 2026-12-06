@@ -11,6 +11,7 @@ export const load: PageServerLoad = ({ locals }) => {
 	return {
 		targets: core.backupTargets.list(principal),
 		locations: core.backupTargets.locations(principal),
+		shares: core.backupTargets.shareChoices(principal),
 		canEdit: hasPermission(principal, 'database:update'),
 		canPlatform: core.ctx.platformIam.canAdminister(principal)
 	};
@@ -24,36 +25,49 @@ export const actions: Actions = {
 	add: async ({ request, locals }) => {
 		const principal = locals.principal!;
 		const data = await request.formData();
-		const kind = string(data, 'kind') === 'local' ? 'local' : 's3';
+		const requested = string(data, 'kind');
+		const kind = requested === 'local' || requested === 'share' ? requested : 's3';
 		try {
 			const result =
-				kind === 'local'
+				kind === 'share'
 					? core.backupTargets.create(
 							principal,
 							{
 								name: string(data, 'name'),
 								kind,
-								path: string(data, 'path'),
+								share: string(data, 'share'),
+								...(string(data, 'folder') ? { pathPrefix: string(data, 'folder') } : {}),
 								writeOnly: data.get('writeOnly') === 'on'
 							},
 							{ platform: data.get('platform') === 'on' }
 						)
-					: core.backupTargets.create(
-							principal,
-							{
-								name: string(data, 'name'),
-								kind,
-								bucket: string(data, 'bucket'),
-								accessKeyId: string(data, 'accessKeyId'),
-								secretAccessKey: string(data, 'secretAccessKey'),
-								...(string(data, 'endpoint') ? { endpoint: string(data, 'endpoint') } : {}),
-								...(string(data, 'region') ? { region: string(data, 'region') } : {}),
-								...(string(data, 'pathPrefix') ? { pathPrefix: string(data, 'pathPrefix') } : {}),
-								writeOnly: data.get('writeOnly') === 'on',
-								objectLock: data.get('objectLock') === 'on'
-							},
-							{ platform: data.get('platform') === 'on' }
-						);
+					: kind === 'local'
+						? core.backupTargets.create(
+								principal,
+								{
+									name: string(data, 'name'),
+									kind,
+									path: string(data, 'path'),
+									writeOnly: data.get('writeOnly') === 'on'
+								},
+								{ platform: data.get('platform') === 'on' }
+							)
+						: core.backupTargets.create(
+								principal,
+								{
+									name: string(data, 'name'),
+									kind,
+									bucket: string(data, 'bucket'),
+									accessKeyId: string(data, 'accessKeyId'),
+									secretAccessKey: string(data, 'secretAccessKey'),
+									...(string(data, 'endpoint') ? { endpoint: string(data, 'endpoint') } : {}),
+									...(string(data, 'region') ? { region: string(data, 'region') } : {}),
+									...(string(data, 'pathPrefix') ? { pathPrefix: string(data, 'pathPrefix') } : {}),
+									writeOnly: data.get('writeOnly') === 'on',
+									objectLock: data.get('objectLock') === 'on'
+								},
+								{ platform: data.get('platform') === 'on' }
+							);
 			return {
 				success: `Created ${result.target.name}. Test it before relying on it.`,
 				credentials: result.credentials

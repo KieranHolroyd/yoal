@@ -522,7 +522,12 @@ export interface WorkloadDatabase {
 	/** Yoal-built Postgres variant (D126); absent means the engine's own image. */
 	variant?: PostgresVariant;
 	/** WAL archiving for PITR (docs/PITR.md); omitted when the feature is off. */
-	pitr?: { stanza: string; archiveTimeoutSeconds: number };
+	pitr?: {
+		stanza: string;
+		archiveTimeoutSeconds: number;
+		/** D292: the repository is on this mounted network share (`<name>/<pathPrefix>/<stanza>`). */
+		repoShare?: { name: string; protocol: 'nfs' | 'smb'; pathPrefix: string };
+	};
 	/** Render Postgres with the helper-generated certificate (YOAL_FEATURE_DB_TLS). */
 	tls?: boolean;
 	/** Streaming read replica (C7): the standby unit variant, streaming from this slot. */
@@ -592,8 +597,23 @@ export function parseDatabase(value: unknown, label = 'workload.database'): Work
 					: assertInteger(pitr.archiveTimeoutSeconds, `${label}.pitr.archiveTimeoutSeconds`, 1, 3600),
 		};
 		for (const key of Object.keys(pitr)) {
-			if (key !== 'stanza' && key !== 'archiveTimeoutSeconds')
+			if (key !== 'stanza' && key !== 'archiveTimeoutSeconds' && key !== 'repoShare')
 				throw new ValidationError(`${label}.pitr.${key} is not supported`);
+		}
+		if (pitr.repoShare !== undefined) {
+			const share = assertRecord(pitr.repoShare, `${label}.pitr.repoShare`);
+			const name = assertString(share.name, `${label}.pitr.repoShare.name`, { max: 40 });
+			if (!/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/.test(name))
+				throw new ValidationError(`${label}.pitr.repoShare.name is not a share name`);
+			if (share.protocol !== 'nfs' && share.protocol !== 'smb')
+				throw new ValidationError(`${label}.pitr.repoShare.protocol must be "nfs" or "smb"`);
+			const pathPrefix = share.pathPrefix === undefined ? '' : assertString(share.pathPrefix, `${label}.pitr.repoShare.pathPrefix`, { min: 0, max: 300 });
+			if (!/^[A-Za-z0-9._/-]*$/.test(pathPrefix) || (pathPrefix !== '' && pathPrefix.split('/').some((part) => part === '' || part === '.' || part === '..')))
+				throw new ValidationError(`${label}.pitr.repoShare.pathPrefix must be a normalized relative folder`);
+			for (const key of Object.keys(share))
+				if (key !== 'name' && key !== 'protocol' && key !== 'pathPrefix')
+					throw new ValidationError(`${label}.pitr.repoShare.${key} is not supported`);
+			parsed.pitr.repoShare = { name, protocol: share.protocol, pathPrefix };
 		}
 		// Only the standard image has a pgBackRest build (docs/PITR.md).
 		if (parsed.variant || !(POSTGRES_PITR_VERSIONS as readonly string[]).includes(version))

@@ -234,7 +234,8 @@ export interface BackupTargetView {
 	id: string;
 	orgId: string | null;
 	name: string;
-	kind: 'local' | 's3';
+	/** `share` (D291) is a folder on a network share; `azure`/`gcs` are object stores (W3). */
+	kind: 'local' | 'share' | 's3' | 'azure' | 'gcs';
 	path: string | null;
 	endpoint: string | null;
 	bucket: string | null;
@@ -244,6 +245,7 @@ export interface BackupTargetView {
 	writeOnly: boolean;
 	objectLock: boolean;
 	hasCredentials: boolean;
+	share?: { id: string; name: string; protocol: 'nfs' | 'smb'; encrypt: boolean } | null;
 	status: 'pending' | 'ok' | 'failed';
 	lastCheckedAt: string | null;
 	lastError: string | null;
@@ -266,6 +268,7 @@ export interface BackupLocationsView {
 
 export type BackupTargetCreateInput =
 	| { name: string; kind: 'local'; path: string; writeOnly?: boolean }
+	| { name: string; kind: 'share'; share: string; pathPrefix?: string; writeOnly?: boolean }
 	| {
 			name: string;
 			kind: 's3';

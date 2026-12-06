@@ -1,7 +1,8 @@
 # Backups: targets and where each service's backups go
 
 Status: **targets implemented** (plan 05, D133); **per-service and per-resource locations
-implemented 2026-11-27** (D255, migration 0144). Code: `packages/core/src/backup-targets.ts`,
+implemented 2026-11-27** (D255, migration 0144); **network-share targets and PITR on shares built
+2026-12-06** (D291–D293, migration 0150). Code: `packages/core/src/backup-targets.ts`,
 contracts in `packages/contracts/src/backup-target.ts`.
 
 This page is the design of backup *locations*. What each service backs up and how it restores is
@@ -13,18 +14,48 @@ is not a backup target.
 
 ## 1. Targets
 
-A backup target (`backup_targets`, `bt_…`) is a local directory on the control-plane host or an
-object store (S3-compatible, Azure Blob, GCS). `org_id` NULL is a platform target, visible to every
+A backup target (`backup_targets`, `bt_…`) is a local directory on the control-plane host, a folder
+on a network share (§1.1) or an object store (S3-compatible, Azure Blob, GCS). `org_id` NULL is a platform target, visible to every
 org and changed only by a platform admin. Credentials are sealed with the org key (the platform key
 for a platform target) and never returned after create or rotation. `writeOnly` keys cannot delete;
 `objectLock` marks a write-once bucket.
+
+### 1.1 Targets on network shares (D291–D293)
+
+A `share` target is a folder on a share from **Settings → Network shares** (D143): a NAS, or a
+Hetzner Storage Box over SMB. It is stored as a `local` row with `share_id` set (0150): `path` is
+the share's mount point, `/mnt/yoal-shares/<share>`, and `path_prefix` is the folder in it
+(default `yoal/backups`). A control plane from before 0150 reads it as an ordinary local directory
+at the same place.
+
+- **Where it must be mounted.** The control plane writes every dump and snapshot itself (nodes
+  upload through signed `/api/backup-targets/<id>/objects/` URLs, as for any local target), so the
+  share must be mounted on the control plane's node. With a standby control plane, mount it on
+  both. PITR also needs it on each database's node (§2).
+- **Never the disk underneath.** Every read, write and listing first checks that the mount point
+  is a mount (its device differs from its parent's), and fails with "not mounted on this control
+  plane's node" otherwise. The mount root is root-owned 0755 and an unmounted share's directory is
+  removed, so nothing can be written there anyway.
+- **Ownership.** SMB shares are mounted as the agent's user (`uid=`/`gid=` of `yoal`, mode 0770),
+  so the control plane can write them. The control-plane unit may write under `/mnt/yoal-shares`
+  (`ReadWritePaths=-/mnt/yoal-shares`). NFS ownership is the server's: export it writable by the
+  `yoal` uid.
+- **Encryption.** A share can be marked *encrypted* (SMB 3 `seal`), for a share reached over the
+  internet. The helper reports whether the kernel really sealed the mount; the agent unmounts a
+  mount that should be encrypted but is not (an older helper ignores the option), so it never stays
+  mounted in the clear.
+- **Who may use it.** A platform admin may put a platform target on any read-write share. An org
+  target needs one of the org's read-write grants (`share_grants`) whose path prefix covers the
+  folder. A grant cannot be withdrawn, a share cannot become read-only and cannot be deleted while
+  a target sits on it.
+- **Write-only** cannot be enforced on a directory, as for local targets.
 
 ## 2. Services
 
 | Service (`backupServices`) | What goes there | Recorded on |
 |---|---|---|
 | `databases` | Logical dumps, scheduled and manual, and the final dump of a database move (D97) | `database_backups` |
-| `pitr` | The pgBackRest repository of a PostgreSQL 18 database, under `<prefix>/pitr` | `database_pitr.target_id` |
+| `pitr` | The pgBackRest repository of a PostgreSQL 18 database, under `<prefix>/pitr` (an object store or a network share, D292) | `database_pitr.target_id` |
 | `app-volumes` | Volume snapshots and the copies a relocation makes (D221) | `app_volume_snapshots` |
 | `kubernetes` | Cluster datastore snapshots (D230) | `k8s_backups` |
 
@@ -53,6 +84,18 @@ start a new repository elsewhere.
 A choice is validated when it is set: the target must be the org's or a platform target, and usable
 by the service. Platform defaults must name platform targets.
 
+**PITR on a network share (D292).** pgBackRest runs inside the database's container on its node, so
+the share must be mounted there and the node's agent must declare `pitr-share-repos`; both are
+checked when PITR is turned on and on every activation. The activation carries the share and folder
+but no `repo`, so an older agent fails its parse instead of writing an S3 config. The database's
+desired state names the share (`database.pitr.repoShare`) only while the node reports it mounted,
+and it is part of the activation version: when the share appears the database re-renders with
+`<mount>/<prefix>/pitr/<stanza>` bind-mounted at `/var/lib/pgbackrest-repo` and the share's group
+added; when it goes, the database re-renders without it and archiving fails closed (WAL is kept in
+`pg_wal` and the status shows the archive failing). pgBackRest writes it as `repo-type=cifs` (SMB)
+or `posix` (NFS). A restore's one-shot containers mount the same folder. Each database sees only
+its own stanza folder.
+
 ## 4. Changing a choice never moves a backup
 
 Every backup row records the target it was written to and a credential-free snapshot of its
@@ -76,7 +119,7 @@ it. Renaming a target updates the recorded names on all four tables.
 | Surface | Read | Change |
 |---|---|---|
 | REST | `GET /api/v1/backup-targets/defaults` | `PUT /api/v1/backup-targets/defaults` `{ service, target \| null, platform? }` |
-| CLI | `yoal backup-target defaults` | `yoal backup-target default <service> <target\|none> [--platform]`; `yoal db backup-policy --target`, `yoal db pitr --enable --target`, `yoal volume update --backup-target`, `yoal k8s update --backup-target` (`default` clears) |
+| CLI | `yoal backup-target defaults`; `yoal backup-target add <name> --kind share --share <share> [--prefix <folder>]` | `yoal backup-target default <service> <target\|none> [--platform]`; `yoal db backup-policy --target`, `yoal db pitr --enable --target`, `yoal volume update --backup-target`, `yoal k8s update --backup-target` (`default` clears) |
 | MCP | `get_backup_locations` | `set_backup_target_default`; `set_database_backup_policy` and `set_database_pitr` take `target`, `update_k8s_cluster` takes `backupTarget` |
 | Dashboard | Settings → Backup targets, "Where backups go" | Same page (org and platform defaults); the database backup dialog picks a database's own target |
 
@@ -86,4 +129,10 @@ cluster's `backup.target` and PITR status `target`.
 ## 7. Not covered
 
 - Managed object storage has no backups yet (D70); bucket replication is its redundancy path.
-- The control plane's SQLite (Litestream) is configured in Settings → Backups and `yoal.env`.
+- The control plane's SQLite (Litestream) is configured in Settings → Backups and `yoal.env`. It
+  replicates to an S3-compatible bucket only: the standby control plane restores and follows that
+  bucket, which a share cannot serve. A share as a second Litestream replica is not built.
+- PITR on a share does not follow a replica promotion (`PITR_REWIND`): a replica unit gets no
+  share mount.
+- SELinux hosts need `virt_use_samba` (SMB) or `virt_use_nfs` (NFS) for the database container to
+  use a share repository; the mount cannot be relabelled.

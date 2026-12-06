@@ -21,8 +21,12 @@ export const BACKUP_TARGET_ID_PREFIX = 'bt_';
  * `azure` and `gcs` (HA-PLAN W3) are API kinds only. In the database they are rows with
  * `kind = 's3'` (an object store; the 0019 CHECK allows only `local`/`s3`) and `store_kind` set
  * (0120), so no table rebuild was needed. Each is refused while its `OBJECT_STORE_*` flag is off.
+ *
+ * `share` (D291) is a folder on a network share (Settings → Network shares). It is a `local` row
+ * with `share_id` set (0150): the control plane writes it through the share's mount at
+ * `/mnt/yoal-shares/<share>`, and a pre-0150 control plane sees an ordinary local directory.
  */
-export const backupTargetKinds = ['local', 's3', 'azure', 'gcs'] as const;
+export const backupTargetKinds = ['local', 'share', 's3', 'azure', 'gcs'] as const;
 export type BackupTargetKind = (typeof backupTargetKinds)[number];
 
 export const backupTargetStatuses = ['pending', 'ok', 'failed'] as const;
@@ -112,6 +116,21 @@ const localTargetCreateSchema = z
 	})
 	.describe('A directory on the control-plane host.');
 
+/** A share name (Settings → Network shares) or its `shr_` id. */
+const backupTargetShareRefSchema = z.string().trim().min(1).max(100);
+
+const shareTargetCreateSchema = z
+	.strictObject({
+		name: backupTargetNameSchema,
+		kind: z.literal('share'),
+		/** The network share, by name or id. It must be read-write and mounted on the control plane's node. */
+		share: backupTargetShareRefSchema,
+		/** Folder inside the share. An org target must sit inside its grant's path prefix. */
+		pathPrefix: backupTargetPathPrefixSchema.default('yoal/backups'),
+		writeOnly: z.boolean().default(false),
+	})
+	.describe('A folder on a network share (SMB or NFS) mounted on the control plane.');
+
 const s3TargetCreateSchema = z
 	.strictObject({
 		name: backupTargetNameSchema,
@@ -173,6 +192,7 @@ const gcsTargetCreateSchema = z
 /** Create a target. Credentials are accepted here and sealed; they never reappear in a view. */
 export const backupTargetCreateSchema = z.discriminatedUnion('kind', [
 	localTargetCreateSchema,
+	shareTargetCreateSchema,
 	s3TargetCreateSchema,
 	azureTargetCreateSchema,
 	gcsTargetCreateSchema,
@@ -225,7 +245,7 @@ export const backupTargetViewSchema = z
 		orgId: z.string().nullable(),
 		name: z.string(),
 		kind: z.enum(backupTargetKinds),
-		/** Local target directory; null for S3 targets. */
+		/** Local target directory (for a share, its mount point); null for object stores. */
 		path: z.string().nullable(),
 		/** S3 endpoint; null means the AWS default for `region`. */
 		endpoint: z.string().nullable(),
@@ -242,6 +262,17 @@ export const backupTargetViewSchema = z
 		 * so views built before W3 still parse.
 		 */
 		store: objectStoreTargetSchema.nullable().optional(),
+		/** D291: the network share a `share` target lives on; null otherwise. Optional so older views parse. */
+		share: z
+			.strictObject({
+				id: z.string(),
+				name: z.string(),
+				protocol: z.enum(['nfs', 'smb']),
+				/** SMB 3 encryption on the wire. */
+				encrypt: z.boolean(),
+			})
+			.nullable()
+			.optional(),
 		status: z.enum(backupTargetStatuses),
 		lastCheckedAt: z.string().nullable(),
 		lastError: z.string().max(2000).nullable(),
@@ -289,7 +320,7 @@ export type BackupTargetSource = (typeof backupTargetSources)[number];
 
 /**
  * The services whose backups go to a backup target (D255). `databases`: logical dumps (and the final
- * dump of a move). `pitr`: pgBackRest repositories, object stores only. `app-volumes`: volume
+ * dump of a move). `pitr`: pgBackRest repositories, object stores and network shares (D291). `app-volumes`: volume
  * snapshots (and relocation copies). `kubernetes`: cluster datastore snapshots. The control plane's
  * own database is replicated by Litestream to the bucket in Settings → Backups, not to a target.
  */

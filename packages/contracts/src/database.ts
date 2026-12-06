@@ -1262,6 +1262,18 @@ export const workloadDatabaseSchema = z.object({
 		.object({
 			stanza: z.string().min(1).max(64),
 			archiveTimeoutSeconds: z.number().int().min(1).max(3600).default(60),
+			/**
+			 * D292: the repository is on this network share, which is mounted on the node. The helper
+			 * bind-mounts `/mnt/yoal-shares/<name>/<pathPrefix>/<stanza>` into the container. Present
+			 * only while the node reports the share mounted, so the database re-renders when it is.
+			 */
+			repoShare: z
+				.object({
+					name: z.string().regex(/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/),
+					protocol: z.enum(['nfs', 'smb']),
+					pathPrefix: z.string().max(300).regex(/^[A-Za-z0-9._/-]*$/),
+				})
+				.optional(),
 		})
 		.optional(),
 	/**

@@ -1,9 +1,8 @@
 import {
 	databasePitrAnyActivationSchema,
 	pitrStanzaFor,
-	type DatabasePitrActivation,
 	type DatabasePitrResult,
-	type DatabasePitrStoreActivation,
+	type DatabasePitrAnyActivation,
 	type DatabasePitrTask,
 	type DesiredState,
 } from '@yoal/contracts';
@@ -200,9 +199,12 @@ export class DatabasePitrRunner {
 	}
 }
 
-/** The helper's repo shape: S3 fields as before, or the store + credentials for Azure/GCS (W3). */
-function pitrRepoForActivation(activation: DatabasePitrActivation | DatabasePitrStoreActivation): unknown {
-	return 'repo' in activation
-		? activation.repo
-		: { store: activation.store, storeCredentials: activation.storeCredentials };
+/**
+ * The helper's repo shape: S3 fields as before, the store + credentials for Azure/GCS (W3), or the
+ * network share and folder (D292), which carries no credential.
+ */
+function pitrRepoForActivation(activation: DatabasePitrAnyActivation): unknown {
+	if ('repo' in activation) return activation.repo;
+	if ('share' in activation) return { share: activation.share };
+	return { store: activation.store, storeCredentials: activation.storeCredentials };
 }

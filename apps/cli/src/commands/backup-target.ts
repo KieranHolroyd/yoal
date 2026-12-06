@@ -11,7 +11,7 @@ const usage = `Usage: yoal backup-target <command> [options]
 
 Commands:
   list                         List backup targets (the default)
-  add <name>                   Add a local or S3-compatible target
+  add <name>                   Add a local directory, network share or S3-compatible target
   test <id>                    Probe a target and show the result
   remove <id>                  Delete a target that holds no retained backups (--force to override)
   defaults                     Where each service's backups go, and the defaults that decide it
@@ -19,12 +19,14 @@ Commands:
                                Services: all, databases, pitr, app-volumes, kubernetes
 
 Add options:
-      --kind <local|s3>        Target kind (default s3)
+      --kind <local|share|s3>  Target kind (default s3)
       --path <dir>             Local directory, e.g. /var/lib/yoal/backups
+      --share <name>           Network share (Settings → Network shares); it must be read-write and
+                               mounted on the control plane's node
       --endpoint <url>         S3 endpoint (R2, MinIO, RustFS, Garage); omit for AWS
       --bucket <name>          S3 bucket
       --region <region>        SigV4 region (default us-east-1; R2 uses auto)
-      --prefix <path>          Key prefix inside the bucket (default yoal/backups)
+      --prefix <path>          Key prefix in the bucket, or folder in the share (default yoal/backups)
       --access-key <id>        S3 access key id
       --secret-key <secret>    S3 secret access key (shown once by the server)
       --write-only             The key can put/list but not delete; retention uses a privileged key
@@ -52,7 +54,8 @@ resource's own choice (\`yoal db backup-policy --target\`, \`yoal volume update 
 \`yoal k8s update --backup-target\`), else the org's default for that service, else the org's default
 for all services, else the org's oldest target, then the same at platform level, then the platform
 object store. Point-in-time recovery skips the "oldest" steps and falls back to the yoal.env
-repository; it needs an object store whose key can delete.
+repository; it needs an object store whose key can delete, or a network share mounted on the
+database's node.
 
 Existing backups stay where they were written: each backup records its target and exact location,
 and restore and retention use that record. So a target that still holds retained backups cannot be
@@ -61,6 +64,7 @@ default or a resource's choice is refused too; --force clears those choices.
 
 Examples:
   yoal backup-target add local --kind local --path /var/lib/yoal/backups
+  yoal backup-target add storagebox --kind share --share storagebox --prefix yoal/backups --platform
   yoal backup-target add garage --kind s3 --endpoint https://s3.internal:3900 --bucket yoal \\
     --access-key "$KEY" --secret-key "$SECRET" --write-only
   yoal backup-target test bt_abc123
@@ -77,6 +81,7 @@ const addFlags: FlagSpec = {
 	...baseFlags,
 	kind: { type: 'string' },
 	path: { type: 'string' },
+	share: { type: 'string' },
 	endpoint: { type: 'string' },
 	bucket: { type: 'string' },
 	region: { type: 'string' },
@@ -241,6 +246,16 @@ async function addTarget(argv: string[]): Promise<void> {
 		const path = args.string('path');
 		if (!path) throw new UsageError('A local target needs --path, e.g. /var/lib/yoal/backups.');
 		input = { name, kind: 'local', path, ...(args.boolean('write-only') ? { writeOnly: true } : {}) };
+	} else if (kind === 'share') {
+		const share = args.string('share');
+		if (!share) throw new UsageError('A share target needs --share <name>, a read-write network share.');
+		input = {
+			name,
+			kind: 'share',
+			share,
+			...(args.string('prefix') ? { pathPrefix: args.string('prefix')! } : {}),
+			...(args.boolean('write-only') ? { writeOnly: true } : {}),
+		};
 	} else if (kind === 's3') {
 		const bucket = args.string('bucket');
 		const accessKeyId = args.string('access-key');
@@ -260,7 +275,7 @@ async function addTarget(argv: string[]): Promise<void> {
 			...(args.boolean('object-lock') ? { objectLock: true } : {}),
 		};
 	} else {
-		throw new UsageError('--kind must be "local" or "s3".');
+		throw new UsageError('--kind must be "local", "share" or "s3".');
 	}
 	const client = await authenticatedClient();
 	const { target, credentials, raw } = await client.createBackupTarget(input, {
@@ -338,5 +353,6 @@ async function removeTarget(argv: string[]): Promise<void> {
 
 function location(target: BackupTargetView): string {
 	if (target.kind === 'local') return target.path ?? '-';
+	if (target.kind === 'share') return `share ${target.share?.name ?? '?'}:/${target.pathPrefix}`;
 	return `${target.endpoint ?? 'aws'} ${target.bucket ?? '-'}/${target.pathPrefix}`.trim();
 }

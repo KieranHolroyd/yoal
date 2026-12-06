@@ -630,6 +630,7 @@ yoal backup-target list
 
 ```sh
 yoal backup-target add <name> --kind local --path <dir>
+yoal backup-target add <name> --kind share --share <share> [--prefix <folder>]
 yoal backup-target add <name> --bucket <bucket> --access-key <id> --secret-key <secret> [options]
 ```
 
@@ -637,12 +638,13 @@ Adds a target. The name uses 3 to 40 lowercase letters, digits and single hyphen
 
 | Flag | Description |
 | --- | --- |
-| `--kind <kind>` | `local` or `s3`. Default `s3`. |
+| `--kind <kind>` | `local`, `share` or `s3`. Default `s3`. |
+| `--share <name>` | Share only, and required for it: a read-write share from **Settings → Network shares**. It must be mounted on the control plane's node. |
 | `--path <dir>` | Local only, and required for it. An absolute directory without a trailing slash, using only letters, digits, `.`, `_`, `-` and `/`, such as `/var/lib/yoal/backups`. |
 | `--endpoint <url>` | S3 endpoint for R2, MinIO, RustFS, Garage and other compatible services. Omit it for AWS S3. |
 | `--bucket <name>` | S3 bucket. Required for S3. |
 | `--region <region>` | Signing region. Default `us-east-1`; R2 uses `auto`. |
-| `--prefix <path>` | Key prefix inside the bucket, without a leading or trailing slash. Default `yoal/backups`. |
+| `--prefix <path>` | Key prefix inside the bucket, or the folder inside the share, without a leading or trailing slash. Default `yoal/backups`. An organisation target on a share must stay inside one of its read-write grants. |
 | `--access-key <id>` | S3 access key ID. Required for S3. |
 | `--secret-key <secret>` | S3 secret access key. Required for S3. |
 | `--write-only` | The key can write and list but not delete. Yoal then never deletes backups on this target for retention. |
@@ -651,6 +653,7 @@ Adds a target. The name uses 3 to 40 lowercase letters, digits and single hyphen
 
 ```sh
 yoal backup-target add local --kind local --path /var/lib/yoal/backups
+yoal backup-target add nas --kind share --share storagebox --prefix yoal/backups --platform
 yoal backup-target add garage --endpoint https://s3.internal:3900 --bucket yoal \
   --access-key "$KEY" --secret-key "$SECRET" --write-only
 yoal backup-target add r2 --endpoint https://ACCOUNT_ID.r2.cloudflarestorage.com --region auto \

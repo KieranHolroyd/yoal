@@ -123,7 +123,7 @@ Attach the restored database to an app only after you have confirmed the data, u
 
 ## Backup targets
 
-A backup target is where backups are written. You can use a directory on the control-plane host or any S3-compatible bucket, such as Cloudflare R2, AWS S3, MinIO, RustFS or Garage. The same targets hold database dumps, point-in-time recovery repositories, [app volume snapshots](/compute/volumes#snapshots) and Kubernetes cluster snapshots.
+A backup target is where backups are written. You can use a directory on the control-plane host, a folder on a [network share](#targets-on-network-shares) such as a NAS or a Hetzner Storage Box, or any S3-compatible bucket, such as Cloudflare R2, AWS S3, MinIO, RustFS or Garage. The same targets hold database dumps, point-in-time recovery repositories, [app volume snapshots](/compute/volumes#snapshots) and Kubernetes cluster snapshots.
 
 Open **Settings → Backup targets** to add, test and remove targets. Organisation targets need permission to update databases. Platform targets are added by a platform admin and every organisation can see and use them.
 
@@ -172,7 +172,7 @@ On a database's page, the **Backup schedule** dialog has the same choice.
 
 A platform admin sets platform defaults with `--platform`, or in the **Platform default** column of the same table. A platform default must be a platform target and applies to every organisation that has no default or target of its own for that service.
 
-Point-in-time recovery has three extra rules. Its target must be an object store whose key can delete, so local directories, write-only keys and object-locked buckets are not offered. If no PITR or every-service default fits, it uses the repository the platform admin configured in `yoal.env`, never your oldest target. And its target is fixed when you turn PITR on: see [turn it on for a database](#turn-it-on-for-a-database).
+Point-in-time recovery has three extra rules. Its target must be an object store whose key can delete or a network share, so local directories, write-only targets and object-locked buckets are not offered. A share must also be mounted on the database's node. If no PITR or every-service default fits, it uses the repository the platform admin configured in `yoal.env`, never your oldest target. And its target is fixed when you turn PITR on: see [turn it on for a database](#turn-it-on-for-a-database).
 
 For an S3 target, fill in these fields:
 
@@ -188,6 +188,21 @@ For an S3 target, fill in these fields:
 | `objectLock` | `false` | Records that the bucket has object lock enabled. |
 
 A local target needs an absolute `path`, such as `/var/lib/yoal/backups`. Use only letters, digits, `.`, `_`, `-` and `/`.
+
+### Targets on network shares
+
+A share target writes to a folder on a share from **Settings → Network shares**. Choose **Network share** when you add a target, pick the share and a folder (default `yoal/backups`):
+
+```sh
+yoal backup-target add nas --kind share --share storagebox --prefix yoal/backups
+```
+
+- The share must be read-write and mounted on the control plane's node, because the control plane writes every backup. If it is not mounted, backups and tests fail with that reason; nothing is written to the disk underneath.
+- For point-in-time recovery the share must also be mounted on the database's node. The database writes its WAL to `<folder>/pitr/<stanza>` on the share. If the share drops, archiving stops and the database status shows it; WAL waits on the database's disk until the share is back.
+- An organisation can use a share only through one of its read-write grants, and the folder must be inside that grant. While a target uses a share, the share cannot become read-only or be deleted and the grant cannot be withdrawn.
+- For a share reached over the internet, such as a Storage Box, tick **Encrypt traffic (SMB 3)** on the share. Yoal unmounts it again if the server does not encrypt the connection.
+- On SELinux hosts, point-in-time recovery on a share needs the `virt_use_samba` (SMB) or `virt_use_nfs` (NFS) boolean. An NFS export must be writable by the `yoal` user, and by uid 70 for point-in-time recovery.
+- The control plane's own database backup (Litestream) still needs an S3-compatible bucket.
 
 Credentials are sealed and never returned after you create the target. To rotate them, update the target with the new key pair. A target's name must be unique within its scope.
 

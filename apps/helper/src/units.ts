@@ -16,7 +16,7 @@ import {
 } from './validate.ts';
 import { CLICKHOUSE_CONFIG_DIR } from './clickhouse-config.ts';
 import { POSTGRES_INITDB_ARGS_CHECKSUMS, REPLICA_START_SCRIPT, REPLICA_UPSTREAM_DIR, replicaPostgresArgs } from './replication.ts';
-import { PITR_CONTAINER_CONFIG_DIR, PITR_CONTAINER_CONFIG_PATH, PITR_NEEDS_INIT } from './pitr.ts';
+import { PITR_CONTAINER_CONFIG_DIR, PITR_CONTAINER_CONFIG_PATH, PITR_CONTAINER_REPO_DIR, PITR_NEEDS_INIT } from './pitr.ts';
 import { NODE_LISTEN_CREDENTIAL } from './node-listen.ts';
 
 /**
@@ -849,7 +849,7 @@ function quoteExecArg(arg: string): string {
  * 24.04 ships Podman 4.9, whose Quadlet drops the whole file over one unknown key, so the unit
  * never exists and every start fails with "Unit … not found".
  */
-export function podmanArg(flag: 'network-alias' | 'add-host' | 'entrypoint', value: string): string {
+export function podmanArg(flag: 'network-alias' | 'add-host' | 'entrypoint' | 'group-add', value: string): string {
 	return `PodmanArgs=${quoteExecArg(`--${flag}=${value}`)}`;
 }
 
@@ -1054,6 +1054,11 @@ export interface DatabaseUnitOptions {
 		stanza: string;
 		configDir: string;
 		archiveTimeoutSeconds: number;
+		/**
+		 * D292: the repository's stanza folder on a mounted network share, bind-mounted at
+		 * `PITR_CONTAINER_REPO_DIR`, and the share's group, added so the engine user may write it.
+		 */
+		repoMount?: { hostDir: string; gid: number } | null;
 	};
 	/** Host TLS directory mounted read-only at /run/yoal-tls; null renders plaintext only. */
 	tlsDir?: string | null;
@@ -1250,6 +1255,12 @@ export function renderDatabaseUnit(options: DatabaseUnitOptions): string {
 	// Shared label (`z`): a restore's one-shot containers mount the same config directory while
 	// this container runs; a private `Z` relabel would lock one of them out under SELinux.
 	if (options.pitr) lines.push(`Volume=${options.pitr.configDir}:${PITR_CONTAINER_CONFIG_DIR}:ro,z`);
+	// D292: no relabel option; a network filesystem cannot be relabelled (SELinux hosts need
+	// `virt_use_samba` or `virt_use_nfs`). Only this database's stanza folder is mounted.
+	if (options.pitr?.repoMount) {
+		lines.push(`Volume=${options.pitr.repoMount.hostDir}:${PITR_CONTAINER_REPO_DIR}`);
+		lines.push(podmanArg('group-add', String(options.pitr.repoMount.gid)));
+	}
 	// Shared with the PgBouncer sidecar, which mounts the same certificate directory.
 	if (options.tlsDir) lines.push(`Volume=${options.tlsDir}:/run/yoal-tls:ro,z`);
 	if (options.replica) {

@@ -2044,8 +2044,13 @@ It works like the update button. The control plane can't write `/etc/yoal`, so:
    dashboard refuses to remove the credentials or change the bucket.
 
 Progress is in `/var/lib/yoal-config/status.json` (`root:yoal 0640`). The page polls it through the
-restart. The Backups page reads the replica state from `litestream generations` (so a running
-process with nothing in R2 shows as failing), the drill result from
+restart. The Backups page reads the replica state from the Litestream that `yoal-litestream.service`
+runs (its `ExecStart`, as `restore.sh` does): on the 0.5 lineage `litestream ltx -json` (level 0,
+else the level-9 snapshots) against `litestream status -json`, so an idle database whose replica
+holds its last transaction is current; on 0.3 `litestream generations`. A running process with
+nothing in R2 shows as failing. The answer is cached: pages get the last one at once and a stale
+one is refreshed in the background, so only the first read and **Refresh** wait on R2. The drill
+result comes from
 `/var/lib/yoal/drill/status.json`, and unit states over `systemctl show`.
 
 The installer creates the wrapper and units, and so does any `sudo yoal-update-self` run (e.g.

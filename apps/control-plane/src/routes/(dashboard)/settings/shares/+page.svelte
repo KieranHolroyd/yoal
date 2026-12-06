@@ -156,6 +156,7 @@
 							{share.name}
 							<Badge variant="outline" class="font-mono text-[10px] uppercase">{share.protocol}</Badge>
 							<Badge variant="outline">{share.readOnly ? 'read-only' : 'read-write'}</Badge>
+							{#if share.encrypt}<Badge variant="outline">encrypted</Badge>{/if}
 							{#if share.zone !== 'default'}<Badge variant="outline" class="font-mono text-[10px]">{share.zone}</Badge>{/if}
 						</Card.Title>
 						<Card.Description class="break-all font-mono text-xs">
@@ -310,6 +311,18 @@
 					<Field.Label for="share-readonly" class="font-normal">Mount read-only</Field.Label>
 				</Field.Field>
 			</div>
+			{#if protocol === 'smb'}
+				<Field.Field orientation="horizontal" class="gap-2">
+					<input type="checkbox" id="share-encrypt" name="encrypt" value="1" class="size-4 accent-brand" />
+					<Field.Content>
+						<Field.Label for="share-encrypt" class="font-normal">Encrypt traffic (SMB 3)</Field.Label>
+						<Field.Description>
+							For a share reached over the internet, such as a Hetzner Storage Box. The server must
+							support SMB 3 encryption.
+						</Field.Description>
+					</Field.Content>
+				</Field.Field>
+			{/if}
 			<p class="text-xs text-muted-foreground">
 				Nodes need {protocol === 'smb' ? 'cifs-utils' : 'nfs-common (or nfs-utils)'} installed. Network disks trade
 				latency and locking guarantees for capacity; Yoal does not back up what lives on a share.

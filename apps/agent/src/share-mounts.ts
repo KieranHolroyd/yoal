@@ -24,12 +24,13 @@ export interface HelperShareApi {
 			server: string;
 			exportPath: string;
 			readOnly: boolean;
+			encrypt?: boolean;
 			username?: string;
 			password?: string;
 			domain?: string;
 		},
 		signal?: AbortSignal,
-	): Promise<{ id: string; mounted: boolean; error: string | null }>;
+	): Promise<{ id: string; mounted: boolean; error: string | null; encrypted?: boolean }>;
 	unmountShare(id: string, signal?: AbortSignal): Promise<{ id: string; mounted: boolean; error: string | null }>;
 }
 
@@ -161,6 +162,8 @@ export class ShareMountRunner {
 					server: mount.server,
 					exportPath: mount.exportPath,
 					readOnly: mount.readOnly,
+					// Only sent when on, so a helper from before D291 still accepts every other mount.
+					...(mount.encrypt ? { encrypt: true } : {}),
 					...(credentials
 						? {
 								username: credentials.username,
@@ -171,6 +174,15 @@ export class ShareMountRunner {
 				},
 				signal,
 			);
+			if (result.mounted && mount.encrypt && result.encrypted !== true) {
+				// A helper from before D291 ignores `encrypt`; never leave a share that must be encrypted
+				// mounted in the clear.
+				await this.options.helper.unmountShare(mount.name, signal).catch(() => undefined);
+				return {
+					mounted: false,
+					error: 'The share must be encrypted, but this node mounted it without SMB 3 encryption. Update the node (its helper predates encrypted shares), or check that the server supports SMB 3 encryption.',
+				};
+			}
 			return { mounted: result.mounted, error: result.mounted ? null : (result.error ?? 'mount failed') };
 		} catch (error) {
 			return { mounted: false, error: (error instanceof Error ? error.message : String(error)).slice(0, 2_000) };

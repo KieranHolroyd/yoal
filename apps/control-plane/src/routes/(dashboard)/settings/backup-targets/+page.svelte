@@ -2,6 +2,7 @@
 	import CloudIcon from '@lucide/svelte/icons/cloud';
 	import DatabaseBackupIcon from '@lucide/svelte/icons/database-backup';
 	import FolderIcon from '@lucide/svelte/icons/folder';
+	import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
 	import LockIcon from '@lucide/svelte/icons/lock';
 	import PlugZapIcon from '@lucide/svelte/icons/plug-zap';
 	import PlusIcon from '@lucide/svelte/icons/plus';
@@ -37,7 +38,9 @@
 	let { data }: PageProps = $props();
 
 	let addOpen = $state(false);
-	let kind = $state<'local' | 's3'>('s3');
+	let kind = $state<'local' | 'share' | 's3'>('s3');
+	let shareName = $state('');
+	const chosenShare = $derived(data.shares.find((share) => share.name === shareName) ?? null);
 
 	/** Targets some service's next backup goes to (`locations.effective`, D255). */
 	const inUse = $derived(
@@ -72,7 +75,7 @@
 		local: 'nothing configured'
 	};
 
-	/** PITR needs an object store whose key can delete (`serviceProblem` in core). */
+	/** PITR needs an object store or a share, and a key that can delete (`serviceProblem` in core). */
 	function eligible(service: BackupDefaultService, target: BackupTargetView): boolean {
 		return (
 			service !== 'pitr' || (target.kind !== 'local' && !target.writeOnly && !target.objectLock)
@@ -97,11 +100,14 @@
 
 	function openAdd() {
 		kind = 's3';
+		shareName = data.shares[0]?.name ?? '';
 		addOpen = true;
 	}
 
 	function location(target: BackupTargetView): string {
 		if (target.kind === 'local') return target.path ?? '—';
+		if (target.kind === 'share')
+			return `${target.share?.name ?? 'share'} · ${target.pathPrefix || '/'}`;
 		const where = target.endpoint ?? `AWS ${target.region ?? 'us-east-1'}`;
 		const path = [target.bucket, target.pathPrefix].filter(Boolean).join('/');
 		return `${where} · ${path}`;
@@ -270,7 +276,12 @@
 				</Table.Header>
 				<Table.Body>
 					{#each data.targets as target (target.id)}
-						{@const Icon = target.kind === 'local' ? FolderIcon : CloudIcon}
+						{@const Icon =
+							target.kind === 'local'
+								? FolderIcon
+								: target.kind === 'share'
+									? HardDriveIcon
+									: CloudIcon}
 						<Table.Row>
 							<Table.Cell class="pl-4">
 								<div class="flex items-center gap-3">
@@ -290,7 +301,15 @@
 											</Badge>
 										</p>
 										<p class="text-xs text-muted-foreground">
-											{target.kind === 'local' ? 'Local directory' : 'S3-compatible'}
+											{target.kind === 'local'
+												? 'Local directory'
+												: target.kind === 'share'
+													? `Network share (${target.share?.protocol === 'nfs' ? 'NFS' : 'SMB'}${target.share?.encrypt ? ', encrypted' : ''})`
+													: target.kind === 'azure'
+														? 'Azure Blob Storage'
+														: target.kind === 'gcs'
+															? 'Google Cloud Storage'
+															: 'S3-compatible'}
 											{#if target.writeOnly}· write-only key{/if}
 											{#if target.objectLock}
 												· <LockIcon class="inline size-3 align-[-1px]" /> object lock
@@ -392,20 +411,70 @@
 						type="single"
 						variant="outline"
 						value={kind}
-						onValueChange={(value) => value && (kind = value as 'local' | 's3')}
+						onValueChange={(value) => value && (kind = value as 'local' | 'share' | 's3')}
 						class="w-full"
 						aria-label="Target kind"
 					>
 						<ToggleGroup.Item value="s3" class="flex-1"><CloudIcon />S3-compatible</ToggleGroup.Item
 						>
+						<ToggleGroup.Item value="share" class="flex-1" disabled={data.shares.length === 0}
+							><HardDriveIcon />Network share</ToggleGroup.Item
+						>
 						<ToggleGroup.Item value="local" class="flex-1"
 							><FolderIcon />Local directory</ToggleGroup.Item
 						>
 					</ToggleGroup.Root>
+					{#if data.shares.length === 0}
+						<Field.Description>
+							To back up to a NAS or a storage box, add it as a read-write share in Settings →
+							Network shares first.
+						</Field.Description>
+					{/if}
 				</Field.Field>
 			</div>
 
-			{#if kind === 'local'}
+			{#if kind === 'share'}
+				<div class="grid gap-4 sm:grid-cols-2">
+					<Field.Field>
+						<Field.Label for="target-share">Share</Field.Label>
+						<NativeSelect.Root
+							id="target-share"
+							name="share"
+							bind:value={shareName}
+							required
+							class="w-full"
+						>
+							{#each data.shares as share (share.name)}
+								<NativeSelect.Option value={share.name}>
+									{share.name} ({share.protocol === 'nfs' ? 'NFS' : 'SMB'}{share.encrypt
+										? ', encrypted'
+										: ''})
+								</NativeSelect.Option>
+							{/each}
+						</NativeSelect.Root>
+					</Field.Field>
+					<Field.Field>
+						<Field.Label for="target-folder">Folder</Field.Label>
+						<Input
+							id="target-folder"
+							name="folder"
+							placeholder={chosenShare && !chosenShare.platform && chosenShare.orgFolders[0]
+								? `${chosenShare.orgFolders[0]}/backups`
+								: 'yoal/backups'}
+							spellcheck="false"
+							class="font-mono text-sm"
+						/>
+					</Field.Field>
+				</div>
+				<Field.Description>
+					The share must be mounted on the control plane's node, which writes every backup into it.
+					Point-in-time recovery also needs it mounted on each database's node.
+					{#if chosenShare && !chosenShare.platform}
+						Your organisation may write under
+						{chosenShare.orgFolders.map((folder) => folder || 'the whole share').join(', ')}.
+					{/if}
+				</Field.Description>
+			{:else if kind === 'local'}
 				<Field.Field>
 					<Field.Label for="target-path">Directory</Field.Label>
 					<Input

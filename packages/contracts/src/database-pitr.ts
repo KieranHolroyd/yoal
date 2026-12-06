@@ -25,6 +25,12 @@ export const DATABASE_PITR_FORMAT = 'pgbackrest' as const;
  * the control plane currently always routes PITR work to the primary.
  */
 export const PITR_REWIND_CAPABILITY = 'pitr-rewind';
+/**
+ * D292: the agent parses a share activation (`databasePitrShareActivationSchema`) and its helper
+ * mounts `database.pitr.repoShare` into the Postgres container. A share repository is never handed
+ * to a node without it.
+ */
+export const PITR_SHARE_REPOS_CAPABILITY = 'pitr-share-repos';
 export const pitrBaseBackupTypes = ['full', 'diff', 'incr'] as const;
 export type PitrBaseBackupType = (typeof pitrBaseBackupTypes)[number];
 
@@ -72,6 +78,10 @@ export const databasePitrRepoViewSchema = z.object({
 	 * values (`pitrRepositoryView`). Views only: a node never receives this schema.
 	 */
 	store: objectStoreTargetSchema.optional(),
+	/** D292: the repository is a folder on a network share; the S3 fields carry the nearest values. */
+	share: z
+		.object({ name: z.string(), protocol: z.enum(['nfs', 'smb']), pathPrefix: z.string().max(300) })
+		.optional(),
 });
 export type DatabasePitrRepoView = z.infer<typeof databasePitrRepoViewSchema>;
 
@@ -80,7 +90,7 @@ export type DatabasePitrRepoView = z.infer<typeof databasePitrRepoViewSchema>;
  * by the node activation endpoint. Never carries an Azure or GCS store: those travel as
  * `databasePitrStoreRepoSchema`, outside `repo` (below).
  */
-export const databasePitrRepoConfigSchema = databasePitrRepoViewSchema.omit({ store: true }).extend({
+export const databasePitrRepoConfigSchema = databasePitrRepoViewSchema.omit({ store: true, share: true }).extend({
 	accessKeyId: z.string().min(3).max(128),
 	secretAccessKey: z.string().min(8).max(512),
 });
@@ -99,14 +109,38 @@ export const databasePitrStoreRepoSchema = z
 	.refine((repo) => repo.store.kind === repo.storeCredentials.kind, 'The credentials are for another kind of store.');
 export type DatabasePitrStoreRepo = z.infer<typeof databasePitrStoreRepoSchema>;
 
-/** The control plane's configured PITR repository: S3 (today) or an Azure/GCS store (W3). */
-export type DatabasePitrRepository = DatabasePitrRepoConfig | DatabasePitrStoreRepo;
+/**
+ * D292: a repository in a folder on a network share (Settings → Network shares). It has no
+ * credentials: the share is mounted on the database's node, and the helper bind-mounts
+ * `<mount>/<pathPrefix>/<stanza>` into the Postgres container, so a database only ever sees its own
+ * stanza. pgBackRest writes it as `repo-type=cifs` (SMB) or `posix` (NFS).
+ */
+export const databasePitrShareRepoSchema = z.object({
+	share: z.object({
+		name: z.string().regex(/^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/),
+		protocol: z.enum(['nfs', 'smb']),
+		pathPrefix: z
+			.string()
+			.max(300)
+			.regex(/^[A-Za-z0-9._/-]*$/)
+			.refine((value) => value === '' || !value.split('/').some((part) => part === '' || part === '.' || part === '..'), 'A normalized relative folder.'),
+	}),
+});
+export type DatabasePitrShareRepo = z.infer<typeof databasePitrShareRepoSchema>;
+
+/** The control plane's configured PITR repository: S3, an Azure/GCS store (W3) or a network share (D292). */
+export type DatabasePitrRepository = DatabasePitrRepoConfig | DatabasePitrStoreRepo | DatabasePitrShareRepo;
 
 export function isPitrStoreRepo(repo: DatabasePitrRepository): repo is DatabasePitrStoreRepo {
 	return 'store' in repo && repo.store !== undefined;
 }
 
-export function pitrRepositoryKind(repo: DatabasePitrRepository): ObjectStoreTargetKind {
+export function isPitrShareRepo(repo: DatabasePitrRepository): repo is DatabasePitrShareRepo {
+	return 'share' in repo && repo.share !== undefined;
+}
+
+export function pitrRepositoryKind(repo: DatabasePitrRepository): ObjectStoreTargetKind | 'share' {
+	if (isPitrShareRepo(repo)) return 'share';
 	return isPitrStoreRepo(repo) ? repo.store.kind : 's3';
 }
 
@@ -116,6 +150,16 @@ export function pitrRepositoryKind(repo: DatabasePitrRepository): ObjectStoreTar
  * shown and stored (`database_pitr.repo_json`), never sent to a node.
  */
 export function pitrRepositoryView(repo: DatabasePitrRepository): DatabasePitrRepoView {
+	if (isPitrShareRepo(repo))
+		return {
+			kind: 's3',
+			endpoint: null,
+			bucket: repo.share.name,
+			region: 'share',
+			pathPrefix: repo.share.pathPrefix,
+			forcePathStyle: true,
+			share: repo.share,
+		};
 	if (!isPitrStoreRepo(repo)) {
 		const { accessKeyId: _key, secretAccessKey: _secret, ...view } = repo;
 		return view;
@@ -210,8 +254,22 @@ export const databasePitrStoreActivationSchema = databasePitrActivationSchema.om
 });
 export type DatabasePitrStoreActivation = z.infer<typeof databasePitrStoreActivationSchema>;
 
+/**
+ * D292: the activation for a repository on a network share. Like the store activation it has no
+ * `repo`, so an agent from before D292 fails its parse instead of writing an S3 config; the control
+ * plane also sends it only to a node that declares `pitr-share-repos`.
+ */
+export const databasePitrShareActivationSchema = databasePitrActivationSchema.omit({ repo: true }).extend({
+	share: databasePitrShareRepoSchema.shape.share,
+});
+export type DatabasePitrShareActivation = z.infer<typeof databasePitrShareActivationSchema>;
+
 /** What a W3 agent (one that declares `object-store-kinds`) parses an activation with. */
-export const databasePitrAnyActivationSchema = z.union([databasePitrActivationSchema, databasePitrStoreActivationSchema]);
+export const databasePitrAnyActivationSchema = z.union([
+	databasePitrActivationSchema,
+	databasePitrStoreActivationSchema,
+	databasePitrShareActivationSchema,
+]);
 export type DatabasePitrAnyActivation = z.infer<typeof databasePitrAnyActivationSchema>;
 
 export const databasePitrResultSchema = z.object({

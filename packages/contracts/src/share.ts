@@ -80,6 +80,11 @@ export const shareCreateSchema = z
 		exportPath: shareExportPathSchema,
 		zone: z.string().trim().min(1).max(32).default('default'),
 		readOnly: z.boolean().default(true),
+		/**
+		 * SMB 3 encryption on the wire (`seal`), for a share reached over the internet such as a
+		 * Hetzner Storage Box. NFS has no equivalent Yoal can set up (Kerberos `krb5p`).
+		 */
+		encrypt: z.boolean().default(false),
 		/** Opaque reference resolved at activation; never a password. Superseded by `credentials`. */
 		credentialsRef: z.string().trim().min(1).max(100).nullable().optional(),
 		/** SMB username/password (sealed); NFS shares take none. */
@@ -91,6 +96,8 @@ export const shareCreateSchema = z
 			ctx.addIssue({ code: 'custom', path: ['credentials'], message: 'NFS shares do not take a username or password.' });
 		if (input.protocol === 'smb' && input.exportPath === '/')
 			ctx.addIssue({ code: 'custom', path: ['exportPath'], message: 'Name the SMB share, e.g. /media.' });
+		if (input.protocol === 'nfs' && input.encrypt)
+			ctx.addIssue({ code: 'custom', path: ['encrypt'], message: 'Only SMB shares can be encrypted on the wire.' });
 	});
 export type ShareCreate = z.input<typeof shareCreateSchema>;
 
@@ -100,6 +107,7 @@ export const shareUpdateSchema = z
 		exportPath: shareExportPathSchema.optional(),
 		zone: z.string().trim().min(1).max(32).optional(),
 		readOnly: z.boolean().optional(),
+		encrypt: z.boolean().optional(),
 		credentialsRef: z.string().trim().min(1).max(100).nullable().optional(),
 		/** Replace (object) or clear (null) the sealed SMB credentials. */
 		credentials: shareCredentialsSchema.nullable().optional(),
@@ -128,6 +136,8 @@ export interface ShareView {
 	exportPath: string;
 	zone: string;
 	readOnly: boolean;
+	/** SMB 3 encryption on the wire (`seal`). */
+	encrypt: boolean;
 	credentialsRef: string | null;
 	/** SMB credentials are stored (sealed). The values are never returned. */
 	hasCredentials: boolean;
@@ -201,6 +211,8 @@ export const shareMountDesiredSchema = z.object({
 	server: shareServerSchema,
 	exportPath: z.string().min(1).max(512),
 	readOnly: z.boolean(),
+	/** SMB 3 encryption (`seal`). Sent only when on, so desired state for every other share is unchanged. */
+	encrypt: z.boolean().optional(),
 	/** Fetch SMB credentials from `/api/agent/share-mounts/<id>/credentials` before mounting. */
 	credentials: z.boolean(),
 	/** Bumped when the share's definition or credentials change, so the node remounts. */
