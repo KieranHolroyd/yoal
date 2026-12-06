@@ -11,6 +11,7 @@ describe('feature registry', () => {
 		expect(FEATURE_FLAG_NAMES).toEqual([
 			'FUNCTIONS',
 			'BROKERS',
+			'AI',
 			'KUBERNETES',
 			'PLATFORM_LOGS',
 			'EMAIL',

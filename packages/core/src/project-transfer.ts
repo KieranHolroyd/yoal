@@ -70,13 +70,30 @@ export const PROJECT_MOVED_TABLES: readonly MovedTable[] = [
 ];
 
 /** `project_id` tables whose rows stay in the source org: its history of what the project did there. */
-export const PROJECT_KEPT_TABLES = ['email_messages', 'usage_snapshots', 'pipeline_deploys'] as const;
+export const PROJECT_KEPT_TABLES = [
+	'ai_jobs',
+	'ai_usage_hourly',
+	'email_messages',
+	'usage_snapshots',
+	'pipeline_deploys',
+] as const;
 
 /** `project_id` tables whose rows are deleted: links into the source org that cannot cross. */
-export const PROJECT_DROPPED_TABLES = ['share_links', 'email_credentials', 'pipeline_project_links'] as const;
+export const PROJECT_DROPPED_TABLES = [
+	'ai_key_limits',
+	'ai_project_attachments',
+	'share_links',
+	'email_credentials',
+	'pipeline_project_links',
+] as const;
 
 /** `project_id` tables that block the move while they hold a row for the project. */
-export const PROJECT_BLOCKING_TABLES = ['user_pool_attachments', 'github_runner_registrations'] as const;
+export const PROJECT_BLOCKING_TABLES = [
+	'ai_server_attachments',
+	'ai_servers',
+	'user_pool_attachments',
+	'github_runner_registrations',
+] as const;
 
 /** `project_id` tables handled by hand: the registry namespace is the org slug. */
 export const PROJECT_SPECIAL_TABLES = ['registry_repositories'] as const;
@@ -123,7 +140,12 @@ export const RESOURCE_MOVED_TABLES: Readonly<Record<'databases' | 'storage_insta
  * Resource-keyed tables that stay put: an event rule routing into a moved queue blocks the move,
  * and deliveries are the source org's history; storage replication with a peer blocks it.
  */
-export const RESOURCE_KEPT_TABLES = ['event_rules', 'event_deliveries', 'storage_replication'] as const;
+export const RESOURCE_KEPT_TABLES = [
+	'ai_upload_rules',
+	'event_rules',
+	'event_deliveries',
+	'storage_replication',
+] as const;
 
 interface ProjectRowLite {
 	id: string;

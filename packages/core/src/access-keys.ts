@@ -249,7 +249,7 @@ export class AccessKeyService {
 		const prefix =
 			input.prefix && /^yoal_[a-z0-9_]{0,12}$/.test(input.prefix) ? input.prefix : ACCESS_KEY_PREFIX;
 		const key = `${prefix}${randomToken(32)}`;
-		const start = key.slice(0, Math.max(8, prefix.length + 6));
+		const start = key.slice(0, Math.max(8, prefix.length + 3));
 		const id = newId('ak_');
 		const restriction: { permissions?: Permission[]; resources?: string[] } = {
 			...(permissions ? { permissions } : {}),

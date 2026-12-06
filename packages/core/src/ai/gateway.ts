@@ -805,8 +805,6 @@ export class AiGatewayService {
 	desiredForNode(nodeId: string, isIngress: boolean): AiGatewayDesired | null {
 		if (!isIngress || !featureEnabled(this.ctx.config, 'AI')) return null;
 
-		this.ensureDefaultSharedNsfw();
-
 		const allNodes = this.ctx.db.select().from(nodes).all();
 		const nodesById = new Map(allNodes.map((n) => [n.id, n]));
 		const liveIngressCount = Math.max(
@@ -961,6 +959,14 @@ export class AiGatewayService {
 			});
 		}
 
+		const providers = this.providers ? this.providers.desiredProviders() : [];
+		const aliases = this.providers ? this.providers.desiredAliases() : [];
+
+		// Omit aiGateway from desired state on fleets with no AI servers, providers, aliases or keys yet.
+		if (routes.length === 0 && providers.length === 0 && aliases.length === 0 && keys.length === 0) {
+			return null;
+		}
+
 		let jwks: Array<Record<string, unknown>> = [];
 		try {
 			jwks = this.ctx.signingKeys.jwks('workload');
@@ -972,8 +978,8 @@ export class AiGatewayService {
 			controlOrigin: this.ctx.config.platformOrigin,
 			jwks,
 			routes,
-			providers: this.providers ? this.providers.desiredProviders() : [],
-			aliases: this.providers ? this.providers.desiredAliases() : [],
+			providers,
+			aliases,
 			keys,
 		};
 		const digest = sha256Hex(JSON.stringify(payload));
