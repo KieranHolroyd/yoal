@@ -16,6 +16,9 @@ Groups:
   keys [list|create|revoke]                 Manage scoped yoal_ai_ gateway keys
   providers [list|add|rm]                   Manage BYOK external provider connections
   aliases [list|set|rm]                     Manage routing aliases with ordered fallback
+  policies [list|create|rm]                 Manage moderation and logging policies
+  jobs [list|create|cancel]                 Submit and track async batch AI jobs
+  upload-rules [list|create|rm]             Manage storage-event AI upload rules
   usage                                     Show hourly AI gateway token/image/page usage
   gateway [attach|detach] <project>         Attach or detach the AI gateway env vars on a project
 
@@ -91,6 +94,38 @@ const addProviderFlags: FlagSpec = {
 const setAliasFlags: FlagSpec = {
 	target: { type: 'string', multiple: true },
 	'timeout-ms': { type: 'string' },
+	json: { type: 'boolean' },
+	help: { type: 'boolean', short: 'h' },
+};
+
+const createPolicyFlags: FlagSpec = {
+	scope: { type: 'string' },
+	target: { type: 'string' },
+	'mod-input': { type: 'string' },
+	'mod-model': { type: 'string' },
+	logging: { type: 'string' },
+	json: { type: 'boolean' },
+	help: { type: 'boolean', short: 'h' },
+};
+
+const createJobFlags: FlagSpec = {
+	task: { type: 'string' },
+	model: { type: 'string', short: 'm' },
+	object: { type: 'string', multiple: true },
+	url: { type: 'string', multiple: true },
+	'output-prefix': { type: 'string' },
+	json: { type: 'boolean' },
+	help: { type: 'boolean', short: 'h' },
+};
+
+const createUploadRuleFlags: FlagSpec = {
+	storage: { type: 'string' },
+	bucket: { type: 'string' },
+	prefix: { type: 'string' },
+	action: { type: 'string' },
+	model: { type: 'string', short: 'm' },
+	quarantine: { type: 'string' },
+	approve: { type: 'string' },
 	json: { type: 'boolean' },
 	help: { type: 'boolean', short: 'h' },
 };
@@ -515,6 +550,181 @@ export async function aiCommand(argv: string[]): Promise<void> {
 			return;
 		}
 		throw new UsageError(`Unknown ai aliases command "${sub}".\n\n${usage}`);
+	}
+
+	if (group === 'policies' || group === 'policy') {
+		const sub = argv[1] && !argv[1].startsWith('-') ? argv[1] : 'list';
+		const rest = argv[1] && !argv[1].startsWith('-') ? argv.slice(2) : argv.slice(1);
+		const client = await authenticatedClient();
+
+		if (sub === 'list' || sub === 'ls') {
+			const parsed = parseArgs(rest, jsonFlag);
+			rejectExtraPositionals(parsed, 0, 'yoal ai policies list');
+			const { policies, raw } = await client.listAiPolicies();
+			if (parsed.has('json')) return printJson(raw);
+			if (policies.length === 0) {
+				process.stdout.write('No AI policies configured.\n');
+				return;
+			}
+			process.stdout.write(
+				`${renderTable(
+					['ID', 'NAME', 'SCOPE', 'MODERATION', 'LOGGING'],
+					policies.map((p) => [
+						p.id,
+						p.name,
+						p.targetId ? `${p.scope}:${p.targetId}` : p.scope,
+						`${p.moderation.input} (${p.moderation.model})`,
+						p.logging,
+					]),
+				)}\n`,
+			);
+			return;
+		}
+		if (sub === 'create' || sub === 'add') {
+			const parsed = parseArgs(rest, createPolicyFlags);
+			const name = requirePositional(parsed, 0, 'policy name');
+			rejectExtraPositionals(parsed, 1, 'yoal ai policies create');
+			const { policy, raw } = await client.createAiPolicy({
+				name,
+				scope: parsed.string('scope') ?? 'org',
+				targetId: parsed.string('target') ?? null,
+				moderation: {
+					input: parsed.string('mod-input') ?? 'off',
+					model: parsed.string('mod-model') ?? 'yoal/nsfw',
+				},
+				logging: parsed.string('logging') ?? 'off',
+			});
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(`Created AI policy ${policy.id} (${policy.name}).\n`);
+			return;
+		}
+		if (sub === 'rm' || sub === 'delete') {
+			const parsed = parseArgs(rest, jsonFlag);
+			const id = requirePositional(parsed, 0, 'policy id');
+			rejectExtraPositionals(parsed, 1, 'yoal ai policies rm');
+			const raw = await client.deleteAiPolicy(id);
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(`Deleted AI policy ${id}.\n`);
+			return;
+		}
+		throw new UsageError(`Unknown ai policies command "${sub}".\n\n${usage}`);
+	}
+
+	if (group === 'jobs' || group === 'job') {
+		const sub = argv[1] && !argv[1].startsWith('-') ? argv[1] : 'list';
+		const rest = argv[1] && !argv[1].startsWith('-') ? argv.slice(2) : argv.slice(1);
+		const client = await authenticatedClient();
+
+		if (sub === 'list' || sub === 'ls') {
+			const parsed = parseArgs(rest, jsonFlag);
+			rejectExtraPositionals(parsed, 0, 'yoal ai jobs list');
+			const { jobs, raw } = await client.listAiJobs();
+			if (parsed.has('json')) return printJson(raw);
+			if (jobs.length === 0) {
+				process.stdout.write('No async AI jobs submitted.\n');
+				return;
+			}
+			process.stdout.write(
+				`${renderTable(
+					['ID', 'TASK', 'MODEL', 'STATUS', 'PROGRESS'],
+					jobs.map((j) => [j.id, j.task, j.model, j.status, `${j.completedItems}/${j.totalItems}`]),
+				)}\n`,
+			);
+			return;
+		}
+		if (sub === 'create') {
+			const parsed = parseArgs(rest, createJobFlags);
+			rejectExtraPositionals(parsed, 0, 'yoal ai jobs create');
+			const task = parsed.string('task') ?? 'read';
+			const model = parsed.string('model');
+			if (!model) throw new UsageError('Specify --model <route>.');
+			const inputs = [
+				...parsed.strings('object').map((object) => ({ object })),
+				...parsed.strings('url').map((url) => ({ url })),
+			];
+			if (inputs.length === 0) throw new UsageError('Provide at least one --object yoal://... or --url https://...');
+			const { job, raw } = await client.createAiJob({
+				task,
+				model,
+				inputs,
+				outputPrefix: parsed.string('output-prefix') ?? null,
+			});
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(`Submitted AI job ${job.id} (${job.totalItems} item(s), status: ${job.status}).\n`);
+			return;
+		}
+		if (sub === 'cancel') {
+			const parsed = parseArgs(rest, jsonFlag);
+			const id = requirePositional(parsed, 0, 'job id');
+			rejectExtraPositionals(parsed, 1, 'yoal ai jobs cancel');
+			const raw = await client.cancelAiJob(id);
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(`Cancelled AI job ${id}.\n`);
+			return;
+		}
+		throw new UsageError(`Unknown ai jobs command "${sub}".\n\n${usage}`);
+	}
+
+	if (group === 'upload-rules') {
+		const sub = argv[1] && !argv[1].startsWith('-') ? argv[1] : 'list';
+		const rest = argv[1] && !argv[1].startsWith('-') ? argv.slice(2) : argv.slice(1);
+		const client = await authenticatedClient();
+
+		if (sub === 'list' || sub === 'ls') {
+			const parsed = parseArgs(rest, jsonFlag);
+			rejectExtraPositionals(parsed, 0, 'yoal ai upload-rules list');
+			const { rules, raw } = await client.listAiUploadRules();
+			if (parsed.has('json')) return printJson(raw);
+			if (rules.length === 0) {
+				process.stdout.write('No AI upload rules configured.\n');
+				return;
+			}
+			process.stdout.write(
+				`${renderTable(
+					['NAME', 'BUCKET', 'ACTION', 'MODEL', 'QUARANTINE', 'APPROVE'],
+					rules.map((r) => [
+						r.name,
+						`${r.storageName}/${r.bucket}/${r.prefix ?? ''}`,
+						r.action,
+						r.model,
+						r.quarantinePrefix ?? '-',
+						r.approvePrefix ?? '-',
+					]),
+				)}\n`,
+			);
+			return;
+		}
+		if (sub === 'create' || sub === 'add') {
+			const parsed = parseArgs(rest, createUploadRuleFlags);
+			const name = requirePositional(parsed, 0, 'rule name');
+			rejectExtraPositionals(parsed, 1, 'yoal ai upload-rules create');
+			const storage = parsed.string('storage');
+			const bucket = parsed.string('bucket');
+			if (!storage || !bucket) throw new UsageError('Provide --storage <name> and --bucket <name>.');
+			const { rule, raw } = await client.createAiUploadRule({
+				name,
+				storage,
+				bucket,
+				prefix: parsed.string('prefix'),
+				action: parsed.string('action') ?? 'moderate',
+				model: parsed.string('model') ?? 'yoal/nsfw',
+				quarantinePrefix: parsed.string('quarantine') ?? null,
+				approvePrefix: parsed.string('approve') ?? null,
+			});
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(`Created AI upload rule "${rule.name}" on ${rule.storageName}/${rule.bucket}.\n`);
+			return;
+		}
+		if (sub === 'rm' || sub === 'delete') {
+			const parsed = parseArgs(rest, jsonFlag);
+			const idOrName = requirePositional(parsed, 0, 'rule name or id');
+			rejectExtraPositionals(parsed, 1, 'yoal ai upload-rules rm');
+			const raw = await client.deleteAiUploadRule(idOrName);
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(`Deleted AI upload rule "${idOrName}".\n`);
+			return;
+		}
+		throw new UsageError(`Unknown ai upload-rules command "${sub}".\n\n${usage}`);
 	}
 
 	throw new UsageError(`Unknown ai group "${group}".\n\n${usage}`);

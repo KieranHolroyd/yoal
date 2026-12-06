@@ -643,4 +643,144 @@ describe('AiGatewayApp (N2)', () => {
 		expect(anthUsage!.outputTokens).toBe(21);
 		expect(anthUsage!.cachedTokens).toBe(9);
 	});
+
+	test('N4: serves /v1/images/detect and /v1/images/redact via yoal-tasks and enforces block/flag moderation policies on chat', async () => {
+		let llmCalls = 0;
+		const mockFetch = (async (input: string | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (url === 'http://fake-detect/tasks/detect-image') {
+				return Response.json({
+					model: 'yolo-det',
+					width: 640,
+					height: 480,
+					detections: [{ label: 'face', score: 0.94, box: [10, 20, 110, 120] }],
+				});
+			}
+			if (url === 'http://fake-detect/tasks/redact-image') {
+				const body = JSON.parse(String(init?.body ?? '{}')) as { mode?: string };
+				expect(body.mode).toBe('pixelate');
+				return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+					status: 200,
+					headers: { 'content-type': 'image/png', 'x-yoal-redacted-count': '1' },
+				});
+			}
+			if (url === 'http://fake-nsfw/tasks/classify-image') {
+				return Response.json({
+					scores: { normal: 0.04, nsfw: 0.96 },
+					flagged: true,
+					flagged_labels: ['nsfw'],
+					threshold: 0.7,
+				});
+			}
+			if (url === 'http://fake-llama/v1/chat/completions') {
+				llmCalls++;
+				return Response.json({
+					id: 'chatcmpl_ok',
+					object: 'chat.completion',
+					choices: [{ index: 0, message: { role: 'assistant', content: 'flagged-but-allowed' }, finish_reason: 'stop' }],
+					usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+				});
+			}
+			return new Response('unexpected ' + url, { status: 500 });
+		}) as unknown as typeof fetch;
+
+		const state = buildTestState(rawKey, pubJwk);
+		// Make yoal/nsfw ready and add a detect route
+		state.routes.find((r) => r.routeName === 'yoal/nsfw')!.copies[0]!.status = 'ready';
+		state.routes.push({
+			routeName: 'org_1/yolo-det',
+			shortName: 'yolo-det',
+			scope: 'dedicated',
+			orgId: 'org_1',
+			serverId: 'ais_det1',
+			modelName: 'yolo-det',
+			engine: 'yoal-tasks',
+			protocol: 'yoal-tasks',
+			tasks: ['detect'],
+			supportsResponses: false,
+			disabledOrgIds: [],
+			perOrgConcurrency: 4,
+			copies: [
+				{
+					copyId: 'ais_det1',
+					serverId: 'ais_det1',
+					upstreamUrl: 'http://fake-detect',
+					status: 'ready',
+					idleMode: 'always',
+					coldStartTimeoutSeconds: 30,
+					maxConcurrency: 4,
+				},
+			],
+		});
+		// Attach blocking moderation policy to the key
+		state.keys[0]!.policy = {
+			moderation: { input: 'block', output: 'off', model: 'yoal/nsfw', threshold: 0.7 },
+			logging: 'off',
+			maxImages: 10,
+			maxPdfPages: 50,
+		};
+
+		const app = new AiGatewayApp(state, { fetchFn: mockFetch });
+		const tinyPng = 'data:image/png;base64,iVBORw0KGgo=';
+
+		// 1. /v1/images/detect
+		const detRes = await app.handle(
+			new Request('http://ai.sites.test/v1/images/detect', {
+				method: 'POST',
+				headers: { authorization: `Bearer ${rawKey}`, 'content-type': 'application/json' },
+				body: JSON.stringify({ model: 'yolo-det', image_url: tinyPng, labels: ['face'] }),
+			}),
+		);
+		expect(detRes.status).toBe(200);
+		const detJson = (await detRes.json()) as { detections: Array<{ label: string; score: number }> };
+		expect(detJson.detections[0]!.label).toBe('face');
+
+		// 2. /v1/images/redact (runs inside yoal-tasks, returns redacted PNG bytes)
+		const redRes = await app.handle(
+			new Request('http://ai.sites.test/v1/images/redact', {
+				method: 'POST',
+				headers: { authorization: `Bearer ${rawKey}`, 'content-type': 'application/json' },
+				body: JSON.stringify({ model: 'yolo-det', image_url: tinyPng, mode: 'pixelate', labels: ['face'] }),
+			}),
+		);
+		expect(redRes.status).toBe(200);
+		expect(redRes.headers.get('content-type')).toBe('image/png');
+		expect(redRes.headers.get('x-yoal-redacted-count')).toBe('1');
+
+		// 3. Policy input = block -> blocks chat with flagged image before reaching LLM
+		const blockedRes = await app.handle(
+			new Request('http://ai.sites.test/v1/chat/completions', {
+				method: 'POST',
+				headers: { authorization: `Bearer ${rawKey}`, 'content-type': 'application/json' },
+				body: JSON.stringify({
+					model: 'chat-4b',
+					messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: tinyPng } }] }],
+				}),
+			}),
+		);
+		expect(blockedRes.status).toBe(400);
+		expect(((await blockedRes.json()) as { error: { code: string } }).error.code).toBe('moderation_blocked');
+		expect(llmCalls).toBe(0);
+
+		// 4. Switch policy to flag -> lets chat through with x-yoal-moderation-flagged header
+		const flaggedState = structuredClone(state);
+		flaggedState.keys[0]!.policy!.moderation.input = 'flag';
+		flaggedState.digest = 'f'.repeat(64);
+		app.reload(flaggedState);
+
+		const flaggedRes = await app.handle(
+			new Request('http://ai.sites.test/v1/chat/completions', {
+				method: 'POST',
+				headers: { authorization: `Bearer ${rawKey}`, 'content-type': 'application/json' },
+				body: JSON.stringify({
+					model: 'chat-4b',
+					messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: tinyPng } }] }],
+				}),
+			}),
+		);
+		expect(flaggedRes.status).toBe(200);
+		expect(llmCalls).toBe(1);
+		expect(flaggedRes.headers.get('x-yoal-moderation-flagged')).toBe('true');
+		expect(flaggedRes.headers.get('x-yoal-moderation-categories')).toBe('sexual');
+	});
 });

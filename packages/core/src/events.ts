@@ -371,6 +371,13 @@ export class EventService {
 				if (filter.suffix && !key.endsWith(filter.suffix)) continue;
 				if (this.enqueue(rule, body.yoal.type, body, now)) queued += 1;
 			}
+			// docs/AI.md §9.4 (AI24): enqueue matching storage-event AI upload rules with ETag dedupe.
+			if (mapped.type === 'object-create') {
+				try {
+					const aiQueued = this.ctx.ai.products.onStorageObjectCreated(instance.id, bucket, key, eTag ?? '');
+					queued += aiQueued.length;
+				} catch {}
+			}
 		}
 		return queued;
 	}
@@ -394,6 +401,11 @@ export class EventService {
 			const filter = parseJson<StoredFilter>(row.filter_json, {});
 			if (filter.storageId === storageId && filter.bucket) out.add(filter.bucket);
 		}
+		try {
+			for (const bucket of this.ctx.ai.products.watchedBuckets(storageId)) {
+				out.add(bucket);
+			}
+		} catch {}
 		return out;
 	}
 

@@ -768,7 +768,7 @@ export const AI_MODELS_ROOT = '/var/lib/yoal/models';
 /** Internal Podman network with `Internal=true` (zero outbound internet egress, AI8). */
 export const AI_INTERNAL_NETWORK = 'yoal-ai-internal';
 
-export const AI_ENGINE_IDS = ['vllm', 'llama.cpp', 'tei', 'yoal-tasks', 'whisper', 'custom'] as const;
+export const AI_ENGINE_IDS = ['vllm', 'llama.cpp', 'tei', 'yoal-tasks', 'yoal-tasks-docling', 'whisper', 'custom'] as const;
 export type AiEngineId = (typeof AI_ENGINE_IDS)[number];
 
 export interface WorkloadAiServer {
@@ -786,6 +786,7 @@ export interface WorkloadAiServer {
 /** Fixed image prefix allowlist per built-in engine (AI8). */
 const AI_ENGINE_IMAGE_PREFIXES: Record<Exclude<AiEngineId, 'custom'>, readonly string[]> = {
 	'yoal-tasks': ['ghcr.io/kieranholroyd/yoal-tasks:'],
+	'yoal-tasks-docling': ['ghcr.io/kieranholroyd/yoal-tasks-docling:'],
 	'llama.cpp': ['ghcr.io/ggml-org/llama.cpp:'],
 	tei: ['ghcr.io/huggingface/text-embeddings-inference:'],
 	whisper: ['ghcr.io/kieranholroyd/yoal-whisper:'],

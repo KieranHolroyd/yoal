@@ -208,6 +208,43 @@ export class AiGatewayApp {
 		}
 		const plan = planRes.plan;
 
+		// Input moderation policy guard (AI17, N4): applies uniformly to local AND BYOK routes.
+		let moderationHeaders: Record<string, string> = {};
+		if (
+			path === '/v1/chat/completions' &&
+			caller.policy &&
+			caller.policy.moderation.input !== 'off'
+		) {
+			const modCheck = await this.evaluateInputModeration(body, caller, requestId);
+			if (modCheck.flagged) {
+				if (caller.policy.moderation.input === 'block') {
+					return new Response(
+						JSON.stringify({
+							error: {
+								message: `Request blocked by moderation policy (${modCheck.categories.join(', ') || 'flagged'}).`,
+								type: 'invalid_request_error',
+								code: 'moderation_blocked',
+								categories: modCheck.categories,
+							},
+						}),
+						{
+							status: 400,
+							headers: {
+								'content-type': 'application/json',
+								'x-yoal-request-id': requestId,
+								'x-yoal-moderation-flagged': 'true',
+								'x-yoal-moderation-categories': modCheck.categories.join(','),
+							},
+						},
+					);
+				}
+				moderationHeaders = {
+					'x-yoal-moderation-flagged': 'true',
+					'x-yoal-moderation-categories': modCheck.categories.join(','),
+				};
+			}
+		}
+
 		let lastResponse: Response | null = null;
 		let firstFailedRoute: string | null = null;
 
@@ -223,6 +260,7 @@ export class AiGatewayApp {
 				requestId,
 				timeoutMs: plan.timeoutMs,
 				fallbackFrom: firstFailedRoute,
+				extraResponseHeaders: moderationHeaders,
 			});
 
 			if (!attempt.retryableReason || !hasNext || !plan.fallbackOn.has(attempt.retryableReason)) {
@@ -247,11 +285,14 @@ export class AiGatewayApp {
 		requestId: string;
 		timeoutMs: number | null;
 		fallbackFrom: string | null;
+		extraResponseHeaders?: Record<string, string>;
 	}): Promise<{ response: Response; retryableReason?: AiAliasFallbackReason }> {
-		const { target, path, task, body, caller, requestId, timeoutMs, fallbackFrom } = opts;
-		const fallbackHeaders: Record<string, string> = fallbackFrom
-			? { 'x-yoal-fallback-from': fallbackFrom, 'x-yoal-route': target.routeName }
-			: { 'x-yoal-route': target.routeName };
+		const { target, path, task, body, caller, requestId, timeoutMs, fallbackFrom, extraResponseHeaders } = opts;
+		const fallbackHeaders: Record<string, string> = {
+			...(extraResponseHeaders ?? {}),
+			...(fallbackFrom ? { 'x-yoal-fallback-from': fallbackFrom } : {}),
+			'x-yoal-route': target.routeName,
+		};
 
 		if (target.kind === 'provider') {
 			return await this.executeProviderTarget({
@@ -340,6 +381,10 @@ export class AiGatewayApp {
 				res = await this.handleRerank(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy);
 			} else if (path === '/v1/moderations') {
 				res = await this.handleModerations(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy);
+			} else if (path === '/v1/images/detect') {
+				res = await this.handleImageDetect(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy);
+			} else if (path === '/v1/images/redact') {
+				res = await this.handleImageRedact(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy);
 			} else if (path === '/v1/read') {
 				res = await this.handleRead(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy);
 			} else if (path === '/v1/audio/speech') {
@@ -888,10 +933,11 @@ export class AiGatewayApp {
 				requestId,
 			);
 		}
-		if (imageUrls.length > 10) {
+		const maxImages = caller.policy?.maxImages ?? 10;
+		if (imageUrls.length > maxImages) {
 			decCopy();
 			reservation.release(0);
-			return errorJson(400, 'request_too_large', 'At most 10 images per moderation request.', requestId);
+			return errorJson(400, 'request_too_large', `At most ${maxImages} images per moderation request.`, requestId);
 		}
 
 		const results: Array<Record<string, unknown>> = [];
@@ -971,7 +1017,8 @@ export class AiGatewayApp {
 	): Promise<Response> {
 		const input = (body.input ?? {}) as { url?: string; data?: string; mime?: string };
 		const media = await resolveMediaBytes(input, caller.limits.maxRequestBytes, this.fetchFn);
-		const maxPages = typeof body.max_pages === 'number' ? Math.min(50, Math.max(1, body.max_pages)) : 50;
+		const policyMaxPages = caller.policy?.maxPdfPages ?? 50;
+		const maxPages = typeof body.max_pages === 'number' ? Math.min(policyMaxPages, Math.max(1, body.max_pages)) : policyMaxPages;
 
 		const res = await this.fetchFn(`${copy.upstreamUrl}/tasks/ocr`, {
 			method: 'POST',
@@ -1009,6 +1056,215 @@ export class AiGatewayApp {
 				...reservation.headers,
 			},
 		});
+	}
+
+	private async handleImageDetect(
+		body: Record<string, unknown>,
+		caller: AuthenticatedCaller,
+		route: AiGatewayRoute,
+		copy: AiGatewayCopy,
+		requestId: string,
+		reservation: { release(actualTokens: number): void; headers: Record<string, string> },
+		startedAt: number,
+		decCopy: () => void,
+	): Promise<Response> {
+		const rawInput = (body.input ?? {
+			url: typeof body.image_url === 'string' ? body.image_url : undefined,
+			data: typeof body.image === 'string' ? body.image : undefined,
+		}) as { url?: string; data?: string; mime?: string };
+		const media = await resolveMediaBytes(rawInput, caller.limits.maxRequestBytes, this.fetchFn);
+		const res = await this.fetchFn(`${copy.upstreamUrl}/tasks/detect-image`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({
+				data: Buffer.from(media.bytes).toString('base64'),
+				threshold: typeof body.threshold === 'number' ? body.threshold : undefined,
+				labels: Array.isArray(body.labels) ? body.labels.map(String) : undefined,
+			}),
+		});
+		decCopy();
+		if (!res.ok) {
+			reservation.release(0);
+			return errorJson(res.status, 'model_unavailable', await res.text(), requestId, reservation.headers);
+		}
+		const payload = (await res.json()) as Record<string, unknown>;
+		reservation.release(0);
+		this.usage.record({
+			orgId: caller.orgId,
+			projectId: caller.projectId,
+			keyId: caller.keyId,
+			serverId: route.serverId,
+			route: route.routeName,
+			task: 'detect',
+			images: 1,
+			latencyMs: performance.now() - startedAt,
+		});
+		return new Response(JSON.stringify({ id: `det_${requestId.slice(4)}`, ...payload, model: route.routeName }), {
+			status: 200,
+			headers: {
+				'content-type': 'application/json',
+				'x-yoal-request-id': requestId,
+				'x-yoal-copy': copy.copyId,
+				...reservation.headers,
+			},
+		});
+	}
+
+	private async handleImageRedact(
+		body: Record<string, unknown>,
+		caller: AuthenticatedCaller,
+		route: AiGatewayRoute,
+		copy: AiGatewayCopy,
+		requestId: string,
+		reservation: { release(actualTokens: number): void; headers: Record<string, string> },
+		startedAt: number,
+		decCopy: () => void,
+	): Promise<Response> {
+		const rawInput = (body.input ?? {
+			url: typeof body.image_url === 'string' ? body.image_url : undefined,
+			data: typeof body.image === 'string' ? body.image : undefined,
+		}) as { url?: string; data?: string; mime?: string };
+		const media = await resolveMediaBytes(rawInput, caller.limits.maxRequestBytes, this.fetchFn);
+		// Image redaction runs strictly inside the sandboxed `yoal-tasks` container, never in the gateway (Q5).
+		const res = await this.fetchFn(`${copy.upstreamUrl}/tasks/redact-image`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({
+				data: Buffer.from(media.bytes).toString('base64'),
+				boxes: Array.isArray(body.boxes) ? body.boxes : undefined,
+				labels: Array.isArray(body.labels) ? body.labels.map(String) : undefined,
+				mode: typeof body.mode === 'string' ? body.mode : 'blur',
+				radius: typeof body.radius === 'number' ? body.radius : 18,
+				threshold: typeof body.threshold === 'number' ? body.threshold : undefined,
+				format: typeof body.format === 'string' ? body.format : 'PNG',
+			}),
+		});
+		decCopy();
+		if (!res.ok) {
+			reservation.release(0);
+			return errorJson(res.status, 'model_unavailable', await res.text(), requestId, reservation.headers);
+		}
+		const redactedBytes = new Uint8Array(await res.arrayBuffer());
+		reservation.release(0);
+		this.usage.record({
+			orgId: caller.orgId,
+			projectId: caller.projectId,
+			keyId: caller.keyId,
+			serverId: route.serverId,
+			route: route.routeName,
+			task: 'detect',
+			images: 1,
+			latencyMs: performance.now() - startedAt,
+		});
+		return new Response(redactedBytes, {
+			status: 200,
+			headers: {
+				'content-type': res.headers.get('content-type') ?? 'image/png',
+				'x-yoal-redacted-count': res.headers.get('x-yoal-redacted-count') ?? '0',
+				'x-yoal-request-id': requestId,
+				'x-yoal-copy': copy.copyId,
+				...reservation.headers,
+			},
+		});
+	}
+
+	/**
+	 * Evaluate key/project/org input moderation policy (AI17, N4).
+	 * Inspects image_url parts in chat messages via the configured moderation route (local or BYOK).
+	 */
+	private async evaluateInputModeration(
+		body: Record<string, unknown>,
+		caller: AuthenticatedCaller,
+		_requestId: string,
+	): Promise<{ flagged: boolean; categories: string[] }> {
+		const mod = caller.policy?.moderation;
+		if (!mod || mod.input === 'off') return { flagged: false, categories: [] };
+
+		const messages = Array.isArray(body.messages) ? body.messages : [];
+		const imageUrls: string[] = [];
+		const textSnippets: string[] = [];
+		for (const msg of messages) {
+			if (typeof msg !== 'object' || msg === null) continue;
+			const content = (msg as { content?: unknown }).content;
+			if (typeof content === 'string') {
+				textSnippets.push(content);
+			} else if (Array.isArray(content)) {
+				for (const part of content) {
+					if (typeof part !== 'object' || part === null) continue;
+					const p = part as { type?: string; text?: string; image_url?: { url?: string } | string };
+					if (p.type === 'text' && typeof p.text === 'string') textSnippets.push(p.text);
+					if (p.type === 'image_url') {
+						const u = typeof p.image_url === 'string' ? p.image_url : p.image_url?.url;
+						if (u) imageUrls.push(u);
+					}
+				}
+			}
+		}
+
+		// Resolve configured moderation route (bypasses key model allowlist since this is a platform/org policy).
+		const targetRes = this.resolveSingleTarget(caller, mod.model, 'moderate', false);
+		if (!targetRes.ok) return { flagged: false, categories: [] };
+
+		if (targetRes.target.kind === 'local') {
+			if (imageUrls.length === 0) return { flagged: false, categories: [] };
+			const copyRes = await this.pickOrWakeCopy(targetRes.target.route);
+			if (!copyRes.ok) return { flagged: false, categories: [] };
+			const categories = new Set<string>();
+			let flagged = false;
+			for (const imgUrl of imageUrls.slice(0, caller.policy?.maxImages ?? 10)) {
+				const media = await resolveMediaBytes({ url: imgUrl }, caller.limits.maxRequestBytes, this.fetchFn);
+				const res = await this.fetchFn(`${copyRes.copy.upstreamUrl}/tasks/classify-image`, {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({
+						data: Buffer.from(media.bytes).toString('base64'),
+						threshold: mod.threshold,
+					}),
+				});
+				if (!res.ok) continue;
+				const raw = (await res.json()) as { flagged?: boolean; scores?: Record<string, number> };
+				const nsfwScore = raw.scores?.nsfw ?? raw.scores?.NSFW ?? 0;
+				if (raw.flagged || nsfwScore >= mod.threshold) {
+					flagged = true;
+					categories.add('sexual');
+				}
+			}
+			return { flagged, categories: [...categories] };
+		}
+
+		// Provider moderation (e.g. OpenAI `omni-moderation-latest`)
+		if (targetRes.target.provider.kind === 'openai-compatible') {
+			const inputItems: Array<Record<string, unknown>> = [
+				...textSnippets.map((text) => ({ type: 'text', text })),
+				...imageUrls.map((url) => ({ type: 'image_url', image_url: { url } })),
+			];
+			if (inputItems.length === 0) return { flagged: false, categories: [] };
+			const url = `${targetRes.target.provider.baseUrl.replace(/\/+$/, '')}/moderations`;
+			const res = await this.fetchFn(url, {
+				method: 'POST',
+				headers: {
+					...targetRes.target.provider.defaultHeaders,
+					'content-type': 'application/json',
+					authorization: `Bearer ${targetRes.target.provider.apiKey}`,
+				},
+				body: JSON.stringify({ model: targetRes.target.providerModel, input: inputItems }),
+			});
+			if (!res.ok) return { flagged: false, categories: [] };
+			const parsed = (await res.json()) as {
+				results?: Array<{ flagged?: boolean; categories?: Record<string, boolean> }>;
+			};
+			const categories = new Set<string>();
+			let flagged = false;
+			for (const r of parsed.results ?? []) {
+				if (r.flagged) flagged = true;
+				for (const [k, v] of Object.entries(r.categories ?? {})) {
+					if (v) categories.add(k);
+				}
+			}
+			return { flagged, categories: [...categories] };
+		}
+
+		return { flagged: false, categories: [] };
 	}
 
 	private async handleSpeak(
@@ -1159,6 +1415,9 @@ export class AiGatewayApp {
 				return 'rerank';
 			case '/v1/moderations':
 				return 'moderate';
+			case '/v1/images/detect':
+			case '/v1/images/redact':
+				return 'detect';
 			case '/v1/read':
 				return 'read';
 			case '/v1/audio/speech':
@@ -1413,7 +1672,10 @@ export class AiGatewayApp {
 				}).catch(() => {});
 			}
 
-			const healthPath = route.engine === 'yoal-tasks' || route.engine === 'whisper' ? '/healthz' : '/health';
+			const healthPath =
+				route.engine === 'yoal-tasks' || route.engine === 'yoal-tasks-docling' || route.engine === 'whisper'
+					? '/healthz'
+					: '/health';
 			const deadline = Date.now() + copy.coldStartTimeoutSeconds * 1000;
 			while (Date.now() < deadline) {
 				try {

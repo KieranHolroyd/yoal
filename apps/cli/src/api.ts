@@ -13,11 +13,14 @@ import { ApiError, CliError } from './errors.ts';
 import type {
 	AiAliasView,
 	AiCatalogueEntryView,
+	AiJobView,
 	AiKeyView,
 	AiModelView,
+	AiPolicyView,
 	AiProviderView,
 	AiServerAttachmentView,
 	AiServerView,
+	AiUploadRuleView,
 	AiUsageSummaryView,
 } from './ai.ts';
 import type {
@@ -2909,6 +2912,48 @@ export class ApiClient {
 
 	async deleteAiAlias(idOrName: string): Promise<unknown> {
 		return this.request('DELETE', `/api/v1/ai/aliases/${encodeURIComponent(idOrName)}`);
+	}
+
+	async listAiPolicies(): Promise<{ policies: AiPolicyView[]; raw: unknown }> {
+		const raw = await this.request('GET', '/api/v1/ai/policies');
+		return { policies: (asArray(asRecord(raw)?.policies) ?? []) as AiPolicyView[], raw };
+	}
+
+	async createAiPolicy(input: Record<string, unknown>): Promise<{ policy: AiPolicyView; raw: unknown }> {
+		const raw = await this.request('POST', '/api/v1/ai/policies', { body: input });
+		return { policy: asRecord(raw)?.policy as unknown as AiPolicyView, raw };
+	}
+
+	async deleteAiPolicy(id: string): Promise<unknown> {
+		return this.request('DELETE', `/api/v1/ai/policies/${encodeURIComponent(id)}`);
+	}
+
+	async listAiJobs(): Promise<{ jobs: AiJobView[]; raw: unknown }> {
+		const raw = await this.request('GET', '/api/v1/ai/jobs');
+		return { jobs: (asArray(asRecord(raw)?.jobs) ?? []) as AiJobView[], raw };
+	}
+
+	async createAiJob(input: Record<string, unknown>): Promise<{ job: AiJobView; raw: unknown }> {
+		const raw = await this.request('POST', '/api/v1/ai/jobs', { body: input });
+		return { job: asRecord(raw)?.job as unknown as AiJobView, raw };
+	}
+
+	async cancelAiJob(id: string): Promise<unknown> {
+		return this.request('DELETE', `/api/v1/ai/jobs/${encodeURIComponent(id)}`);
+	}
+
+	async listAiUploadRules(): Promise<{ rules: AiUploadRuleView[]; raw: unknown }> {
+		const raw = await this.request('GET', '/api/v1/ai/upload-rules');
+		return { rules: (asArray(asRecord(raw)?.rules) ?? []) as AiUploadRuleView[], raw };
+	}
+
+	async createAiUploadRule(input: Record<string, unknown>): Promise<{ rule: AiUploadRuleView; raw: unknown }> {
+		const raw = await this.request('POST', '/api/v1/ai/upload-rules', { body: input });
+		return { rule: asRecord(raw)?.rule as unknown as AiUploadRuleView, raw };
+	}
+
+	async deleteAiUploadRule(idOrName: string): Promise<unknown> {
+		return this.request('DELETE', `/api/v1/ai/upload-rules/${encodeURIComponent(idOrName)}`);
 	}
 
 	async brokerLogs(

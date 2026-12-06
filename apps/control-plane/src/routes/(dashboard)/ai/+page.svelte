@@ -69,6 +69,8 @@
 				<Tabs.Trigger value="models">Models ({data.models.length}/{data.catalogue.length})</Tabs.Trigger>
 				<Tabs.Trigger value="providers">Providers ({data.providers.length})</Tabs.Trigger>
 				<Tabs.Trigger value="aliases">Aliases ({data.aliases.length})</Tabs.Trigger>
+				<Tabs.Trigger value="policies">Policies ({data.policies.length})</Tabs.Trigger>
+				<Tabs.Trigger value="jobs">Jobs &amp; Rules ({data.jobs.length + data.uploadRules.length})</Tabs.Trigger>
 				<Tabs.Trigger value="keys">Keys ({data.keys.filter((k) => !k.revokedAt).length})</Tabs.Trigger>
 				<Tabs.Trigger value="usage">Usage</Tabs.Trigger>
 				<Tabs.Trigger value="playground">Playground</Tabs.Trigger>
@@ -598,6 +600,212 @@
 											</Button>
 										</form>
 									{/if}
+								</div>
+							{/each}
+						{/if}
+					</Card.Content>
+				</Card.Root>
+			</Tabs.Content>
+
+			<!-- POLICIES TAB (AI17) -->
+			<Tabs.Content value="policies" class="space-y-6 pt-4">
+				{#if data.canManageAliases}
+					<Card.Root>
+						<Card.Header>
+							<Card.Title class="text-base">Create moderation &amp; logging policy</Card.Title>
+							<Card.Description>
+								Attach input moderation (<code>block</code> or <code>flag</code>) and request-body logging (off by default) to an org, project or key. Nearest scope wins.
+							</Card.Description>
+						</Card.Header>
+						<Card.Content>
+							<form method="POST" action="?/createPolicy" use:enhance class="grid gap-3 md:grid-cols-6">
+								<div>
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="pol-name">Name</label>
+									<Input id="pol-name" name="name" placeholder="block-nsfw-uploads" required />
+								</div>
+								<div>
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="pol-scope">Scope</label>
+									<select id="pol-scope" name="scope" class="border-input bg-background flex h-9 w-full rounded-md border px-3 py-1 text-sm">
+										<option value="org">org (default)</option>
+										<option value="project">project</option>
+										<option value="key">key</option>
+									</select>
+								</div>
+								<div>
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="pol-target">Target ID (key/project)</label>
+									<Input id="pol-target" name="targetId" placeholder="optional for org" />
+								</div>
+								<div>
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="pol-mod">Input moderation</label>
+									<select id="pol-mod" name="moderationInput" class="border-input bg-background flex h-9 w-full rounded-md border px-3 py-1 text-sm">
+										<option value="off">off</option>
+										<option value="flag">flag (header)</option>
+										<option value="block">block (400)</option>
+									</select>
+								</div>
+								<div>
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="pol-model">Moderation model</label>
+									<Input id="pol-model" name="moderationModel" value="yoal/nsfw" />
+								</div>
+								<div class="flex items-end">
+									<Button type="submit" class="w-full">Save policy</Button>
+								</div>
+							</form>
+						</Card.Content>
+					</Card.Root>
+				{/if}
+
+				<Card.Root>
+					<Card.Header>
+						<Card.Title class="text-base">Active policies</Card.Title>
+					</Card.Header>
+					<Card.Content class="space-y-2">
+						{#if data.policies.length === 0}
+							<p class="text-sm text-muted-foreground">No policies configured. Requests use defaults (moderation off, body logging off).</p>
+						{:else}
+							{#each data.policies as pol (pol.id)}
+								<div class="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
+									<div class="space-y-1">
+										<div class="flex items-center gap-2 font-medium">
+											<span>{pol.name}</span>
+											<Badge variant="outline">{pol.scope}{pol.targetId ? `:${pol.targetId}` : ''}</Badge>
+											<Badge variant={pol.moderation.input === 'block' ? 'default' : 'secondary'}>
+												mod: {pol.moderation.input} ({pol.moderation.model})
+											</Badge>
+											<Badge variant="outline">log: {pol.logging}</Badge>
+										</div>
+										<div class="text-xs text-muted-foreground">
+											Caps: {pol.maxImages} images · {pol.maxPdfPages} PDF pages · threshold {pol.moderation.threshold}
+										</div>
+									</div>
+									{#if data.canManageAliases}
+										<form method="POST" action="?/deletePolicy" use:enhance>
+											<input type="hidden" name="id" value={pol.id} />
+											<Button type="submit" size="sm" variant="destructive">
+												<Trash2Icon class="mr-1 h-3.5 w-3.5" />Delete
+											</Button>
+										</form>
+									{/if}
+								</div>
+							{/each}
+						{/if}
+					</Card.Content>
+				</Card.Root>
+			</Tabs.Content>
+
+			<!-- JOBS & UPLOAD RULES TAB (AI23–AI24) -->
+			<Tabs.Content value="jobs" class="space-y-6 pt-4">
+				{#if data.canManageAliases}
+					<Card.Root>
+						<Card.Header>
+							<Card.Title class="text-base">Storage-event AI upload rule</Card.Title>
+							<Card.Description>
+								Automatically run <code>moderate</code>, <code>read</code> or <code>detect</code> on bucket uploads, write <code>&lt;key&gt;.yoal-ai.json</code> sidecars, and quarantine flagged objects or promote approved staging uploads.
+							</Card.Description>
+						</Card.Header>
+						<Card.Content>
+							<form method="POST" action="?/createUploadRule" use:enhance class="grid gap-3 md:grid-cols-6">
+								<div>
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="ur-name">Rule name</label>
+									<Input id="ur-name" name="name" placeholder="moderate-avatars" required />
+								</div>
+								<div>
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="ur-storage">Storage instance</label>
+									<Input id="ur-storage" name="storage" placeholder="media-s3" required />
+								</div>
+								<div>
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="ur-bucket">Bucket</label>
+									<Input id="ur-bucket" name="bucket" placeholder="uploads" required />
+								</div>
+								<div>
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="ur-prefix">Watch prefix</label>
+									<Input id="ur-prefix" name="prefix" placeholder="staging/" />
+								</div>
+								<div>
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="ur-action">Action</label>
+									<select id="ur-action" name="action" class="border-input bg-background flex h-9 w-full rounded-md border px-3 py-1 text-sm">
+										<option value="moderate">moderate</option>
+										<option value="read">read (OCR)</option>
+										<option value="detect">detect</option>
+									</select>
+								</div>
+								<div>
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="ur-model">Model</label>
+									<Input id="ur-model" name="model" value="yoal/nsfw" />
+								</div>
+								<div class="md:col-span-2">
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="ur-quarantine">Quarantine prefix (flagged)</label>
+									<Input id="ur-quarantine" name="quarantinePrefix" placeholder="quarantine/" />
+								</div>
+								<div class="md:col-span-3">
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="ur-approve">Approve prefix (promote clean staging objects)</label>
+									<Input id="ur-approve" name="approvePrefix" placeholder="public/" />
+								</div>
+								<div class="flex items-end">
+									<Button type="submit" class="w-full">Add rule</Button>
+								</div>
+							</form>
+						</Card.Content>
+					</Card.Root>
+				{/if}
+
+				<Card.Root>
+					<Card.Header>
+						<Card.Title class="text-base">Upload rules ({data.uploadRules.length})</Card.Title>
+					</Card.Header>
+					<Card.Content class="space-y-2">
+						{#if data.uploadRules.length === 0}
+							<p class="text-sm text-muted-foreground">No storage-event AI rules configured.</p>
+						{:else}
+							{#each data.uploadRules as rule (rule.id)}
+								<div class="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
+									<div class="space-y-1">
+										<div class="flex items-center gap-2 font-medium">
+											<code>{rule.name}</code>
+											<Badge variant="outline">{rule.action} → {rule.model}</Badge>
+											<Badge variant={rule.enabled ? 'default' : 'secondary'}>{rule.enabled ? 'enabled' : 'disabled'}</Badge>
+										</div>
+										<div class="text-xs text-muted-foreground">
+											Bucket: <code>{rule.storageName}/{rule.bucket}/{rule.prefix ?? ''}</code>
+											{#if rule.quarantinePrefix} · quarantine → <code>{rule.quarantinePrefix}</code>{/if}
+											{#if rule.approvePrefix} · approve → <code>{rule.approvePrefix}</code>{/if}
+										</div>
+									</div>
+									{#if data.canManageAliases}
+										<form method="POST" action="?/deleteUploadRule" use:enhance>
+											<input type="hidden" name="id" value={rule.id} />
+											<Button type="submit" size="sm" variant="destructive">
+												<Trash2Icon class="mr-1 h-3.5 w-3.5" />Delete
+											</Button>
+										</form>
+									{/if}
+								</div>
+							{/each}
+						{/if}
+					</Card.Content>
+				</Card.Root>
+
+				<Card.Root>
+					<Card.Header>
+						<Card.Title class="text-base">Async batch jobs ({data.jobs.length})</Card.Title>
+						<Card.Description>Submit large PDF reads or image batches via <code>POST /api/v1/ai/jobs</code> or <code>yoal ai jobs create</code>.</Card.Description>
+					</Card.Header>
+					<Card.Content class="space-y-2">
+						{#if data.jobs.length === 0}
+							<p class="text-sm text-muted-foreground">No async AI jobs submitted yet.</p>
+						{:else}
+							{#each data.jobs as job (job.id)}
+								<div class="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
+									<div class="space-y-1">
+										<div class="flex items-center gap-2 font-medium">
+											<code>{job.id}</code>
+											<Badge variant="outline">{job.task} · {job.model}</Badge>
+											<Badge variant={job.status === 'completed' ? 'default' : 'secondary'}>{job.status}</Badge>
+										</div>
+										<div class="text-xs text-muted-foreground">
+											Progress: {job.completedItems}/{job.totalItems} ok{job.failedItems > 0 ? ` (${job.failedItems} failed)` : ''}
+										</div>
+									</div>
 								</div>
 							{/each}
 						{/if}

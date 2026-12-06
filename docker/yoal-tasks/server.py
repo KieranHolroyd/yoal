@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFilter
 
 MODEL_DIR = Path(os.environ.get("YOAL_MODEL_DIR", "/models/default"))
 MODEL_NAME = os.environ.get("YOAL_MODEL_NAME", MODEL_DIR.name)
@@ -214,10 +214,141 @@ def raster_pdf_bytes(raw_bytes: bytes, max_pages: int = 50, scale: float = 2.0) 
     return {"pages": out, "usage": {"pages": len(out)}}
 
 
+def _iou(a: list[float], b: list[float]) -> float:
+    x0 = max(a[0], b[0])
+    y0 = max(a[1], b[1])
+    x1 = min(a[2], b[2])
+    y1 = min(a[3], b[3])
+    inter = max(0.0, x1 - x0) * max(0.0, y1 - y0)
+    if inter <= 0.0:
+        return 0.0
+    area_a = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1])
+    area_b = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+    return inter / max(1e-6, area_a + area_b - inter)
+
+
+class DetectImageHead:
+    """Generic ONNX YOLO-style object/region detector (docs/AI.md §9.2, N4)."""
+
+    def __init__(self, manifest: dict[str, Any]) -> None:
+        import onnxruntime as ort
+
+        model_path = MODEL_DIR / manifest["modelFile"]
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = CPU_THREADS
+        opts.inter_op_num_threads = 1
+        self.sess = ort.InferenceSession(str(model_path), sess_options=opts, providers=["CPUExecutionProvider"])
+        self.input_name = self.sess.get_inputs()[0].name
+        self.input_size = tuple(manifest.get("inputSize", [640, 640]))
+        self.labels: list[str] = list(manifest.get("labels", ["object"]))
+        self.default_threshold = float(manifest.get("defaultThreshold", 0.45))
+        self.iou_threshold = float(manifest.get("iouThreshold", 0.45))
+
+    def run(
+        self,
+        image_bytes: bytes,
+        threshold: float | None = None,
+        labels_filter: list[str] | None = None,
+    ) -> dict[str, Any]:
+        orig = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        orig_w, orig_h = orig.size
+        in_w, in_h = self.input_size[0], self.input_size[1]
+        resized = orig.resize((in_w, in_h), Image.BILINEAR)
+        arr = np.asarray(resized, dtype=np.float32) / 255.0
+        arr = np.transpose(arr, (2, 0, 1))[None, ...]
+
+        raw = np.asarray(self.sess.run(None, {self.input_name: arr})[0], dtype=np.float32)
+        if raw.ndim == 3:
+            raw = raw[0]
+        # YOLOv8 exports [4 + num_classes, N]; transpose to [N, 4 + num_classes]
+        if raw.ndim == 2 and raw.shape[0] < raw.shape[1] and raw.shape[0] == 4 + len(self.labels):
+            raw = raw.T
+
+        cutoff = self.default_threshold if threshold is None else float(threshold)
+        allowed = set(labels_filter) if labels_filter else None
+        scale_x = orig_w / float(in_w)
+        scale_y = orig_h / float(in_h)
+
+        candidates: list[dict[str, Any]] = []
+        for row in raw:
+            if row.shape[0] < 5:
+                continue
+            cx, cy, bw, bh = float(row[0]), float(row[1]), float(row[2]), float(row[3])
+            cls_scores = row[4:]
+            cls_idx = int(np.argmax(cls_scores))
+            score = float(cls_scores[cls_idx])
+            if score < cutoff:
+                continue
+            label = self.labels[cls_idx] if cls_idx < len(self.labels) else f"class_{cls_idx}"
+            if allowed is not None and label not in allowed:
+                continue
+            x0 = max(0.0, (cx - bw / 2.0) * scale_x)
+            y0 = max(0.0, (cy - bh / 2.0) * scale_y)
+            x1 = min(float(orig_w), (cx + bw / 2.0) * scale_x)
+            y1 = min(float(orig_h), (cy + bh / 2.0) * scale_y)
+            if x1 <= x0 or y1 <= y0:
+                continue
+            candidates.append(
+                {
+                    "label": label,
+                    "score": round(score, 4),
+                    "box": [round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)],
+                }
+            )
+
+        candidates.sort(key=lambda d: d["score"], reverse=True)
+        kept: list[dict[str, Any]] = []
+        for cand in candidates:
+            if all(_iou(cand["box"], prev["box"]) < self.iou_threshold for prev in kept):
+                kept.append(cand)
+        return {"model": MODEL_NAME, "width": orig_w, "height": orig_h, "detections": kept}
+
+
+def redact_image_bytes(
+    image_bytes: bytes,
+    boxes: list[list[float]],
+    mode: str = "blur",
+    radius: int = 18,
+    out_format: str = "PNG",
+) -> tuple[bytes, str]:
+    """Redact detected or supplied regions strictly inside the sandboxed container (Q5)."""
+    img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    w, h = img.size
+    for box in boxes:
+        if len(box) != 4:
+            continue
+        x0 = max(0, min(w, int(round(box[0]))))
+        y0 = max(0, min(h, int(round(box[1]))))
+        x1 = max(0, min(w, int(round(box[2]))))
+        y1 = max(0, min(h, int(round(box[3]))))
+        if x1 <= x0 or y1 <= y0:
+            continue
+        region = img.crop((x0, y0, x1, y1))
+        if mode == "solid":
+            draw = ImageDraw.Draw(img)
+            draw.rectangle([x0, y0, x1, y1], fill=(0, 0, 0))
+        elif mode == "pixelate":
+            px = max(2, min(radius, 48))
+            small_w = max(1, (x1 - x0) // px)
+            small_h = max(1, (y1 - y0) // px)
+            pixelated = region.resize((small_w, small_h), Image.BILINEAR).resize((x1 - x0, y1 - y0), Image.NEAREST)
+            img.paste(pixelated, (x0, y0))
+        else:
+            blurred = region.filter(ImageFilter.GaussianBlur(radius=max(1, min(radius, 64))))
+            img.paste(blurred, (x0, y0))
+
+    buf = io.BytesIO()
+    fmt = "JPEG" if out_format.upper() in ("JPG", "JPEG") else "PNG"
+    img.save(buf, format=fmt)
+    return buf.getvalue(), ("image/jpeg" if fmt == "JPEG" else "image/png")
+
+
 MANIFEST = load_manifest()
 HEAD_KIND = str(MANIFEST.get("head", ""))
 if HEAD_KIND == "classify-image":
     HEAD: Any = ClassifyImageHead(MANIFEST)
+elif HEAD_KIND == "detect-image":
+    HEAD = DetectImageHead(MANIFEST)
 elif HEAD_KIND == "ocr":
     HEAD = OcrHead(MANIFEST)
 elif HEAD_KIND == "speak":
@@ -291,6 +422,53 @@ class Handler(BaseHTTPRequestHandler):
                     raw_bytes = base64.b64decode(data["data"])
                     threshold = data.get("threshold")
                 self._send_json(200, HEAD.run(raw_bytes, threshold=threshold))
+                return
+
+            if self.path == "/tasks/detect-image":
+                if HEAD_KIND != "detect-image":
+                    self._send_json(400, {"error": f"Server head is {HEAD_KIND}, not detect-image"})
+                    return
+                threshold = None
+                labels_filter = None
+                raw_bytes = body
+                if ctype == "application/json":
+                    data = json.loads(body.decode("utf-8"))
+                    raw_bytes = base64.b64decode(data["data"])
+                    threshold = data.get("threshold")
+                    labels_filter = data.get("labels")
+                self._send_json(200, HEAD.run(raw_bytes, threshold=threshold, labels_filter=labels_filter))
+                return
+
+            if self.path == "/tasks/redact-image":
+                data = json.loads(body.decode("utf-8"))
+                raw_bytes = base64.b64decode(data["data"])
+                boxes = data.get("boxes")
+                if boxes is None:
+                    if HEAD_KIND != "detect-image":
+                        self._send_json(
+                            400,
+                            {"error": "Provide explicit boxes or route /tasks/redact-image to a detect-image head"},
+                        )
+                        return
+                    det = HEAD.run(
+                        raw_bytes,
+                        threshold=data.get("threshold"),
+                        labels_filter=data.get("labels"),
+                    )
+                    boxes = [d["box"] for d in det["detections"]]
+                redacted, out_mime = redact_image_bytes(
+                    raw_bytes,
+                    boxes=boxes,
+                    mode=str(data.get("mode", "blur")),
+                    radius=int(data.get("radius", 18)),
+                    out_format=str(data.get("format", "PNG")),
+                )
+                self.send_response(200)
+                self.send_header("Content-Type", out_mime)
+                self.send_header("X-Yoal-Redacted-Count", str(len(boxes)))
+                self.send_header("Content-Length", str(len(redacted)))
+                self.end_headers()
+                self.wfile.write(redacted)
                 return
 
             if self.path == "/tasks/ocr":

@@ -363,4 +363,135 @@ describe('AiService lifecycle (N1)', () => {
 		expect(h.core.ai.providers.listProviders(h.admin)).toEqual([]);
 		expect(h.core.ai.providers.listAliases(h.admin)).toEqual([]);
 	});
+
+	test('N4 policies (nearest-wins inheritance), async JSONL jobs, and storage-event upload rules with quarantine/staging', async () => {
+		// 1. Policies: org default (flag) overridden by key policy (block)
+		const minted = h.core.ai.gateway.createKey(h.admin, { name: 'n4-policy-key' });
+		const orgPol = h.core.ai.products.createPolicy(h.admin, {
+			name: 'org-default',
+			scope: 'org',
+			moderation: { input: 'flag', model: 'yoal/nsfw', threshold: 0.75 },
+			logging: 'metadata',
+			maxImages: 6,
+		});
+		const keyPol = h.core.ai.products.createPolicy(h.admin, {
+			name: 'strict-key',
+			scope: 'key',
+			targetId: minted.accessKey.id,
+			moderation: { input: 'block', model: 'yoal/nsfw', threshold: 0.6 },
+			logging: 'off',
+			maxImages: 4,
+		});
+		expect(orgPol.id.startsWith('aip_')).toBe(true);
+		expect(keyPol.id.startsWith('aip_')).toBe(true);
+
+		const desired = h.core.ai.gateway.desiredForNode('nod_warm', true)!;
+		const projectedKey = desired.keys.find((k) => k.id === minted.accessKey.id);
+		expect(projectedKey?.policy?.moderation.input).toBe('block');
+		expect(projectedKey?.policy?.moderation.threshold).toBe(0.6);
+		expect(projectedKey?.policy?.maxImages).toBe(4);
+
+		// 2. Async AI batch job -> JSONL output
+		const job = h.core.ai.products.createJob(h.admin, {
+			task: 'read',
+			model: 'pp-ocrv5',
+			inputs: [
+				{ object: 'yoal://media/docs/a.pdf', customId: 'doc-a' },
+				{ object: 'yoal://media/docs/b.pdf', customId: 'doc-b' },
+			],
+		});
+		expect(job.id.startsWith('aij_')).toBe(true);
+		expect(job.status).toBe('queued');
+
+		const completed = await h.core.ai.products.executeJob(job.id, async (item) => {
+			if (item.input.customId === 'doc-b') throw new Error('corrupt pdf');
+			return { pages: [{ index: 1, text: 'Invoice #42' }], usage: { pages: 1 } };
+		});
+		expect(completed.status).toBe('completed');
+		expect(completed.completedItems).toBe(1);
+		expect(completed.failedItems).toBe(1);
+		const jsonlLines = completed.resultsJsonl!.split('\n').map((l) => JSON.parse(l) as { custom_id: string; ok: boolean });
+		expect(jsonlLines).toHaveLength(2);
+		expect(jsonlLines[0]!.ok).toBe(true);
+		expect(jsonlLines[1]!.ok).toBe(false);
+
+		// 3. Storage-event AI upload rule: ETag dedupe, sidecar, quarantine (flagged) & staging->approve promotion (clean)
+		const now = Date.now();
+		h.core.ctx.sqlite.run(
+			`INSERT INTO storage_instances (id, org_id, name, engine, version, node_id, host_port, memory_mb, cpus, storage_mb, status, root_access_key, root_secret, created_by, created_at, updated_at)
+			 VALUES ('str_test1', 'org_1', 'media-s3', 'rustfs', '1.0', 'nod_warm', 19001, 512, 1, 10240, 'running', 'admin', 'sealed', 'usr_admin', ?, ?)`,
+			[now, now],
+		);
+		const rule = h.core.ai.products.createUploadRule(h.admin, {
+			name: 'moderate-staging',
+			storage: 'media-s3',
+			bucket: 'uploads',
+			prefix: 'staging/',
+			action: 'moderate',
+			model: 'yoal/nsfw',
+			quarantinePrefix: 'quarantine/',
+			approvePrefix: 'public/',
+		});
+		expect(rule.id.startsWith('aiur_')).toBe(true);
+		expect(h.core.ai.products.watchedBuckets('str_test1').has('uploads')).toBe(true);
+
+		// Sidecar and destination prefixes must be ignored (no infinite loops)
+		expect(h.core.ai.products.onStorageObjectCreated('str_test1', 'uploads', 'staging/a.jpg.yoal-ai.json', 'e0')).toEqual([]);
+		expect(h.core.ai.products.onStorageObjectCreated('str_test1', 'uploads', 'quarantine/bad.jpg', 'e1')).toEqual([]);
+
+		// Same object + same ETag deduplicates to exactly 1 queued run
+		const runIds1 = h.core.ai.products.onStorageObjectCreated('str_test1', 'uploads', 'staging/bad.jpg', 'etag-bad');
+		const runIdsDup = h.core.ai.products.onStorageObjectCreated('str_test1', 'uploads', 'staging/bad.jpg', 'etag-bad');
+		expect(runIds1).toHaveLength(1);
+		expect(runIdsDup).toHaveLength(0);
+
+		const runIdsGood = h.core.ai.products.onStorageObjectCreated('str_test1', 'uploads', 'staging/good.jpg', 'etag-good');
+		expect(runIdsGood).toHaveLength(1);
+
+		const moves: Array<[string, string]> = [];
+		const sidecars = new Map<string, Record<string, unknown>>();
+		const tags = new Map<string, Record<string, string>>();
+		const fakeS3 = {
+			async getObjectBytes() {
+				return { bytes: new Uint8Array([1, 2, 3]), mime: 'image/jpeg' };
+			},
+			async putObjectJson(_b: string, key: string, payload: Record<string, unknown>) {
+				sidecars.set(key, payload);
+			},
+			async tagObject(_b: string, key: string, t: Record<string, string>) {
+				tags.set(key, t);
+			},
+			async moveObject(_b: string, from: string, to: string) {
+				moves.push([from, to]);
+			},
+		};
+
+		const badRun = await h.core.ai.products.executeUploadRun(runIds1[0]!, fakeS3, async () => ({
+			results: [{ flagged: true, categories: { sexual: true } }],
+		}));
+		expect(badRun.status).toBe('completed');
+		expect(badRun.flagged).toBe(true);
+		expect(badRun.movedToKey).toBe('quarantine/bad.jpg');
+		expect(badRun.sidecarKey).toBe('quarantine/bad.jpg.yoal-ai.json');
+		expect(sidecars.has('quarantine/bad.jpg.yoal-ai.json')).toBe(true);
+		expect(tags.get('staging/bad.jpg')?.['yoal-ai-status']).toBe('flagged');
+
+		const goodRun = await h.core.ai.products.executeUploadRun(runIdsGood[0]!, fakeS3, async () => ({
+			results: [{ flagged: false, categories: { sexual: false } }],
+		}));
+		expect(goodRun.status).toBe('completed');
+		expect(goodRun.flagged).toBe(false);
+		expect(goodRun.movedToKey).toBe('public/good.jpg');
+		expect(goodRun.sidecarKey).toBe('public/good.jpg.yoal-ai.json');
+		expect(moves).toEqual([
+			['staging/bad.jpg', 'quarantine/bad.jpg'],
+			['staging/good.jpg', 'public/good.jpg'],
+		]);
+
+		// Cleanup
+		h.core.ai.products.deleteUploadRule(h.admin, rule.id);
+		h.core.ai.products.deletePolicy(h.admin, keyPol.id);
+		h.core.ai.products.deletePolicy(h.admin, orgPol.id);
+		h.core.ai.gateway.revokeKey(h.admin, minted.accessKey.id);
+	});
 });

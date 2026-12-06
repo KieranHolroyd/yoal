@@ -28,7 +28,7 @@ export const aiTasks = [
 ] as const;
 export type AiTask = (typeof aiTasks)[number];
 
-export const aiEngines = ['vllm', 'llama.cpp', 'tei', 'yoal-tasks', 'whisper', 'custom'] as const;
+export const aiEngines = ['vllm', 'llama.cpp', 'tei', 'yoal-tasks', 'yoal-tasks-docling', 'whisper', 'custom'] as const;
 export type AiEngineId = (typeof aiEngines)[number];
 
 export const aiFormats = ['safetensors', 'gguf', 'onnx', 'ctranslate2'] as const;

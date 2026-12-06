@@ -79,6 +79,38 @@ export interface AiAliasView {
 	timeoutMs: number | null;
 }
 
+export interface AiPolicyView {
+	id: string;
+	name: string;
+	scope: string;
+	targetId: string | null;
+	moderation: { input: string; output: string; model: string; threshold: number };
+	logging: string;
+}
+
+export interface AiJobView {
+	id: string;
+	task: string;
+	model: string;
+	status: string;
+	totalItems: number;
+	completedItems: number;
+	failedItems: number;
+}
+
+export interface AiUploadRuleView {
+	id: string;
+	name: string;
+	storageName: string;
+	bucket: string;
+	prefix: string | null;
+	action: string;
+	model: string;
+	quarantinePrefix: string | null;
+	approvePrefix: string | null;
+	enabled: boolean;
+}
+
 export interface AiUsageSummaryView {
 	totals: {
 		requests: number;

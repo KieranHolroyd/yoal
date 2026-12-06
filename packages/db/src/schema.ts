@@ -4218,3 +4218,112 @@ export const aiAliases = sqliteTable(
 		index('ai_aliases_org_idx').on(t.orgId),
 	],
 );
+
+/** AI moderation, logging & request-size policies (`aip_`, 0154, AI17). */
+export const aiPolicies = sqliteTable(
+	'ai_policies',
+	{
+		id: text('id').primaryKey(),
+		orgId: text('org_id').notNull(),
+		name: text('name').notNull(),
+		scope: text('scope', { enum: ['org', 'project', 'key'] }).notNull(),
+		targetId: text('target_id'),
+		moderationJson: text('moderation_json')
+			.notNull()
+			.default('{"input":"off","output":"off","model":"yoal/nsfw","threshold":0.7}'),
+		logging: text('logging', { enum: ['off', 'metadata', 'full'] }).notNull().default('off'),
+		maxRequestBytes: integer('max_request_bytes').notNull().default(20 * 1024 * 1024),
+		maxImages: integer('max_images').notNull().default(10),
+		maxPdfPages: integer('max_pdf_pages').notNull().default(50),
+		createdBy: text('created_by').notNull(),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [index('ai_policies_org_scope_idx').on(t.orgId, t.scope, t.targetId)],
+);
+
+/** Async AI batch jobs (`/v1/jobs`, `aij_`, 0154, AI23). */
+export const aiJobs = sqliteTable(
+	'ai_jobs',
+	{
+		id: text('id').primaryKey(),
+		orgId: text('org_id').notNull(),
+		projectId: text('project_id'),
+		task: text('task', { enum: ['moderate', 'read', 'detect', 'transcribe'] }).notNull(),
+		model: text('model').notNull(),
+		inputsJson: text('inputs_json').notNull(),
+		optionsJson: text('options_json').notNull().default('{}'),
+		outputPrefix: text('output_prefix'),
+		status: text('status', { enum: ['queued', 'running', 'completed', 'failed', 'cancelled'] })
+			.notNull()
+			.default('queued'),
+		totalItems: integer('total_items').notNull().default(0),
+		completedItems: integer('completed_items').notNull().default(0),
+		failedItems: integer('failed_items').notNull().default(0),
+		resultsJsonl: text('results_jsonl'),
+		error: text('error'),
+		createdBy: text('created_by').notNull(),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		startedAt: integer('started_at'),
+		finishedAt: integer('finished_at'),
+	},
+	(t) => [
+		index('ai_jobs_org_created_idx').on(t.orgId, t.createdAt),
+		index('ai_jobs_status_idx').on(t.status, t.createdAt),
+	],
+);
+
+/** Storage-event AI upload rules (`aiur_`, 0154, AI24). */
+export const aiUploadRules = sqliteTable(
+	'ai_upload_rules',
+	{
+		id: text('id').primaryKey(),
+		orgId: text('org_id').notNull(),
+		name: text('name').notNull(),
+		storageId: text('storage_id').notNull(),
+		storageName: text('storage_name').notNull(),
+		bucket: text('bucket').notNull(),
+		prefix: text('prefix'),
+		suffix: text('suffix'),
+		action: text('action', { enum: ['moderate', 'read', 'detect'] }).notNull(),
+		model: text('model').notNull(),
+		writeSidecar: integer('write_sidecar', { mode: 'boolean' }).notNull().default(true),
+		writeTags: integer('write_tags', { mode: 'boolean' }).notNull().default(true),
+		quarantinePrefix: text('quarantine_prefix'),
+		approvePrefix: text('approve_prefix'),
+		threshold: real('threshold').notNull().default(0.7),
+		enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+		createdBy: text('created_by').notNull(),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [
+		uniqueIndex('ai_upload_rules_org_name_idx').on(t.orgId, t.name),
+		index('ai_upload_rules_storage_idx').on(t.storageId, t.bucket),
+	],
+);
+
+/** Deduplicated storage-event AI execution log (`aiurn_`, 0154, AI24). */
+export const aiUploadRuns = sqliteTable(
+	'ai_upload_runs',
+	{
+		id: text('id').primaryKey(),
+		ruleId: text('rule_id').notNull(),
+		orgId: text('org_id').notNull(),
+		bucket: text('bucket').notNull(),
+		objectKey: text('object_key').notNull(),
+		etag: text('etag').notNull(),
+		status: text('status', { enum: ['queued', 'completed', 'failed'] }).notNull().default('queued'),
+		flagged: integer('flagged', { mode: 'boolean' }),
+		sidecarKey: text('sidecar_key'),
+		movedToKey: text('moved_to_key'),
+		resultJson: text('result_json'),
+		error: text('error'),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		finishedAt: integer('finished_at'),
+	},
+	(t) => [
+		uniqueIndex('ai_upload_runs_dedupe_idx').on(t.ruleId, t.objectKey, t.etag),
+		index('ai_upload_runs_org_idx').on(t.orgId, t.createdAt),
+	],
+);

@@ -2,16 +2,22 @@ import { fail } from '@sveltejs/kit';
 import {
 	aiAliasCreateSchema,
 	aiKeyCreateSchema,
+	aiPolicyCreateSchema,
 	aiProviderCreateSchema,
 	aiServerCreateSchema,
+	aiUploadRuleCreateSchema,
 	hasPermission,
 	type AiAliasView,
 	type AiCatalogueEntryView,
+	type AiJobView,
 	type AiKeyView,
 	type AiModelView,
+	type AiPolicyView,
 	type AiProviderView,
 	type AiServerView,
 	type AiSharedModelView,
+	type AiUploadRuleView,
+	type AiUploadRunView,
 	type AiUsageSummaryView
 } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
@@ -20,8 +26,8 @@ import { failStatus, formString, toFormFailure } from '../_lib/errors.js';
 import { fieldErrorsFrom, optionalNumber } from '../databases/_lib/forms.server.js';
 import type { Actions, PageServerLoad } from './$types';
 
-type AiTab = 'servers' | 'models' | 'providers' | 'aliases' | 'keys' | 'usage' | 'playground';
-const VALID_TABS = new Set<AiTab>(['servers', 'models', 'providers', 'aliases', 'keys', 'usage', 'playground']);
+type AiTab = 'servers' | 'models' | 'providers' | 'aliases' | 'policies' | 'jobs' | 'keys' | 'usage' | 'playground';
+const VALID_TABS = new Set<AiTab>(['servers', 'models', 'providers', 'aliases', 'policies', 'jobs', 'keys', 'usage', 'playground']);
 
 /** AI models, model servers, gateway keys, usage and playground (docs/AI.md N1–N2). */
 export const load: PageServerLoad = ({ locals, url }) => {
@@ -35,6 +41,10 @@ export const load: PageServerLoad = ({ locals, url }) => {
 	let shared: AiSharedModelView[] = [];
 	let providers: AiProviderView[] = [];
 	let aliases: AiAliasView[] = [];
+	let policies: AiPolicyView[] = [];
+	let jobs: AiJobView[] = [];
+	let uploadRules: AiUploadRuleView[] = [];
+	let uploadRuns: AiUploadRunView[] = [];
 	let keys: AiKeyView[] = [];
 	let usage: AiUsageSummaryView | null = null;
 	let denied = false;
@@ -46,6 +56,10 @@ export const load: PageServerLoad = ({ locals, url }) => {
 		shared = core.ai.gateway.listSharedModels(principal);
 		providers = core.ai.providers.listProviders(principal);
 		aliases = core.ai.providers.listAliases(principal);
+		policies = core.ai.products.listPolicies(principal);
+		jobs = core.ai.products.listJobs(principal);
+		uploadRules = core.ai.products.listUploadRules(principal);
+		uploadRuns = core.ai.products.listUploadRuns(principal);
 		keys = core.ai.gateway.listKeys(principal);
 		usage = core.ai.gateway.queryUsage(principal);
 	} catch {
@@ -70,6 +84,10 @@ export const load: PageServerLoad = ({ locals, url }) => {
 		shared,
 		providers,
 		aliases,
+		policies,
+		jobs,
+		uploadRules,
+		uploadRuns,
 		keys,
 		usage,
 		projects,
@@ -285,6 +303,86 @@ export const actions: Actions = {
 		try {
 			core.ai.providers.deleteAlias(principal, id);
 			return { ok: true, message: 'Deleted alias.' };
+		} catch (error) {
+			return fail(failStatus(error), toFormFailure(error));
+		}
+	},
+
+	createPolicy: async ({ request, locals }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const name = formString(data, 'name');
+		const rawScope = formString(data, 'scope');
+		const scope = rawScope === 'key' || rawScope === 'project' ? rawScope : ('org' as const);
+		const targetId = formString(data, 'targetId') || null;
+		const rawInputMod = formString(data, 'moderationInput');
+		const modInput = rawInputMod === 'block' || rawInputMod === 'flag' ? rawInputMod : ('off' as const);
+		const modModel = formString(data, 'moderationModel') || 'yoal/nsfw';
+		const rawLog = formString(data, 'logging');
+		const logging = rawLog === 'metadata' || rawLog === 'full' ? rawLog : ('off' as const);
+		const input = {
+			name,
+			scope,
+			targetId,
+			moderation: { input: modInput, model: modModel },
+			logging
+		};
+		const parsed = aiPolicyCreateSchema.safeParse(input);
+		if (!parsed.success) {
+			return fail(400, { message: 'Check the policy fields.', fieldErrors: fieldErrorsFrom(parsed.error.issues) });
+		}
+		try {
+			core.ai.products.createPolicy(principal, parsed.data);
+			return { ok: true, message: `Created AI policy "${name}".` };
+		} catch (error) {
+			return fail(failStatus(error), toFormFailure(error));
+		}
+	},
+
+	deletePolicy: async ({ request, locals }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const id = formString(data, 'id');
+		try {
+			core.ai.products.deletePolicy(principal, id);
+			return { ok: true, message: 'Deleted policy.' };
+		} catch (error) {
+			return fail(failStatus(error), toFormFailure(error));
+		}
+	},
+
+	createUploadRule: async ({ request, locals }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const name = formString(data, 'name');
+		const storage = formString(data, 'storage');
+		const bucket = formString(data, 'bucket');
+		const prefix = formString(data, 'prefix') || undefined;
+		const rawAction = formString(data, 'action');
+		const action = rawAction === 'read' || rawAction === 'detect' ? rawAction : ('moderate' as const);
+		const model = formString(data, 'model') || 'yoal/nsfw';
+		const quarantinePrefix = formString(data, 'quarantinePrefix') || null;
+		const approvePrefix = formString(data, 'approvePrefix') || null;
+		const input = { name, storage, bucket, prefix, action, model, quarantinePrefix, approvePrefix };
+		const parsed = aiUploadRuleCreateSchema.safeParse(input);
+		if (!parsed.success) {
+			return fail(400, { message: 'Check the upload rule fields.', fieldErrors: fieldErrorsFrom(parsed.error.issues) });
+		}
+		try {
+			core.ai.products.createUploadRule(principal, parsed.data);
+			return { ok: true, message: `Created upload rule "${name}".` };
+		} catch (error) {
+			return fail(failStatus(error), toFormFailure(error));
+		}
+	},
+
+	deleteUploadRule: async ({ request, locals }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const id = formString(data, 'id');
+		try {
+			core.ai.products.deleteUploadRule(principal, id);
+			return { ok: true, message: 'Deleted upload rule.' };
 		} catch (error) {
 			return fail(failStatus(error), toFormFailure(error));
 		}

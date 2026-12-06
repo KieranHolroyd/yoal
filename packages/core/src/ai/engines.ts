@@ -326,8 +326,43 @@ const customDriver: InferenceEngineDriver = {
 	},
 };
 
+const yoalTasksDoclingDriver: InferenceEngineDriver = {
+	id: 'yoal-tasks-docling',
+	tasks: ['read'],
+	devices: ['cpu', 'nvidia'],
+	formats: ['safetensors', 'onnx'],
+	protocol: 'yoal-tasks',
+	defaultVersion: '0.1',
+	containerPort: 8000,
+	readinessPath: '/healthz',
+	nativePaths: ['/healthz', '/metrics', '/tasks/ocr'],
+	deniedAdminPaths: [],
+	image(version, _device) {
+		return `ghcr.io/kieranholroyd/yoal-tasks-docling:${version}`;
+	},
+	render(ctx) {
+		return {
+			image: this.image(ctx.engineVersion, ctx.device),
+			containerPort: this.containerPort,
+			readinessPath: this.readinessPath,
+			args: [],
+			env: {
+				YOAL_MODEL_DIR: ctx.modelDir,
+				YOAL_MODEL_NAME: ctx.modelName,
+				YOAL_CPU_THREADS: String(threadsFor(ctx)),
+				YOAL_PORT: String(this.containerPort),
+				OMP_NUM_THREADS: String(threadsFor(ctx)),
+				HF_HUB_OFFLINE: '1',
+				TRANSFORMERS_OFFLINE: '1',
+			},
+			shmSizeMb: 256,
+		};
+	},
+};
+
 export const aiEngineDrivers: Record<AiEngineId, InferenceEngineDriver> = {
 	'yoal-tasks': yoalTasksDriver,
+	'yoal-tasks-docling': yoalTasksDoclingDriver,
 	'llama.cpp': llamaCppDriver,
 	tei: teiDriver,
 	whisper: whisperDriver,

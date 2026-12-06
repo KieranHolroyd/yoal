@@ -46,6 +46,7 @@ import { CoreError, ForbiddenError, NotFoundError, ValidationError } from '../er
 import type { ProjectRow } from '../projects.ts';
 import { newId, parseJson, sha256Hex } from '../util.ts';
 import { computeManifestHash, getEngineDriver } from './engines.ts';
+import type { AiProductService } from './products.ts';
 import type { AiProviderService } from './providers.ts';
 
 interface AccessKeyJoinedRow {
@@ -78,6 +79,7 @@ export class AiGatewayService {
 	constructor(
 		private readonly ctx: CoreContext,
 		private readonly providers?: AiProviderService,
+		private readonly products?: AiProductService,
 	) {}
 
 	gatewayBaseUrl(): string {
@@ -933,6 +935,7 @@ export class AiGatewayService {
 			const lim = limitsById.get(row.id);
 			if (!lim) continue;
 			const spend = spendByKey.get(row.id);
+			const policy = this.products?.effectivePolicyForKey(row.org_id, lim.projectId, row.id);
 			keys.push({
 				id: row.id,
 				orgId: row.org_id,
@@ -951,6 +954,7 @@ export class AiGatewayService {
 					dailyRequestBudget: lim.dailyRequestBudget,
 					maxRequestBytes: lim.maxRequestBytes,
 				},
+				...(policy ? { policy } : {}),
 				spentTokensToday: spend?.dayTokens ?? 0,
 				spentTokensMonth: spend?.monthTokens ?? 0,
 				spentRequestsToday: spend?.dayReqs ?? 0,

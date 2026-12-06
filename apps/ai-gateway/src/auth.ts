@@ -4,6 +4,7 @@ import {
 	aiKeyLimitsSchema,
 	type AiGatewayDesired,
 	type AiGatewayKey,
+	type AiGatewayPolicy,
 	type AiKeyLimits,
 } from '@yoal/contracts';
 
@@ -14,6 +15,7 @@ export interface AuthenticatedCaller {
 	keyId: string | null;
 	models: readonly string[];
 	limits: AiKeyLimits;
+	policy?: AiGatewayPolicy;
 	spentTokensToday: number;
 	spentTokensMonth: number;
 	spentRequestsToday: number;
@@ -91,6 +93,7 @@ export class GatewayAuthIndex {
 				keyId: key.id,
 				models: key.models,
 				limits: key.limits,
+				...(key.policy ? { policy: key.policy } : {}),
 				spentTokensToday: key.spentTokensToday,
 				spentTokensMonth: key.spentTokensMonth,
 				spentRequestsToday: key.spentRequestsToday,

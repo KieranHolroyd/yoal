@@ -1,6 +1,7 @@
 import * as z from 'zod';
 import { aiEngines, aiProtocols, aiTasks, type AiEngineId, type AiEngineProtocol, type AiTask } from './ai.ts';
 import { aiGatewayAliasSchema, aiGatewayProviderSchema } from './ai-providers.ts';
+import { aiGatewayPolicySchema } from './ai-products.ts';
 
 /**
  * AI Gateway contracts: desired state pushed to `ingress` nodes, `yoal_ai_` keys,
@@ -98,6 +99,8 @@ export const aiGatewayKeySchema = z.object({
 	allowedCidrs: z.array(z.string()).default([]),
 	expiresAt: z.number().int().nullable(),
 	limits: aiKeyLimitsSchema,
+	/** Effective resolved policy (nearest wins: key → project → org, AI17). */
+	policy: aiGatewayPolicySchema.optional(),
 	/** Tokens already spent today/this month, reconciled from `ai_usage_hourly`. */
 	spentTokensToday: z.number().int().nonnegative().default(0),
 	spentTokensMonth: z.number().int().nonnegative().default(0),
