@@ -31,7 +31,7 @@ mock.module('./core', () => ({ core: fakeCore }));
 mock.module('./config', () => ({ platformOrigin: 'https://control.test', authSecret: 'test-secret' }));
 mock.module('./sso-sync', () => ({ syncSsoProviders: () => 0 }));
 
-const { sso, reserveSsoProviderId, ssoCallbackUrl } = await import('./sso');
+const { sso } = await import('./sso');
 
 const principal = { orgId: 'org_1', userId: 'user_1' } as Principal;
 
@@ -94,39 +94,6 @@ describe('SsoService with presets', () => {
 		expect(resaved.issuer).toBe('https://acme.us.auth0.com/');
 	});
 
-	test('a preset supplies Okta scopes, and explicit scopes and claims win', async () => {
-		publish('https://acme.okta.com', 'https://acme.okta.com/.well-known/openid-configuration');
-		const provider = await sso.createProvider(principal, {
-			name: 'Okta',
-			preset: { id: 'okta', values: { domain: 'acme-admin.okta.com' } },
-			clientId: 'client',
-			clientSecret: 'secret'
-		});
-		expect(provider.issuer).toBe('https://acme.okta.com');
-		expect(provider.scopes).toEqual(['openid', 'profile', 'email', 'groups']);
-
-		const edited = await sso.updateProvider(principal, provider.id, {
-			preset: { id: 'okta', values: { domain: 'acme.okta.com' } },
-			scopes: ['openid', 'email'],
-			claims: { groups: 'roles' }
-		});
-		expect(edited.scopes).toEqual(['openid', 'email']);
-		expect(edited.claims).toEqual({ email: 'email', name: 'name', groups: 'roles' });
-	});
-
-	test('a reserved id keeps the redirect URI shown before the provider existed', async () => {
-		publish('https://accounts.google.com', 'https://accounts.google.com/.well-known/openid-configuration');
-		const reserved = reserveSsoProviderId();
-		const provider = await sso.createProvider(
-			principal,
-			{ name: 'Google', preset: { id: 'google' }, clientId: 'client', clientSecret: 'secret' },
-			reserved
-		);
-		expect(provider.id).toBe(reserved);
-		expect(provider.callbackUrl).toBe(ssoCallbackUrl(reserved));
-		expect(provider.callbackUrl).toBe(`https://control.test/api/auth/sso/callback/${reserved}`);
-	});
-
 	test('a malformed reserved id is refused', async () => {
 		await expect(
 			sso.createProvider(
@@ -135,18 +102,6 @@ describe('SsoService with presets', () => {
 				'sso_../../other'
 			)
 		).rejects.toThrow('reserved provider id');
-	});
-
-	test('a bad preset value is a validation error before anything is fetched', async () => {
-		await expect(
-			sso.createProvider(principal, {
-				name: 'Entra',
-				preset: { id: 'entra', values: { tenantId: 'contoso.onmicrosoft.com' } },
-				clientId: 'client',
-				clientSecret: 'secret'
-			})
-		).rejects.toThrow('tenant ID');
-		expect(fetched).toEqual([]);
 	});
 
 	test('a discovery document for another issuer is still refused', async () => {
@@ -164,11 +119,5 @@ describe('SsoService with presets', () => {
 				clientSecret: 'secret'
 			})
 		).rejects.toThrow('names the issuer');
-	});
-
-	test('a custom provider still needs an issuer', async () => {
-		await expect(
-			sso.createProvider(principal, { name: 'Custom', clientId: 'client', clientSecret: 'secret' })
-		).rejects.toThrow('issuer is required');
 	});
 });

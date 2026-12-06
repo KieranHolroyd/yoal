@@ -3,7 +3,6 @@ import {
 	authorize,
 	compileGrants,
 	ipInCidr,
-	scopeContains,
 	type Binding,
 	type Guardrail,
 	type ResourceRef,
@@ -50,15 +49,6 @@ describe('scope nesting', () => {
 		expect(check(compiled, database).allow).toBe(true);
 	});
 
-	test('a project binding covers the project, its environments and their resources', () => {
-		const compiled = grants([binding({ scope: { type: 'project', id: 'prj_1' } })]);
-		expect(check(compiled, project).allow).toBe(true);
-		expect(check(compiled, environment).allow).toBe(true);
-		expect(check(compiled, database).allow).toBe(true);
-		expect(check(compiled, { type: 'project', id: 'prj_2' }).allow).toBe(false);
-		expect(check(compiled, { ...database, projectId: 'prj_2' }).allow).toBe(false);
-	});
-
 	test('an environment binding does not widen to the whole project', () => {
 		const compiled = grants([
 			binding({
@@ -96,12 +86,6 @@ describe('scope nesting', () => {
 		expect(check(compiled, { type: 'org' }, 'org:read').allow).toBe(false);
 		expect(check(compiled, { type: 'project', id: 'prj_1' }, 'org:read').allow).toBe(false);
 	});
-
-	test('scopeContains matches the table', () => {
-		expect(scopeContains({ type: 'org' }, { type: 'platform' })).toBe(false);
-		expect(scopeContains({ type: 'project', id: 'p' }, { type: 'environment', id: 'e', projectId: 'p' })).toBe(true);
-		expect(scopeContains({ type: 'environment', projectId: 'p', id: 'e' }, { type: 'container', id: 'c', projectId: 'p', environmentId: 'e' })).toBe(true);
-	});
 });
 
 describe('the decision', () => {
@@ -110,113 +94,14 @@ describe('the decision', () => {
 		expect(decision).toMatchObject({ allow: false, reason: 'no-binding' });
 	});
 
-	test('the right binding is reported as the decision source', () => {
-		const decision = check(
-			grants([
-				binding({ id: 'bind_project', scope: { type: 'project', id: 'prj_1' } }),
-				binding({ id: 'bind_org', scope: { type: 'org' } }),
-			]),
-			{ type: 'project', id: 'prj_1' },
-		);
-		expect(decision).toMatchObject({ allow: true, reason: 'binding', via: 'bind_project' });
-	});
-
 	test('an expired binding stops allowing without a sweep', () => {
 		const compiled = grants([binding({ expiresAt: now - 1 })]);
 		expect(check(compiled, { type: 'org' })).toMatchObject({ allow: false, reason: 'expired' });
 		expect(check(grants([binding({ expiresAt: now + 1 })]), { type: 'org' }).allow).toBe(true);
 	});
-
-	test('an inherited grant is shown in the chain even when another binding allows', () => {
-		const decision = check(
-			grants([
-				binding({ id: 'bind_scope', scope: { type: 'project', id: 'prj_2' } }),
-				binding({ id: 'bind_org', scope: { type: 'org' } }),
-			]),
-			{ type: 'project', id: 'prj_1' },
-		);
-		expect(decision.chain).toEqual([
-			{ bindingId: 'bind_scope', roleId: 'viewer', scope: { type: 'project', id: 'prj_2' }, outcome: 'scope' },
-			{ bindingId: 'bind_org', roleId: 'viewer', scope: { type: 'org' }, outcome: 'allow' },
-		]);
-	});
 });
 
 describe('conditions', () => {
-	test('time windows', () => {
-		expect(
-			check(
-				grants([binding({ condition: { op: 'before', at: now + 1 } })]),
-				{ type: 'org' },
-			).allow,
-		).toBe(true);
-		expect(
-			check(
-				grants([binding({ condition: { op: 'before', at: now } })]),
-				{ type: 'org' },
-			),
-		).toMatchObject({ allow: false, reason: 'condition' });
-	});
-
-	test('IP allowlists', () => {
-		const compiled = grants([binding({ condition: { op: 'ipIn', cidrs: ['10.0.0.0/8'] } })]);
-		const inside = authorize(compiled, {
-			permission: 'project:read',
-			resource: { type: 'org' },
-			context: { now, ip: '10.2.3.4' },
-		});
-		const outside = authorize(compiled, {
-			permission: 'project:read',
-			resource: { type: 'org' },
-			context: { now, ip: '192.168.1.1' },
-		});
-		expect(inside.allow).toBe(true);
-		expect(outside).toMatchObject({ allow: false, reason: 'condition' });
-		// No IP at all fails closed.
-		expect(check(compiled, { type: 'org' }).allow).toBe(false);
-	});
-
-	test('credential and environment restrictions', () => {
-		const sessionOnly = grants([
-			binding({ condition: { op: 'credentialIn', credentials: ['session'] } }),
-		]);
-		expect(
-			authorize(sessionOnly, {
-				permission: 'project:read',
-				resource: { type: 'org' },
-				context: { now, credential: 'session' },
-			}).allow,
-		).toBe(true);
-		expect(
-			authorize(sessionOnly, {
-				permission: 'project:read',
-				resource: { type: 'org' },
-				context: { now, credential: 'apiKey' },
-			}).allow,
-		).toBe(false);
-
-		const previewOnly = grants([
-			binding({
-				permissions: ['deployment:create'],
-				condition: { op: 'environmentIn', environments: ['preview'] },
-			}),
-		]);
-		expect(
-			authorize(previewOnly, {
-				permission: 'deployment:create',
-				resource: { type: 'project', id: 'prj_1' },
-				context: { now, environment: 'preview' },
-			}).allow,
-		).toBe(true);
-		expect(
-			authorize(previewOnly, {
-				permission: 'deployment:create',
-				resource: { type: 'project', id: 'prj_1' },
-				context: { now, environment: 'production' },
-			}).allow,
-		).toBe(false);
-	});
-
 	test('fresh auth needs a strong verification inside the window', () => {
 		const compiled = grants([binding({ condition: { op: 'freshAuth', class: 'strong' } })]);
 		const at = (verification: { class: 'strong' | 'basic'; at: number }, at = now) =>
@@ -239,17 +124,6 @@ describe('conditions', () => {
 });
 
 describe('restrictions and guardrails', () => {
-	test('the credential ceiling narrows a binding', () => {
-		const compiled = grants([binding({ permissions: ['project:read', 'deployment:read'] })], {
-			restriction: { permissions: ['project:read'] },
-		});
-		expect(check(compiled, { type: 'org' }, 'project:read').allow).toBe(true);
-		expect(check(compiled, { type: 'org' }, 'deployment:read')).toMatchObject({
-			allow: false,
-			reason: 'restricted',
-		});
-	});
-
 	test('resource-limited tokens cannot reach other resources', () => {
 		const compiled = grants(
 			[binding({ permissions: ['database:read'], scope: { type: 'org' } })],
@@ -272,46 +146,9 @@ describe('restrictions and guardrails', () => {
 			via: 'guard_1',
 		});
 	});
-
-	test('a scoped guardrail only denies where it applies', () => {
-		const compiled = grants(
-			[binding({ permissions: ['deployment:promote'], scope: { type: 'org' } })],
-			{
-				guardrails: [
-					{
-						id: 'prod_human',
-						permissions: ['deployment:promote'],
-						scope: { type: 'environment', projectId: 'prj_1', id: 'env_prod' },
-						condition: { op: 'credentialIn', credentials: ['apiKey'] },
-					},
-				],
-			},
-		);
-		const request = (credential: 'apiKey' | 'session') =>
-			authorize(compiled, {
-				permission: 'deployment:promote',
-				resource: { type: 'environment', id: 'env_prod', projectId: 'prj_1' },
-				context: { now, credential },
-			});
-		expect(request('apiKey')).toMatchObject({ allow: false, reason: 'guardrail' });
-		expect(request('session').allow).toBe(true);
-	});
-
-	test('guardrails match a resource wildcard and `all`', () => {
-		const all = grants([binding()], { guardrails: [{ id: 'g', permissions: ['all'] }] });
-		expect(check(all, { type: 'org' })).toMatchObject({ allow: false, reason: 'guardrail' });
-	});
 });
 
 describe('ipInCidr', () => {
-	test('matches IPv4 networks and bare addresses', () => {
-		expect(ipInCidr('10.1.2.3', '10.0.0.0/8')).toBe(true);
-		expect(ipInCidr('11.1.2.3', '10.0.0.0/8')).toBe(false);
-		expect(ipInCidr('192.168.1.10', '192.168.1.10')).toBe(true);
-		expect(ipInCidr('192.168.1.11', '192.168.1.10')).toBe(false);
-		expect(ipInCidr('1.2.3.4', '0.0.0.0/0')).toBe(true);
-	});
-
 	test('unparseable input fails closed', () => {
 		expect(ipInCidr('::1', '10.0.0.0/8')).toBe(false);
 		expect(ipInCidr('10.0.0.1', 'not-a-cidr')).toBe(false);

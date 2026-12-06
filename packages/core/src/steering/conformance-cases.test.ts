@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import type { SteeringDriver } from '@yoal/contracts';
 import type { CoreContext } from '../context.ts';
 import { SteeringService } from '../ingress-service.ts';
 import { steeringConformanceCases, type SteeringConformanceSubject } from './conformance-cases.ts';

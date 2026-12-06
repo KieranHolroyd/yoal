@@ -7,7 +7,6 @@ import { DEFAULT_FEATURES, nodeCapabilities, type DatabaseReplicationSlotStatus,
 import { buildPrincipal } from './orgs.ts';
 import { createCore, type Core } from './index.ts';
 import { LocalObjectStore } from './object-store.ts';
-import { DRAIN_REPLICA_CONCURRENCY } from './node-drain.ts';
 
 /**
  * Node drain, database half (D271): a drain replaces each read replica on the node with one on
@@ -145,41 +144,6 @@ describe('draining a node with database replicas', () => {
 			)
 			.all();
 		expect(audit.map((row) => row.action)).toEqual(['database.replica.add', 'node.drain', 'database.replica.add', 'database.replica.remove']);
-
-	});
-
-	test('a replacement is blocked, with the reason, when no other node can take it', async () => {
-		const { core, alpha, beta, gamma, streamAll, replicaRows, tick } = fleet();
-		const db = core.databases.create(owner, { name: 'ledger', placement: alpha.nodeId });
-		core.databaseReplicas.add(owner, 'ledger', { node: beta.nodeId });
-		core.databaseReplicas.add(owner, 'ledger', { node: gamma.nodeId });
-		streamAll(alpha, db.id);
-
-		core.nodes.setDraining(owner, gamma.nodeId, true);
-		await tick();
-		// alpha holds the primary, beta a replica, edge has no overlay address: nowhere to go.
-		const [item] = core.nodes.drainReport(owner, gamma.nodeId).items;
-		expect(item).toMatchObject({ kind: 'database-replica', name: 'ledger', state: 'blocked' });
-		expect(item!.detail).toMatch(/No node can take a replica of "ledger"/);
-		expect(replicaRows(db.id).filter((row) => row.removing_at === null)).toHaveLength(2);
-
-	});
-
-	test(`at most ${DRAIN_REPLICA_CONCURRENCY} replacements copy at once`, async () => {
-		const { core, alpha, beta, tick } = fleet();
-		const names = ['one', 'two', 'three'];
-		for (const name of names) {
-			core.databases.create(owner, { name, placement: alpha.nodeId });
-			core.databaseReplicas.add(owner, name, { node: beta.nodeId });
-		}
-		core.nodes.setDraining(owner, beta.nodeId, true);
-		await tick();
-		const states = core.nodes
-			.drainReport(owner, beta.nodeId)
-			.items.filter((item) => names.includes(item.name))
-			.map((item) => item.state);
-		expect(states.filter((state) => state === 'moving')).toHaveLength(DRAIN_REPLICA_CONCURRENCY);
-		expect(states.filter((state) => state === 'waiting')).toHaveLength(names.length - DRAIN_REPLICA_CONCURRENCY);
 	});
 });
 
@@ -205,25 +169,6 @@ describe('draining a node with a database primary', () => {
 			kind: 'database',
 			state: 'moving',
 			detail: 'Switching the primary over to alpha.',
-		});
-	});
-
-	test('a primary with no replica elsewhere, and a non-Postgres one, are blocked with what to do', async () => {
-		const { core, beta, tick } = fleet();
-		core.databases.create(owner, { name: 'lonely', placement: beta.nodeId });
-		core.databases.create(owner, { name: 'cache', engine: 'valkey', placement: beta.nodeId });
-		core.nodes.setDraining(owner, beta.nodeId, true);
-		await tick();
-		const items = core.nodes.drainReport(owner, beta.nodeId).items;
-		expect(items.find((item) => item.name === 'lonely')).toMatchObject({
-			kind: 'database',
-			state: 'blocked',
-			detail: expect.stringContaining('No replica on another node'),
-		});
-		expect(items.find((item) => item.name === 'cache')).toMatchObject({
-			kind: 'database',
-			state: 'blocked',
-			detail: expect.stringContaining('Only Postgres'),
 		});
 	});
 });

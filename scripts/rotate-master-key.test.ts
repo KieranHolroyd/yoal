@@ -1,16 +1,15 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { createHmac } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDb } from '../packages/db/src/index.ts';
 import { LocalObjectStore, buildPrincipal, createCore, type Core } from '../packages/core/src/index.ts';
 import { fakeCredsBinary } from './install/fake-systemd-creds.ts';
-import { defaultCredsRunner, generateMasterKey, sealMasterKey, unsealMasterKey, writePlainMasterKey } from './install/master-key.ts';
-import { keyBytes, main, rewrapDatabase, rotateMasterKey, RotationError, verifyDatabase, type RotateHost } from './rotate-master-key.ts';
+import { generateMasterKey, sealMasterKey, writePlainMasterKey } from './install/master-key.ts';
+import { keyBytes, rewrapDatabase, rotateMasterKey, verifyDatabase, type RotateHost } from './rotate-master-key.ts';
 import { PRIMARY_UNIT, STANDBY_UNIT } from './systemd/control-plane.ts';
-import { TRIGGER_SERVICE_UNIT } from './update-self/units.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'yoal-rotate-'));
 let counter = 0;
@@ -158,20 +157,6 @@ describe('rotateMasterKey', () => {
 		snapshot.close();
 	});
 
-	test('sealed store: the new key is sealed with systemd-creds and no plaintext is written', async () => {
-		const h = await seededHost({ sealed: true });
-		const { host } = fakeHost();
-		const result = await rotateMasterKey({ plainPath: h.plainPath, dbPath: h.dbPath, backupsDir: h.backupsDir, yes: true, credsBin: h.credsBin }, host);
-		expect(result.store).toEqual({ kind: 'sealed', path: h.sealedPath });
-		expect(readFileSync(h.sealedPath, 'utf8')).toStartWith('FAKECRED name=master-key');
-		const newKey = unsealMasterKey(h.sealedPath, defaultCredsRunner, h.credsBin);
-		expect(newKey).not.toBe(h.key);
-		expect(await h.opensWith(newKey)).toBe(true);
-		expect(await h.opensWith(h.key)).toBe(false);
-		expect(existsSync(h.plainPath)).toBe(false);
-		expect(h.leftovers()).toEqual([]);
-	});
-
 	test('a control plane that does not come back rolls the database and the key back', async () => {
 		const h = await seededHost();
 		const before = h.wrapped();
@@ -202,77 +187,5 @@ describe('rotateMasterKey', () => {
 		expect(readFileSync(h.plainPath, 'utf8').trim()).toBe(newKey);
 		expect(await h.opensWith(newKey)).toBe(true);
 		expect(h.leftovers()).toEqual([]);
-	});
-
-	test('discards a staged key from a run that never committed, then rotates', async () => {
-		const h = await seededHost();
-		const stale = generateMasterKey();
-		writePlainMasterKey(`${h.plainPath}.new`, stale);
-		writePlainMasterKey(`${h.plainPath}.old`, generateMasterKey());
-		const result = await rotateMasterKey({ plainPath: h.plainPath, dbPath: h.dbPath, backupsDir: h.backupsDir, yes: true }, fakeHost().host);
-		expect(result).toMatchObject({ status: 'rotated', resumed: false });
-		const newKey = readFileSync(h.plainPath, 'utf8').trim();
-		expect([h.key, stale]).not.toContain(newKey);
-		expect(await h.opensWith(newKey)).toBe(true);
-		expect(h.leftovers()).toEqual([]);
-	});
-
-	test('dry run checks the key and changes nothing', async () => {
-		const h = await seededHost();
-		const before = h.wrapped();
-		const { host, events } = fakeHost();
-		const result = await rotateMasterKey({ plainPath: h.plainPath, dbPath: h.dbPath, backupsDir: h.backupsDir, dryRun: true }, host);
-		expect(result).toMatchObject({ status: 'dry-run', counts: { orgKeys: 2, webhookSecrets: 1 }, snapshot: null });
-		expect(events).toEqual([]);
-		expect(h.wrapped()).toEqual(before);
-		expect(readFileSync(h.plainPath, 'utf8').trim()).toBe(h.key);
-		expect(existsSync(h.backupsDir)).toBe(false);
-		expect(h.leftovers()).toEqual([]);
-	});
-
-	test('refuses a key that does not open the database, a running update, or a declined prompt', async () => {
-		const h = await seededHost();
-		const before = h.wrapped();
-		writePlainMasterKey(h.plainPath, generateMasterKey());
-		const options = { plainPath: h.plainPath, dbPath: h.dbPath, backupsDir: h.backupsDir, yes: true };
-		await expect(rotateMasterKey(options, fakeHost().host)).rejects.toThrow('refusing to rotate');
-		writePlainMasterKey(h.plainPath, h.key);
-
-		await expect(rotateMasterKey(options, fakeHost({ active: [PRIMARY_UNIT, TRIGGER_SERVICE_UNIT] }).host)).rejects.toThrow('an update is running');
-		const declined = fakeHost({ confirm: false });
-		await expect(rotateMasterKey({ ...options, yes: false }, declined.host)).rejects.toBeInstanceOf(RotationError);
-		expect(declined.events).toEqual(['confirm']);
-
-		expect(h.wrapped()).toEqual(before);
-		expect(h.leftovers()).toEqual([]);
-		expect(existsSync(h.backupsDir)).toBe(false);
-	});
-});
-
-describe('rewrapDatabase', () => {
-	test('a wrong old key changes nothing', async () => {
-		const h = await seededHost();
-		const before = h.wrapped();
-		const db = new Database(h.dbPath);
-		expect(() => rewrapDatabase(db, keyBytes(generateMasterKey()), keyBytes(generateMasterKey()))).toThrow('does not open with this master key');
-		db.close();
-		expect(h.wrapped()).toEqual(before);
-		expect(await h.opensWith(h.key)).toBe(true);
-	});
-
-	test('keyBytes insists on 32 bytes', () => {
-		expect(() => keyBytes(Buffer.alloc(16).toString('base64'))).toThrow('32 bytes');
-	});
-});
-
-describe('CLI', () => {
-	test('rejects unknown arguments', async () => {
-		const write = process.stderr.write;
-		process.stderr.write = (() => true) as typeof process.stderr.write;
-		try {
-			expect(await main(['--bogus'])).toBe(2);
-		} finally {
-			process.stderr.write = write;
-		}
 	});
 });

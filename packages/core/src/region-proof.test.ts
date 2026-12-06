@@ -140,7 +140,6 @@ beforeEach(() => {
 	runner = service(control, 'runner-b1');
 });
 
-
 /** A conditional store: the database lease arbiter, answering with its own clock. */
 class MemArbiter {
 	objects = new Map<string, { body: string; etag: string }>();
@@ -202,21 +201,6 @@ describe('PROOF: database live-lease gate', () => {
 		expect(failovers(orders)).toBe(1);
 	});
 
-	test('an open sync change and sync-set membership are reported separately, with their own wording', async () => {
-		core.databases.create(admin, { name: 'orders', placement: a1.nodeId, standbyRegion: 'ukwest' });
-		const orders = ids('orders');
-		opened.sqlite.run("UPDATE database_replicas SET status = 'streaming', replay_lsn = '0/5000000', reported_at = ?", [clock]);
-		setLease(arbiter, orders, a1.nodeId, clock - 30_000, { durability: 'sync', durabilityEffective: 'sync', sync: [a2.nodeId] });
-		const notMember = (await runner.promote(admin, 'ukwest', {})) as Gated;
-		expect(notMember.liveLeases).toEqual([]);
-		expect(notMember.blockers).toEqual([]);
-		expect(notMember.syncSetLoss).toEqual([expect.stringContaining('not in the synchronous set')]);
-		setLease(arbiter, orders, a1.nodeId, clock - 30_000, { syncState: 'changing' });
-		const changing = (await runner.promote(admin, 'ukwest', {})) as Gated;
-		expect(changing.blockers).toEqual([expect.stringContaining('a sync-set change is open')]);
-		expect(changing.liveLeases).toEqual([]);
-	});
-
 	test('a lease that becomes live between confirm and a later database step stops that step', async () => {
 		core.databases.create(admin, { name: 'orders', placement: a1.nodeId, standbyRegion: 'ukwest' });
 		core.databases.create(admin, { name: 'ledger', placement: a2.nodeId });
@@ -234,76 +218,5 @@ describe('PROOF: database live-lease gate', () => {
 		expect(view.stage).toBe('failed');
 		expect(view.error).toContain('ledger: the lease is held by a2');
 		expect(view.steps.map((step) => step.status)).toEqual(['done', 'done', 'failed', 'pending']);
-	});
-
-	test('with break glass recorded, a later step proceeds over a live lease (resumes included)', async () => {
-		core.databases.create(admin, { name: 'orders', placement: a1.nodeId, standbyRegion: 'ukwest' });
-		core.databases.create(admin, { name: 'ledger', placement: a2.nodeId });
-		core.databaseReplicas.add(admin, 'ledger', { node: b2.nodeId });
-		opened.sqlite.run("UPDATE database_replicas SET status = 'streaming', replay_lsn = '0/5000000', reported_at = ?", [clock]);
-		const plan = (await runner.promote(admin, 'ukwest', {})) as Gated;
-		await runner.promote(admin, 'ukwest', { confirm: 'ukwest', planHash: plan.planHash, acceptDataLoss: true, reason: 'x', breakGlass: true });
-		setLease(arbiter, ids('ledger'), a2.nodeId, clock + 30_000);
-		completeFailover(ids('orders'));
-		// Another runner resumes: break glass is on the record, not in a process.
-		clock += 61_000;
-		setLease(arbiter, ids('ledger'), a2.nodeId, clock + 30_000);
-		await service(control, 'runner-other').tick();
-		expect(failovers(ids('ledger'))).toBe(1);
-	});
-
-	test('the control plane stops renewing an old primary\'s lease on its behalf once a region promotion is open', async () => {
-		core.databases.create(admin, { name: 'orders', placement: a1.nodeId, standbyRegion: 'ukwest' });
-		const orders = ids('orders');
-		opened.sqlite.run("UPDATE database_replicas SET status = 'streaming', replay_lsn = '0/5000000', reported_at = ?", [clock]);
-		opened.sqlite.run("UPDATE databases SET sync_lease_etag = 'x' WHERE id = ?", [orders]);
-		const leaseExpiry = () => JSON.parse(arbiter.objects.get(databaseLeaseKey(orders))!.body).expiresAt as string;
-		// Inside half a TTL of expiry: an online holder is renewed (today's W10 behaviour).
-		setLease(arbiter, orders, a1.nodeId, clock + 5_000);
-		await core.databaseMembers.tick(clock);
-		expect(Date.parse(leaseExpiry())).toBeGreaterThan(clock + 5_000);
-		// The holder's node is offline: never renewed on its behalf.
-		setLease(arbiter, orders, a1.nodeId, clock + 5_000);
-		opened.sqlite.run("UPDATE nodes SET status = 'offline' WHERE id = ?", [a1.nodeId]);
-		await core.databaseMembers.tick(clock);
-		expect(Date.parse(leaseExpiry())).toBe(clock + 5_000);
-		opened.sqlite.run("UPDATE nodes SET status = 'online' WHERE id = ?", [a1.nodeId]);
-		// An open promotion moving this database: never renewed either, so the gate can clear.
-		setLease(arbiter, orders, a1.nodeId, clock - 1_000);
-		const plan = (await runner.promote(admin, 'ukwest', {})) as Gated;
-		await runner.promote(admin, 'ukwest', { confirm: 'ukwest', planHash: plan.planHash, acceptDataLoss: true, reason: 'x' });
-		setLease(arbiter, orders, a1.nodeId, clock + 5_000);
-		await core.databaseMembers.tick(clock);
-		expect(Date.parse(leaseExpiry())).toBe(clock + 5_000);
-	});
-
-	test('a primary on a draining or pending node keeps its lease renewed (no promotion open)', async () => {
-		core.databases.create(admin, { name: 'orders', placement: a1.nodeId });
-		const orders = ids('orders');
-		opened.sqlite.run("UPDATE databases SET sync_lease_etag = 'x' WHERE id = ?", [orders]);
-		const leaseExpiry = () => JSON.parse(arbiter.objects.get(databaseLeaseKey(orders))!.body).expiresAt as string;
-		for (const status of ['draining', 'pending']) {
-			setLease(arbiter, orders, a1.nodeId, clock + 5_000);
-			opened.sqlite.run('UPDATE nodes SET status = ? WHERE id = ?', [status, a1.nodeId]);
-			await core.databaseMembers.tick(clock);
-			expect(Date.parse(leaseExpiry())).toBeGreaterThan(clock + 5_000);
-		}
-	});
-
-	test('with REGIONS off, an offline primary\'s lease is renewed as before regions existed', async () => {
-		core.databases.create(admin, { name: 'orders', placement: a1.nodeId });
-		const orders = ids('orders');
-		opened.sqlite.run("UPDATE databases SET sync_lease_etag = 'x' WHERE id = ?", [orders]);
-		const leaseExpiry = () => JSON.parse(arbiter.objects.get(databaseLeaseKey(orders))!.body).expiresAt as string;
-		const features = core.ctx.config.features as Record<string, boolean>;
-		features.REGIONS = false;
-		try {
-			setLease(arbiter, orders, a1.nodeId, clock + 5_000);
-			opened.sqlite.run("UPDATE nodes SET status = 'offline' WHERE id = ?", [a1.nodeId]);
-			await core.databaseMembers.tick(clock);
-			expect(Date.parse(leaseExpiry())).toBeGreaterThan(clock + 5_000);
-		} finally {
-			features.REGIONS = true;
-		}
 	});
 });

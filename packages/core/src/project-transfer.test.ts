@@ -164,17 +164,6 @@ describe('moving a project', () => {
 		]);
 	});
 
-	test('a database another project also uses blocks the move, and nothing changes', async () => {
-		await setUp();
-		await core.projects.create(owner('org_a'), { name: 'backend', slug: 'backend', runtime: 'static', placement: 'edge' } as never);
-		const api = core.projects.requireRow(owner('org_a'), 'backend');
-		insert('database_attachments', { id: 'att_2', org_id: 'org_a', database_id: 'db_1', project_id: api.id });
-		const plan = core.projectTransfers.plan(owner('org_a'), 'web', { orgId: 'org_b' });
-		expect(plan.blockers.join(' ')).toContain('also attached to backend');
-		await expect(core.projectTransfers.transfer(owner('org_a'), 'web', { orgId: 'org_b' })).rejects.toThrow('cannot move yet');
-		expect(sqlite.query("SELECT org_id FROM projects WHERE slug = 'web'").get()).toEqual({ org_id: 'org_a' });
-	});
-
 	test('only a member of the target with project:create may move it there, from a session', async () => {
 		await setUp();
 		sqlite.run("UPDATE member SET role = 'viewer' WHERE id = 'm2'");

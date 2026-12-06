@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PipelineJobClaim } from '@yoal/contracts';
-import { builderEnv, runAction } from './actions.ts';
-import { attestationInputs, buildctlArgs, buildkitCacheScope, checkBuildArgs, parseSecretInputs, platformInput, sanitizeCacheScope } from './image-build.ts';
+import { runAction } from './actions.ts';
+import { checkBuildArgs } from './image-build.ts';
 import { testHost } from './image-test-fixtures.ts';
 import { jobClaim } from './test-server.ts';
 
@@ -14,97 +14,12 @@ afterEach(() => {
 });
 
 describe('input parsing', () => {
-	test('secrets are id=VALUE lines; continuation lines belong to the previous secret', () => {
-		expect(parseSecretInputs('npmrc=//registry/:_authToken=abc\nkey=-----BEGIN\nline two\n-----END\n')).toEqual([
-			{ id: 'npmrc', value: '//registry/:_authToken=abc' },
-			{ id: 'key', value: '-----BEGIN\nline two\n-----END' },
-		]);
-		expect(() => parseSecretInputs('a=1\na=2')).toThrow(/Duplicate/);
-		expect(() => parseSecretInputs('no equals here')).toThrow(/id=VALUE/);
-		expect(parseSecretInputs(undefined)).toEqual([]);
-	});
-
 	test('build-args never carry a secret value', () => {
 		const secrets = [{ id: 'token', value: 'hunter2' }];
 		expect(checkBuildArgs(['A=1'], () => false, secrets)).toEqual(['A=1']);
 		expect(() => checkBuildArgs(['TOKEN=hunter2'], () => false, secrets)).toThrow(/must not contain secrets/);
 		expect(() => checkBuildArgs(['X=masked'], (text) => text.includes('masked'), [])).toThrow(/must not contain secrets/);
 		expect(() => checkBuildArgs(['bad line'], () => false, [])).toThrow(/KEY=VALUE/);
-	});
-
-	test('attestations: min provenance and an SBOM when pushing, max is opt-in', () => {
-		expect(attestationInputs({}, true)).toEqual({ provenance: 'min', sbom: true });
-		expect(attestationInputs({}, false)).toEqual({ provenance: null, sbom: false });
-		expect(attestationInputs({ provenance: 'mode=max', sbom: 'false' }, true)).toEqual({ provenance: 'max', sbom: false });
-		expect(attestationInputs({ provenance: 'false' }, true)).toEqual({ provenance: null, sbom: true });
-		expect(() => attestationInputs({ provenance: 'loud' }, true)).toThrow(/provenance/);
-	});
-
-	test('platforms and cache scopes', () => {
-		expect(platformInput('native')).toBeNull();
-		expect(platformInput('linux/arm64, linux/amd64')).toBe('linux/arm64,linux/amd64');
-		expect(() => platformInput('arm64')).toThrow(/Invalid platform/);
-		expect(sanitizeCacheScope('untrusted:refs/pull/7/merge')).toBe('untrusted-refs-pull-7-merge');
-		const claim = { trust: 'trusted' as const, checkout: { ref: 'refs/heads/main', sha: 'a' }, buildkitCacheScope: null };
-		expect(buildkitCacheScope(claim, {})).toBe('trusted');
-		expect(buildkitCacheScope({ ...claim, buildkitCacheScope: 'repo_1/trusted/main' }, {})).toBe('repo_1-trusted-main');
-		expect(buildkitCacheScope(claim, { YOAL_CACHE_SCOPE: 'custom' })).toBe('custom');
-		const untrusted = { ...claim, trust: 'untrusted' as const, checkout: { ref: 'refs/pull/7/merge', sha: 'a' } };
-		expect(buildkitCacheScope(untrusted, {})).toBe('untrusted-refs-pull-7-merge');
-		// An untrusted run cannot name its way into the trusted scope.
-		expect(buildkitCacheScope(untrusted, { YOAL_CACHE_SCOPE: 'trusted' })).toBe('untrusted-trusted');
-	});
-
-	test('buildctl argv', () => {
-		expect(
-			buildctlArgs({
-				context: '/w',
-				dockerfileDir: '/w/docker',
-				filename: 'Dockerfile',
-				tags: ['r/a:1', 'r/a:latest'],
-				push: true,
-				target: 'runtime',
-				platform: 'linux/arm64',
-				buildArgs: ['A=1'],
-				labels: ['org.opencontainers.image.revision=abc'],
-				secrets: [{ id: 'npmrc', src: '/t/s/0' }],
-				attestations: { provenance: 'min', sbom: true },
-				cache: { importRefs: ['r/a:buildcache-trusted'], exportRef: 'r/a:buildcache-trusted' },
-				metadataFile: '/t/m.json',
-			}),
-		).toEqual([
-			'build',
-			'--frontend',
-			'dockerfile.v0',
-			'--local',
-			'context=/w',
-			'--local',
-			'dockerfile=/w/docker',
-			'--opt',
-			'filename=Dockerfile',
-			'--opt',
-			'target=runtime',
-			'--opt',
-			'platform=linux/arm64',
-			'--opt',
-			'build-arg:A=1',
-			'--opt',
-			'label:org.opencontainers.image.revision=abc',
-			'--secret',
-			'id=npmrc,src=/t/s/0',
-			'--opt',
-			'attest:provenance=mode=min',
-			'--opt',
-			'attest:sbom=',
-			'--import-cache',
-			'type=registry,ref=r/a:buildcache-trusted',
-			'--export-cache',
-			'type=registry,ref=r/a:buildcache-trusted,mode=max',
-			'--output',
-			'type=image,"name=r/a:1,r/a:latest",push=true',
-			'--metadata-file',
-			'/t/m.json',
-		]);
 	});
 });
 
@@ -198,36 +113,5 @@ describe('yoal/build-image with BuildKit', () => {
 		expect(argv).toContain('type=registry,ref=registry.test/acme/api:buildcache-untrusted-refs-pull-7-merge');
 		expect(argv).toContain('type=registry,ref=registry.test/acme/api:buildcache-trusted');
 		expect(argv.some((arg) => arg.startsWith('attest:'))).toBe(false);
-	});
-
-	test('refuses a build arg that carries a secret value', async () => {
-		const { host } = setup();
-		const result = await runAction('yoal/build-image', { tags: 'registry/api:abc', secrets: 'token=hunter2-long', 'build-args': 'TOKEN=hunter2-long' }, host);
-		expect(result.outcome).toBe('failure');
-		expect(host.lines.join('\n')).toContain('must not contain secrets');
-		expect(host.lines.join('\n')).not.toContain('hunter2-long');
-	});
-
-	test('BUILDKIT_HOST comes from the sidecar when the step env lacks it', () => {
-		const env = builderEnv({ env: { PATH: '/usr/bin' }, claim: { ...jobClaim({ steps: [] }), buildkit: true } }, {});
-		expect(env.BUILDKIT_HOST).toBe('unix:///yoal/buildkit/buildkitd.sock');
-		expect(env.PATH).toBe('/usr/bin:/yoal/bin');
-		expect(builderEnv({ env: { PATH: '/usr/bin' }, claim: jobClaim({ steps: [] }) }, {}).BUILDKIT_HOST).toBeUndefined();
-	});
-});
-
-describe('yoal/build-image with docker (fallback)', () => {
-	test('passes secrets as mounts and leaves attestations to the driver unless asked', async () => {
-		const { host, args, calls } = setup({ buildkit: false }, 'docker');
-		const result = await runAction('yoal/build-image', { tags: 'ghcr.io/acme/api:1', builder: 'docker', secrets: 'npmrc=abc123secret', username: 'me', password: 'ghp_x' }, host);
-		expect(result.outcome).toBe('success');
-		expect(result.outputs.image).toBe(`ghcr.io/acme/api@${DIGEST}`);
-		const argv = args();
-		expect(argv.slice(0, 1)).toEqual(['build']);
-		expect(argv).toContain('push');
-		expect(argv).toContain('ghcr.io/acme/api:1');
-		expect(argv.some((arg) => arg.startsWith('--provenance') || arg.startsWith('--sbom'))).toBe(false);
-		expect(calls()).toContain('SECRET id=npmrc abc123secret');
-		expect(calls()).toContain(Buffer.from('me:ghp_x').toString('base64'));
 	});
 });

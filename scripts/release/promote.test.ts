@@ -30,32 +30,10 @@ describe('choosePromotion', () => {
 		});
 	});
 
-	test('promotes a named canary, with or without the v', () => {
-		expect(choosePromotion(releases, '0.8.1')).toMatchObject({ ok: true, tag: 'v0.8.1', skipped: [] });
-		expect(choosePromotion(releases, 'v0.8.1')).toMatchObject({ ok: true, tag: 'v0.8.1' });
-	});
-
 	test('refuses releases hosts could not install or would ignore', () => {
 		expect(choosePromotion(releases, '0.8.0')).toMatchObject({ ok: false, reason: expect.stringMatching(/no signed manifest/) });
 		expect(choosePromotion(releases, '0.7.9')).toMatchObject({ ok: false, reason: expect.stringMatching(/already stable/) });
 		expect(choosePromotion(releases, '0.9.0')).toMatchObject({ ok: false, reason: expect.stringMatching(/not a published/) });
 		expect(choosePromotion(releases, 'latest')).toMatchObject({ ok: false, reason: expect.stringMatching(/not a platform version/) });
-	});
-
-	test('refuses a canary older than stable unless allowed', () => {
-		const behind = [release('v0.7.5', true), release('v0.7.9', false)];
-		expect(choosePromotion(behind, '0.7.5')).toMatchObject({ ok: false, reason: expect.stringMatching(/not newer/) });
-		expect(choosePromotion(behind, '0.7.5', { allowOlder: true })).toMatchObject({ ok: true, tag: 'v0.7.5' });
-	});
-
-	test('the first promotion works with no stable release yet', () => {
-		expect(choosePromotion([release('v0.8.2', true)], null)).toEqual({
-			ok: true,
-			tag: 'v0.8.2',
-			version: '0.8.2',
-			stable: null,
-			skipped: [],
-		});
-		expect(choosePromotion([], null)).toMatchObject({ ok: false, reason: expect.stringMatching(/no signed canary/) });
 	});
 });

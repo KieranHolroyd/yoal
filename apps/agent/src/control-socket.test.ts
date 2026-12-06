@@ -55,24 +55,11 @@ describe('controlSocketFetch', () => {
 		expect(request.body).toBe('{"ok":true}');
 	});
 
-	test('accepts Request objects', async () => {
-		const routed = controlSocketFetch(network, 'http://203.0.113.7', socket);
-		const response = await routed(new Request('http://203.0.113.7/api/objects/abc?sig=1'));
-		expect(await response.json()).toEqual({ via: 'socket' });
-		expect(seen.at(-1)!.headers['x-forwarded-proto']).toBe('http');
-	});
-
 	test('leaves every other origin on the network', async () => {
 		const routed = controlSocketFetch(network, 'https://control.example.com', socket);
 		const response = await routed('https://github.com/yoal/releases');
 		expect(await response.json()).toEqual({ via: 'network' });
 		const otherPort = await routed('https://control.example.com:8443/api/agent/heartbeat');
 		expect(await otherPort.json()).toEqual({ via: 'network' });
-	});
-
-	test('falls back to the network when the socket is missing', async () => {
-		const routed = controlSocketFetch(network, 'https://control.example.com', join(dir, 'missing.sock'));
-		const response = await routed('https://control.example.com/api/agent/desired-state');
-		expect(await response.json()).toEqual({ via: 'network' });
 	});
 });

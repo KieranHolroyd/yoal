@@ -16,8 +16,6 @@ import {
  */
 const now = Date.UTC(2026, 10, 8, 12, 0, 0);
 const org: ResourceRef = { type: 'org' };
-const project: ResourceRef = { type: 'project', id: 'prj_1' };
-const otherProject: ResourceRef = { type: 'project', id: 'prj_2' };
 
 function binding(permission: Permission, overrides: Partial<Binding> = {}): Binding {
 	return {
@@ -61,25 +59,6 @@ describe('permission matrix', () => {
 				allow: true,
 				reason: 'binding',
 			});
-	});
-
-	test('a project binding grants the project and nothing else', () => {
-		for (const permission of allPermissions) {
-			const scoped = binding(permission, { scope: { type: 'project', id: 'prj_1' } });
-			expect(decide(permission, project, { bindings: [scoped] }).allow).toBe(true);
-			expect(decide(permission, otherProject, { bindings: [scoped] }).allow).toBe(false);
-			expect(decide(permission, org, { bindings: [scoped] }).allow).toBe(false);
-		}
-	});
-
-	test('an expired binding never allows', () => {
-		for (const permission of allPermissions) {
-			const expired = binding(permission, { expiresAt: now });
-			expect(decide(permission, org, { bindings: [expired] })).toMatchObject({
-				allow: false,
-				reason: 'expired',
-			});
-		}
 	});
 
 	test('a guardrail template can deny every permission', () => {

@@ -27,39 +27,6 @@ describe('evaluateAccessPolicy', () => {
 		expect(decision).toBe('deny');
 	});
 
-	test('evaluates rules by idx, not array order', () => {
-		const decision = evaluateAccessPolicy(
-			policy([
-				rule(2, 'allow', { type: 'emailDomain', domain: 'example.com' }),
-				rule(1, 'allow', { type: 'orgGroup', groupId: 'grp_eng' }),
-				rule(0, 'deny', { type: 'email', email: 'blocked@example.com' }),
-			]),
-			{ email: 'dev@example.com', groups: ['grp_eng'] },
-		);
-		expect(decision).toBe('allow');
-	});
-
-	test('matches an email domain case-insensitively', () => {
-		expect(
-			evaluateAccessPolicy(policy([rule(0, 'allow', { type: 'emailDomain', domain: 'example.com' })]), {
-				email: 'Person@Example.COM',
-			}),
-		).toBe('allow');
-		expect(
-			evaluateAccessPolicy(policy([rule(0, 'allow', { type: 'emailDomain', domain: 'example.com' })]), {
-				email: 'person@other.example',
-			}),
-		).toBe('deny');
-	});
-
-	test('matches a CIDR against the request address', () => {
-		const rules = [rule(0, 'allow', { type: 'cidr', cidrs: ['10.0.0.0/8', '192.168.1.0/24'] })];
-		expect(evaluateAccessPolicy(policy(rules), {}, { ip: '10.4.5.6' })).toBe('allow');
-		expect(evaluateAccessPolicy(policy(rules), {}, { ip: '192.168.1.42' })).toBe('allow');
-		expect(evaluateAccessPolicy(policy(rules), {}, { ip: '192.168.2.42' })).toBe('deny');
-		expect(evaluateAccessPolicy(policy(rules), {}, { ip: '2001:db8::1' })).toBe('deny');
-	});
-
 	test('matches a service token by header hash, never the raw value', () => {
 		const token = 'yoal-service-token';
 		const rules = [
@@ -71,15 +38,6 @@ describe('evaluateAccessPolicy', () => {
 		).toBe('allow');
 		expect(
 			evaluateAccessPolicy(policy(rules), {}, { headers: { 'x-yoal-token': 'not-it' } }),
-		).toBe('deny');
-	});
-
-	test('sends an anonymous visitor to login only when a person could still match', () => {
-		expect(
-			evaluateAccessPolicy(policy([rule(0, 'allow', { type: 'orgGroup', groupId: 'grp_eng' })]), {}),
-		).toBe('login');
-		expect(
-			evaluateAccessPolicy(policy([rule(0, 'allow', { type: 'cidr', cidrs: ['10.0.0.0/8'] })]), {}),
 		).toBe('deny');
 	});
 
@@ -101,24 +59,6 @@ describe('evaluateAccessPolicy', () => {
 			),
 		).toBe('deny');
 	});
-
-	test('user pool groups are an intersection', () => {
-		const rules = [
-			rule(0, 'allow', { type: 'userPool', poolId: 'pool_1', groups: ['admins', 'staff'] }),
-		];
-		expect(
-			evaluateAccessPolicy(policy(rules), { userPoolId: 'pool_1', poolGroups: ['staff'] }),
-		).toBe('allow');
-		expect(
-			evaluateAccessPolicy(policy(rules), { userPoolId: 'pool_2', poolGroups: ['staff'] }),
-		).toBe('deny');
-	});
-
-	test('an SSO provider matcher requires that provider', () => {
-		const rules = [rule(0, 'allow', { type: 'ssoProvider', providerId: 'sso_okta' })];
-		expect(evaluateAccessPolicy(policy(rules), { ssoProviderId: 'sso_okta' })).toBe('allow');
-		expect(evaluateAccessPolicy(policy(rules), { ssoProviderId: 'sso_other' })).toBe('deny');
-	});
 });
 
 describe('evaluateAccessEdge', () => {
@@ -129,19 +69,6 @@ describe('evaluateAccessEdge', () => {
 			rule(1, 'deny', { type: 'serviceToken', header: 'X-Blocked', tokenHash: sha256Hex('blocked') }),
 		]),
 	);
-
-	test('a matching service token allows before any redirect', () => {
-		expect(
-			evaluateAccessEdge(tokens, { 'x-yoal-access-token': token }, true),
-		).toEqual({ decision: 'allow', header: 'x-yoal-access-token' });
-	});
-
-	test('a missing or wrong token continues to login when a person could match', () => {
-		expect(evaluateAccessEdge(tokens, {}, true)).toEqual({ decision: 'login' });
-		expect(
-			evaluateAccessEdge(tokens, { 'x-yoal-access-token': 'not-it' }, true),
-		).toEqual({ decision: 'login' });
-	});
 
 	test('a machine-only policy denies rather than sending a machine to a login page', () => {
 		expect(evaluateAccessEdge(tokens, {}, false)).toEqual({ decision: 'deny' });

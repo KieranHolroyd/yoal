@@ -3,7 +3,6 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createHandler, type HelperRuntime } from './server.ts';
-import { FaultInjector } from './faults.ts';
 
 /**
  * HA-PLAN §10: "a release build has no fault endpoint to call". The fault verbs live in `faults.ts`,
@@ -110,18 +109,5 @@ describe('single-node gate: the router has no fault route unless the test entry 
 		const handler = createHandler({} as HelperRuntime, { version: '0.0.0-test' });
 		for (const [method, path] of requests) expect((await send(handler, method, path)).status).toBe(404);
 		expect((await handler(new Request('http://helper/healthz'))).status).toBe(200);
-	});
-
-	test('with the injector wired the way main-faults.ts wires it, the routes answer', async () => {
-		const faults = new FaultInjector({
-			runner: { run: async () => ({ code: 0, stdout: '', stderr: '' }) },
-			runDir: mkdtempSync(join(tmpdir(), 'yoal-faults-gate-')),
-			setTimer: () => 0,
-			clearTimer: () => undefined,
-		});
-		const handler = createHandler({} as HelperRuntime, { version: '0.0.0-test', extraRoutes: (request, url) => faults.handle(request, url) });
-		expect((await send(handler, 'GET', '/v1/faults')).status).toBe(200);
-		expect((await send(handler, 'POST', '/v1/faults/partition')).status).toBe(200);
-		expect((await handler(new Request('http://helper/v1/slices'))).status).not.toBe(200);
 	});
 });

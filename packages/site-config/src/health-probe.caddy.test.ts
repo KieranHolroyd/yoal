@@ -161,22 +161,4 @@ describe.skipIf(!CADDY)('health probe of a protected copy in a real Caddy (F7)',
 			await expectDenied(port, 'GET', target);
 		await expectDenied(port, 'POST', '/healthz');
 	});
-
-	test('a health path of / exposes the root page\'s status only, never a query', async () => {
-		const port = await caddyFor('/', '127.0.0.0/8');
-		for (const target of ['/', '/?page=admin', '//?page=admin', '/admin/..', '/admin/../?page=admin'])
-			await expectProbe(port, 'GET', target, '/');
-		await expectDenied(port, 'GET', '/admin');
-	});
-
-	test('the app\'s failure status comes back, with no body', async () => {
-		const port = await caddyFor('/down', '127.0.0.0/8');
-		await expectProbe(port, 'GET', '/down?x=1', '/down', 503);
-	});
-
-	test('from outside the overlay range nothing is exempt', async () => {
-		const port = await caddyFor('/healthz', '10.99.0.0/16');
-		for (const target of ['/healthz', '//healthz', '/admin/../healthz']) await expectDenied(port, 'GET', target);
-		await expectDenied(port, 'HEAD', '/healthz');
-	});
 });

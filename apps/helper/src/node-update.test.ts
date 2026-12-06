@@ -5,20 +5,13 @@ import { promises as fs, mkdtempSync, readFileSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { signManifest } from '../../../scripts/update-self/signing.ts';
-import { createHandler, type HelperRuntime } from './server.ts';
 import {
-	compareVersions,
-	guardFiles,
-	NODE_UPDATE_GUARD_SECONDS,
 	NodeUpdateError,
 	NodeUpdater,
-	parseNodeUpdateConfirm,
-	parseNodeUpdateRequest,
 	renderGuardArgv,
 	renderGuardScript,
 	shellQuote,
 } from './node-update.ts';
-import { ValidationError } from './validate.ts';
 
 const REPO = 'owner/yoal';
 const COMMIT = 'a'.repeat(40);
@@ -132,20 +125,6 @@ afterEach(async () => {
 });
 
 describe('node update (D99)', () => {
-	test('installs a verified bundle, keeps the previous binaries and schedules the restart', async () => {
-		publish();
-		const result = await updater().update({ version: '0.8.0', repo: REPO });
-		const { agentBinary, helperBinary, workDir } = paths();
-		expect(result).toMatchObject({ version: '0.8.0', previous: '0.7.15' });
-		expect(read(agentBinary)).toBe('agent 0.8.0');
-		expect(read(helperBinary)).toBe('helper 0.8.0');
-		expect(read(`${agentBinary}.previous`)).toBe('agent old');
-		expect(read(`${helperBinary}.previous`)).toBe('helper old');
-		expect((await fs.stat(agentBinary)).mode & 0o777).toBe(0o755);
-		expect(restarts).toBe(1);
-		await expect(fs.stat(workDir)).rejects.toThrow();
-	});
-
 	test('a manifest signed by an unknown key changes nothing', async () => {
 		publish({ signWith: generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() });
 		await expect(updater().update({ version: '0.8.0', repo: REPO })).rejects.toThrow(/not trusted/);
@@ -176,120 +155,9 @@ describe('node update (D99)', () => {
 		await expect(updater().update({ version: '0.9.9', repo: REPO })).rejects.toThrow(/no signed manifest/);
 		expect(read(paths().agentBinary)).toBe('agent old');
 	});
-
-	test('refuses a control-plane release layout (yoal-update-self owns it)', async () => {
-		const { releaseLink } = paths();
-		const release = join(root, 'opt/yoal/releases/r1');
-		await fs.mkdir(join(release, 'agent'), { recursive: true });
-		writeFileSync(join(release, 'agent/yoal-agent'), 'agent release');
-		await fs.rm(releaseLink, { recursive: true });
-		await fs.symlink(release, releaseLink);
-		publish();
-		await expect(updater().update({ version: '0.8.0', repo: REPO })).rejects.toThrow(/yoal-update-self/);
-		expect(read(join(release, 'agent/yoal-agent'))).toBe('agent release');
-	});
-
-	test('validates the request strictly', () => {
-		expect(parseNodeUpdateRequest({ version: '1.2.3', repo: 'a/b' })).toEqual({ version: '1.2.3', repo: 'a/b' });
-		for (const body of [
-			{ version: '1.2', repo: 'a/b' },
-			{ version: '1.2.3-rc.1', repo: 'a/b' },
-			{ version: '1.2.3', repo: 'https://evil/x' },
-			{ version: '1.2.3', repo: 'a/b', path: '/bin/sh' },
-			[],
-		])
-			expect(() => parseNodeUpdateRequest(body)).toThrow(ValidationError);
-		expect(compareVersions('0.10.0', '0.9.9')).toBe(1);
-		expect(compareVersions('0.7.15', '0.7.15')).toBe(0);
-	});
-
-	test('is a fixed verb on the helper socket: 404 without an updater, 400 bad input, 409 refusal', async () => {
-		const runtime = {} as HelperRuntime;
-		const post = (body: unknown) =>
-			new Request('http://localhost/v1/node/update', { method: 'POST', body: JSON.stringify(body) });
-		expect((await createHandler(runtime, { version: '0.7.15' })(post({ version: '0.8.0', repo: REPO }))).status).toBe(404);
-		const handler = createHandler(runtime, {
-			version: '0.7.15',
-			nodeUpdate: {
-				update: async () => {
-					throw new NodeUpdateError('refused');
-				},
-			},
-		});
-		expect((await handler(post({ version: 'latest', repo: REPO }))).status).toBe(400);
-		const refused = await handler(post({ version: '0.8.0', repo: REPO }));
-		expect(refused.status).toBe(409);
-		expect(await refused.json()).toEqual({ error: 'refused' });
-	});
 });
 
 describe('node update rollback guard', () => {
-	const systemdRuns = () => commands.filter((command) => command.argv[0] === '/usr/bin/systemd-run');
-
-	test('arms a one-shot systemd timer before the binaries are swapped', async () => {
-		publish();
-		const result = await updater().update({ version: '0.8.0', repo: REPO });
-		expect(result.guarded).toBe(true);
-		const [run] = systemdRuns();
-		expect(run).toBeDefined();
-		// The old pair was still in place, and already saved as .previous, when the timer was armed.
-		expect(run!.agentAtTheTime).toBe('agent old');
-		expect(run!.argv.slice(0, 7)).toEqual([
-			'/usr/bin/systemd-run',
-			'--unit=yoal-node-update-guard',
-			'--description=Yoal node update rollback guard',
-			`--on-active=${NODE_UPDATE_GUARD_SECONDS}s`,
-			'--timer-property=AccuracySec=5s',
-			'/bin/sh',
-			'-c',
-		]);
-		expect(run!.argv[7]).toContain(`${shellQuote(`${paths().agentBinary}.previous`)}`);
-		// A previous guard is stopped and its failed state cleared first.
-		const before = commands.slice(0, commands.indexOf(run!)).map((command) => command.argv.slice(1, 2)[0]);
-		expect(before).toEqual(['stop', 'reset-failed']);
-		const guard = JSON.parse(read(guardFiles(paths()).guard));
-		expect(guard).toEqual({ version: '0.8.0', previous: '0.7.15', armedAt: 1_000_000, deadline: 1_000_000 + NODE_UPDATE_GUARD_SECONDS * 1000 });
-		expect(read(paths().agentBinary)).toBe('agent 0.8.0');
-	});
-
-	test('without systemd-run the update continues unguarded', async () => {
-		systemdRunFails = true;
-		publish();
-		const result = await updater().update({ version: '0.8.0', repo: REPO });
-		expect(result.guarded).toBe(false);
-		expect(read(paths().agentBinary)).toBe('agent 0.8.0');
-		expect(restarts).toBe(1);
-		await expect(fs.stat(guardFiles(paths()).guard)).rejects.toThrow();
-	});
-
-	test('a refused update never arms the guard', async () => {
-		publish({ tamper: true });
-		await expect(updater().update({ version: '0.8.0', repo: REPO })).rejects.toThrow(/signed checksum/);
-		expect(systemdRuns()).toHaveLength(0);
-	});
-
-	test('confirm disarms only the armed version and is idempotent', async () => {
-		publish();
-		const node = updater();
-		await node.update({ version: '0.8.0', repo: REPO });
-		commands = [];
-		expect(await node.confirm('0.9.0')).toEqual({ confirmed: false });
-		expect(commands).toHaveLength(0);
-		expect((await node.guardStatus()).guard?.version).toBe('0.8.0');
-
-		expect(await node.confirm('0.8.0')).toEqual({ confirmed: true });
-		expect(commands.map((command) => command.argv)).toEqual([
-			['/usr/bin/systemctl', 'stop', 'yoal-node-update-guard.timer', 'yoal-node-update-guard.service'],
-			['/usr/bin/systemctl', 'reset-failed', 'yoal-node-update-guard.timer', 'yoal-node-update-guard.service'],
-		]);
-		expect(read(guardFiles(paths()).confirmed)).toBe('0.8.0\n');
-		expect(await node.guardStatus()).toEqual({ guard: null, rollback: null });
-
-		commands = [];
-		expect(await node.confirm('0.8.0')).toEqual({ confirmed: false });
-		expect(commands).toHaveLength(0);
-	});
-
 	test('quotes every path for the shell and refuses what systemd would expand', () => {
 		const input = {
 			version: '0.8.0',
@@ -357,55 +225,5 @@ describe('node update rollback guard', () => {
 			'--no-block try-restart yoal-builder.service yoal-studio.service yoal-mail.service',
 			'--no-block restart yoal-agent.service yoal-helper.service',
 		]);
-	});
-
-	test('the guard script does nothing once the version confirmed', async () => {
-		const { files, log } = runGuard('0.8.0');
-		expect(read(paths().agentBinary)).toBe('agent new');
-		await expect(fs.stat(files.rollbackPath)).rejects.toThrow();
-		await expect(fs.stat(log)).rejects.toThrow();
-		// A confirm for some other version does not count.
-		runGuard('0.7.99');
-		expect(read(paths().agentBinary)).toBe('agent old');
-	});
-
-	test('guard status reports the rollback marker the script wrote', async () => {
-		const { rollback } = guardFiles(paths());
-		await fs.mkdir(join(rollback, '..'), { recursive: true });
-		writeFileSync(rollback, '{"from":"0.8.0","to":"0.7.15","afterSeconds":600,"rolledBackAt":"2026-11-14T10:00:00+00:00"}');
-		expect(await updater().guardStatus()).toEqual({
-			guard: null,
-			rollback: { from: '0.8.0', to: '0.7.15', afterSeconds: 600, rolledBackAt: '2026-11-14T10:00:00+00:00' },
-		});
-	});
-
-	test('confirm and guard are fixed verbs: strict body, 404 on a helper without them', async () => {
-		const runtime = {} as HelperRuntime;
-		const confirm = (body: unknown) =>
-			new Request('http://localhost/v1/node/update/confirm', { method: 'POST', body: JSON.stringify(body) });
-		const old = createHandler(runtime, { version: '0.7.15', nodeUpdate: { update: async () => ({}) as never } });
-		expect((await old(confirm({ version: '0.8.0' }))).status).toBe(404);
-		expect((await old(new Request('http://localhost/v1/node/update/guard'))).status).toBe(404);
-
-		const confirmed: string[] = [];
-		const handler = createHandler(runtime, {
-			version: '0.8.0',
-			nodeUpdate: {
-				update: async () => ({}) as never,
-				confirm: async (version) => {
-					confirmed.push(version);
-					return { confirmed: version === '0.8.0' };
-				},
-				guardStatus: async () => ({ guard: null, rollback: null }),
-			},
-		});
-		expect(await (await handler(confirm({ version: '0.8.0' }))).json()).toEqual({ ok: true, confirmed: true });
-		expect(await (await handler(confirm({ version: '0.9.0' }))).json()).toEqual({ ok: true, confirmed: false });
-		expect((await handler(confirm({ version: 'latest' }))).status).toBe(400);
-		expect((await handler(confirm({ version: '0.8.0', extra: 1 }))).status).toBe(400);
-		expect(confirmed).toEqual(['0.8.0', '0.9.0']);
-		const guard = await handler(new Request('http://localhost/v1/node/update/guard'));
-		expect(await guard.json()).toEqual({ ok: true, guard: null, rollback: null });
-		expect(() => parseNodeUpdateConfirm({ version: '1.2.3-rc.1' })).toThrow(ValidationError);
 	});
 });

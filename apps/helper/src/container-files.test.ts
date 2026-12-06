@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync, closeSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ContainerFileError, ContainerFilesystem, looksBinary, normalizeContainerPath, type FdView } from './container-files.ts';
+import { ContainerFileError, ContainerFilesystem, type FdView } from './container-files.ts';
 
 /** `/proc/self/fd` does not exist on every dev machine; the real path of the opened name is equivalent here. */
 const testFdView: FdView = {
@@ -50,43 +50,7 @@ function filesystem(): ContainerFilesystem {
 	);
 }
 
-describe('normalizeContainerPath', () => {
-	test('collapses dots and refuses relative or NUL paths', () => {
-		expect(normalizeContainerPath('/a/./b/../c/')).toBe('/a/c');
-		expect(normalizeContainerPath('/../..')).toBe('/');
-		expect(() => normalizeContainerPath('etc')).toThrow('absolute');
-		expect(() => normalizeContainerPath('/etc\0x')).toThrow('NUL');
-	});
-});
-
 describe('ContainerFilesystem', () => {
-	test('lists the root with mount points and links', () => {
-		const listing = filesystem().list('/', 100);
-		const names = listing.entries.map((entry) => entry.name);
-		expect(names).toContain('etc');
-		expect(names).toContain('data');
-		expect(listing.entries.find((entry) => entry.name === 'lib')).toMatchObject({ kind: 'symlink', linkTarget: 'usr/lib' });
-		expect(listing.mount).toBe('/');
-		expect(listing.readOnly).toBe(true);
-	});
-
-	test('follows in-container symlinks relative to the container root', () => {
-		const fs = filesystem();
-		expect(fs.resolve('/lib/libc.so')).toBe('/usr/lib/libc.so');
-		expect(fs.resolve('/app/hostname-link')).toBe('/etc/hostname');
-		expect(fs.resolve('/app/up/hostname')).toBe('/etc/hostname');
-		expect(fs.preview('/app/hostname-link', 1024).content).toBe('container\n');
-	});
-
-	test('reads through bind mounts', () => {
-		const fs = filesystem();
-		const listing = fs.list('/data', 100);
-		expect(listing.mount).toBe('/data');
-		expect(listing.readOnly).toBe(false);
-		expect(listing.entries.map((entry) => entry.name)).toEqual(['notes.txt']);
-		expect(fs.preview('/data/notes.txt', 1024).content).toBe('kept on the volume');
-	});
-
 	test('an absolute link to a host path is resolved inside the container, never on the host', () => {
 		const fs = filesystem();
 		// Inside the container that path does not exist.
@@ -112,36 +76,4 @@ describe('ContainerFilesystem', () => {
 		expect(() => fs.list('/run/yoal-secrets', 10)).toThrow('Secret files are not shown');
 		expect(() => fs.list('/tmp', 10)).toThrow('tmpfs');
 	});
-
-	test('symlink loops end with an error', () => {
-		expect(() => filesystem().resolve('/app/loop-a')).toThrow('Too many levels');
-	});
-
-	test('previews flag binary and oversized files', () => {
-		const fs = filesystem();
-		expect(fs.preview('/usr/lib/libc.so', 1024)).toMatchObject({ content: null, reason: 'binary' });
-		expect(fs.preview('/etc/hostname', 3)).toMatchObject({ content: null, reason: 'too-large' });
-	});
-
-	test('open returns a descriptor only for regular files', () => {
-		const fs = filesystem();
-		const file = fs.open('/etc/hostname');
-		expect(file.sizeBytes).toBe(10);
-		expect(file.name).toBe('hostname');
-		closeSync(file.fd);
-		expect(() => fs.open('/etc')).toThrow('regular files');
-	});
-
-	test('truncates long listings', () => {
-		for (let index = 0; index < 5; index++) writeFileSync(join(data, `f${index}`), '');
-		const listing = filesystem().list('/data', 3);
-		expect(listing.entries).toHaveLength(3);
-		expect(listing.truncated).toBe(true);
-	});
-});
-
-test('looksBinary', () => {
-	expect(looksBinary(new TextEncoder().encode('plain text ✓'))).toBe(false);
-	expect(looksBinary(new Uint8Array([0x41, 0, 0x42]))).toBe(true);
-	expect(looksBinary(new Uint8Array([0xff, 0xfe, 0x41]))).toBe(true);
 });

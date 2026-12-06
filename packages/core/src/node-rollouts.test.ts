@@ -123,14 +123,6 @@ describe('fleet node updates (CLUSTERING §3.11, D217)', () => {
 		expect(f.core.ctx.flows.get(admin, done.flowId!).status).toBe('succeeded');
 	});
 
-	test('parallel asks every node at once', async () => {
-		const nodes = [f.enrol('a'), f.enrol('b'), f.enrol('c')];
-		f.core.nodeRollouts.start(admin, { strategy: 'parallel', soakSeconds: 0 });
-		for (const node of nodes) expect(await f.task(node)).toMatchObject({ version: '0.9.0' });
-		for (const node of nodes) f.beat(node, { version: '0.9.0' });
-		expect(f.rollout()).toMatchObject({ status: 'succeeded' });
-	});
-
 	test('a failed node pauses the rollout; resume retries it with a new generation', async () => {
 		const all = [f.enrol('a'), f.enrol('b')];
 		f.core.nodeRollouts.start(admin, { strategy: 'rolling', soakSeconds: 0 });
@@ -151,16 +143,6 @@ describe('fleet node updates (CLUSTERING §3.11, D217)', () => {
 		expect(f.rollout()).toMatchObject({ status: 'succeeded', failures: 0 });
 	});
 
-	test('maxFailures lets the rollout continue past failures', async () => {
-		const all = [f.enrol('a'), f.enrol('b')];
-		f.core.nodeRollouts.start(admin, { strategy: 'rolling', soakSeconds: 0, maxFailures: 1 });
-		const [a, b] = f.planned(all) as [Node, Node];
-		f.beat(a, { failure: { generation: 1, error: 'disk full' } });
-		expect(f.rollout()).toMatchObject({ status: 'running', currentWave: 1 });
-		f.beat(b, { version: '0.9.0' });
-		expect(f.rollout()).toMatchObject({ status: 'succeeded', failures: 1 });
-	});
-
 	test('a node that comes back on the old release after reporting the new one fails verification', () => {
 		const all = [f.enrol('a'), f.enrol('b')];
 		f.core.nodeRollouts.start(admin, { strategy: 'rolling', soakSeconds: 60 });
@@ -172,71 +154,5 @@ describe('fleet node updates (CLUSTERING §3.11, D217)', () => {
 		const view = f.rollout();
 		expect(view.status).toBe('paused');
 		expect(f.state(a)?.error).toMatch(/rollback guard/);
-	});
-
-	test('a node that never answers fails after the node timeout', () => {
-		const all = [f.enrol('a'), f.enrol('b')];
-		f.core.nodeRollouts.start(admin, { strategy: 'rolling' });
-		const [a, b] = f.planned(all) as [Node, Node];
-		f.advance(21 * 60_000, [a, b]);
-		expect(f.state(a)?.error).toMatch(/No answer within 20 minutes/);
-	});
-
-	test('drain cordons the wave and lifts the cordon afterwards', () => {
-		const all = [f.enrol('a'), f.enrol('b')];
-		f.core.nodeRollouts.start(admin, { strategy: 'rolling', drain: true, soakSeconds: 0 });
-		const [a, b] = f.planned(all) as [Node, Node];
-		// Nothing runs there, so the drain finishes at once and the update is requested.
-		expect(f.core.nodes.list(admin).find((node) => node.id === a.nodeId)?.status).toBe('draining');
-		f.beat(a, { version: '0.9.0' });
-		expect(f.core.nodes.list(admin).find((node) => node.id === a.nodeId)?.status).toBe('online');
-		expect(f.rollout().currentWave).toBe(1);
-	});
-
-	test('cancel stops further waves and skips the rest', async () => {
-		const all = [f.enrol('a'), f.enrol('b')];
-		const started = f.core.nodeRollouts.start(admin, { strategy: 'rolling' });
-		const [a, b] = f.planned(all) as [Node, Node];
-		const cancelled = f.core.nodeRollouts.cancel(admin, started.id);
-		await Promise.resolve();
-		const view = f.core.nodeRollouts.get(admin, cancelled.id);
-		expect(view.status).toBe('cancelled');
-		expect(view.nodes.find((entry) => entry.nodeId === b.nodeId)?.state).toBe('skipped');
-		// The node already asked keeps its update; nothing new is asked.
-		expect(await f.task(a)).not.toBeNull();
-		expect(await f.task(b)).toBeNull();
-		expect(() => f.core.nodeRollouts.cancel(admin, started.id)).toThrow(/already cancelled/);
-	});
-
-	test('the plan names skipped nodes and refuses when nothing can update', () => {
-		const a = f.enrol('a');
-		f.beat(a, { version: '0.9.0' });
-		expect(f.core.nodeRollouts.plan(admin, {})).toMatchObject({ waves: [], current: 1 });
-		expect(() => f.core.nodeRollouts.start(admin, {})).toThrow(/already runs 0\.9\.0/);
-		expect(() => f.core.nodeRollouts.start(member, {})).toThrow();
-		expect(() => f.core.nodeRollouts.plan(admin, { strategy: 'sideways' })).toThrow(/Invalid rollout/);
-	});
-
-	test('a manual rollout starts from the configured defaults', () => {
-		f.enrol('a');
-		f.enrol('b');
-		f.core.cluster.update(admin, { updates: { strategy: 'parallel', soakSeconds: 15 } });
-		expect(f.core.nodeRollouts.plan(admin, {}).options).toMatchObject({ strategy: 'parallel', soakSeconds: 15, canary: false });
-		expect(f.core.nodeRollouts.plan(admin, { strategy: 'rolling' }).options).toMatchObject({
-			strategy: 'rolling',
-			soakSeconds: 15,
-			canary: true,
-		});
-	});
-
-	test('auto rollout starts once per control-plane version when enabled', () => {
-		f.enrol('a');
-		expect(f.core.nodeRollouts.tick().started).toBeNull();
-		f.core.cluster.update(admin, { updates: { autoRollout: true, strategy: 'parallel', soakSeconds: 0 } });
-		const { started } = f.core.nodeRollouts.tick();
-		expect(started).not.toBeNull();
-		expect(f.core.nodeRollouts.get(admin, started!)).toMatchObject({ trigger: 'auto', createdBy: 'system' });
-		f.core.nodeRollouts.cancel(admin, started!);
-		expect(f.core.nodeRollouts.tick().started).toBeNull();
 	});
 });

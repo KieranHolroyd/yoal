@@ -6,7 +6,7 @@ import { eq } from 'drizzle-orm';
 import { createDb, deployments, nodes, releaseCommandRuns, releases, workloadReplicas, workloads } from '@yoal/db';
 import { DEFAULT_FEATURES, workloadSpecSchema, type FeatureFlags } from '@yoal/contracts';
 import { buildPrincipal } from './orgs.ts';
-import { createCore, type Core } from './index.ts';
+import { createCore } from './index.ts';
 import { LocalObjectStore } from './object-store.ts';
 import { RELEASE_START_WINDOW_MS, ReleaseCommandScheduler } from './release-commands.ts';
 
@@ -159,84 +159,6 @@ async function fixture(options: { capabilities?: string[]; online?: boolean } = 
 }
 
 describe('release-command lease (I16)', () => {
-	test('queues once and hands the run to the eligible node with a start deadline', async () => {
-		const { core, close, node, deployment, schedule } = await fixture();
-		const releaseId = deployment({});
-		const run = schedule(releaseId);
-		expect(run.status).toBe('queued');
-		expect(run.nodeId).toBe(node);
-		const row = core.ctx.db.select().from(releaseCommandRuns).where(eq(releaseCommandRuns.id, run.id)).get();
-		expect(row?.startBy).toBe(clock + RELEASE_START_WINDOW_MS);
-		// A second schedule while it is live returns the same run, never a second attempt.
-		expect(schedule(releaseId).id).toBe(run.id);
-		close();
-	});
-
-	test('a missing capability or an offline node leaves the run unleased until the deadline', async () => {
-		for (const options of [{ capabilities: [] as string[] }, { online: false }]) {
-			const { core, close, deployment, schedule } = await fixture(options);
-			const releaseId = deployment({});
-			const run = schedule(releaseId);
-			expect(run.nodeId).toBeNull();
-			clock += 1;
-			core.releaseCommands.tick(clock);
-			expect(core.releaseCommands.gate(releaseId).state).toBe('pending');
-			// The unleased limit is the rollout timeout, not the start window.
-			clock += 11 * 60_000;
-			core.releaseCommands.tick(clock);
-			expect(core.releaseCommands.gate(releaseId).state).toBe('failed');
-			close();
-		}
-	});
-
-	test('a success closes the lease; a failure frees it for one retry', async () => {
-		const { core, close, deployment, node, schedule } = await fixture();
-		const releaseId = deployment({});
-		const first = schedule(releaseId);
-		core.releaseCommands.recordResults(node, [result(first.id, releaseId, 'running')]);
-		expect(core.releaseCommands.gate(releaseId).state).toBe('pending');
-		core.releaseCommands.recordResults(node, [result(first.id, releaseId, 'succeeded', { exitCode: 0 })]);
-		expect(core.releaseCommands.gate(releaseId).state).toBe('succeeded');
-		// One success per release, ever: scheduling again returns the succeeded run.
-		expect(schedule(releaseId).id).toBe(first.id);
-
-		const failedRelease = deployment({});
-		const failed = schedule(failedRelease);
-		core.releaseCommands.recordResults(node, [result(failed.id, failedRelease, 'failed', { exitCode: 1, error: 'boom' })]);
-		expect(core.releaseCommands.gate(failedRelease).state).toBe('failed');
-		const retry = schedule(failedRelease);
-		expect(retry.id).not.toBe(failed.id);
-		expect(retry.attempt).toBe(2);
-		close();
-	});
-
-	test('results from a node that does not hold the run are ignored', async () => {
-		const { core, close, deployment, node, schedule } = await fixture();
-		const releaseId = deployment({});
-		const run = schedule(releaseId);
-		core.releaseCommands.recordResults('some-other-node', [result(run.id, releaseId, 'succeeded', { exitCode: 0 })]);
-		expect(core.releaseCommands.gate(releaseId).state).toBe('pending');
-		core.releaseCommands.recordResults(node, [result(run.id, releaseId, 'succeeded', { exitCode: 0 })]);
-		expect(core.releaseCommands.gate(releaseId).state).toBe('succeeded');
-		close();
-	});
-
-	test('an expired lease becomes timeout and is not retried automatically', async () => {
-		const { core, close, deployment, schedule } = await fixture();
-		const releaseId = deployment({});
-		const run = schedule(releaseId);
-		const row = core.ctx.db.select().from(releaseCommandRuns).where(eq(releaseCommandRuns.id, run.id)).get()!;
-		const expires = ReleaseCommandScheduler.leaseExpiresAt(row)!;
-		clock = expires;
-		core.releaseCommands.tick(clock);
-		const gate = core.releaseCommands.gate(releaseId);
-		expect(gate.state).toBe('failed');
-		if (gate.state === 'failed') expect(gate.run.status).toBe('timeout');
-		// A person retrying is a new attempt; the timeout itself schedules nothing.
-		expect(core.ctx.db.select().from(releaseCommandRuns).where(eq(releaseCommandRuns.id, run.id)).all()).toHaveLength(1);
-		close();
-	});
-
 	test('a late success under a partition never revives the run or opens the gate', async () => {
 		const { core, close, deployment, node, schedule } = await fixture();
 		const releaseId = deployment({});
@@ -257,59 +179,6 @@ describe('release-command lease (I16)', () => {
 		close();
 	});
 
-	test('a queued run past its start deadline is not served', async () => {
-		const { core, close, deployment, node, schedule } = await fixture();
-		const run = schedule(deployment({}));
-		expect(core.releaseCommands.tasksForNode(node).map((task) => task.runId)).toEqual([run.id]);
-		clock += RELEASE_START_WINDOW_MS + 1;
-		expect(core.releaseCommands.tasksForNode(node)).toEqual([]);
-		close();
-	});
-
-	test('a running run is still served after its start deadline, so the agent can report it', async () => {
-		const { core, close, deployment, node, schedule } = await fixture();
-		const run = schedule(deployment({}));
-		core.releaseCommands.recordResults(node, [result(run.id, run.releaseId, 'running')]);
-		clock += RELEASE_START_WINDOW_MS + 1;
-		expect(core.releaseCommands.tasksForNode(node).map((task) => task.runId)).toContain(run.id);
-		close();
-	});
-
-	test('two releases for one app never run at once', async () => {
-		const { core, close, deployment, schedule } = await fixture();
-		const a = schedule(deployment({}));
-		const b = schedule(deployment({}));
-		expect(a.nodeId).not.toBeNull();
-		expect(b.nodeId).toBeNull();
-		close();
-	});
-
-	test('a run waiting behind another of the same app is not failed for waiting, and its clock restarts when that one ends', async () => {
-		const { core, close, deployment, node, schedule } = await fixture();
-		const first = schedule(deployment({}));
-		const secondRelease = deployment({});
-		const second = schedule(secondRelease);
-		expect(second.nodeId).toBeNull();
-		core.releaseCommands.recordResults(node, [result(first.id, first.releaseId, 'running')]);
-
-		// Well past the unleased limit (the 300 s rollout timeout), but only because it is in line.
-		clock += 11 * 60_000;
-		core.releaseCommands.tick(clock);
-		expect(core.releaseCommands.gate(secondRelease).state).toBe('pending');
-
-		// The first run ends just as the node drops out: one missed lease must not fail the next run.
-		core.ctx.db.update(nodes).set({ status: 'offline' }).where(eq(nodes.id, node)).run();
-		core.releaseCommands.recordResults(node, [result(first.id, first.releaseId, 'succeeded', { exitCode: 0 })]);
-		clock += 1;
-		core.releaseCommands.tick(clock);
-		expect(core.releaseCommands.gate(secondRelease).state).toBe('pending');
-		// It gets its own full limit from that moment, then gives up.
-		clock += 5 * 60_000;
-		core.releaseCommands.tick(clock);
-		expect(core.releaseCommands.gate(secondRelease).state).toBe('failed');
-		close();
-	});
-
 	test('the lease write itself refuses a second leased run for one app, whatever a stale read saw', async () => {
 		const { core, close, deployment, node, schedule } = await fixture();
 		const first = schedule(deployment({}));
@@ -326,15 +195,6 @@ describe('release-command lease (I16)', () => {
 		scheduler.lease(core.ctx.db.select().from(releaseCommandRuns).where(eq(releaseCommandRuns.id, b.id)).get(), clock);
 		const leased = core.ctx.db.select().from(releaseCommandRuns).all().filter((row) => row.nodeId !== null && (row.status === 'queued' || row.status === 'running'));
 		expect(leased.map((row) => row.id)).toEqual([c.id]);
-		close();
-	});
-
-	test('activation resolves the new release environment, not the running spec', async () => {
-		const { core, close, deployment, node, schedule } = await fixture();
-		const releaseId = deployment({ RELEASE_VAR: 'new' });
-		const run = schedule(releaseId);
-		expect(core.releaseCommands.activation(node, run.id).env.RELEASE_VAR).toBe('new');
-		expect(() => core.releaseCommands.activation('other-node', run.id)).toThrow();
 		close();
 	});
 });

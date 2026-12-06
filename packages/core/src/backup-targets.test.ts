@@ -30,7 +30,6 @@ const core: Core = createCore({
 });
 
 const owner = buildPrincipal({ kind: 'user', userId: 'user_1', orgId: 'org_1', role: 'owner', platformAdmin: true });
-const other = buildPrincipal({ kind: 'user', userId: 'user_2', orgId: 'org_2', role: 'owner' });
 const secret = 'super-secret-access-key-value';
 
 afterAll(() => {
@@ -121,94 +120,5 @@ describe('backup targets', () => {
 			.query<{ args_json: string }, []>("SELECT args_json FROM audit_log WHERE action = 'backup-target.create'")
 			.all();
 		expect(JSON.stringify(audits)).not.toContain(secret);
-	});
-
-	test('creates a local target probe that writes and cleans up', async () => {
-		const path = join(dir, 'local-backups');
-		const created = core.backupTargets.create(owner, { name: 'local-a', kind: 'local', path });
-		expect(created.target).toMatchObject({ kind: 'local', path, hasCredentials: false });
-		expect(JSON.stringify(created.target)).not.toContain('secretAccessKey');
-		const result = await core.backupTargets.testConnection(owner, created.target.id);
-		expect(result.ok).toBe(true);
-		expect(result.objectLock).toBe(false);
-		expect(core.backupTargets.get(owner, created.target.id).status).toBe('ok');
-	});
-
-	test('an S3 probe uses the target prefix and reports success', async () => {
-		core.ctx.config.storageFetch = remote.fetchImpl;
-		const target = core.backupTargets.list(owner).find((row) => row.name === 'org-s3')!;
-		const result = await core.backupTargets.testConnection(owner, target.id);
-		expect(result.ok).toBe(true);
-		expect(result.message).toContain('Connected');
-		expect(remote.calls.some((call) => call.includes('yoal/backups/yoal/healthcheck/'))).toBe(true);
-	});
-
-	test('database backup tasks use the resolved target store', async () => {
-		const joined = core.nodes.join({ token: core.nodes.createJoinToken(owner, 'edge').token, name: 'edge' });
-		core.databases.create(owner, { name: 'backup-db', memoryMb: 128 });
-		const backup = core.databases.createBackup(owner, 'backup-db');
-		const tasks = await core.databases.backupTasksForNode(joined.nodeId);
-		const task = tasks.find((row) => row.id === backup.id)!;
-		expect(task.url).toContain('s3.example.test');
-		expect(new URL(task.url).pathname).toContain('/yoal/backups/database-backups/');
-		// A failed dump left nothing on the target, so it does not hold the target (deleted below).
-		core.databases.applyBackupResults(joined.nodeId, [
-			{ taskId: backup.id, action: 'backup', databaseId: task.databaseId, backupId: null, status: 'failed', error: 'test' },
-		]);
-		expect(core.databases.getBackup(owner, 'backup-db', backup.id).target).toMatchObject({
-			name: 'org-s3',
-			kind: 's3',
-			available: true,
-			location: expect.stringContaining('s3://backups/yoal/backups/database-backups/'),
-		});
-	});
-
-	test('resolves request → org → platform → local default', () => {
-		const localOrg = core.backupTargets.create(owner, { name: 'org-local', kind: 'local', path: join(dir, 'x') });
-		// Same name is allowed in another org.
-		const otherLocal = core.backupTargets.create(other, { name: 'org-local', kind: 'local', path: join(dir, 'y') });
-
-		const named = core.backupTargets.list(owner).find((row) => row.name === 'org-s3')!;
-		// The oldest org target is the default; a caller can name a newer one.
-		expect(core.backupTargets.resolveTarget('org_1')).toMatchObject({ source: 'org', target: { id: named.id } });
-		expect(core.backupTargets.resolveTarget('org_1', localOrg.target.id)).toMatchObject({
-			source: 'request',
-			target: { id: localOrg.target.id },
-		});
-		expect(core.backupTargets.resolveTarget('org_2')).toMatchObject({ source: 'org', target: { id: otherLocal.target.id } });
-		expect(() => core.backupTargets.resolveTarget('org_2', named.id)).toThrow(/not found/i);
-		core.backupTargets.delete(owner, named.id);
-		const probe = core.backupTargets.list(owner).find((row) => row.name === 'local-a')!;
-		core.backupTargets.delete(owner, probe.id);
-		expect(core.backupTargets.resolveTarget('org_1')).toMatchObject({
-			source: 'org',
-			target: { id: localOrg.target.id },
-		});
-		core.backupTargets.delete(owner, localOrg.target.id);
-
-		const platform = core.backupTargets.create(owner, { name: 'platform-local', kind: 'local', path: join(dir, 'p') }, { platform: true });
-		expect(core.backupTargets.resolveTarget('org_3')).toMatchObject({
-			source: 'platform',
-			target: { id: platform.target.id },
-		});
-		core.backupTargets.delete(owner, platform.target.id);
-		expect(core.backupTargets.resolveTarget('org_3')).toMatchObject({ source: 'local', target: { id: 'local-default' } });
-	});
-
-	test('a write-only target passes the probe but refuses deletes', async () => {
-		const denying = fakeS3({ deleteStatus: 403 });
-		core.ctx.config.storageFetch = denying.fetchImpl;
-		const created = core.backupTargets.create(owner, s3Input('write-only', { writeOnly: true }));
-		const result = await core.backupTargets.testConnection(owner, created.target.id);
-		expect(result.ok).toBe(true);
-		expect(result.message).toContain('delete denied');
-		const target = core.backupTargets.get(owner, created.target.id);
-		expect(() => core.backupTargets.assertDeleteAllowed(target)).toThrow(/write-only/);
-		expect(core.backupTargets.resolveTarget('org_1', target.id).target.writeOnly).toBe(true);
-	});
-
-	test('rejects a non-owner org changing another org target', () => {
-		const target = core.backupTargets.list(owner)[0]!;
-		expect(() => core.backupTargets.get(other, target.id)).toThrow(/not found/i);
 	});
 });

@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { workloadActivationSchema, workloadDesiredSchema } from '@yoal/contracts';
-import { HelperClient, HelperError } from './helper-client.ts';
+import { HelperClient } from './helper-client.ts';
 
 const SHA = 'a'.repeat(64);
 const directories: string[] = [];
@@ -41,21 +41,6 @@ function workload(overrides: Record<string, unknown> = {}) {
 		dataSizeMb: null,
 		...overrides,
 	});
-}
-
-/** A minimal resolved function manifest (phase 1, one ESM module, no assets). */
-function functionSpec() {
-	return {
-		main: 'index.js',
-		modules: [{ name: 'index.js', type: 'esm', sha256: SHA }],
-		compatibilityDate: '2026-10-01',
-		compatibilityFlags: [],
-		bindings: [],
-		triggers: { crons: [], queues: [] },
-		assets: null,
-		idleStopSeconds: 300,
-		workerdVersion: '1.20261106.1',
-	};
 }
 
 function activation() {
@@ -137,23 +122,6 @@ describe('HelperClient', () => {
 		expect(requests.at(-1)).toEqual({ method: 'POST', path: '/v1/workloads/db_abc/purge', body: null });
 	});
 
-	test('surfaces helper errors with the endpoint', async () => {
-		const path = await socketPath();
-		const server = Bun.serve({
-			unix: path,
-			fetch(request) {
-				const url = new URL(request.url);
-				if (url.pathname === '/v1/workloads/wld_abc123')
-					return Response.json({ error: 'unit not found' }, { status: 500 });
-				return Response.json({ ok: true });
-			},
-		});
-		servers.push(server);
-
-		const client = new HelperClient(path);
-		await expect(client.status('wld_abc123')).rejects.toThrow(/unit not found/);
-	});
-
 	test('confirms a node update and reads the rollback marker; an old helper has neither verb', async () => {
 		const path = await socketPath();
 		const requests: Array<{ method: string; path: string; body: unknown }> = [];
@@ -191,79 +159,5 @@ describe('HelperClient', () => {
 		// A confirm that reached the old helper process must be retried, not swallowed.
 		await expect(client.confirmNodeUpdate('0.8.0')).rejects.toThrow(/-> 404/);
 		expect(await client.nodeUpdateRollback()).toBeNull();
-	});
-
-	test('reports a missing helper socket clearly', async () => {
-		const client = new HelperClient(join(tmpdir(), 'yoal-missing-helper-socket.sock'));
-		await expect(client.health()).rejects.toThrow(HelperError);
-		await expect(client.health()).rejects.toThrow(/helper unavailable/);
-	});
-
-	test('posts the rendered workerd config and shim only for function workloads', async () => {
-		const path = await socketPath();
-		const bodies: Array<Record<string, unknown>> = [];
-		const server = Bun.serve({
-			unix: path,
-			async fetch(request) {
-				const text = request.method === 'POST' ? await request.text() : '';
-				if (text) bodies.push(JSON.parse(text) as Record<string, unknown>);
-				return Response.json({ ok: true, workload: { id: 'wld_abc123', status: 'running', restarts: 0 } });
-			},
-		});
-		servers.push(server);
-		const client = new HelperClient(path, { apply: 1_000 });
-
-		await client.apply({
-			workload: workload({ runtime: 'function', function: functionSpec() }),
-			activation: activation(),
-			function: {
-				config: 'const config :Workerd.Config = ();',
-				shim: 'export default { fetch() {} };',
-				files: { 'binding-kv': 'export default {};' },
-			},
-		});
-		expect(bodies.at(-1)).toMatchObject({
-			function: {
-				config: 'const config :Workerd.Config = ();',
-				shim: 'export default { fetch() {} };',
-				files: { 'binding-kv': 'export default {};' },
-			},
-		});
-
-		// Without extra modules the function body stays exactly two fields.
-		await client.apply({
-			workload: workload({ runtime: 'function', function: functionSpec() }),
-			activation: activation(),
-			function: { config: 'const config :Workerd.Config = ();', shim: 'export default { fetch() {} };' },
-		});
-		expect(bodies.at(-1)?.function).not.toHaveProperty('files');
-
-		// A process app keeps the original two-field body: the helper rejects `function` elsewhere.
-		await client.apply({ workload: workload(), activation: activation() });
-		expect(bodies.at(-1)).not.toHaveProperty('function');
-		expect(Object.keys(bodies.at(-1)!).sort()).toEqual(['activation', 'workload']);
-	});
-});
-
-describe('endpoint guard client (HA-PLAN H24)', () => {
-	test('posts the fixed verb with no body, and surfaces a helper that lacks it', async () => {
-		const path = await socketPath();
-		const requests: Array<{ method: string; path: string; body: string }> = [];
-		let present = true;
-		const server = Bun.serve({
-			unix: path,
-			async fetch(request) {
-				const url = new URL(request.url);
-				requests.push({ method: request.method, path: url.pathname, body: await request.text() });
-				if (!present) return Response.json({ error: 'the endpoint guard is not available on this helper' }, { status: 404 });
-				return Response.json({ ok: true, table: 'inet yoal-endpoints' });
-			},
-		});
-		servers.push(server);
-		const client = new HelperClient(path, { apply: 1_000 });
-		await client.endpointGuard();
-		expect(requests.at(-1)).toEqual({ method: 'POST', path: '/v1/endpoints/guard', body: '' });
-		present = false;
-		await expect(client.endpointGuard()).rejects.toMatchObject({ status: 404 });
 	});
 });

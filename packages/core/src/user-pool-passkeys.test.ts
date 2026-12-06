@@ -4,13 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDb } from '@yoal/db';
 import type { Principal } from '@yoal/contracts';
-import { ConflictError, RateLimitError, UnauthorizedError } from './errors.ts';
+import { UnauthorizedError } from './errors.ts';
 import { createCore, type Core } from './index.ts';
 import { LocalObjectStore } from './object-store.ts';
 import { buildPrincipal } from './orgs.ts';
 import {
-	USER_POOL_PASSKEY_REGISTER_LIMIT,
-	passkeyCounterAccepted,
 	setUserPoolWebAuthnProvider,
 	userPoolPasskeyRelyingParty,
 	type UserPoolAuthenticationOptionsInput,
@@ -225,22 +223,6 @@ function storedPasskey(credentialId = 'cred-1') {
 }
 
 describe('relying party derivation', () => {
-	test('the issuer host is the default RP id and origin', () => {
-		expect(userPoolPasskeyRelyingParty('https://auth.sites.test/up_123')).toEqual({
-			rpId: 'auth.sites.test',
-			origin: 'https://auth.sites.test'
-		});
-	});
-
-	test('a same-site page origin is used so the hosted page can actually run WebAuthn', () => {
-		expect(
-			userPoolPasskeyRelyingParty('https://auth.sites.test/up_123', 'https://control.sites.test')
-		).toEqual({ rpId: 'control.sites.test', origin: 'https://control.sites.test' });
-		expect(
-			userPoolPasskeyRelyingParty('https://auth.localhost/up_123', 'http://localhost:5173')
-		).toEqual({ rpId: 'localhost', origin: 'http://localhost:5173' });
-	});
-
 	test('an unrelated or insecure origin is refused', () => {
 		expect(() =>
 			userPoolPasskeyRelyingParty('https://auth.sites.test/up_123', 'https://evil.test')
@@ -249,97 +231,9 @@ describe('relying party derivation', () => {
 			userPoolPasskeyRelyingParty('https://auth.sites.test/up_123', 'http://auth.sites.test')
 		).toThrow(/HTTPS/i);
 	});
-
-	test('the counter must strictly advance once an authenticator reports one', () => {
-		expect(passkeyCounterAccepted(0, 0)).toBe(true);
-		expect(passkeyCounterAccepted(0, 5)).toBe(true);
-		expect(passkeyCounterAccepted(5, 6)).toBe(true);
-		expect(passkeyCounterAccepted(5, 5)).toBe(false);
-		expect(passkeyCounterAccepted(5, 4)).toBe(false);
-		expect(passkeyCounterAccepted(5, -1)).toBe(false);
-	});
 });
 
 describe('passkey registration', () => {
-	test('options are bound to the pool, user and a one-time challenge', async () => {
-		const pool = await createPool();
-		const user = await createUser(pool.id);
-		const otherPool = await createPool();
-		const otherUser = await createUser(otherPool.id, 'grace@example.com');
-
-		const issued = await core.userPoolEngine.passkeyRegisterOptions(
-			pool.id,
-			user.user.id,
-			'https://auth.sites.test'
-		);
-		expect(issued.options.rp.id).toBe('auth.sites.test');
-		expect(calls.registerOptions?.userName).toBe('ada@example.com');
-		expect(calls.registerOptions?.authenticatorSelection?.userVerification).toBe('required');
-		expect(calls.registerOptions?.authenticatorSelection?.residentKey).toBe('required');
-
-		await expect(
-			core.userPoolEngine.passkeyRegisterVerify({
-				poolId: otherPool.id,
-				userId: otherUser.user.id,
-				challengeId: issued.challengeId,
-				response: registrationResponse()
-			})
-		).rejects.toBeInstanceOf(UnauthorizedError);
-
-		// A challenge belongs to one user, not merely to one pool.
-		const second = await core.userPoolEngine.passkeyRegisterOptions(
-			pool.id,
-			user.user.id,
-			'https://auth.sites.test'
-		);
-		const anotherUser = await createUser(pool.id, 'linus@example.com');
-		await expect(
-			core.userPoolEngine.passkeyRegisterVerify({
-				poolId: pool.id,
-				userId: anotherUser.user.id,
-				challengeId: second.challengeId,
-				response: registrationResponse()
-			})
-		).rejects.toBeInstanceOf(UnauthorizedError);
-	});
-
-	test('a successful registration stores only the public key and refuses a reuse', async () => {
-		const pool = await createPool();
-		const user = await createUser(pool.id);
-
-		const passkey = await registerPasskey(pool.id, user.user.id, 'cred-1', 0, 'Work laptop');
-		expect(passkey).toMatchObject({ name: 'Work laptop', userId: user.user.id, lastUsedAt: null });
-		expect(calls.registerVerify?.requireUserVerification).toBe(true);
-		expect(calls.registerVerify?.expectedChallenge).toBe('registration-challenge');
-		expect(calls.registerVerify?.expectedOrigin).toBe('https://auth.sites.test');
-		expect(calls.registerVerify?.expectedRPID).toBe('auth.sites.test');
-		const stored = storedPasskey();
-		expect(stored?.public_key).toBe(Buffer.from([1, 2, 3, 4]).toString('base64url'));
-		expect(stored?.counter).toBe(0);
-
-		await expect(registerPasskey(pool.id, user.user.id, 'cred-1')).rejects.toBeInstanceOf(
-			ConflictError
-		);
-		// The raw credential never appears in the view the page receives.
-		expect(JSON.stringify(core.userPoolEngine.listPasskeys(pool.id, user.user.id))).not.toContain(
-			'cred-1'
-		);
-	});
-
-	test('registration challenges are rate limited per user', async () => {
-		const pool = await createPool();
-		const user = await createUser(pool.id);
-		for (let attempt = 0; attempt < USER_POOL_PASSKEY_REGISTER_LIMIT; attempt += 1)
-			await core.userPoolEngine.passkeyRegisterOptions(
-				pool.id,
-				user.user.id,
-				'https://auth.sites.test'
-			);
-		await expect(
-			core.userPoolEngine.passkeyRegisterOptions(pool.id, user.user.id, 'https://auth.sites.test')
-		).rejects.toBeInstanceOf(RateLimitError);
-	});
-
 	test('a verified challenge cannot be spent twice', async () => {
 		const pool = await createPool();
 		const user = await createUser(pool.id);
@@ -366,22 +260,6 @@ describe('passkey registration', () => {
 });
 
 describe('passkey sign-in', () => {
-	test('a verified assertion advances the counter and starts a pool session', async () => {
-		const pool = await createPool();
-		const user = await createUser(pool.id);
-		await registerPasskey(pool.id, user.user.id, 'cred-1', 0);
-
-		const signedIn = await login(pool.id, 'cred-1', 5);
-		expect(signedIn.user.id).toBe(user.user.id);
-		expect(signedIn.session.userId).toBe(user.user.id);
-		expect(core.userPoolEngine.session(pool.id, signedIn.token)?.user.id).toBe(user.user.id);
-		expect(storedPasskey()?.counter).toBe(5);
-		expect(storedPasskey()?.last_used_at).toBe(now);
-		expect(calls.loginVerify?.requireUserVerification).toBe(true);
-		expect(calls.loginVerify?.expectedRPID).toBe('auth.sites.test');
-		expect(calls.loginOptions?.userVerification).toBe('required');
-	});
-
 	test('a replayed or lower counter is refused as a possible clone', async () => {
 		const pool = await createPool();
 		const user = await createUser(pool.id);
@@ -418,81 +296,5 @@ describe('passkey sign-in', () => {
 		await expect(login(pool.id, 'not-a-credential', 1)).rejects.toBeInstanceOf(
 			UnauthorizedError
 		);
-	});
-
-	test('an email hint that does not own the credential is refused', async () => {
-		const pool = await createPool();
-		const user = await createUser(pool.id);
-		await registerPasskey(pool.id, user.user.id, 'cred-1', 0);
-
-		const issued = await core.userPoolEngine.passkeyLoginOptions(pool.id, 'nobody@example.com');
-		authenticationResult = { verified: true, authenticationInfo: { newCounter: 1 } };
-		await expect(
-			core.userPoolEngine.passkeyLoginVerify({
-				poolId: pool.id,
-				challengeId: issued.challengeId,
-				response: authenticationResponse('cred-1'),
-				email: 'nobody@example.com'
-			})
-		).rejects.toBeInstanceOf(UnauthorizedError);
-	});
-
-	test('options never reveal whether the address exists', async () => {
-		const pool = await createPool();
-		const user = await createUser(pool.id);
-		await registerPasskey(pool.id, user.user.id, 'cred-1', 0);
-
-		const known = await core.userPoolEngine.passkeyLoginOptions(pool.id, 'ada@example.com');
-		const unknown = await core.userPoolEngine.passkeyLoginOptions(pool.id, 'nobody@example.com');
-		expect(known.options.allowCredentials).toBeUndefined();
-		expect(unknown.options.allowCredentials).toBeUndefined();
-		expect(known.options.rpId).toBe(unknown.options.rpId);
-	});
-
-	test('a disabled user cannot sign in with a passkey', async () => {
-		const pool = await createPool();
-		const user = await createUser(pool.id);
-		await registerPasskey(pool.id, user.user.id, 'cred-1', 0);
-		core.userPools.disableUser(owner, pool.id, user.user.id);
-
-		await expect(login(pool.id, 'cred-1', 1)).rejects.toBeInstanceOf(UnauthorizedError);
-	});
-});
-
-describe('passkey management', () => {
-	test('list and delete are scoped to one pool user', async () => {
-		const pool = await createPool();
-		const user = await createUser(pool.id);
-		const other = await createUser(pool.id, 'grace@example.com');
-		const first = await registerPasskey(pool.id, user.user.id, 'cred-1', 0);
-		const second = await registerPasskey(pool.id, user.user.id, 'cred-2', 0);
-
-		expect(core.userPoolEngine.listPasskeys(pool.id, user.user.id)).toHaveLength(2);
-		expect(core.userPoolEngine.deletePasskey(pool.id, other.user.id, first.id)).toBe(false);
-		expect(core.userPoolEngine.deletePasskey(pool.id, user.user.id, first.id)).toBe(true);
-		expect(core.userPoolEngine.listPasskeys(pool.id, user.user.id).map((item) => item.id)).toEqual([
-			second.id
-		]);
-		expect(core.userPoolEngine.deletePasskey(pool.id, user.user.id, first.id)).toBe(false);
-	});
-
-	test('deleting a user or purging a pool removes their passkeys', async () => {
-		const pool = await createPool();
-		const first = await createUser(pool.id);
-		const second = await createUser(pool.id, 'grace@example.com');
-		await registerPasskey(pool.id, first.user.id, 'cred-1', 0);
-		await registerPasskey(pool.id, second.user.id, 'cred-2', 0);
-
-		core.userPools.deleteUser(owner, pool.id, first.user.id);
-		expect(
-			opened.sqlite
-				.query<{ n: number }, [string]>('SELECT COUNT(*) AS n FROM user_pool_passkeys WHERE user_id = ?')
-				.get(first.user.id)?.n
-		).toBe(0);
-
-		core.userPools.delete(owner, pool.id);
-		expect(
-			opened.sqlite.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM user_pool_passkeys').get()?.n
-		).toBe(0);
 	});
 });

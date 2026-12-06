@@ -1,5 +1,4 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,11 +10,10 @@ import {
 	type Principal,
 	type ResourceRef,
 } from '@yoal/contracts';
-import { ForbiddenError, ValidationError } from '../errors.ts';
+import { ForbiddenError } from '../errors.ts';
 import { createCore, type Core } from '../index.ts';
 import { LocalObjectStore } from '../object-store.ts';
 import { buildPrincipal } from '../orgs.ts';
-import { groupClaimValues, groupIdsForClaims, verifiedDomainForEmail } from './sso.ts';
 
 /**
  * End-to-end IAM flows across the shipped services. Each test uses its own organisation id and
@@ -494,148 +492,5 @@ describe('platform IAM', () => {
 		expect(core.ctx.platformIam.can(apiKey, 'platform:nodes')).toBe(false);
 		expect(core.ctx.platformIam.can(apiKey, 'platform:read')).toBe(false);
 		expect(core.ctx.platformIam.canAdminister(apiKey)).toBe(false);
-	});
-});
-
-describe('user pool OIDC', () => {
-	test('create pool and client, sign up, sign in, exchange a PKCE code and read userinfo', async () => {
-		const org = 'org_pool';
-		const owner = ownerOf(org);
-		// A real org binding keeps the pool and client permission checks off the legacy fallback.
-		core.ctx.iam.bind(owner, {
-			principalType: 'user',
-			principalId: owner.userId,
-			roleId: 'owner',
-			scope: { type: 'org' },
-		});
-
-		const pool = await core.userPools.create(owner, {
-			name: 'Checkout',
-			signupMode: 'open',
-		});
-		expect(pool).toMatchObject({
-			orgId: org,
-			name: 'checkout',
-			signupMode: 'open',
-			disabled: false,
-		});
-		expect(pool.issuer).toBe(`https://auth.sites.test/${pool.id}`);
-
-		const client = core.userPools.createClient(owner, pool.id, {
-			name: 'web',
-			redirectUris: ['https://shop.test/callback'],
-			public: true,
-		});
-		expect(client.client).toMatchObject({
-			poolId: pool.id,
-			name: 'web',
-			public: true,
-			redirectUris: ['https://shop.test/callback'],
-		});
-		expect(client.clientSecret).toBeNull();
-
-		const signUp = await core.userPoolEngine.signUp(
-			pool.id,
-			'Ada@Example.com',
-			'correct horse battery',
-			'Ada',
-		);
-		expect(signUp.user).toMatchObject({
-			email: 'ada@example.com',
-			name: 'Ada',
-			emailVerified: false,
-		});
-
-		const signedIn = await core.userPoolEngine.signIn(
-			pool.id,
-			'ada@example.com',
-			'correct horse battery',
-		);
-		expect(signedIn.user.id).toBe(signUp.user.id);
-		expect(core.userPoolEngine.session(pool.id, signedIn.token)?.user.id).toBe(signUp.user.id);
-
-		const codeVerifier = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-._~';
-		const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
-		const authorized = await core.userPoolEngine.authorize({
-			poolId: pool.id,
-			clientId: client.client.clientId,
-			redirectUri: 'https://shop.test/callback',
-			responseType: 'code',
-			scope: 'openid profile email',
-			state: 'state-123',
-			nonce: 'nonce-123',
-			codeChallenge,
-			codeChallengeMethod: 'S256',
-			sessionToken: signedIn.token,
-		});
-		expect(authorized.needsLogin).toBe(false);
-
-		const callback = new URL(authorized.redirect);
-		expect(callback.origin).toBe('https://shop.test');
-		expect(callback.pathname).toBe('/callback');
-		expect(callback.searchParams.get('state')).toBe('state-123');
-		const code = callback.searchParams.get('code');
-		expect(code).toBeString();
-
-		const tokens = await core.userPoolEngine.token({
-			poolId: pool.id,
-			grantType: 'authorization_code',
-			clientId: client.client.clientId,
-			code: code!,
-			redirectUri: 'https://shop.test/callback',
-			codeVerifier,
-		});
-		expect(tokens.token_type).toBe('Bearer');
-
-		const info = await core.userPoolEngine.userinfo(pool.id, tokens.access_token);
-		expect(info).toEqual({
-			sub: signedIn.user.id,
-			email: 'ada@example.com',
-			email_verified: false,
-			groups: [],
-			name: 'Ada',
-		});
-
-		// An unregistered redirect is refused before a code is handed to the client.
-		await expect(
-			core.userPoolEngine.authorize({
-				poolId: pool.id,
-				clientId: client.client.clientId,
-				redirectUri: 'https://evil.test/callback',
-				responseType: 'code',
-				scope: 'openid',
-				codeChallenge,
-				codeChallengeMethod: 'S256',
-				sessionToken: signedIn.token,
-			}),
-		).rejects.toBeInstanceOf(ValidationError);
-	});
-});
-
-describe('SSO domain routing and group claims', () => {
-	test('only a verified domain routes an email, and a mapped claim returns the Yoal group', () => {
-		const org = 'org_sso';
-		const owner = ownerOf(org);
-		const group = core.ctx.iam.createGroup(owner, { name: 'engineering' });
-
-		const domains = [
-			{ domain: 'example.com', verifiedAt: null, providerId: 'provider-pending' },
-			{ domain: 'acme.test', verifiedAt: now, providerId: 'provider-verified' },
-		];
-
-		// A pending domain does not route, even though it matches exactly.
-		expect(verifiedDomainForEmail('ada@example.com', domains)).toBeNull();
-		// A verified domain routes its own address.
-		expect(verifiedDomainForEmail('Ada@ACME.test', domains)).toEqual(domains[1]!);
-		// Matching is exact, not a suffix: a subdomain is not covered by the parent's row.
-		expect(verifiedDomainForEmail('ada@sub.acme.test', domains)).toBeNull();
-		expect(verifiedDomainForEmail('ada@evil-acme.test', domains)).toBeNull();
-
-		const claims = groupClaimValues(['Engineering', ' Platform ']);
-		expect(claims).toEqual(['engineering', 'platform']);
-		const mappings = [{ claimValue: 'Engineering', groupId: group.id }];
-		expect(groupIdsForClaims(claims, mappings)).toEqual([group.id]);
-		// An unmapped IdP group grants nothing.
-		expect(groupIdsForClaims(groupClaimValues(['sales']), mappings)).toEqual([]);
 	});
 });

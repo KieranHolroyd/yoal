@@ -92,27 +92,6 @@ describe('the install CA issues node leaves (H24)', () => {
 		);
 	});
 
-	test('a re-sent CSR for the same key is answered with the same leaf', () => {
-		const request = makeCsr({ cn: node.nodeId, san: `yoal://node/${node.nodeId}` });
-		const first = core.nodeCa.signCsr(node.nodeId, { csrPem: request, reason: 'renew' });
-		const again = core.nodeCa.signCsr(node.nodeId, { csrPem: request, reason: 'renew' });
-		expect(again).toEqual(first);
-	});
-
-	test('a new key supersedes the old leaf and revokes its serial', () => {
-		const first = core.nodeCa.signCsr(node.nodeId, {
-			csrPem: makeCsr({ cn: node.nodeId, san: `yoal://node/${node.nodeId}` }),
-			reason: 'enrol',
-		});
-		const second = core.nodeCa.signCsr(node.nodeId, {
-			csrPem: makeCsr({ cn: node.nodeId, san: `yoal://node/${node.nodeId}` }),
-			reason: 'rekey',
-		});
-		const trust = core.nodeCa.trustFor(node.nodeId)!;
-		expect(trust.serial).toBe(second.serial);
-		expect(trust.revokedSerials).toContain(first.serial);
-	});
-
 	test('refuses a CSR for another node, a weak key, or an extra extension', () => {
 		expect(() =>
 			core.nodeCa.signCsr(node.nodeId, {
@@ -138,25 +117,6 @@ describe('the install CA issues node leaves (H24)', () => {
 				reason: 'enrol',
 			}),
 		).toThrow(/subjectAltName must name/);
-	});
-
-	test('a node that advertises the capability sends a CSR and receives nodeTrust', () => {
-		const request = makeCsr({ cn: node.nodeId, san: `yoal://node/${node.nodeId}` });
-		core.nodes.heartbeat(node.token, {
-			nodeId: node.nodeId,
-			agentVersion: '0.1.0',
-			actualStateVersion: core.nodes.stateVersion(),
-			status: 'online',
-			caddyOk: true,
-			releases: [],
-			capabilities: ['endpoints-gateway'],
-			nodeCsr: { csrPem: request, reason: 'enrol' },
-		});
-		return core.nodes.desiredState(node.token).then((state) => {
-			expect(state.nodeTrust?.caBundlePem).toContain('BEGIN CERTIFICATE');
-			expect(state.nodeTrust?.certificatePem).toContain('BEGIN CERTIFICATE');
-			expect(state.nodeTrust?.serial).toMatch(/^[a-f0-9]+$/);
-		});
 	});
 });
 

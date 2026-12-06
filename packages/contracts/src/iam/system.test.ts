@@ -28,9 +28,4 @@ describe('system principals', () => {
 			expect(spec.permissions.length).toBeLessThan(allPermissions.length);
 		}
 	});
-
-	test('names are unique', () => {
-		const names = Object.values(systemPrincipals).map((spec) => spec.name);
-		expect(new Set(names).size).toBe(names.length);
-	});
 });

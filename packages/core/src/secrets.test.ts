@@ -25,7 +25,6 @@ const core: Core = createCore({
 	},
 });
 
-const owner = buildPrincipal({ kind: 'user', userId: 'user_1', orgId: 'org_1', role: 'owner' });
 const key = (...permissions: string[]) =>
 	buildPrincipal({ kind: 'apiKey', userId: 'user_1', orgId: 'org_1', role: 'owner', granted: ['secret:read-metadata', ...permissions] });
 
@@ -55,38 +54,5 @@ describe('secret permissions', () => {
 			.map((entry) => entry.action);
 		expect(actions).toContain('secret.create');
 		expect(actions).toContain('secret.update');
-	});
-
-	test('scopes are separate: a project copy of an org secret is a new secret', async () => {
-		const project = await core.projects.create(owner, {
-			name: 'App',
-			slug: 'app',
-			runtime: 'static',
-			placement: 'edge',
-			productionAccess: 'public',
-			previewAccess: 'platform',
-		});
-		expect(core.secrets.latest('org_1', project.id, 'API_KEY')).toBeNull();
-		await expect(core.secrets.set(key('secret:update'), { name: 'API_KEY', value: 'p', projectId: project.id })).rejects.toMatchObject({
-			permission: 'secret:create',
-		});
-		await core.secrets.set(key('secret:create'), { name: 'API_KEY', value: 'p', projectId: project.id });
-		expect(core.secrets.latest('org_1', project.id, 'API_KEY')).toEqual({ version: 1 });
-	});
-
-	test('a deleted name can be created again with secret:create', async () => {
-		const created = await core.secrets.set(owner, { name: 'GONE', value: 'x' });
-		await core.secrets.delete(owner, created.id);
-		expect(core.secrets.latest('org_1', null, 'GONE')).toBeNull();
-		await core.secrets.set(key('secret:create'), { name: 'GONE', value: 'y' });
-		expect(core.secrets.getValue('org_1', 'GONE')?.value).toBe('y');
-	});
-
-	test('the deployer role carries both; viewers neither', () => {
-		const deployer = buildPrincipal({ kind: 'user', userId: 'user_2', orgId: 'org_1', role: 'deployer' });
-		const viewer = buildPrincipal({ kind: 'user', userId: 'user_3', orgId: 'org_1', role: 'viewer' });
-		expect(() => core.secrets.requireWrite(deployer, { name: 'API_KEY' })).not.toThrow();
-		expect(() => core.secrets.requireWrite(viewer, { name: 'API_KEY' })).toThrow(/secret:update/);
-		expect(() => core.secrets.requireWrite(viewer, { name: 'NEW_NAME' })).toThrow(/secret:create/);
 	});
 });

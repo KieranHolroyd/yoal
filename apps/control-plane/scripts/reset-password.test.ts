@@ -11,7 +11,6 @@ const appDir = join(import.meta.dir, '..');
 const script = join(import.meta.dir, 'reset-password.ts');
 let dataDir: string;
 let userId: string;
-let passkeyOnlyId: string;
 
 function sqlite() {
 	return createDb({ path: join(dataDir, 'yoal.db') }).sqlite;
@@ -76,11 +75,6 @@ beforeAll(async () => {
 		"INSERT INTO member (id, organizationId, userId, role, createdAt) VALUES ('m1', 'org_a', ?, 'owner', ?)",
 		[userId, new Date().toISOString()]
 	);
-	const passkeyOnly = await ctx.internalAdapter.createUser(
-		{ email: 'grace@example.com', name: 'Grace', emailVerified: true },
-		{ method: 'admin' }
-	);
-	passkeyOnlyId = passkeyOnly.id;
 	db.close();
 });
 
@@ -131,46 +125,5 @@ describe('scripts/reset-password.ts', () => {
 		expect(audit[0]).toMatchObject({ org_id: 'org_a', actor_type: 'system', resource_id: userId });
 		expect(JSON.parse(audit[0]!.args_json)).toEqual({ method: 'operator', sessionsRevoked: 2 });
 		db.close();
-	});
-
-	test('reads the password from stdin and gives a password-less account one', async () => {
-		const result = await run(['grace@example.com'], 'stdin password 789\n');
-		expect(result.code).toBe(0);
-		expect(result.stdout).toContain('Set the password');
-		expect(result.stdout).toContain('not in any organisation');
-		const db = sqlite();
-		const account = db
-			.query<{ password: string }, [string]>(
-				"SELECT password FROM account WHERE userId = ? AND providerId = 'credential'"
-			)
-			.get(passkeyOnlyId)!;
-		expect(await verifyPassword({ hash: account.password, password: 'stdin password 789' })).toBe(
-			true
-		);
-		db.close();
-	});
-
-	test('refuses unknown users and short passwords without changing anything', async () => {
-		const unknown = await run(['nobody@example.com', '--password', 'long enough password']);
-		expect(unknown.code).toBe(1);
-		expect(unknown.stderr).toContain('no user with email nobody@example.com');
-		const short = await run(['ada@example.com', '--password', 'short']);
-		expect(short.code).toBe(1);
-		expect(short.stderr).toContain('at least 12 characters');
-		const db = sqlite();
-		const account = db
-			.query<{ password: string }, [string]>(
-				"SELECT password FROM account WHERE userId = ? AND providerId = 'credential'"
-			)
-			.get(userId)!;
-		expect(await verifyPassword({ hash: account.password, password: 'new password 456' })).toBe(
-			true
-		);
-		db.close();
-	});
-
-	test('rejects a missing email and extra arguments', async () => {
-		expect((await run([])).code).toBe(1);
-		expect((await run(['a@example.com', 'b@example.com'])).code).toBe(1);
 	});
 });

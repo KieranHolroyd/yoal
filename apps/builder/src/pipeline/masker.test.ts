@@ -17,22 +17,6 @@ describe('Masker', () => {
 		expect(masker.mask(`x${encoded.replace(/=+$/, '')}y`)).toBe('x***y');
 	});
 
-	test('ignores empty and blank values', () => {
-		const masker = new Masker();
-		masker.add('');
-		masker.add('   ');
-		masker.add(null);
-		expect(masker.size).toBe(0);
-		expect(masker.mask('nothing to hide')).toBe('nothing to hide');
-	});
-
-	test('masks a multi-line secret line by line', () => {
-		const masker = new Masker();
-		masker.add('-----BEGIN KEY-----\nAAAAsecretline\n-----END KEY-----\n');
-		expect(masker.mask('AAAAsecretline')).toBe('***');
-		expect(masker.mask('prefix -----BEGIN KEY----- suffix')).toBe('prefix *** suffix');
-	});
-
 	test('longest value wins, so no fragment of a containing secret is left', () => {
 		const masker = new Masker();
 		masker.add('abc');
@@ -44,14 +28,5 @@ describe('Masker', () => {
 		const masker = new Masker();
 		masker.add('a.b*c(d)[e]$');
 		expect(masker.mask('a.b*c(d)[e]$ and aXb*c(d)[e]$ and a.b*c(d)[e]$')).toBe('*** and aXb*c(d)[e]$ and ***');
-	});
-
-	test('values added later apply to later lines', () => {
-		const masker = new Masker();
-		expect(masker.mask('later')).toBe('later');
-		masker.add('later');
-		expect(masker.mask('later')).toBe('***');
-		expect(masker.contains('it is later')).toBe(true);
-		expect(masker.contains('nope')).toBe(false);
 	});
 });

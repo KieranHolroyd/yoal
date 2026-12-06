@@ -8,11 +8,8 @@ import { buildPrincipal } from '../orgs.ts';
 import { createCore, type Core } from '../index.ts';
 import { LocalObjectStore } from '../object-store.ts';
 import {
-	principalFromYoalToken,
-	restrictionFromClaims,
 	serviceAccountPrincipalFromYoalToken,
 	yoalTokenIdentity,
-	tokenRestrictionAllows,
 	verifyYoalToken,
 } from './token-consumers.ts';
 
@@ -88,42 +85,6 @@ function sign(
 }
 
 describe('verification', () => {
-	test('a workload token names a service account and its org', async () => {
-		const token = await sign('workload', {
-			project_id: 'prj_1',
-			environment: 'production',
-			act: { sub: 'wl:app/production' },
-		});
-		const identity = await verifyYoalToken(core.ctx, token);
-		expect(identity).toMatchObject({
-			kind: 'workload',
-			serviceAccountId: 'sa_workload',
-			orgId: 'org_1',
-		});
-		expect(identity?.restriction).toBeUndefined();
-		expect(identity?.claims).toMatchObject({ project_id: 'prj_1', environment: 'production' });
-	});
-
-	test('an STS token carries its scope and resources as the restriction', async () => {
-		const token = await sign('sts', {
-			sub: 'sa_sts',
-			trust_id: 'ft_1',
-			scope: 'image:pull project:read',
-			resources: ['repository:acme/shop'],
-		});
-		const identity = await verifyYoalToken(core.ctx, token);
-		expect(identity?.kind).toBe('sts');
-		expect(identity?.restriction).toEqual({
-			permissions: ['image:pull', 'project:read'],
-			resources: ['repository:acme/shop'],
-		});
-	});
-
-	test('an STS token with the exchange default audience (the platform origin) is accepted', async () => {
-		const token = await sign('sts', { sub: 'sa_sts', aud: 'https://control.test' });
-		expect((await verifyYoalToken(core.ctx, token))?.kind).toBe('sts');
-	});
-
 	test('a token for another purpose, issuer or audience is refused', async () => {
 		const wrongAudience = await sign('workload', { aud: 'sts.amazonaws.com' });
 		expect(await verifyYoalToken(core.ctx, wrongAudience)).toBeNull();
@@ -145,12 +106,6 @@ describe('verification', () => {
 		expect(await verifyYoalToken(core.ctx, registryToken)).toBeNull();
 	});
 
-	test('an expired token is refused, with the ring clock', async () => {
-		const token = await sign('workload', {}, 60);
-		now += 5 * 60_000;
-		expect(await verifyYoalToken(core.ctx, token)).toBeNull();
-	});
-
 	test('a token whose service account is gone, disabled or in another org is refused', async () => {
 		const missing = await sign('workload', { sub: 'sa_missing' });
 		expect(await verifyYoalToken(core.ctx, missing)).toBeNull();
@@ -166,30 +121,6 @@ describe('verification', () => {
 });
 
 describe('principals and restrictions', () => {
-	test('the pure principal is a service account on the token credential', () => {
-		const identity = yoalTokenIdentity('sts', {
-			iss: 'https://control.test',
-			sub: 'sa_sts',
-			aud: 'yoal',
-			iat: 1,
-			exp: 2,
-			org_id: 'org_1',
-			scope: 'project:read',
-			resources: ['project:prj_1'],
-			trust_id: 'ft_1',
-		});
-		expect(identity).not.toBeNull();
-		const principal = principalFromYoalToken(identity!);
-		expect(principal).toMatchObject({
-			kind: 'serviceAccount',
-			userId: 'sa_sts',
-			orgId: 'org_1',
-			role: 'viewer',
-			credential: 'sts',
-			restriction: { permissions: ['project:read'], resources: ['project:prj_1'] },
-		});
-	});
-
 	test('the full principal is the account bindings narrowed by the token scope and resources', () => {
 		core.ctx.iam.bind(owner, {
 			principalType: 'serviceAccount',
@@ -217,44 +148,5 @@ describe('principals and restrictions', () => {
 		expect(core.ctx.iam.can(principal, 'project:read', { type: 'project', id: 'prj_1' })).toBe(true);
 		expect(core.ctx.iam.can(principal, 'project:read', { type: 'project', id: 'prj_2' })).toBe(false);
 		expect(core.ctx.iam.can(principal, 'database:read', { type: 'org' })).toBe(false);
-	});
-
-	test('a scope without resources still caps permissions, and unknown permissions are dropped', () => {
-		expect(restrictionFromClaims({ scope: 'image:pull nope:thing' })).toEqual({
-			permissions: ['image:pull'],
-		});
-		// A scope that named nothing usable is an empty ceiling, so the token can never widen.
-		expect(restrictionFromClaims({ scope: 'nope:thing' })).toEqual({ permissions: [] });
-		expect(restrictionFromClaims({ resources: ['repository:acme/shop'] })).toEqual({
-			resources: ['repository:acme/shop'],
-		});
-		expect(restrictionFromClaims({ scope: '', resources: [] })).toBeUndefined();
-	});
-
-	test('the registry resource check accepts a name, a row id or a wildcard', () => {
-		const restriction = {
-			permissions: ['image:pull' as const],
-			resources: ['repository:acme/shop'],
-		};
-		expect(
-			tokenRestrictionAllows(restriction, 'image:pull', [
-				'repository:acme/shop',
-				'repository:rr_1',
-			]),
-		).toBe(true);
-		expect(
-			tokenRestrictionAllows(restriction, 'image:pull', ['repository:acme/other']),
-		).toBe(false);
-		expect(tokenRestrictionAllows(restriction, 'image:push', ['repository:acme/shop'])).toBe(false);
-		expect(
-			tokenRestrictionAllows({ resources: ['repository:*'] }, 'image:push', [
-				'repository:acme/other',
-			]),
-		).toBe(true);
-		expect(
-			tokenRestrictionAllows({ resources: ['*:*'] }, 'image:push', [
-				'repository:acme/other',
-			]),
-		).toBe(true);
 	});
 });

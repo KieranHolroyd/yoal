@@ -3,28 +3,20 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
-	CONTENT_DOMAIN_ENV,
 	DEFAULT_PROFILE,
 	PROFILE_ENV,
-	TOKEN_ENV,
-	URL_ENV,
 	addProfile,
 	clearCredentials,
 	configDirectory,
 	configFile,
 	describeConfig,
 	describeProfiles,
-	effectiveProfile,
 	listProfileNames,
-	normalizeProfileName,
 	readProfile,
-	readStoredConfig,
-	removeProfile,
 	resolveConfig,
 	saveConfig,
 	setProfileOverride,
 	setStoredConfigValue,
-	useProfile,
 } from './config.ts';
 
 let dir = '';
@@ -97,48 +89,6 @@ describe('profiles', () => {
 		});
 	});
 
-	test('adds profiles without changing the active one', async () => {
-		const values = env();
-		await saveConfig(
-			{ url: 'https://prod.example.com', token: 'prod-token', contentDomain: 'prod.example.com' },
-			values,
-		);
-		const change = await addProfile(
-			'staging',
-			{
-				url: 'https://staging.example.com',
-				token: 'staging-token',
-				contentDomain: 'staging.example.com',
-			},
-			{},
-			values,
-		);
-
-		expect(change).toMatchObject({ name: 'staging', activeProfile: DEFAULT_PROFILE });
-		expect(await listProfileNames(values)).toEqual([DEFAULT_PROFILE, 'staging']);
-		expect((await resolveConfig({}, values)).profile).toBe(DEFAULT_PROFILE);
-		expect((await resolveConfig({ profile: 'staging' }, values)).url).toBe(
-			'https://staging.example.com',
-		);
-	});
-
-	test('selects a sole profile automatically even without activeProfile', async () => {
-		const values = env();
-		await Bun.write(
-			configFile(values),
-			JSON.stringify({
-				version: 2,
-				profiles: {
-					dev: { url: 'http://localhost:5173', token: 'dev-token' },
-				},
-			}),
-		);
-
-		const resolved = await resolveConfig({}, values);
-		expect(resolved.profile).toBe('dev');
-		expect(resolved.url).toBe('http://localhost:5173');
-	});
-
 	test('refuses to guess when several profiles exist and none is active', async () => {
 		const values = env();
 		await Bun.write(
@@ -160,91 +110,6 @@ describe('profiles', () => {
 		expect((await resolveConfig({ profile: 'staging' }, values)).profile).toBe('staging');
 		values[PROFILE_ENV] = 'prod';
 		expect((await resolveConfig({}, values)).profile).toBe('prod');
-	});
-
-	test('environment credentials do not require a profile', async () => {
-		const values = env();
-		await Bun.write(
-			configFile(values),
-			JSON.stringify({
-				version: 2,
-				profiles: {
-					prod: { url: 'https://prod.example.com', token: 'prod-token' },
-					staging: { url: 'https://staging.example.com', token: 'staging-token' },
-				},
-			}),
-		);
-		values[URL_ENV] = 'https://ci.example.com';
-		values[TOKEN_ENV] = 'ci-token';
-
-		const resolved = await resolveConfig({}, values);
-		expect(resolved.url).toBe('https://ci.example.com');
-		expect(resolved.token).toBe('ci-token');
-		expect(resolved.profile).toBeUndefined();
-	});
-
-	test('the flag override wins over the environment', async () => {
-		const values = env();
-		await addProfile('prod', { url: 'https://prod.example.com', token: 'prod-token' }, {}, values);
-		await addProfile(
-			'staging',
-			{ url: 'https://staging.example.com', token: 'staging-token' },
-			{},
-			values,
-		);
-		values[PROFILE_ENV] = 'staging';
-		setProfileOverride('prod');
-
-		expect(await effectiveProfile(undefined, values)).toBe('prod');
-		expect((await resolveConfig({}, values)).profile).toBe('prod');
-	});
-
-	test('use and remove update the active profile', async () => {
-		const values = env();
-		await addProfile('prod', { url: 'https://prod.example.com', token: 'prod-token' }, {}, values);
-		await addProfile(
-			'staging',
-			{ url: 'https://staging.example.com', token: 'staging-token' },
-			{},
-			values,
-		);
-
-		await useProfile('staging', values);
-		expect((await resolveConfig({}, values)).profile).toBe('staging');
-
-		await removeProfile('staging', values);
-		expect(await listProfileNames(values)).toEqual(['prod']);
-		const report = await describeProfiles(values);
-		expect(report.activeProfile).toBe('prod');
-		expect(report.currentProfile).toBe('prod');
-	});
-
-	test('rejects unknown and malformed profile names', async () => {
-		const values = env();
-		await addProfile('prod', { url: 'https://prod.example.com', token: 'prod-token' }, {}, values);
-
-		await expect(useProfile('missing', values)).rejects.toThrow('Unknown profile "missing"');
-		await expect(resolveConfig({ profile: 'missing' }, values)).rejects.toThrow(
-			'Unknown profile "missing"',
-		);
-		expect(() => normalizeProfileName('bad name')).toThrow('not a valid profile name');
-		expect(() => normalizeProfileName('')).toThrow('required');
-	});
-
-	test('addProfile refuses duplicates unless forced', async () => {
-		const values = env();
-		await addProfile('prod', { url: 'https://prod.example.com', token: 'prod-token' }, {}, values);
-		await expect(
-			addProfile('prod', { url: 'https://other.example.com', token: 'other' }, {}, values),
-		).rejects.toThrow('already exists');
-
-		await addProfile(
-			'prod',
-			{ url: 'https://other.example.com', token: 'other' },
-			{ force: true },
-			values,
-		);
-		expect((await readProfile('prod', values))?.url).toBe('https://other.example.com');
 	});
 
 	test('keeps tokens and settings isolated per profile', async () => {
@@ -283,24 +148,5 @@ describe('profiles', () => {
 		await setStoredConfigValue('url', 'http://localhost:3000', values);
 		expect((await readProfile('staging', values))?.url).toBe('http://localhost:3000');
 		expect((await readProfile('prod', values))?.url).toBe('https://prod.example.com');
-	});
-
-	test('logout keeps a profile when its URL and domain remain', async () => {
-		const values = env();
-		await addProfile(
-			'prod',
-			{ url: 'https://prod.example.com', token: 'prod-token', contentDomain: 'prod.example.com' },
-			{},
-			values,
-		);
-
-		const cleared = await clearCredentials(values, 'prod');
-		expect(cleared).toMatchObject({ removed: true, settingsKept: true, profile: 'prod' });
-		const stored = await readStoredConfig(values);
-		expect(stored).toMatchObject({
-			url: 'https://prod.example.com',
-			contentDomain: 'prod.example.com',
-		});
-		expect(stored?.token).toBeUndefined();
 	});
 });

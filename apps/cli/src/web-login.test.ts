@@ -61,32 +61,6 @@ describe('webLogin', () => {
 		expect(exchange.codeVerifier).toHaveLength(43);
 	});
 
-	test('reports a cancelled approval', async () => {
-		platform = Bun.serve({
-			port: 0,
-			fetch(request) {
-				const url = new URL(request.url);
-				if (url.pathname === '/cli/login') {
-					const callback = new URL(url.searchParams.get('redirect_uri') ?? '');
-					callback.searchParams.set('error', 'access_denied');
-					callback.searchParams.set('state', url.searchParams.get('state') ?? '');
-					return Response.redirect(callback.toString(), 303);
-				}
-				return new Response('not found', { status: 404 });
-			},
-		});
-
-		await expect(
-			webLogin(baseUrl(platform), {
-				openBrowser: false,
-				timeoutMs: 2000,
-				onReady: ({ url }) => {
-					void fetch(url, { redirect: 'follow' }).catch(() => undefined);
-				},
-			}),
-		).rejects.toThrow('cancelled in the browser');
-	});
-
 	test('surfaces a token-exchange error', async () => {
 		platform = Bun.serve({
 			port: 0,

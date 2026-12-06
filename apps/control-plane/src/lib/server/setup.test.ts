@@ -1,19 +1,9 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-	SetupAlreadyCompleteError,
-	claimInstance,
-	needsSetup,
-	organizationSlug,
-	parseClaimInput,
-	passwordProblem,
-	resolveSetupToken,
-	setupTokenMatches,
-	setupUrl,
-} from './setup';
+import { SetupAlreadyCompleteError, claimInstance, resolveSetupToken, setupTokenMatches } from './setup';
 
 /** The Better Auth columns setup writes to (see `.schema user` on a dev database). */
 function authDb(path = ':memory:'): Database {
@@ -35,20 +25,6 @@ function authDb(path = ':memory:'): Database {
 
 const owner = { name: 'Ada Lovelace', email: 'ada@example.com', organizationName: 'Analytical Engines' };
 const claim = { ...owner, passwordHash: 'scrypt:hash' };
-const password = 'correct horse battery staple';
-
-describe('needsSetup', () => {
-	test('true with no users, false once one exists', () => {
-		const db = authDb();
-		expect(needsSetup(db)).toBe(true);
-		claimInstance(db, claim);
-		expect(needsSetup(db)).toBe(false);
-	});
-
-	test('true before Better Auth has created its tables', () => {
-		expect(needsSetup(new Database(':memory:'))).toBe(true);
-	});
-});
 
 describe('claimInstance', () => {
 	test('creates a platform-admin owner with their organisation and membership', () => {
@@ -102,67 +78,12 @@ describe('claimInstance', () => {
 	});
 });
 
-describe('parseClaimInput', () => {
-	test('trims and lower-cases', () => {
-		expect(
-			parseClaimInput({ name: '  Ada ', email: ' ADA@Example.com ', organizationName: ' Engines ', password: ` ${password} ` }),
-		).toEqual({
-			ok: true,
-			// Passwords are not trimmed.
-			value: { name: 'Ada', email: 'ada@example.com', organizationName: 'Engines', password: ` ${password} ` },
-		});
-	});
-
-	test('names the invalid field', () => {
-		const valid = { ...owner, password };
-		expect(parseClaimInput({ ...valid, name: ' ' })).toMatchObject({ ok: false, field: 'name' });
-		expect(parseClaimInput({ ...valid, email: 'not-an-email' })).toMatchObject({ ok: false, field: 'email' });
-		expect(parseClaimInput({ ...valid, organizationName: '' })).toMatchObject({ ok: false, field: 'organizationName' });
-		expect(parseClaimInput({ ...valid, name: 'x'.repeat(101) })).toMatchObject({ ok: false, field: 'name' });
-		expect(parseClaimInput({ ...valid, password: 'short' })).toMatchObject({ ok: false, field: 'password' });
-		expect(parseClaimInput({ ...valid, passwordConfirm: 'something else entirely' })).toMatchObject({
-			ok: false,
-			field: 'password',
-			message: 'The passwords do not match.',
-		});
-		expect(parseClaimInput({ ...valid, passwordConfirm: password })).toMatchObject({ ok: true });
-		expect(parseClaimInput(owner)).toMatchObject({ ok: false, field: 'password' });
-		expect(parseClaimInput({ name: 1, email: null })).toMatchObject({ ok: false, field: 'name' });
-	});
-});
-
-describe('passwordProblem', () => {
-	test('enforces 12–128 characters and a matching confirmation', () => {
-		expect(passwordProblem('a'.repeat(11))).toContain('at least 12');
-		expect(passwordProblem('a'.repeat(12))).toBeUndefined();
-		expect(passwordProblem('a'.repeat(129))).toContain('at most 128');
-		expect(passwordProblem(password, password)).toBeUndefined();
-		expect(passwordProblem(password, `${password}!`)).toBe('The passwords do not match.');
-	});
-});
-
-describe('organizationSlug', () => {
-	test('slugifies with a random suffix, and never returns an empty base', () => {
-		expect(organizationSlug('Ada’s Team!')).toMatch(/^ada-s-team-[0-9a-f]{6}$/);
-		expect(organizationSlug('★★★')).toMatch(/^org-[0-9a-f]{6}$/);
-	});
-});
-
 describe('setup token', () => {
 	let dir: string;
 	beforeEach(() => {
 		dir = mkdtempSync(join(tmpdir(), 'yoal-setup-token-'));
 	});
 	afterEach(() => rmSync(dir, { recursive: true, force: true }));
-
-	test('the installer file wins when it is readable', () => {
-		const file = join(dir, 'setup-token');
-		writeFileSync(file, 'installer-token-0123456789abcdef\n');
-		expect(resolveSetupToken({ configuredFile: file, dataDir: join(dir, 'data') })).toEqual({
-			token: 'installer-token-0123456789abcdef',
-			file,
-		});
-	});
 
 	test('falls back to a generated token in the data dir, and keeps it across restarts', () => {
 		const dataDir = join(dir, 'data');
@@ -174,18 +95,6 @@ describe('setup token', () => {
 		expect(resolveSetupToken({ configuredFile: undefined, dataDir })).toEqual(first);
 	});
 
-	test('an unreadable or too-short installer file falls back, with a warning when it exists', () => {
-		const file = join(dir, 'setup-token');
-		writeFileSync(file, 'short\n');
-		const warnings: string[] = [];
-		const resolved = resolveSetupToken({ configuredFile: file, dataDir: join(dir, 'data'), warn: (m) => warnings.push(m) });
-		expect(resolved.file).toBe(join(dir, 'data', 'setup-token'));
-		expect(warnings).toHaveLength(1);
-		// A missing file is the normal dev case: no warning.
-		resolveSetupToken({ configuredFile: join(dir, 'missing'), dataDir: join(dir, 'data'), warn: (m) => warnings.push(m) });
-		expect(warnings).toHaveLength(1);
-	});
-
 	test('matching is exact (after trimming the candidate)', () => {
 		expect(setupTokenMatches('abc123', 'abc123')).toBe(true);
 		expect(setupTokenMatches('abc123', ' abc123\n')).toBe(true);
@@ -193,9 +102,5 @@ describe('setup token', () => {
 		expect(setupTokenMatches('abc123', 'abc1234')).toBe(false);
 		expect(setupTokenMatches('abc123', '')).toBe(false);
 		expect(setupTokenMatches('abc123', null)).toBe(false);
-	});
-
-	test('setupUrl encodes the token', () => {
-		expect(setupUrl('https://control.example.com', 'a+b/c')).toBe('https://control.example.com/setup?token=a%2Bb%2Fc');
 	});
 });

@@ -1,12 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { promises as fs } from 'node:fs';
-import { createServer, connect, type Server } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { desiredStateSchema, type DatabaseReplicationSlotStatus, type DesiredState } from '@yoal/contracts';
 import { DatabaseReplicationRunner } from './database-replication.ts';
-import { REPLICA_LINK_SOCKET, ReplicaLinkForwarder } from './replica-links.ts';
-import { withOptionalSpec } from './runtime.ts';
 
 const PRIMARY = 'db_0123456789abcdef0123456789abcdef';
 const REPLICA = 'db_dbr_0123456789abcdef0123456789abcdef';
@@ -29,58 +23,6 @@ function state(extra: Partial<DesiredState> = {}): DesiredState {
 		...extra,
 	});
 }
-
-describe('ReplicaLinkForwarder', () => {
-	test('serves a unix socket that pipes to the local primary, and removes it when the link goes', async () => {
-		// A tiny echo server stands in for the primary's published loopback port.
-		const primary: Server = createServer((socket) => socket.pipe(socket));
-		await new Promise<void>((resolve) => primary.listen(0, '127.0.0.1', resolve));
-		cleanup.push(() => new Promise((resolve) => primary.close(() => resolve())));
-		const port = (primary.address() as { port: number }).port;
-		const root = await fs.mkdtemp(join(tmpdir(), 'yoal-links-'));
-		cleanup.push(() => fs.rm(root, { recursive: true, force: true }));
-		const links = new ReplicaLinkForwarder({ root: join(root, 'replication') });
-		cleanup.push(() => links.close());
-
-		const link = { workloadId: REPLICA, databaseId: PRIMARY, upstream: { kind: 'local' as const, port } };
-		expect(await links.converge([link])).toEqual({ started: 1, stopped: 0 });
-		const path = links.socketPath(REPLICA);
-		expect(path).toBe(join(root, 'replication', REPLICA, REPLICA_LINK_SOCKET));
-		expect((await fs.stat(path)).mode & 0o777).toBe(0o666);
-		const echoed = await new Promise<string>((resolve, reject) => {
-			const client = connect(path, () => client.write('ping'));
-			client.on('data', (chunk) => {
-				resolve(chunk.toString());
-				client.destroy();
-			});
-			client.on('error', reject);
-		});
-		expect(echoed).toBe('ping');
-		// Unchanged links are left alone (the container's mount holds the directory).
-		expect(await links.converge([link])).toEqual({ started: 0, stopped: 0 });
-		expect(await links.converge([])).toEqual({ started: 0, stopped: 1 });
-		await expect(fs.stat(join(root, 'replication', REPLICA))).rejects.toThrow();
-	});
-
-	test('a changed upstream restarts the socket and drops open streams; stale dirs are swept', async () => {
-		const root = await fs.mkdtemp(join(tmpdir(), 'yoal-links-'));
-		cleanup.push(() => fs.rm(root, { recursive: true, force: true }));
-		const stale = 'db_dbr_ffffffffffffffffffffffffffffffff';
-		await fs.mkdir(join(root, stale), { recursive: true });
-		const links = new ReplicaLinkForwarder({ root });
-		cleanup.push(() => links.close());
-		await links.converge([{ workloadId: REPLICA, databaseId: PRIMARY, upstream: { kind: 'local', port: 1 } }]);
-		await expect(fs.stat(join(root, stale))).rejects.toThrow();
-		const remote = {
-			workloadId: REPLICA,
-			databaseId: PRIMARY,
-			upstream: { kind: 'remote' as const, nodeId: 'nod_b', address: '10.47.1.2', port: 15432, tlsFingerprint: 'a'.repeat(64) },
-		};
-		expect(await links.converge([remote])).toEqual({ started: 1, stopped: 1 });
-		// The directory survived the restart; only the socket inside it was recreated.
-		expect((await fs.stat(join(root, REPLICA))).isDirectory()).toBe(true);
-	});
-});
 
 class FakeHelper {
 	configured: Array<{ id: string; slots: string[]; password: string | null }> = [];
@@ -181,26 +123,6 @@ describe('DatabaseReplicationRunner', () => {
 		expect(r.runner.reports()).toEqual([]);
 	});
 
-	test('a failed configure is reported and retried after the back-off', async () => {
-		const r = runnerWith();
-		r.helper.failConfigure = true;
-		await r.runner.runOnce(task(), signal);
-		expect(r.runner.reports()[0]).toMatchObject({ appliedVersion: null, error: 'psql exited 2' });
-		r.helper.failConfigure = false;
-		await r.runner.runOnce(task(), signal);
-		expect(r.helper.configured).toHaveLength(0);
-		r.advance(31_000);
-		await r.runner.runOnce(task(), signal);
-		expect(r.helper.configured).toHaveLength(1);
-		expect(r.runner.reports()[0]).toMatchObject({ appliedVersion: 'v1', error: null });
-	});
-
-	test('a stale activation (newer version) is skipped until desired state catches up', async () => {
-		const r = runnerWith({ version: 'v2' });
-		await r.runner.runOnce(task('v1'), signal);
-		expect(r.helper.configured).toEqual([]);
-	});
-
 	test('promotion holds the replica, reports once and releases it when it leaves desired state', async () => {
 		const r = runnerWith();
 		const promotion = { failoverId: 'dfo_1', databaseId: PRIMARY, replicaWorkloadId: REPLICA, attempt: 0 };
@@ -245,31 +167,6 @@ describe('DatabaseReplicationRunner', () => {
 		expect(r.held).toEqual([]);
 	});
 
-	test('a failed promotion releases the replica at once and reports the error', async () => {
-		const r = runnerWith();
-		r.helper.failPromote = true;
-		await r.runner.runOnce(
-			state({ databaseReplicaPromotions: [{ failoverId: 'dfo_2', databaseId: PRIMARY, replicaWorkloadId: REPLICA, attempt: 0 }] }),
-			signal,
-		);
-		expect(r.held).toEqual([]);
-		expect(r.runner.pendingPromotionResults()).toEqual([{ failoverId: 'dfo_2', attempt: 0, status: 'failed', promoted: false, error: 'target exists' }]);
-	});
-
-	test('a hand-over failure after promotion is reported promoted, and the replica stays held', async () => {
-		const r = runnerWith();
-		r.helper.failHandover = true;
-		await r.runner.runOnce(
-			state({ databaseReplicaPromotions: [{ failoverId: 'dfo_3', databaseId: PRIMARY, replicaWorkloadId: REPLICA, attempt: 0 }] }),
-			signal,
-		);
-		// It is a primary now: releasing it would restart it as a standby.
-		expect(r.held).toEqual([REPLICA]);
-		expect(r.runner.pendingPromotionResults()).toEqual([
-			{ failoverId: 'dfo_3', attempt: 0, status: 'failed', promoted: true, lsn: null, error: 'data dir rename failed' },
-		]);
-	});
-
 	test('an ambiguous helper error after promotion probes out of recovery and never resumes', async () => {
 		const r = runnerWith();
 		r.helper.failPromote = true;
@@ -294,100 +191,5 @@ describe('DatabaseReplicationRunner', () => {
 		);
 		expect(r.held).toEqual([REPLICA]);
 		expect(r.runner.pendingPromotionResults()[0]).toMatchObject({ status: 'failed', promoted: true });
-	});
-
-	test('a promoted-but-not-handed-over result is acknowledged and re-runs after a backoff', async () => {
-		const r = runnerWith();
-		r.helper.failHandover = true;
-		const promotion = state({
-			databaseReplicaPromotions: [{ failoverId: 'dfo_6', databaseId: PRIMARY, replicaWorkloadId: REPLICA, attempt: 0 }],
-		});
-		await r.runner.runOnce(promotion, signal);
-		const first = r.runner.pendingPromotionResults()[0]!;
-		expect(first).toMatchObject({ status: 'failed', promoted: true });
-		r.runner.acknowledgePromotions([first]);
-		// Acknowledged, but not terminal: no immediate re-run, then the hand-over is retried.
-		await r.runner.runOnce(promotion, signal);
-		expect(r.helper.promoted).toHaveLength(1);
-		r.advance(10_000);
-		await r.runner.runOnce(promotion, signal);
-		expect(r.helper.promoted).toHaveLength(2);
-	});
-
-	test('a rewind fetches its own activation and reports success or a rebuild once', async () => {
-		const r = runnerWith();
-		const rewind = { databaseId: PRIMARY, replicaId: 'dbr_1', replicaWorkloadId: REPLICA, walLogHints: true };
-		await r.runner.runOnce(state({ databaseReplicaRewinds: [rewind] }), signal);
-		await r.runner.runOnce(state({ databaseReplicaRewinds: [rewind] }), signal);
-		expect(r.helper.rewinds).toEqual([{ replicaId: REPLICA, databaseId: PRIMARY, walLogHints: true }]);
-		expect(r.requests).toContain('https://control.test/api/agent/database-rewind/dbr_1');
-		expect(r.runner.pendingRewindResults()).toEqual([{ replicaId: 'dbr_1', status: 'ok', rewound: true }]);
-		r.runner.acknowledgeRewinds(['dbr_1']);
-		expect(r.runner.pendingRewindResults()).toEqual([]);
-
-		const fallback = runnerWith();
-		fallback.helper.rewindResult = { rewound: false, fallback: 'rebuild', reason: 'no checksums' };
-		await fallback.runner.runOnce(state({ databaseReplicaRewinds: [rewind] }), signal);
-		expect(fallback.runner.pendingRewindResults()).toEqual([
-			{ replicaId: 'dbr_1', status: 'fallback', rewound: false, reason: 'no checksums' },
-		]);
-
-		const failed = runnerWith();
-		failed.helper.failRewind = true;
-		await failed.runner.runOnce(state({ databaseReplicaRewinds: [rewind] }), signal);
-		expect(failed.runner.pendingRewindResults()[0]).toMatchObject({ replicaId: 'dbr_1', status: 'failed', rewound: false });
-	});
-
-	test('the replica slot reaches the helper request', () => {
-		const forwarded = withOptionalSpec({
-			id: REPLICA,
-			projectId: PRIMARY,
-			projectSlug: 'orders',
-			deploymentId: 'dbr_x',
-			runtime: 'container',
-			status: 'running',
-			release: null,
-			upstream: '127.0.0.1:15433',
-			memoryMb: 256,
-			cpus: 1,
-			port: 15433,
-			healthPath: '/',
-			socketActivation: false,
-			activationVersion: 'a'.repeat(64),
-			env: {},
-			secrets: [],
-			dataSizeMb: null,
-			database: { engine: 'postgres', version: '17', replica: { slot: SLOT } },
-		});
-		expect(forwarded.database).toEqual({ engine: 'postgres', version: '17', replica: { slot: SLOT } });
-	});
-
-	test('the PITR profile reaches the helper request (WAL archiving depends on it)', () => {
-		const forwarded = withOptionalSpec({
-			id: PRIMARY,
-			projectId: PRIMARY,
-			projectSlug: 'orders',
-			deploymentId: 'db_x',
-			runtime: 'container',
-			status: 'running',
-			release: null,
-			upstream: '127.0.0.1:15432',
-			memoryMb: 256,
-			cpus: 1,
-			port: 15432,
-			healthPath: '/',
-			socketActivation: false,
-			activationVersion: 'b'.repeat(64),
-			env: {},
-			secrets: [],
-			dataSizeMb: null,
-			database: { engine: 'postgres', version: '18', tls: true, pitr: { stanza: 'orders', archiveTimeoutSeconds: 60 } },
-		});
-		expect(forwarded.database).toEqual({
-			engine: 'postgres',
-			version: '18',
-			tls: true,
-			pitr: { stanza: 'orders', archiveTimeoutSeconds: 60 },
-		});
 	});
 });

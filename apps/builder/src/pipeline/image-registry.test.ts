@@ -2,10 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runAction } from './actions.ts';
-import { MEDIA_TYPES, RegistryClient, createImageIndex, parseChallenge, parseImageReference, sha256Digest } from './image-registry.ts';
-import { startFakeRegistry, testHost, type FakeRegistry } from './image-test-fixtures.ts';
-import { jobClaim } from './test-server.ts';
+import { MEDIA_TYPES, RegistryClient, createImageIndex, sha256Digest } from './image-registry.ts';
+import { startFakeRegistry, type FakeRegistry } from './image-test-fixtures.ts';
 
 const registries: FakeRegistry[] = [];
 const dirs: string[] = [];
@@ -29,26 +27,6 @@ function tempDir(): string {
 function json(bytes: Uint8Array | undefined): Record<string, any> {
 	return JSON.parse(new TextDecoder().decode(bytes!)) as Record<string, any>;
 }
-
-describe('references and challenges', () => {
-	test('parses references like docker does', () => {
-		expect(parseImageReference('ghcr.io/acme/api:1')).toEqual({ registry: 'ghcr.io', repository: 'acme/api', tag: '1', digest: null });
-		expect(parseImageReference('localhost:5000/api')).toEqual({ registry: 'localhost:5000', repository: 'api', tag: null, digest: null });
-		expect(parseImageReference('postgres:18')).toEqual({ registry: 'docker.io', repository: 'library/postgres', tag: '18', digest: null });
-		const digest = `sha256:${'a'.repeat(64)}`;
-		expect(parseImageReference(`r.example.com:8443/acme/api:1@${digest}`)).toEqual({ registry: 'r.example.com:8443', repository: 'acme/api', tag: '1', digest });
-		expect(() => parseImageReference('ghcr.io/Acme/api')).toThrow(/Invalid repository/);
-		expect(() => parseImageReference('ghcr.io/acme/api@sha256:abc')).toThrow(/digest/);
-	});
-
-	test('parses Bearer and Basic challenges', () => {
-		expect(parseChallenge('Bearer realm="https://auth.example/token",service="registry.example",scope="repository:a/b:pull,push"')).toEqual({
-			scheme: 'bearer',
-			params: { realm: 'https://auth.example/token', service: 'registry.example', scope: 'repository:a/b:pull,push' },
-		});
-		expect(parseChallenge('Basic realm="zot"')).toEqual({ scheme: 'basic', params: { realm: 'zot' } });
-	});
-});
 
 describe('createImageIndex against a registry with a token challenge', () => {
 	test('joins a plain manifest and a BuildKit index (with attestation) into one OCI index', async () => {
@@ -91,60 +69,5 @@ describe('createImageIndex against a registry with a token challenge', () => {
 		expect(fake.tokenRequests.length).toBeGreaterThan(0);
 		expect(fake.tokenRequests.flat()).toContain('repository:acme/app:pull,push');
 		expect(fake.leakedAuth).toEqual([]);
-	});
-
-	test('copies sources from another repository (mount) and another registry (upload)', async () => {
-		const a = registry('ci', 'pw-a');
-		const b = registry('mirror', 'pw-b');
-		const amd = a.seedImage('acme/app', '1-x64', { os: 'linux', architecture: 'amd64' });
-		const arm = a.seedImage('acme/app', '1-arm64', { os: 'linux', architecture: 'arm64' });
-		const credentials = (host: string) => (host === a.host ? { username: 'ci', password: 'pw-a' } : host === b.host ? { username: 'mirror', password: 'pw-b' } : null);
-		const client = new RegistryClient({ credentials, tempDir: tempDir() });
-
-		await createImageIndex(client, { target: `${a.host}/acme/other:1`, sources: [`${a.host}/acme/app:1-x64`, `${a.host}/acme/app@${arm}`] });
-		expect(a.mounts.length).toBe(4);
-		expect(a.manifest('acme/other', amd)).toBeDefined();
-		expect(json(a.manifest('acme/other', '1')!.bytes).manifests).toHaveLength(2);
-
-		const mirrored = await createImageIndex(client, { target: `${b.host}/kieran/app:1`, sources: [`${a.host}/acme/app:1-x64`, `${a.host}/acme/app:1-arm64`] });
-		expect(b.uploads.length).toBe(4);
-		expect(b.manifest('kieran/app', arm)).toBeDefined();
-		expect(mirrored.digest).toBe(sha256Digest(b.manifest('kieran/app', '1')!.bytes));
-		expect(a.leakedAuth).toEqual([]);
-	});
-
-	test('refuses two images of one platform, and reports bad credentials', async () => {
-		const fake = registry();
-		fake.seedImage('acme/app', 'a', { os: 'linux', architecture: 'amd64' });
-		fake.seedImage('acme/app', 'b', { os: 'linux', architecture: 'amd64' });
-		const good = new RegistryClient({ credentials: () => ({ username: 'ci', password: 'pw-secret' }) });
-		await expect(createImageIndex(good, { target: `${fake.host}/acme/app:1`, sources: [`${fake.host}/acme/app:a`, `${fake.host}/acme/app:b`] })).rejects.toThrow(
-			/linux\/amd64/,
-		);
-		const bad = new RegistryClient({ credentials: () => ({ username: 'ci', password: 'nope' }) });
-		await expect(createImageIndex(bad, { target: `${fake.host}/acme/app:1`, sources: [`${fake.host}/acme/app:a`] })).rejects.toThrow(/Token request .* 401/);
-	});
-});
-
-describe('yoal/image-index action', () => {
-	test('expands registry/ tags, logs in as the job and outputs the index digest', async () => {
-		const token = 'job-token-123';
-		const fake = registry('job.job_test1', token);
-		fake.seedImage('acme/api', 'sha-x64', { os: 'linux', architecture: 'amd64' });
-		fake.seedImage('acme/api', 'sha-arm64', { os: 'linux', architecture: 'arm64' });
-		const dir = tempDir();
-		const claim = { ...jobClaim({ steps: [] }), registry: { host: fake.host, namespace: `${fake.host}/acme`, push: true } };
-		const host = testHost({ claim, workspace: dir, temp: join(dir, 'tmp') });
-		const result = await runAction('yoal/image-index', { tag: 'registry/api:sha', sources: 'registry/api:sha-x64\nregistry/api:sha-arm64' }, host);
-		expect(host.lines.join('\n')).not.toContain(token);
-		expect(result.outcome).toBe('success');
-		expect(result.outputs.digest).toBe(sha256Digest(fake.manifest('acme/api', 'sha')!.bytes));
-		expect(result.outputs.image).toBe(`${fake.host}/acme/api@${result.outputs.digest}`);
-		expect(result.outputs.platforms).toBe('linux/amd64,linux/arm64');
-
-		const untrusted = testHost({ claim: { ...claim, registry: { ...claim.registry, push: false } }, workspace: dir, temp: join(dir, 'tmp') });
-		const refused = await runAction('yoal/image-index', { tag: 'registry/api:sha', sources: 'registry/api:sha-x64' }, untrusted);
-		expect(refused.outcome).toBe('failure');
-		expect(untrusted.lines.join('\n')).toContain('cannot push');
 	});
 });

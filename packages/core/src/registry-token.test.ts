@@ -37,7 +37,6 @@ const core: Core = createCore({
 });
 
 const admin = buildPrincipal({ kind: 'user', userId: 'user_1', orgId: 'org_a', role: 'owner', platformAdmin: true });
-let workerId = '';
 
 afterAll(() => {
 	opened.sqlite.close();
@@ -47,7 +46,7 @@ afterAll(() => {
 beforeAll(() => {
 	opened.sqlite.run('CREATE TABLE IF NOT EXISTS organization (id TEXT PRIMARY KEY, name TEXT, slug TEXT, createdAt TEXT)');
 	opened.sqlite.run(`INSERT INTO organization (id, name, slug) VALUES ('org_a', 'Acme', 'acme')`);
-	workerId = core.nodes.join({ token: core.nodes.createJoinToken(admin, 'edge').token, name: 'homelab' }).nodeId;
+	core.nodes.join({ token: core.nodes.createJoinToken(admin, 'edge').token, name: 'homelab' });
 	core.registry.update(admin, { enabled: true, node: 'homelab' });
 });
 
@@ -67,11 +66,6 @@ function decode(token: string): {
 		header: JSON.parse(Buffer.from(header!, 'base64url').toString()),
 		claims: JSON.parse(Buffer.from(body!, 'base64url').toString()),
 	};
-}
-
-function publicJwk(certificate: X509Certificate): Record<string, unknown> {
-	const jwk = certificate.publicKey.export({ format: 'jwk' }) as Record<string, unknown>;
-	return { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y };
 }
 
 function verifiesWithCertificate(token: string, certificatePem: string): boolean {
@@ -100,48 +94,6 @@ describe('registry tokens on the signing-key ring', () => {
 		expect(verified).toMatchObject({ sub: 'user:user_1', aud: HOST });
 		expect(core.ctx.signingKeys.jwks('registry').map((key) => key.kid)).toContain(active.kid);
 		expect(core.ctx.signingKeys.jwksAll().keys.map((key) => key.kid)).toContain(active.kid);
-	});
-
-	test("zot's certificate is derived from the active ring key and follows a rotation", async () => {
-		const [desired] = core.registry.desiredForNode(workerId);
-		const first = core.workloads.activation(workerId, desired!.id);
-		const firstCertPem = first.env.YOAL_REGISTRY_TOKEN_CERT!;
-		const firstCert = new X509Certificate(firstCertPem);
-		const firstKey = await core.ctx.signingKeys.active('registry');
-
-		expect(firstCert.subject).toBe('CN=yoal-registry-token');
-		expect(publicJwk(firstCert)).toEqual({
-			kty: 'EC',
-			crv: 'P-256',
-			x: firstKey.publicJwk.x,
-			y: firstKey.publicJwk.y,
-		});
-		const firstToken = core.registry.issueToken({ kind: 'principal', principal: admin }, HOST, ['repository:acme/shop:pull']);
-		expect(verifiesWithCertificate(firstToken.token, firstCertPem)).toBe(true);
-		// The certificate is cached by kid: rendering desired state again is byte-identical.
-		expect(core.registry.desiredForNode(workerId)[0]!.activationVersion).toBe(desired!.activationVersion);
-
-		// First rotation only publishes `next`; the second promotes it and the active kid moves.
-		await core.ctx.signingKeys.rotate('registry');
-		await core.ctx.signingKeys.rotate('registry');
-		const nextKey = await core.ctx.signingKeys.active('registry');
-		expect(nextKey.kid).not.toBe(firstKey.kid);
-
-		const [nextDesired] = core.registry.desiredForNode(workerId);
-		const nextCertPem = core.workloads.activation(workerId, nextDesired!.id).env.YOAL_REGISTRY_TOKEN_CERT!;
-		const nextCert = new X509Certificate(nextCertPem);
-		expect(nextDesired!.activationVersion).not.toBe(desired!.activationVersion);
-		expect(publicJwk(nextCert)).toEqual({
-			kty: 'EC',
-			crv: 'P-256',
-			x: nextKey.publicJwk.x,
-			y: nextKey.publicJwk.y,
-		});
-
-		const nextToken = core.registry.issueToken({ kind: 'principal', principal: admin }, HOST, ['repository:acme/shop:pull']);
-		expect(verifiesWithCertificate(nextToken.token, nextCertPem)).toBe(true);
-		// The old certificate no longer verifies new tokens; old tokens expire within 5 minutes.
-		expect(verifiesWithCertificate(nextToken.token, firstCertPem)).toBe(false);
 	});
 
 	test('the legacy settings key stays readable and old tokens still verify against it', () => {

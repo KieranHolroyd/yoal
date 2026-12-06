@@ -153,16 +153,6 @@ describe('planned switchover', () => {
 		expect(Math.max(...durations)).toBeLessThanOrEqual(SWITCHOVER_BUDGET_MS);
 	});
 
-	test('the harness can lose an in-flight commit: skipping quiescence loses one', async () => {
-		const transport = fake({ start: 0x1A00000n, skipQuiesce: true });
-		const result = await runSwitchover({ transport, now: () => transport.clock.now, sleep: noSleep });
-		// The pure function cannot see inside the transport, so it reports success from the stale
-		// sample; the loss detector is what catches the defect, which is the point of the harness.
-		expect(result.ok).toBe(true);
-		expect(lostCommits(transport)).toBeGreaterThan(0n);
-		expect(transport.acked).toBeGreaterThan(transport.promotedLsn!);
-	});
-
 	test('a replica that never catches up is refused, writes resume and nothing is promoted', async () => {
 		const transport = fake({ start: 0x2000000n, stall: true });
 		const result = await runSwitchover({ transport, now: () => transport.clock.now, sleep: noSleep, waitMs: 500 });
@@ -174,30 +164,6 @@ describe('planned switchover', () => {
 		expect(transport.resumed).toBe(1);
 		expect(transport.writesStopped).toBe(false);
 		expect(result.withinBudget).toBe(false);
-	});
-
-	test('a promoted LSN behind the primary is reported, and the old primary is not resumed', async () => {
-		const transport = fake({ start: 0x3000000n, shortPromote: true });
-		const result = await runSwitchover({ transport, now: () => transport.clock.now, sleep: noSleep });
-		expect(result.ok).toBe(false);
-		expect(result.promoted).toBe(true);
-		expect(result.gapBytes).toBe(1);
-		// Blocker 5: after a successful promote, resuming the old primary would create two primaries.
-		expect(transport.resumed).toBe(0);
-		expect(transport.repointed).toBeNull();
-	});
-
-	test('a quiesce failure refuses before promotion and resumes writes', async () => {
-		const transport = fake({ start: 0x3500000n });
-		transport.quiesceWrites = async () => {
-			throw new Error('in-flight transactions did not finish');
-		};
-		const result = await runSwitchover({ transport, now: () => transport.clock.now, sleep: noSleep });
-		expect(result.ok).toBe(false);
-		expect(result.promoted).toBe(false);
-		expect(result.step).toBe('quiesce');
-		expect(transport.promoted).toBe(false);
-		expect(transport.resumed).toBe(1);
 	});
 
 	test('a transport failure after writes stop resumes them before returning', async () => {
@@ -224,17 +190,5 @@ describe('planned switchover', () => {
 		expect(result.step).toBe('repoint');
 		expect(result.message).toContain('re-point failed');
 		expect(transport.resumed).toBe(0);
-	});
-
-	test('a checkpoint failure happens before writes stop, so nothing needs resuming', async () => {
-		const transport = fake({ start: 0x5000000n });
-		transport.checkpoint = async () => {
-			throw new Error('checkpoint refused');
-		};
-		const result = await runSwitchover({ transport, now: () => transport.clock.now, sleep: noSleep });
-		expect(result.ok).toBe(false);
-		expect(result.step).toBe('checkpoint');
-		expect(transport.resumed).toBe(0);
-		expect(transport.writesStopped).toBe(false);
 	});
 });

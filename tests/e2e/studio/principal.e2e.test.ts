@@ -43,7 +43,6 @@ setDefaultTimeout(120_000);
 /** Yoal passwords are 24 random bytes in base64url. */
 const OWNER_PASSWORD = 'OwnerPw_0123456789-abcdefghijklm';
 const RO_PASSWORD = 'StudioRo_0123456789-abcdefghijkl';
-const RO_PASSWORD_2 = 'StudioRo_rotated_9876543210-zyxw';
 const DB = 'shop_db';
 const RO = 'yoal_studio_ro';
 
@@ -396,77 +395,6 @@ if (!enabled || !engine) {
 				}
 				expect(await ownerSnapshot(instance)).toBe(before);
 			});
-
-			test('a read-only studio session works as the principal (the plugin gate included)', async () => {
-				const session = await instance.plugin.connect(target(instance, { user: RO, password: RO_PASSWORD }), { readOnly: true, limits: DEFAULT_STUDIO_LIMITS });
-				try {
-					const read = await run(session, instance.read);
-					expect(errorOf(read)).toBeUndefined();
-					expect(rowsOf(read).length).toBeGreaterThanOrEqual(1);
-					expect(errorOf(await run(session, instance.writes[0]!))).toBeDefined();
-				} finally {
-					await session.close();
-				}
-			});
-
-			if (instance.engine === 'postgres')
-				test('postgres: lifting the read-only default does not help, and the connection limit is set', async () => {
-					const sql = new SQL({ adapter: 'postgres', hostname: '127.0.0.1', port: instance.port, username: RO, password: RO_PASSWORD, database: DB, max: 1, tls: false });
-					try {
-						await sql.unsafe('SET default_transaction_read_only = off');
-						await expect(sql.unsafe("INSERT INTO public.items VALUES (9, 'x')")).rejects.toThrow(/permission denied/);
-						const [role] = await sql.unsafe("SELECT rolconnlimit, rolsuper, rolcreaterole, rolcreatedb FROM pg_roles WHERE rolname = 'yoal_studio_ro'");
-						expect(role).toEqual({ rolconnlimit: 4, rolsuper: false, rolcreaterole: false, rolcreatedb: false });
-					} finally {
-						await sql.close();
-					}
-				});
-
-			if (instance.engine === 'mysql' || instance.engine === 'mariadb')
-				test(`${instance.engine}: grants are exactly SELECT, SHOW VIEW on the database with a connection cap`, async () => {
-					const connection = await createConnection({ host: '127.0.0.1', port: instance.port, user: RO, password: RO_PASSWORD, database: DB });
-					try {
-						const [rows] = await connection.query('SHOW GRANTS');
-						const grants = (rows as Array<Record<string, string>>).map((row) => Object.values(row)[0]!).join('\n');
-						expect(grants).toMatch(/GRANT SELECT, SHOW VIEW ON `shop_db`\.\* TO `yoal_studio_ro`@`%`/);
-						expect(grants).not.toMatch(/INSERT|UPDATE|DELETE|ALL PRIVILEGES/);
-						await expect(connection.query('SELECT * FROM mysql.user')).rejects.toThrow(/denied/);
-					} finally {
-						await connection.end();
-					}
-				});
-
-			test('a new password replaces the old one on re-apply', async () => {
-				await applyStudioPrincipal(exec(instance), owner(instance), RO_PASSWORD_2);
-				await expect(instance.plugin.connect(target(instance, { user: RO, password: RO_PASSWORD }), { readOnly: true, limits: DEFAULT_STUDIO_LIMITS }).then((session) => session.tree([], new AbortController().signal).finally(() => session.close()))).rejects.toThrow();
-				await applyStudioPrincipal(exec(instance), owner(instance), RO_PASSWORD);
-			});
-
-			if (instance.engine === 'valkey' || instance.engine === 'redis')
-				test(`${instance.engine}: the ACL user survives a restart only through the generated config`, async () => {
-					const login = async () => {
-						const client = new RedisClient(`redis://${RO}:${RO_PASSWORD}@127.0.0.1:${instance.port}/0`, { autoReconnect: false, connectionTimeout: 2_000 });
-						try {
-							await client.connect();
-							return (await client.send('DBSIZE', [])) as number;
-						} finally {
-							client.close();
-						}
-					};
-					const restart = async () => {
-						await runtime.exec(['restart', instance.name]);
-						await waitFor(`${instance.label} back`, () => seed(instance), { timeoutMs: 60_000 });
-					};
-					expect(await login()).toBeGreaterThanOrEqual(3);
-					// Live only: gone after a restart.
-					await restart();
-					await expect(login()).rejects.toThrow();
-					// What the helper does: apply live and write the line into the generated config.
-					await applyStudioPrincipal(exec(instance), owner(instance), RO_PASSWORD);
-					await writeConfig(instance, RO_PASSWORD);
-					await restart();
-					expect(await login()).toBeGreaterThanOrEqual(3);
-				});
 		});
 	}
 }

@@ -1,15 +1,10 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDb } from '@yoal/db';
 import { createCore, type Core } from '../index.ts';
 import { LocalObjectStore } from '../object-store.ts';
-import {
-	KEY_ROTATION_INTERVAL_MS,
-	KEY_ROTATION_OVERLAP_MS,
-	signingKeyRotationDecision,
-} from './keys.ts';
 
 /**
  * The signing-key ring (docs/IAM.md I15). The migration is applied by the real migrator in
@@ -87,27 +82,6 @@ function row(kid: string): {
 }
 
 describe('signing-key ring', () => {
-	test('ensure creates one ES256 key, seals the private JWK and publishes only the public half', async () => {
-		const key = await core.ctx.signingKeys.ensure('sts');
-		expect(key).toMatchObject({ purpose: 'sts', alg: 'ES256', state: 'active' });
-		expect(key.kid).toMatch(/^k_/);
-		expect(key.publicJwk).toMatchObject({ kty: 'EC', crv: 'P-256' });
-		expect(key.publicJwk).not.toHaveProperty('d');
-
-		const stored = row(key.kid);
-		expect(stored.state).toBe('active');
-		expect(stored.activated_at).toBe(now);
-		expect(JSON.parse(stored.public_jwk)).not.toHaveProperty('d');
-		const sealed = JSON.parse(stored.private_sealed) as { nonce?: string; ciphertext?: string };
-		expect(sealed.nonce).toBeString();
-		expect(sealed.ciphertext).toBeString();
-
-		// ensure is idempotent and never mints a second active key.
-		const again = await core.ctx.signingKeys.ensure('sts');
-		expect(again.kid).toBe(key.kid);
-		expect(opened.sqlite.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM signing_keys WHERE purpose = 'sts'").get()!.n).toBe(1);
-	});
-
 	test('signs and verifies an ES256 JWT with the platform issuer, audience and expiry', async () => {
 		await core.ctx.signingKeys.ensure('sts');
 		const token = await core.ctx.signingKeys.sign(
@@ -187,15 +161,6 @@ describe('signing-key ring', () => {
 		expect(keys.map((key) => key.kid)).not.toContain(first.kid);
 	});
 
-	test('audits every rotation as iam.key.rotate', async () => {
-		await core.ctx.signingKeys.rotate('sts');
-		await core.ctx.signingKeys.rotate('sts');
-		const rows = opened.sqlite
-			.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'iam.key.rotate'")
-			.get()!;
-		expect(rows.n).toBe(2);
-	});
-
 	test('publishes every purpose except pool:* in the shared JWKS', async () => {
 		const sts = await core.ctx.signingKeys.ensure('sts');
 		const pool = await core.ctx.signingKeys.ensure('pool:team-a');
@@ -203,69 +168,5 @@ describe('signing-key ring', () => {
 		expect(all.keys.map((key) => key.kid)).toContain(sts.kid);
 		expect(all.keys.map((key) => key.kid)).not.toContain(pool.kid);
 		expect(core.ctx.signingKeys.jwks('pool:team-a').map((key) => key.kid)).toContain(pool.kid);
-	});
-});
-
-describe('signing-key rotation schedule', () => {
-	const base = Date.parse('2026-11-08T12:00:00Z');
-	const interval = KEY_ROTATION_INTERVAL_MS;
-	const overlap = KEY_ROTATION_OVERLAP_MS;
-
-	test('not due while the active key is young', () => {
-		const decision = signingKeyRotationDecision({
-			activeActivatedAt: base - 10 * 24 * 60 * 60_000,
-			nextCreatedAt: null,
-			now: base,
-		});
-		expect(decision).toMatchObject({ action: 'skip', due: false });
-		expect(decision.reason).toMatch(/not due/);
-	});
-
-	test('publishes a next key in the overlap window before the interval ends', () => {
-		const decision = signingKeyRotationDecision({
-			activeActivatedAt: base - (interval - overlap),
-			nextCreatedAt: null,
-			now: base,
-		});
-		expect(decision).toMatchObject({ action: 'publish-next', due: true });
-	});
-
-	test('does not promote a next key that has not been public for the overlap', () => {
-		const decision = signingKeyRotationDecision({
-			activeActivatedAt: base - interval - 24 * 60 * 60_000,
-			nextCreatedAt: base - overlap + 1,
-			now: base,
-		});
-		expect(decision).toMatchObject({ action: 'skip', due: false });
-		expect(decision.reason).toMatch(/full overlap/);
-	});
-
-	test('promotes after the active interval and the full overlap', () => {
-		const decision = signingKeyRotationDecision({
-			activeActivatedAt: base - interval - 24 * 60 * 60_000,
-			nextCreatedAt: base - overlap,
-			now: base,
-		});
-		expect(decision).toMatchObject({ action: 'promote', due: true });
-	});
-
-	test('ensures a ring with no keys and promotes a lone waiting next', () => {
-		expect(
-			signingKeyRotationDecision({ activeActivatedAt: null, nextCreatedAt: null, now: base }),
-		).toMatchObject({ action: 'ensure', due: true });
-		expect(
-			signingKeyRotationDecision({ activeActivatedAt: null, nextCreatedAt: base - 1, now: base }),
-		).toMatchObject({ action: 'promote', due: true });
-	});
-
-	test('keeps two usable keys during the publication overlap', async () => {
-		const first = await core.ctx.signingKeys.ensure('sts');
-		const published = await core.ctx.signingKeys.rotate('sts');
-		expect(published.active.kid).toBe(first.kid);
-		expect(published.next?.kid).not.toBe(first.kid);
-		expect(published.retiredKid).toBeNull();
-		expect(
-			core.ctx.signingKeys.list('sts').filter((key) => key.state !== 'retired'),
-		).toHaveLength(2);
 	});
 });

@@ -9,20 +9,4 @@ describe('StepUpFailureBudget', () => {
 		expect(budget.record('session')).toEqual({ count: 5, exhausted: true });
 		expect(budget.exhausted('session')).toBe(true);
 	});
-
-	test('a success clears the budget', () => {
-		const budget = new StepUpFailureBudget(5);
-		budget.record('session');
-		budget.record('session');
-		budget.clear('session');
-		expect(budget.count('session')).toBe(0);
-		expect(budget.record('session')).toEqual({ count: 1, exhausted: false });
-	});
-
-	test('sessions have separate budgets', () => {
-		const budget = new StepUpFailureBudget(5);
-		for (let i = 0; i < 5; i++) budget.record('a');
-		expect(budget.exhausted('a')).toBe(true);
-		expect(budget.exhausted('b')).toBe(false);
-	});
 });

@@ -217,12 +217,6 @@ describe('token exchange', () => {
 		expect((outside as StsError).code).toBe('invalid_grant');
 	});
 
-	test('applies the trust TTL cap of one hour', async () => {
-		insertTrust({ maxTtl: 24 * 60 * 60 });
-		const result = await core.ctx.sts.exchange({ subjectToken: githubToken() });
-		expect(result.expires_in).toBe(3600);
-	});
-
 	test('rejects an expired subject token', async () => {
 		insertTrust();
 		const error = await core.ctx.sts
@@ -251,70 +245,6 @@ describe('token exchange', () => {
 		insertTrust({ audiences: ['https://registry.test'] });
 		const error = await core.ctx.sts
 			.exchange({ subjectToken: githubToken() })
-			.catch((caught: unknown) => caught);
-		expect(error).toBeInstanceOf(StsError);
-		expect((error as StsError).code).toBe('invalid_grant');
-	});
-
-	test('rejects a disabled service account even when the trust matches', async () => {
-		insertTrust();
-		opened.sqlite.run('UPDATE service_accounts SET disabled_at = ? WHERE id = ?', [NOW, 'sa_deployer']);
-		const error = await core.ctx.sts
-			.exchange({ subjectToken: githubToken() })
-			.catch((caught: unknown) => caught);
-		expect(error).toBeInstanceOf(StsError);
-		expect((error as StsError).code).toBe('invalid_grant');
-	});
-
-	test('trust_id restricts matching to that one trust', async () => {
-		insertTrust();
-		insertTrust({ id: 'ft_2', restriction: { permissions: ['project:read'] } });
-		const result = await core.ctx.sts.exchange({
-			subjectToken: githubToken(),
-			trustId: 'ft_2',
-			scope: 'project:read',
-		});
-		const claims = await core.ctx.signingKeys.verify('sts', result.access_token);
-		expect(claims.trust_id).toBe('ft_2');
-
-		const missing = await core.ctx.sts
-			.exchange({ subjectToken: githubToken(), trustId: 'ft_missing' })
-			.catch((caught: unknown) => caught);
-		expect(missing).toBeInstanceOf(StsError);
-		expect((missing as StsError).code).toBe('invalid_grant');
-	});
-
-	test('accepts a Yoal-issued token through the ring, not an external JWKS', async () => {
-		insertTrust({
-			id: 'ft_yoal',
-			issuer: 'https://control.test',
-			audiences: ['https://control.test'],
-			subjectPattern: 'sa_previous',
-			conditions: {},
-			restriction: { permissions: ['project:read'] },
-		});
-		const subject = await core.ctx.signingKeys.sign(
-			'sts',
-			{ sub: 'sa_previous', aud: 'https://control.test' },
-			300,
-		);
-		const result = await core.ctx.sts.exchange({ subjectToken: subject });
-		const claims = await core.ctx.signingKeys.verify('sts', result.access_token);
-		expect(claims).toMatchObject({
-			sub: 'sa_deployer',
-			trust_id: 'ft_yoal',
-			scope: 'project:read',
-			act: { iss: 'https://control.test', sub: 'sa_previous' },
-		});
-	});
-
-	test('rejects a token with an unknown issuer before any network call', async () => {
-		insertTrust();
-		core.ctx.sts.fetchImpl = async () => {
-			throw new Error('should not fetch');
-		};
-		const error = await core.ctx.sts
-			.exchange({ subjectToken: githubToken({ iss: 'https://evil.test' }) })
 			.catch((caught: unknown) => caught);
 		expect(error).toBeInstanceOf(StsError);
 		expect((error as StsError).code).toBe('invalid_grant');

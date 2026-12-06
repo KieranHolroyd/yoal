@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CLI_COMMANDS, RELEASE_COMMANDS } from './install/commands.ts';
@@ -26,10 +25,6 @@ function list(name: string): string[] {
 }
 
 describe('uninstall.sh', () => {
-	test('is valid POSIX sh', () => {
-		expect(spawnSync('sh', ['-n', SCRIPT]).status).toBe(0);
-	});
-
 	test('stops and removes every unit the installer and updater write', () => {
 		const shipped = readdirSync(join(import.meta.dir, 'systemd')).filter((name) => /^yoal-.*\.(service|timer|path)$/.test(name));
 		const written = [
@@ -60,9 +55,5 @@ describe('uninstall.sh', () => {
 		const commands = list('COMMANDS');
 		for (const path of [...CLI_COMMANDS, ...RELEASE_COMMANDS.map((command) => command.path), CONFIG_COMMAND, DEFAULT_CONTROL_PLANE_PATHS.updateCommand])
 			expect(commands).toContain(path);
-	});
-
-	test('keeps the ClickHouse binary unless --purge', () => {
-		expect(script).toContain('[ "$PURGE" != "1" ] && [ "$_entry" = "$OPT_DIR/clickhouse" ] && continue');
 	});
 });

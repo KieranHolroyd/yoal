@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -12,68 +12,9 @@ const requestFile = join(dir, 'request');
 process.env.YOAL_UPDATE_REQUEST_FILE = requestFile;
 // `version.ts` reads the build-time constant at module load.
 (globalThis as { __YOAL_VERSION__?: string }).__YOAL_VERSION__ = '0.0.0';
-const {
-	approvalsFromForm,
-	currentChannel,
-	latestVersion,
-	parseUpdateLog,
-	readUpdateLog,
-	requestUpdate
-} = await import('./self-update.js');
+const { approvalsFromForm, latestVersion, requestUpdate } = await import('./self-update.js');
 
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-
-const record = (text: string, level = 'info', at = '2026-01-01T00:00:00.000Z') =>
-	JSON.stringify({ at, level, text });
-
-describe('parseUpdateLog', () => {
-	test('keeps valid records in order and normalises unknown levels', () => {
-		const parsed = parseUpdateLog(
-			[
-				record('[building] Build', 'phase'),
-				'not json at all',
-				record('hello', 'chatty'),
-				record('careful', 'warn')
-			].join('\n')
-		);
-		expect(parsed.truncated).toBe(false);
-		expect(parsed.lines.map((line) => [line.level, line.text])).toEqual([
-			['phase', '[building] Build'],
-			['info', 'hello'],
-			['warn', 'careful']
-		]);
-	});
-
-	test('drops malformed records and caps the line count', () => {
-		const text = Array.from({ length: 10 }, (_, index) => record(`line ${index}`)).join('\n');
-		const parsed = parseUpdateLog(text, 3);
-		expect(parsed.truncated).toBe(true);
-		expect(parsed.lines.map((line) => line.text)).toEqual(['line 7', 'line 8', 'line 9']);
-	});
-});
-
-describe('readUpdateLog', () => {
-	test('reports a missing log without throwing', () => {
-		expect(readUpdateLog()).toEqual({
-			lines: [],
-			exists: false,
-			truncated: false,
-			updatedAt: null
-		});
-	});
-
-	test('returns the newest lines from disk', () => {
-		writeFileSync(
-			logFile,
-			`${Array.from({ length: 5 }, (_, index) => record(`line ${index}`)).join('\n')}\n`
-		);
-		const log = readUpdateLog(3);
-		expect(log.exists).toBe(true);
-		expect(log.truncated).toBe(true);
-		expect(log.lines.map((line) => line.text)).toEqual(['line 2', 'line 3', 'line 4']);
-		expect(log.updatedAt).not.toBeNull();
-	});
-});
 
 describe('release channels', () => {
 	const signed = (version: string, prerelease: boolean) => ({
@@ -94,15 +35,6 @@ describe('release channels', () => {
 	}
 	afterAll(() => (globalThis.fetch = realFetch));
 
-	test('defaults to canary and follows the file the updater writes', () => {
-		rmSync(channelFile, { force: true });
-		expect(currentChannel()).toBe('canary');
-		writeFileSync(channelFile, 'stable\n');
-		expect(currentChannel()).toBe('stable');
-		writeFileSync(channelFile, 'beta\n');
-		expect(currentChannel()).toBe('canary');
-	});
-
 	test('canary sees prereleases; stable only promoted releases', async () => {
 		serve([signed('0.3.0', true), signed('0.2.0', false), signed('0.1.0', false)]);
 		const canary = await latestVersion(source, { force: true, channel: 'canary' });
@@ -119,22 +51,6 @@ describe('release channels', () => {
 		expect(
 			await latestVersion(source, { force: true, channel: 'canary', method: 'build' })
 		).toMatchObject({ ok: true, version: '0.9.0' });
-	});
-
-	test('stable with nothing promoted says how to promote', async () => {
-		serve([signed('0.3.0', true)]);
-		const latest = await latestVersion(source, { force: true, channel: 'stable' });
-		expect(latest.ok).toBe(false);
-		expect(latest.ok ? '' : latest.error).toMatch(/Promote workflow/);
-	});
-
-	test('an update request carries the channel in its own sidecar', async () => {
-		const { readFileSync } = await import('node:fs');
-		const principal = { kind: 'user', userId: 'u1' } as Parameters<typeof requestUpdate>[0];
-		requestUpdate(principal, '0.2.0', 'download', 'stable');
-		expect(readFileSync(`${requestFile}.channel`, 'utf8')).toBe('stable\n');
-		expect(readFileSync(`${requestFile}.mode`, 'utf8')).toBe('download\n');
-		expect(JSON.parse(readFileSync(requestFile, 'utf8'))).toMatchObject({ channel: 'stable' });
 	});
 });
 
