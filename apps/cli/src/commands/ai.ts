@@ -11,8 +11,9 @@ const usage = `Usage: yoal ai <group> <command> [options]
 Groups:
   catalogue                                 List platform AI catalogue entries with licences
   models [list|enable <id>]                 List enabled/org models or enable a catalogue entry
-  servers [list|create|info|attach|detach|restart|delete]
+  servers [list|create|info|attach|detach|restart|expose|delete]
                                             Manage CPU AI model servers
+  shared [create <name> --model <m>]        Deploy platform shared CPU models (yoal/*)
   keys [list|create|revoke]                 Manage scoped yoal_ai_ gateway keys
   providers [list|add|rm]                   Manage BYOK external provider connections
   aliases [list|set|rm]                     Manage routing aliases with ordered fallback
@@ -56,6 +57,12 @@ const attachFlags: FlagSpec = {
 
 const deleteFlags: FlagSpec = {
 	purge: { type: 'boolean' },
+	json: { type: 'boolean' },
+	help: { type: 'boolean', short: 'h' },
+};
+
+const exposeFlags: FlagSpec = {
+	off: { type: 'boolean' },
 	json: { type: 'boolean' },
 	help: { type: 'boolean', short: 'h' },
 };
@@ -308,6 +315,17 @@ export async function aiCommand(argv: string[]): Promise<void> {
 			const raw = await client.deleteAiServer(name, parsed.has('purge'));
 			if (parsed.has('json')) return printJson(raw);
 			process.stdout.write(`Deleted AI server ${name}.\n`);
+			return;
+		}
+
+		if (sub === 'expose') {
+			const parsed = parseArgs(rest, exposeFlags);
+			const name = requirePositional(parsed, 0, 'server name');
+			rejectExtraPositionals(parsed, 1, 'yoal ai servers expose');
+			const pub = !parsed.has('off');
+			const { raw } = await client.exposeAiServer(name, pub);
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(pub ? `Public direct access enabled for "${name}".\n` : `Public direct access disabled for "${name}".\n`);
 			return;
 		}
 
@@ -725,6 +743,29 @@ export async function aiCommand(argv: string[]): Promise<void> {
 			return;
 		}
 		throw new UsageError(`Unknown ai upload-rules command "${sub}".\n\n${usage}`);
+	}
+
+	if (group === 'shared') {
+		const sub = argv[1];
+		const rest = argv.slice(2);
+		const client = await authenticatedClient();
+		if (sub === 'create' || sub === 'add') {
+			const parsed = parseArgs(rest, createServerFlags);
+			const name = requirePositional(parsed, 0, 'shared route name');
+			rejectExtraPositionals(parsed, 1, 'yoal ai shared create');
+			const model = parsed.string('model');
+			if (!model) throw new UsageError('Provide --model <platform-model-name>.');
+			const { server, raw } = await client.createSharedAiServer({
+				name,
+				model,
+				...(parsed.string('memory') ? { memoryMb: Number(parsed.string('memory')) } : {}),
+				...(parsed.string('cpus') ? { cpus: Number(parsed.string('cpus')) } : {}),
+			});
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(`Deployed shared model yoal/${server.name} (${server.id}).\n`);
+			return;
+		}
+		throw new UsageError(`Unknown ai shared command "${sub ?? ''}".\n\n${usage}`);
 	}
 
 	throw new UsageError(`Unknown ai group "${group}".\n\n${usage}`);

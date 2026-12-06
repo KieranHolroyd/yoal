@@ -168,6 +168,7 @@ import { principalFromMcp } from './principal';
 import { consoleJson } from './container-console';
 import { containerConsoleDeps } from './container-console-deps';
 import { pipelineTools } from './mcp-pipelines';
+import { aiTools } from './mcp-ai';
 import {
 	compactLogRecord,
 	explorerUrl,
@@ -7893,6 +7894,11 @@ function buildServer(
 	// --- pipelines (docs/PIPELINES.md §8): declared in ./mcp-pipelines --------------
 	for (const spec of pipelineTools(principal))
 		tool(spec.name, { ...spec.config, scopeChallenge: requires(...spec.permissions) } as never, (async (args: Record<string, unknown>) =>
+			run(() => spec.handler(args))) as never);
+
+	// --- AI (docs/AI.md §11.6, AI25): read & dedicated-server lifecycle only --------
+	for (const spec of aiTools(principal))
+		tool(spec.name, { ...spec.config, feature: 'AI', scopeChallenge: requires(...spec.permissions) } as never, (async (args: Record<string, unknown>) =>
 			run(() => spec.handler(args))) as never);
 
 	tool(

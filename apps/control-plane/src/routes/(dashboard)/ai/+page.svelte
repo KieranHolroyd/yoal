@@ -231,6 +231,15 @@
 												</Button>
 											</form>
 										{/if}
+										{#if data.canExposeServer}
+											<form method="POST" action="?/exposeServer" use:enhance>
+												<input type="hidden" name="name" value={server.name} />
+												<input type="hidden" name="public" value={server.direct.public ? '0' : '1'} />
+												<Button type="submit" size="sm" variant="outline">
+													{server.direct.public ? 'Hide public URL' : 'Expose public URL'}
+												</Button>
+											</form>
+										{/if}
 										{#if data.canDeleteServer}
 											<form method="POST" action="?/deleteServer" use:enhance>
 												<input type="hidden" name="name" value={server.name} />
@@ -647,8 +656,16 @@
 									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="pol-model">Moderation model</label>
 									<Input id="pol-model" name="moderationModel" value="yoal/nsfw" />
 								</div>
-								<div class="flex items-end">
-									<Button type="submit" class="w-full">Save policy</Button>
+								<div>
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="pol-log">Logging (opt-in)</label>
+									<select id="pol-log" name="logging" class="border-input bg-background flex h-9 w-full rounded-md border px-3 py-1 text-sm">
+										<option value="off">off (default)</option>
+										<option value="metadata">metadata</option>
+										<option value="full">full (bodies)</option>
+									</select>
+								</div>
+								<div class="flex items-end md:col-span-6">
+									<Button type="submit">Save policy</Button>
 								</div>
 							</form>
 						</Card.Content>

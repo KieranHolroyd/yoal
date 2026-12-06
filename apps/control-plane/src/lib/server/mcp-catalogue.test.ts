@@ -10,12 +10,14 @@ import { readFileSync } from 'node:fs';
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const mcpSource = read('./mcp.ts');
 const pipelineSource = read('./mcp-pipelines.ts');
+const aiSource = read('./mcp-ai.ts');
 const catalogue = read('../../../../../packages/docs/content/clients/mcp.md');
 const readme = read('../../../../../README.md');
 
 const registered = [
 	...[...mcpSource.matchAll(/\n\ttool\(\n\t\t'([a-z0-9_]+)',/g)].map((match) => match[1]!),
-	...[...pipelineSource.matchAll(/\n\t\t\tname: '([a-z0-9_]+)',/g)].map((match) => match[1]!)
+	...[...pipelineSource.matchAll(/\n\t\t\tname: '([a-z0-9_]+)',/g)].map((match) => match[1]!),
+	...[...aiSource.matchAll(/\n\t\t\tname: '([a-z0-9_]+)',/g)].map((match) => match[1]!)
 ];
 
 const sorted = (names: Iterable<string>) => [...names].sort();

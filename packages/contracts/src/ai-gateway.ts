@@ -108,6 +108,25 @@ export const aiGatewayKeySchema = z.object({
 });
 export type AiGatewayKey = z.infer<typeof aiGatewayKeySchema>;
 
+export const aiGatewayDirectRouteSchema = z.object({
+	serverId: z.string().min(1).max(100),
+	orgId: z.string().min(1).max(100),
+	/** Public direct-access hostname: `<server-id>.ai.<contentDomain>` (AI19). */
+	host: z.string().min(1).max(253),
+	routeName: z.string().min(1).max(160),
+	shortName: z.string().min(1).max(80),
+	engine: z.enum(aiEngines),
+	upstreamUrl: z.string().url().max(512),
+	/** Per-engine native path allowlist (AI20); everything outside is rejected with 403. */
+	nativePaths: z.array(z.string()).default([]),
+	/** Agent-only engine admin paths (AI20); always rejected with 403. */
+	deniedAdminPaths: z.array(z.string()).default([]),
+	status: z.enum(['ready', 'starting', 'stopped', 'failed']),
+	idleMode: z.enum(['always', 'stop', 'sleep']).default('always'),
+	coldStartTimeoutSeconds: z.number().int().min(5).max(600).default(60),
+});
+export type AiGatewayDirectRoute = z.infer<typeof aiGatewayDirectRouteSchema>;
+
 export const aiGatewayDesiredSchema = z.object({
 	/** Public hostname Caddy routes to the gateway (`ai.<contentDomain>`). */
 	host: z.string().min(1).max(253),
@@ -118,6 +137,8 @@ export const aiGatewayDesiredSchema = z.object({
 	/** Public JWKS JSON for verifying workload identity JWTs (`aud: 'ai'`). */
 	jwks: z.array(z.record(z.string(), z.unknown())).default([]),
 	routes: z.array(aiGatewayRouteSchema).default([]),
+	/** Public direct-access routes (`<server-id>.ai.<contentDomain>`, AI19–AI20, Phase N5). */
+	directRoutes: z.array(aiGatewayDirectRouteSchema).default([]),
 	providers: z.array(aiGatewayProviderSchema).default([]),
 	aliases: z.array(aiGatewayAliasSchema).default([]),
 	keys: z.array(aiGatewayKeySchema).default([]),

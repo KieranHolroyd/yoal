@@ -26,6 +26,7 @@ function buildTestState(rawKey: string, jwk: Record<string, unknown>, overrides:
 		host: 'ai.sites.test',
 		gatewayCount: 1,
 		jwks: [jwk],
+		directRoutes: [],
 		providers: [],
 		aliases: [],
 		routes: [
@@ -782,5 +783,117 @@ describe('AiGatewayApp (N2)', () => {
 		expect(llmCalls).toBe(1);
 		expect(flaggedRes.headers.get('x-yoal-moderation-flagged')).toBe('true');
 		expect(flaggedRes.headers.get('x-yoal-moderation-categories')).toBe('sexual');
+	});
+
+	test('N5: public direct access serves TEI /embed with AI key, refuses admin routes, and enforces opt-in full logging', async () => {
+		const mockFetch = (async (input: string | URL) => {
+			const url = String(input);
+			if (url === 'http://fake-tei/embed') {
+				return Response.json([[0.42, 0.58]]);
+			}
+			if (url === 'http://fake-llama/v1/chat/completions') {
+				return Response.json({
+					id: 'chatcmpl_log',
+					object: 'chat.completion',
+					choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+					usage: { prompt_tokens: 4, completion_tokens: 1, total_tokens: 5 },
+				});
+			}
+			return new Response('unexpected ' + url, { status: 500 });
+		}) as unknown as typeof fetch;
+
+		const state = buildTestState(rawKey, pubJwk, {
+			directRoutes: [
+				{
+					serverId: 'ais_tei1',
+					orgId: 'org_1',
+					host: 'ais_tei1.ai.sites.test',
+					routeName: 'org_1/embed-small',
+					shortName: 'embed-small',
+					engine: 'tei',
+					upstreamUrl: 'http://fake-tei',
+					nativePaths: ['/embed', '/rerank', '/info', '/health'],
+					deniedAdminPaths: ['/sleep', '/slots', '/admin/*'],
+					status: 'ready',
+					idleMode: 'always',
+					coldStartTimeoutSeconds: 30,
+				},
+			],
+		});
+
+		const app = new AiGatewayApp(state, { fetchFn: mockFetch });
+
+		// 1. TEI native `/embed` succeeds on public direct host with AI key
+		const directOk = await app.handle(
+			new Request('http://ais_tei1.ai.sites.test/embed', {
+				method: 'POST',
+				headers: {
+					host: 'ais_tei1.ai.sites.test',
+					authorization: `Bearer ${rawKey}`,
+					'content-type': 'application/json',
+				},
+				body: JSON.stringify({ inputs: 'hello direct' }),
+			}),
+		);
+		expect(directOk.status).toBe(200);
+		expect(directOk.headers.get('x-yoal-direct')).toBe('true');
+		expect(await directOk.json()).toEqual([[0.42, 0.58]]);
+
+		// 2. Engine admin & non-allowlisted paths are refused (AI20)
+		for (const badPath of ['/sleep', '/slots', '/admin/reset', '/v1/chat/completions']) {
+			const refused = await app.handle(
+				new Request(`http://ais_tei1.ai.sites.test${badPath}`, {
+					method: 'POST',
+					headers: { host: 'ais_tei1.ai.sites.test', authorization: `Bearer ${rawKey}` },
+				}),
+			);
+			expect(refused.status).toBe(403);
+			expect(((await refused.json()) as { error: { code: string } }).error.code).toBe('forbidden_path');
+		}
+
+		// 3. Logging: default off -> nothing logged; metadata -> no body; full -> body captured
+		await app.handle(
+			new Request('http://ai.sites.test/v1/chat/completions', {
+				method: 'POST',
+				headers: { authorization: `Bearer ${rawKey}`, 'content-type': 'application/json' },
+				body: JSON.stringify({ model: 'chat-4b', messages: [{ role: 'user', content: 'secret off' }] }),
+			}),
+		);
+		expect(app.recentLogs).toHaveLength(0);
+
+		const metaState = structuredClone(state);
+		metaState.keys[0]!.policy = {
+			moderation: { input: 'off', output: 'off', model: 'yoal/nsfw', threshold: 0.7 },
+			logging: 'metadata',
+			maxImages: 10,
+			maxPdfPages: 50,
+		};
+		metaState.digest = 'a'.repeat(64);
+		app.reload(metaState);
+		await app.handle(
+			new Request('http://ai.sites.test/v1/chat/completions', {
+				method: 'POST',
+				headers: { authorization: `Bearer ${rawKey}`, 'content-type': 'application/json' },
+				body: JSON.stringify({ model: 'chat-4b', messages: [{ role: 'user', content: 'secret meta' }] }),
+			}),
+		);
+		expect(app.recentLogs).toHaveLength(1);
+		expect(app.recentLogs[0]!.loggingMode).toBe('metadata');
+		expect(app.recentLogs[0]!.requestBody).toBeUndefined();
+
+		const fullState = structuredClone(metaState);
+		fullState.keys[0]!.policy!.logging = 'full';
+		fullState.digest = 'b'.repeat(64);
+		app.reload(fullState);
+		await app.handle(
+			new Request('http://ai.sites.test/v1/chat/completions', {
+				method: 'POST',
+				headers: { authorization: `Bearer ${rawKey}`, 'content-type': 'application/json' },
+				body: JSON.stringify({ model: 'chat-4b', messages: [{ role: 'user', content: 'opted-in body' }] }),
+			}),
+		);
+		expect(app.recentLogs).toHaveLength(2);
+		expect(app.recentLogs[1]!.loggingMode).toBe('full');
+		expect((app.recentLogs[1]!.requestBody as { messages: Array<{ content: string }> }).messages[0]!.content).toBe('opted-in body');
 	});
 });

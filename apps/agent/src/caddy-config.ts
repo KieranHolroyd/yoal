@@ -351,6 +351,31 @@ export function compileAiGatewayRoute(gateway: NonNullable<DesiredState['aiGatew
 	};
 }
 
+/**
+ * Public direct-access Caddy routes for dedicated AI servers (`<server-id>.ai.<contentDomain>`, AI19–AI20).
+ * Routes to the ingress AI gateway socket, which checks the scoped AI key and per-engine path allowlist.
+ */
+export function compileAiDirectRoutes(gateway: NonNullable<DesiredState['aiGateway']>): CaddyRoute[] {
+	return (gateway.directRoutes ?? []).map((direct) => ({
+		'@id': `ai-direct:${direct.serverId}`,
+		match: [{ host: [normalizeHost(direct.host)] }],
+		handle: [
+			{
+				handler: 'reverse_proxy',
+				upstreams: [{ dial: `unix/${AI_GATEWAY_SOCKET_PATH}` }],
+				flush_interval: -1,
+				transport: {
+					protocol: 'http',
+					dial_timeout: '10s',
+					response_header_timeout: '600s',
+					read_timeout: '600s',
+				},
+			},
+		],
+		terminal: true,
+	}));
+}
+
 /** Paths the Kubernetes API answers without a token (liveness, readiness, version). */
 const KUBERNETES_OPEN_PATHS = ['/livez', '/livez/*', '/readyz', '/readyz/*', '/healthz', '/version'];
 
@@ -813,8 +838,10 @@ export function buildCaddyConfig(options: CompileAgentConfigOptions): Record<str
 	const storageRoutes = options.state.storageRoutes.map(compileStorageRoute);
 	// Kubernetes API and ingress hosts never collide with site routes (docs/KUBERNETES.md).
 	const kubernetesRoutes = (options.state.kubernetesRoutes ?? []).map(compileKubernetesRoute);
-	// AI inference gateway on ingress nodes (`ai.<contentDomain>`, docs/AI.md AI11).
-	const aiGatewayRoutes = options.state.aiGateway ? [compileAiGatewayRoute(options.state.aiGateway)] : [];
+	// AI inference gateway + public direct-access hosts on ingress nodes (docs/AI.md AI11, AI19–AI20).
+	const aiGatewayRoutes = options.state.aiGateway
+		? [compileAiGatewayRoute(options.state.aiGateway), ...compileAiDirectRoutes(options.state.aiGateway)]
+		: [];
 	server.routes = [...aiGatewayRoutes, ...kubernetesRoutes, ...storageRoutes, ...redirects, ...domainRedirects, ...placeholderRoutes, ...server.routes];
 
 	// docs/LOGS.md LP6: request ids on site routes, after every swap above so function and

@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AI_SERVERS_CAPABILITY, DEFAULT_FEATURES } from '@yoal/contracts';
+import { AI_SERVERS_CAPABILITY, DEFAULT_FEATURES, OPEN_WEBUI_TEMPLATE_ID, buildAppTemplate } from '@yoal/contracts';
 import { createDb, nodes } from '@yoal/db';
 import { buildPrincipal } from '../orgs.ts';
 import { createCore, type Core } from '../index.ts';
@@ -493,5 +493,68 @@ describe('AiService lifecycle (N1)', () => {
 		h.core.ai.products.deletePolicy(h.admin, keyPol.id);
 		h.core.ai.products.deletePolicy(h.admin, orgPol.id);
 		h.core.ai.gateway.revokeKey(h.admin, minted.accessKey.id);
+	});
+
+	test('N5: org models (org-isolated cache hash), operator shared CPU models, public direct exposure and Open WebUI template', () => {
+		// 1. Org model from optional OCI source with org-salted manifestHash (AI6)
+		const orgModel = h.core.ai.createOrgModel(h.admin, {
+			name: 'custom-embed',
+			tasks: ['embed'],
+			engine: 'tei',
+			format: 'safetensors',
+			source: { kind: 'oci', ref: 'ghcr.io/acme/custom-embed@sha256:abc123' },
+			profile: { devices: ['cpu'], minMemoryMb: 512 },
+			licence: { spdx: 'Apache-2.0', url: 'https://www.apache.org/licenses/LICENSE-2.0', commercialUse: 'yes' },
+		});
+		expect(orgModel.scope).toBe('org');
+		expect(orgModel.orgId).toBe('org_1');
+		expect(orgModel.manifestHash).not.toBe(
+			computeManifestHash({ kind: 'oci', ref: 'ghcr.io/acme/custom-embed@sha256:abc123' }, null),
+		);
+
+		// 2. Platform admin deploys another shared CPU model (`yoal/embed-shared`)
+		h.core.ai.enableCatalogueEntry(h.admin, 'bge-small-en-v1.5');
+		expect(() =>
+			h.core.ai.createSharedServer(h.deployer, { name: 'embed-shared', model: 'bge-small-en' }),
+		).toThrow();
+		const sharedEmbed = h.core.ai.createSharedServer(h.admin, {
+			name: 'embed-shared',
+			model: 'bge-small-en',
+		});
+		expect(sharedEmbed.scope).toBe('shared');
+		expect(sharedEmbed.idle.mode).toBe('stop');
+		expect(sharedEmbed.status).toBe('stopped');
+
+		// Refuses exposing a shared server for direct access (AI9)
+		expect(() => h.core.ai.setServerPublicDirect(h.admin, sharedEmbed.id, { public: true })).toThrow(/gateway-only/i);
+
+		// 3. Dedicated server public direct access -> projects into desiredState.aiGateway.directRoutes
+		const ded = h.core.ai.createServer(h.admin, { name: 'tei-direct', model: 'bge-small-en' });
+		const exposed = h.core.ai.setServerPublicDirect(h.admin, ded.name, { public: true });
+		expect(exposed.direct.public).toBe(true);
+		expect(exposed.direct.host).toBe(`${ded.id}.ai.sites.test`);
+
+		const desired = h.core.ai.gateway.desiredForNode('nod_warm', true)!;
+		const directRoute = desired.directRoutes.find((d) => d.serverId === ded.id);
+		expect(directRoute).toBeDefined();
+		expect(directRoute!.host).toBe(`${ded.id}.ai.sites.test`);
+		expect(directRoute!.nativePaths).toContain('/embed');
+
+		// 4. Open WebUI first-party template
+		const plan = buildAppTemplate(OPEN_WEBUI_TEMPLATE_ID, {
+			name: 'Team AI Chat',
+			gatewayUrl: 'https://ai.sites.test/v1',
+			apiKey: 'yoal_ai_secret_test_key_1234',
+		});
+		expect(plan).not.toBeNull();
+		expect(plan!.spec.port).toBe(8080);
+		expect(plan!.spec.env.OPENAI_API_BASE_URL).toBe('https://ai.sites.test/v1');
+		expect(plan!.spec.env.ANONYMIZED_TELEMETRY).toBe('false');
+		expect(plan!.secrets).toEqual([{ name: 'OPENAI_API_KEY', value: 'yoal_ai_secret_test_key_1234' }]);
+		expect(JSON.stringify(plan!.manifest)).not.toContain('yoal_ai_secret_test_key_1234');
+
+		// Cleanup
+		h.core.ai.deleteServer(h.admin, ded.id);
+		h.core.ai.deleteServer(h.admin, sharedEmbed.id);
 	});
 });

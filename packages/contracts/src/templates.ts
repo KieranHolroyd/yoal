@@ -20,7 +20,7 @@ import { MAX_WORKLOAD_REPLICAS, type WorkloadSpec } from './workload.ts';
  * There is no third-party registry (FEATURE-RESEARCH "not doing": template marketplace).
  */
 
-export const templateCategories = ['ci', 'worker'] as const;
+export const templateCategories = ['ci', 'worker', 'ai'] as const;
 export type TemplateCategory = (typeof templateCategories)[number];
 
 /** One choice of a `select` field; `description` is shown when the choices render as cards. */
@@ -428,6 +428,147 @@ export function buildGithubRunnerTemplate(raw: unknown, options: TemplateBuildOp
 	};
 }
 
+// ----------------------------------------------------------------- Open WebUI (docs/AI.md Phase N5)
+
+export const OPEN_WEBUI_TEMPLATE_ID = 'open-webui';
+export const OPEN_WEBUI_DEFAULT_IMAGE = 'ghcr.io/open-webui/open-webui:main';
+
+export const openWebuiInputSchema = z
+	.object({
+		name: z.string().trim().min(1, 'Project name is required.').max(60),
+		slug: z.string().trim().regex(SLUG_PATTERN, 'Slugs are lowercase letters, digits and hyphens.').optional(),
+		gatewayUrl: z
+			.string()
+			.trim()
+			.url('Gateway URL must be a valid https://.../v1 URL.')
+			.max(256),
+		apiKey: z.string().trim().min(8, 'Provide a Yoal AI key (`yoal_ai_...`).').max(512).optional(),
+		existingSecret: z
+			.string()
+			.trim()
+			.regex(/^[A-Z][A-Z0-9_]{0,63}$/, 'Secret names are uppercase letters, digits and underscores.')
+			.optional(),
+		image: z.string().trim().min(1).max(255).default(OPEN_WEBUI_DEFAULT_IMAGE),
+		memoryMb: z.number().int().min(512).max(32_768).default(1024),
+		cpus: z.number().min(0.5).max(16).default(1),
+		placement: z.string().trim().min(1).max(64).default('auto'),
+	})
+	.superRefine((input, ctx) => {
+		if (!input.apiKey && !input.existingSecret) {
+			ctx.addIssue({
+				code: 'custom',
+				path: ['apiKey'],
+				message: 'Provide a Yoal AI key or pick an existing secret.',
+			});
+		}
+	});
+export type OpenWebuiInput = z.input<typeof openWebuiInputSchema>;
+
+export const openWebuiTemplate: AppTemplate = {
+	id: OPEN_WEBUI_TEMPLATE_ID,
+	version: 1,
+	name: 'Open WebUI',
+	summary: 'Self-hosted chat interface pre-wired to your Yoal AI Gateway (local CPU models, aliases and BYOK providers).',
+	category: 'ai',
+	icon: 'sparkles',
+	docsUrl: '/ai',
+	highlights: [
+		'Connects directly to your Yoal AI Gateway OpenAI-compatible `/v1` endpoint',
+		'Supports local CPU models, fallback aliases and BYOK providers behind one `yoal_ai_` key',
+		'Telemetry disabled by default (`ANONYMIZED_TELEMETRY=false`)',
+	],
+	requirements: ['A Yoal AI Gateway URL (`https://ai.<domain>/v1`) and a scoped `yoal_ai_` key'],
+	groups: [
+		{ id: 'project', title: 'Project', description: 'The Yoal project that hosts Open WebUI.' },
+		{ id: 'gateway', title: 'Yoal AI Gateway', description: 'Endpoint and scoped `yoal_ai_` key Open WebUI calls.' },
+		{ id: 'advanced', title: 'Advanced', advanced: true },
+	],
+	fields: [
+		{ key: 'name', label: 'Project name', kind: 'text', required: true, placeholder: 'Team Chat', group: 'project' },
+		{ key: 'slug', label: 'Slug', kind: 'text', placeholder: 'team-chat', group: 'project' },
+		{
+			key: 'gatewayUrl',
+			label: 'Yoal AI Gateway URL',
+			kind: 'text',
+			required: true,
+			placeholder: 'https://ai.example.com/v1',
+			group: 'gateway',
+		},
+		{
+			key: 'apiKey',
+			label: 'Yoal AI key',
+			kind: 'secret',
+			placeholder: 'yoal_ai_…',
+			help: 'Stored as project secret `OPENAI_API_KEY` (never written to the manifest).',
+			group: 'gateway',
+		},
+		{
+			key: 'existingSecret',
+			label: 'Or use existing secret',
+			kind: 'text',
+			suggest: 'secrets',
+			replaces: ['apiKey'],
+			group: 'gateway',
+		},
+		{
+			key: 'memoryMb',
+			label: 'Memory',
+			kind: 'number',
+			default: 1024,
+			min: 512,
+			max: 32_768,
+			unit: 'MB',
+			presets: [1024, 2048, 4096],
+			group: 'advanced',
+		},
+		{ key: 'cpus', label: 'CPUs', kind: 'number', default: 1, min: 0.5, max: 16, step: 0.5, unit: 'CPU', group: 'advanced' },
+		{ key: 'image', label: 'Container image', kind: 'text', default: OPEN_WEBUI_DEFAULT_IMAGE, group: 'advanced' },
+	],
+};
+
+export function buildOpenWebuiTemplate(raw: unknown): TemplatePlan {
+	const input = openWebuiInputSchema.parse(raw);
+	const secrets: TemplateSecret[] = [];
+	const requiredSecrets: string[] = [];
+	const keySecretName = input.existingSecret ?? 'OPENAI_API_KEY';
+
+	if (input.apiKey) secrets.push({ name: keySecretName, value: input.apiKey });
+	else requiredSecrets.push(keySecretName);
+
+	const spec: WorkloadSpec = {
+		runtime: 'container',
+		image: input.image,
+		port: 8080,
+		memoryMb: input.memoryMb,
+		cpus: input.cpus,
+		healthPath: '/health',
+		socketActivation: false,
+		env: {
+			OPENAI_API_BASE_URL: input.gatewayUrl.replace(/\/+$/, ''),
+			WEBUI_AUTH: 'true',
+			ENABLE_OLLAMA_API: 'false',
+			ANONYMIZED_TELEMETRY: 'false',
+		},
+		secrets: [{ name: keySecretName, delivery: 'env' }],
+		ingress: 'http',
+		replicas: 1,
+	};
+
+	const { apiKey: _key, ...values } = input;
+	return {
+		project: {
+			name: input.name,
+			...(input.slug ? { slug: input.slug } : {}),
+			runtime: 'container',
+			placement: input.placement,
+		},
+		secrets,
+		requiredSecrets,
+		spec,
+		manifest: { template: OPEN_WEBUI_TEMPLATE_ID, version: openWebuiTemplate.version, values },
+	};
+}
+
 // ----------------------------------------------------------------- catalog
 
 interface TemplateEntry {
@@ -437,6 +578,7 @@ interface TemplateEntry {
 
 const catalog: Record<string, TemplateEntry> = {
 	[GITHUB_RUNNER_TEMPLATE_ID]: { template: githubRunnerTemplate, build: buildGithubRunnerTemplate },
+	[OPEN_WEBUI_TEMPLATE_ID]: { template: openWebuiTemplate, build: buildOpenWebuiTemplate },
 };
 
 export function listAppTemplates(): AppTemplateView[] {

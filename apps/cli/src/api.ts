@@ -2956,6 +2956,23 @@ export class ApiClient {
 		return this.request('DELETE', `/api/v1/ai/upload-rules/${encodeURIComponent(idOrName)}`);
 	}
 
+	async exposeAiServer(name: string, pub: boolean): Promise<{ server: AiServerView; raw: unknown }> {
+		const raw = await this.request('POST', `/api/v1/ai/servers/${encodeURIComponent(name)}/expose`, {
+			body: { public: pub },
+		});
+		return { server: asRecord(raw)?.server as unknown as AiServerView, raw };
+	}
+
+	async createSharedAiServer(input: {
+		name: string;
+		model: string;
+		memoryMb?: number;
+		cpus?: number;
+	}): Promise<{ server: AiServerView; raw: unknown }> {
+		const raw = await this.request('POST', '/api/v1/ai/shared', { body: input });
+		return { server: asRecord(raw)?.server as unknown as AiServerView, raw };
+	}
+
 	async brokerLogs(
 		name: string,
 		options: { after?: number; limit?: number; level?: string; q?: string } = {},

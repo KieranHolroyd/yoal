@@ -4,6 +4,7 @@ import type {
 	AiGatewayAlias,
 	AiGatewayCopy,
 	AiGatewayDesired,
+	AiGatewayDirectRoute,
 	AiGatewayProvider,
 	AiGatewayRoute,
 	AiTask,
@@ -30,6 +31,20 @@ interface ExecutionPlan {
 	aliasName: string | null;
 }
 
+export interface AiGatewayLogEntry {
+	requestId: string;
+	orgId: string;
+	projectId: string | null;
+	keyId: string | null;
+	route: string;
+	path: string;
+	status: number;
+	latencyMs: number;
+	loggingMode: 'metadata' | 'full';
+	/** Only populated when `caller.policy.logging === 'full'` (opt-in, AI17). */
+	requestBody?: unknown;
+}
+
 export interface AiGatewayRuntimeOptions {
 	/** Optional override for calling upstream engines and external media URLs (used in tests). */
 	fetchFn?: typeof fetch;
@@ -37,6 +52,8 @@ export interface AiGatewayRuntimeOptions {
 	onWake?: (serverId: string) => Promise<void>;
 	/** Optional callback invoked when usage batches flush. */
 	onFlushUsage?: (records: AiUsageRecord[]) => Promise<void>;
+	/** Optional callback for opted-in `metadata` / `full` AI request logs (AI17, N5). */
+	onLogEntry?: (entry: AiGatewayLogEntry) => void;
 	/** Node bearer token used when calling control-plane `/api/agent/ai/{wake,usage}`. */
 	nodeToken?: string;
 	/** Poll interval when waiting for a waking server to pass readiness (default 250 ms). */
@@ -80,9 +97,11 @@ export class AiGatewayApp {
 	private auth: GatewayAuthIndex;
 	private limiter: GatewayLimiter;
 	readonly usage = new GatewayUsageTracker();
+	readonly recentLogs: AiGatewayLogEntry[] = [];
 	private readonly fetchFn: typeof fetch;
 	private readonly onWake?: (serverId: string) => Promise<void>;
 	private readonly onFlushUsage?: (records: AiUsageRecord[]) => Promise<void>;
+	private readonly onLogEntry?: (entry: AiGatewayLogEntry) => void;
 	private readonly nodeToken?: string;
 	private readonly wakePollIntervalMs: number;
 	private readonly copyInFlight = new Map<string, number>();
@@ -96,6 +115,7 @@ export class AiGatewayApp {
 		this.fetchFn = options.fetchFn ?? fetch;
 		this.onWake = options.onWake;
 		this.onFlushUsage = options.onFlushUsage;
+		this.onLogEntry = options.onLogEntry;
 		this.nodeToken = options.nodeToken;
 		this.wakePollIntervalMs = options.wakePollIntervalMs ?? 250;
 	}
@@ -152,6 +172,13 @@ export class AiGatewayApp {
 			return errorJson(authRes.status, authRes.code, authRes.message, requestId);
 		}
 		const caller = authRes.caller;
+
+		// Public direct access on `<server-id>.ai.<contentDomain>` (AI19–AI20, Phase N5).
+		const reqHost = (req.headers.get('host') ?? url.hostname).split(':')[0]!.toLowerCase();
+		const directRoute = (this.state.directRoutes ?? []).find((d) => d.host.toLowerCase() === reqHost);
+		if (directRoute) {
+			return this.handleDirectAccess(req, url, directRoute, caller, requestId);
+		}
 
 		if (req.method === 'GET' && path === '/v1/models') {
 			return this.handleListModels(caller, requestId);
@@ -247,6 +274,7 @@ export class AiGatewayApp {
 
 		let lastResponse: Response | null = null;
 		let firstFailedRoute: string | null = null;
+		const reqStartedAt = performance.now();
 
 		for (let idx = 0; idx < plan.targets.length; idx++) {
 			const target = plan.targets[idx]!;
@@ -264,6 +292,7 @@ export class AiGatewayApp {
 			});
 
 			if (!attempt.retryableReason || !hasNext || !plan.fallbackOn.has(attempt.retryableReason)) {
+				this.recordOptInLog(caller, requestId, target.routeName, path, attempt.response.status, performance.now() - reqStartedAt, body);
 				return attempt.response;
 			}
 			if (!firstFailedRoute) firstFailedRoute = target.routeName;
@@ -563,6 +592,147 @@ export class AiGatewayApp {
 	}
 
 	// ---------------------------------------------------------------- route handlers
+
+	private recordOptInLog(
+		caller: AuthenticatedCaller,
+		requestId: string,
+		route: string,
+		path: string,
+		status: number,
+		latencyMs: number,
+		body: Record<string, unknown>,
+	): void {
+		const mode = caller.policy?.logging ?? 'off';
+		if (mode === 'off') return;
+		const entry: AiGatewayLogEntry = {
+			requestId,
+			orgId: caller.orgId,
+			projectId: caller.projectId,
+			keyId: caller.keyId,
+			route,
+			path,
+			status,
+			latencyMs: Math.round(latencyMs),
+			loggingMode: mode,
+			...(mode === 'full' ? { requestBody: body } : {}),
+		};
+		this.recentLogs.push(entry);
+		if (this.recentLogs.length > 200) this.recentLogs.shift();
+		this.onLogEntry?.(entry);
+	}
+
+	private matchesPathPattern(path: string, pattern: string): boolean {
+		if (pattern === path) return true;
+		if (pattern.endsWith('/*')) {
+			const prefix = pattern.slice(0, -1);
+			return path.startsWith(prefix);
+		}
+		return false;
+	}
+
+	/**
+	 * Public direct access proxy for dedicated servers (`<server-id>.ai.<contentDomain>`, AI19–AI20).
+	 * Enforces org ownership, AI key model scope, and per-engine native path allowlist / admin blocklist.
+	 */
+	private async handleDirectAccess(
+		req: Request,
+		url: URL,
+		direct: AiGatewayDirectRoute,
+		caller: AuthenticatedCaller,
+		requestId: string,
+	): Promise<Response> {
+		if (caller.orgId !== direct.orgId || !isModelAllowed(caller.models, direct.routeName, direct.shortName)) {
+			return errorJson(
+				403,
+				'model_not_allowed',
+				`Caller is not permitted to access dedicated server "${direct.routeName}".`,
+				requestId,
+			);
+		}
+
+		const path = url.pathname;
+		const denied = direct.deniedAdminPaths.some((p) => this.matchesPathPattern(path, p));
+		const allowed = !denied && direct.nativePaths.some((p) => this.matchesPathPattern(path, p));
+		if (!allowed) {
+			return errorJson(
+				403,
+				'forbidden_path',
+				`Path "${path}" is not allowed on public direct access for engine "${direct.engine}" (AI20).`,
+				requestId,
+			);
+		}
+
+		const contentLen = Number(req.headers.get('content-length') ?? '0');
+		if (contentLen > caller.limits.maxRequestBytes) {
+			return errorJson(413, 'request_too_large', 'Request body exceeds limit.', requestId);
+		}
+
+		if (direct.status === 'stopped' || direct.status === 'starting') {
+			const synthRoute = {
+				routeName: direct.routeName,
+				engine: direct.engine,
+			} as AiGatewayRoute;
+			const synthCopy: AiGatewayCopy = {
+				copyId: direct.serverId,
+				serverId: direct.serverId,
+				upstreamUrl: direct.upstreamUrl,
+				status: direct.status,
+				idleMode: direct.idleMode,
+				coldStartTimeoutSeconds: direct.coldStartTimeoutSeconds,
+				maxConcurrency: 4,
+			};
+			const ready = await this.wakeAndWait(synthRoute, synthCopy);
+			if (!ready) {
+				return errorJson(503, 'model_starting', `Server "${direct.routeName}" is cold-starting.`, requestId, {
+					'retry-after': '5',
+				});
+			}
+			direct.status = 'ready';
+		}
+
+		const startedAt = performance.now();
+		try {
+			const headers = new Headers();
+			const ct = req.headers.get('content-type');
+			if (ct) headers.set('content-type', ct);
+			const accept = req.headers.get('accept');
+			if (accept) headers.set('accept', accept);
+
+			const rawBody = req.method === 'GET' || req.method === 'HEAD' ? undefined : new Uint8Array(await req.arrayBuffer());
+			const upstream = await this.fetchFn(`${direct.upstreamUrl}${path}${url.search}`, {
+				method: req.method,
+				headers,
+				body: rawBody,
+			});
+
+			const outHeaders = new Headers();
+			const outCt = upstream.headers.get('content-type');
+			if (outCt) outHeaders.set('content-type', outCt);
+			outHeaders.set('x-yoal-request-id', requestId);
+			outHeaders.set('x-yoal-direct', 'true');
+			outHeaders.set('x-yoal-copy', direct.serverId);
+
+			this.usage.record({
+				orgId: caller.orgId,
+				projectId: caller.projectId,
+				keyId: caller.keyId,
+				serverId: direct.serverId,
+				route: direct.routeName,
+				task: 'chat',
+				error: !upstream.ok,
+				latencyMs: performance.now() - startedAt,
+			});
+
+			return new Response(upstream.body, { status: upstream.status, headers: outHeaders });
+		} catch (error) {
+			return errorJson(
+				502,
+				'model_unavailable',
+				error instanceof Error ? error.message : 'Direct upstream server error.',
+				requestId,
+			);
+		}
+	}
 
 	private handleListModels(caller: AuthenticatedCaller, requestId: string): Response {
 		const visible = this.state.routes.filter((r) => this.callerCanUseRoute(caller, r));

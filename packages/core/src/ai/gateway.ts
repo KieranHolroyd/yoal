@@ -23,6 +23,7 @@ import {
 	type AiEngineId,
 	type AiGatewayCopy,
 	type AiGatewayDesired,
+	type AiGatewayDirectRoute,
 	type AiGatewayKey,
 	type AiGatewayRoute,
 	type AiKeyCreateInput,
@@ -30,6 +31,7 @@ import {
 	type AiKeyView,
 	type AiProjectGatewayAttachInput,
 	type AiProjectGatewayAttachmentView,
+	type AiServerDirect,
 	type AiServerIdle,
 	type AiServerLimits,
 	type AiSharedModelView,
@@ -841,6 +843,7 @@ export class AiGatewayService {
 		}
 
 		const routes: AiGatewayRoute[] = [];
+		const directRoutes: AiGatewayDirectRoute[] = [];
 		for (const server of serverRows) {
 			if (!server.nodeId || !server.hostPort) continue;
 			const model = modelsById.get(server.modelId);
@@ -857,6 +860,7 @@ export class AiGatewayService {
 				coldStartTimeoutSeconds: 60,
 			});
 			const limits = parseJson<AiServerLimits>(server.limitsJson, { maxConcurrency: 4 });
+			const direct = parseJson<AiServerDirect>(server.directJson, { private: true, public: false });
 			const driver = getEngineDriver(server.engine as AiEngineId);
 
 			const copyStatus: AiGatewayCopy['status'] =
@@ -894,6 +898,24 @@ export class AiGatewayService {
 					},
 				],
 			});
+
+			// Dedicated servers with `direct.public === true` get `<server-id>.ai.<contentDomain>` (AI19–AI20).
+			if (server.scope === 'dedicated' && server.orgId && direct.public && direct.host) {
+				directRoutes.push({
+					serverId: server.id,
+					orgId: server.orgId,
+					host: direct.host,
+					routeName,
+					shortName: server.name,
+					engine: server.engine as AiEngineId,
+					upstreamUrl: `http://${upstreamHost}:${server.hostPort}`,
+					nativePaths: [...driver.nativePaths],
+					deniedAdminPaths: [...driver.deniedAdminPaths],
+					status: copyStatus,
+					idleMode: idle.mode,
+					coldStartTimeoutSeconds: idle.coldStartTimeoutSeconds,
+				});
+			}
 		}
 
 		// Reconciled spend per key for budget enforcement (AI15).
@@ -978,6 +1000,7 @@ export class AiGatewayService {
 			controlOrigin: this.ctx.config.platformOrigin,
 			jwks,
 			routes,
+			directRoutes,
 			providers,
 			aliases,
 			keys,

@@ -180,7 +180,7 @@ You don't need to name tools. Ask in plain language and the agent picks them. Th
 
 ## Tool catalogue
 
-There are 255 tools. The permission column lists every scope a call checks, and a note in parentheses says when a second one applies. Tools that ask you to confirm are marked as such. Some tools appear only while their feature is on: Email, Jobs, Cron, point-in-time recovery, Blueprints, the container console and Kubernetes are on by default, and SLOs are off by default (see [configuration](/self-hosting/configuration)).
+There are 264 tools. The permission column lists every scope a call checks, and a note in parentheses says when a second one applies. Tools that ask you to confirm are marked as such. Some tools appear only while their feature is on: AI, Email, Jobs, Cron, point-in-time recovery, Blueprints, the container console and Kubernetes are on by default, and SLOs are off by default (see [configuration](/self-hosting/configuration)).
 
 ### Documentation
 
@@ -565,3 +565,17 @@ Exceptions your apps report through a Sentry SDK, grouped into issues (see [app 
 | `get_node_links` | Read the links between nodes: path, latency, loss, the last hour, and the last throughput test. Requires a platform admin role; never changes anything | `project:read` |
 | `get_usage` | Show usage for the organisation, or one project: counts, database and storage bytes, egress, builds and jobs, and percentage of each quota | `project:read` |
 | `get_quotas` | Show the effective organisation quotas, or one project's overrides and limits | `project:read` |
+
+### AI
+
+| Tool | What it does | Permission |
+|---|---|---|
+| `list_ai_models` | List enabled platform AI models and organisation-private models available to deploy as servers | `aiModel:read` |
+| `list_ai_servers` | List dedicated AI model servers in the organisation and shared platform models enabled for the org | `aiServer:read` |
+| `get_ai_server` | Show status, model, resource limits, idle mode and project attachments for one AI model server | `aiServer:read` |
+| `create_ai_server` | Deploy a dedicated CPU AI model server from an enabled platform or org model (automatic placement; never exposes publicly) | `aiServer:create` |
+| `restart_ai_server` | Trigger a rolling restart of a dedicated AI model server | `aiServer:update` |
+| `attach_ai_server` | Attach a dedicated AI model server to a project for private loopback direct access | `aiServer:update` (`project:update`) |
+| `detach_ai_server` | Detach a dedicated AI model server from a project | `aiServer:update` (`project:update`) |
+| `list_ai_aliases` | List configured AI routing aliases and their ordered fallback target chains | `ai:read` |
+| `get_ai_usage` | Show hourly AI gateway token, image, page and audio usage for the organisation | `ai:read` |

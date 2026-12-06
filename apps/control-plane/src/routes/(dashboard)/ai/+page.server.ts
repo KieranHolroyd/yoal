@@ -95,6 +95,7 @@ export const load: PageServerLoad = ({ locals, url }) => {
 		canCreateServer: hasPermission(principal, 'aiServer:create'),
 		canUpdateServer: hasPermission(principal, 'aiServer:update'),
 		canDeleteServer: hasPermission(principal, 'aiServer:delete'),
+		canExposeServer: hasPermission(principal, 'aiServer:expose'),
 		canManageKeys: hasPermission(principal, 'accessKey:create'),
 		canManageProviders: hasPermission(principal, 'aiModel:create'),
 		canManageAliases: hasPermission(principal, 'aiPolicy:update')
@@ -171,6 +172,39 @@ export const actions: Actions = {
 		try {
 			core.ai.deleteServer(principal, name);
 			return { ok: true, message: `Deleted "${name}".` };
+		} catch (error) {
+			return fail(failStatus(error), toFormFailure(error));
+		}
+	},
+
+	exposeServer: async ({ request, locals }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const name = formString(data, 'name');
+		const pub = formString(data, 'public') === '1';
+		try {
+			const updated = core.ai.setServerPublicDirect(principal, name, { public: pub });
+			return {
+				ok: true,
+				message: pub
+					? `Public direct access enabled at https://${updated.direct.host}`
+					: `Public direct access disabled for "${name}".`
+			};
+		} catch (error) {
+			return fail(failStatus(error), toFormFailure(error));
+		}
+	},
+
+	createSharedServer: async ({ request, locals }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const name = formString(data, 'name');
+		const model = formString(data, 'model');
+		const memoryMb = optionalNumber(formString(data, 'memoryMb'));
+		const cpus = optionalNumber(formString(data, 'cpus'));
+		try {
+			core.ai.createSharedServer(principal, { name, model, memoryMb, cpus });
+			return { ok: true, message: `Deployed shared model "yoal/${name}".` };
 		} catch (error) {
 			return fail(failStatus(error), toFormFailure(error));
 		}

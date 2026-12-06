@@ -22,7 +22,9 @@ import {
 	aiServerCreateSchema,
 	aiServerDirectUrl,
 	aiServerEnvNames,
+	aiServerExposeSchema,
 	aiServerUpdateSchema,
+	aiSharedServerCreateSchema,
 	defaultAiEnvPrefix,
 	findCatalogueEntry,
 	isAiServerId,
@@ -45,12 +47,14 @@ import {
 	type AiServerCreateInput,
 	type AiServerDevice,
 	type AiServerDirect,
+	type AiServerExposeInput,
 	type AiServerIdle,
 	type AiServerLimits,
 	type AiServerScope,
 	type AiServerStatus,
 	type AiServerUpdateInput,
 	type AiServerView,
+	type AiSharedServerCreateInput,
 	type AiTask,
 	type Permission,
 	type Principal,
@@ -294,10 +298,15 @@ export class AiService {
 		if (duplicate) throw new ConflictError(`Model "${input.name}" already exists in this organisation.`);
 
 		const bytes =
-			input.source.kind === 'oci'
+			input.bytes ??
+			(input.source.kind === 'oci'
 				? 0
-				: input.source.files.reduce((sum, f) => sum + f.bytes, 0);
-		const manifestHash = computeManifestHash(input.source, null);
+				: input.source.files.reduce((sum, f) => sum + f.bytes, 0));
+		// Org-scoped cache salt ensures org weights are never shared across orgs on any node (AI6).
+		const manifestHash = computeManifestHash(input.source, {
+			orgId: principal.orgId,
+			...(input.taskManifest ?? {}),
+		});
 		const now = Date.now();
 		const id = `${AI_MODEL_ID_PREFIX}${newId('').slice(0, 16)}`;
 
@@ -322,7 +331,7 @@ export class AiService {
 					acceptedBy: principal.userId,
 					acceptedAt: now,
 				}),
-				taskManifestJson: null,
+				taskManifestJson: input.taskManifest ? JSON.stringify(input.taskManifest) : null,
 				trustRemoteCode: false,
 				status: 'ready',
 				createdBy: principal.userId,
@@ -342,6 +351,155 @@ export class AiService {
 
 		const row = this.ctx.db.select().from(aiModels).where(eq(aiModels.id, id)).get()!;
 		return this.toModelView(row);
+	}
+
+	/**
+	 * Platform admin deploys any enabled platform model as a shared CPU model (`yoal/<name>`, N5).
+	 * Shared servers default to `idle.mode: 'stop'` and gateway-only access (AI9).
+	 */
+	createSharedServer(principal: Principal, raw: AiSharedServerCreateInput): AiServerView {
+		this.assertFeatureEnabled();
+		if (!this.ctx.platformIam.allows(principal, 'platform:ai')) {
+			throw new ForbiddenError('Deploying a shared AI model requires platform:ai.');
+		}
+		const input = aiSharedServerCreateSchema.parse(raw);
+		const model = this.ctx.db
+			.select()
+			.from(aiModels)
+			.where(
+				and(
+					eq(aiModels.scope, 'platform'),
+					or(eq(aiModels.id, input.model), eq(aiModels.name, input.model)),
+				),
+			)
+			.get();
+		if (!model) {
+			throw new NotFoundError(`Platform AI model "${input.model}"`);
+		}
+
+		const duplicate = this.ctx.db
+			.select({ id: aiServers.id })
+			.from(aiServers)
+			.where(and(eq(aiServers.scope, 'shared'), eq(aiServers.name, input.name), isNull(aiServers.deletedAt)))
+			.get();
+		if (duplicate) {
+			throw new ConflictError(`Shared AI server "yoal/${input.name}" already exists.`);
+		}
+
+		const profile = parseJson<AiModelProfile>(model.profileJson, { devices: ['cpu'], minMemoryMb: 512 });
+		const driver = getEngineDriver(model.engine as AiEngineId);
+		const memoryMb = input.memoryMb ?? profile.minMemoryMb;
+		if (memoryMb < profile.minMemoryMb) {
+			throw new ValidationError(`Memory (${memoryMb} MB) is below model minimum (${profile.minMemoryMb} MB).`);
+		}
+		const cpus = input.cpus ?? 2;
+		const idle: AiServerIdle = {
+			mode: input.idle?.mode ?? 'stop',
+			afterSeconds: input.idle?.afterSeconds ?? 900,
+			coldStartTimeoutSeconds: input.idle?.coldStartTimeoutSeconds ?? 60,
+		};
+		if (idle.mode === 'sleep') {
+			throw new ValidationError('GPU sleep mode ships in phase N6; use "stop" or "always".');
+		}
+		const limits: AiServerLimits = {
+			maxConcurrency: input.limits?.maxConcurrency ?? 4,
+			...(input.limits?.maxModelLen ? { maxModelLen: input.limits.maxModelLen } : {}),
+		};
+
+		const nodeId = this.place(input.nodeId ?? 'auto', memoryMb, model.manifestHash);
+		const hostPort = this.allocatePort(nodeId);
+		const id = `${AI_SERVER_ID_PREFIX}${newId('').slice(0, 16)}`;
+		const now = this.ctx.now();
+
+		this.ctx.db
+			.insert(aiServers)
+			.values({
+				id,
+				scope: 'shared',
+				orgId: null,
+				projectId: null,
+				name: input.name,
+				modelId: model.id,
+				engine: model.engine,
+				engineVersion: driver.defaultVersion,
+				nodeId,
+				hostPort,
+				memoryMb,
+				cpus,
+				deviceJson: JSON.stringify({ kind: 'cpu' }),
+				copies: 1,
+				idleJson: JSON.stringify(idle),
+				limitsJson: JSON.stringify(limits),
+				directJson: JSON.stringify({ private: false, public: false }),
+				optionsJson: model.optionsJson,
+				restartGeneration: 1,
+				status: idle.mode === 'stop' ? 'stopped' : 'pending',
+				statusReason: idle.mode === 'stop' ? 'Scaled to zero (idle.mode = stop)' : null,
+				deletedAt: null,
+				purgeAt: null,
+				purgeRequestedAt: null,
+				createdBy: principal.userId,
+				createdAt: now,
+				updatedAt: now,
+			})
+			.run();
+
+		this.ctx.audit.record({
+			principal,
+			action: 'ai.shared.create',
+			resource: 'aiServer',
+			resourceId: id,
+			args: { route: `yoal/${input.name}`, model: model.name, nodeId, memoryMb, idleMode: idle.mode },
+			result: 'ok',
+		});
+		this.ctx.projects.bump('platform');
+
+		const created = this.ctx.db.select().from(aiServers).where(eq(aiServers.id, id)).get()!;
+		return this.toServerView(created);
+	}
+
+	/**
+	 * Toggle public direct access on a dedicated server (`<server-id>.ai.<contentDomain>`, AI19–AI20).
+	 * Requires `aiServer:expose` permission (step-up gated at REST; never exposed over MCP).
+	 */
+	setServerPublicDirect(principal: Principal, nameOrId: string, raw: AiServerExposeInput): AiServerView {
+		this.assertFeatureEnabled();
+		const row = this.requireServerRow(principal, nameOrId);
+		if (row.scope !== 'dedicated') {
+			throw new ValidationError('Shared models are gateway-only and cannot be exposed for direct access (AI9).');
+		}
+		this.requireServerPermission(principal, 'aiServer:expose', row);
+		const input = aiServerExposeSchema.parse(raw);
+
+		const currentDirect = parseJson<AiServerDirect>(row.directJson, { private: true, public: false });
+		const publicHost = input.public ? `${row.id}.ai.${this.ctx.config.contentDomain}` : undefined;
+		const nextDirect: AiServerDirect = {
+			...currentDirect,
+			public: input.public,
+			...(publicHost ? { host: publicHost } : { host: undefined }),
+		};
+
+		this.ctx.db
+			.update(aiServers)
+			.set({
+				directJson: JSON.stringify(nextDirect),
+				updatedAt: this.ctx.now(),
+			})
+			.where(eq(aiServers.id, row.id))
+			.run();
+
+		this.ctx.audit.record({
+			principal,
+			action: 'aiServer.expose',
+			resource: 'aiServer',
+			resourceId: row.id,
+			args: { name: row.name, public: input.public, host: publicHost ?? null },
+			result: 'ok',
+		});
+		if (row.orgId) this.ctx.projects.bump(row.orgId);
+
+		const updated = this.ctx.db.select().from(aiServers).where(eq(aiServers.id, row.id)).get()!;
+		return this.toServerView(updated);
 	}
 
 	deleteOrgModel(principal: Principal, idOrName: string): void {

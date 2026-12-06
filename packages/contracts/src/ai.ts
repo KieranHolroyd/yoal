@@ -246,11 +246,31 @@ export const aiModelCreateSchema = z.object({
 	engine: z.enum(aiEngines),
 	source: aiModelSourceSchema,
 	format: z.enum(aiFormats),
+	bytes: z.number().int().nonnegative().optional(),
 	profile: aiModelProfileSchema,
 	options: aiEngineOptionsSchema.optional(),
+	taskManifest: z.record(z.string(), z.unknown()).optional(),
 	licence: aiModelLicenceSchema,
 });
 export type AiModelCreateInput = z.input<typeof aiModelCreateSchema>;
+
+/** Platform admin deploys an enabled platform model as a shared CPU server (`yoal/<name>`, N5). */
+export const aiSharedServerCreateSchema = z.object({
+	name: aiServerNameSchema,
+	model: z.string().trim().min(1).max(120),
+	memoryMb: z.number().int().min(256).max(262_144).optional(),
+	cpus: z.number().min(0.25).max(64).optional(),
+	idle: aiServerIdleSchema.partial().optional(),
+	limits: aiServerLimitsSchema.partial().optional(),
+	nodeId: z.string().max(80).optional(),
+});
+export type AiSharedServerCreateInput = z.input<typeof aiSharedServerCreateSchema>;
+
+/** Toggle public direct access on a dedicated server (`<server-id>.ai.<contentDomain>`, AI19–AI20). */
+export const aiServerExposeSchema = z.object({
+	public: z.boolean(),
+});
+export type AiServerExposeInput = z.input<typeof aiServerExposeSchema>;
 
 export const aiServerCreateSchema = z.object({
 	name: aiServerNameSchema,
