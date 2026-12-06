@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import BotIcon from '@lucide/svelte/icons/bot';
 	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 	import SendIcon from '@lucide/svelte/icons/send';
@@ -78,7 +79,10 @@
 		localLoading = true;
 		localError = '';
 		try {
-			const params = new URLSearchParams({ provider: provider === 'ollama' ? 'ollama' : 'local', baseUrl: baseUrl.trim() });
+			const params = new URLSearchParams({
+				provider: provider === 'ollama' ? 'ollama' : 'local',
+				baseUrl: baseUrl.trim()
+			});
 			const response = await fetch(`/api/v1/assistant/models?${params.toString()}`, {
 				headers: { accept: 'application/json' }
 			});
@@ -86,13 +90,15 @@
 				models?: AssistantModelInfo[];
 				message?: string;
 			} | null;
-			if (!response.ok) throw new Error(body?.message ?? `Local endpoint answered ${response.status}.`);
+			if (!response.ok)
+				throw new Error(body?.message ?? `Local endpoint answered ${response.status}.`);
 			localModels = body?.models ?? [];
 			if (localModels.length > 0 && !localModels.some((m) => m.id === model)) {
 				model = localModels[0]!.id;
 			}
 			if (localModels.length === 0) {
-				localError = 'Endpoint answered, but returned no loaded models yet. Pull or load a model and try again.';
+				localError =
+					'Endpoint answered, but returned no loaded models yet. Pull or load a model and try again.';
 			}
 		} catch (error) {
 			localError = error instanceof Error ? error.message : String(error);
@@ -389,7 +395,10 @@
 					<KeyRoundIcon />
 					<Alert.Title>Model traffic stays local</Alert.Title>
 					<Alert.Description>
-						Your assistant is connected to a local or Yoal-hosted LLM (<code class="font-mono text-xs">{values.YOAL_ASSISTANT_BASE_URL || data.yoalAiBaseUrl || 'local'}</code>). Prompts and tool results stay on your own infrastructure.
+						Your assistant is connected to a local or Yoal-hosted LLM (<code
+							class="font-mono text-xs"
+							>{values.YOAL_ASSISTANT_BASE_URL || data.yoalAiBaseUrl || 'local'}</code
+						>). Prompts and tool results stay on your own infrastructure.
 					</Alert.Description>
 				</Alert.Root>
 			{:else}
@@ -397,9 +406,10 @@
 					<KeyRoundIcon />
 					<Alert.Title>Model traffic leaves the server</Alert.Title>
 					<Alert.Description>
-						Prompts and tool results are sent to the base URL you configure. Use a local endpoint (for
-						example Yoal AI, Ollama at <code class="font-mono text-xs">http://127.0.0.1:11434/v1</code>, or llama.cpp) if
-						that should stay on the host.
+						Prompts and tool results are sent to the base URL you configure. Use a local endpoint
+						(for example Yoal AI, Ollama at <code class="font-mono text-xs"
+							>http://127.0.0.1:11434/v1</code
+						>, or llama.cpp) if that should stay on the host.
 					</Alert.Description>
 				</Alert.Root>
 			{/if}
@@ -429,14 +439,19 @@
 			<Field.Label for="assistant-provider">Provider</Field.Label>
 			<NativeSelect.Root id="assistant-provider" name="provider" bind:value={provider}>
 				<NativeSelect.Option value="yoal">Yoal AI (hosted on this cluster)</NativeSelect.Option>
-				<NativeSelect.Option value="local">Local LLM (llama.cpp / LM Studio / vLLM)</NativeSelect.Option>
+				<NativeSelect.Option value="local"
+					>Local LLM (llama.cpp / LM Studio / vLLM)</NativeSelect.Option
+				>
 				<NativeSelect.Option value="ollama">Ollama (local host / LAN)</NativeSelect.Option>
 				<NativeSelect.Option value="openai-compatible">OpenAI-compatible</NativeSelect.Option>
 				<NativeSelect.Option value="openai">OpenAI</NativeSelect.Option>
 				<NativeSelect.Option value="openrouter">OpenRouter</NativeSelect.Option>
 			</NativeSelect.Root>
 			<Field.Description>
-				Connect to a <strong>Yoal AI</strong> server hosted on your own nodes, a <strong>local LLM</strong> (Ollama, llama.cpp, LM Studio, vLLM) on your host/LAN, or any remote OpenAI-compatible <code class="font-mono text-xs">/v1</code> endpoint.
+				Connect to a <strong>Yoal AI</strong> server hosted on your own nodes, a
+				<strong>local LLM</strong>
+				(Ollama, llama.cpp, LM Studio, vLLM) on your host/LAN, or any remote OpenAI-compatible
+				<code class="font-mono text-xs">/v1</code> endpoint.
 			</Field.Description>
 		</Field.Field>
 
@@ -460,11 +475,18 @@
 			<div class="space-y-2 rounded-md border p-3">
 				<div class="flex items-center justify-between gap-2">
 					<span class="text-xs font-medium">Yoal-hosted chat models &amp; aliases</span>
-					<a href="/ai" class="text-xs underline text-muted-foreground hover:text-foreground">Manage in AI →</a>
+					<a
+						href={resolve('/(dashboard)/ai/servers')}
+						class="text-xs text-muted-foreground underline hover:text-foreground">Manage in AI →</a
+					>
 				</div>
 				{#if data.yoalChatTargets.length === 0}
 					<p class="text-xs text-muted-foreground">
-						No chat-capable Yoal AI servers or aliases deployed yet. Deploy e.g. <code class="font-mono">qwen3-4b</code> in <a href="/ai" class="underline">AI → Servers</a>, or enter a route/model name manually below.
+						No chat-capable Yoal AI servers or aliases deployed yet. Deploy e.g. <code
+							class="font-mono">qwen3-4b</code
+						>
+						in <a href={resolve('/(dashboard)/ai/servers')} class="underline">AI → Servers</a>, or
+						enter a route/model name manually below.
 					</p>
 				{:else}
 					<div class="flex flex-wrap gap-1.5">
@@ -481,7 +503,9 @@
 								<Button
 									type="button"
 									size="xs"
-									variant={model === target.id && baseUrl === target.directUrl ? 'secondary' : 'ghost'}
+									variant={model === target.id && baseUrl === target.directUrl
+										? 'secondary'
+										: 'ghost'}
 									onclick={() => selectYoalTarget(target.id, true)}
 									title="Connect directly to loopback port without gateway"
 								>
@@ -587,7 +611,11 @@
 					spellcheck={false}
 					class="font-mono"
 					bind:value={model}
-					placeholder={provider === 'ollama' ? 'qwen3:4b' : provider === 'yoal' ? 'qwen3-4b' : 'gpt-4.1-mini'}
+					placeholder={provider === 'ollama'
+						? 'qwen3:4b'
+						: provider === 'yoal'
+							? 'qwen3-4b'
+							: 'gpt-4.1-mini'}
 					aria-invalid={fieldErrors.model ? 'true' : undefined}
 				/>
 			{/if}

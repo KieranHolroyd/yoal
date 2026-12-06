@@ -1,4 +1,5 @@
 import type { Subnav, RouteUrl } from '#lib/nav/subnav.js';
+import { aiSubnav } from '../ai/_lib/subnav.js';
 import { alertsSubnav } from '../alerts/_lib/subnav.js';
 import { brokerSubnav } from '../brokers/_lib/subnav.js';
 import { databaseSubnav } from '../databases/_lib/subnav.js';
@@ -33,6 +34,9 @@ export function subnavFor(
 		const can = data.can as { manageNodes?: boolean } | undefined;
 		return alertsSubnav(can?.manageNodes === true, url, routeId !== '/(dashboard)/alerts');
 	}
+
+	if (routeId === '/(dashboard)/ai' || routeId.startsWith('/(dashboard)/ai/'))
+		return has('aiNav') ? aiSubnav(d, url) : null;
 
 	if (routeId === '/(dashboard)/email' || routeId.startsWith('/(dashboard)/email/'))
 		return has('emailArea') ? emailSubnav(d, url) : null;

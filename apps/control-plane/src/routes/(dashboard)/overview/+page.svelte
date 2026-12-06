@@ -262,6 +262,12 @@
 				: '';
 
 	const newProjectHref = $derived(`${resolve('/(dashboard)/projects')}?new=1`);
+
+	// Separate returns keep each resolve() result checked on its own; a ternary of two overflows TS.
+	function serviceHref(kind: string, name: string): string {
+		if (kind === 'database') return resolve('/(dashboard)/databases/[name]', { name });
+		return resolve('/(dashboard)/storage/[name]', { name });
+	}
 </script>
 
 <svelte:head>
@@ -671,9 +677,7 @@
 								: null}
 						<li>
 							<a
-								href={service.kind === 'database'
-									? resolve('/(dashboard)/databases/[name]', { name: service.name })
-									: resolve('/(dashboard)/storage/[name]', { name: service.name })}
+								href={serviceHref(service.kind, service.name)}
 								class="group flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-muted/50"
 							>
 								<span

@@ -49,6 +49,12 @@
 	// svelte-ignore state_referenced_locally
 	const editing = schedule;
 	const target = (editing?.target ?? {}) as Record<string, unknown>;
+	// Separate returns keep each resolve() result checked on its own; a ternary of two overflows TS.
+	function cancelPath(): string {
+		if (editing) return resolve('/(dashboard)/cron/[name]', { name: editing.name });
+		return resolve('/(dashboard)/cron');
+	}
+	const cancelHref = cancelPath();
 	const str = (value: unknown, fallback = '') => (typeof value === 'string' ? value : fallback);
 
 	type HeaderRow = { name: string; value: string };
@@ -1109,14 +1115,7 @@
 	</Card.Root>
 
 	<div class="flex justify-end gap-2">
-		<Button
-			variant="outline"
-			href={editing
-				? resolve('/(dashboard)/cron/[name]', { name: editing.name })
-				: resolve('/(dashboard)/cron')}
-		>
-			Cancel
-		</Button>
+		<Button variant="outline" href={cancelHref}>Cancel</Button>
 		<Button type="submit" disabled={pending}>
 			{#if pending}<Spinner />{/if}
 			{editing ? 'Save changes' : 'Create schedule'}

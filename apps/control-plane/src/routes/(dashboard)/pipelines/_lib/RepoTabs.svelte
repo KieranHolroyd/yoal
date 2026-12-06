@@ -9,11 +9,9 @@
 	let { repo, current }: { repo: string; current: 'runs' | 'settings' } = $props();
 
 	function open(value: string) {
-		void goto(
-			value === 'settings'
-				? resolve('/(dashboard)/pipelines/[repo]/settings', { repo })
-				: resolve('/(dashboard)/pipelines/[repo]', { repo })
-		);
+		if (value === 'settings')
+			void goto(resolve('/(dashboard)/pipelines/[repo]/settings', { repo }));
+		else void goto(resolve('/(dashboard)/pipelines/[repo]', { repo }));
 	}
 </script>
 

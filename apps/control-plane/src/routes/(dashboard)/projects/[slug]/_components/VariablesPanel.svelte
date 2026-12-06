@@ -812,6 +812,13 @@
 	};
 
 	const MASK = '••••••••••••';
+
+	// Separate returns keep each resolve() result checked on its own; a ternary of them overflows TS.
+	function sourceHref(kind: string | null | undefined, source: string): string {
+		if (kind === 'database') return resolve('/(dashboard)/databases/[name]', { name: source });
+		if (kind === 'storage') return resolve('/(dashboard)/storage/[name]', { name: source });
+		return resolve('/(dashboard)/settings/identity');
+	}
 </script>
 
 <svelte:window onbeforeunload={beforeUnload} onkeydown={onWindowKeydown} />
@@ -1241,15 +1248,13 @@
 										</Table.Cell>
 										<Table.Cell class="align-top text-xs">
 											Linked from
+											<!-- eslint-disable svelte/no-navigation-without-resolve -- sourceHref() returns resolve() paths -->
 											<a
-												href={item.sourceKind === 'database'
-													? resolve('/(dashboard)/databases/[name]', { name: item.source })
-													: item.sourceKind === 'storage'
-														? resolve('/(dashboard)/storage/[name]', { name: item.source })
-														: resolve('/(dashboard)/settings/identity')}
+												href={sourceHref(item.sourceKind, item.source)}
 												class="font-medium text-foreground underline-offset-2 hover:underline"
 												>{item.source}</a
 											>
+											<!-- eslint-enable svelte/no-navigation-without-resolve -->
 										</Table.Cell>
 										<Table.Cell class="hidden align-top md:table-cell">
 											<Badge variant="neutral" class="font-normal">{item.sourceKind}</Badge>

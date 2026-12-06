@@ -30,6 +30,20 @@
 	let matched = $state(0);
 
 	type Row = PageProps['data']['deployments'][number];
+
+	// Separate returns keep each resolve() result checked on its own; a ternary of two overflows TS.
+	function projectHref(row: Row): string {
+		if (row.runtime === 'function')
+			return resolve('/(dashboard)/functions/[slug]', { slug: row.projectSlug });
+		return resolve('/(dashboard)/projects/[slug]', { slug: row.projectSlug });
+	}
+
+	function deploymentHref(row: Row): string {
+		const params = { slug: row.projectSlug, id: row.id };
+		if (row.runtime === 'function')
+			return resolve('/(dashboard)/functions/[slug]/deployments/[id]', params);
+		return resolve('/(dashboard)/projects/[slug]/deployments/[id]', params);
+	}
 	const columns: DataColumn<Row>[] = [
 		{
 			id: 'deployment',
@@ -247,25 +261,16 @@
 
 {#snippet deploymentCell(deployment: Row)}
 	<div class="flex flex-wrap items-center gap-1.5">
-		<a
-			href={deployment.runtime === 'function'
-				? resolve('/(dashboard)/functions/[slug]', { slug: deployment.projectSlug })
-				: resolve('/(dashboard)/projects/[slug]', { slug: deployment.projectSlug })}
-			class="font-medium underline-offset-4 hover:underline">{deployment.projectSlug}</a
+		<!-- eslint-disable svelte/no-navigation-without-resolve -- the helpers return resolve() paths -->
+		<a href={projectHref(deployment)} class="font-medium underline-offset-4 hover:underline"
+			>{deployment.projectSlug}</a
 		>
 		<a
-			href={deployment.runtime === 'function'
-				? resolve('/(dashboard)/functions/[slug]/deployments/[id]', {
-						slug: deployment.projectSlug,
-						id: deployment.id
-					})
-				: resolve('/(dashboard)/projects/[slug]/deployments/[id]', {
-						slug: deployment.projectSlug,
-						id: deployment.id
-					})}
+			href={deploymentHref(deployment)}
 			class="font-mono text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
 			>{deployment.shortId}</a
 		>
+		<!-- eslint-enable svelte/no-navigation-without-resolve -->
 		{#if deployment.isProduction}
 			<Badge variant="brand">production</Badge>
 		{:else}
