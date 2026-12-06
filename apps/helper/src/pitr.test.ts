@@ -7,20 +7,25 @@ import {
 	formatPitrTarget,
 	parsePitrBackupType,
 	parsePitrRepo,
-<<<<<<< Updated upstream
-=======
 	pitrPaths,
 	pitrRepoEndpoint,
 	type PitrRemoteRepoConfig,
->>>>>>> Stashed changes
 	renderPgBackRestConfig,
+	renderPgBackRestKey,
+	renderPgPass,
+	renderPitrBackupArgs,
+	renderPitrExecArgs,
+	renderPitrRecoveryArgs,
 	renderPitrRenameSql,
+	renderPitrRestoreArgs,
+	validatePitrTargetTime,
 	validatePitrStanza,
 	PITR_RESTORE_ROLE,
 	PITR_CONTAINER_REPO_DIR,
 	pitrShareRepoHostDir,
 } from './pitr.ts';
-import { parseWorkload } from './validate.ts';
+import { parseWorkload, postgresPitrImage } from './validate.ts';
+import { renderDatabaseUnit } from './units.ts';
 
 const SHA = 'a'.repeat(64);
 const SOURCE = 'db_abc123';
@@ -40,8 +45,6 @@ const repo = {
 // ------------------------------------------------------------------ pure renderers
 
 describe('pgBackRest repository config', () => {
-<<<<<<< Updated upstream
-=======
 	test('reaches Postgres over the socket and spools on the data volume', () => {
 		const config = renderPgBackRestConfig({ stanza: SOURCE, repo: parsePitrRepo(repo), pg1User: 'main_db' });
 		expect(config).toContain('repo1-s3-bucket=yoal-pitr');
@@ -71,7 +74,6 @@ describe('pgBackRest repository config', () => {
 		expect(config).toContain('repo1-s3-uri-style=host');
 	});
 
->>>>>>> Stashed changes
 	test('refuses plain http, embedded credentials, a path in the endpoint and unsafe fields', () => {
 		expect(() => parsePitrRepo({ ...repo, endpoint: 'http://s3.example.test' })).toThrow(/https/);
 		expect(() => parsePitrRepo({ ...repo, endpoint: 'https://user:pass@s3.example.test' })).toThrow(
@@ -88,8 +90,6 @@ describe('pgBackRest repository config', () => {
 			renderPgBackRestConfig({ stanza: SOURCE, repo: parsePitrRepo(repo), pg1User: 'x\npg1-path=/etc' }),
 		).toThrow(/plain identifier/);
 	});
-<<<<<<< Updated upstream
-=======
 
 	test('escapes pgpass fields', () => {
 		expect(renderPgPass('user', 'pa:ss:word', 'db-abc', '5432')).toBe('db-abc:5432:*:user:pa\\:ss\\:word\n');
@@ -240,7 +240,6 @@ describe('fixed pgBackRest argv', () => {
 		expect(args.slice(-5)).toEqual(['postgres', '-c', 'listen_addresses=', '-c', 'archive_mode=off']);
 		expect(args).toContain('/var/run/postgresql:rw,size=8m,mode=1777');
 	});
->>>>>>> Stashed changes
 });
 
 describe('handing the restored cluster to the new database', () => {
@@ -462,7 +461,7 @@ describe('PITR repository on a network share', () => {
 	});
 
 	test('the unit mounts only the stanza folder, unlabelled, with the share group added', () => {
-		const repoShare = { name: 'storagebox', protocol: 'smb', pathPrefix: 'yoal/backups/pitr' };
+		const repoShare = { name: 'storagebox', protocol: 'smb' as const, pathPrefix: 'yoal/backups/pitr' };
 		const workload = databaseWorkload(
 			{ engine: 'postgres', version: '18', pitr: { stanza: SOURCE, archiveTimeoutSeconds: 60, repoShare } },
 			postgresPitrImage('18'),

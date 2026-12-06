@@ -2,11 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-<<<<<<< Updated upstream
-import { ShareMounter } from './shares.ts';
-=======
 import { explainMountError, localAccount, ShareMounter } from './shares.ts';
->>>>>>> Stashed changes
 import type { CommandRunner } from './wireguard.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'yoal-shares-'));
@@ -94,8 +90,6 @@ describe('ShareMounter', () => {
 		expect(existsSync(credentialsPath)).toBe(false);
 	});
 
-<<<<<<< Updated upstream
-=======
 	test('presents SMB files as the agent user and seals an encrypted share (D291)', async () => {
 		const calls: string[][] = [];
 		const mountPath = join(dir, 'sealed', 'mnt', 'storagebox');
@@ -182,7 +176,6 @@ describe('ShareMounter', () => {
 		expect(existsSync(join(dir, 'bad', 'mnt', 'broken'))).toBe(false);
 	});
 
->>>>>>> Stashed changes
 	test('unmount never deletes files: a busy share is reported and left in place', async () => {
 		const calls: string[][] = [];
 		const mountPath = join(dir, 'busy', 'mnt', 'media');
