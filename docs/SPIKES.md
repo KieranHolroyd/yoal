@@ -1140,3 +1140,103 @@ over the soak. That does not outweigh 1 and 2.
 - **IPv6.**
 - **Bun's `--smol` mode.**
 - **Podman's own nftables firewall driver interplay:** netavark used its default here.
+
+---
+
+## AI Inference N0 Spikes (2026-12-06, docs/AI.md)
+
+Environment: macOS 27.3 arm64 (Apple M3 Pro, 11 cores, 36 GB RAM), Bun 1.4.5, Python 3.14.7 (`uv`),
+Docker Linux arm64 VM. CPU throughput and RSS figures should be re-checked on a Linux x86_64 node
+(`edge` / `edge-b`) before sizing production concurrency caps; architecture, packaging, licence and
+protocol findings apply directly.
+
+| # | Spike | Result | Where |
+|---|---|---|---|
+| S3 | `yoal-tasks` ONNX + `faster-whisper` CPU throughput, RAM, cold start | ✅ Works (4 heads measured; PyAV 15 packaging trap caught) | `spikes/ai-cpu-bench/bench.py` |
+| S4 | `yoal-ai-gateway` streaming overhead in Bun (500 concurrent streams) | ✅ Works (+0.02 ms p50, ~199k tok/s peak, 55.7 MB RSS; `BUN_CONFIG_MAX_HTTP_REQUESTS` gotcha caught) | `spikes/ai-gateway-bench/bench.ts` |
+| S5 | Models as OCI artifacts in `zot` | ⛔ Dropped — platform models fetch directly from HF HTTPS (§5.4) | — |
+| S6 | First-catalogue licence, format and commit audit | ✅ Audited live on HF/GitHub; 3 format/licence adjustments | Recorded below & `docs/AI.md` |
+| S7 | `llama.cpp` server + `Qwen3-4B-Q4_K_M` CPU chat (hardened read-only container) | ✅ Works (20–33 tok/s, 9.1 s cold start, `include_usage` + `/metrics` verified) | `spikes/ai-chat-bench/bench.ts` |
+
+### S3 — `yoal-tasks` ONNX + `faster-whisper` (4 CPU threads, isolated subprocess per head)
+
+All 46 Python packages for the full ONNX + OCR + TTS + Whisper stack installed in ~110 MiB of wheels
+with **zero PyTorch**.
+
+| Head | Weights | Model size | Load | Cold start + 1 req | Throughput / RTF | Peak RSS |
+|---|---|---|---|---|---|---|
+| Falconsai NSFW (`fp32`) | `onnx-community/nsfw_image_detection-ONNX` (`onnx/model.onnx`) | 327.5 MB | 250 ms | 0.68 s | 8.93 img/s (110 ms p50) | 808 MB |
+| **Falconsai NSFW (`int8`)** | `onnx-community/nsfw_image_detection-ONNX` (`onnx/model_int8.onnx`) | **83.3 MB** | **104 ms** | **0.34 s** | **24.3 img/s (41 ms p50, 54 ms p99)** | **301 MB** |
+| PP-OCRv5 mobile (EN) + `pypdfium2` | RapidOCR PP-OCRv5 mobile det+rec ONNX | ~15 MB | 10 ms | 1.67 s | **1.80 pages/s** (8 ms PDF raster + 539 ms OCR p50) | 976 MB |
+| Kokoro-82M v1.0 | `kokoro-onnx` v1.0 ONNX + voices | 310.5 MB | 428 ms | — | **4.8× real-time** (20.2 s audio in 4.21 s, RTF 0.208) | 1,285 MB |
+| `faster-whisper-large-v3-turbo` (`int8`) | `mobiuslabsgmbh/faster-whisper-large-v3-turbo` | 1.5 GB | 1.53 s | — | **3.78× real-time** (20.2 s audio in 5.35 s, RTF 0.264) | 2,221 MB |
+
+- **Default `yoal/nsfw` winner:** Falconsai **`int8` ONNX** is 2.7× faster, uses 2.7× less RAM (301 MB
+  vs 808 MB), cold-starts in **0.34 s**, and produced identical probabilities (`[0.9995, 0.0005]`) to
+  `fp32`. Combined with `idle.mode: stop` in N2, a fresh install uses ~450 MB on disk and 0 MB RAM
+  until first `/v1/moderations` call.
+- **Round-trip verification:** Feeding Kokoro's synthesised 20.2 s WAV into `faster-whisper` produced a
+  near-verbatim transcript (only the proper noun "Yoal" → "Yoel"); RapidOCR extracted every line of a
+  150 DPI synthetic A4 invoice PDF cleanly.
+- **Packaging bug caught (`whisper`):** `faster-whisper` 1.1+ calls `av.open(..., metadata_errors="ignore")`,
+  which raises `TypeError` under `PyAV >= 15` (and `av < 15` fails to build from source against FFmpeg 9 /
+  Python 3.14). The `whisper` container should decode audio to 16 kHz mono float32 (`ffmpeg`/`soundfile`)
+  before calling `model.transcribe(audio_array)` — or pin Python 3.12 + `av<15` in its Dockerfile.
+
+### S4 — `yoal-ai-gateway` streaming proxy in Bun 1.4.5
+
+Multi-process benchmark (`upstream`, `gateway`, `driver`) exercising SHA-256 `yoal_ai_` key lookup,
+per-key concurrency guard, JSON body parse, `stream_options.include_usage=true` injection, streaming SSE
+line parsing, usage ledger settlement, and stripping the injected usage chunk when the client did not
+request it.
+
+- **Per-request overhead (200 sequential 10-chunk streams):** **+0.02 ms p50** (0.11 ms direct vs 0.13 ms
+  through gateway; p99 0.44 ms).
+- **500 concurrent SSE streams (40 chunks @ 10 ms):** **500/500 succeeded, 0 errors**, 100% exact usage
+  accounting (`500` requests, `64,000` prompt tokens, `20,000` completion tokens, `0` leaked usage chunks).
+- **Ceiling burst (100 concurrent × 100 chunks @ 0 ms):** **199,484 tokens/s** through full auth + SSE
+  rewriting (424,419 tokens/s direct).
+- **Gateway standalone RSS:** **7.6 MB idle**, **55.7 MB** during 500 concurrent streams, **64.9 MB** peak.
+- **Production gotcha caught:** Bun defaults `BUN_CONFIG_MAX_HTTP_REQUESTS` to `256` per process. The
+  `yoal-ai-gateway` systemd unit **must** set `BUN_CONFIG_MAX_HTTP_REQUESTS=2048` (or higher) so
+  high-concurrency long-lived streams never queue behind Bun's default outbound fetch pool cap.
+
+### S6 — First-catalogue licence, format and commit audit
+
+Verified live via Hugging Face Hub API and GitHub on 2026-12-06:
+
+| Model / Repo | Pinned commit | Licence | Gated | Format finding |
+|---|---|---|---|---|
+| `onnx-community/nsfw_image_detection-ONNX` | `1ceb3c7fe1e9` | Apache-2.0 (upstream `Falconsai/nsfw_image_detection` `96cb0d0342c7`) | No | Ready ONNX (`onnx/model_int8.onnx` 87 MB, `onnx/model.onnx` 343 MB); upstream Falconsai only ships `safetensors`/pickle |
+| `Marqo/nsfw-image-detection-384` | `0c26ec22111b` | Apache-2.0 | No | Tiny 22.4 MB `vit_tiny_patch16_384` `safetensors`, no public ONNX export on HF yet |
+| `notAI-tech/NudeNet` (`v3`) | branch `v3` | **AGPL-3.0** (confirmed in `LICENSE` + YOLOv8n/m weights) | No | Keep **out** of default catalogue; opt-in only with explicit AGPL condition |
+| RapidOCR PP-OCRv5 (`RapidAI/RapidOCR` v3.10.0 / `monkt/paddleocr-onnx`) | `7b02d0a30a07` | Apache-2.0 | No | `SWHL/RapidOCR` on HF stops at PP-OCRv4; PP-OCRv5 ONNX lives in `RapidAI/RapidOCR` v3.10.0 (ModelScope, mobile det ~5 MB) and `monkt/paddleocr-onnx` (HF, server det 88 MB + mobile rec 8 MB) |
+| `onnx-community/Kokoro-82M-v1.0-ONNX` / `hexgrad/Kokoro-82M` | `1939ad2a8e41` / `f3ff3571791e` | Apache-2.0 | No | Ready ONNX variants (86–326 MB) + voices |
+| `BAAI/bge-small-en-v1.5` | `5c38ec7c405e` | MIT | No | **133.5 MB** native `model.safetensors` — much better CPU default than `bge-m3` |
+| `BAAI/bge-m3` | `5617a9f61b02` | MIT | No | **No upstream `safetensors`** (ships `pytorch_model.bin` + 2.27 GB ONNX); use `bge-small-en-v1.5` or `Qwen3-Embedding-0.6B` for `safetensors`-only TEI |
+| `Qwen/Qwen3-Embedding-0.6B` | `97b0c614be4d` | Apache-2.0 | No | 1.19 GB native `model.safetensors` |
+| `BAAI/bge-reranker-v2-m3` | `953dc6f6f85a` | Apache-2.0 | No | 2.27 GB native `model.safetensors` |
+| `mobiuslabsgmbh/faster-whisper-large-v3-turbo` | `0a363e9161cb` | MIT | No | **CTranslate2 `model.bin` (1.62 GB)** — NOT a Python pickle; `ai_models.format` must add `ctranslate2` and validate CTranslate2 headers |
+| `Qwen/Qwen3-4B-GGUF` / `Qwen/Qwen3-8B-GGUF` | `bc640142c66e` / `7c41481f57cb` | Apache-2.0 | No | Official GGUF (`Q4_K_M`: 2.50 GB / 5.03 GB) |
+| `ibm-granite/granite-docling-258M` | `cfc93c2fafd4` | Apache-2.0 | No | 515 MB `model.safetensors` |
+| `google/gemma-4-E2B-it` / `E4B-it` | `4adf15748de9` / `4ecc2ba63bca` | Apache-2.0 | No | Ungated `safetensors` |
+| `openai/gpt-oss-20b` | `6cee5e81ee83` | Apache-2.0 | No | Ungated `safetensors` |
+| `google/shieldgemma-2-4b-it` | `eaf60452b5fc` | Gemma Terms | **Yes** (`manual`) | Opt-in GPU only, gated |
+| `PaddlePaddle/PaddleOCR-VL` | `dae299658439` | Apache-2.0 | No | Ships `modeling_paddleocr_vl.py` (custom model code) |
+
+### S7 — Small chat on CPU (`ghcr.io/ggml-org/llama.cpp:server` + `Qwen3-4B-Q4_K_M.gguf`)
+
+Tested inside Docker Linux arm64 with **AI8 hardening active** (`--read-only`, `--tmpfs /tmp:size=64m`,
+read-only `/models:ro` mount, `--threads 4 --ctx-size 4096 --metrics`):
+
+- **Cold start to `/health` 200 OK (warm local cache):** **9.1 s**
+- **Container memory usage (4096 ctx):** **4.25 GiB** (set CPU catalogue `minMemoryMb: 5120` for 4B)
+- **Throughput (4 threads):**
+  - Prompt eval: **66.9 – 84.3 tokens/s**
+  - Generation: **20.1 – 32.8 tokens/s**
+  - TTFT: **347 ms** (26-token prompt) to **1,140 ms** (86-token prompt)
+- **Protocol & metrics verified:**
+  - `stream_options.include_usage=true` returned accurate `prompt_tokens` and `completion_tokens` on all runs.
+  - `/metrics` exposed 15 Prometheus series (`llamacpp:prompt_tokens_total`, `llamacpp:tokens_predicted_total`,
+    `llamacpp:prompt_tokens_seconds`, `llamacpp:predicted_tokens_seconds`, etc.).
+- **Not yet verified:** x86_64 CPU throughput on `edge`/`edge-b` and vLLM CPU image CI test (check AVX2/AVX-512 on the CI runner before N6).
