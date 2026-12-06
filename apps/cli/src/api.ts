@@ -10,7 +10,14 @@
 import type { HaChecksReport, HaDrillAllView, HaDrillRunView, HaDrillScenarioView, HaInitApplyView, HaInitPlanView } from './ha-checks.ts';
 import { platformOrigin } from './config.ts';
 import { ApiError, CliError } from './errors.ts';
-import type { AiCatalogueEntryView, AiModelView, AiServerAttachmentView, AiServerView } from './ai.ts';
+import type {
+	AiCatalogueEntryView,
+	AiKeyView,
+	AiModelView,
+	AiServerAttachmentView,
+	AiServerView,
+	AiUsageSummaryView,
+} from './ai.ts';
 import type {
 	DatabaseDurabilityStatus,
 	DatabaseFailoverDrill,
@@ -2823,6 +2830,44 @@ export class ApiClient {
 			'DELETE',
 			`/api/v1/projects/${encodeURIComponent(project)}/ai-servers/${encodeURIComponent(server)}`,
 		);
+	}
+
+	async listAiKeys(): Promise<{ keys: AiKeyView[]; raw: unknown }> {
+		const raw = await this.request('GET', '/api/v1/ai/keys');
+		return { keys: (asArray(asRecord(raw)?.keys) ?? []) as AiKeyView[], raw };
+	}
+
+	async createAiKey(input: Record<string, unknown>): Promise<{ accessKey: AiKeyView; key: string; raw: unknown }> {
+		const raw = await this.request('POST', '/api/v1/ai/keys', { body: input });
+		const rec = asRecord(raw);
+		return {
+			accessKey: rec?.accessKey as unknown as AiKeyView,
+			key: String(rec?.key ?? ''),
+			raw,
+		};
+	}
+
+	async revokeAiKey(id: string): Promise<unknown> {
+		return this.request('DELETE', `/api/v1/ai/keys/${encodeURIComponent(id)}`);
+	}
+
+	async getAiUsage(): Promise<{ usage: AiUsageSummaryView; raw: unknown }> {
+		const raw = await this.request('GET', '/api/v1/ai/usage');
+		return { usage: asRecord(raw)?.usage as unknown as AiUsageSummaryView, raw };
+	}
+
+	async attachAiGateway(
+		project: string,
+		input: { injectOpenaiEnv?: boolean; models?: string[] },
+	): Promise<{ raw: unknown }> {
+		const raw = await this.request('POST', `/api/v1/projects/${encodeURIComponent(project)}/ai-gateway`, {
+			body: input,
+		});
+		return { raw };
+	}
+
+	async detachAiGateway(project: string): Promise<unknown> {
+		return this.request('DELETE', `/api/v1/projects/${encodeURIComponent(project)}/ai-gateway`);
 	}
 
 	async brokerLogs(

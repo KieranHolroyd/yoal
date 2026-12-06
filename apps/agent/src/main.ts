@@ -59,6 +59,7 @@ import { DatabaseCredentialRunner } from './database-credentials.ts';
 import { StudioPrincipalRunner } from './studio/principal.ts';
 import { MailBridge } from './mail-bridge.ts';
 import { IdentityBridge } from './identity-bridge.ts';
+import { AiGatewayConfigSync } from './ai-gateway-sync.ts';
 import { NodeUpdateRunner } from './node-update.ts';
 import { DatabasePoolerRestartRunner } from './database-pooler-restarts.ts';
 import { DatabaseReplicationRunner } from './database-replication.ts';
@@ -182,6 +183,7 @@ class AgentRuntime {
 	private readonly mail: MailBridge;
 	/** User pools (IAM.md §11.2): runs yoal-identity when this node is the identity node. */
 	private readonly poolIdentity: IdentityBridge;
+	private readonly aiGatewaySync = new AiGatewayConfigSync();
 	private readonly workloads: WorkloadRuntime;
 	/** Workload JWT delivery and the loopback metadata endpoint (IAM.md I18). */
 	private readonly identity: WorkloadIdentityBroker;
@@ -998,6 +1000,11 @@ class AgentRuntime {
 		this.applyConsole(state.containerConsole);
 		this.mail.apply(state.mail);
 		this.poolIdentity.apply(state.identity);
+		if (state.aiGateway) {
+			await this.aiGatewaySync.sync(state.aiGateway).catch((err) => {
+				log('warn', `Could not write AI gateway state: ${errorText(err)}`);
+			});
+		}
 		await this.syncIngressSecrets(state);
 		try {
 			await this.store.write(state, etagHeader);

@@ -5,6 +5,8 @@
 	import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import CheckIcon from '@lucide/svelte/icons/check';
+	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
+	import DownloadIcon from '@lucide/svelte/icons/download';
 	import Notice from '#lib/components/yoal/Notice.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -16,19 +18,31 @@
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
-	const result = $derived(form as { ok?: boolean; message?: string } | null);
+	const result = $derived(form as { ok?: boolean; message?: string; mintedKey?: string } | null);
 	const readyModels = $derived(data.models.filter((m) => m.status === 'ready'));
+	let selectedPlayModel = $state('yoal/nsfw');
+	let playPrompt = $state('Explain read-only containers in one sentence.');
+
+	const curlSnippet = $derived(
+		selectedPlayModel.includes('nsfw')
+			? `curl ${data.gatewayBaseUrl}/moderations \\\n  -H "Authorization: Bearer $YOAL_AI_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${selectedPlayModel}","input":[{"type":"image_url","image_url":{"url":"https://example.com/photo.jpg"}}]}'`
+			: `curl ${data.gatewayBaseUrl}/chat/completions \\\n  -H "Authorization: Bearer $YOAL_AI_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${selectedPlayModel}","stream":true,"messages":[{"role":"user","content":${JSON.stringify(playPrompt)}}]}'`
+	);
+
+	const sdkSnippet = $derived(
+		`import OpenAI from 'openai';\n\nconst client = new OpenAI({\n  baseURL: '${data.gatewayBaseUrl}',\n  apiKey: process.env.YOAL_AI_KEY,\n});\n\nconst res = await client.chat.completions.create({\n  model: '${selectedPlayModel}',\n  messages: [{ role: 'user', content: ${JSON.stringify(playPrompt)} }],\n});\nconsole.log(res.choices[0]?.message.content);`
+	);
 </script>
 
 <div class="space-y-6">
 	<PageHeader
 		title="AI"
-		description="Managed CPU model servers with agent-verified weights, zero container egress and private direct access."
+		description="OpenAI-compatible gateway, managed CPU model servers, keys, usage and shared moderation."
 	/>
 
 	{#if !data.enabled}
 		<Notice tone="warning" title="AI is disabled">
-			Set <code>YOAL_FEATURE_AI=1</code> to enable AI model servers on this install.
+			Set <code>YOAL_FEATURE_AI=1</code> to enable AI model servers and the gateway.
 		</Notice>
 	{:else if data.denied}
 		<Notice tone="warning" title="Access required">
@@ -38,37 +52,86 @@
 		{#if result?.message}
 			<Notice tone={result.ok ? 'info' : 'danger'} title={result.ok ? 'Updated' : 'Error'}>
 				{result.message}
+				{#if result.mintedKey}
+					<div class="mt-2 rounded bg-muted p-2 font-mono text-xs break-all select-all">
+						{result.mintedKey}
+					</div>
+				{/if}
 			</Notice>
 		{/if}
 
 		<Tabs.Root
 			value={data.tab}
-			onValueChange={(value) => goto(value === 'models' ? '/ai?tab=models' : '/ai', { replaceState: true })}
+			onValueChange={(value) => goto(value === 'servers' ? '/ai' : `/ai?tab=${value}`, { replaceState: true })}
 		>
 			<Tabs.List>
 				<Tabs.Trigger value="servers">Servers ({data.servers.length})</Tabs.Trigger>
-				<Tabs.Trigger value="models">Models &amp; Catalogue ({data.models.length}/{data.catalogue.length})</Tabs.Trigger>
+				<Tabs.Trigger value="models">Models ({data.models.length}/{data.catalogue.length})</Tabs.Trigger>
+				<Tabs.Trigger value="keys">Keys ({data.keys.filter((k) => !k.revokedAt).length})</Tabs.Trigger>
+				<Tabs.Trigger value="usage">Usage</Tabs.Trigger>
+				<Tabs.Trigger value="playground">Playground</Tabs.Trigger>
 			</Tabs.List>
 
+			<!-- SERVERS TAB -->
 			<Tabs.Content value="servers" class="space-y-6 pt-4">
+				{#if data.shared.length > 0}
+					<Card.Root>
+						<Card.Header>
+							<Card.Title class="text-base">Shared platform models</Card.Title>
+							<Card.Description>
+								Available through <code>{data.gatewayBaseUrl}</code> with per-org concurrency isolation.
+								Nudity classifiers judge adult content only and never detect CSAM.
+							</Card.Description>
+						</Card.Header>
+						<Card.Content class="space-y-2">
+							{#each data.shared as item (item.serverId)}
+								<div class="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
+									<div class="space-y-1">
+										<div class="flex items-center gap-2 font-medium">
+											<code>{item.routeName}</code>
+											<Badge variant="outline">{item.engine}</Badge>
+											<Badge variant="secondary">idle: {item.idleMode}</Badge>
+											<Badge variant={item.enabledForOrg ? 'default' : 'secondary'}>
+												{item.enabledForOrg ? 'enabled' : 'disabled'}
+											</Badge>
+										</div>
+										<div class="text-xs text-muted-foreground">
+											Tasks: {item.tasks.join(', ')} · Current state: {item.status}
+										</div>
+									</div>
+									{#if data.canManageCatalogue}
+										<form method="POST" action="?/toggleShared" use:enhance>
+											<input type="hidden" name="serverId" value={item.serverId} />
+											<input type="hidden" name="enabled" value={item.enabledForOrg ? '0' : '1'} />
+											<Button type="submit" size="sm" variant="outline">
+												{item.enabledForOrg ? 'Disable for org' : 'Enable for org'}
+											</Button>
+										</form>
+									{/if}
+								</div>
+							{/each}
+						</Card.Content>
+					</Card.Root>
+				{/if}
+
 				{#if data.canCreateServer}
 					<Card.Root>
 						<Card.Header>
-							<Card.Title class="text-base">New model server</Card.Title>
+							<Card.Title class="text-base">New dedicated model server</Card.Title>
 							<Card.Description>
-								Launch a dedicated CPU model server. Weights are downloaded by the node agent into a verified read-only cache.
+								Weights are downloaded by the node agent into a verified read-only cache; containers have zero egress.
 							</Card.Description>
 						</Card.Header>
 						<Card.Content>
 							{#if readyModels.length === 0}
 								<p class="text-sm text-muted-foreground">
-									No catalogue models are enabled yet. Switch to the <strong>Models &amp; Catalogue</strong> tab to enable one first.
+									No catalogue models are enabled yet. Switch to the <strong>Models</strong> tab to enable one first.
 								</p>
 							{:else}
 								<form method="POST" action="?/createServer" use:enhance class="grid gap-3 md:grid-cols-6">
 									<div class="md:col-span-2">
 										<label class="mb-1 block text-xs font-medium text-muted-foreground" for="ai-srv-name">Name</label>
-										<Input id="ai-srv-name" name="name" placeholder="nsfw-cpu" required />
+										<Input id="ai-srv-name" name="name" placeholder="ocr-cpu" required />
 									</div>
 									<div class="md:col-span-2">
 										<label class="mb-1 block text-xs font-medium text-muted-foreground" for="ai-srv-model">Model</label>
@@ -90,18 +153,25 @@
 										<Input id="ai-srv-mem" name="memoryMb" type="number" min="256" placeholder="auto" />
 									</div>
 									<div>
-										<label class="mb-1 block text-xs font-medium text-muted-foreground" for="ai-srv-cpu">vCPUs</label>
-										<Input id="ai-srv-cpu" name="cpus" type="number" step="0.5" min="0.5" placeholder="auto" />
+										<label class="mb-1 block text-xs font-medium text-muted-foreground" for="ai-srv-idle">Idle mode</label>
+										<select
+											id="ai-srv-idle"
+											name="idleMode"
+											class="border-input bg-background flex h-9 w-full rounded-md border px-3 py-1 text-sm"
+										>
+											<option value="stop">stop (scale to zero)</option>
+											<option value="always">always on</option>
+										</select>
 									</div>
 									{#if data.projects.length > 0}
 										<div class="md:col-span-3">
-											<label class="mb-1 block text-xs font-medium text-muted-foreground" for="ai-srv-proj">Attach to project (optional)</label>
+											<label class="mb-1 block text-xs font-medium text-muted-foreground" for="ai-srv-proj">Private direct attach (optional)</label>
 											<select
 												id="ai-srv-proj"
 												name="project"
 												class="border-input bg-background flex h-9 w-full rounded-md border px-3 py-1 text-sm"
 											>
-												<option value="">None</option>
+												<option value="">None (use gateway)</option>
 												{#each data.projects as project (project.slug)}
 													<option value={project.slug}>{project.name} ({project.slug})</option>
 												{/each}
@@ -109,7 +179,7 @@
 										</div>
 										<div class="md:col-span-2">
 											<label class="mb-1 block text-xs font-medium text-muted-foreground" for="ai-srv-prefix">Env prefix (optional)</label>
-											<Input id="ai-srv-prefix" name="envPrefix" placeholder="YOAL_AI_NSFW" />
+											<Input id="ai-srv-prefix" name="envPrefix" placeholder="YOAL_AI_OCR" />
 										</div>
 									{/if}
 									<div class="flex items-end md:col-span-1">
@@ -123,11 +193,11 @@
 
 				{#if data.servers.length === 0}
 					<Card.Root>
-						<Card.Content class="flex flex-col items-center justify-center py-12 text-center">
-							<SparklesIcon class="mb-3 size-8 text-muted-foreground" />
-							<p class="text-sm font-medium">No AI model servers yet</p>
+						<Card.Content class="flex flex-col items-center justify-center py-10 text-center">
+							<SparklesIcon class="mb-2 size-7 text-muted-foreground" />
+							<p class="text-sm font-medium">No dedicated AI servers yet</p>
 							<p class="mt-1 text-xs text-muted-foreground">
-								Enable a model from the catalogue and create a dedicated CPU server to get started.
+								You can call shared models through the gateway or launch a dedicated CPU server above.
 							</p>
 						</Card.Content>
 					</Card.Root>
@@ -141,6 +211,7 @@
 											<span>{server.name}</span>
 											<Badge variant={server.status === 'ready' ? 'default' : 'secondary'}>{server.status}</Badge>
 											<Badge variant="outline">{server.engine}</Badge>
+											<Badge variant="secondary">idle: {server.idle.mode}</Badge>
 										</Card.Title>
 										<Card.Description>
 											Model <code>{server.modelName}</code> · {server.memoryMb} MB RAM · {server.cpus} vCPU
@@ -166,19 +237,13 @@
 										{/if}
 									</div>
 								</Card.Header>
-								<Card.Content class="space-y-3 text-xs">
-									<div class="flex flex-wrap gap-1.5">
-										{#each server.tasks as task (task)}
-											<Badge variant="secondary">{task}</Badge>
-										{/each}
-										{#if server.attachments.length > 0}
-											{#each server.attachments as att (att.projectId)}
-												<Badge variant="outline">
-													Attached: {att.projectSlug} ({att.envPrefix}_URL)
-												</Badge>
-											{/each}
-										{/if}
-									</div>
+								<Card.Content class="flex flex-wrap gap-1.5 text-xs">
+									{#each server.tasks as task (task)}
+										<Badge variant="secondary">{task}</Badge>
+									{/each}
+									{#each server.attachments as att (att.projectId)}
+										<Badge variant="outline">Direct: {att.projectSlug} ({att.envPrefix}_URL)</Badge>
+									{/each}
 								</Card.Content>
 							</Card.Root>
 						{/each}
@@ -186,6 +251,7 @@
 				{/if}
 			</Tabs.Content>
 
+			<!-- MODELS TAB -->
 			<Tabs.Content value="models" class="space-y-4 pt-4">
 				<div class="grid gap-4 md:grid-cols-2">
 					{#each data.catalogue as entry (entry.id)}
@@ -230,6 +296,202 @@
 						</Card.Root>
 					{/each}
 				</div>
+			</Tabs.Content>
+
+			<!-- KEYS TAB -->
+			<Tabs.Content value="keys" class="space-y-6 pt-4">
+				{#if data.canManageKeys}
+					<Card.Root>
+						<Card.Header>
+							<Card.Title class="text-base">New AI key (<code>yoal_ai_…</code>)</Card.Title>
+							<Card.Description>
+								Scoped strictly to <code>ai:invoke</code> on the gateway (<code>{data.gatewayBaseUrl}</code>). A leaked AI key cannot touch deployments, databases or secrets.
+							</Card.Description>
+						</Card.Header>
+						<Card.Content>
+							<form method="POST" action="?/createKey" use:enhance class="grid gap-3 md:grid-cols-6">
+								<div class="md:col-span-2">
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="ai-key-name">Name</label>
+									<Input id="ai-key-name" name="name" placeholder="production-app" required />
+								</div>
+								<div>
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="ai-key-models">Models</label>
+									<Input id="ai-key-models" name="models" value="*" placeholder="*, yoal/nsfw" />
+								</div>
+								<div>
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="ai-key-rpm">RPM</label>
+									<Input id="ai-key-rpm" name="rpm" type="number" value="60" min="1" />
+								</div>
+								<div>
+									<label class="mb-1 block text-xs font-medium text-muted-foreground" for="ai-key-budget">Daily tokens</label>
+									<Input id="ai-key-budget" name="dailyTokenBudget" type="number" placeholder="unlimited" />
+								</div>
+								<div class="flex items-end">
+									<Button type="submit" class="w-full">
+										<KeyRoundIcon class="mr-1.5 size-3.5" /> Create key
+									</Button>
+								</div>
+							</form>
+						</Card.Content>
+					</Card.Root>
+				{/if}
+
+				<Card.Root>
+					<Card.Header>
+						<Card.Title class="text-base">Issued AI keys</Card.Title>
+					</Card.Header>
+					<Card.Content>
+						{#if data.keys.length === 0}
+							<p class="text-sm text-muted-foreground">No AI keys minted yet.</p>
+						{:else}
+							<div class="space-y-2">
+								{#each data.keys as key (key.id)}
+									<div class="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-xs">
+										<div class="space-y-1">
+											<div class="flex items-center gap-2 text-sm font-medium">
+												<span>{key.name}</span>
+												<code>{key.start}…</code>
+												{#if key.revokedAt}
+													<Badge variant="destructive">revoked</Badge>
+												{:else}
+													<Badge variant="default">active</Badge>
+												{/if}
+											</div>
+											<div class="text-muted-foreground">
+												Models: <code>{key.models.join(', ')}</code> · {key.limits.rpm} RPM · {key.limits.tpm.toLocaleString()} TPM
+												{#if key.limits.dailyTokenBudget}· {key.limits.dailyTokenBudget.toLocaleString()} tok/day{/if}
+											</div>
+										</div>
+										{#if !key.revokedAt && data.canManageKeys}
+											<form method="POST" action="?/revokeKey" use:enhance>
+												<input type="hidden" name="id" value={key.id} />
+												<Button type="submit" size="sm" variant="destructive">Revoke</Button>
+											</form>
+										{/if}
+									</div>
+								{/each}
+							</div>
+						{/if}
+					</Card.Content>
+				</Card.Root>
+			</Tabs.Content>
+
+			<!-- USAGE TAB -->
+			<Tabs.Content value="usage" class="space-y-6 pt-4">
+				{#if data.usage}
+					<div class="flex items-center justify-between">
+						<p class="text-sm text-muted-foreground">Last 30 days across all gateway keys and routes.</p>
+						<Button href="/api/v1/ai/usage?format=csv" variant="outline" size="sm">
+							<DownloadIcon class="mr-1.5 size-3.5" /> Export CSV
+						</Button>
+					</div>
+
+					<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+						<Card.Root>
+							<Card.Header class="pb-2"><Card.Description>Requests</Card.Description></Card.Header>
+							<Card.Content class="text-2xl font-semibold">{data.usage.totals.requests.toLocaleString()}</Card.Content>
+						</Card.Root>
+						<Card.Root>
+							<Card.Header class="pb-2"><Card.Description>Tokens (in / out)</Card.Description></Card.Header>
+							<Card.Content class="text-2xl font-semibold">
+								{(data.usage.totals.inputTokens + data.usage.totals.outputTokens).toLocaleString()}
+							</Card.Content>
+						</Card.Root>
+						<Card.Root>
+							<Card.Header class="pb-2"><Card.Description>Images / Pages</Card.Description></Card.Header>
+							<Card.Content class="text-2xl font-semibold">
+								{data.usage.totals.images.toLocaleString()} / {data.usage.totals.pages.toLocaleString()}
+							</Card.Content>
+						</Card.Root>
+						<Card.Root>
+							<Card.Header class="pb-2"><Card.Description>Audio seconds</Card.Description></Card.Header>
+							<Card.Content class="text-2xl font-semibold">{data.usage.totals.audioSeconds}</Card.Content>
+						</Card.Root>
+					</div>
+
+					<Card.Root>
+						<Card.Header><Card.Title class="text-base">Hourly breakdown</Card.Title></Card.Header>
+						<Card.Content>
+							{#if data.usage.rows.length === 0}
+								<p class="text-sm text-muted-foreground">No gateway usage recorded yet.</p>
+							{:else}
+								<div class="overflow-x-auto">
+									<table class="w-full text-left text-xs">
+										<thead class="border-b text-muted-foreground">
+											<tr>
+												<th class="py-2 pr-3">Hour (UTC)</th>
+												<th class="py-2 pr-3">Route</th>
+												<th class="py-2 pr-3">Task</th>
+												<th class="py-2 pr-3">Reqs</th>
+												<th class="py-2 pr-3">In/Out Tokens</th>
+												<th class="py-2 pr-3">Images/Pages</th>
+												<th class="py-2">Avg ms</th>
+											</tr>
+										</thead>
+										<tbody>
+											{#each data.usage.rows.slice(0, 50) as row (`${row.hour}-${row.route}-${row.keyId ?? ''}`)}
+												<tr class="border-b">
+													<td class="py-2 pr-3 font-mono">{new Date(row.hour).toISOString().slice(0, 16)}</td>
+													<td class="py-2 pr-3 font-mono">{row.route}</td>
+													<td class="py-2 pr-3">{row.task}</td>
+													<td class="py-2 pr-3">{row.requests}</td>
+													<td class="py-2 pr-3">{row.inputTokens}/{row.outputTokens}</td>
+													<td class="py-2 pr-3">{row.images}/{row.pages}</td>
+													<td class="py-2">{row.avgLatencyMs}</td>
+												</tr>
+											{/each}
+										</tbody>
+									</table>
+								</div>
+							{/if}
+						</Card.Content>
+					</Card.Root>
+				{/if}
+			</Tabs.Content>
+
+			<!-- PLAYGROUND TAB -->
+			<Tabs.Content value="playground" class="space-y-4 pt-4">
+				<Card.Root>
+					<Card.Header>
+						<Card.Title class="text-base">Gateway quick-start &amp; snippets</Card.Title>
+						<Card.Description>
+							Point any OpenAI SDK at <code>{data.gatewayBaseUrl}</code> with a <code>yoal_ai_…</code> key.
+						</Card.Description>
+					</Card.Header>
+					<Card.Content class="space-y-4">
+						<div class="grid gap-3 md:grid-cols-2">
+							<div>
+								<label class="mb-1 block text-xs font-medium text-muted-foreground" for="play-model">Route</label>
+								<select
+									id="play-model"
+									bind:value={selectedPlayModel}
+									class="border-input bg-background flex h-9 w-full rounded-md border px-3 py-1 text-sm"
+								>
+									{#each data.shared as s (s.serverId)}
+										<option value={s.routeName}>{s.routeName} (shared · {s.tasks.join(', ')})</option>
+									{/each}
+									{#each data.servers as srv (srv.id)}
+										<option value={srv.name}>{srv.name} (dedicated · {srv.tasks.join(', ')})</option>
+									{/each}
+								</select>
+							</div>
+							<div>
+								<label class="mb-1 block text-xs font-medium text-muted-foreground" for="play-prompt">Prompt</label>
+								<Input id="play-prompt" bind:value={playPrompt} />
+							</div>
+						</div>
+
+						<div>
+							<div class="mb-1 text-xs font-medium text-muted-foreground">curl</div>
+							<pre class="overflow-x-auto rounded-md bg-muted p-3 text-xs"><code>{curlSnippet}</code></pre>
+						</div>
+
+						<div>
+							<div class="mb-1 text-xs font-medium text-muted-foreground">OpenAI JS / TS SDK</div>
+							<pre class="overflow-x-auto rounded-md bg-muted p-3 text-xs"><code>{sdkSnippet}</code></pre>
+						</div>
+					</Card.Content>
+				</Card.Root>
 			</Tabs.Content>
 		</Tabs.Root>
 	{/if}

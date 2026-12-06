@@ -51,6 +51,38 @@ export interface AiServerView {
 	attachments: AiServerAttachmentView[];
 }
 
+export interface AiKeyView {
+	id: string;
+	name: string;
+	start: string;
+	models: string[];
+	limits: { rpm: number; tpm: number; dailyTokenBudget: number | null };
+	revokedAt: number | null;
+}
+
+export interface AiUsageSummaryView {
+	totals: {
+		requests: number;
+		errors: number;
+		inputTokens: number;
+		outputTokens: number;
+		images: number;
+		pages: number;
+		audioSeconds: number;
+	};
+	rows: Array<{
+		hour: number;
+		route: string;
+		task: string;
+		requests: number;
+		inputTokens: number;
+		outputTokens: number;
+		images: number;
+		pages: number;
+		avgLatencyMs: number;
+	}>;
+}
+
 export function formatAiBytes(bytes: number): string {
 	if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(2)} GB`;
 	if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(0)} MB`;

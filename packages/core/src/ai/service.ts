@@ -68,6 +68,7 @@ import type { ProjectRow } from '../projects.ts';
 import { isFunctionTier } from '../runtime-tier.ts';
 import { newId, parseJson, sha256Hex } from '../util.ts';
 import { assertSafeModelFiles, computeManifestHash, getEngineDriver } from './engines.ts';
+import { AiGatewayService } from './gateway.ts';
 
 export type AiModelRow = typeof aiModels.$inferSelect;
 export type AiServerRow = typeof aiServers.$inferSelect;
@@ -83,7 +84,11 @@ const ACTIVE_SERVER_STATUSES: AiServerStatus[] = ['pending', 'pulling', 'startin
  * soft delete with node-side purge.
  */
 export class AiService {
-	constructor(private readonly ctx: CoreContext) {}
+	readonly gateway: AiGatewayService;
+
+	constructor(private readonly ctx: CoreContext) {
+		this.gateway = new AiGatewayService(ctx);
+	}
 
 	isAiServerId(id: string): boolean {
 		return isAiServerId(id);
@@ -832,7 +837,9 @@ export class AiService {
 	}
 
 	consumerEnv(projectId: string, nodeId: string | null, runtime: WorkloadRuntime): Record<string, string> {
-		const env: Record<string, string> = {};
+		const env: Record<string, string> = {
+			...this.gateway.consumerEnv(projectId),
+		};
 		for (const item of this.resolveForConsumer(projectId, nodeId, runtime)) {
 			const names = aiServerEnvNames(item.envPrefix);
 			env[names.url] = aiServerDirectUrl(item.host, item.port);
@@ -844,9 +851,10 @@ export class AiService {
 	}
 
 	consumerVersion(projectId: string, nodeId: string | null, runtime: WorkloadRuntime): string {
+		const gwVer = this.gateway.consumerVersion(projectId);
 		const items = this.resolveForConsumer(projectId, nodeId, runtime);
-		if (items.length === 0) return '';
-		return sha256Hex(JSON.stringify(items));
+		const directVer = items.length === 0 ? '' : sha256Hex(JSON.stringify(items));
+		return [gwVer, directVer].filter(Boolean).join(':');
 	}
 
 	desiredForNode(nodeId: string): WorkloadDesired[] {
@@ -1174,7 +1182,7 @@ export class AiService {
 		nameOrId: string,
 		options: { includeDeleted?: boolean } = {},
 	): AiServerRow {
-		const row = this.ctx.db
+		let row = this.ctx.db
 			.select()
 			.from(aiServers)
 			.where(
@@ -1184,6 +1192,18 @@ export class AiService {
 				),
 			)
 			.get();
+		if (!row && this.ctx.platformIam.allows(principal, 'platform:ai')) {
+			row = this.ctx.db
+				.select()
+				.from(aiServers)
+				.where(
+					and(
+						eq(aiServers.scope, 'shared'),
+						or(eq(aiServers.name, nameOrId), eq(aiServers.id, nameOrId)),
+					),
+				)
+				.get();
+		}
 		if (!row || (row.deletedAt && !options.includeDeleted)) {
 			throw new NotFoundError(`AI server "${nameOrId}"`);
 		}
@@ -1200,6 +1220,10 @@ export class AiService {
 	}
 
 	private canServerPermission(principal: Principal, permission: Permission, row: AiServerRow): boolean {
+		if (row.scope === 'shared') {
+			if (this.ctx.platformIam.allows(principal, 'platform:ai')) return true;
+			return permission === 'ai:read' && this.ctx.iam.can(principal, 'ai:read', { type: 'org' });
+		}
 		return this.serverResources(row).some((ref) => this.ctx.iam.can(principal, permission, ref));
 	}
 

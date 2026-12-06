@@ -1,0 +1,1015 @@
+import { randomUUID } from 'node:crypto';
+import type { AiGatewayCopy, AiGatewayDesired, AiGatewayRoute, AiTask, AiUsageRecord } from '@yoal/contracts';
+import { GatewayAuthIndex, isModelAllowed, type AuthenticatedCaller } from './auth.ts';
+import { GatewayLimiter } from './limits.ts';
+import { estimateRequestTokens, meterOpenAiSseStream, resolveMediaBytes } from './translate.ts';
+import { GatewayUsageTracker } from './usage.ts';
+
+export interface AiGatewayRuntimeOptions {
+	/** Optional override for calling upstream engines and external media URLs (used in tests). */
+	fetchFn?: typeof fetch;
+	/** Optional callback invoked when a request hits a `stopped` server (`idle.mode: stop`). */
+	onWake?: (serverId: string) => Promise<void>;
+	/** Optional callback invoked when usage batches flush. */
+	onFlushUsage?: (records: AiUsageRecord[]) => Promise<void>;
+	/** Node bearer token used when calling control-plane `/api/agent/ai/{wake,usage}`. */
+	nodeToken?: string;
+	/** Poll interval when waiting for a waking server to pass readiness (default 250 ms). */
+	wakePollIntervalMs?: number;
+}
+
+function errorJson(
+	status: number,
+	code: string,
+	message: string,
+	requestId: string,
+	extraHeaders: Record<string, string> = {},
+): Response {
+	return new Response(
+		JSON.stringify({
+			error: {
+				message,
+				type: status >= 500 ? 'server_error' : status === 429 ? 'rate_limit_error' : 'invalid_request_error',
+				code,
+			},
+		}),
+		{
+			status,
+			headers: {
+				'content-type': 'application/json',
+				'x-yoal-request-id': requestId,
+				...extraHeaders,
+			},
+		},
+	);
+}
+
+/**
+ * Pure-HTTP OpenAI-compatible AI inference gateway (docs/AI.md §7, N2).
+ *
+ * Stateful config is replaced atomically on `reload(nextState)`. If the control plane is
+ * unreachable, the gateway keeps serving its last good snapshot.
+ */
+export class AiGatewayApp {
+	private state: AiGatewayDesired;
+	private auth: GatewayAuthIndex;
+	private limiter: GatewayLimiter;
+	readonly usage = new GatewayUsageTracker();
+	private readonly fetchFn: typeof fetch;
+	private readonly onWake?: (serverId: string) => Promise<void>;
+	private readonly onFlushUsage?: (records: AiUsageRecord[]) => Promise<void>;
+	private readonly nodeToken?: string;
+	private readonly wakePollIntervalMs: number;
+	private readonly copyInFlight = new Map<string, number>();
+	private readonly ejectedUntil = new Map<string, number>();
+	private readonly wakeInFlight = new Map<string, Promise<boolean>>();
+
+	constructor(initialState: AiGatewayDesired, options: AiGatewayRuntimeOptions = {}) {
+		this.state = initialState;
+		this.auth = new GatewayAuthIndex(initialState);
+		this.limiter = new GatewayLimiter(initialState.gatewayCount);
+		this.fetchFn = options.fetchFn ?? fetch;
+		this.onWake = options.onWake;
+		this.onFlushUsage = options.onFlushUsage;
+		this.nodeToken = options.nodeToken;
+		this.wakePollIntervalMs = options.wakePollIntervalMs ?? 250;
+	}
+
+	reload(nextState: AiGatewayDesired): void {
+		if (nextState.digest === this.state.digest) return;
+		this.state = nextState;
+		this.auth = new GatewayAuthIndex(nextState);
+		if (nextState.gatewayCount !== this.state.gatewayCount) {
+			this.limiter = new GatewayLimiter(nextState.gatewayCount);
+		}
+	}
+
+	async flushUsage(): Promise<number> {
+		const records = this.usage.drain();
+		if (records.length === 0) return 0;
+		if (this.onFlushUsage) {
+			await this.onFlushUsage(records);
+			return records.length;
+		}
+		if (!this.state.controlOrigin || !this.nodeToken) return records.length;
+		const res = await this.fetchFn(`${this.state.controlOrigin}/api/agent/ai/usage`, {
+			method: 'POST',
+			headers: {
+				authorization: `Bearer ${this.nodeToken}`,
+				'content-type': 'application/json',
+			},
+			body: JSON.stringify({ records }),
+			signal: AbortSignal.timeout(10_000),
+		});
+		if (!res.ok) throw new Error(`Usage flush failed (${res.status})`);
+		return records.length;
+	}
+
+	async handle(req: Request, clientIp: string | null = null): Promise<Response> {
+		const requestId = `req_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+		const url = new URL(req.url);
+		const path = url.pathname;
+
+		if (req.method === 'GET' && (path === '/healthz' || path === '/health')) {
+			return Response.json({
+				ok: true,
+				host: this.state.host,
+				routes: this.state.routes.length,
+				digest: this.state.digest,
+			});
+		}
+
+		// Authenticate caller (`yoal_ai_` key or workload identity JWT `aud: 'ai'`).
+		const forwardedIp =
+			clientIp ?? req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? req.headers.get('x-real-ip');
+		const authRes = await this.auth.authenticate(req, forwardedIp);
+		if (!authRes.ok) {
+			return errorJson(authRes.status, authRes.code, authRes.message, requestId);
+		}
+		const caller = authRes.caller;
+
+		if (req.method === 'GET' && path === '/v1/models') {
+			return this.handleListModels(caller, requestId);
+		}
+
+		if (req.method !== 'POST') {
+			return errorJson(405, 'method_not_allowed', `Method ${req.method} is not allowed on ${path}.`, requestId);
+		}
+
+		// Request body byte limit guard (§7.6).
+		const contentLen = Number(req.headers.get('content-length') ?? '0');
+		if (contentLen > caller.limits.maxRequestBytes) {
+			return errorJson(
+				413,
+				'request_too_large',
+				`Request body exceeds ${caller.limits.maxRequestBytes} byte limit.`,
+				requestId,
+			);
+		}
+
+		if (path === '/v1/audio/transcriptions' || path === '/v1/audio/translations') {
+			return this.handleAudioTranscribe(req, path, caller, requestId);
+		}
+
+		let body: Record<string, unknown>;
+		try {
+			const rawBytes = new Uint8Array(await req.arrayBuffer());
+			if (rawBytes.byteLength > caller.limits.maxRequestBytes) {
+				return errorJson(
+					413,
+					'request_too_large',
+					`Request body exceeds ${caller.limits.maxRequestBytes} byte limit.`,
+					requestId,
+				);
+			}
+			body = JSON.parse(new TextDecoder().decode(rawBytes)) as Record<string, unknown>;
+		} catch {
+			return errorJson(400, 'invalid_json', 'Request body must be valid JSON.', requestId);
+		}
+
+		const requestedModel = typeof body.model === 'string' ? body.model.trim() : '';
+		if (!requestedModel) {
+			return errorJson(400, 'missing_model', 'Request body must include a "model" string.', requestId);
+		}
+
+		const task = this.taskForPath(path);
+		if (!task) {
+			return errorJson(404, 'not_found', `Unknown gateway route ${path}.`, requestId);
+		}
+
+		const resolved = this.resolveRoute(caller, requestedModel, task);
+		if (!resolved.ok) {
+			return errorJson(resolved.status, resolved.code, resolved.message, requestId);
+		}
+		const route = resolved.route;
+
+		// `/v1/responses` is stateless pass-through only for engines that natively speak it (Q6).
+		if (path === '/v1/responses' && !route.supportsResponses) {
+			return errorJson(
+				400,
+				'unsupported_endpoint',
+				`Model "${route.routeName}" (${route.engine}) does not support /v1/responses; use /v1/chat/completions.`,
+				requestId,
+			);
+		}
+
+		const estTokens = task === 'chat' || task === 'embed' ? estimateRequestTokens(body) : 0;
+		const limitDecision = this.limiter.acquire({
+			caller,
+			estimatedTokens: estTokens,
+			sharedServerId: route.scope === 'shared' ? route.serverId : null,
+			sharedPerOrgLimit: route.perOrgConcurrency,
+		});
+		if (!limitDecision.ok) {
+			return errorJson(
+				limitDecision.status,
+				limitDecision.code,
+				limitDecision.message,
+				requestId,
+				limitDecision.headers,
+			);
+		}
+
+		const reservation = limitDecision.reservation;
+		const copyRes = await this.pickOrWakeCopy(route);
+		if (!copyRes.ok) {
+			reservation.release(0);
+			return errorJson(copyRes.status, copyRes.code, copyRes.message, requestId, {
+				...reservation.headers,
+				...(copyRes.retryAfter ? { 'retry-after': String(copyRes.retryAfter) } : {}),
+			});
+		}
+
+		const copy = copyRes.copy;
+		const startedAt = performance.now();
+		this.copyInFlight.set(copy.copyId, (this.copyInFlight.get(copy.copyId) ?? 0) + 1);
+		const decCopy = () => {
+			const c = this.copyInFlight.get(copy.copyId) ?? 1;
+			if (c <= 1) this.copyInFlight.delete(copy.copyId);
+			else this.copyInFlight.set(copy.copyId, c - 1);
+		};
+
+		try {
+			if (path === '/v1/chat/completions' || path === '/v1/completions' || path === '/v1/responses') {
+				return await this.proxyOpenAiText(path, body, caller, route, copy, requestId, reservation, startedAt, decCopy);
+			}
+			if (path === '/v1/embeddings') {
+				return await this.handleEmbeddings(body, caller, route, copy, requestId, reservation, startedAt, decCopy);
+			}
+			if (path === '/v1/rerank') {
+				return await this.handleRerank(body, caller, route, copy, requestId, reservation, startedAt, decCopy);
+			}
+			if (path === '/v1/moderations') {
+				return await this.handleModerations(body, caller, route, copy, requestId, reservation, startedAt, decCopy);
+			}
+			if (path === '/v1/read') {
+				return await this.handleRead(body, caller, route, copy, requestId, reservation, startedAt, decCopy);
+			}
+			if (path === '/v1/audio/speech') {
+				return await this.handleSpeak(body, caller, route, copy, requestId, reservation, startedAt, decCopy);
+			}
+			decCopy();
+			reservation.release(0);
+			return errorJson(404, 'not_found', `Unknown path ${path}.`, requestId);
+		} catch (error) {
+			decCopy();
+			reservation.release(0);
+			this.ejectedUntil.set(copy.copyId, Date.now() + 30_000);
+			this.usage.record({
+				orgId: caller.orgId,
+				projectId: caller.projectId,
+				keyId: caller.keyId,
+				serverId: route.serverId,
+				route: route.routeName,
+				task,
+				error: true,
+				latencyMs: performance.now() - startedAt,
+			});
+			return errorJson(
+				502,
+				'model_unavailable',
+				error instanceof Error ? error.message : 'Upstream model server error.',
+				requestId,
+				{ ...reservation.headers, 'x-yoal-copy': copy.copyId },
+			);
+		}
+	}
+
+	// ---------------------------------------------------------------- route handlers
+
+	private handleListModels(caller: AuthenticatedCaller, requestId: string): Response {
+		const visible = this.state.routes.filter((r) => this.callerCanUseRoute(caller, r));
+		return new Response(
+			JSON.stringify({
+				object: 'list',
+				data: visible.map((r) => ({
+					id: r.routeName,
+					object: 'model',
+					created: 1765000000,
+					owned_by: r.scope === 'shared' ? 'yoal' : r.orgId ?? 'org',
+					yoal: {
+						short_name: r.shortName,
+						engine: r.engine,
+						tasks: r.tasks,
+						scope: r.scope,
+					},
+				})),
+			}),
+			{
+				status: 200,
+				headers: { 'content-type': 'application/json', 'x-yoal-request-id': requestId },
+			},
+		);
+	}
+
+	private async proxyOpenAiText(
+		path: string,
+		body: Record<string, unknown>,
+		caller: AuthenticatedCaller,
+		route: AiGatewayRoute,
+		copy: AiGatewayCopy,
+		requestId: string,
+		reservation: { release(actualTokens: number): void; headers: Record<string, string> },
+		startedAt: number,
+		decCopy: () => void,
+	): Promise<Response> {
+		const isStream = body.stream === true;
+		const clientAskedUsage =
+			typeof body.stream_options === 'object' &&
+			body.stream_options !== null &&
+			(body.stream_options as Record<string, unknown>).include_usage === true;
+
+		const upstreamBody: Record<string, unknown> = {
+			...body,
+			model: route.modelName,
+		};
+		if (isStream && !clientAskedUsage && path !== '/v1/responses') {
+			upstreamBody.stream_options = {
+				...(typeof body.stream_options === 'object' && body.stream_options !== null
+					? (body.stream_options as Record<string, unknown>)
+					: {}),
+				include_usage: true,
+			};
+		}
+
+		const upstreamRes = await this.fetchFn(`${copy.upstreamUrl}${path}`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify(upstreamBody),
+		});
+
+		if (upstreamRes.status >= 500) {
+			this.ejectedUntil.set(copy.copyId, Date.now() + 30_000);
+		}
+
+		if (isStream && upstreamRes.ok && upstreamRes.body) {
+			const metered = meterOpenAiSseStream(upstreamRes.body, {
+				clientAskedUsage,
+				startedAtMs: startedAt,
+				onComplete: ({ inputTokens, outputTokens, cachedTokens, ttftMs }) => {
+					decCopy();
+					reservation.release(inputTokens + outputTokens);
+					this.usage.record({
+						orgId: caller.orgId,
+						projectId: caller.projectId,
+						keyId: caller.keyId,
+						serverId: route.serverId,
+						route: route.routeName,
+						task: 'chat',
+						inputTokens,
+						outputTokens,
+						cachedTokens,
+						latencyMs: performance.now() - startedAt,
+						ttftMs,
+					});
+				},
+			});
+			return new Response(metered, {
+				status: upstreamRes.status,
+				headers: {
+					'content-type': 'text/event-stream; charset=utf-8',
+					'cache-control': 'no-cache',
+					'x-yoal-request-id': requestId,
+					'x-yoal-copy': copy.copyId,
+					...reservation.headers,
+				},
+			});
+		}
+
+		const text = await upstreamRes.text();
+		decCopy();
+		let inputTokens = 0;
+		let outputTokens = 0;
+		let cachedTokens = 0;
+		try {
+			const parsed = JSON.parse(text) as {
+				usage?: {
+					prompt_tokens?: number;
+					completion_tokens?: number;
+					input_tokens?: number;
+					output_tokens?: number;
+					prompt_tokens_details?: { cached_tokens?: number };
+				};
+			};
+			inputTokens = parsed.usage?.prompt_tokens ?? parsed.usage?.input_tokens ?? 0;
+			outputTokens = parsed.usage?.completion_tokens ?? parsed.usage?.output_tokens ?? 0;
+			cachedTokens = parsed.usage?.prompt_tokens_details?.cached_tokens ?? 0;
+		} catch {}
+		reservation.release(inputTokens + outputTokens);
+		this.usage.record({
+			orgId: caller.orgId,
+			projectId: caller.projectId,
+			keyId: caller.keyId,
+			serverId: route.serverId,
+			route: route.routeName,
+			task: 'chat',
+			error: !upstreamRes.ok,
+			inputTokens,
+			outputTokens,
+			cachedTokens,
+			latencyMs: performance.now() - startedAt,
+		});
+
+		return new Response(text, {
+			status: upstreamRes.status,
+			headers: {
+				'content-type': upstreamRes.headers.get('content-type') ?? 'application/json',
+				'x-yoal-request-id': requestId,
+				'x-yoal-copy': copy.copyId,
+				...reservation.headers,
+			},
+		});
+	}
+
+	private async handleEmbeddings(
+		body: Record<string, unknown>,
+		caller: AuthenticatedCaller,
+		route: AiGatewayRoute,
+		copy: AiGatewayCopy,
+		requestId: string,
+		reservation: { release(actualTokens: number): void; headers: Record<string, string> },
+		startedAt: number,
+		decCopy: () => void,
+	): Promise<Response> {
+		if (route.protocol === 'tei') {
+			const rawInput = body.input;
+			const inputs = Array.isArray(rawInput) ? rawInput : [rawInput];
+			const res = await this.fetchFn(`${copy.upstreamUrl}/embed`, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ inputs }),
+			});
+			decCopy();
+			if (!res.ok) {
+				reservation.release(0);
+				return errorJson(res.status, 'model_unavailable', await res.text(), requestId, reservation.headers);
+			}
+			const vectors = (await res.json()) as number[][];
+			const estToks = inputs.reduce<number>((sum, item) => sum + Math.ceil(String(item).length / 4), 0);
+			reservation.release(estToks);
+			this.usage.record({
+				orgId: caller.orgId,
+				projectId: caller.projectId,
+				keyId: caller.keyId,
+				serverId: route.serverId,
+				route: route.routeName,
+				task: 'embed',
+				inputTokens: estToks,
+				latencyMs: performance.now() - startedAt,
+			});
+			return new Response(
+				JSON.stringify({
+					object: 'list',
+					model: route.routeName,
+					data: vectors.map((embedding, index) => ({ object: 'embedding', index, embedding })),
+					usage: { prompt_tokens: estToks, total_tokens: estToks },
+				}),
+				{
+					status: 200,
+					headers: {
+						'content-type': 'application/json',
+						'x-yoal-request-id': requestId,
+						'x-yoal-copy': copy.copyId,
+						...reservation.headers,
+					},
+				},
+			);
+		}
+
+		// OpenAI-native embedding upstream (llama.cpp / vLLM)
+		const res = await this.fetchFn(`${copy.upstreamUrl}/v1/embeddings`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ ...body, model: route.modelName }),
+		});
+		const text = await res.text();
+		decCopy();
+		let promptTokens = 0;
+		try {
+			promptTokens = (JSON.parse(text) as { usage?: { prompt_tokens?: number } }).usage?.prompt_tokens ?? 0;
+		} catch {}
+		reservation.release(promptTokens);
+		this.usage.record({
+			orgId: caller.orgId,
+			projectId: caller.projectId,
+			keyId: caller.keyId,
+			serverId: route.serverId,
+			route: route.routeName,
+			task: 'embed',
+			error: !res.ok,
+			inputTokens: promptTokens,
+			latencyMs: performance.now() - startedAt,
+		});
+		return new Response(text, {
+			status: res.status,
+			headers: {
+				'content-type': 'application/json',
+				'x-yoal-request-id': requestId,
+				'x-yoal-copy': copy.copyId,
+				...reservation.headers,
+			},
+		});
+	}
+
+	private async handleRerank(
+		body: Record<string, unknown>,
+		caller: AuthenticatedCaller,
+		route: AiGatewayRoute,
+		copy: AiGatewayCopy,
+		requestId: string,
+		reservation: { release(actualTokens: number): void; headers: Record<string, string> },
+		startedAt: number,
+		decCopy: () => void,
+	): Promise<Response> {
+		const query = String(body.query ?? '');
+		const docs = Array.isArray(body.documents) ? body.documents.map((d) => (typeof d === 'string' ? d : String((d as { text?: string })?.text ?? ''))) : [];
+		const topN = typeof body.top_n === 'number' ? Math.max(1, body.top_n) : docs.length;
+
+		const upstreamUrl = route.protocol === 'tei' ? `${copy.upstreamUrl}/rerank` : `${copy.upstreamUrl}/v1/rerank`;
+		const upstreamBody =
+			route.protocol === 'tei'
+				? { query, texts: docs }
+				: { model: route.modelName, query, documents: docs, top_n: topN };
+
+		const res = await this.fetchFn(upstreamUrl, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify(upstreamBody),
+		});
+		decCopy();
+		if (!res.ok) {
+			reservation.release(0);
+			return errorJson(res.status, 'model_unavailable', await res.text(), requestId, reservation.headers);
+		}
+		const raw = await res.json();
+		const results =
+			route.protocol === 'tei' && Array.isArray(raw)
+				? (raw as Array<{ index: number; score: number }>)
+						.slice(0, topN)
+						.map((item) => ({
+							index: item.index,
+							relevance_score: item.score,
+							document: { text: docs[item.index] ?? '' },
+						}))
+				: ((raw as { results?: unknown[] }).results ?? raw);
+
+		reservation.release(0);
+		this.usage.record({
+			orgId: caller.orgId,
+			projectId: caller.projectId,
+			keyId: caller.keyId,
+			serverId: route.serverId,
+			route: route.routeName,
+			task: 'rerank',
+			latencyMs: performance.now() - startedAt,
+		});
+		return new Response(JSON.stringify({ model: route.routeName, results }), {
+			status: 200,
+			headers: {
+				'content-type': 'application/json',
+				'x-yoal-request-id': requestId,
+				'x-yoal-copy': copy.copyId,
+				...reservation.headers,
+			},
+		});
+	}
+
+	private async handleModerations(
+		body: Record<string, unknown>,
+		caller: AuthenticatedCaller,
+		route: AiGatewayRoute,
+		copy: AiGatewayCopy,
+		requestId: string,
+		reservation: { release(actualTokens: number): void; headers: Record<string, string> },
+		startedAt: number,
+		decCopy: () => void,
+	): Promise<Response> {
+		// OpenAI `/v1/moderations` multimodal input shape: `{ model, input: [{ type: 'image_url', image_url: { url } }] }`
+		const rawInputs = Array.isArray(body.input) ? body.input : [body.input];
+		const imageUrls: string[] = [];
+		for (const item of rawInputs) {
+			if (typeof item === 'object' && item !== null) {
+				const rec = item as { type?: string; image_url?: { url?: string } | string };
+				if (rec.type === 'image_url') {
+					const u = typeof rec.image_url === 'string' ? rec.image_url : rec.image_url?.url;
+					if (u) imageUrls.push(u);
+				}
+			}
+		}
+		if (imageUrls.length === 0) {
+			decCopy();
+			reservation.release(0);
+			return errorJson(
+				400,
+				'invalid_input',
+				'Image moderation requires at least one `{ type: "image_url", image_url: { url } }` item.',
+				requestId,
+			);
+		}
+		if (imageUrls.length > 10) {
+			decCopy();
+			reservation.release(0);
+			return errorJson(400, 'request_too_large', 'At most 10 images per moderation request.', requestId);
+		}
+
+		const results: Array<Record<string, unknown>> = [];
+		for (const imgUrl of imageUrls) {
+			const media = await resolveMediaBytes({ url: imgUrl }, caller.limits.maxRequestBytes, this.fetchFn);
+			const res = await this.fetchFn(`${copy.upstreamUrl}/tasks/classify-image`, {
+				method: 'POST',
+				headers: { 'content-type': media.mime },
+				body: media.bytes,
+			});
+			if (!res.ok) {
+				decCopy();
+				reservation.release(0);
+				return errorJson(res.status, 'model_unavailable', await res.text(), requestId, reservation.headers);
+			}
+			const raw = (await res.json()) as {
+				scores: Record<string, number>;
+				flagged: boolean;
+				flagged_labels?: string[];
+				threshold?: number;
+			};
+			const nsfwScore = raw.scores.nsfw ?? raw.scores.NSFW ?? 0;
+			// §9.2–9.3: Report ONLY categories the classifier can judge (`sexual`). NEVER emit `sexual/minors`.
+			results.push({
+				flagged: Boolean(raw.flagged),
+				categories: { sexual: Boolean(raw.flagged) },
+				category_scores: { sexual: nsfwScore },
+				yoal: {
+					scores: raw.scores,
+					flagged_labels: raw.flagged_labels ?? [],
+					threshold: raw.threshold ?? 0.7,
+				},
+			});
+		}
+
+		decCopy();
+		reservation.release(0);
+		this.usage.record({
+			orgId: caller.orgId,
+			projectId: caller.projectId,
+			keyId: caller.keyId,
+			serverId: route.serverId,
+			route: route.routeName,
+			task: 'moderate',
+			images: imageUrls.length,
+			latencyMs: performance.now() - startedAt,
+		});
+
+		return new Response(
+			JSON.stringify({
+				id: `modr_${requestId.slice(4)}`,
+				model: route.routeName,
+				results,
+			}),
+			{
+				status: 200,
+				headers: {
+					'content-type': 'application/json',
+					'x-yoal-categories': 'sexual',
+					'x-yoal-request-id': requestId,
+					'x-yoal-copy': copy.copyId,
+					...reservation.headers,
+				},
+			},
+		);
+	}
+
+	private async handleRead(
+		body: Record<string, unknown>,
+		caller: AuthenticatedCaller,
+		route: AiGatewayRoute,
+		copy: AiGatewayCopy,
+		requestId: string,
+		reservation: { release(actualTokens: number): void; headers: Record<string, string> },
+		startedAt: number,
+		decCopy: () => void,
+	): Promise<Response> {
+		const input = (body.input ?? {}) as { url?: string; data?: string; mime?: string };
+		const media = await resolveMediaBytes(input, caller.limits.maxRequestBytes, this.fetchFn);
+		const maxPages = typeof body.max_pages === 'number' ? Math.min(50, Math.max(1, body.max_pages)) : 50;
+
+		const res = await this.fetchFn(`${copy.upstreamUrl}/tasks/ocr`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({
+				data: Buffer.from(media.bytes).toString('base64'),
+				mime: media.mime,
+				max_pages: maxPages,
+			}),
+		});
+		decCopy();
+		if (!res.ok) {
+			reservation.release(0);
+			return errorJson(res.status, 'model_unavailable', await res.text(), requestId, reservation.headers);
+		}
+		const payload = (await res.json()) as { pages?: unknown[]; usage?: { pages?: number } };
+		const pages = payload.usage?.pages ?? payload.pages?.length ?? 1;
+		reservation.release(0);
+		this.usage.record({
+			orgId: caller.orgId,
+			projectId: caller.projectId,
+			keyId: caller.keyId,
+			serverId: route.serverId,
+			route: route.routeName,
+			task: 'read',
+			pages,
+			latencyMs: performance.now() - startedAt,
+		});
+		return new Response(JSON.stringify({ ...payload, model: route.routeName }), {
+			status: 200,
+			headers: {
+				'content-type': 'application/json',
+				'x-yoal-request-id': requestId,
+				'x-yoal-copy': copy.copyId,
+				...reservation.headers,
+			},
+		});
+	}
+
+	private async handleSpeak(
+		body: Record<string, unknown>,
+		caller: AuthenticatedCaller,
+		route: AiGatewayRoute,
+		copy: AiGatewayCopy,
+		requestId: string,
+		reservation: { release(actualTokens: number): void; headers: Record<string, string> },
+		startedAt: number,
+		decCopy: () => void,
+	): Promise<Response> {
+		const res = await this.fetchFn(`${copy.upstreamUrl}/tasks/speak`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({
+				input: String(body.input ?? ''),
+				voice: body.voice,
+				speed: body.speed ?? 1.0,
+				lang: body.lang ?? 'en-us',
+			}),
+		});
+		decCopy();
+		if (!res.ok) {
+			reservation.release(0);
+			return errorJson(res.status, 'model_unavailable', await res.text(), requestId, reservation.headers);
+		}
+		const audioBytes = new Uint8Array(await res.arrayBuffer());
+		const audioSeconds = Number(res.headers.get('x-yoal-audio-seconds') ?? '0') || 0;
+		reservation.release(0);
+		this.usage.record({
+			orgId: caller.orgId,
+			projectId: caller.projectId,
+			keyId: caller.keyId,
+			serverId: route.serverId,
+			route: route.routeName,
+			task: 'speak',
+			audioSeconds,
+			latencyMs: performance.now() - startedAt,
+		});
+		return new Response(audioBytes, {
+			status: 200,
+			headers: {
+				'content-type': res.headers.get('content-type') ?? 'audio/wav',
+				'x-yoal-request-id': requestId,
+				'x-yoal-copy': copy.copyId,
+				...reservation.headers,
+			},
+		});
+	}
+
+	private async handleAudioTranscribe(
+		req: Request,
+		path: string,
+		caller: AuthenticatedCaller,
+		requestId: string,
+	): Promise<Response> {
+		const rawBytes = new Uint8Array(await req.arrayBuffer());
+		if (rawBytes.byteLength > caller.limits.maxRequestBytes) {
+			return errorJson(413, 'request_too_large', 'Audio upload exceeds request byte limit.', requestId);
+		}
+		const contentType = req.headers.get('content-type') ?? 'application/octet-stream';
+		let modelName = new URL(req.url).searchParams.get('model') ?? '';
+		if (!modelName && contentType.includes('multipart/form-data')) {
+			const parsed = await new Response(rawBytes, { headers: { 'content-type': contentType } }).formData();
+			modelName = String(parsed.get('model') ?? '');
+		}
+		if (!modelName) {
+			return errorJson(400, 'missing_model', 'Multipart form or query must specify "model".', requestId);
+		}
+
+		const resolved = this.resolveRoute(caller, modelName, 'transcribe');
+		if (!resolved.ok) return errorJson(resolved.status, resolved.code, resolved.message, requestId);
+		const route = resolved.route;
+
+		const limit = this.limiter.acquire({
+			caller,
+			estimatedTokens: 0,
+			sharedServerId: route.scope === 'shared' ? route.serverId : null,
+			sharedPerOrgLimit: route.perOrgConcurrency,
+		});
+		if (!limit.ok) return errorJson(limit.status, limit.code, limit.message, requestId, limit.headers);
+
+		const copyRes = await this.pickOrWakeCopy(route);
+		if (!copyRes.ok) {
+			limit.reservation.release(0);
+			return errorJson(copyRes.status, copyRes.code, copyRes.message, requestId, {
+				...limit.reservation.headers,
+				...(copyRes.retryAfter ? { 'retry-after': String(copyRes.retryAfter) } : {}),
+			});
+		}
+
+		const startedAt = performance.now();
+		try {
+			const upstream = await this.fetchFn(`${copyRes.copy.upstreamUrl}${path}`, {
+				method: 'POST',
+				headers: { 'content-type': contentType },
+				body: rawBytes,
+			});
+			const text = await upstream.text();
+			let audioSeconds = 0;
+			try {
+				audioSeconds = Number((JSON.parse(text) as { duration?: number }).duration ?? 0) || 0;
+			} catch {}
+			limit.reservation.release(0);
+			this.usage.record({
+				orgId: caller.orgId,
+				projectId: caller.projectId,
+				keyId: caller.keyId,
+				serverId: route.serverId,
+				route: route.routeName,
+				task: 'transcribe',
+				error: !upstream.ok,
+				audioSeconds,
+				latencyMs: performance.now() - startedAt,
+			});
+			return new Response(text, {
+				status: upstream.status,
+				headers: {
+					'content-type': 'application/json',
+					'x-yoal-request-id': requestId,
+					'x-yoal-copy': copyRes.copy.copyId,
+					...limit.reservation.headers,
+				},
+			});
+		} catch (error) {
+			limit.reservation.release(0);
+			return errorJson(
+				502,
+				'model_unavailable',
+				error instanceof Error ? error.message : 'Whisper upstream error.',
+				requestId,
+			);
+		}
+	}
+
+	// ---------------------------------------------------------------- routing & wake-on-request
+
+	private taskForPath(path: string): AiTask | null {
+		switch (path) {
+			case '/v1/chat/completions':
+			case '/v1/completions':
+			case '/v1/responses':
+				return 'chat';
+			case '/v1/embeddings':
+				return 'embed';
+			case '/v1/rerank':
+				return 'rerank';
+			case '/v1/moderations':
+				return 'moderate';
+			case '/v1/read':
+				return 'read';
+			case '/v1/audio/speech':
+				return 'speak';
+			case '/v1/audio/transcriptions':
+			case '/v1/audio/translations':
+				return 'transcribe';
+			default:
+				return null;
+		}
+	}
+
+	private callerCanUseRoute(caller: AuthenticatedCaller, route: AiGatewayRoute): boolean {
+		if (route.scope === 'dedicated' && route.orgId !== caller.orgId) return false;
+		if (route.scope === 'shared' && route.disabledOrgIds.includes(caller.orgId)) return false;
+		return isModelAllowed(caller.models, route.routeName, route.shortName);
+	}
+
+	private resolveRoute(
+		caller: AuthenticatedCaller,
+		requested: string,
+		task: AiTask,
+	): { ok: true; route: AiGatewayRoute } | { ok: false; status: number; code: string; message: string } {
+		// 1. Exact routeName match (`<org>/<server>` or `yoal/<shared>`).
+		let match = this.state.routes.find((r) => r.routeName === requested);
+		// 2. Bare name resolves inside caller's org first, then shared models (§7.3).
+		if (!match) {
+			match =
+				this.state.routes.find((r) => r.scope === 'dedicated' && r.orgId === caller.orgId && (r.shortName === requested || r.modelName === requested)) ??
+				this.state.routes.find((r) => r.scope === 'shared' && (r.shortName === requested || r.modelName === requested));
+		}
+		if (!match) {
+			return { ok: false, status: 404, code: 'model_not_found', message: `Model "${requested}" was not found.` };
+		}
+		if (match.scope === 'dedicated' && match.orgId !== caller.orgId) {
+			return { ok: false, status: 404, code: 'model_not_found', message: `Model "${requested}" was not found.` };
+		}
+		if (!this.callerCanUseRoute(caller, match)) {
+			return {
+				ok: false,
+				status: 403,
+				code: 'model_not_allowed',
+				message: `Caller is not permitted to invoke model "${match.routeName}".`,
+			};
+		}
+		if (!match.tasks.includes(task)) {
+			return {
+				ok: false,
+				status: 400,
+				code: 'unsupported_task',
+				message: `Model "${match.routeName}" does not serve task "${task}".`,
+			};
+		}
+		return { ok: true, route: match };
+	}
+
+	private async pickOrWakeCopy(
+		route: AiGatewayRoute,
+	): Promise<
+		| { ok: true; copy: AiGatewayCopy }
+		| { ok: false; status: number; code: string; message: string; retryAfter?: number }
+	> {
+		const now = Date.now();
+		const ready = route.copies
+			.filter((c) => c.status === 'ready' && (this.ejectedUntil.get(c.copyId) ?? 0) <= now)
+			.sort((a, b) => (this.copyInFlight.get(a.copyId) ?? 0) - (this.copyInFlight.get(b.copyId) ?? 0));
+		if (ready.length > 0) return { ok: true, copy: ready[0]! };
+
+		// Scale-to-zero (`idle.mode: stop`, AI10 / Q2): wake a stopped/starting copy and hold request.
+		const wakeable = route.copies.find((c) => c.status === 'stopped' || c.status === 'starting');
+		if (!wakeable) {
+			return {
+				ok: false,
+				status: 503,
+				code: 'model_unavailable',
+				message: `No healthy copy is available for "${route.routeName}".`,
+				retryAfter: 5,
+			};
+		}
+
+		const readyAfterWake = await this.wakeAndWait(route, wakeable);
+		if (!readyAfterWake) {
+			return {
+				ok: false,
+				status: 503,
+				code: 'model_starting',
+				message: `Model "${route.routeName}" is cold-starting; retry shortly.`,
+				retryAfter: 5,
+			};
+		}
+		return { ok: true, copy: wakeable };
+	}
+
+	private async wakeAndWait(route: AiGatewayRoute, copy: AiGatewayCopy): Promise<boolean> {
+		const existing = this.wakeInFlight.get(copy.serverId);
+		if (existing) return existing;
+
+		const run = (async () => {
+			if (this.onWake) {
+				await this.onWake(copy.serverId);
+			} else if (this.state.controlOrigin && this.nodeToken) {
+				await this.fetchFn(`${this.state.controlOrigin}/api/agent/ai/wake`, {
+					method: 'POST',
+					headers: {
+						authorization: `Bearer ${this.nodeToken}`,
+						'content-type': 'application/json',
+					},
+					body: JSON.stringify({ serverId: copy.serverId }),
+					signal: AbortSignal.timeout(5_000),
+				}).catch(() => {});
+			}
+
+			const healthPath = route.engine === 'yoal-tasks' || route.engine === 'whisper' ? '/healthz' : '/health';
+			const deadline = Date.now() + copy.coldStartTimeoutSeconds * 1000;
+			while (Date.now() < deadline) {
+				try {
+					const probe = await this.fetchFn(`${copy.upstreamUrl}${healthPath}`, {
+						method: 'GET',
+						signal: AbortSignal.timeout(2_000),
+					});
+					if (probe.ok) {
+						copy.status = 'ready';
+						return true;
+					}
+				} catch {}
+				await Bun.sleep(this.wakePollIntervalMs);
+			}
+			return false;
+		})().finally(() => {
+			this.wakeInFlight.delete(copy.serverId);
+		});
+
+		this.wakeInFlight.set(copy.serverId, run);
+		return run;
+	}
+}

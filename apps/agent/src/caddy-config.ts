@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import type { DesiredState, IdentityDesired, IngressDesired, RouteSpec } from '@yoal/contracts';
-import { INGRESS_HEALTH_PATH, INGRESS_HEALTH_PORT, PUBLIC_DATABASE_ZONE } from '@yoal/contracts';
+import { AI_GATEWAY_SOCKET_PATH, INGRESS_HEALTH_PATH, INGRESS_HEALTH_PORT, PUBLIC_DATABASE_ZONE } from '@yoal/contracts';
 import {
 	compileAwaitingDeployRoute,
 	compileCaddyConfig,
@@ -323,6 +323,32 @@ function compileProxyRoute(id: string, host: string, upstream: string): CaddyRou
 
 export function compileStorageRoute(route: DesiredState['storageRoutes'][number]): CaddyRoute {
 	return compileProxyRoute(`storage:${route.storageId}`, route.host, route.upstream);
+}
+
+/**
+ * Public route for `yoal-ai-gateway` (`ai.<contentDomain>`, docs/AI.md §7.1, AI11).
+ * Proxies to the gateway's Unix socket with response buffering off (`flush_interval: -1`)
+ * and generous timeouts for SSE streaming and cold-start wake-on-request.
+ */
+export function compileAiGatewayRoute(gateway: NonNullable<DesiredState['aiGateway']>): CaddyRoute {
+	return {
+		'@id': 'ai-gateway',
+		match: [{ host: [normalizeHost(gateway.host)] }],
+		handle: [
+			{
+				handler: 'reverse_proxy',
+				upstreams: [{ dial: `unix/${AI_GATEWAY_SOCKET_PATH}` }],
+				flush_interval: -1,
+				transport: {
+					protocol: 'http',
+					dial_timeout: '10s',
+					response_header_timeout: '600s',
+					read_timeout: '600s',
+				},
+			},
+		],
+		terminal: true,
+	};
 }
 
 /** Paths the Kubernetes API answers without a token (liveness, readiness, version). */
@@ -787,7 +813,9 @@ export function buildCaddyConfig(options: CompileAgentConfigOptions): Record<str
 	const storageRoutes = options.state.storageRoutes.map(compileStorageRoute);
 	// Kubernetes API and ingress hosts never collide with site routes (docs/KUBERNETES.md).
 	const kubernetesRoutes = (options.state.kubernetesRoutes ?? []).map(compileKubernetesRoute);
-	server.routes = [...kubernetesRoutes, ...storageRoutes, ...redirects, ...domainRedirects, ...placeholderRoutes, ...server.routes];
+	// AI inference gateway on ingress nodes (`ai.<contentDomain>`, docs/AI.md AI11).
+	const aiGatewayRoutes = options.state.aiGateway ? [compileAiGatewayRoute(options.state.aiGateway)] : [];
+	server.routes = [...aiGatewayRoutes, ...kubernetesRoutes, ...storageRoutes, ...redirects, ...domainRedirects, ...placeholderRoutes, ...server.routes];
 
 	// docs/LOGS.md LP6: request ids on site routes, after every swap above so function and
 	// unavailable routes get them too.

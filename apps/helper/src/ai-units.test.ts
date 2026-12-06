@@ -5,6 +5,7 @@ import {
 	parseWorkload,
 } from './validate.ts';
 import { renderContainerUnit, renderNetworkUnit } from './units.ts';
+import { AI_GATEWAY_SOCKET_PATH, AI_GATEWAY_STATE_PATH, renderAiGatewayUnit } from './ai-gateway.ts';
 
 const validManifestHash = 'e'.repeat(64);
 
@@ -105,5 +106,14 @@ describe('Helper AI server validation & Quadlet rendering (AI8)', () => {
 				}),
 			),
 		).toThrow(/must start with "ais_"/i);
+	});
+
+	test('renders ingress-only yoal-ai-gateway systemd unit with BUN_CONFIG_MAX_HTTP_REQUESTS=2048', () => {
+		const unit = renderAiGatewayUnit();
+		expect(unit).toContain('Environment=BUN_CONFIG_MAX_HTTP_REQUESTS=2048');
+		expect(unit).toContain(`Environment=YOAL_AI_GATEWAY_STATE=${AI_GATEWAY_STATE_PATH}`);
+		expect(unit).toContain(`Environment=YOAL_AI_GATEWAY_SOCKET=${AI_GATEWAY_SOCKET_PATH}`);
+		expect(unit).toContain('ProtectSystem=strict');
+		expect(unit).toContain('NoNewPrivileges=true');
 	});
 });

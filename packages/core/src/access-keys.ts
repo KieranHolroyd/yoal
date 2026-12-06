@@ -86,6 +86,8 @@ export interface AccessKeyCreate {
 	resources?: readonly string[];
 	expiresInSeconds?: number;
 	allowedCidrs?: readonly string[];
+	/** Optional visible prefix (e.g. `yoal_ai_` for AI gateway keys); must start with `yoal_`. */
+	prefix?: string;
 }
 
 /** What a successful `verify` hands back; the raw key and hash never leave the service. */
@@ -244,7 +246,10 @@ export class AccessKeyService {
 		const now = this.ctx.now();
 		const expiresAt = expiryFor(input.expiresInSeconds, principalType, now);
 
-		const key = `${ACCESS_KEY_PREFIX}${randomToken(32)}`;
+		const prefix =
+			input.prefix && /^yoal_[a-z0-9_]{0,12}$/.test(input.prefix) ? input.prefix : ACCESS_KEY_PREFIX;
+		const key = `${prefix}${randomToken(32)}`;
+		const start = key.slice(0, Math.max(8, prefix.length + 6));
 		const id = newId('ak_');
 		const restriction: { permissions?: Permission[]; resources?: string[] } = {
 			...(permissions ? { permissions } : {}),
@@ -263,8 +268,8 @@ export class AccessKeyService {
 				principalType,
 				principalId,
 				name,
-				ACCESS_KEY_PREFIX,
-				key.slice(0, 8),
+				prefix,
+				start,
 				sha256Hex(key),
 				JSON.stringify(restriction),
 				JSON.stringify(allowedCidrs),
@@ -298,8 +303,8 @@ export class AccessKeyService {
 				principalType,
 				principalId,
 				name,
-				prefix: ACCESS_KEY_PREFIX,
-				start: key.slice(0, 8),
+				prefix,
+				start,
 				permissions: permissions ?? null,
 				resources: resources ?? null,
 				allowedCidrs,

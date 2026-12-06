@@ -4047,6 +4047,7 @@ export const aiServers = sqliteTable(
 		deletedAt: integer('deleted_at'),
 		purgeAt: integer('purge_at'),
 		purgeRequestedAt: integer('purge_requested_at'),
+		lastActiveAt: integer('last_active_at'),
 		createdBy: text('created_by'),
 		createdAt: integer('created_at').notNull().$defaultFn(now),
 		updatedAt: integer('updated_at').notNull().$defaultFn(now),
@@ -4088,4 +4089,86 @@ export const aiNodeModelCache = sqliteTable(
 		primaryKey({ columns: [t.nodeId, t.manifestHash] }),
 		index('ai_node_model_cache_hash_idx').on(t.manifestHash),
 	],
+);
+
+/** Per-key AI rate limits, model allowlist and token budgets attached to IAM `access_keys` (0152, N2). */
+export const aiKeyLimits = sqliteTable(
+	'ai_key_limits',
+	{
+		keyId: text('key_id').primaryKey(),
+		orgId: text('org_id').notNull(),
+		projectId: text('project_id'),
+		modelsJson: text('models_json').notNull().default('["*"]'),
+		rpm: integer('rpm').notNull().default(60),
+		tpm: integer('tpm').notNull().default(100_000),
+		maxConcurrency: integer('max_concurrency').notNull().default(10),
+		dailyTokenBudget: integer('daily_token_budget'),
+		monthlyTokenBudget: integer('monthly_token_budget'),
+		dailyRequestBudget: integer('daily_request_budget'),
+		maxRequestBytes: integer('max_request_bytes').notNull().default(20 * 1024 * 1024),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [
+		index('ai_key_limits_org_idx').on(t.orgId),
+		index('ai_key_limits_project_idx').on(t.projectId),
+	],
+);
+
+/** Project-level AI gateway attachment (`YOAL_AI_URL`, `YOAL_AI_KEY`, optional `OPENAI_*`) (0152, N2). */
+export const aiProjectAttachments = sqliteTable(
+	'ai_project_attachments',
+	{
+		projectId: text('project_id').primaryKey(),
+		orgId: text('org_id').notNull(),
+		keyId: text('key_id').notNull(),
+		keySealed: text('key_sealed').notNull(),
+		injectOpenaiEnv: integer('inject_openai_env', { mode: 'boolean' }).notNull().default(true),
+		createdBy: text('created_by'),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [index('ai_project_attachments_org_idx').on(t.orgId)],
+);
+
+/** Hourly AI inference usage ledger fed by `yoal-ai-gateway` (0152, AI16). */
+export const aiUsageHourly = sqliteTable(
+	'ai_usage_hourly',
+	{
+		hour: integer('hour').notNull(),
+		orgId: text('org_id').notNull(),
+		projectId: text('project_id').notNull().default(''),
+		keyId: text('key_id').notNull().default(''),
+		route: text('route').notNull(),
+		task: text('task').notNull(),
+		requests: integer('requests').notNull().default(0),
+		errors: integer('errors').notNull().default(0),
+		inputTokens: integer('input_tokens').notNull().default(0),
+		outputTokens: integer('output_tokens').notNull().default(0),
+		cachedTokens: integer('cached_tokens').notNull().default(0),
+		images: integer('images').notNull().default(0),
+		pages: integer('pages').notNull().default(0),
+		audioSeconds: real('audio_seconds').notNull().default(0),
+		latencyMsSum: real('latency_ms_sum').notNull().default(0),
+		ttftMsSum: real('ttft_ms_sum').notNull().default(0),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [
+		primaryKey({ columns: [t.hour, t.orgId, t.projectId, t.keyId, t.route, t.task] }),
+		index('ai_usage_hourly_org_hour_idx').on(t.orgId, t.hour),
+		index('ai_usage_hourly_key_hour_idx').on(t.keyId, t.hour),
+	],
+);
+
+/** Per-org enable/disable overrides for shared platform AI models (0152, AI29). */
+export const aiSharedOrgSettings = sqliteTable(
+	'ai_shared_org_settings',
+	{
+		serverId: text('server_id').notNull(),
+		orgId: text('org_id').notNull(),
+		enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+		updatedBy: text('updated_by'),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [primaryKey({ columns: [t.serverId, t.orgId] })],
 );

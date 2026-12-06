@@ -13,6 +13,9 @@ Groups:
   models [list|enable <id>]                 List enabled/org models or enable a catalogue entry
   servers [list|create|info|attach|detach|restart|delete]
                                             Manage CPU AI model servers
+  keys [list|create|revoke]                 Manage scoped yoal_ai_ gateway keys
+  usage                                     Show hourly AI gateway token/image/page usage
+  gateway [attach|detach] <project>         Attach or detach the AI gateway env vars on a project
 
 Examples:
   yoal ai catalogue
@@ -54,6 +57,22 @@ const deleteFlags: FlagSpec = {
 
 const enableFlags: FlagSpec = {
 	accept: { type: 'string', multiple: true },
+	json: { type: 'boolean' },
+	help: { type: 'boolean', short: 'h' },
+};
+
+const createKeyFlags: FlagSpec = {
+	models: { type: 'string' },
+	rpm: { type: 'string' },
+	tpm: { type: 'string' },
+	'daily-tokens': { type: 'string' },
+	json: { type: 'boolean' },
+	help: { type: 'boolean', short: 'h' },
+};
+
+const gatewayAttachFlags: FlagSpec = {
+	'no-openai-env': { type: 'boolean' },
+	models: { type: 'string' },
 	json: { type: 'boolean' },
 	help: { type: 'boolean', short: 'h' },
 };
@@ -240,6 +259,118 @@ export async function aiCommand(argv: string[]): Promise<void> {
 		}
 
 		throw new UsageError(`Unknown ai servers command "${sub}".\n\n${usage}`);
+	}
+
+	if (group === 'keys' || group === 'key') {
+		const sub = argv[1] && !argv[1].startsWith('-') ? argv[1] : 'list';
+		const rest = argv[1] && !argv[1].startsWith('-') ? argv.slice(2) : argv.slice(1);
+		const client = await authenticatedClient();
+
+		if (sub === 'list' || sub === 'ls') {
+			const parsed = parseArgs(rest, jsonFlag);
+			rejectExtraPositionals(parsed, 0, 'yoal ai keys list');
+			const { keys, raw } = await client.listAiKeys();
+			if (parsed.has('json')) return printJson(raw);
+			if (keys.length === 0) {
+				process.stdout.write('No AI keys issued.\n');
+				return;
+			}
+			process.stdout.write(
+				`${renderTable(
+					['ID', 'NAME', 'KEY', 'MODELS', 'RPM', 'STATE'],
+					keys.map((k) => [
+						k.id,
+						k.name,
+						`${k.start}…`,
+						k.models.join(','),
+						String(k.limits.rpm),
+						k.revokedAt ? 'revoked' : 'active',
+					]),
+				)}\n`,
+			);
+			return;
+		}
+		if (sub === 'create') {
+			const parsed = parseArgs(rest, createKeyFlags);
+			const name = requirePositional(parsed, 0, 'key name');
+			rejectExtraPositionals(parsed, 1, 'yoal ai keys create');
+			const modelsStr = parsed.string('models');
+			const models = modelsStr ? modelsStr.split(',').map((s) => s.trim()).filter(Boolean) : ['*'];
+			const limits: Record<string, number> = {};
+			if (parsed.string('rpm')) limits.rpm = Number(parsed.string('rpm'));
+			if (parsed.string('tpm')) limits.tpm = Number(parsed.string('tpm'));
+			if (parsed.string('daily-tokens')) limits.dailyTokenBudget = Number(parsed.string('daily-tokens'));
+			const minted = await client.createAiKey({ name, models, limits });
+			if (parsed.has('json')) return printJson(minted.raw);
+			process.stdout.write(`Created AI key ${minted.accessKey.id} (${name}). Save it now:\n${minted.key}\n`);
+			return;
+		}
+		if (sub === 'revoke' || sub === 'rm' || sub === 'delete') {
+			const parsed = parseArgs(rest, jsonFlag);
+			const id = requirePositional(parsed, 0, 'key id');
+			rejectExtraPositionals(parsed, 1, 'yoal ai keys revoke');
+			const raw = await client.revokeAiKey(id);
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(`Revoked AI key ${id}.\n`);
+			return;
+		}
+		throw new UsageError(`Unknown ai keys command "${sub}".\n\n${usage}`);
+	}
+
+	if (group === 'usage') {
+		const parsed = parseArgs(argv.slice(1), jsonFlag);
+		rejectExtraPositionals(parsed, 0, 'yoal ai usage');
+		const client = await authenticatedClient();
+		const { usage: summary, raw } = await client.getAiUsage();
+		if (parsed.has('json')) return printJson(raw);
+		process.stdout.write(
+			`Requests: ${summary.totals.requests}  Errors: ${summary.totals.errors}  Tokens: ${summary.totals.inputTokens} in / ${summary.totals.outputTokens} out  Images: ${summary.totals.images}  Pages: ${summary.totals.pages}  Audio: ${summary.totals.audioSeconds}s\n`,
+		);
+		if (summary.rows.length > 0) {
+			process.stdout.write(
+				`\n${renderTable(
+					['HOUR (UTC)', 'ROUTE', 'TASK', 'REQS', 'TOKENS', 'AVG MS'],
+					summary.rows.slice(0, 30).map((r) => [
+						new Date(r.hour).toISOString().slice(0, 16),
+						r.route,
+						r.task,
+						String(r.requests),
+						`${r.inputTokens}/${r.outputTokens}`,
+						String(r.avgLatencyMs),
+					]),
+				)}\n`,
+			);
+		}
+		return;
+	}
+
+	if (group === 'gateway') {
+		const sub = argv[1];
+		const rest = argv.slice(2);
+		const client = await authenticatedClient();
+		if (sub === 'attach') {
+			const parsed = parseArgs(rest, gatewayAttachFlags);
+			const project = requirePositional(parsed, 0, 'project');
+			rejectExtraPositionals(parsed, 1, 'yoal ai gateway attach');
+			const modelsStr = parsed.string('models');
+			const res = await client.attachAiGateway(project, {
+				injectOpenaiEnv: !parsed.has('no-openai-env'),
+				...(modelsStr ? { models: modelsStr.split(',').map((s) => s.trim()).filter(Boolean) } : {}),
+			});
+			if (parsed.has('json')) return printJson(res.raw);
+			process.stdout.write(`Attached AI gateway to project ${project}.\n`);
+			return;
+		}
+		if (sub === 'detach') {
+			const parsed = parseArgs(rest, jsonFlag);
+			const project = requirePositional(parsed, 0, 'project');
+			rejectExtraPositionals(parsed, 1, 'yoal ai gateway detach');
+			const raw = await client.detachAiGateway(project);
+			if (parsed.has('json')) return printJson(raw);
+			process.stdout.write(`Detached AI gateway from project ${project}.\n`);
+			return;
+		}
+		throw new UsageError(`Unknown ai gateway command "${sub ?? ''}".\n\n${usage}`);
 	}
 
 	throw new UsageError(`Unknown ai group "${group}".\n\n${usage}`);

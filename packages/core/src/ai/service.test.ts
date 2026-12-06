@@ -187,7 +187,14 @@ describe('AiService lifecycle (N1)', () => {
 		expect(h.core.ai.getServer(h.admin, 'nsfw-cpu').status).toBe('ready');
 
 		// Private direct-access attachment injects YOAL_AI_* env vars
-		const project = await h.core.projects.create(h.admin, { name: 'Demo App', slug: 'demo-app', runtime: 'process', placement: 'auto' });
+		const project = await h.core.projects.create(h.admin, {
+			name: 'Demo App',
+			slug: 'demo-app',
+			runtime: 'process',
+			placement: 'auto',
+			productionAccess: 'public',
+			previewAccess: 'public',
+		});
 		const projRow = h.core.projects.requireRow(h.admin, project.slug);
 		const attached = h.core.ai.attach(h.admin, projRow, { server: 'nsfw-cpu' });
 		expect(attached.attachment.envPrefix).toBe('YOAL_AI_NSFW_CPU');
@@ -205,5 +212,87 @@ describe('AiService lifecycle (N1)', () => {
 		expect(h.core.ai.purgesForNode('nod_warm')).toEqual([server.id]);
 		h.core.ai.applyPurged('nod_warm', [server.id]);
 		expect(h.core.ai.purgesForNode('nod_warm')).toEqual([]);
+	});
+
+	test('N2 gateway: yoal_ai_ keys, project gateway attachment, default shared yoal/nsfw, ingress-only projection, usage and idle reaper', async () => {
+		// Non-ingress node gets NO gateway config (Q3)
+		expect(h.core.ai.gateway.desiredForNode('nod_warm', false)).toBeNull();
+
+		// Default shared yoal/nsfw is provisioned stopped (`idle.mode: stop`, AI29 / Q2)
+		const shared = h.core.ai.gateway.listSharedModels(h.admin);
+		const nsfw = shared.find((s) => s.routeName === 'yoal/nsfw');
+		expect(nsfw).toBeDefined();
+		expect(nsfw!.idleMode).toBe('stop');
+		expect(nsfw!.status).toBe('stopped');
+		expect(nsfw!.enabledForOrg).toBe(true);
+
+		// Mint `yoal_ai_` key
+		const minted = h.core.ai.gateway.createKey(h.admin, {
+			name: 'prod-ai-key',
+			models: ['yoal/nsfw'],
+			limits: { rpm: 120, dailyTokenBudget: 50_000 },
+		});
+		expect(minted.key.startsWith('yoal_ai_')).toBe(true);
+		expect(minted.accessKey.prefix).toBe('yoal_ai_');
+
+		// Project gateway attachment injects YOAL_AI_URL, YOAL_AI_KEY, OPENAI_BASE_URL, OPENAI_API_KEY
+		const proj = h.core.projects.requireRow(h.admin, 'demo-app');
+		const attached = h.core.ai.gateway.attachProject(h.admin, proj, { injectOpenaiEnv: true });
+		expect(attached.baseUrl).toBe('https://ai.sites.test/v1');
+		const gwEnv = h.core.ai.consumerEnv(proj.id, 'nod_warm', 'process');
+		expect(gwEnv.YOAL_AI_URL).toBe('https://ai.sites.test/v1');
+		expect(gwEnv.YOAL_AI_KEY?.startsWith('yoal_ai_')).toBe(true);
+		expect(gwEnv.OPENAI_BASE_URL).toBe('https://ai.sites.test/v1');
+		expect(gwEnv.OPENAI_API_KEY).toBe(gwEnv.YOAL_AI_KEY);
+
+		// Ingress node receives full gateway desired state (routes + keys)
+		const gwDesired = h.core.ai.gateway.desiredForNode('nod_warm', true);
+		expect(gwDesired).not.toBeNull();
+		expect(gwDesired!.host).toBe('ai.sites.test');
+		expect(gwDesired!.routes.some((r) => r.routeName === 'yoal/nsfw')).toBe(true);
+		expect(gwDesired!.keys.some((k) => k.id === minted.accessKey.id)).toBe(true);
+
+		// Wake stopped server -> starting -> ready -> idle reaper stops it again
+		const woke = h.core.ai.gateway.wakeServer(nsfw!.serverId);
+		expect(woke.status).toBe('starting');
+		const nsfwServer = h.core.ai.getServer(h.admin, nsfw!.serverId);
+		h.core.ai.applyHeartbeat(nsfwServer.nodeId!, [{ id: nsfw!.serverId, status: 'running' }]);
+		expect(h.core.ai.gateway.reapIdleServers(Date.now() + 2_000_000)).toBe(1);
+		expect(h.core.ai.gateway.listSharedModels(h.admin).find((s) => s.routeName === 'yoal/nsfw')?.status).toBe('stopped');
+
+		// Usage ingest + query + CSV
+		const hour = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+		h.core.ai.gateway.ingestUsage({
+			records: [
+				{
+					hour,
+					orgId: 'org_1',
+					projectId: proj.id,
+					keyId: minted.accessKey.id,
+					serverId: nsfw!.serverId,
+					route: 'yoal/nsfw',
+					task: 'moderate',
+					requests: 42,
+					errors: 1,
+					inputTokens: 0,
+					outputTokens: 0,
+					cachedTokens: 0,
+					images: 42,
+					pages: 0,
+					audioSeconds: 0,
+					latencyMsSum: 1680,
+					ttftMsSum: 0,
+				},
+			],
+		});
+		const usage = h.core.ai.gateway.queryUsage(h.admin);
+		expect(usage.totals.requests).toBe(42);
+		expect(usage.totals.images).toBe(42);
+		expect(h.core.ai.gateway.formatUsageCsv(usage)).toContain('yoal/nsfw,moderate');
+
+		// Revoke removes key from next gateway projection
+		h.core.ai.gateway.revokeKey(h.admin, minted.accessKey.id);
+		const afterRevoke = h.core.ai.gateway.desiredForNode('nod_warm', true)!;
+		expect(afterRevoke.keys.some((k) => k.id === minted.accessKey.id)).toBe(false);
 	});
 });

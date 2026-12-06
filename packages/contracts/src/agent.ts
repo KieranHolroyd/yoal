@@ -42,6 +42,7 @@ import { STORAGE_STS_CAPABILITY } from './object-storage.ts';
 import { databaseMetricBucketSchema, databaseSnapshotSchema } from './database.ts';
 import { brokerMetricBucketSchema, brokerQueueSnapshotSchema } from './broker.ts';
 import { AI_SERVERS_CAPABILITY, aiModelCacheEntrySchema } from './ai.ts';
+import { AI_GATEWAY_CAPABILITY, aiGatewayDesiredSchema } from './ai-gateway.ts';
 import {
 	kubernetesBackupResultSchema,
 	kubernetesBackupTaskSchema,
@@ -415,6 +416,8 @@ export const desiredStateSchema = z.object({
 	brokerPurges: z.array(z.string()).default([]),
 	/** Purged AI model servers whose unit/data this node must remove, then report (docs/AI.md). */
 	aiServerPurges: z.array(z.string().regex(/^ais_[A-Za-z0-9]{1,64}$/)).optional(),
+	/** AI gateway config pushed to `ingress` nodes only (docs/AI.md AI11, N2). */
+	aiGateway: aiGatewayDesiredSchema.nullable().optional(),
 	/** Purged Kubernetes machines whose data dir this node must delete, then report. */
 	kubernetesPurges: z.array(z.string()).default([]),
 	/**
@@ -584,6 +587,8 @@ export const nodeCapabilities = [
 	PITR_SHARE_REPOS_CAPABILITY,
 	// AI model servers (docs/AI.md): downloads verified model weights and renders `ais_*` units.
 	AI_SERVERS_CAPABILITY,
+	// AI gateway (docs/AI.md N2): runs `yoal-ai-gateway` on ingress nodes and routes `ai.<contentDomain>`.
+	AI_GATEWAY_CAPABILITY,
 ] as const;
 export type NodeCapability = (typeof nodeCapabilities)[number];
 

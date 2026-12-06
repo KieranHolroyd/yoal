@@ -1476,6 +1476,10 @@ export class NodeService {
 				const purges = this.ctx.ai.purgesForNode(node.id);
 				return purges.length > 0 ? { aiServerPurges: purges } : {};
 			})(),
+			...(() => {
+				const gw = this.ctx.ai.gateway.desiredForNode(node.id, isIngress);
+				return gw ? { aiGateway: gw } : {};
+			})(),
 			kubernetesPurges: this.ctx.kubernetes.purgesForNode(node.id),
 			// Reset cloud shells whose home disk this node deletes (D236); absent while empty.
 			...(() => {

@@ -1,0 +1,22 @@
+{
+	"name": "@yoal/ai-gateway",
+	"private": true,
+	"version": "0.1.0",
+	"type": "module",
+	"description": "Yoal's standalone OpenAI-compatible AI inference gateway (yoal-ai-gateway).",
+	"exports": {
+		".": "./src/index.ts",
+		"./process": "./src/process.ts"
+	},
+	"scripts": {
+		"dev": "bun --watch src/process.ts",
+		"check": "tsc -p . --noEmit",
+		"test": "bun test"
+	},
+	"dependencies": {
+		"@yoal/contracts": "workspace:*"
+	},
+	"engines": {
+		"bun": ">=1.4"
+	}
+}

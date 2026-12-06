@@ -123,6 +123,7 @@ export class MaintenanceService {
 		this.ctx.storageReplication.backfillKeys();
 		this.ctx.brokers.requestExpiredPurges();
 		this.ctx.ai.requestExpiredPurges();
+		this.ctx.ai.gateway.reapIdleServers();
 		this.ctx.kubernetes.requestExpiredPurges();
 		// Kubernetes (docs/KUBERNETES.md K14, K15, K17, K23): snapshots, rollouts and HA steps, log retention.
 		await this.ctx.kubernetes.backupTick().catch((error: unknown) => console.error('[maintenance] kubernetes backups:', error));

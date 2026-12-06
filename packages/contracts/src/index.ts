@@ -69,6 +69,7 @@ export * from './object-storage.ts';
 export * from './broker.ts';
 export * from './ai.ts';
 export * from './ai-catalogue.ts';
+export * from './ai-gateway.ts';
 export * from './kubernetes.ts';
 export * from './email.ts';
 export * from './event-notification.ts';
