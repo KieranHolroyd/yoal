@@ -127,14 +127,21 @@ describe('adversarial lines (timing guard)', () => {
 			(n) => fill(n, 'pass:"\\'),
 			(n) => fill(n, 'acct_1234567'),
 		];
-		const best = (line: string) => {
-			let fastest = Infinity;
-			for (let run = 0; run < 3; run++) {
-				const started = performance.now();
-				r.redact(line);
-				fastest = Math.min(fastest, performance.now() - started);
+		const time = (line: string) => {
+			const started = performance.now();
+			r.redact(line);
+			return performance.now() - started;
+		};
+		// Interleave short and long runs and keep the fastest of each, so a GC pause or a noisy
+		// neighbour on a shared runner lands on both sides instead of skewing the ratio.
+		const bestPair = (short: string, long: string) => {
+			let tShort = Infinity;
+			let tLong = Infinity;
+			for (let run = 0; run < 5; run++) {
+				tShort = Math.min(tShort, time(short));
+				tLong = Math.min(tLong, time(long));
 			}
-			return fastest;
+			return { tShort, tLong };
 		};
 		const small = 16 * 1024;
 		const large = 4 * small;
@@ -142,12 +149,13 @@ describe('adversarial lines (timing guard)', () => {
 			const short = shape(small);
 			const long = shape(large);
 			expect([short.length, long.length]).toEqual([small, large]);
-			const tShort = best(short);
-			const tLong = best(long);
+			const { tShort, tLong } = bestPair(short, long);
 			const label = short.slice(0, 24);
 			expect({ label, tooSlow: tShort > 100 }).toEqual({ label, tooSlow: false });
-			// Floor the baseline so sub-millisecond noise cannot fake a big ratio.
-			expect({ label, superlinear: tLong / Math.max(tShort, 0.5) > 8 }).toEqual({ label, superlinear: false });
+			// Linear is ~4x and quadratic ~16x; 10x leaves room for runner noise and still catches
+			// quadratic. Floor the baseline so sub-millisecond noise cannot fake a big ratio.
+			const ratio = tLong / Math.max(tShort, 0.5);
+			expect({ label, superlinear: ratio > 10, ratio: ratio > 10 ? ratio : 0 }).toEqual({ label, superlinear: false, ratio: 0 });
 		}
 	});
 });
