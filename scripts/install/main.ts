@@ -1147,7 +1147,8 @@ async function preflight(): Promise<void> {
 		log(`${id} ${versionId}`);
 	}
 	const arch = process.arch;
-	if (!['x64', 'arm64'].includes(arch)) fail(`Unsupported architecture ${arch}.`);
+	// Releases are built for linux/amd64 only (no arm64 updater artifacts, node bundles or images).
+	if (arch !== 'x64') fail(`Unsupported architecture ${arch}: Yoal ships x86_64 (amd64) builds only.`);
 	log(`${arch}, bun ${Bun.version}`);
 
 	installPrerequisites();

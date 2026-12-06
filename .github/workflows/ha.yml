@@ -6,8 +6,8 @@ name: HA
 #   ha-integration  PRs and main pushes touching HA paths: the single-node gate on a one-node lab,
 #                   then the four-node nested-container lab (tests/lab), the fault verbs and the
 #                   kill-node scenario with the checker
-#   ha-chaos        nightly on the self-hosted `yoal-lab` runner: every §7.2 family that has a
-#                   scenario, 20 repetitions each (matrix), plus the Lima VM form's smoke run
+#   ha-chaos        weekly (Sunday) on the self-hosted `yoal-lab` runner: every §7.2 family that
+#                   has a scenario, 20 repetitions each (matrix), plus the Lima VM form's smoke run
 #   ha-soak         weekly 24 h soak on `yoal-lab`; placeholder
 #
 # Scenario exit codes (tests/ha/scenarios/lib/report.ts): pass 0, fail 1, invalid 2, skip 3,
@@ -24,7 +24,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '17 2 * * *' # nightly chaos
+    - cron: '17 2 * * 0' # weekly chaos (Sunday)
     - cron: '41 3 * * 6' # weekly soak (Saturday)
   workflow_dispatch:
     inputs:
@@ -193,10 +193,10 @@ jobs:
   # self-hosted runner labelled `yoal-lab`. Until one is registered these jobs are skipped; set the
   # repository variable YOAL_LAB_RUNNER=true once it exists (a variable, not a secret).
   ha-chaos:
-    name: ha-chaos ${{ matrix.family }} x${{ matrix.repetitions }} (nightly)
+    name: ha-chaos ${{ matrix.family }} x${{ matrix.repetitions }} (weekly)
     if: >-
       vars.YOAL_LAB_RUNNER == 'true' &&
-      ((github.event_name == 'schedule' && github.event.schedule == '17 2 * * *') ||
+      ((github.event_name == 'schedule' && github.event.schedule == '17 2 * * 0') ||
        (github.event_name == 'workflow_dispatch' && inputs.lane == 'chaos'))
     runs-on: [self-hosted, yoal-lab]
     timeout-minutes: 600
@@ -259,10 +259,10 @@ jobs:
 
   # The real-VM form (Lima): up, a partition and a power-off, down. Needs a runner that can run VMs.
   ha-chaos-vm:
-    name: ha-chaos VM form smoke (nightly)
+    name: ha-chaos VM form smoke (weekly)
     if: >-
       vars.YOAL_LAB_RUNNER == 'true' &&
-      ((github.event_name == 'schedule' && github.event.schedule == '17 2 * * *') ||
+      ((github.event_name == 'schedule' && github.event.schedule == '17 2 * * 0') ||
        (github.event_name == 'workflow_dispatch' && inputs.lane == 'chaos'))
     runs-on: [self-hosted, yoal-lab]
     timeout-minutes: 120

@@ -1,7 +1,8 @@
 name: Publish release
 
-# Every push to main whose VERSION has no release yet is tested, built once in CI per
-# architecture, canaried under the production sandbox, signed and published as v<VERSION>.
+# Every push to main whose VERSION has no release yet is built once in CI (linux/amd64 only; Yoal
+# ships no arm64 builds), canaried under the production sandbox, signed and published as
+# v<VERSION> once CI's "Test and type-check" job has passed on the same commit.
 # Hosts install these signed artifacts (yoal-update-self); nothing is compiled on a server.
 #
 # Releases are published as GitHub prereleases: the canary channel. Hosts on canary (the
@@ -38,7 +39,6 @@ env:
   LITESTREAM_LABEL: '0.5.18-yoal.97bfb3dc'
   LITESTREAM_GO: '1.26.11'
   LITESTREAM_SHA256_AMD64: 'd2363883b598af92a475896b82ab8d80534f8cf1b9c15700aaaa79c014dfa3bf'
-  LITESTREAM_SHA256_ARM64: 'f277deb4e6e8a8902e69caa8bbbcd325def7be4407e572d655ae307bbdb8f16b'
   GO_VERSION: '1.24'
   # yoal-pool (docs/POOLFS.md §7, D268): a static musl build, so one binary runs on any glibc.
   RUST_VERSION: '1.100.1'
@@ -65,49 +65,36 @@ jobs:
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
 
-  test:
-    name: ${{ matrix.name }}
+  # The tests and type-check already run in CI (ci.yml "Test and type-check") on this same commit,
+  # so they are not run a second time here: this job waits for that check and fails if it did.
+  # The builds below run meanwhile; nothing reaches a host until `publish`, which needs this.
+  ci-gate:
+    name: CI passed
     needs: plan
     if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
-    # Telemetry tests run against a real ClickHouse (D101); packages/core/src/test-clickhouse.ts.
-    services:
-      clickhouse:
-        image: clickhouse/clickhouse-server:26.8
-        env:
-          CLICKHOUSE_PASSWORD: ci
-        ports:
-          - 18123:8123
-        options: >-
-          --health-cmd "clickhouse-client --password ci -q 'SELECT 1'"
-          --health-interval 2s --health-timeout 5s --health-retries 30
-    env:
-      YOAL_TEST_CLICKHOUSE_URL: http://127.0.0.1:18123
-      YOAL_TEST_CLICKHOUSE_USER: default
-      YOAL_TEST_CLICKHOUSE_PASSWORD: ci
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          - name: Test
-            run: bun test --parallel=4 --timeout=30000
-          - name: Type-check
-            run: bun run check && bunx tsc -p scripts/tsconfig.json --noEmit
+    timeout-minutes: 45
+    permissions:
+      checks: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-      - name: Cache Bun packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
-      - run: bun install --frozen-lockfile
-      - run: ${{ matrix.run }}
+      - name: Wait for "Test and type-check" on this commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for _ in $(seq 1 130); do
+            state="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=Test%20and%20type-check&filter=latest" \
+              -q '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.started_at) | last | "\(.status) \(.conclusion)"')" || state=''
+            case "$state" in
+              'completed success') echo "CI passed on ${GITHUB_SHA::12}"; exit 0 ;;
+              completed*) echo "::error::CI's Test and type-check ended '$state' on ${GITHUB_SHA::12}; not publishing"; exit 1 ;;
+            esac
+            echo "waiting for CI (${state:-not started})"
+            sleep 20
+          done
+          echo "::error::timed out waiting for CI on ${GITHUB_SHA::12}"
+          exit 1
 
-  # Runs alongside `test`: nothing here can reach a host until `publish`, which needs both.
+  # Runs alongside `ci-gate`: nothing here can reach a host until `publish`, which needs both.
   build:
     name: Build (${{ matrix.arch }})
     needs: plan
@@ -119,8 +106,6 @@ jobs:
         include:
           - arch: amd64
             runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
@@ -194,7 +179,6 @@ jobs:
           chmod 0755 litestream/litestream
           [ "$(litestream/litestream version)" = "$LITESTREAM_LABEL" ]
           want="$LITESTREAM_SHA256_AMD64"
-          [ "${{ matrix.arch }}" = arm64 ] && want="$LITESTREAM_SHA256_ARM64"
           got="$(sha256sum litestream/litestream | cut -d' ' -f1)"
           echo "litestream sha256 $got"
           [ "$got" = "$want" ] || { echo "::error::Litestream build is not the pinned one (got $got, want $want)"; exit 1; }
@@ -373,9 +357,6 @@ jobs:
           - arch: amd64
             runner: ubuntu-24.04
             target: x86_64-unknown-linux-musl
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-musl
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     defaults:
@@ -416,8 +397,8 @@ jobs:
           retention-days: 7
 
   # The cloud shell image (D236, docs/CLOUD-SHELL.md). A control plane of this version asks nodes
-  # for `yoal-cloud-shell:<version>`, so the tag is pushed before the release exists. Built
-  # natively per architecture; the CLI bundle inside is built from this commit.
+  # for `yoal-cloud-shell:<version>`, so the tag is pushed before the release exists. linux/amd64
+  # only; the CLI bundle inside is built from this commit.
   cloud-shell-image:
     name: Cloud shell image (${{ matrix.arch }})
     needs: plan
@@ -432,8 +413,6 @@ jobs:
         include:
           - arch: amd64
             runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
@@ -492,17 +471,16 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Publish the multi-arch tag
+      - name: Publish the version and latest tags
         run: |
           docker buildx imagetools create \
             --tag "$IMAGE:$VERSION" \
             --tag "$IMAGE:latest" \
-            "$IMAGE:$VERSION-linux-amd64" \
-            "$IMAGE:$VERSION-linux-arm64"
+            "$IMAGE:$VERSION-linux-amd64"
 
   publish:
     name: Sign and publish v${{ needs.plan.outputs.version }}
-    needs: [plan, test, build, pool, cloud-shell-image-manifest]
+    needs: [plan, ci-gate, build, pool, cloud-shell-image-manifest]
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.plan.outputs.version }}

@@ -166,7 +166,7 @@ Verified in code at `83d4e469`. Paths are in this repository.
 | G1 | Edge is one node | `isEdge` is `node.id === edgeId \|\| node.mode === 'edge'`; the `ingress` role is not read. Only the edge gets every project, the upstream lists, placeholder pages and gateways | `packages/core/src/nodes.ts:1213-1214`, `:1270-1279`, `:1414`, `:1583`, `:1650` |
 | G2 | The edge check is everywhere | Storage, registry, Kubernetes, gateways, studio and placement each ask "is this the edge?" | `packages/core/src/workloads.ts:2130-2137` and callers |
 | G3 | Static sites live on one node | A site goes to its target node only; others proxy to it | `nodes.ts:1262-1267`, `:1376` |
-| G4 | Certificates are per node | Each TLS node runs its own ACME; no shared storage or distribution. Only the Cloudflare DNS module is built into Caddy | `apps/agent/src/main.ts:889`, `:997-1010`; `.github/workflows/release.yml:212` |
+| G4 | Certificates are per node | Each TLS node runs its own ACME; no shared storage or distribution. Only the Cloudflare DNS module is built into Caddy | `apps/agent/src/main.ts:889`, `:997-1010`; `.github/workflows/publish.yml` (Build Caddy step) |
 | G5 | Workers cannot be public | Worker installs set `YOAL_TLS=0` and listen on the overlay only | `scripts/install/main.ts:1973`, `:2030` |
 | G6 | Drivers do nothing | `dns-failover` and `cloudflare-lb` keep an intended record set and raise a `manual` event; no probing, no DNS write. `caddyOk` is reported but never read | `failover-service.ts:571-668`, `:1323-1325`; `packages/contracts/src/agent.ts:417` |
 | G7 | No load balancer support | No PROXY protocol, no trusted proxies, no public health endpoint (the agent's `/healthz` is on a unix socket). `YOAL_CADDY_LISTEN` is ignored when TLS is on | `apps/agent/src/main.ts:572-595`, `:899`; `compile.ts:269`, `:480` |
@@ -458,7 +458,7 @@ Built first because nothing with `auto` in its name may merge without it (CLUSTE
 - **Deterministic simulation** for the lease and failover state machines: the logic in
   `packages/core/src/ha-lease.ts` and the new database member logic run against a fake clock, fake
   store and fake network with seeded random schedules, thousands of runs per CI job.
-- **CI jobs:** `ha-sim` (every PR), `ha-integration` (PRs touching HA paths), `ha-chaos` (nightly),
+- **CI jobs:** `ha-sim` (every PR), `ha-integration` (PRs touching HA paths), `ha-chaos` (weekly, Sunday),
   `ha-soak` (weekly, 24 h).
 
 Primary files: `tests/ha/**`, `tests/lab/**`, `apps/helper/src/faults.ts` (test builds),

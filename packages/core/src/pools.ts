@@ -402,7 +402,8 @@ export class PoolService {
 		].join('\n');
 		const script = [
 			'set -eu',
-			'case "$(uname -m)" in aarch64|arm64) arch=arm64 ;; x86_64|amd64) arch=amd64 ;; *) echo "unsupported CPU: $(uname -m)" >&2; exit 1 ;; esac',
+			// Releases ship yoal-pool for amd64 only.
+			'case "$(uname -m)" in x86_64|amd64) arch=amd64 ;; *) echo "unsupported CPU: $(uname -m) (yoal-pool is built for amd64 only)" >&2; exit 1 ;; esac',
 			`curl -fsSL "${asset('$arch')}" | tar -xz -C /tmp yoal-pool`,
 			'install -m 0755 /tmp/yoal-pool /usr/local/bin/yoal-pool && rm -f /tmp/yoal-pool',
 			`install -d -m 0700 /etc/yoal-pool ${stateDir}`,
@@ -424,7 +425,7 @@ export class PoolService {
 			name: peer,
 			listen,
 			version: row.version,
-			downloads: (['amd64', 'arm64'] as const).map((arch) => ({ arch, url: asset(arch) })),
+			downloads: [{ arch: 'amd64' as const, url: asset('amd64') }],
 			token,
 			unit: `${unit}\n`,
 			script: `${script}\n`,

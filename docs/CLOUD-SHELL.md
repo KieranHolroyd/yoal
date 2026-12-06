@@ -209,9 +209,10 @@ The control plane must be on this release first (it accepts heartbeats with up t
 `HEARTBEAT_CAPABILITIES_MAX` = 64 capabilities; a fully featured node now exceeds the old 32). Nodes
 advertise `cloud-shell` once they run it, and only those nodes are picked. The release workflow
 (`publish.yml`, jobs `cloud-shell-image` and `cloud-shell-image-manifest`) pushes the image before
-it publishes the release, so the tag a control plane asks for exists. It does not run from
-`release.yml`: that workflow only runs on a tag push, and the tag `publish.yml` creates with
-`GITHUB_TOKEN` starts no other workflow. 0.16.12 shipped without its image for that reason.
+it publishes the release, so the tag a control plane asks for exists. 0.16.12 shipped without its
+image because it was then built only by a tag-triggered `release.yml`, which the tag `publish.yml`
+creates with `GITHUB_TOKEN` never started; that workflow has since been removed. The image is
+linux/amd64 only.
 
 Nodes advertise `cloud-shell-resize` once their helper can grow a disk; until then a bigger disk
 waits (`pending` says `node-update`) and everything else in the settings works.

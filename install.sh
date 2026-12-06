@@ -55,10 +55,11 @@ case "$(uname -s)" in
 	Linux) ;;
 	*) die "Yoal installs on Linux only." ;;
 esac
+# Releases (the signed updater artifacts, node bundles, yoal-pool and the cloud shell image) are
+# built for linux/amd64 only, so an arm64 host could install but never update.
 case "$(uname -m)" in
 	x86_64 | amd64) ARCH="x64" ;;
-	# Bun names its ARM build "aarch64" (bun-linux-aarch64.zip), not "arm64".
-	aarch64 | arm64) ARCH="aarch64" ;;
+	aarch64 | arm64) die "arm64 is not supported: Yoal ships linux/amd64 (x86_64) builds only" ;;
 	*) die "unsupported architecture $(uname -m)" ;;
 esac
 

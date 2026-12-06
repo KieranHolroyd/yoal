@@ -8,9 +8,11 @@ on:
 permissions:
   contents: read
 
+# PRs cancel superseded runs. Main does not: publish.yml waits for "Test and type-check" on each
+# commit it releases, so a cancelled main run would fail that commit's release.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -98,8 +100,10 @@ jobs:
       - name: Test
         run: bun test --parallel=4 --timeout=30000
 
+      # publish.yml gates a release on this job passing for its commit, so it must cover every
+      # type-check a release needs (the scripts project included).
       - name: Type-check and lint
-        run: bun run check
+        run: bun run check && bunx tsc -p scripts/tsconfig.json --noEmit
 
       - name: Migration safety
         env:
@@ -119,8 +123,10 @@ jobs:
           node dist/yoal.js --help >/dev/null
           npm pack --dry-run
 
+  # Built and pushed only from main: a PR build was a 2-3 minute check nothing consumed.
   node-image:
     name: Node image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -136,7 +142,6 @@ jobs:
       - uses: docker/setup-buildx-action@v3
 
       - uses: docker/login-action@v3
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -148,8 +153,9 @@ jobs:
         with:
           context: .
           file: docker/node/Dockerfile
-          platforms: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
-          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          # amd64 only: Yoal ships no arm64 builds.
+          platforms: linux/amd64
+          push: true
           tags: |
             ${{ env.IMAGE }}:edge
             ${{ env.IMAGE }}:sha-${{ github.sha }}

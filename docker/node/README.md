@@ -24,11 +24,9 @@ From the repository root:
 docker build -f docker/node/Dockerfile -t yoal-node .
 ```
 
-Release tags publish `linux/amd64` and `linux/arm64` as
-`ghcr.io/<owner>/yoal-node:<version>` and `:latest`. Every push to `main`
-publishes the same architectures as `:edge` and `:sha-<commit>`, so the image
-can be pulled before a release. CI builds both on every push, so a broken
-Dockerfile fails before a release.
+Every push to `main` publishes `linux/amd64` (the only architecture Yoal
+builds) as `ghcr.io/<owner>/yoal-node:edge` and `:sha-<commit>`. Pull requests
+do not build the image, so a broken Dockerfile shows up on the `main` run.
 
 ## Deploy with Arcane
 

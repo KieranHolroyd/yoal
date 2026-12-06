@@ -43,7 +43,6 @@ jobs:
           echo "IMAGE=ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/yoal-postgres" >> "$GITHUB_ENV"
           echo "TAG=${MAJOR}-${{ matrix.variant }}-${REVISION}" >> "$GITHUB_ENV"
 
-      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
 
       - uses: docker/login-action@v3
@@ -69,7 +68,8 @@ jobs:
         with:
           context: docker/postgres
           file: docker/postgres/Dockerfile
-          platforms: linux/amd64,linux/arm64
+          # amd64 only: Yoal ships no arm64 builds.
+          platforms: linux/amd64
           build-args: |
             VARIANT=${{ matrix.variant }}
           push: ${{ github.event_name != 'pull_request' }}

@@ -537,7 +537,7 @@ storage member can reach. It listens on the pool's port. Every storage member ge
 member's own address. `GET /platform/storage/pools/:id/witness` (and **Install script** on the
 card, and `yoal disk-pool witness <pool>`) returns:
 
-- the release's static `yoal-pool` download for amd64 and arm64;
+- the release's static `yoal-pool` download (amd64 only; the script refuses another CPU);
 - a hardened systemd unit;
 - a script that installs both, writes the pool token to a root-only file and enables the unit.
 

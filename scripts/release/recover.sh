@@ -27,8 +27,7 @@ die() { printf 'yoal-recover: %s\n' "$*" >&2; exit 1; }
 arch() {
 	case "$(uname -m)" in
 		x86_64 | amd64) echo amd64 ;;
-		aarch64 | arm64) echo arm64 ;;
-		*) die "unsupported architecture $(uname -m)" ;;
+		*) die "unsupported architecture $(uname -m): releases are built for amd64 only" ;;
 	esac
 }
 

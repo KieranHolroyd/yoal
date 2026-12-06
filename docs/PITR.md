@@ -87,7 +87,7 @@ PGDG `pgbackrest` package at an exact version, with `/usr/local/bin/pgbackrest` 
 else changes (entrypoint, uid 70 via nss_wrapper, extensions), so switching a database between the
 standard and the PITR image is a restart, not a migration.
 
-`.github/workflows/postgres-pitr-image.yml` builds amd64 and arm64, smoke-tests both (binary as
+`.github/workflows/postgres-pitr-image.yml` builds linux/amd64 only, smoke-tests it (binary as
 uid 70 on a read-only root, Postgres major) and runs archive-push → stanza-create → check → full
 backup → info → restore against a local repository on amd64 before pushing. **It never overwrites
 a published tag**: a change to the Dockerfile, its base digest or the pgBackRest version bumps

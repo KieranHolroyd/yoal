@@ -399,7 +399,9 @@ mail node (the unit sets the paths). None of them is secret: DKIM keys and crede
 
 ### 3.1 Prerequisites
 
-- Debian 13 or Ubuntu 24.04+ on x86_64/aarch64, systemd, root access.
+- Debian 13 or Ubuntu 24.04+ on x86_64, systemd, root access. arm64 is not supported: releases
+  (updater artifacts, node bundles, `yoal-pool`, the cloud shell image) are built for amd64 only, and
+  the installer refuses an arm64 host.
 - Ports 80/443 free. Domains are optional (§3.7); when you use them, point their DNS at this machine.
 - **Caddy and Podman are installed for you** (skip with `--skip-deps` / `YOAL_SKIP_DEPS=1` if you
   manage packages yourself):
@@ -1251,7 +1253,8 @@ positive, `ggshield secret ignore --last-found` records it in `.gitguardian.yaml
 
 **Releases are built and signed in CI, never on the host.** Every push to `main` whose `VERSION`
 has no release yet runs [`.github/workflows/publish.yml`](../.github/workflows/publish.yml):
-tests, one build per architecture (native amd64 and arm64 runners), the stage-0 updater compiled
+a gate on CI's "Test and type-check" job for the same commit (the tests are not run twice), one
+linux/amd64 build (Yoal ships no arm64 builds), the stage-0 updater compiled
 with `bun build --compile`, Caddy built with `caddy-dns/cloudflare`, and the release's own canary
 hook run as the `yoal` user under the production systemd sandbox
 ([`scripts/release/ci-canary.sh`](../scripts/release/ci-canary.sh)).
@@ -1668,7 +1671,8 @@ sudo systemctl restart yoal-helper yoal-agent
 
 **First update of an older agent.** An agent from before dashboard updates says so on its card
 ("update it by hand once"). Install the node bundle by hand once; later updates work from the
-dashboard. Set `V` to the control plane's version and `ARCH` to the node's (`amd64` or `arm64`):
+dashboard. Set `V` to the control plane's version and `ARCH` to `amd64` (the only architecture
+releases are built for):
 
 ```sh
 sudo bash -euo pipefail <<'SCRIPT'
