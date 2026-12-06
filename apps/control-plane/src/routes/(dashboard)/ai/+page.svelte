@@ -231,6 +231,15 @@
 												</Button>
 											</form>
 										{/if}
+										{#if server.tasks.includes('chat')}
+											<Button
+												href={`/settings/assistant?provider=yoal&model=${encodeURIComponent(server.name)}`}
+												size="sm"
+												variant="outline"
+											>
+												Use with Assistant
+											</Button>
+										{/if}
 										{#if data.canExposeServer}
 											<form method="POST" action="?/exposeServer" use:enhance>
 												<input type="hidden" name="name" value={server.name} />

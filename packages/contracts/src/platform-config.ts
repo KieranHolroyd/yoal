@@ -288,9 +288,9 @@ export function validatePlatformConfigValue(key: PlatformConfigKey, value: strin
 				? null
 				: 'must be a Twilio number (+447700900123), a Messaging Service SID (MG…) or a sender ID of up to 11 letters and digits';
 		case 'YOAL_ASSISTANT_PROVIDER':
-			return ['openai', 'openai-compatible', 'openrouter', 'ollama', 'yoal'].includes(value)
+			return ['openai', 'openai-compatible', 'openrouter', 'ollama', 'local', 'yoal'].includes(value)
 				? null
-				: 'must be openai, openai-compatible, openrouter, ollama or yoal';
+				: 'must be openai, openai-compatible, openrouter, ollama, local or yoal';
 		case 'YOAL_ASSISTANT_BASE_URL': {
 			if (value.length > 2048 || !PRINTABLE.test(value)) return 'must be a single-line URL';
 			if (!validUrl(value, ['http:', 'https:'])) return 'must be an http(s) URL without credentials';

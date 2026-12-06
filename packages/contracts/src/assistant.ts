@@ -140,6 +140,8 @@ export interface AssistantStatus {
   configured: boolean;
   provider: string | null;
   model: string | null;
+  /** True when the configured endpoint is a Yoal-hosted or local/LAN LLM (traffic stays local). */
+  local?: boolean;
 }
 
 /**
