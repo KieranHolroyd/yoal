@@ -332,6 +332,31 @@ describe('ContainerConsole exec', () => {
 		expect(ptys[0]!.killed[0]).toBe('SIGHUP');
 		expect(() => console.execInput(ID, opened.execId, new Uint8Array([1]))).toThrow('No such shell');
 	});
+
+	test('coalesces live PTY output bursts while flushing the leading chunk immediately', async () => {
+		const { spawn, ptys } = ptyFactory();
+		const { console } = consoleFor({ spawn });
+		const opened = await console.execOpen(ID, { shell: 'auto', user: 'default', cols: 80, rows: 24 });
+		const pty = ptys[0]!;
+		const stream = console.execStream(ID, opened.execId, 0);
+		const reading = readEvents(stream, (text) => text.includes('event: exit'));
+
+		// First chunk flushes immediately (leading edge); subsequent rapid chunks coalesce into one frame.
+		pty.emit('A');
+		pty.emit('B');
+		pty.emit('C');
+		pty.emit('D');
+		pty.exit(0);
+
+		const text = await reading;
+		const frames = [...text.matchAll(/id: (\d+)\nevent: data\ndata: ([^\n]+)\n\n/g)].map((m) => ({
+			id: Number(m[1]),
+			data: Buffer.from(m[2]!, 'base64').toString('utf8'),
+		}));
+		expect(frames.map((f) => f.data).join('')).toBe('ABCD');
+		expect(frames[0]).toEqual({ id: 1, data: 'A' });
+		expect(frames[1]).toEqual({ id: 4, data: 'BCD' });
+	});
 });
 
 describe('helper routes', () => {

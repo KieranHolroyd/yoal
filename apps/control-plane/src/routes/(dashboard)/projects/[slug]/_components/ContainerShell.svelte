@@ -39,6 +39,34 @@
 			// Private mode: the shell still works, it just will not survive a reload.
 		}
 	}
+	/**
+	 * Preload the xterm bundle while the cloud shell container is still booting, overlapping JS
+	 * download/parse with Podman startup so the terminal mounts immediately once `running`.
+	 */
+	let xtermModulesPromise: Promise<
+		[typeof import('@xterm/xterm'), typeof import('@xterm/addon-fit'), typeof import('@xterm/addon-web-links')]
+	> | null = null;
+
+	export function preloadXterm() {
+		xtermModulesPromise ??= Promise.all([
+			import('@xterm/xterm'),
+			import('@xterm/addon-fit'),
+			import('@xterm/addon-web-links')
+		]);
+		return xtermModulesPromise;
+	}
+
+	const fromBase64Native = (
+		Uint8Array as unknown as { fromBase64?: (b64: string) => Uint8Array }
+	).fromBase64;
+
+	function decodeBase64(b64: string): Uint8Array {
+		if (fromBase64Native) return fromBase64Native(b64);
+		const text = atob(b64);
+		const bytes = new Uint8Array(text.length);
+		for (let index = 0; index < text.length; index++) bytes[index] = text.charCodeAt(index);
+		return bytes;
+	}
 </script>
 
 <script lang="ts">
@@ -111,10 +139,10 @@
 	let fit: FitAddon | null = null;
 	let events: EventSource | null = null;
 	let pending: Uint8Array[] = [];
-	let flushTimer: ReturnType<typeof setTimeout> | null = null;
+	let inputInFlight = false;
 	let resizeTimer: ReturnType<typeof setTimeout> | null = null;
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
-	let sending: Promise<unknown> = Promise.resolve();
+	let fitRaf: number | null = null;
 
 	const base = $derived(baseOverride ?? `/projects/${encodeURIComponent(slug)}/container`);
 	const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -158,11 +186,7 @@
 		let observer: ResizeObserver | null = null;
 		connect = { step: 'terminal', attempt: 1, error: null };
 		(async () => {
-			const [{ Terminal }, { FitAddon }, { WebLinksAddon }] = await Promise.all([
-				import('@xterm/xterm'),
-				import('@xterm/addon-fit'),
-				import('@xterm/addon-web-links')
-			]);
+			const [{ Terminal }, { FitAddon }, { WebLinksAddon }] = await preloadXterm();
 			if (disposed || !host) return;
 			term = new Terminal({
 				cursorBlink: true,
@@ -194,7 +218,13 @@
 			term.onData((data) => send(data));
 			term.onBinary((data) => send(data, true));
 			term.onResize(({ cols, rows }) => queueResize(cols, rows));
-			observer = new ResizeObserver(() => fit?.fit());
+			observer = new ResizeObserver(() => {
+				if (fitRaf !== null) return;
+				fitRaf = requestAnimationFrame(() => {
+					fitRaf = null;
+					fit?.fit();
+				});
+			});
 			observer.observe(host);
 
 			const stored = loadShell(slug);
@@ -216,7 +246,7 @@
 			observer?.disconnect();
 			events?.close();
 			events = null;
-			if (flushTimer) clearTimeout(flushTimer);
+			if (fitRaf !== null) cancelAnimationFrame(fitRaf);
 			if (resizeTimer) clearTimeout(resizeTimer);
 			if (retryTimer) clearTimeout(retryTimer);
 			term?.dispose();
@@ -266,7 +296,7 @@
 				connect = { step: 'session', attempt: attempt + 1, error: text };
 				retryTimer = setTimeout(
 					() => void openSession(attempt + 1),
-					Math.min(8_000, 1_000 * 2 ** (attempt - 1))
+					Math.min(4_000, 250 * 2 ** (attempt - 1))
 				);
 				return;
 			}
@@ -295,10 +325,7 @@
 			term?.focus();
 		};
 		source.addEventListener('data', (event) => {
-			const text = atob((event as MessageEvent<string>).data);
-			const bytes = new Uint8Array(text.length);
-			for (let index = 0; index < text.length; index++) bytes[index] = text.charCodeAt(index);
-			term?.write(bytes);
+			term?.write(decodeBase64((event as MessageEvent<string>).data));
 		});
 		source.addEventListener('exit', (event) => {
 			const code = (JSON.parse((event as MessageEvent<string>).data) as { code: number }).code;
@@ -353,7 +380,11 @@
 		await open();
 	}
 
-	/** Keystrokes are batched for a few ms and sent in order, as raw bytes. */
+	/**
+	 * Leading-edge keystroke delivery: when idle, the first keystroke posts immediately (0 ms
+	 * latency). Rapid keystrokes or pastes arriving while a POST is in flight coalesce into one
+	 * ordered batch sent as soon as the previous POST finishes.
+	 */
 	const encoder = new TextEncoder();
 	function send(data: string, binary = false): void {
 		if (!current || phase === 'ended') return;
@@ -361,27 +392,41 @@
 		pending.push(
 			binary ? Uint8Array.from(data, (char) => char.charCodeAt(0) & 0xff) : encoder.encode(data)
 		);
-		if (flushTimer) return;
-		flushTimer = setTimeout(() => {
-			flushTimer = null;
-			const chunks = pending;
-			pending = [];
-			const session = current;
-			if (!session || chunks.length === 0) return;
-			const body = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0));
-			let offset = 0;
-			for (const chunk of chunks) {
-				body.set(chunk, offset);
-				offset += chunk.length;
-			}
-			sending = sending.then(() =>
-				fetch(`${base}/exec/${session.execId}/input${replicaQuery(session.replica)}`, {
+		if (!inputInFlight) void drainInput();
+	}
+
+	async function drainInput(): Promise<void> {
+		if (inputInFlight) return;
+		inputInFlight = true;
+		try {
+			while (pending.length > 0) {
+				const session = current;
+				if (!session || phase === 'ended') {
+					pending = [];
+					return;
+				}
+				const chunks = pending;
+				pending = [];
+				let body: Uint8Array<ArrayBuffer>;
+				if (chunks.length === 1) {
+					body = chunks[0] as Uint8Array<ArrayBuffer>;
+				} else {
+					body = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0));
+					let offset = 0;
+					for (const chunk of chunks) {
+						body.set(chunk, offset);
+						offset += chunk.length;
+					}
+				}
+				await fetch(`${base}/exec/${session.execId}/input${replicaQuery(session.replica)}`, {
 					method: 'POST',
 					headers: { 'content-type': 'application/octet-stream' },
 					body
-				}).catch(() => undefined)
-			);
-		}, 6);
+				}).catch(() => undefined);
+			}
+		} finally {
+			inputInFlight = false;
+		}
 	}
 
 	function queueResize(cols: number, rows: number): void {

@@ -119,9 +119,15 @@ export class ConsoleError extends Error {
 	}
 }
 
+const UTF8_ENCODER = new TextEncoder();
+/** Leading-edge SSE output coalescing: first chunk emits at 0 ms, bursts batch for 4 ms / 16 KiB. */
+const STREAM_COALESCE_MS = 4;
+const STREAM_COALESCE_BYTES = 16 * 1024;
+
 /** One shell: a PTY around `podman exec -it`, with output kept for a reconnecting viewer. */
 class ExecSession {
 	readonly chunks: Array<{ start: number; bytes: Uint8Array }> = [];
+	private chunkHead = 0;
 	/** Bytes ever produced; the SSE event id, so `Last-Event-ID` resumes exactly. */
 	total = 0;
 	kept = 0;
@@ -148,7 +154,15 @@ class ExecSession {
 		this.total += copy.length;
 		this.chunks.push({ start, bytes: copy });
 		this.kept += copy.length;
-		while (this.kept > this.replayBytes && this.chunks.length > 1) this.kept -= this.chunks.shift()!.bytes.length;
+		while (this.kept > this.replayBytes && this.chunks.length - this.chunkHead > 1) {
+			this.kept -= this.chunks[this.chunkHead]!.bytes.length;
+			this.chunkHead += 1;
+		}
+		// Compact head lazily to keep eviction amortized O(1) under heavy terminal output.
+		if (this.chunkHead >= 64 && this.chunkHead * 2 >= this.chunks.length) {
+			this.chunks.splice(0, this.chunkHead);
+			this.chunkHead = 0;
+		}
 		for (const listener of this.listeners) listener({ kind: 'data', start, bytes: copy });
 	}
 
@@ -162,7 +176,8 @@ class ExecSession {
 	/** Output after byte offset `after` that is still kept. */
 	replay(after: number): Array<{ start: number; bytes: Uint8Array }> {
 		const out: Array<{ start: number; bytes: Uint8Array }> = [];
-		for (const chunk of this.chunks) {
+		for (let index = this.chunkHead; index < this.chunks.length; index++) {
+			const chunk = this.chunks[index]!;
 			const end = chunk.start + chunk.bytes.length;
 			if (end <= after) continue;
 			if (chunk.start >= after) out.push(chunk);
@@ -369,20 +384,60 @@ export class ContainerConsole {
 	 */
 	execStream(id: string, execId: string, after: number, signal?: AbortSignal): ReadableStream<Uint8Array> {
 		const session = this.session(id, execId);
-		const encoder = new TextEncoder();
 		let cleanup = () => undefined as void;
 		return new ReadableStream<Uint8Array>({
 			start: (controller) => {
+				let pendingChunks: Uint8Array[] = [];
+				let pendingBytes = 0;
+				let pendingEnd = 0;
+				let coalesceTimer: ReturnType<typeof setTimeout> | null = null;
+				let cooldownUntil = 0;
+
 				const send = (text: string) => {
 					try {
-						controller.enqueue(encoder.encode(text));
+						controller.enqueue(UTF8_ENCODER.encode(text));
 					} catch {
 						cleanup();
 					}
 				};
-				const data = (start: number, bytes: Uint8Array) =>
-					send(`id: ${start + bytes.length}\nevent: data\ndata: ${Buffer.from(bytes).toString('base64')}\n\n`);
+				const emitBytes = (endOffset: number, bytes: Uint8Array) => {
+					const b64 = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+					send(`id: ${endOffset}\nevent: data\ndata: ${b64}\n\n`);
+				};
+				const flushPending = () => {
+					if (coalesceTimer) {
+						clearTimeout(coalesceTimer);
+						coalesceTimer = null;
+					}
+					if (pendingChunks.length === 0) return;
+					const endOffset = pendingEnd;
+					const bytes =
+						pendingChunks.length === 1
+							? pendingChunks[0]!
+							: Buffer.concat(pendingChunks, pendingBytes);
+					pendingChunks = [];
+					pendingBytes = 0;
+					cooldownUntil = Date.now() + STREAM_COALESCE_MS;
+					emitBytes(endOffset, bytes);
+				};
+				const enqueueLive = (start: number, bytes: Uint8Array) => {
+					// Leading-edge flush: interactive keystrokes emit at 0 ms; bursts coalesce for 4 ms / 16 KiB.
+					if (pendingChunks.length === 0 && Date.now() >= cooldownUntil) {
+						cooldownUntil = Date.now() + STREAM_COALESCE_MS;
+						emitBytes(start + bytes.length, bytes);
+						return;
+					}
+					pendingChunks.push(bytes);
+					pendingBytes += bytes.length;
+					pendingEnd = start + bytes.length;
+					if (pendingBytes >= STREAM_COALESCE_BYTES) {
+						flushPending();
+					} else if (!coalesceTimer) {
+						coalesceTimer = setTimeout(flushPending, STREAM_COALESCE_MS);
+					}
+				};
 				const exit = (code: number) => {
+					flushPending();
 					send(`event: exit\ndata: ${JSON.stringify({ code })}\n\n`);
 					cleanup();
 					try {
@@ -392,19 +447,25 @@ export class ContainerConsole {
 					}
 				};
 				send(`retry: 2000\n: ${execId}\n\n`);
-				for (const chunk of session.replay(after)) data(chunk.start, chunk.bytes);
+				for (const chunk of session.replay(after)) emitBytes(chunk.start + chunk.bytes.length, chunk.bytes);
 				if (session.exited) {
 					exit(session.exitCode ?? -1);
 					return;
 				}
 				const listener = (event: { kind: 'data'; start: number; bytes: Uint8Array } | { kind: 'exit'; code: number }) => {
-					if (event.kind === 'data') data(event.start, event.bytes);
+					if (event.kind === 'data') enqueueLive(event.start, event.bytes);
 					else exit(event.code);
 				};
 				const ping = setInterval(() => send(': ping\n\n'), 15_000);
 				session.listeners.add(listener);
 				session.lastActivity = this.now();
 				cleanup = () => {
+					if (coalesceTimer) {
+						clearTimeout(coalesceTimer);
+						coalesceTimer = null;
+					}
+					pendingChunks = [];
+					pendingBytes = 0;
 					clearInterval(ping);
 					session.listeners.delete(listener);
 					session.lastActivity = this.now();

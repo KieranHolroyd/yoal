@@ -14,6 +14,7 @@
 # tag the control plane of that version asks for (override with YOAL_CLOUD_SHELL_IMAGE).
 
 ARG BUN_VERSION=1.4.4
+ARG NODE_MAJOR=22
 
 # The CLI bundle, built where the build runs (it is plain JavaScript, so any architecture works).
 FROM --platform=$BUILDPLATFORM oven/bun:${BUN_VERSION} AS cli
@@ -27,10 +28,11 @@ RUN cd apps/cli && bun run build \
 # Bun for the target architecture.
 FROM oven/bun:${BUN_VERSION} AS bun
 
-FROM debian:bookworm-slim
+# Base directly on node:<major>-bookworm-slim instead of debian:bookworm-slim + gnupg + NodeSource:
+# eliminates gnupg/dirmngr, a second apt-get update, and ~20+ MiB of keyring/repo overhead.
+FROM node:${NODE_MAJOR}-bookworm-slim
 
 ARG YOAL_VERSION=dev
-ARG NODE_MAJOR=22
 
 ENV DEBIAN_FRONTEND=noninteractive \
 	LANG=C.UTF-8 \
@@ -40,31 +42,31 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN set -eux; \
 	apt-get update; \
 	apt-get install -y --no-install-recommends \
-		ca-certificates curl gnupg tini bash bash-completion less nano vim-tiny \
+		ca-certificates curl tini bash bash-completion less nano vim-tiny \
 		git openssh-client jq unzip zip xz-utils zstd tar gzip make python3 python3-venv \
 		procps htop dnsutils iputils-ping netcat-openbsd \
 		postgresql-client redis-tools; \
-	install -d -m 0755 /etc/apt/keyrings; \
-	curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg; \
-	echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_MAJOR}.x nodistro main" > /etc/apt/sources.list.d/nodesource.list; \
-	apt-get update; \
-	apt-get install -y --no-install-recommends nodejs; \
 	apt-get clean; \
-	rm -rf /var/lib/apt/lists/*
+	rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /usr/share/doc/* /usr/share/man/* /usr/share/info/* /tmp/*
 
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=cli /out/cli /opt/yoal-cli
 
-# `npm install` in place fetches the CLI's one runtime dependency (esbuild, for functions) for
-# this architecture; `yoal` is then the bundle itself.
+# Install the CLI's one runtime dependency (esbuild, for functions) with Bun (faster & leaves no
+# npm cache) and invoke `yoal` through Bun (~4x faster CLI startup than Node) while keeping `node`
+# and `npm` on PATH for user workloads. Reclaim uid/gid 1000 from the base image's `node` user.
 RUN set -eux; \
 	ln -s /usr/local/bin/bun /usr/local/bin/bunx; \
 	cd /opt/yoal-cli; \
-	npm install --omit=dev --no-audit --no-fund; \
-	chmod 0755 dist/yoal.js; \
-	ln -s /opt/yoal-cli/dist/yoal.js /usr/local/bin/yoal; \
+	bun install --production --no-save; \
+	rm -rf /root/.bun/install/cache; \
+	chmod 0644 dist/yoal.js; \
+	printf '#!/bin/sh\nexec /usr/local/bin/bun /opt/yoal-cli/dist/yoal.js "$@"\n' > /usr/local/bin/yoal; \
+	chmod 0755 /usr/local/bin/yoal; \
 	yoal --version > /etc/yoal-cli-version; \
 	echo "${YOAL_VERSION}" > /etc/yoal-cloud-shell-release; \
+	userdel -r node 2>/dev/null || true; \
+	groupdel node 2>/dev/null || true; \
 	groupadd --gid 1000 yoal; \
 	useradd --uid 1000 --gid yoal --home-dir /home/yoal --create-home --shell /bin/bash yoal
 

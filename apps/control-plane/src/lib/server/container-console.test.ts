@@ -155,4 +155,52 @@ describe('handleContainerConsole', () => {
 			'The container is not running.'
 		);
 	});
+
+	test('reuses verified console endpoint across rapid keystrokes without re-minting per key', async () => {
+		let now = 1_000_000;
+		let endpointCalls = 0;
+		const deps: ContainerConsoleDeps = {
+			console: {
+				enabled: () => true,
+				endpoint: (_principal, _slug, scope) => {
+					endpointCalls += 1;
+					return {
+						token: `cc1.tok-${endpointCalls}.sig`,
+						host: 'n-edge.console.internal',
+						nodeId: 'node_edge',
+						desiredId: 'csh_1',
+						projectId: 'csh_1',
+						scopes: [scope],
+						expiresAt: now + 300_000
+					};
+				},
+				targets: () => [],
+				record: () => undefined,
+				restart: () => ({ generation: 1 })
+			},
+			gatewayPort: () => 8082,
+			now: () => now,
+			fetch: (async () => Response.json({ ok: true })) as unknown as typeof fetch
+		};
+		const sendInput = (text: string) => {
+			const url = new URL(`http://control.test/cloud-shell/console/exec/${EXEC_ID}/input`);
+			return handleContainerConsole(deps, {
+				principal,
+				slug: 'cloud-shell',
+				op: `exec/${EXEC_ID}/input`,
+				request: new Request(url, { method: 'POST', body: text }),
+				url
+			});
+		};
+
+		for (let i = 0; i < 20; i++) {
+			expect((await sendInput('a')).status).toBe(200);
+		}
+		expect(endpointCalls).toBe(1);
+
+		// Once the 5 s fast-reuse window elapses, endpoint() is re-verified.
+		now += 5_500;
+		expect((await sendInput('b')).status).toBe(200);
+		expect(endpointCalls).toBe(2);
+	});
 });

@@ -184,6 +184,7 @@ export class CloudShellService {
 	/** Compute nodes that run cloud shells, with what is free on each, for the node picker. */
 	nodeOptions(): CloudShellNodeOption[] {
 		const counts = this.shellCounts();
+		const activeMem = this.activeShellMemoryByNode();
 		const capacity = new Map(this.ctx.workloads.capacityInternal().map((item) => [item.nodeId, item]));
 		return this.ctx.db
 			.select()
@@ -208,7 +209,7 @@ export class CloudShellService {
 							: null,
 					shells: counts.get(node.id) ?? 0,
 					diskFreeMb,
-					memoryFreeMb: this.memoryFreeMb(node.id),
+					memoryFreeMb: room ? room.freeMemoryMb - (activeMem.get(node.id) ?? 0) : 0,
 					canGrowDisk: nodeHasCapability(node, CLOUD_SHELL_RESIZE_CAPABILITY),
 				};
 			});
@@ -669,32 +670,33 @@ export class CloudShellService {
 		return counts;
 	}
 
-	/**
-	 * Memory left in a node's workload slice after its workloads and its running shells (shells
-	 * are not workload rows, so `capacityInternal` does not count them). `except` leaves one shell
-	 * out: the one being started again.
-	 */
-	private memoryFreeMb(nodeId: string, except: string | null = null): number {
-		const room = this.ctx.workloads.capacityInternal().find((item) => item.nodeId === nodeId);
-		if (!room) return 0;
-		let shells = 0;
+	/** Total memory (MiB) reserved by active cloud shells per node, in one query. */
+	private activeShellMemoryByNode(except: string | null = null): Map<string, number> {
+		const byNode = new Map<string, number>();
 		for (const row of this.ctx.db
-			.select()
+			.select({ id: cloudShells.id, nodeId: cloudShells.nodeId, memoryMb: cloudShells.memoryMb })
 			.from(cloudShells)
-			.where(and(eq(cloudShells.nodeId, nodeId), inArray(cloudShells.status, ACTIVE)))
-			.all())
-			if (row.id !== except) shells += row.memoryMb ?? cloudShellLimits.memoryMb;
-		return room.freeMemoryMb - shells;
+			.where(inArray(cloudShells.status, ACTIVE))
+			.all()) {
+			if (!row.nodeId || row.id === except) continue;
+			byNode.set(row.nodeId, (byNode.get(row.nodeId) ?? 0) + (row.memoryMb ?? cloudShellLimits.memoryMb));
+		}
+		return byNode;
 	}
 
 	/** Refuse a start the node has no room for: disk to grow into, or memory in its slice. */
 	private requireRoom(node: NodeRow, diskGrowthMb: number, memoryMb: number, except: string | null): void {
-		const option = this.nodeOptions().find((item) => item.id === node.id);
-		if (diskGrowthMb > 0 && option?.diskFreeMb != null && option.diskFreeMb - DISK_HEADROOM_MB < diskGrowthMb)
+		const room = this.ctx.workloads.capacityInternal().find((item) => item.nodeId === node.id);
+		const diskFreeMb =
+			room?.diskFreeBytes == null
+				? null
+				: Math.max(0, Math.floor((room.diskFreeBytes - room.reservedDiskBytes) / MIB));
+		if (diskGrowthMb > 0 && diskFreeMb != null && diskFreeMb - DISK_HEADROOM_MB < diskGrowthMb)
 			throw new ConflictError(
-				`${node.name} has ${diskLabel(option.diskFreeMb)} of disk free, not enough for ${diskLabel(diskGrowthMb)} more home disk and ${diskLabel(DISK_HEADROOM_MB)} to spare. Choose a smaller disk${except ? '' : ' or another node'} in the cloud shell settings.`,
+				`${node.name} has ${diskLabel(diskFreeMb)} of disk free, not enough for ${diskLabel(diskGrowthMb)} more home disk and ${diskLabel(DISK_HEADROOM_MB)} to spare. Choose a smaller disk${except ? '' : ' or another node'} in the cloud shell settings.`,
 			);
-		const free = this.memoryFreeMb(node.id, except);
+		const shellsMem = this.activeShellMemoryByNode(except).get(node.id) ?? 0;
+		const free = room ? room.freeMemoryMb - shellsMem : 0;
 		if (memoryMb > free)
 			throw new ConflictError(
 				`${node.name} has ${Math.max(0, free)} MiB of workload memory free, less than the ${memoryMb} MiB your cloud shell asks for. Choose less memory${except ? '' : ' or another node'} in the cloud shell settings.`,

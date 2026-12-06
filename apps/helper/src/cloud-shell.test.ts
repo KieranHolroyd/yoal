@@ -113,7 +113,7 @@ describe('home disk', () => {
 		expect(await ensureHomeDisk({ runner, mkfsPath: '/usr/sbin/mkfs.ext4', image, sizeMb: 1024, id: CSH_ID })).toEqual({ created: true });
 		expect((await fs.stat(image)).size).toBe(1024 * 1024 * 1024);
 		expect(runner.calls[0]).toEqual([
-			'/usr/sbin/mkfs.ext4', '-q', '-F', '-m', '0', '-L', 'yoal-home', '-E', 'lazy_itable_init=1,lazy_journal_init=1', `${image}.new`,
+			'/usr/sbin/mkfs.ext4', '-q', '-F', '-m', '0', '-L', 'yoal-home', '-E', 'lazy_itable_init=1,lazy_journal_init=1,nodiscard', `${image}.new`,
 		]);
 		expect(await ensureHomeDisk({ runner, mkfsPath: '/usr/sbin/mkfs.ext4', image, sizeMb: 2048, id: CSH_ID })).toEqual({ created: false });
 		expect(runner.calls).toHaveLength(1);

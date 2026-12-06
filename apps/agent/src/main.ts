@@ -244,6 +244,9 @@ class AgentRuntime {
 	/** The last config body applied, so a certificate delivery does not trigger a needless reload. */
 	private appliedCaddyJson: string | null = null;
 	private actualStateVersion = 0;
+	/** Aborted to wake `heartbeatLoop()` early when a cloud shell or workload converges/boots. */
+	private heartbeatWake: AbortController | null = null;
+	private cloudShellWatchRunning = false;
 	private projectByHost = new Map<string, string>();
 	/**
 	 * docs/LOGS.md LP6: hosts whose access lines may become log records (routes and their verified
@@ -1337,6 +1340,60 @@ class AgentRuntime {
 		// Bucket and key changes are desired state too (S4): converge them now instead of waiting
 		// for the minute loop. The reconciler never throws and coalesces overlapping rounds.
 		void this.storageAdmin.reconcile();
+
+		// Cloud shells (D236) start interactively with a user watching the drawer: wake the
+		// heartbeat immediately so the control plane sees `actualStateVersion` without waiting up
+		// to 10 s, and watch any starting shell at 350 ms intervals until its container is running.
+		const cloudShells = state.workloads.filter((w) => Boolean(w.cloudShell) || w.id.startsWith('csh_'));
+		if (cloudShells.length > 0) {
+			this.wakeHeartbeat();
+			const reports = new Map(this.workloads.currentReports().map((r) => [r.id, r.status]));
+			if (cloudShells.some((w) => reports.get(w.id) !== 'running')) {
+				void this.watchStartingCloudShells();
+			}
+		}
+	}
+
+	/** Interrupt `heartbeatLoop()`'s 10 s sleep so fresh state reaches the control plane immediately. */
+	private wakeHeartbeat(): void {
+		const wake = this.heartbeatWake;
+		if (wake && !wake.signal.aborted) wake.abort();
+	}
+
+	/**
+	 * Poll starting cloud-shell containers every 350 ms (up to 20 s) so the control plane hears
+	 * `running` (or `failed`) right after Podman brings the container up instead of waiting for
+	 * the next 10 s heartbeat tick. Coalesced to one watcher at a time.
+	 */
+	private async watchStartingCloudShells(): Promise<void> {
+		if (this.cloudShellWatchRunning) return;
+		this.cloudShellWatchRunning = true;
+		try {
+			const deadline = Date.now() + 20_000;
+			while (this.running && Date.now() < deadline) {
+				await sleep(350, this.shutdownController.signal).catch(() => undefined);
+				if (!this.running) return;
+				const desiredShells = (this.desired?.workloads ?? []).filter(
+					(w) => Boolean(w.cloudShell) || w.id.startsWith('csh_'),
+				);
+				if (desiredShells.length === 0) return;
+				const before = new Map(this.workloads.currentReports().map((r) => [r.id, r.status]));
+				const reports = await this.workloads.refreshReports();
+				const after = new Map(reports.map((r) => [r.id, r.status]));
+				let transitioned = false;
+				let anyPending = false;
+				for (const shell of desiredShells) {
+					const prev = before.get(shell.id);
+					const next = after.get(shell.id);
+					if (next !== prev && (next === 'running' || next === 'failed')) transitioned = true;
+					if (next !== 'running' && next !== 'failed') anyPending = true;
+				}
+				if (transitioned) this.wakeHeartbeat();
+				if (!anyPending) return;
+			}
+		} finally {
+			this.cloudShellWatchRunning = false;
+		}
 	}
 
 	/**
@@ -1858,7 +1915,16 @@ class AgentRuntime {
 				if (this.heartbeatWasFailing) log('info', 'Heartbeat restored');
 				this.heartbeatWasFailing = false;
 				this.heartbeatBackoff.reset();
-				await sleep(HEARTBEAT_INTERVAL_MS, this.shutdownController.signal);
+				const wake = new AbortController();
+				this.heartbeatWake = wake;
+				try {
+					await sleep(
+						HEARTBEAT_INTERVAL_MS,
+						AbortSignal.any([this.shutdownController.signal, wake.signal]),
+					);
+				} finally {
+					if (this.heartbeatWake === wake) this.heartbeatWake = null;
+				}
 			} else {
 				await sleep(this.heartbeatBackoff.next(), this.shutdownController.signal);
 			}

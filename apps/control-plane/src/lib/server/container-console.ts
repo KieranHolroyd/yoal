@@ -49,8 +49,37 @@ export interface ContainerConsoleCall {
 const NO_STORE = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } as const;
 
 /** Tokens are reused for a few minutes so the node pulls one activation per page, not per key. */
-const tokenCache = new Map<string, ContainerConsoleEndpoint>();
+const tokenCacheByDeps = new WeakMap<ContainerConsoleDeps, Map<string, ContainerConsoleEndpoint>>();
+/**
+ * High-frequency terminal keystrokes (`input`/`resize`) skip redundant SQLite lookups + HMAC
+ * re-minting for 5 s once authorized, while session open/close/stream/file ops always re-check.
+ */
+const fastInputCacheByDeps = new WeakMap<
+	ContainerConsoleDeps,
+	Map<string, { endpoint: ContainerConsoleEndpoint; verifiedAt: number }>
+>();
 const TOKEN_REUSE_MARGIN_MS = 60_000;
+const FAST_INPUT_REVERIFY_MS = 5_000;
+
+function tokenCacheFor(deps: ContainerConsoleDeps): Map<string, ContainerConsoleEndpoint> {
+	let map = tokenCacheByDeps.get(deps);
+	if (!map) {
+		map = new Map();
+		tokenCacheByDeps.set(deps, map);
+	}
+	return map;
+}
+
+function fastInputCacheFor(
+	deps: ContainerConsoleDeps
+): Map<string, { endpoint: ContainerConsoleEndpoint; verifiedAt: number }> {
+	let map = fastInputCacheByDeps.get(deps);
+	if (!map) {
+		map = new Map();
+		fastInputCacheByDeps.set(deps, map);
+	}
+	return map;
+}
 
 export function consoleError(status: number, message: string, code = 'console_error'): Response {
 	return Response.json({ error: code, message }, { status, headers: NO_STORE });
@@ -229,7 +258,8 @@ export async function handleContainerConsole(
 					{
 						method: 'POST',
 						body: bytes,
-						contentType: 'application/octet-stream'
+						contentType: 'application/octet-stream',
+						fastReuse: true
 					}
 				);
 				return upstream.ok ? relayJson(upstream, null) : relayError(upstream);
@@ -246,7 +276,8 @@ export async function handleContainerConsole(
 				{
 					method: 'POST',
 					body: JSON.stringify(parsed.data),
-					contentType: 'application/json'
+					contentType: 'application/json',
+					fastReuse: true
 				}
 			);
 			return upstream.ok ? relayJson(upstream, null) : relayError(upstream);
@@ -270,9 +301,10 @@ async function upstreamFetch(
 		body?: string | Uint8Array<ArrayBuffer>;
 		contentType?: string;
 		signal?: AbortSignal;
+		fastReuse?: boolean;
 	}
 ): Promise<Response> {
-	const endpoint = cachedEndpoint(deps, principal, slug, scope, replica);
+	const endpoint = cachedEndpoint(deps, principal, slug, scope, replica, init.fastReuse === true);
 	const doFetch = deps.fetch ?? fetch;
 	try {
 		return await doFetch(`http://127.0.0.1:${deps.gatewayPort()}${path}`, {
@@ -297,11 +329,23 @@ function cachedEndpoint(
 	principal: Principal,
 	slug: string,
 	scope: ContainerConsoleScope,
-	replica: number | null
+	replica: number | null,
+	fastReuse = false
 ): ContainerConsoleEndpoint {
 	const now = (deps.now ?? Date.now)();
-	// Permissions and the target are re-checked on every call: minting does that, so only the
-	// token is cached, keyed by everything that shapes it.
+	const fastKey = `${principal.orgId}|${principal.userId}|${principal.kind}|${slug}|${replica ?? '-'}|${scope}`;
+	const fastCache = fastInputCacheFor(deps);
+	if (fastReuse) {
+		const hit = fastCache.get(fastKey);
+		if (
+			hit &&
+			now - hit.verifiedAt < FAST_INPUT_REVERIFY_MS &&
+			hit.endpoint.expiresAt - TOKEN_REUSE_MARGIN_MS > now
+		) {
+			return hit.endpoint;
+		}
+	}
+
 	const fresh = deps.console.endpoint(principal, slug, scope, replica);
 	const key = [
 		principal.orgId,
@@ -313,13 +357,21 @@ function cachedEndpoint(
 		fresh.nodeId,
 		fresh.scopes.join(',')
 	].join('|');
+	const tokenCache = tokenCacheFor(deps);
 	const cached = tokenCache.get(key);
-	if (cached && cached.expiresAt - TOKEN_REUSE_MARGIN_MS > now) return cached;
-	tokenCache.set(key, fresh);
-	if (tokenCache.size > 1_000) {
-		for (const [entry, value] of tokenCache) if (value.expiresAt <= now) tokenCache.delete(entry);
+	const chosen = cached && cached.expiresAt - TOKEN_REUSE_MARGIN_MS > now ? cached : fresh;
+	if (chosen === fresh) {
+		tokenCache.set(key, fresh);
+		if (tokenCache.size > 1_000) {
+			for (const [entry, value] of tokenCache) if (value.expiresAt <= now) tokenCache.delete(entry);
+		}
 	}
-	return fresh;
+	fastCache.set(fastKey, { endpoint: chosen, verifiedAt: now });
+	if (fastCache.size > 1_000) {
+		for (const [entry, value] of fastCache)
+			if (now - value.verifiedAt >= FAST_INPUT_REVERIFY_MS) fastCache.delete(entry);
+	}
+	return chosen;
 }
 
 class UpstreamUnavailable extends Error {}

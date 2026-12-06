@@ -22,6 +22,7 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { cloudShell, diskLabel, DRAWER_MIN_HEIGHT } from '#lib/cloud-shell/cloud-shell.svelte.js';
 	import ContainerShell, {
+		preloadXterm,
 		type ConnectProgress
 	} from '../projects/[slug]/_components/ContainerShell.svelte';
 	import CloudShellProgress from './CloudShellProgress.svelte';
@@ -66,7 +67,11 @@
 	});
 
 	$effect(() => {
-		if (cloudShell.open) opened = true;
+		if (cloudShell.open) {
+			opened = true;
+			// Overlap xterm chunk download/compile with container boot.
+			void preloadXterm();
+		}
 	});
 
 	// The assistant's launcher floats bottom right; keep it above the drawer.

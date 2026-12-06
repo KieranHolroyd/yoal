@@ -8,7 +8,7 @@
  * Shell sessions are bound to the user who opened them: another user's token for the same
  * workload cannot read or type into them.
  */
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
 import {
 	CONTAINER_CONSOLE_TOKEN_HEADER,
 	containerConsoleActivationSchema,
@@ -65,6 +65,8 @@ export class ConsoleFront {
 	private server: ReturnType<typeof Bun.serve> | null = null;
 	private desiredPort: number | null = null;
 	private readonly cache = new Map<string, CachedActivation>();
+	/** Coalesce concurrent activation fetches for the same fresh token (e.g. exec + inspect). */
+	private readonly inflightAuth = new Map<string, Promise<CachedActivation>>();
 	/** execId → who opened it, on which workload. */
 	private readonly owners = new Map<string, { workloadId: string; userId: string; openedAt: number }>();
 
@@ -216,20 +218,30 @@ export class ConsoleFront {
 		const key = tokenHash.toString('hex');
 		let cached = this.cache.get(key);
 		if (!cached || this.now() >= cached.expiresAt || !timingSafeEqual(cached.tokenHash, tokenHash)) {
-			let activation: ContainerConsoleActivation;
-			try {
-				activation = await this.fetchActivation(token);
-			} catch (error) {
-				if (error instanceof ConsoleRefusal) throw error;
-				this.log('warn', `Console activation fetch failed: ${errorText(error)}`);
-				throw new ConsoleRefusal(503, 'console_unavailable', 'The token could not be verified with the control plane.');
+			let pending = this.inflightAuth.get(key);
+			if (!pending) {
+				pending = (async () => {
+					let activation: ContainerConsoleActivation;
+					try {
+						activation = await this.fetchActivation(token);
+					} catch (error) {
+						if (error instanceof ConsoleRefusal) throw error;
+						this.log('warn', `Console activation fetch failed: ${errorText(error)}`);
+						throw new ConsoleRefusal(503, 'console_unavailable', 'The token could not be verified with the control plane.');
+					}
+					const expiresAt = Date.parse(activation.expiresAt);
+					if (Number.isNaN(expiresAt) || this.now() >= expiresAt)
+						throw new ConsoleRefusal(401, 'token_expired', 'The console token has expired.');
+					const entry: CachedActivation = { activation, tokenHash, expiresAt };
+					this.cache.set(key, entry);
+					this.pruneCache();
+					return entry;
+				})().finally(() => {
+					if (this.inflightAuth.get(key) === pending) this.inflightAuth.delete(key);
+				});
+				this.inflightAuth.set(key, pending);
 			}
-			const expiresAt = Date.parse(activation.expiresAt);
-			if (Number.isNaN(expiresAt) || this.now() >= expiresAt)
-				throw new ConsoleRefusal(401, 'token_expired', 'The console token has expired.');
-			cached = { activation, tokenHash, expiresAt };
-			this.cache.set(key, cached);
-			this.pruneCache();
+			cached = await pending;
 		}
 		if (!cached.activation.scopes.includes(scope))
 			throw new ConsoleRefusal(403, 'forbidden', `This console token does not allow ${scope}.`);
@@ -325,7 +337,8 @@ function messageOf(text: string): string | null {
 }
 
 function sha256(value: string): Buffer {
-	return createHash('sha256').update(value).digest();
+	const digest = new Bun.CryptoHasher('sha256').update(value).digest();
+	return Buffer.from(digest.buffer, digest.byteOffset, digest.byteLength);
 }
 
 function errorText(error: unknown): string {

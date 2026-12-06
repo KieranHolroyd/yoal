@@ -1,4 +1,9 @@
-import type { CloudShellSettings, CloudShellSettingsInput, CloudShellState } from '@yoal/contracts';
+import type {
+	CloudShellSettings,
+	CloudShellSettingsInput,
+	CloudShellState,
+	CloudShellView
+} from '@yoal/contracts';
 import { errorText, fetchJson } from '#lib/query.js';
 
 /**
@@ -23,6 +28,9 @@ interface DrawerPrefs {
 
 export type CloudShellAction = 'start' | 'stop' | 'reset' | 'restart' | 'settings';
 
+/** Fast-ramp poll delays while waiting for the container to boot (instead of fixed 2 s). */
+const START_POLL_STEPS_MS = [350, 500, 750, 1_250, 2_000] as const;
+
 class CloudShellStore {
 	/** The drawer is showing. */
 	open = $state(false);
@@ -39,6 +47,8 @@ class CloudShellStore {
 
 	#initialised = false;
 	#poll: ReturnType<typeof setTimeout> | null = null;
+	#lastRefreshedAt = 0;
+	#startPollStep = 0;
 
 	get shell() {
 		return this.state?.shell ?? null;
@@ -76,6 +86,16 @@ class CloudShellStore {
 		} catch {
 			// Unreadable prefs: start closed at the default height.
 		}
+		if (typeof document !== 'undefined') {
+			document.addEventListener('visibilitychange', () => {
+				if (!document.hidden && (this.status === 'starting' || this.status === 'running')) {
+					void this.refresh();
+				} else if (document.hidden && this.#poll) {
+					clearTimeout(this.#poll);
+					this.#poll = null;
+				}
+			});
+		}
 		void this.refresh();
 	}
 
@@ -91,7 +111,9 @@ class CloudShellStore {
 	async show(): Promise<void> {
 		this.open = true;
 		this.#save();
-		await this.refresh();
+		if (!this.state || Date.now() - this.#lastRefreshedAt > 5_000) {
+			await this.refresh();
+		}
 		if (this.state?.enabled && (!this.shell || (this.status === 'stopped' && !this.failed)))
 			await this.start();
 	}
@@ -116,6 +138,7 @@ class CloudShellStore {
 	async refresh(): Promise<void> {
 		try {
 			this.state = await fetchJson<CloudShellState>('/api/v1/cloud-shell');
+			this.#lastRefreshedAt = Date.now();
 			this.failure = null;
 		} catch (error) {
 			this.failure = errorText(error);
@@ -123,23 +146,45 @@ class CloudShellStore {
 		this.#schedule();
 	}
 
-	/** Poll quickly while the node starts the container, slowly while it runs (the idle stop). */
+	/** Poll with a fast ramp while the node starts the container, slowly while it runs (the idle stop). */
 	#schedule(): void {
 		if (this.#poll) clearTimeout(this.#poll);
 		this.#poll = null;
-		const delay = this.status === 'starting' ? 2_000 : this.status === 'running' ? 60_000 : null;
-		if (delay !== null) this.#poll = setTimeout(() => void this.refresh(), delay);
+		if (typeof document !== 'undefined' && document.hidden) return;
+		if (this.status === 'starting') {
+			const idx = Math.min(this.#startPollStep, START_POLL_STEPS_MS.length - 1);
+			const delay = START_POLL_STEPS_MS[idx]!;
+			this.#startPollStep += 1;
+			this.#poll = setTimeout(() => void this.refresh(), delay);
+		} else if (this.status === 'running') {
+			this.#startPollStep = 0;
+			this.#poll = setTimeout(() => void this.refresh(), 60_000);
+		} else {
+			this.#startPollStep = 0;
+		}
 	}
 
 	async #act(action: CloudShellAction): Promise<boolean> {
 		this.busy = action;
 		this.failure = null;
 		try {
-			await fetchJson(`/api/v1/cloud-shell/${action}`, {
-				method: 'POST',
-				fallback: `Could not ${action} the cloud shell.`
-			});
-			await this.refresh();
+			const body = await fetchJson<{ shell?: CloudShellView | null }>(
+				`/api/v1/cloud-shell/${action}`,
+				{
+					method: 'POST',
+					fallback: `Could not ${action} the cloud shell.`
+				}
+			);
+			if (action === 'start') this.#startPollStep = 0;
+			// `start` and `stop` return the updated shell view directly — apply it immediately
+			// instead of waiting on a second `GET /api/v1/cloud-shell` round-trip.
+			if (this.state && (action === 'start' || action === 'stop') && 'shell' in body) {
+				this.state = { ...this.state, shell: body.shell ?? null };
+				this.#lastRefreshedAt = Date.now();
+				this.#schedule();
+			} else {
+				await this.refresh();
+			}
 			return true;
 		} catch (error) {
 			this.failure = errorText(error);
