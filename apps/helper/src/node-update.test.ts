@@ -176,7 +176,7 @@ describe('node update rollback guard', () => {
 		expect(script).not.toContain('$');
 		expect(script.split('\n')[0]).toBe(`grep -qxF '0.8.0' '/var/lib/yoal-helper/node-update-confirmed' 2>/dev/null && exit 0`);
 		expect(script).toContain(`'/usr/bin/systemctl' --no-block restart yoal-agent.service yoal-helper.service`);
-		expect(script).toContain(`'/usr/bin/systemctl' --no-block try-restart yoal-builder.service yoal-studio.service yoal-mail.service`);
+		expect(script).toContain(`'/usr/bin/systemctl' --no-block try-restart yoal-builder.service yoal-studio.service yoal-mail.service yoal-ai-gateway.service`);
 		expect(() => renderGuardScript({ ...input, agentBinary: '/opt/$HOME/yoal-agent' })).toThrow(NodeUpdateError);
 		expect(() => renderGuardScript({ ...input, rollbackPath: '/var/lib/%n' })).toThrow(NodeUpdateError);
 		expect(() => renderGuardScript({ ...input, version: '0.8.0; rm -rf /' })).toThrow(NodeUpdateError);
@@ -222,7 +222,7 @@ describe('node update rollback guard', () => {
 		expect(typeof marker.rolledBackAt).toBe('string');
 		await expect(fs.stat(files.guardPath)).rejects.toThrow();
 		expect(read(log).trim().split('\n')).toEqual([
-			'--no-block try-restart yoal-builder.service yoal-studio.service yoal-mail.service',
+			'--no-block try-restart yoal-builder.service yoal-studio.service yoal-mail.service yoal-ai-gateway.service',
 			'--no-block restart yoal-agent.service yoal-helper.service',
 		]);
 	});

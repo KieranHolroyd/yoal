@@ -21,6 +21,7 @@ import {
 import { copyMailTls, MAIL_UNIT } from './mail.ts';
 import { caddyDataDirs } from './caddy-storage.ts';
 import { IDENTITY_LITESTREAM_UNIT, IDENTITY_UNIT } from './identity.ts';
+import { AI_GATEWAY_UNIT, aiGatewayUnit } from '../../../scripts/systemd/ai-gateway.ts';
 import { constants as fsConstants, promises as fs } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
@@ -1977,6 +1978,21 @@ export class SystemdDriver {
 
 	async stopMail(): Promise<void> {
 		await this.systemctl(['stop', MAIL_UNIT]);
+	}
+
+	/**
+	 * Start `yoal-ai-gateway` on an ingress node (docs/AI.md §7.1). The unit is fixed and written
+	 * here first, so joined workers that never ran the installer get it too. A changed unit file
+	 * restarts a running gateway so it picks up the new sandbox.
+	 */
+	async startAiGateway(): Promise<void> {
+		const changed = await this.writeIfChanged(join(this.unitDir, AI_GATEWAY_UNIT), aiGatewayUnit(), 0o644);
+		if (changed) await this.daemonReload();
+		await this.systemctl([changed ? 'restart' : 'start', AI_GATEWAY_UNIT]);
+	}
+
+	async stopAiGateway(): Promise<void> {
+		await this.systemctl(['stop', AI_GATEWAY_UNIT], { allowFailure: true });
 	}
 
 	/**

@@ -429,6 +429,13 @@ zero extra hop use private direct access (§8).
   endpoints, never across the public internet.
 - **No media parsing in the gateway**: `yoal-ai-gateway` never decodes untrusted PDFs or images; it only enforces
   byte-size/MIME guards and streams raw bytes to sandboxed, no-egress model containers (§4.3, §9.1).
+- **Process and unit**: the code lives in `apps/ai-gateway` but ships inside the agent binary as
+  `yoal-agent ai-gateway`, like `yoal-mail`. `yoal-ai-gateway.service` (`scripts/systemd/ai-gateway.ts`) is
+  static, never enabled: while a node's desired state carries `aiGateway`, its agent calls the helper's fixed
+  `POST /v1/ai-gateway/start` verb, which writes the unit and starts it, and `/stop` when the gateway leaves.
+  It runs as `yoal` with group `caddy`, so Caddy can dial the socket. It reads the node token from
+  `/etc/yoal/agent.env` or `node.json`, and reaches the control plane over its unix socket on the edge node.
+  Agent updates `try-restart` it.
 - **Runtime tuning**: set `BUN_CONFIG_MAX_HTTP_REQUESTS=2048` (or higher) on the `yoal-ai-gateway` unit (S4
   caught that Bun's default 256 caps concurrent outbound streams).
 - **Config**: the agent writes the gateway's state (routes, copies, key digests and limits, policies) to a local

@@ -497,6 +497,15 @@ export class HelperClient
 	}
 
 	/** `systemctl start yoal-identity.service` (and its Litestream unit) on the identity node. */
+	/** Write and start `yoal-ai-gateway.service` on an ingress node (docs/AI.md §7.1). */
+	async aiGatewayStart(): Promise<void> {
+		await this.request('POST', '/v1/ai-gateway/start', undefined, STUDIO_TIMEOUT_MS);
+	}
+
+	async aiGatewayStop(): Promise<void> {
+		await this.request('POST', '/v1/ai-gateway/stop', undefined, STUDIO_TIMEOUT_MS);
+	}
+
 	async identityStart(): Promise<void> {
 		await this.request('POST', '/v1/identity/start', undefined, STUDIO_TIMEOUT_MS);
 	}

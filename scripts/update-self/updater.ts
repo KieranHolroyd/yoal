@@ -80,6 +80,7 @@ import type { HookVerdict } from '../release/canary.ts';
 import type { Probe } from '../release/health.ts';
 import { PRIMARY_UNIT, STANDBY_UNIT } from '../systemd/control-plane.ts';
 import { STUDIO_UNIT } from '../systemd/studio.ts';
+import { AI_GATEWAY_UNIT } from '../systemd/ai-gateway.ts';
 import { SignatureError, verifyManifest, type ManifestArtifact, type ReleaseManifest } from './signing.ts';
 import { HOOK_PROTOCOL_MIN, UPDATER_IDENTITY } from './version.ts';
 import type { KeyObject } from 'node:crypto';
@@ -89,6 +90,8 @@ export const STANDBY = STANDBY_UNIT;
 export const AGENT = 'yoal-agent.service';
 /** The on-demand database studio (plan 22). Never enabled; it follows the agent's binary. */
 export const STUDIO = STUDIO_UNIT;
+/** The AI gateway on ingress nodes (docs/AI.md §7.1). Never enabled; it follows the agent's binary. */
+export const AI_GATEWAY = AI_GATEWAY_UNIT;
 export const HELPER = 'yoal-helper.service';
 export const LITESTREAM = 'yoal-litestream.service';
 /** Binaries CI builds into the release root; units run them through `current`. */
@@ -1661,8 +1664,14 @@ export class Updater {
 		const { host } = this;
 		if (!withAgent || !host.agentEnrolled()) return;
 		await host.restart(AGENT);
-		if (studio === 'follow') await host.tryRestart?.(STUDIO);
-		else await host.stop(STUDIO).catch(() => undefined);
+		if (studio === 'follow') {
+			await host.tryRestart?.(STUDIO);
+			await host.tryRestart?.(AI_GATEWAY);
+		} else {
+			await host.stop(STUDIO).catch(() => undefined);
+			// The restored agent starts it again if it knows how (an older one never ran it).
+			await host.stop(AI_GATEWAY).catch(() => undefined);
+		}
 	}
 
 	/**

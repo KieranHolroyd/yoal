@@ -76,6 +76,7 @@ import { HELPER_UNIT, ensureHelper } from '../systemd/helper.ts';
 import { ensureStorageUnits, STORAGE_PATH_UNIT } from '../systemd/storage.ts';
 import { STUDIO_UNIT, studioUnit } from '../systemd/studio.ts';
 import { MAIL_UNIT, mailUnit } from '../systemd/mail.ts';
+import { AI_GATEWAY_UNIT, aiGatewayUnit } from '../systemd/ai-gateway.ts';
 import { IDENTITY_LITESTREAM_UNIT, IDENTITY_UNIT, identityLitestreamUnit, identityUnit } from '../systemd/identity.ts';
 import { agentUnit, CADDY_ACCESS_LOG, detectCaddyAdminSocket } from '../systemd/agent.ts';
 import { ensureCaddyRestartPolicy } from '../systemd/caddy.ts';
@@ -1623,6 +1624,7 @@ function writeUnits(release: string, firstInstall: boolean): void {
 	writeFileSync(join(SYSTEMD_DIR, STUDIO_UNIT), studioUnit({ optDir: OPT_DIR, runDir: RUN_DIR, socketGroup: 'caddy' }));
 	// Static, like the studio: the mail node's agent starts it (docs/EMAIL.md).
 	writeFileSync(join(SYSTEMD_DIR, MAIL_UNIT), mailUnit({ optDir: OPT_DIR, runDir: RUN_DIR, socketGroup: 'caddy' }));
+	writeFileSync(join(SYSTEMD_DIR, AI_GATEWAY_UNIT), aiGatewayUnit({ optDir: OPT_DIR, runDir: RUN_DIR, socketGroup: 'caddy' }));
 	// Static, like mail: the identity node's agent starts it (docs/IAM.md §11.2).
 	writeFileSync(join(SYSTEMD_DIR, IDENTITY_UNIT), identityUnit({ optDir: OPT_DIR, runDir: RUN_DIR, socketGroup: 'caddy' }));
 	writeFileSync(join(SYSTEMD_DIR, IDENTITY_LITESTREAM_UNIT), identityLitestreamUnit());
@@ -1906,7 +1908,7 @@ async function startServices(): Promise<void> {
 		run('systemctl', ['enable', 'yoal-agent.service']);
 		run('systemctl', ['restart', 'yoal-agent.service']);
 		// A running studio moves to the new binary; a stopped one stays stopped.
-		run('systemctl', ['try-restart', STUDIO_UNIT, MAIL_UNIT], { allowFailure: true });
+		run('systemctl', ['try-restart', STUDIO_UNIT, MAIL_UNIT, AI_GATEWAY_UNIT], { allowFailure: true });
 		await waitFor('agent socket', () => existsSync(join(RUN_DIR, 'agent.sock')), 90_000);
 	}
 	if (!options.noAgent) {
@@ -2394,6 +2396,7 @@ async function joinWorker(join_: NonNullable<Options['join']>): Promise<void> {
 	writeFileSync(join(SYSTEMD_DIR, 'yoal-agent.service'), agentUnit({ optDir: OPT_DIR, etcDir: ETC_DIR, varDir: VAR_DIR, runDir: RUN_DIR }));
 	writeFileSync(join(SYSTEMD_DIR, STUDIO_UNIT), studioUnit({ optDir: OPT_DIR, runDir: RUN_DIR, socketGroup: 'caddy' }));
 	writeFileSync(join(SYSTEMD_DIR, MAIL_UNIT), mailUnit({ optDir: OPT_DIR, runDir: RUN_DIR, socketGroup: 'caddy' }));
+	writeFileSync(join(SYSTEMD_DIR, AI_GATEWAY_UNIT), aiGatewayUnit({ optDir: OPT_DIR, runDir: RUN_DIR, socketGroup: 'caddy' }));
 	writeFileSync(join(SYSTEMD_DIR, IDENTITY_UNIT), identityUnit({ optDir: OPT_DIR, runDir: RUN_DIR, socketGroup: 'caddy' }));
 	writeFileSync(join(SYSTEMD_DIR, IDENTITY_LITESTREAM_UNIT), identityLitestreamUnit());
 	ensureHelper({

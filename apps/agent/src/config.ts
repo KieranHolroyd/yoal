@@ -275,6 +275,15 @@ function parseContentDomain(value: string | undefined): string | null {
 	return domain;
 }
 
+/** `${dataDir}/node.json` for side processes (yoal-ai-gateway); null when absent or unreadable. */
+export function readNodeCredentials(dataDir: string): NodeFile | null {
+	try {
+		return readNodeFile(join(dataDir, 'node.json'));
+	} catch {
+		return null;
+	}
+}
+
 /** Read `${dataDir}/node.json` written by `yoal-agent join`. */
 function readNodeFile(path: string): NodeFile | null {
 	let text: string;

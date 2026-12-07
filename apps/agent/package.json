@@ -10,6 +10,7 @@
 		"build": "bun ../../scripts/build-executable.ts src/main.ts --outfile dist/yoal-agent"
 	},
 	"dependencies": {
+		"@yoal/ai-gateway": "workspace:*",
 		"@yoal/builder": "workspace:*",
 		"@yoal/contracts": "workspace:*",
 		"@yoal/identity": "workspace:*",

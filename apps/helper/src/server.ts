@@ -142,6 +142,10 @@ export interface HelperRuntime {
 	startMail?(): Promise<void>;
 	/** `systemctl stop yoal-mail.service`. */
 	stopMail?(): Promise<void>;
+	/** Write and `systemctl start yoal-ai-gateway.service` on ingress nodes (docs/AI.md §7.1). */
+	startAiGateway?(): Promise<void>;
+	/** `systemctl stop yoal-ai-gateway.service`. */
+	stopAiGateway?(): Promise<void>;
 	/** Copy the submission host's certificate from Caddy's storage for `yoal-mail`. */
 	copyMailTls?(host: string): Promise<{ found: boolean; changed: boolean }>;
 	/** `systemctl start/stop yoal-identity.service` (docs/IAM.md §11.2). Optional for older runtimes. */
@@ -486,6 +490,16 @@ export function createHandler(
 				const body = assertRecord(await readJson(request, maxBodyBytes), 'request');
 				if (!runtime.copyMailTls) return json({ error: 'not_supported' }, 501);
 				return json({ ok: true, ...(await runtime.copyMailTls(assertMailHost(body.host))) });
+			}
+
+			// --- AI gateway (docs/AI.md §7.1): one fixed unit on ingress nodes -------------------
+			if (path === '/v1/ai-gateway/start' || path === '/v1/ai-gateway/stop') {
+				if (method !== 'POST') return methodNotAllowed('POST');
+				assertNoVerbInput({ search: url.search, body: await readText(request, maxBodyBytes) });
+				const verb = path === '/v1/ai-gateway/start' ? runtime.startAiGateway : runtime.stopAiGateway;
+				if (!verb) return json({ error: 'not_supported' }, 501);
+				await verb.call(runtime);
+				return json({ ok: true });
 			}
 
 			// --- identity (docs/IAM.md §11.2): one fixed unit plus its Litestream companion ------

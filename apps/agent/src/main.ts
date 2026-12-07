@@ -41,7 +41,7 @@ import { ingressHealth, ingressHealthWord } from './ingress-health.ts';
 import { LameDuck } from './lame-duck.ts';
 import { OfflineDrill } from './offline-drill.ts';
 import { buildCaddyConfig, isProductionRoute, tlsSubjects } from './caddy-config.ts';
-import { loadConfig, splitIngressListen, type AgentConfig } from './config.ts';
+import { loadConfig, readNodeCredentials, splitIngressListen, type AgentConfig } from './config.ts';
 import { controlSocketFetch } from './control-socket.ts';
 import { DatabaseBackupRunner } from './database-backups.ts';
 import { AppVolumeRunner } from './app-volumes.ts';
@@ -183,7 +183,8 @@ class AgentRuntime {
 	private readonly mail: MailBridge;
 	/** User pools (IAM.md §11.2): runs yoal-identity when this node is the identity node. */
 	private readonly poolIdentity: IdentityBridge;
-	private readonly aiGatewaySync = new AiGatewayConfigSync();
+	/** AI gateway (docs/AI.md §7.1): writes its state file and runs yoal-ai-gateway on ingress nodes. */
+	private readonly aiGatewaySync: AiGatewayConfigSync;
 	private readonly workloads: WorkloadRuntime;
 	/** Workload JWT delivery and the loopback metadata endpoint (IAM.md I18). */
 	private readonly identity: WorkloadIdentityBroker;
@@ -387,6 +388,7 @@ class AgentRuntime {
 			helper: this.helper,
 			log,
 		});
+		this.aiGatewaySync = new AiGatewayConfigSync({ helper: this.helper, log });
 		this.poolIdentity = new IdentityBridge({
 			socketPath: process.env.YOAL_IDENTITY_SOCKET?.trim() || '/run/yoal/identity.sock',
 			helper: this.helper,
@@ -667,6 +669,9 @@ class AgentRuntime {
 				this.applyConsole(cached.state.containerConsole);
 				this.mail.apply(cached.state.mail);
 				this.poolIdentity.apply(cached.state.identity);
+				await this.aiGatewaySync.apply(cached.state.aiGateway).catch((err) => {
+					log('warn', `Could not write AI gateway state: ${errorText(err)}`);
+				});
 				log('info', `Loaded cached desired state v${cached.state.version}`);
 			}
 		}
@@ -1000,11 +1005,9 @@ class AgentRuntime {
 		this.applyConsole(state.containerConsole);
 		this.mail.apply(state.mail);
 		this.poolIdentity.apply(state.identity);
-		if (state.aiGateway) {
-			await this.aiGatewaySync.sync(state.aiGateway).catch((err) => {
-				log('warn', `Could not write AI gateway state: ${errorText(err)}`);
-			});
-		}
+		await this.aiGatewaySync.apply(state.aiGateway).catch((err) => {
+			log('warn', `Could not write AI gateway state: ${errorText(err)}`);
+		});
 		await this.syncIngressSecrets(state);
 		try {
 			await this.store.write(state, etagHeader);
@@ -2655,6 +2658,22 @@ async function runJoinCli(args: string[]): Promise<void> {
 	console.error(`Wrote ${nodeFilePath(options.dataDir)}`);
 }
 
+/**
+ * `yoal-agent ai-gateway`: the node token comes from the environment or `node.json` (joined
+ * workers), and on the edge node control-plane calls go over its unix socket (D105).
+ */
+async function runAiGatewayEntry(): Promise<void> {
+	const env = process.env;
+	const dataDir = (env.YOAL_DATA_DIR?.trim() || '/var/lib/yoal/agent').replace(/\/+$/, '') || '/';
+	const node = readNodeCredentials(dataDir);
+	const nodeToken = env.YOAL_NODE_TOKEN?.trim() || node?.token || undefined;
+	const controlUrl = env.YOAL_CONTROL_URL?.trim() || node?.controlUrl;
+	const controlSocket = env.YOAL_CONTROL_SOCKET?.trim();
+	const fetchFn = controlUrl && controlSocket ? controlSocketFetch(globalThis.fetch, controlUrl, controlSocket) : undefined;
+	const { runAiGatewayProcess } = await import('@yoal/ai-gateway/process');
+	await runAiGatewayProcess({ nodeToken, fetchFn });
+}
+
 async function main(): Promise<void> {
 	const config = loadConfig();
 	// Edge node: reach the control plane on its socket, never through our own Caddy (D105).
@@ -2682,6 +2701,13 @@ if (import.meta.main) {
 		const { runIdentityProcess } = await import('@yoal/identity/process');
 		await runIdentityProcess().catch((error: unknown) => {
 			console.error(`[yoal-agent identity] fatal: ${errorText(error)}`);
+			process.exit(1);
+		});
+	} else if (subcommand('ai-gateway') >= 0) {
+		// The OpenAI-compatible inference gateway (docs/AI.md §7.1), run by yoal-ai-gateway.service
+		// on ingress nodes in its own cgroup. It reads only the node token and control-plane address.
+		await runAiGatewayEntry().catch((error: unknown) => {
+			console.error(`[yoal-agent ai-gateway] fatal: ${errorText(error)}`);
 			process.exit(1);
 		});
 	} else if (subcommand('studio') >= 0) {

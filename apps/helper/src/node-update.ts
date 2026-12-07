@@ -445,10 +445,10 @@ async function tarExtract(archive: string, dest: string): Promise<void> {
 
 /**
  * The `systemctl --no-block` restarts after a swap, shared by the verb and the rollback guard. The
- * builder, studio and mail run the agent binary too, but only where they are enabled.
+ * builder, studio, mail and AI gateway run the agent binary too, but only where they are enabled.
  */
 export const NODE_RESTARTS: readonly (readonly string[])[] = [
-	['try-restart', 'yoal-builder.service', 'yoal-studio.service', 'yoal-mail.service'],
+	['try-restart', 'yoal-builder.service', 'yoal-studio.service', 'yoal-mail.service', 'yoal-ai-gateway.service'],
 	['restart', 'yoal-agent.service', 'yoal-helper.service'],
 ];
 
