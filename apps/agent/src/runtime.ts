@@ -1,5 +1,5 @@
 import { promises as fs } from 'node:fs';
-import { databaseCapabilities, functionIsPython } from '@yoal/contracts';
+import { AI_SERVER_UNIT_REVISION, databaseCapabilities, functionIsPython } from '@yoal/contracts';
 import type {
 	BrokerEngine,
 	DatabaseEngine,
@@ -1445,10 +1445,12 @@ export function workloadFingerprint(workload: WorkloadDesired): string {
 			: {}),
 		// Only present for brokers; the store cap is written into the rendered config.
 		...(workload.broker ? { broker: workload.broker } : {}),
-		// AI model servers: engine, manifestHash, args and env are rendered into the unit.
+		// AI model servers: engine, manifestHash, args and env are rendered into the unit, and the
+		// template revision rolls a changed unit out to running servers on upgrade.
 		...(workload.aiServer
 			? {
 					aiServer: {
+						unitRevision: AI_SERVER_UNIT_REVISION,
 						engine: workload.aiServer.engine,
 						engineVersion: workload.aiServer.engineVersion,
 						modelName: workload.aiServer.modelName,

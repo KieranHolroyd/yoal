@@ -1575,6 +1575,14 @@ export function renderBrokerUnit(options: {
 /** Seconds `podman stop` gives an AI server to exit on SIGTERM before SIGKILL. */
 const AI_SERVER_STOP_TIMEOUT_SECONDS = 30;
 
+/**
+ * Revision of `renderAiServerUnit`'s output. Keep in step with `AI_SERVER_UNIT_REVISION` in
+ * `@yoal/contracts`, which the agent puts in the workload fingerprint so a changed template is
+ * re-applied to running servers on upgrade; the helper does not depend on that package, so a unit
+ * test pins the rendered unit to this number and an agent test checks the two agree.
+ */
+export const AI_SERVER_UNIT_REVISION = 2;
+
 export function renderAiServerUnit(options: {
 	workload: WorkloadDesired;
 	image: string;

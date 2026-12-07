@@ -16,6 +16,17 @@ export const AI_SERVERS_CAPABILITY = 'ai-servers';
 export const AI_SERVER_PORT_MIN = 14800;
 export const AI_SERVER_PORT_MAX = 14999;
 
+/**
+ * Revision of the AI server Quadlet template (`renderAiServerUnit` in apps/helper). The agent puts
+ * it in the workload fingerprint, so a release that changes the template re-applies every running
+ * AI server once and the new unit takes effect on its own, instead of waiting for the next deploy
+ * of each server. Bump it with every template change, here and in the helper's copy in
+ * apps/helper/src/units.ts; the helper's unit test pins the rendered output to that number.
+ *
+ * 1: initial template. 2: `RunInit=true` and a 30 s stop timeout (SIGTERM stops cleanly).
+ */
+export const AI_SERVER_UNIT_REVISION = 2;
+
 export const aiTasks = [
 	'chat',
 	'embed',

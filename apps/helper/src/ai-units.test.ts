@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import {
 	AI_INTERNAL_NETWORK,
 	AI_MODELS_ROOT,
 	parseWorkload,
 } from './validate.ts';
-import { renderContainerUnit, renderNetworkUnit } from './units.ts';
+import { AI_SERVER_UNIT_REVISION, renderContainerUnit, renderNetworkUnit } from './units.ts';
 import { aiGatewayUnit } from '../../../scripts/systemd/ai-gateway.ts';
 
 const validManifestHash = 'e'.repeat(64);
@@ -44,6 +45,23 @@ function sampleWorkload(overrides: Record<string, unknown> = {}) {
 }
 
 describe('Helper AI server validation & Quadlet rendering (AI8)', () => {
+	test('the rendered template is pinned to AI_SERVER_UNIT_REVISION', () => {
+		// Running AI servers only pick up a template change when the agent's fingerprint moves, and
+		// the fingerprint carries AI_SERVER_UNIT_REVISION. If this fails, you changed the template:
+		// bump AI_SERVER_UNIT_REVISION here (units.ts) and in packages/contracts/src/ai.ts, then
+		// update both values below.
+		const workload = parseWorkload(sampleWorkload());
+		const unit = renderContainerUnit({
+			workload,
+			image: workload.image!,
+			envFile: '/run/yoal/workloads/ais_0123456789abcdef/env',
+			dataDir: '/var/lib/yoal/workloads/ais_0123456789abcdef',
+			secretsDir: null,
+		});
+		const hash = createHash('sha256').update(unit).digest('hex');
+		expect({ revision: AI_SERVER_UNIT_REVISION, hash }).toEqual({ revision: 2, hash: 'dda1c1746eef0bb506df02ef8a561b8e3ca36c80fd349785a431746c7d7ea40f' });
+	});
+
 	test('renders read-only, UserNS=auto, internal no-egress network and read-only weights mount', () => {
 		const workload = parseWorkload(sampleWorkload());
 		const unit = renderContainerUnit({
