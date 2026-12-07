@@ -9,7 +9,7 @@ The Logs Explorer is where you read logs in Yoal: app output, builds, scheduled 
 
 Open **Logs** in the sidebar to search everything you can read across the organisation. Every resource page also has the Explorer built in, locked to that resource: a project's or function's **Logs** tab, a deployment, a build, a database, storage instance, broker, Kubernetes cluster or pod, and a pipeline job (which keeps its step grouping). The locked views start with a sensible query, for example a project's tab shows runtime and system lines without build or job output.
 
-Reading logs needs the `logs:read` permission. Every built-in role has it, and it can also be granted for a single database, storage instance, broker, Kubernetes cluster or pipeline repository. Pipe stages, **Compare** and **Why?** also need `logs:query`, which every built-in role that reads logs has; it exists so that an API key can be limited to plain searches. A scope you cannot read is simply left out of the results.
+Reading logs needs the `logs:read` permission. Every built-in role has it, and it can also be granted for a single database, storage instance, broker, AI server, Kubernetes cluster or pipeline repository. Pipe stages, **Compare** and **Why?** also need `logs:query`, which every built-in role that reads logs has; it exists so that an API key can be limited to plain searches. A scope you cannot read is simply left out of the results.
 
 ## What is collected
 
@@ -22,7 +22,9 @@ Reading logs needs the `logs:read` permission. Every built-in role has it, and i
 | Kubernetes | The cluster | Cluster lifecycle lines and pod logs. |
 | Edge requests | The project that serves the host | Every request that did not return 2xx or 3xx, plus a 10% sample of the rest, with `source:access`. |
 | OpenTelemetry logs from your app | The project | Structured records with attributes and trace ids. See [sending structured logs](#sending-structured-logs-from-your-app). |
-| Yoal's own services | `platform` scopes | The agent, helper, control plane, Caddy, mail, ClickHouse, registry, builder and Litestream on each node. Platform admins only, and every read is audited. |
+| AI model servers | The server (`ai:<server>`) | The engine's output, why the node could not start it (weights fetch, unit failure, not answering yet) and failed gateway requests to it. |
+| AI gateway | `ai:gateway` | Every failed request to a shared model or a provider, or refused before it reached a model, with the error code and message but never the prompt. Successful requests and request bodies only when an AI policy turns on `metadata` or `full` logging. |
+| Yoal's own services | `platform` scopes | The agent, helper, control plane, Caddy, mail, ClickHouse, registry, builder, Litestream and AI gateway on each node. Platform admins only, and every read is audited. |
 
 Each record has a time, a scope (the project or service it belongs to), a stream inside the scope (a deployment, build, job run, pipeline step, pod or unit), a source, a severity (`trace`, `debug`, `info`, `warn`, `error` or `fatal`), the message, and any attributes parsed from it. A line that is a JSON object, or `key=value` pairs, has its fields turned into attributes you can filter and group by, and its `msg`, `message`, `event` or `error` field becomes the message.
 

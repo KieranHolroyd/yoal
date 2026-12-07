@@ -20,6 +20,7 @@ export const PLATFORM_LOG_UNITS: Readonly<Record<string, readonly string[]>> = O
 	'yoal-clickhouse': ['yoal-clickhouse.service'],
 	'yoal-registry': ['yoal-workload-reg_*.service'],
 	'yoal-litestream': ['yoal-litestream.service'],
+	'yoal-ai-gateway': ['yoal-ai-gateway.service'],
 });
 
 /** The journalctl `-u` matches for a key, or null when the key is not on the allow-list. */

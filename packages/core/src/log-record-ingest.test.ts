@@ -208,3 +208,101 @@ describe('LogService.appendRecords', () => {
 		expect(rows("stream = 'site:stray.example.org'")).toEqual([expect.objectContaining({ org_id: PLATFORM_LOG_ORG_ID, scope_kind: 'edge', scope_id: other })]);
 	});
 });
+
+describe('AI logs (docs/AI.md §10, §7.8)', () => {
+	function addAiServer(id: string, orgId: string | null, nodeId: string, name: string): void {
+		opened.sqlite.run(
+			`INSERT INTO ai_servers (id, scope, org_id, project_id, name, model_id, engine, engine_version, node_id, memory_mb, device_json, idle_json, limits_json, direct_json, status, created_at, updated_at)
+			 VALUES (?, ?, ?, NULL, ?, 'aim_1', 'llama.cpp', 'b6000', ?, 2048, '{}', '{}', '{}', '{}', 'starting', ?, ?)`,
+			[id, orgId ? 'dedicated' : 'shared', orgId, name, nodeId, clock, clock],
+		);
+	}
+	// The auth tables are the control plane's; a minimal one is enough to tell a live org from a gone one.
+	const ensureOrg = () => {
+		opened.sqlite.run('CREATE TABLE IF NOT EXISTS organization (id TEXT PRIMARY KEY, name TEXT, slug TEXT, createdAt TEXT)');
+		opened.sqlite.run("INSERT OR IGNORE INTO organization (id, name, slug, createdAt) VALUES ('org_1', 'Acme', 'acme', 'x')");
+	};
+
+	test("a model server's output lands in its ai scope, only from its node", () => {
+		ensureOrg();
+		const nodeId = joinNode('ai-worker');
+		addAiServer('ais_logs1', 'org_1', nodeId, 'chat');
+		const stored = core.logs.appendRuntime(nodeId, {
+			workloadId: 'ais_logs1',
+			lines: [
+				{ ts: clock - 10, stream: 'stderr', level: 'error', message: 'Error: initializing image: pull access denied (403)' },
+				{ ts: clock - 5, stream: 'stdout', level: 'info', message: 'server listening on 0.0.0.0:8080' },
+			],
+		});
+		expect(stored).toBe(2);
+		const lines = rows("scope_kind = 'ai' AND scope_id = ?", 'ais_logs1');
+		expect(lines).toHaveLength(2);
+		expect(lines[0]).toMatchObject({ org_id: 'org_1', stream: 'server', source: 'runtime', channel: 'stderr', severity_number: 17, node_id: nodeId });
+		expect(JSON.parse(String(lines[0]!.resource))['ai.server']).toBe('chat');
+
+		// The agent's lifecycle lines use the same target.
+		expect(
+			core.logs.appendRecords(
+				nodeId,
+				batch({
+					target: { kind: 'workload', workloadId: 'ais_logs1' },
+					records: [{ ts: clock, source: 'system', channel: 'system', severityNumber: 17, body: 'The model server could not start: weights' }],
+				}),
+			),
+		).toEqual({ stored: 1 });
+		expect(rows("scope_kind = 'ai' AND scope_id = ? AND source = 'system'", 'ais_logs1')).toHaveLength(1);
+
+		const other = joinNode('ai-other');
+		expect(failure(() => core.logs.appendRuntime(other, { workloadId: 'ais_logs1', lines: [{ ts: clock, stream: 'stdout', level: 'info', message: 'x' }] }))).toMatchObject({ status: 403 });
+		// A server removed between the read and the POST is an empty drain.
+		expect(core.logs.appendRuntime(nodeId, { workloadId: 'ais_gone', lines: [{ ts: clock, stream: 'stdout', level: 'info', message: 'x' }] })).toBe(0);
+	});
+
+	test("a shared server's output is platform-only", () => {
+		const nodeId = joinNode('ai-shared-node');
+		addAiServer('ais_shared1', null, nodeId, 'nsfw');
+		core.logs.appendRuntime(nodeId, { workloadId: 'ais_shared1', lines: [{ ts: clock, stream: 'stderr', level: 'error', message: 'onnx load failed' }] });
+		const [row] = rows("stream = 'ai-server:ais_shared1'");
+		expect(row).toMatchObject({ org_id: PLATFORM_LOG_ORG_ID, scope_kind: 'platform', scope_id: nodeId });
+		expect(rows("scope_kind = 'ai' AND scope_id = 'ais_shared1'")).toEqual([]);
+	});
+
+	test('gateway lines: ingress only, dedicated server scope or the org scope', () => {
+		ensureOrg();
+		const edge = core.ingressSet.nodes()[0]!;
+		const worker = joinNode('ai-not-ingress');
+		addAiServer('ais_gw1', 'org_1', worker, 'gw-chat');
+		addAiServer('ais_gw_shared', null, worker, 'gw-shared');
+		const line = { ts: clock, source: 'access' as const, severityNumber: 17, body: 'POST /v1/chat/completions 502 model_unavailable', requestId: 'req_1' };
+		const post = (nodeId: string, target: { orgId: string; serverId?: string }) =>
+			core.logs.appendRecords(nodeId, batch({ target: { kind: 'ai', ...target }, records: [line] }));
+
+		expect(failure(() => post(worker, { orgId: 'org_1' }))).toMatchObject({ status: 403 });
+		expect(post(edge, { orgId: 'org_1', serverId: 'ais_gw1' })).toEqual({ stored: 1 });
+		expect(rows("scope_kind = 'ai' AND scope_id = 'ais_gw1'")[0]).toMatchObject({ org_id: 'org_1', stream: 'gateway', source: 'access', request_id: 'req_1' });
+		// A shared server, or a server of another org, falls back to the caller's org scope.
+		expect(post(edge, { orgId: 'org_1', serverId: 'ais_gw_shared' })).toEqual({ stored: 1 });
+		expect(post(edge, { orgId: 'org_1' })).toEqual({ stored: 1 });
+		expect(rows("scope_kind = 'ai' AND scope_id = 'org_1'")).toHaveLength(2);
+		// An org that does not exist stores nothing.
+		expect(post(edge, { orgId: 'org_gone' })).toEqual({ stored: 0 });
+	});
+
+	test('the Explorer lists and reads AI scopes for the org', async () => {
+		ensureOrg();
+		const scopes = core.logExplorer.readableScopes(principal).filter((scope) => scope.kind === 'ai');
+		expect(scopes.map((scope) => `${scope.id}=${scope.name}`)).toEqual(
+			expect.arrayContaining(['org_1=gateway', 'ais_logs1=chat', 'ais_gw1=gw-chat']),
+		);
+		expect(scopes.some((scope) => scope.id === 'ais_shared1')).toBe(false);
+		const result = await core.logExplorer.search(principal, {
+			scopes: [{ kind: 'ai', id: 'ais_logs1' }],
+			from: clock - 60_000,
+			to: clock + 60_000,
+		});
+		expect(result.records.map((record) => record.body)).toEqual(
+			expect.arrayContaining(['Error: initializing image: pull access denied (403)', 'server listening on 0.0.0.0:8080']),
+		);
+		expect(result.records[0]!.scopeName).toBe('chat');
+	});
+});

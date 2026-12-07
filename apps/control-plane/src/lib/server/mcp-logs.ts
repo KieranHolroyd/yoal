@@ -70,7 +70,8 @@ const SCOPE_PREFIXES: Readonly<Record<string, LogScopeKind>> = {
 	pipeline: 'pipeline',
 	function: 'function',
 	platform: 'platform',
-	edge: 'edge'
+	edge: 'edge',
+	ai: 'ai'
 };
 
 const SHORT_PREFIX: Readonly<Record<LogScopeKind, string>> = {
@@ -82,7 +83,8 @@ const SHORT_PREFIX: Readonly<Record<LogScopeKind, string>> = {
 	pipeline: 'pipeline:',
 	function: 'function:',
 	edge: 'edge:',
-	platform: 'platform:'
+	platform: 'platform:',
+	ai: 'ai:'
 };
 
 /**

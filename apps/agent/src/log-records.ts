@@ -124,6 +124,8 @@ export function nodeLogTargetKey(target: NodeLogTarget): string {
 			return `workload:${target.workloadId}`;
 		case 'platform':
 			return `platform:${target.unit}`;
+		case 'ai':
+			return `ai:${target.orgId}:${target.serverId ?? ''}`;
 	}
 }
 

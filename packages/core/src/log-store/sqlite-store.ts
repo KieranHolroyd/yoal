@@ -660,6 +660,9 @@ const NAME_LOOKUPS: Partial<Record<LogScopeKind, string>> = {
 	pipeline: 'SELECT id, name FROM pipeline_repositories WHERE id IN',
 	platform: 'SELECT id, name FROM nodes WHERE id IN',
 	edge: 'SELECT id, name FROM nodes WHERE id IN',
+	// `ai:<ais_…>` is a model server (docs/AI.md §10); an org's `ai:<orgId>` gateway scope is named
+	// by `readableScopes`, which every tenant read goes through.
+	ai: 'SELECT id, name FROM ai_servers WHERE id IN',
 };
 
 /** Display names for scopes (`scopeName`), one query per kind. */

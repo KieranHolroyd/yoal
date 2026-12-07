@@ -22,6 +22,7 @@ export const LOG_SCOPE_KINDS = [
 	'function',
 	'edge',
 	'platform',
+	'ai',
 ] as const;
 export type LogScopeKindView = (typeof LOG_SCOPE_KINDS)[number];
 
@@ -123,6 +124,7 @@ export const SCOPE_PREFIXES: Readonly<Record<string, LogScopeKindView>> = {
 	function: 'function',
 	platform: 'platform',
 	edge: 'edge',
+	ai: 'ai',
 };
 
 /** The short form `yoal logs` prints and accepts for a kind. */
@@ -136,6 +138,7 @@ const SHORT_PREFIX: Readonly<Record<LogScopeKindView, string>> = {
 	function: 'function:',
 	edge: 'edge:',
 	platform: 'platform:',
+	ai: 'ai:',
 };
 
 export interface ScopeArg {

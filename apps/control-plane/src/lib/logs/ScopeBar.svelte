@@ -43,7 +43,8 @@
 		pipeline: 'Pipeline',
 		function: 'Function',
 		edge: 'Edge',
-		platform: 'Platform'
+		platform: 'Platform',
+		ai: 'AI'
 	};
 
 	function nameOf(scope: LogScopeRef): string {

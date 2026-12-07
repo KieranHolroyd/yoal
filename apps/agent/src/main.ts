@@ -30,6 +30,7 @@ import {
 	type WorkloadDesired,
 	INGRESS_SET_CAPABILITY,
 	HA_EPOCH_CAPABILITY,
+	SEVERITY_NUMBER,
 	DB_MEMBER_SELF_FENCING_CAPABILITY,
 } from '@yoal/contracts';
 import type { TlsOptions } from '@yoal/site-config';
@@ -436,6 +437,20 @@ class AgentRuntime {
 				if (identity) this.identity.hold(workload.id, identity);
 			},
 			ensureIdentity: (workload, signal) => this.identity.refresh([workload], signal),
+			// docs/AI.md §10: lifecycle lines beside the model server's own output.
+			onAiServerEvent: (workload, level, message) =>
+				this.logRecords.add(
+					{ kind: 'workload', workloadId: workload.id },
+					{
+						ts: Date.now(),
+						source: 'system',
+						channel: 'system',
+						severityNumber: SEVERITY_NUMBER[level],
+						body: message,
+						attributes: {},
+						resource: {},
+					},
+				),
 			// docs/LOGS.md LP7: OTEL_* for process/container apps, never replacing the app's own.
 			...(config.otlpLogs
 				? {
@@ -2269,9 +2284,11 @@ class AgentRuntime {
 		return this.logsSecretValue;
 	}
 
-	/** Ship buffered access and OTLP records every 2 s, the live-tail floor (docs/LOGS.md §2). */
+	/**
+	 * Ship buffered access, OTLP and AI server lifecycle records every 2 s, the live-tail floor
+	 * (docs/LOGS.md §2). An empty pass sends nothing.
+	 */
 	private async logRecordsLoop(): Promise<void> {
-		if (!this.edgeRequestLogs && !this.otlpLogs) return;
 		let warned = false;
 		while (this.running) {
 			try {

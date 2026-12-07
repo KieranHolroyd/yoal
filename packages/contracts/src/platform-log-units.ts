@@ -18,6 +18,7 @@ export const PLATFORM_LOG_UNIT_NAMES = [
 	'yoal-clickhouse',
 	'yoal-registry',
 	'yoal-litestream',
+	'yoal-ai-gateway',
 ] as const;
 
 export type PlatformLogUnit = (typeof PLATFORM_LOG_UNIT_NAMES)[number];

@@ -1,6 +1,7 @@
 import { and, eq, or, sql } from 'drizzle-orm';
-import { databases, domains, logRecords, nodes, projects, storageInstances, workloadReplicas, workloads } from '@yoal/db';
+import { aiServers, databases, domains, logRecords, nodes, projects, storageInstances, workloadReplicas, workloads } from '@yoal/db';
 import {
+	isAiServerId,
 	isPlatformLogUnit,
 	parseWorkloadReplicaId,
 	SEVERITY_NUMBER,
@@ -75,6 +76,8 @@ export function normalizeLogHost(host: string): string {
  *   plane's own host, a stray Host header) goes to the posting node's own `edge` scope under
  *   `PLATFORM_LOG_ORG_ID`, which spoofs nothing.
  * - `platform`: `platform:<nodeId>` under `PLATFORM_LOG_ORG_ID`, stream `unit:<unit>`.
+ * - `ai`: the AI gateway's request lines (docs/AI.md §7.8), from an ingress node only (403
+ *   otherwise). The org's dedicated `serverId` → `ai:<serverId>`; anything else → `ai:<orgId>`.
  */
 export function resolveNodeLogTarget(ctx: CoreContext, nodeId: string, target: NodeLogBatch['target']): ResolvedLogTarget | null {
 	if (target.kind === 'platform') {
@@ -91,10 +94,101 @@ export function resolveNodeLogTarget(ctx: CoreContext, nodeId: string, target: N
 		};
 	}
 	if (target.kind === 'site') return resolveSite(ctx, nodeId, normalizeLogHost(target.host));
+	if (target.kind === 'ai') return resolveAiGateway(ctx, nodeId, target.orgId, target.serverId ?? null);
 	return resolveWorkload(ctx, nodeId, target.workloadId);
 }
 
+/** Stream of the gateway's lines inside an `ai` scope. */
+export const AI_GATEWAY_LOG_STREAM = 'gateway';
+
+/**
+ * The gateway authenticated the key, so it names the org; only a node that runs the gateway (the
+ * ingress set) may claim one. An org that no longer exists drops the batch. A server that is not
+ * the org's own dedicated one (a shared model, another org's id) falls back to the org scope, so a
+ * gateway can never write into a server another org reads.
+ */
+function resolveAiGateway(ctx: CoreContext, nodeId: string, orgId: string, serverId: string | null): ResolvedLogTarget | null {
+	if (!ctx.ingressSet.isIngress(nodeId)) throw new CoreError('forbidden', 'Only an ingress node runs the AI gateway.', 403);
+	if (!orgExists(ctx, orgId)) return null;
+	const server = serverId
+		? ctx.db
+				.select({ id: aiServers.id, orgId: aiServers.orgId, projectId: aiServers.projectId, name: aiServers.name })
+				.from(aiServers)
+				.where(eq(aiServers.id, serverId))
+				.get()
+		: undefined;
+	if (server && server.orgId === orgId)
+		return {
+			orgId,
+			scopeKind: 'ai',
+			scopeId: server.id,
+			stream: AI_GATEWAY_LOG_STREAM,
+			projectId: server.projectId,
+			deploymentId: null,
+			source: null,
+			resource: { 'service.name': 'yoal-ai-gateway', 'ai.server': server.name },
+		};
+	return {
+		orgId,
+		scopeKind: 'ai',
+		scopeId: orgId,
+		stream: AI_GATEWAY_LOG_STREAM,
+		projectId: null,
+		deploymentId: null,
+		source: null,
+		resource: { 'service.name': 'yoal-ai-gateway' },
+	};
+}
+
+/** True unless the auth tables say the org is gone (they may not exist yet on a fresh install). */
+function orgExists(ctx: CoreContext, orgId: string): boolean {
+	try {
+		return Boolean(ctx.sqlite.query<{ id: string }, [string]>('SELECT id FROM organization WHERE id = ?').get(orgId));
+	} catch {
+		return true;
+	}
+}
+
+/**
+ * A model server's own output and the agent's lifecycle lines for it (docs/AI.md §10). Only the
+ * node the server is placed on may post. A dedicated server's lines go to `ai:<id>` in its org; a
+ * shared (platform) server has no tenant, so its lines go to the node's `platform` scope under
+ * `PLATFORM_LOG_ORG_ID`, stream `ai-server:<id>`, which only platform admins read.
+ */
+function resolveAiServer(ctx: CoreContext, nodeId: string, serverId: string): ResolvedLogTarget | null {
+	const server = ctx.db.select().from(aiServers).where(eq(aiServers.id, serverId)).get();
+	if (!server) return null;
+	if (server.nodeId !== nodeId) throw new CoreError('forbidden', 'This AI server is placed on another node.', 403);
+	const resource = {
+		'service.name': `ai-${server.name}`,
+		'ai.server': server.name,
+		'ai.engine': `${server.engine} ${server.engineVersion}`,
+	};
+	if (!server.orgId)
+		return {
+			orgId: PLATFORM_LOG_ORG_ID,
+			scopeKind: 'platform',
+			scopeId: nodeId,
+			stream: `ai-server:${server.id}`,
+			projectId: null,
+			deploymentId: null,
+			source: null,
+			resource,
+		};
+	return {
+		orgId: server.orgId,
+		scopeKind: 'ai',
+		scopeId: server.id,
+		stream: 'server',
+		projectId: server.projectId,
+		deploymentId: null,
+		source: null,
+		resource,
+	};
+}
+
 function resolveWorkload(ctx: CoreContext, nodeId: string, id: string): ResolvedLogTarget | null {
+	if (isAiServerId(id)) return resolveAiServer(ctx, nodeId, id);
 	// Replicas (plan 21) post under `<id>-r<n>` and belong to the workload `<id>`.
 	const { workloadId, replica } = parseWorkloadReplicaId(id);
 	const workload = ctx.db.select().from(workloads).where(eq(workloads.id, workloadId)).get();

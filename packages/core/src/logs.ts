@@ -1,8 +1,10 @@
 import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { brokerLogEvents, brokers, builds, databases, k8sMachines, logEvents, projects, serviceLogEvents, storageInstances, workloads } from '@yoal/db';
 import {
+	isAiServerId,
 	levelForBuildLine,
 	parseLogLine,
+	severityNumberForLevel,
 	parseWorkloadReplicaId,
 	type BuildLogChunk,
 	type LogEventView,
@@ -227,6 +229,9 @@ export class LogService {
 	appendRuntime(nodeId: string, batch: RuntimeLogBatch): number {
 		// A job run's output (plan 09) is stored under its run, never mixed into the app's stream.
 		if (batch.jobRunId) return this.appendJobRun(nodeId, batch.jobRunId, batch);
+		// AI model servers (`ais_…`) are not in `workloads`: their output is stored as `ai` scope
+		// records (docs/AI.md §10), through the same resolver and guard as node record ingest.
+		if (isAiServerId(batch.workloadId)) return this.appendAiServerRuntime(nodeId, batch);
 		// Replicas (plan 21) drain under `<id>-r<n>` and belong to the workload `<id>`.
 		const { workloadId, replica } = parseWorkloadReplicaId(batch.workloadId);
 		const workload = this.ctx.db
@@ -273,6 +278,27 @@ export class LogService {
 		const rows = this.guard(projectScope(workload.orgId, workload.projectId), parsedRows, logEventAccess());
 		if (rows.length > 0) this.tracked('le', () => this.ctx.db.insert(logEvents).values(rows).run());
 		return rows.length;
+	}
+
+	private appendAiServerRuntime(nodeId: string, batch: RuntimeLogBatch): number {
+		if (batch.lines.length === 0) return 0;
+		const now = this.ctx.now();
+		return this.appendRecords(nodeId, {
+			target: { kind: 'workload', workloadId: batch.workloadId },
+			dropped: 0,
+			records: batch.lines.map((line) => {
+				const parsed = parseLogLine(line.message);
+				return {
+					ts: capLogTs(Number.isFinite(line.ts) ? Math.max(0, Number(line.ts)) : parsed.ts ?? now, now),
+					source: 'runtime' as const,
+					severityNumber: severityNumberForLevel(parsed.level ?? line.level),
+					body: parsed.message,
+					channel: line.stream,
+					attributes: {},
+					resource: {},
+				};
+			}),
+		}).stored;
 	}
 
 	/**

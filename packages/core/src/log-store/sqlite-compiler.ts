@@ -63,7 +63,8 @@ export const SCOPE_NAMES_SQL = `SELECT 'project' AS kind, id, slug AS name FROM 
   UNION ALL SELECT 'broker', id, name FROM brokers
   UNION ALL SELECT 'k8s', id, name FROM k8s_clusters
   UNION ALL SELECT 'pipeline', id, name FROM pipeline_repositories
-  UNION ALL SELECT 'platform', id, name FROM nodes`;
+  UNION ALL SELECT 'platform', id, name FROM nodes
+  UNION ALL SELECT 'ai', id, name FROM ai_servers`;
 
 /** Plain column expressions for built-ins (the rest need lookups or are ClickHouse-only). */
 const BUILTIN_COLUMN: Partial<Record<BuiltinLogField, string>> = {

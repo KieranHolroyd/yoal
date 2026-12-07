@@ -6,6 +6,7 @@
 	import MessageSquareIcon from '@lucide/svelte/icons/message-square';
 	import PlugIcon from '@lucide/svelte/icons/plug';
 	import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
+	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import Settings2Icon from '@lucide/svelte/icons/settings-2';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import UnplugIcon from '@lucide/svelte/icons/unplug';
@@ -22,6 +23,7 @@
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { askConfirm } from '#lib/confirm.svelte.js';
+	import LogExplorer from '#lib/logs/LogExplorer.svelte';
 	import { runAction } from '#lib/actions.js';
 	import Panel from '../../../_lib/Panel.svelte';
 	import { formatDateTime } from '../../../_lib/format.js';
@@ -141,7 +143,9 @@
 	{#if server.status === 'failed'}
 		<Notice tone="danger" title="The server failed">
 			{server.statusReason ??
-				'Its node reported a failure. Check the node agent’s log, then restart.'}
+				(server.scope === 'dedicated'
+					? 'Its node reported a failure. The logs below say why; fix that, then restart.'
+					: 'Its node reported a failure. A platform admin can read its output in the node’s platform logs.')}
 		</Notice>
 	{:else if busy}
 		<Notice tone="info" title={server.status === 'pulling' ? 'Fetching weights' : 'Starting'}>
@@ -293,6 +297,30 @@
 			</DetailList>
 		</Panel>
 	</div>
+
+	{#if server.scope === 'dedicated'}
+		<Panel
+			title="Logs"
+			icon={ScrollTextIcon}
+			description="The engine's output, why the node could not start it, and the gateway's failed requests to it."
+		>
+			<LogExplorer
+				scopes={[{ kind: 'ai', id: server.id }]}
+				locked
+				lockedLabel={server.name}
+				urlPrefix="log_"
+				order="oldest-first"
+				defaultLive
+				defaultTime={{ kind: 'relative', value: '24h' }}
+				facets={false}
+				modes={false}
+				defaultColumns={['time', 'level', 'stream']}
+				filename="ai-{server.name}"
+				canRead={data.canReadLogs}
+				emptyHint="Nothing yet. The node ships the engine's output every couple of seconds once the server starts; failed gateway requests to it show up here too."
+			/>
+		</Panel>
+	{/if}
 
 	{#if area.can.deleteServer}
 		<DangerZone>

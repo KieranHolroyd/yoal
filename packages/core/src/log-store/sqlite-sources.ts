@@ -181,7 +181,7 @@ FROM pipeline_log_lines t JOIN pipeline_jobs j ON j.id = t.job_id`,
 	{
 		tag: 'lr',
 		table: 'log_records',
-		scopeKinds: ['project', 'database', 'storage', 'broker', 'k8s', 'pipeline', 'function', 'edge', 'platform'],
+		scopeKinds: ['project', 'database', 'storage', 'broker', 'k8s', 'pipeline', 'function', 'edge', 'platform', 'ai'],
 		seqColumn: 't.seq',
 		tsColumn: 't.ts',
 		select: `SELECT 'lr' AS tag, t.seq AS seq, t.ts AS ts, t.observed_ts AS observed_ts, t.org_id AS org_id,

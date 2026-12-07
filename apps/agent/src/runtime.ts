@@ -107,6 +107,12 @@ export interface WorkloadRuntimeOptions {
 	 * names to add; a name already present is never replaced.
 	 */
 	extraEnv?: (workload: WorkloadDesired, env: Readonly<Record<string, string>>) => Record<string, string>;
+	/**
+	 * Lifecycle lines for AI model servers (docs/AI.md §10 "Logs"): why a server is not running
+	 * (weights fetch, unit failure, readiness) in words its owner can read next to its output.
+	 * The agent's own journal keeps its usual lines too.
+	 */
+	onAiServerEvent?: (workload: WorkloadDesired, level: 'info' | 'warn' | 'error', message: string) => void;
 }
 
 interface AppliedWorkload {
@@ -164,6 +170,9 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 	private readonly onIdentity: WorkloadRuntimeOptions['onIdentity'];
 	private readonly ensureIdentity: WorkloadRuntimeOptions['ensureIdentity'];
 	private readonly extraEnv: WorkloadRuntimeOptions['extraEnv'];
+	private readonly onAiServerEvent: WorkloadRuntimeOptions['onAiServerEvent'];
+	/** Last lifecycle line per AI server, so a failure retried every minute is said once. */
+	private readonly aiServerLastEvent = new Map<string, string>();
 
 	private readonly applied = new Map<string, AppliedWorkload>();
 	private readonly reports = new Map<string, WorkloadRuntimeReport>();
@@ -237,6 +246,7 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 		this.onIdentity = options.onIdentity;
 		this.ensureIdentity = options.ensureIdentity;
 		this.extraEnv = options.extraEnv;
+		this.onAiServerEvent = options.onAiServerEvent;
 		this.aiCache = new AiModelCache();
 	}
 
@@ -848,16 +858,25 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 				}
 				// Stopped or failed: fall through and apply again. A crash loop or an operator
 				// `systemctl stop` must recover on the next retry without a new deployment.
+				this.aiServerEvent(
+					workload,
+					'warn',
+					`The model server's unit is ${status.status} (${status.restarts} restarts); starting it again.`,
+				);
 			}
 
 			// Download and verify model weights on the host before starting the offline container (AI6).
 			if (workload.aiServer?.source) {
 				this.log('info', `Ensuring AI model cache for ${workload.id} (${workload.aiServer.modelName})`);
-				await this.aiCache.ensureCached(
-					workload.aiServer.manifestHash,
-					workload.aiServer.source,
-					workload.aiServer.taskManifest,
-				);
+				try {
+					await this.aiCache.ensureCached(
+						workload.aiServer.manifestHash,
+						workload.aiServer.source,
+						workload.aiServer.taskManifest,
+					);
+				} catch (error) {
+					throw new Error(`could not fetch the weights for ${workload.aiServer.modelName}: ${errorText(error)}`);
+				}
 			}
 
 			// Secret values exist only in this variable and the helper's runtime dir.
@@ -897,6 +916,11 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 			if (applied.status === 'failed') {
 				this.reports.set(id, reportFromStatus(applied));
 				this.log('error', `Workload ${id} (${workload.projectSlug}) failed to start`);
+				this.aiServerEvent(
+					workload,
+					'error',
+					'The model server failed to start. Its output above usually says why (image pull, out of memory, a bad engine option).',
+				);
 				return;
 			}
 
@@ -916,7 +940,13 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 			});
 			if (healthy) {
 				this.log('info', `Workload ${id} (${workload.projectSlug}) is running`);
+				this.aiServerEvent(workload, 'info', `The model server is running and answers ${workload.readinessPath ?? workload.healthPath}.`);
 			} else if (workload.ingress !== 'none') {
+				this.aiServerEvent(
+					workload,
+					'warn',
+					`The model server started but does not answer ${workload.readinessPath ?? workload.healthPath} yet (large models can take minutes to load).`,
+				);
 				this.log(
 					'warn',
 					`Workload ${id} (${workload.projectSlug}) did not answer ${workload.database || workload.broker ? `on 127.0.0.1:${workload.port}` : workload.objectStorage ? STORAGE_HEALTH_PATH : (workload.readinessPath ?? workload.healthPath)} yet; reporting starting`,
@@ -929,6 +959,19 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 				restarts,
 			});
 			this.log('error', `Workload ${id} (${workload.projectSlug}) failed: ${errorText(error)}`);
+			this.aiServerEvent(workload, 'error', `The model server could not start: ${errorText(error)}`);
+		}
+	}
+
+	/** One lifecycle line for an AI server, unless it repeats the last one (retries every minute). */
+	private aiServerEvent(workload: WorkloadDesired, level: 'info' | 'warn' | 'error', message: string): void {
+		if (!workload.aiServer || !this.onAiServerEvent) return;
+		if (this.aiServerLastEvent.get(workload.id) === message) return;
+		this.aiServerLastEvent.set(workload.id, message);
+		try {
+			this.onAiServerEvent(workload, level, message);
+		} catch {
+			// A log hook never fails an apply.
 		}
 	}
 

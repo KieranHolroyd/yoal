@@ -546,6 +546,42 @@ OpenAI-shaped errors (`{error: {message, type, code}}`) with Yoal codes: `model_
 `budget_exhausted`, `moderation_blocked`, `request_too_large`. Every response carries `x-yoal-request-id` and
 `x-yoal-copy` (copy id, not node name; node names are not shown to org members, CAPACITY §10.5).
 
+### 7.8 Logs (D294)
+
+**Built 2026-12-07.** Three kinds of line say why AI did not work, all in the Logs Explorer under the `ai` scope
+kind (docs/LOGS.md §5):
+
+| Lines | Scope | Who writes them |
+|---|---|---|
+| A model server's stdout and stderr: engine start-up, image pull errors, out-of-memory kills | `ai:<ais_…>` (stream `server`) | The agent drains the unit's journal like any workload; the control plane stores `ais_` ids as records instead of dropping them |
+| Why the node could not start it: weights fetch failed, unit failed, readiness not answering yet, running | `ai:<ais_…>` (source `system`) | The agent, once per change (a failure retried every minute is said once) |
+| Gateway request lines | `ai:<ais_…>` (stream `gateway`) when the request reached that org's dedicated server, else `ai:<orgId>` (named `gateway`) | `yoal-ai-gateway`, posted every 2 s to `POST /api/agent/log-records` with target `{kind: 'ai', orgId, serverId?}`; only an ingress node may post one |
+
+**What a request line holds.** Source `access`, severity from the status (5xx error, 4xx warn), body
+`POST /v1/chat/completions 502 model_unavailable 1234ms model=<route>: <message>`, and attributes `http.method`,
+`http.route`, `http.status`, `duration_ms`, `ai.model`, `ai.route`, `ai.task`, `ai.server`, `ai.provider`, `ai.copy`,
+`ai.key`, `ai.project`, `ai.direct`, `error.code`, `error.message` (the gateway's or the engine's error message),
+`ai.upstream_error` (a connection error or timeout) and `ai.fallbacks` (`route:status` of targets that failed before
+a fallback answered). The request id is the `x-yoal-request-id` header.
+
+**Policy.** Every failed request (4xx and 5xx) is shipped, with metadata only, whatever the policy says: failures
+are what an org needs to debug, and they carry no prompt. Successful requests are shipped only under `logging:
+metadata` or `full` (§7.6), and the request body (attribute `ai.request`, cut to 4 KB) only under `full`. Requests
+refused before the key is known (401) have no org and are not shipped.
+
+**Operator journal.** The gateway writes one JSON object per line to journald, which the platform unit drain ships
+as `unit:yoal-ai-gateway` on the node's `platform` scope (platform admins only): `request_failed` (every 5xx, with
+org, route, server, copy, code, message and upstream error), `upstream_failed` (an engine or provider call threw;
+the copy is ejected for 30 s), `wake_request_failed`, `wake_timeout`, `state_invalid` (the agent's state file did not
+parse; the gateway keeps serving the last good one), `state_loaded`, `usage_flush_failed` and `log_flush_failed`.
+These lines never hold request bodies, prompts or keys. A **shared** model server's own output also goes to the
+platform scope (stream `ai-server:<id>`), because it has no tenant.
+
+**Where to look.** AI → Logs shows the org's gateway lines and every dedicated server together; each server page
+has its own Logs panel; `yoal logs ai:<server>` and `yoal logs ai:gateway` read the same scopes. Reading needs
+`logs:read` on the server (by its own grant or its project's) or, for `ai:gateway`, on the org together with
+`ai:read`.
+
 ---
 
 ## 8. Direct access
@@ -662,7 +698,7 @@ the sandboxed `yoal-tasks` container alongside detection, never inside the gatew
 | **Assistant** | Provider `yoal` = a shared model or an org's alias through the gateway, so an install with a GPU needs no outside LLM. |
 | **Registry** | `yoal-tasks` and `yoal-tasks-docling` images published to public GHCR packages by `.github/workflows/yoal-tasks-images.yml` (immutable tags; the tag is the engine's `defaultVersion`, and each image is smoke-tested under the helper's sandbox first); optional org-uploaded OCI model artifacts in N5 (§5.4). Model containers run with a read-only root, a `noexec` `/tmp` and `UserNS=auto`, so the agent makes the weight cache world-readable (0755/0644) and `yoal-tasks` loads espeak-ng in place instead of from a `/tmp` copy. |
 | **Events and queues** | AI actions on storage rules (§9.4). |
-| **Logs** | Gateway access lines (metadata only by default) and model server stdout into Logs Explorer; `full` logging per policy. |
+| **Logs** | Built (§7.8, D294): failed gateway requests always (metadata only), successful ones and bodies per policy, model server output and the agent's start-up lines, all under the `ai` scope; operator lines in `unit:yoal-ai-gateway`. |
 | **Metrics and alerts** | Per server: queue depth, KV-cache use, tokens/s, TTFT, cold starts, OOMs. Alerts: `ai_server_failing`, `ai_gpu_missing` (from CAPACITY), `ai_queue_saturated`, `ai_budget_near` (80% of a budget). |
 | **Templates** | Later: an Open WebUI template wired to the org's AI key, as a demo and a chat UI for teams. |
 | **Kubernetes** | None. Tenant clusters that want KServe/llm-d use a dedicated GPU node through CAPACITY. |

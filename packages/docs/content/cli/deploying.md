@@ -522,6 +522,8 @@ With no scope, `yoal logs` reads everything you may read. Scopes:
 | `function:<project>` | A function project. |
 | `platform:<node>` | A node's platform services. Platform admins only. |
 | `edge:<node>` | Edge requests for hosts no project serves. Platform admins only. |
+| `ai:<server>` | An AI model server: its output, start-up failures and failed gateway requests to it. |
+| `ai:gateway` | The org's other AI gateway lines: failed requests to shared models and providers, and requests refused before reaching a model. |
 
 | Flag | Description |
 | --- | --- |

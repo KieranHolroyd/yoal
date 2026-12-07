@@ -53,6 +53,7 @@ import {
 } from './log-store/sqlite-store.ts';
 import { LogTailBus, type LogTailSubscription } from './log-tail-bus.ts';
 import { effectiveRuntime } from './runtime-tier.ts';
+import { featureEnabled } from './config.ts';
 
 /**
  * The Logs Explorer service (docs/LOGS.md §6–§7, §10.5). Every surface (REST, SSE, CLI, MCP, the
@@ -218,6 +219,40 @@ export class LogExplorerService {
 				if (!can({ type: resource.type, id: row.id })) continue;
 				out.push({ kind: resource.kind, id: row.id, name: row.name, parent: null, deleted: row.deleted_at !== null });
 			}
+		}
+		out.push(...this.readableAiScopes(principal, permissions));
+		return out;
+	}
+
+	/**
+	 * AI scopes (docs/AI.md §10): `ai:<orgId>` for the org's gateway lines (with `ai:read` on the
+	 * org) and `ai:<ais_…>` per dedicated server the caller may read logs of, by the server's own
+	 * grant or its project's. Shared servers log to platform scopes, never here.
+	 */
+	private readableAiScopes(principal: Principal, permissions: readonly Permission[]): LogScopeEntry[] {
+		const orgId = principal.orgId;
+		const out: LogScopeEntry[] = [];
+		const orgWide = permissions.every((permission) => this.ctx.iam.can(principal, permission, { type: 'org' }));
+		if (orgWide && this.ctx.iam.can(principal, 'ai:read', { type: 'org' })) {
+			const anyLines = this.ctx.sqlite
+				.query<{ n: number }, [string]>("SELECT 1 AS n FROM log_records WHERE scope_kind = 'ai' AND scope_id = ? LIMIT 1")
+				.get(orgId);
+			if (anyLines || featureEnabled(this.ctx.config, 'AI'))
+				out.push({ kind: 'ai', id: orgId, name: 'gateway', parent: null, deleted: false });
+		}
+		const servers = this.ctx.sqlite
+			.query<{ id: string; name: string; project_id: string | null; deleted_at: number | null }, [string]>(
+				"SELECT id, name, project_id, deleted_at FROM ai_servers WHERE org_id = ? AND scope = 'dedicated' ORDER BY name",
+			)
+			.all(orgId);
+		for (const server of servers) {
+			const refs = [
+				{ type: 'aiServer' as const, id: server.id },
+				...(server.project_id ? [{ type: 'aiServer' as const, id: server.id, projectId: server.project_id }] : []),
+			];
+			const allowed = permissions.every((permission) => refs.some((ref) => this.ctx.iam.can(principal, permission, ref)));
+			if (!allowed) continue;
+			out.push({ kind: 'ai', id: server.id, name: server.name, parent: null, deleted: server.deleted_at !== null });
 		}
 		return out;
 	}

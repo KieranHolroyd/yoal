@@ -19,6 +19,12 @@ export const logScopeKinds = [
 	'function',
 	'edge',
 	'platform',
+	/**
+	 * AI (docs/AI.md §10 "Logs"): `ai:<ais_…>` holds a dedicated model server's output, its
+	 * lifecycle lines from the agent and the gateway's lines for requests it served; `ai:<orgId>`
+	 * holds the org's other gateway lines (shared models, providers, refused requests).
+	 */
+	'ai',
 ] as const;
 export type LogScopeKind = (typeof logScopeKinds)[number];
 
@@ -397,6 +403,16 @@ export const nodeLogBatchSchema = z.object({
 		z.object({ kind: z.literal('workload'), workloadId: z.string().min(3).max(128) }),
 		z.object({ kind: z.literal('site'), host: z.string().min(1).max(253) }),
 		z.object({ kind: z.literal('platform'), unit: z.string().min(1).max(128) }),
+		/**
+		 * The AI gateway's request lines (docs/AI.md §7.8). The gateway authenticated the caller's
+		 * key, so the org comes from it; only an ingress node may post these. `serverId` names the
+		 * org's dedicated server that served the request, when one did.
+		 */
+		z.object({
+			kind: z.literal('ai'),
+			orgId: z.string().min(1).max(128),
+			serverId: z.string().min(3).max(128).optional(),
+		}),
 	]),
 	records: z.array(nodeLogRecordSchema).max(1_000),
 	/** Lines the node dropped (sampling, overflow) since the last batch, for the drop counter. */

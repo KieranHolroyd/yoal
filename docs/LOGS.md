@@ -122,7 +122,7 @@ second product to answer "what happened at 14:02".
 | `id` | Stable: `<table tag>:<seq>`, for example `le:48213` (`log_events`) or `lr:91` (`log_records`). Drains already promise a stable `id`. |
 | `ts`, `observedTs` | Event time (parsed from the line when present, otherwise `observedTs`) and receive time, in epoch **milliseconds**, as every table stores them (ClickHouse `DateTime64(3)`). |
 | `orgId` | Always set by the server. Platform records, and edge records whose host matches no project, use the sentinel `'platform'`, which no tenant boundary includes (§10.5). |
-| `scope` | `{ kind, id }` where `kind` is `project · database · storage · broker · k8s · pipeline · function · edge · platform`. This plays the role of CloudWatch's log group. |
+| `scope` | `{ kind, id }` where `kind` is `project · database · storage · broker · k8s · pipeline · function · edge · platform · ai`. This plays the role of CloudWatch's log group. |
 | `stream` | A finer stream inside the scope: deployment + replica, build, job run, pipeline job + step, pod, node service. This plays the role of a CloudWatch log stream. |
 | `source` | `runtime · build · job · pipeline · system · access · otlp · audit · platform` |
 | `severityNumber`, `severityText` | OTel 1–24. `trace/debug/info/warn/error/fatal` map to 1/5/9/13/17/21. |
@@ -267,6 +267,7 @@ more than 50,000 rows behind resumes 2,000 rows before the newest instead of rep
 | **Edge requests** | project (by host), else edge per node | 1-minute aggregates only | `access` records in `log_records`, IPs hashed (D248) | built |
 | **OTLP logs from apps** | project | not built | agent loopback receiver, keyed path (D249) | built (JSON only) |
 | **Yoal's own services** | platform (per node) | journald on the node, never shipped | drain the fixed units (D247) | built |
+| **AI** (model server output, start-up lines, gateway request lines) | `ai:<server>`, `ai:<orgId>` | model server lines were drained and dropped | `log_records`; gateway posts target `ai` (D294, [AI.md](./AI.md) §7.8) | built |
 | Audit log | org | `audit_log` | read-only source in the Explorer, no copy | **not built** |
 | Email events | org | SQLite + ClickHouse `email_events` | read-only source, no copy | **not built** |
 | Console and cloud-shell sessions | — | memory only | out of scope (session recording is its own feature) | — |
@@ -296,7 +297,7 @@ logs; metrics and traces can follow on the same listener.
 
 **Platform logs (D247).** The helper reads journald for a fixed allow-list of units (`GET /v1/platform-logs/<unit>`):
 `yoal-agent`, `yoal-helper`, `yoal-control-plane`, `yoal-control-plane-standby`, `yoal-builder`, `caddy`,
-`yoal-mail`, `yoal-clickhouse`, `yoal-registry` and `yoal-litestream`. The agent polls every 5 s, keeps a cursor per
+`yoal-mail`, `yoal-clickhouse`, `yoal-registry`, `yoal-litestream` and `yoal-ai-gateway`. The agent polls every 5 s, keeps a cursor per
 unit in its data dir, and posts to `/api/agent/log-records`. Each record is scoped `platform:<node id>` under the
 sentinel org, with stream `unit:<name>`. Only platform admins see them, and each read is audited. Platform logs are
 the first place to look when a 5xx appears in the agent journal, which used to mean SSH.
@@ -595,7 +596,7 @@ about 1.5 ms rather than 180 ms.
 
 | Permission | Covers |
 |---|---|
-| `logs:read` | records in the scopes the principal can read. Bindable at org, project and environment, and now also at database, storage, broker, Kubernetes cluster and pipeline repository scope; function projects read as `function` scopes |
+| `logs:read` | records in the scopes the principal can read. Bindable at org, project and environment, and now also at database, storage, broker, AI server, Kubernetes cluster and pipeline repository scope; function projects read as `function` scopes; the org's `ai:<orgId>` gateway scope also needs `ai:read` |
 | `logs:query` | pipe stages, Compare and Why? (cost control for API keys); granted with `logs:read` to deployer and viewer, and held by owner and admin |
 | `logs:configure` | retention, quotas, the archive, edge sampling and ingest rules (§10); owner and admin |
 | `logQuery:create/read/update/delete/manage` | saved queries; `manage` edits or deletes other people's org queries (owner and admin) |

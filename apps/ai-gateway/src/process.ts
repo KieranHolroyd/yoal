@@ -30,15 +30,28 @@ const emptyState: AiGatewayDesired = {
 	digest: '0'.repeat(64),
 };
 
-function loadState(statePath: string): { state: AiGatewayDesired; mtimeMs: number } | null {
+type LoadedState =
+	| { ok: true; state: AiGatewayDesired; mtimeMs: number }
+	| { ok: false; mtimeMs: number | null; reason: string };
+
+function loadState(statePath: string): LoadedState {
+	let mtimeMs: number | null = null;
 	try {
-		const st = statSync(statePath);
+		mtimeMs = statSync(statePath).mtimeMs;
 		const raw = JSON.parse(readFileSync(statePath, 'utf8'));
 		const parsed = aiGatewayDesiredSchema.safeParse(raw);
-		if (!parsed.success) return null;
-		return { state: parsed.data, mtimeMs: st.mtimeMs };
-	} catch {
-		return null;
+		if (!parsed.success)
+			return {
+				ok: false,
+				mtimeMs,
+				reason: parsed.error.issues
+					.slice(0, 5)
+					.map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`)
+					.join('; '),
+			};
+		return { ok: true, state: parsed.data, mtimeMs };
+	} catch (error) {
+		return { ok: false, mtimeMs, reason: error instanceof Error ? error.message : String(error) };
 	}
 }
 
@@ -49,18 +62,37 @@ export async function runAiGatewayProcess(options: AiGatewayProcessOptions = {})
 	const nodeToken = options.nodeToken ?? process.env.YOAL_NODE_TOKEN;
 
 	const initial = loadState(statePath);
-	let lastMtime = initial?.mtimeMs ?? 0;
-	const app = new AiGatewayApp(initial?.state ?? emptyState, { nodeToken, ...(options.fetchFn ? { fetchFn: options.fetchFn } : {}) });
+	let lastMtime = initial.ok ? initial.mtimeMs : 0;
+	const app = new AiGatewayApp(initial.ok ? initial.state : emptyState, {
+		nodeToken,
+		...(options.fetchFn ? { fetchFn: options.fetchFn } : {}),
+	});
+	// Each broken state file is reported once, not every 2 s poll.
+	let reportedBadMtime: number | null = null;
+	const reportBadState = (loaded: Extract<LoadedState, { ok: false }>, serving: string) => {
+		if (loaded.mtimeMs !== null && loaded.mtimeMs === reportedBadMtime) return;
+		reportedBadMtime = loaded.mtimeMs;
+		app.logs.journal('error', 'state_invalid', { path: statePath, reason: loaded.reason, serving });
+	};
+	if (!initial.ok) reportBadState(initial, 'an empty state until the agent writes a valid one');
 
 	const reload = () => {
 		try {
 			const st = statSync(statePath);
 			if (st.mtimeMs === lastMtime) return;
 			const loaded = loadState(statePath);
-			if (loaded) {
+			if (loaded.ok) {
 				lastMtime = loaded.mtimeMs;
+				reportedBadMtime = null;
+				const before = app.digest;
 				app.reload(loaded.state);
-			}
+				if (app.digest !== before)
+					app.logs.journal('info', 'state_loaded', {
+						digest: loaded.state.digest.slice(0, 12),
+						routes: loaded.state.routes.length,
+						keys: loaded.state.keys.length,
+					});
+			} else reportBadState(loaded, 'the last good state');
 		} catch {}
 	};
 
@@ -74,11 +106,25 @@ export async function runAiGatewayProcess(options: AiGatewayProcessOptions = {})
 	});
 
 	const reloadTimer = setInterval(reload, 2_000);
+	let usageFailing = false;
 	const usageTimer = setInterval(() => {
-		app.flushUsage().catch((err) => {
-			console.error('[ai-gateway] usage flush failed:', err instanceof Error ? err.message : err);
-		});
+		app
+			.flushUsage()
+			.then(() => {
+				if (usageFailing) app.logs.journal('info', 'usage_flush_recovered');
+				usageFailing = false;
+			})
+			.catch((err) => {
+				// Usage for the failed batch is lost; say so once per outage, not every 10 s.
+				if (!usageFailing)
+					app.logs.journal('error', 'usage_flush_failed', { error: err instanceof Error ? err.message : String(err) });
+				usageFailing = true;
+			});
 	}, 10_000);
+	// Request lines for orgs (docs/AI.md §7.8), every 2 s like the agent's record batcher.
+	const logTimer = setInterval(() => {
+		app.flushLogs().catch(() => undefined);
+	}, 2_000);
 
 	let server: ReturnType<typeof Bun.serve>;
 	if (listenPort) {
@@ -88,7 +134,7 @@ export async function runAiGatewayProcess(options: AiGatewayProcessOptions = {})
 			idleTimeout: 255,
 			fetch: (req) => app.handle(req),
 		});
-		console.log(`[ai-gateway] listening on http://127.0.0.1:${server.port}`);
+		app.logs.journal('info', 'listening', { address: `http://127.0.0.1:${server.port}`, routes: app.routeCount });
 	} else {
 		try {
 			unlinkSync(socketPath);
@@ -100,13 +146,15 @@ export async function runAiGatewayProcess(options: AiGatewayProcessOptions = {})
 			...({ idleTimeout: 255 } as object),
 			fetch: (req) => app.handle(req),
 		});
-		console.log(`[ai-gateway] listening on unix://${socketPath}`);
+		app.logs.journal('info', 'listening', { address: `unix://${socketPath}`, routes: app.routeCount });
 	}
 
 	const shutdown = async () => {
 		clearInterval(reloadTimer);
 		clearInterval(usageTimer);
+		clearInterval(logTimer);
 		await app.flushUsage().catch(() => {});
+		await app.flushLogs().catch(() => {});
 		server.stop(true);
 		process.exit(0);
 	};

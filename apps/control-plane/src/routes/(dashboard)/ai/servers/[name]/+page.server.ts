@@ -1,5 +1,5 @@
 import { error, fail, redirect } from '@sveltejs/kit';
-import { aiServerAttachSchema } from '@yoal/contracts';
+import { aiServerAttachSchema, hasPermission } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
 import { formString } from '../../../_lib/errors.js';
 import { fieldErrorsFrom, optionalNumber } from '../../../databases/_lib/forms.server.js';
@@ -20,6 +20,7 @@ export const load: PageServerLoad = async ({ locals, params, parent }) => {
 	const attached = new Set(server.attachments.map((item) => item.projectSlug));
 	return {
 		server,
+		canReadLogs: hasPermission(principal, 'logs:read'),
 		projects: aiArea.can.attachProjects
 			? safely(() => core.projects.list(principal), [])
 					.filter((project) => !attached.has(project.slug))

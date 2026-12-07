@@ -9,6 +9,7 @@ import type {
 	AiGatewayRoute,
 	AiTask,
 	AiUsageRecord,
+	NodeLogBatch,
 } from '@yoal/contracts';
 import { GatewayAuthIndex, isModelAllowed, type AuthenticatedCaller } from './auth.ts';
 import { GatewayLimiter } from './limits.ts';
@@ -19,6 +20,32 @@ import {
 } from './providers.ts';
 import { estimateRequestTokens, meterOpenAiSseStream, resolveMediaBytes } from './translate.ts';
 import { GatewayUsageTracker } from './usage.ts';
+import { clipAttribute, GatewayLogPostError, GatewayRequestLog, severityForStatus } from './request-log.ts';
+
+/**
+ * What one request touched, filled in as it goes (docs/AI.md §7.8): the request line written when
+ * it finishes needs the caller, the route and server it reached and any upstream error, which are
+ * known in different handlers.
+ */
+interface RequestNote {
+	requestId: string;
+	method: string;
+	path: string;
+	startedAt: number;
+	caller?: AuthenticatedCaller;
+	model?: string;
+	task?: AiTask;
+	route?: string;
+	serverId?: string;
+	provider?: string;
+	copyId?: string;
+	direct?: boolean;
+	upstreamError?: string;
+	/** Targets that failed before a fallback answered (`route:status`). */
+	attempts: string[];
+	/** Only kept when the caller's policy is `logging: full`. */
+	body?: Record<string, unknown>;
+}
 
 type ResolvedTarget =
 	| { kind: 'local'; route: AiGatewayRoute; routeName: string }
@@ -54,10 +81,49 @@ export interface AiGatewayRuntimeOptions {
 	onFlushUsage?: (records: AiUsageRecord[]) => Promise<void>;
 	/** Optional callback for opted-in `metadata` / `full` AI request logs (AI17, N5). */
 	onLogEntry?: (entry: AiGatewayLogEntry) => void;
+	/** Request lines and operator journal (docs/AI.md §7.8); defaults to posting to the control plane. */
+	requestLog?: GatewayRequestLog;
 	/** Node bearer token used when calling control-plane `/api/agent/ai/{wake,usage}`. */
 	nodeToken?: string;
 	/** Poll interval when waiting for a waking server to pass readiness (default 250 ms). */
 	wakePollIntervalMs?: number;
+}
+
+/**
+ * `code` and `message` of an error answer, for the request line: the gateway's own
+ * `{error: {code, message}}`, an engine's `{error: "…"}`/`{detail: "…"}`/`{message: "…"}`, or the
+ * first 500 characters of anything else. Reads a clone, never the body the client gets, and gives
+ * up after 5 s so a stalled upstream cannot hold a line forever.
+ */
+async function readErrorBody(response: Response): Promise<{ code: string | null; message: string | null }> {
+	let text: string;
+	try {
+		const clone = response.clone();
+		text = await Promise.race([
+			clone.text(),
+			new Promise<string>((resolve) => setTimeout(() => resolve(''), 5_000)),
+		]);
+	} catch {
+		return { code: null, message: null };
+	}
+	text = text.trim();
+	if (!text) return { code: null, message: null };
+	try {
+		const parsed = JSON.parse(text) as Record<string, unknown>;
+		const error = parsed.error;
+		if (error && typeof error === 'object') {
+			const e = error as Record<string, unknown>;
+			return {
+				code: typeof e.code === 'string' ? e.code : typeof e.type === 'string' ? e.type : null,
+				message: typeof e.message === 'string' ? e.message.slice(0, 2_000) : null,
+			};
+		}
+		for (const key of ['error', 'detail', 'message'] as const) {
+			const value = parsed[key];
+			if (typeof value === 'string') return { code: null, message: value.slice(0, 2_000) };
+		}
+	} catch {}
+	return { code: null, message: text.slice(0, 500) };
 }
 
 function errorJson(
@@ -107,6 +173,11 @@ export class AiGatewayApp {
 	private readonly copyInFlight = new Map<string, number>();
 	private readonly ejectedUntil = new Map<string, number>();
 	private readonly wakeInFlight = new Map<string, Promise<boolean>>();
+	/** Request lines for orgs and the operator journal (docs/AI.md §7.8). */
+	readonly logs: GatewayRequestLog;
+	private readonly notes = new Map<string, RequestNote>();
+	/** Request lines still reading an error body; `flushLogs` waits for them. */
+	private readonly finishing = new Set<Promise<void>>();
 
 	constructor(initialState: AiGatewayDesired, options: AiGatewayRuntimeOptions = {}) {
 		this.state = initialState;
@@ -118,6 +189,62 @@ export class AiGatewayApp {
 		this.onLogEntry = options.onLogEntry;
 		this.nodeToken = options.nodeToken;
 		this.wakePollIntervalMs = options.wakePollIntervalMs ?? 250;
+		this.logs = options.requestLog ?? new GatewayRequestLog({ post: (batch) => this.postLogBatch(batch) });
+	}
+
+	/** Ship buffered request lines to the control plane (`POST /api/agent/log-records`). */
+	async flushLogs(): Promise<number> {
+		await Promise.all([...this.finishing]);
+		return this.logs.flush();
+	}
+
+	private async postLogBatch(batch: NodeLogBatch): Promise<void> {
+		// Without a control plane (local development) there is nowhere to send them.
+		if (!this.state.controlOrigin || !this.nodeToken) return;
+		let res: Response;
+		try {
+			res = await this.fetchFn(`${this.state.controlOrigin}/api/agent/log-records`, {
+				method: 'POST',
+				headers: { authorization: `Bearer ${this.nodeToken}`, 'content-type': 'application/json' },
+				body: JSON.stringify(batch),
+				signal: AbortSignal.timeout(10_000),
+			});
+		} catch (error) {
+			throw new GatewayLogPostError(error instanceof Error ? error.message : String(error), null);
+		}
+		if (!res.ok) {
+			const text = await res.text().catch(() => '');
+			throw new GatewayLogPostError(`log-records POST -> ${res.status}${text ? `: ${text.slice(0, 200)}` : ''}`, res.status);
+		}
+	}
+
+	private note(requestId: string, patch: Partial<Omit<RequestNote, 'requestId' | 'attempts'>>): void {
+		const note = this.notes.get(requestId);
+		if (note) Object.assign(note, patch);
+	}
+
+	/** An upstream (engine or provider) call threw: note it for the request line and tell the operator. */
+	private noteUpstreamError(requestId: string, error: unknown, where: Record<string, unknown>): string {
+		const message = error instanceof Error ? error.message : String(error);
+		this.note(requestId, { upstreamError: message });
+		const note = this.notes.get(requestId);
+		this.logs.journal('warn', 'upstream_failed', {
+			requestId,
+			org: note?.caller?.orgId,
+			route: note?.route,
+			...where,
+			error: message,
+		});
+		return message;
+	}
+
+	/** Digest of the state being served. */
+	get digest(): string {
+		return this.state.digest;
+	}
+
+	get routeCount(): number {
+		return this.state.routes.length;
 	}
 
 	reload(nextState: AiGatewayDesired): void {
@@ -164,6 +291,138 @@ export class AiGatewayApp {
 			});
 		}
 
+		const note: RequestNote = { requestId, method: req.method, path, startedAt: performance.now(), attempts: [] };
+		this.notes.set(requestId, note);
+		let response: Response;
+		try {
+			response = await this.handleRequest(req, url, clientIp, requestId);
+		} catch (error) {
+			this.logs.journal('error', 'request_crashed', {
+				requestId,
+				org: note.caller?.orgId,
+				path,
+				route: note.route,
+				error: error instanceof Error ? (error.stack ?? error.message) : String(error),
+			});
+			response = errorJson(500, 'internal_error', 'The AI gateway failed to handle this request.', requestId);
+		} finally {
+			this.notes.delete(requestId);
+		}
+		this.finishRequest(note, response);
+		return response;
+	}
+
+	/**
+	 * The request line (docs/AI.md §7.8). Failures always reach the org (metadata only); successes
+	 * only under a `metadata`/`full` policy, and the request body only under `full`. 5xx answers and
+	 * upstream errors also go to the operator journal, without bodies.
+	 */
+	private finishRequest(note: RequestNote, response: Response): void {
+		const status = response.status;
+		const latencyMs = Math.round(performance.now() - note.startedAt);
+		const caller = note.caller;
+		const mode = caller?.policy?.logging ?? 'off';
+		if (caller && mode !== 'off') {
+			const entry: AiGatewayLogEntry = {
+				requestId: note.requestId,
+				orgId: caller.orgId,
+				projectId: caller.projectId,
+				keyId: caller.keyId,
+				route: note.route ?? note.model ?? '',
+				path: note.path,
+				status,
+				latencyMs,
+				loggingMode: mode,
+				...(mode === 'full' && note.body ? { requestBody: note.body } : {}),
+			};
+			this.recentLogs.push(entry);
+			if (this.recentLogs.length > 200) this.recentLogs.shift();
+			this.onLogEntry?.(entry);
+		}
+		const failed = status >= 400;
+		const forOperator = status >= 500;
+		if (!failed && mode === 'off') return;
+		if (!caller && !forOperator) return;
+
+		const done = (async () => {
+			const error = failed ? await readErrorBody(response) : { code: null, message: null };
+			if (forOperator)
+				this.logs.journal('error', 'request_failed', {
+					requestId: note.requestId,
+					org: caller?.orgId,
+					method: note.method,
+					path: note.path,
+					model: note.model,
+					route: note.route,
+					server: note.serverId,
+					provider: note.provider,
+					copy: note.copyId,
+					status,
+					code: error.code,
+					message: error.message,
+					upstreamError: note.upstreamError,
+					fallbacks: note.attempts.length > 0 ? note.attempts.join(',') : undefined,
+					latencyMs,
+				});
+			if (!caller) return;
+			const attributes: Record<string, string> = {
+				'http.method': note.method,
+				'http.route': note.path,
+				'http.status': String(status),
+				duration_ms: String(latencyMs),
+				'ai.logging': mode,
+			};
+			const put = (key: string, value: string | null | undefined) => {
+				if (value) attributes[key] = clipAttribute(value);
+			};
+			put('ai.model', note.model);
+			put('ai.route', note.route);
+			put('ai.task', note.task);
+			put('ai.server', note.serverId);
+			put('ai.provider', note.provider);
+			put('ai.copy', note.copyId);
+			put('ai.key', caller.keyId);
+			put('ai.project', caller.projectId);
+			if (note.direct) attributes['ai.direct'] = 'true';
+			put('error.code', error.code);
+			put('error.message', error.message);
+			put('ai.upstream_error', note.upstreamError);
+			if (note.attempts.length > 0) put('ai.fallbacks', note.attempts.join(','));
+			if (mode === 'full' && note.body) {
+				try {
+					put('ai.request', JSON.stringify(note.body));
+				} catch {}
+			}
+			const target = note.route ?? note.model;
+			const summary = [
+				`${note.method} ${note.path} ${status}`,
+				error.code,
+				`${latencyMs}ms`,
+				target ? `model=${target}` : null,
+			]
+				.filter(Boolean)
+				.join(' ');
+			const detail = error.message ?? note.upstreamError;
+			this.logs.record(
+				{ kind: 'ai', orgId: caller.orgId, ...(note.serverId ? { serverId: note.serverId } : {}) },
+				{
+					ts: Date.now(),
+					source: 'access',
+					severityNumber: severityForStatus(status),
+					body: detail ? `${summary}: ${detail}`.slice(0, 16_000) : summary,
+					attributes,
+					resource: {},
+					requestId: note.requestId,
+				},
+			);
+		})().catch(() => undefined);
+		this.finishing.add(done);
+		void done.finally(() => this.finishing.delete(done));
+	}
+
+	private async handleRequest(req: Request, url: URL, clientIp: string | null, requestId: string): Promise<Response> {
+		const path = url.pathname;
+
 		// Authenticate caller (`yoal_ai_` key or workload identity JWT `aud: 'ai'`).
 		const forwardedIp =
 			clientIp ?? req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? req.headers.get('x-real-ip');
@@ -172,11 +431,13 @@ export class AiGatewayApp {
 			return errorJson(authRes.status, authRes.code, authRes.message, requestId);
 		}
 		const caller = authRes.caller;
+		this.note(requestId, { caller });
 
 		// Public direct access on `<server-id>.ai.<contentDomain>` (AI19–AI20, Phase N5).
 		const reqHost = (req.headers.get('host') ?? url.hostname).split(':')[0]!.toLowerCase();
 		const directRoute = (this.state.directRoutes ?? []).find((d) => d.host.toLowerCase() === reqHost);
 		if (directRoute) {
+			this.note(requestId, { direct: true, route: directRoute.routeName, serverId: directRoute.serverId });
 			return this.handleDirectAccess(req, url, directRoute, caller, requestId);
 		}
 
@@ -220,11 +481,16 @@ export class AiGatewayApp {
 		}
 
 		const requestedModel = typeof body.model === 'string' ? body.model.trim() : '';
+		this.note(requestId, {
+			...(requestedModel ? { model: requestedModel } : {}),
+			...(caller.policy?.logging === 'full' ? { body } : {}),
+		});
 		if (!requestedModel) {
 			return errorJson(400, 'missing_model', 'Request body must include a "model" string.', requestId);
 		}
 
 		const task = this.taskForPath(path);
+		if (task) this.note(requestId, { task });
 		if (!task) {
 			return errorJson(404, 'not_found', `Unknown gateway route ${path}.`, requestId);
 		}
@@ -274,7 +540,6 @@ export class AiGatewayApp {
 
 		let lastResponse: Response | null = null;
 		let firstFailedRoute: string | null = null;
-		const reqStartedAt = performance.now();
 
 		for (let idx = 0; idx < plan.targets.length; idx++) {
 			const target = plan.targets[idx]!;
@@ -292,9 +557,9 @@ export class AiGatewayApp {
 			});
 
 			if (!attempt.retryableReason || !hasNext || !plan.fallbackOn.has(attempt.retryableReason)) {
-				this.recordOptInLog(caller, requestId, target.routeName, path, attempt.response.status, performance.now() - reqStartedAt, body);
 				return attempt.response;
 			}
+			this.notes.get(requestId)?.attempts.push(`${target.routeName}:${attempt.response.status}`);
 			if (!firstFailedRoute) firstFailedRoute = target.routeName;
 			lastResponse = attempt.response;
 		}
@@ -324,6 +589,7 @@ export class AiGatewayApp {
 		};
 
 		if (target.kind === 'provider') {
+			this.note(requestId, { route: target.routeName, provider: target.provider.name, serverId: undefined, copyId: undefined });
 			return await this.executeProviderTarget({
 				provider: target.provider,
 				providerModel: target.providerModel,
@@ -339,6 +605,7 @@ export class AiGatewayApp {
 		}
 
 		const route = target.route;
+		this.note(requestId, { route: route.routeName, serverId: route.serverId, provider: undefined, copyId: undefined });
 
 		// `/v1/responses` is stateless pass-through only for engines that natively speak it (Q6).
 		if (path === '/v1/responses' && !route.supportsResponses) {
@@ -388,6 +655,7 @@ export class AiGatewayApp {
 		}
 
 		const copy = copyRes.copy;
+		this.note(requestId, { copyId: copy.copyId });
 		const startedAt = performance.now();
 		this.copyInFlight.set(copy.copyId, (this.copyInFlight.get(copy.copyId) ?? 0) + 1);
 		const decCopy = () => {
@@ -440,6 +708,7 @@ export class AiGatewayApp {
 				latencyMs: performance.now() - startedAt,
 			});
 			const isTimeout = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+			this.noteUpstreamError(requestId, error, { server: route.serverId, copy: copy.copyId, ejectedSeconds: 30 });
 			return {
 				retryableReason: isTimeout ? 'timeout' : 'unavailable',
 				response: errorJson(
@@ -578,6 +847,7 @@ export class AiGatewayApp {
 		} catch (error) {
 			settleUsage({ inputTokens: 0, outputTokens: 0, cachedTokens: 0, error: true });
 			const isTimeout = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+			this.noteUpstreamError(requestId, error, { provider: provider.name, providerKind: provider.kind });
 			return {
 				retryableReason: isTimeout ? 'timeout' : 'unavailable',
 				response: errorJson(
@@ -592,34 +862,6 @@ export class AiGatewayApp {
 	}
 
 	// ---------------------------------------------------------------- route handlers
-
-	private recordOptInLog(
-		caller: AuthenticatedCaller,
-		requestId: string,
-		route: string,
-		path: string,
-		status: number,
-		latencyMs: number,
-		body: Record<string, unknown>,
-	): void {
-		const mode = caller.policy?.logging ?? 'off';
-		if (mode === 'off') return;
-		const entry: AiGatewayLogEntry = {
-			requestId,
-			orgId: caller.orgId,
-			projectId: caller.projectId,
-			keyId: caller.keyId,
-			route,
-			path,
-			status,
-			latencyMs: Math.round(latencyMs),
-			loggingMode: mode,
-			...(mode === 'full' ? { requestBody: body } : {}),
-		};
-		this.recentLogs.push(entry);
-		if (this.recentLogs.length > 200) this.recentLogs.shift();
-		this.onLogEntry?.(entry);
-	}
 
 	private matchesPathPattern(path: string, pattern: string): boolean {
 		if (pattern === path) return true;
@@ -725,6 +967,7 @@ export class AiGatewayApp {
 
 			return new Response(upstream.body, { status: upstream.status, headers: outHeaders });
 		} catch (error) {
+			this.noteUpstreamError(requestId, error, { server: direct.serverId, direct: true });
 			return errorJson(
 				502,
 				'model_unavailable',
@@ -1502,6 +1745,7 @@ export class AiGatewayApp {
 			const parsed = await new Response(rawBytes, { headers: { 'content-type': contentType } }).formData();
 			modelName = String(parsed.get('model') ?? '');
 		}
+		this.note(requestId, { task: 'transcribe', ...(modelName ? { model: modelName } : {}) });
 		if (!modelName) {
 			return errorJson(400, 'missing_model', 'Multipart form or query must specify "model".', requestId);
 		}
@@ -1509,6 +1753,7 @@ export class AiGatewayApp {
 		const resolved = this.resolveRoute(caller, modelName, 'transcribe');
 		if (!resolved.ok) return errorJson(resolved.status, resolved.code, resolved.message, requestId);
 		const route = resolved.route;
+		this.note(requestId, { route: route.routeName, serverId: route.serverId });
 
 		const limit = this.limiter.acquire({
 			caller,
@@ -1562,6 +1807,7 @@ export class AiGatewayApp {
 			});
 		} catch (error) {
 			limit.reservation.release(0);
+			this.noteUpstreamError(requestId, error, { server: route.serverId, copy: copyRes.copy.copyId });
 			return errorJson(
 				502,
 				'model_unavailable',
@@ -1839,7 +2085,18 @@ export class AiGatewayApp {
 					},
 					body: JSON.stringify({ serverId: copy.serverId }),
 					signal: AbortSignal.timeout(5_000),
-				}).catch(() => {});
+				})
+					.then((res) => {
+						if (!res.ok)
+							this.logs.journal('warn', 'wake_request_failed', { server: copy.serverId, route: route.routeName, status: res.status });
+					})
+					.catch((error: unknown) => {
+						this.logs.journal('warn', 'wake_request_failed', {
+							server: copy.serverId,
+							route: route.routeName,
+							error: error instanceof Error ? error.message : String(error),
+						});
+					});
 			}
 
 			const healthPath =
@@ -1860,6 +2117,11 @@ export class AiGatewayApp {
 				} catch {}
 				await Bun.sleep(this.wakePollIntervalMs);
 			}
+			this.logs.journal('warn', 'wake_timeout', {
+				server: copy.serverId,
+				route: route.routeName,
+				timeoutSeconds: copy.coldStartTimeoutSeconds,
+			});
 			return false;
 		})().finally(() => {
 			this.wakeInFlight.delete(copy.serverId);

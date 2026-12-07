@@ -6,6 +6,7 @@ import FlaskConicalIcon from '@lucide/svelte/icons/flask-conical';
 import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
 import LibraryIcon from '@lucide/svelte/icons/library';
+import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
 import SparklesIcon from '@lucide/svelte/icons/sparkles';
 import SplitIcon from '@lucide/svelte/icons/split';
@@ -24,7 +25,8 @@ const SECTIONS = [
 	'aliases',
 	'policies',
 	'automation',
-	'usage'
+	'usage',
+	'logs'
 ] as const;
 export type AiSection = (typeof SECTIONS)[number];
 
@@ -127,6 +129,12 @@ export function aiSubnav(
 						label: 'Usage',
 						icon: ChartColumnIcon,
 						href: resolve('/(dashboard)/ai/usage')
+					},
+					{
+						id: 'logs',
+						label: 'Logs',
+						icon: ScrollTextIcon,
+						href: resolve('/(dashboard)/ai/logs')
 					}
 				]
 			}
