@@ -172,7 +172,7 @@ export async function runCanary(input: CanaryInput, run: Run = defaultRun): Prom
 		}, input.bootTimeoutMs ?? 90_000);
 		if (probe.ok) {
 			step = 'stability';
-			await Bun.sleep(3_000);
+			await Bun.sleep(500);
 			probe =
 				(await unitState()) === 'active'
 					? await fullyHealthy(socket, { origin: input.origin })

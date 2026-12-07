@@ -29,6 +29,16 @@ export interface ManifestArtifact {
 	size: number;
 }
 
+export interface BundledBinaryArtifact extends ManifestArtifact {
+	/** SHA-256 of the unpacked binary itself, so updates can hard-link an unchanged binary without downloading. */
+	binarySha256: string;
+}
+
+export interface BundledBinaries {
+	caddy?: BundledBinaryArtifact;
+	litestream?: BundledBinaryArtifact;
+}
+
 export interface ReleaseManifest {
 	schema: number;
 	/** Semantic version, without the `v`. */
@@ -48,8 +58,19 @@ export interface ReleaseManifest {
 	minUpdater: string | null;
 	/** Release-hook protocol shipped (`repo/scripts/release/hooks.ts`). */
 	hookProtocol: number;
-	/** Keyed by platform, e.g. `linux-amd64`. */
+	/** Keyed by platform, e.g. `linux-amd64` (full tarball including Caddy and Litestream). */
 	artifacts: Record<string, ManifestArtifact>;
+	/**
+	 * Slim core release tarballs (`yoal-core-<v>-<platform>.tar.gz`) omitting Caddy and Litestream,
+	 * keyed by platform. Updaters that already hold matching binaries in `current` hard-link them
+	 * instead of re-downloading ~34 MiB of identical Go binaries on every update.
+	 */
+	coreArtifacts?: Record<string, ManifestArtifact>;
+	/**
+	 * Standalone signed tarballs for Caddy and Litestream, keyed by platform, with each binary's
+	 * unpacked SHA-256 so hosts only download them when their pin actually changes.
+	 */
+	bundledBinaries?: Record<string, BundledBinaries>;
 	/**
 	 * Worker bundles (`yoal-node-<v>-<platform>.tar.gz`: `yoal-agent` + `yoal-helper` only), keyed
 	 * by platform, for dashboard node updates (D99). Absent from releases that predate them.

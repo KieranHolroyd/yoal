@@ -597,4 +597,109 @@ describe('signed release artifacts', () => {
 		expect(existsSync(layout.stateFile)).toBe(false);
 	});
 
+	test('coreArtifacts hard-links unchanged Caddy/Litestream from current and downloads only changed binaries', async () => {
+		const version = '0.2.0';
+		// Seed current release with an existing Caddy and Litestream binary.
+		mkdirSync(join(original, 'caddy'), { recursive: true });
+		mkdirSync(join(original, 'litestream'), { recursive: true });
+		writeFileSync(join(original, 'caddy', 'caddy'), '#!/bin/sh\necho caddy-v1\n', { mode: 0o755 });
+		writeFileSync(join(original, 'litestream', 'litestream'), '#!/bin/sh\necho litestream-v1\n', { mode: 0o755 });
+		const unchangedCaddyHash = sha256File(join(original, 'caddy', 'caddy'));
+
+		// Build slim core tarball + unchanged caddy tarball + changed litestream tarball.
+		const coreDir = join(root, 'core-build');
+		writeRepo(join(coreDir, 'repo'), ['0001_init.sql']);
+		const corePath = join(root, `yoal-core-${version}-linux-amd64.tar.gz`);
+		execFileSync('tar', ['-czf', corePath, '-C', coreDir, '.']);
+
+		const caddyDir = join(root, 'caddy-build');
+		mkdirSync(caddyDir, { recursive: true });
+		writeFileSync(join(caddyDir, 'caddy'), '#!/bin/sh\necho caddy-v1\n', { mode: 0o755 });
+		const caddyPath = join(root, `yoal-caddy-${version}-linux-amd64.tar.gz`);
+		execFileSync('tar', ['-czf', caddyPath, '-C', caddyDir, 'caddy']);
+
+		const lsDir = join(root, 'ls-build');
+		mkdirSync(lsDir, { recursive: true });
+		writeFileSync(join(lsDir, 'litestream'), '#!/bin/sh\necho litestream-v2\n', { mode: 0o755 });
+		const changedLsHash = sha256File(join(lsDir, 'litestream'));
+		const lsPath = join(root, `yoal-litestream-${version}-linux-amd64.tar.gz`);
+		execFileSync('tar', ['-czf', lsPath, '-C', lsDir, 'litestream']);
+
+		const manifest = {
+			schema: 1,
+			version,
+			commit: NEW,
+			repo: 'owner/yoal',
+			channel: 'stable',
+			createdAt: '2026-11-05T00:00:00Z',
+			updaterVersion: '2.0.0',
+			minUpdater: '2.0.0',
+			hookProtocol: 1,
+			artifacts: {
+				'linux-amd64': { file: 'yoal-0.2.0-linux-amd64.tar.gz', sha256: 'f'.repeat(64), size: 999_999 },
+			},
+			coreArtifacts: {
+				'linux-amd64': { file: basename(corePath), sha256: sha256File(corePath), size: readFileSync(corePath).length },
+			},
+			bundledBinaries: {
+				'linux-amd64': {
+					caddy: {
+						file: basename(caddyPath),
+						sha256: sha256File(caddyPath),
+						size: readFileSync(caddyPath).length,
+						binarySha256: unchangedCaddyHash,
+					},
+					litestream: {
+						file: basename(lsPath),
+						sha256: sha256File(lsPath),
+						size: readFileSync(lsPath).length,
+						binarySha256: changedLsHash,
+					},
+				},
+			},
+		};
+		const body = new TextEncoder().encode(JSON.stringify(manifest));
+		bytes = new Map([
+			['https://dl/manifest.json', body],
+			['https://dl/manifest.json.sig', new TextEncoder().encode(signManifest(body, pem))],
+		]);
+		const downloaded: string[] = [];
+		const fileByUrl = new Map<string, string>([
+			['https://dl/core', corePath],
+			['https://dl/caddy', caddyPath],
+			['https://dl/litestream', lsPath],
+		]);
+		host.listReleases = async () => [
+			{
+				tag: `v${version}`,
+				draft: false,
+				prerelease: false,
+				assets: [
+					{ name: 'manifest.json', url: 'https://dl/manifest.json', size: body.length },
+					{ name: 'manifest.json.sig', url: 'https://dl/manifest.json.sig', size: 88 },
+					{ name: 'yoal-0.2.0-linux-amd64.tar.gz', url: 'https://dl/full', size: 999_999 },
+					{ name: basename(corePath), url: 'https://dl/core', size: readFileSync(corePath).length },
+					{ name: basename(caddyPath), url: 'https://dl/caddy', size: readFileSync(caddyPath).length },
+					{ name: basename(lsPath), url: 'https://dl/litestream', size: readFileSync(lsPath).length },
+				],
+			},
+		];
+		host.download = async (url, path) => {
+			downloaded.push(url);
+			const src = fileByUrl.get(url);
+			if (!src) throw new Error(`unexpected download ${url}`);
+			const buf = readFileSync(src);
+			writeFileSync(path, buf);
+			return { bytes: buf.byteLength, sha256: createHash('sha256').update(buf).digest('hex') };
+		};
+
+		const result = await new Updater(layout, host).update();
+		expect(result.status).toBe('updated');
+		// Full tarball and unchanged Caddy were NEVER downloaded; only slim core + changed Litestream.
+		expect(downloaded.sort()).toEqual(['https://dl/core', 'https://dl/litestream']);
+		const next = readLink(layout.currentLink)!;
+		expect(readFileSync(join(next, 'caddy', 'caddy'), 'utf8')).toContain('caddy-v1');
+		expect(readFileSync(join(next, 'litestream', 'litestream'), 'utf8')).toContain('litestream-v2');
+	});
+
 });

@@ -137,8 +137,11 @@ export function ensureCaddy(options: EnsureCaddyOptions): boolean {
 		return true;
 	}
 
-	const sha = sha256File(binary);
-	if (readInstalledHash(stateFile) === sha) return false;
+	const cachedReleaseSha = readInstalledHash(`${binary}.sha256`);
+	const installedSha = readInstalledHash(stateFile);
+	if (cachedReleaseSha && installedSha === cachedReleaseSha) return false;
+	const sha = cachedReleaseSha ?? sha256File(binary);
+	if (installedSha === sha) return false;
 
 	const version = options.run([binary, 'version'], { allowFailure: true });
 	if (version.code !== 0)

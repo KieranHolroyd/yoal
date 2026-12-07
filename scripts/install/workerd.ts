@@ -7,7 +7,7 @@
  * function runs. The package is the same date-versioned build Cloudflare publishes, and the
  * platform package is the one whose `bin/workerd` the `workerd` npm wrapper executes.
  */
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeResponseBody } from '../update-self/download.ts';
@@ -79,7 +79,17 @@ export async function ensureWorkerd(options: EnsureWorkerdOptions): Promise<Ensu
 			return result.exitCode ?? 1;
 		});
 
-	if (existsSync(target) && run([target, '--version']) === 0) return 'present';
+	if (existsSync(target)) {
+		if (!options.run) {
+			try {
+				const st = statSync(target);
+				if (st.isFile() && st.size > 1_000_000 && (st.mode & 0o111) !== 0) return 'present';
+			} catch {
+				// Fall through to full check.
+			}
+		}
+		if (run([target, '--version']) === 0) return 'present';
+	}
 	if (options.dryRun) {
 		log(`would install workerd ${options.version} (${workerdPackageFor(options.arch)}) to ${targetDir}`);
 		return 'would-install';
@@ -99,7 +109,11 @@ export async function ensureWorkerd(options: EnsureWorkerdOptions): Promise<Ensu
 		if (stats.bytes < 1_000_000) throw new Error(`workerd download is too small (${stats.bytes} bytes)`);
 		const extracted = join(work, 'extract');
 		mkdirSync(extracted, { recursive: true });
-		if (run(['tar', '-xzf', tarball, '-C', extracted, 'package/bin/workerd']) !== 0)
+		const hasPigz = !options.run && Bun.spawnSync(['sh', '-c', 'command -v pigz'], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0;
+		const tarCmd = hasPigz
+			? ['tar', '--use-compress-program=pigz', '-xf', tarball, '-C', extracted, 'package/bin/workerd']
+			: ['tar', '-xzf', tarball, '-C', extracted, 'package/bin/workerd'];
+		if (run(tarCmd) !== 0)
 			throw new Error('Could not extract the workerd tarball (tar failed)');
 		const source = join(extracted, 'package', 'bin', 'workerd');
 		if (!existsSync(source)) throw new Error('workerd tarball did not contain package/bin/workerd');

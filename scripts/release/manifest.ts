@@ -8,7 +8,7 @@
  * Refuses to publish a manifest the updater could not verify: the signature is checked against
  * the release keys compiled into the updater before anything is written.
  */
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createPublicKey } from 'node:crypto';
 import {
@@ -17,6 +17,7 @@ import {
 	sha256File,
 	signManifest,
 	verifyManifest,
+	type BundledBinaries,
 	type ReleaseManifest,
 } from '../update-self/signing.ts';
 import { UPDATER_VERSION } from '../update-self/version.ts';
@@ -73,6 +74,37 @@ for (const file of readdirSync(dir).sort()) {
 const missingPool = Object.keys(artifacts).filter((platform) => !poolArtifacts[platform]);
 if (missingPool.length) throw new Error(`no yoal-pool for ${missingPool.join(', ')} (yoal-pool-${version}-<platform>.tar.gz)`);
 
+// Optional slim core tarballs + standalone Caddy/Litestream tarballs so updates skip re-downloading
+// ~34 MiB of unchanged Go binaries when the host already holds matching versions.
+const coreArtifacts: NonNullable<ReleaseManifest['coreArtifacts']> = {};
+const corePattern = new RegExp(`^yoal-core-${version.replace(/\./g, '\\.')}-(linux-[a-z0-9]+)\\.tar\\.gz$`);
+for (const file of readdirSync(dir).sort()) {
+	const match = corePattern.exec(file);
+	if (!match) continue;
+	const path = join(dir, file);
+	coreArtifacts[match[1]!] = { file, sha256: sha256File(path), size: statSync(path).size };
+}
+
+const bundledBinaries: NonNullable<ReleaseManifest['bundledBinaries']> = {};
+for (const binary of ['caddy', 'litestream'] as const) {
+	const binPattern = new RegExp(`^yoal-${binary}-${version.replace(/\./g, '\\.')}-(linux-[a-z0-9]+)\\.tar\\.gz$`);
+	for (const file of readdirSync(dir).sort()) {
+		const match = binPattern.exec(file);
+		if (!match) continue;
+		const platform = match[1]!;
+		const shaFile = join(dir, `${file}.binary-sha256`);
+		if (!existsSync(shaFile)) continue;
+		const binarySha256 = readFileSync(shaFile, 'utf8').trim().toLowerCase();
+		if (!/^[0-9a-f]{64}$/.test(binarySha256)) {
+			throw new Error(`invalid binary sha256 in ${shaFile}: ${binarySha256}`);
+		}
+		const path = join(dir, file);
+		const entry: BundledBinaries = bundledBinaries[platform] ?? {};
+		entry[binary] = { file, sha256: sha256File(path), size: statSync(path).size, binarySha256 };
+		bundledBinaries[platform] = entry;
+	}
+}
+
 const manifest: ReleaseManifest = {
 	schema: MANIFEST_SCHEMA,
 	version,
@@ -84,6 +116,8 @@ const manifest: ReleaseManifest = {
 	minUpdater: null,
 	hookProtocol: HOOK_PROTOCOL,
 	artifacts,
+	...(Object.keys(coreArtifacts).length ? { coreArtifacts } : {}),
+	...(Object.keys(bundledBinaries).length ? { bundledBinaries } : {}),
 	nodeArtifacts,
 	poolArtifacts,
 };

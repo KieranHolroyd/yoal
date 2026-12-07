@@ -12,7 +12,7 @@
  * Every step is idempotent and isolated: a failing step is a warning in the report, never an
  * exception, so convergence can never block an update or a rollback.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { SELF_UPDATE_DEFAULTS } from '../../packages/contracts/src/self-update.ts';
 import { ensureVapidKeys } from '../../packages/contracts/src/vapid.ts';
@@ -244,7 +244,12 @@ export async function convergeHost(input: ConvergeInput): Promise<ConvergeReport
 	// through the helper's `node/update`, and the helper writes the same drop-in on every start. A
 	// host without that unit (release-managed `yoal-caddy.service`) is left alone.
 	await step(report, 'caddy-restart-policy', () => {
-		if (runner.capture(['systemctl', 'show', '-p', 'LoadState', '--value', STOCK_CADDY_UNIT])?.trim() !== 'loaded') return false;
+		const stockUnitExists =
+			existsSync(join(paths.systemdDir, STOCK_CADDY_UNIT)) ||
+			existsSync(join('/usr/lib/systemd/system', STOCK_CADDY_UNIT)) ||
+			existsSync(join('/lib/systemd/system', STOCK_CADDY_UNIT));
+		if (!stockUnitExists && runner.capture(['systemctl', 'show', '-p', 'LoadState', '--value', STOCK_CADDY_UNIT])?.trim() !== 'loaded')
+			return false;
 		return ensureCaddyRestartPolicy({ systemdDir: paths.systemdDir, run: tolerant, log });
 	});
 
@@ -299,6 +304,7 @@ export async function convergeHost(input: ConvergeInput): Promise<ConvergeReport
 		// `wg`, so every agent host needs wireguard-tools before a node can be put on the overlay.
 		// Debian/Ubuntu only, and never on a host whose operator skipped package installs.
 		await step(report, 'wireguard-tools', () => {
+			if (existsSync('/usr/bin/wg') || existsSync('/usr/sbin/wg') || existsSync('/bin/wg')) return false;
 			if (runner.capture(['sh', '-c', 'command -v wg'])) return false;
 			if (!runner.capture(['sh', '-c', 'command -v apt-get'])) throw new Error('wg is missing; install wireguard-tools');
 			const helperEnv = join(paths.etcDir, 'helper.env');
@@ -352,9 +358,15 @@ export async function convergeHost(input: ConvergeInput): Promise<ConvergeReport
 							const { pinnedWorkerdVersion, WORKERD_DEST } = await import(workerdModule);
 							const { pyodideBundles, pythonBundleEras, warmPyodideCache } = await import(pyodideModule);
 							const root: string = WORKERD_DEST;
-							const hadCache = (runner.capture(['ls', root]) ?? '')
-								.split('\n')
-								.some((version: string) => version !== '' && pyodideBundles(join(root, version, 'pyodide')).length > 0);
+							let versions: string[] = [];
+							try {
+								versions = readdirSync(root);
+							} catch {
+								versions = [];
+							}
+							const hadCache = versions.some(
+								(version: string) => version !== '' && pyodideBundles(join(root, version, 'pyodide')).length > 0,
+							);
 							if (!hadCache) return false;
 							const version = pinnedWorkerdVersion(join(release, 'repo'));
 							const result = await warmPyodideCache({
@@ -409,7 +421,12 @@ export async function convergeHost(input: ConvergeInput): Promise<ConvergeReport
 				step(report, 'frankenphp', async () => {
 					const { ensureFrankenphp, frankenphpArch, FRANKENPHP_DEST, FRANKENPHP_LINK, FRANKENPHP_PINNED_VERSION } =
 						await import(frankenphpModule);
-					const current = runner.capture(['readlink', FRANKENPHP_LINK]);
+					let current: string | null = null;
+					try {
+						current = readlinkSync(FRANKENPHP_LINK);
+					} catch {
+						current = null;
+					}
 					if (!current?.startsWith(`${FRANKENPHP_DEST}/`)) return false;
 					const arch = frankenphpArch(process.arch);
 					if (!arch) throw new Error(`no FrankenPHP build for ${process.arch}`);
@@ -430,10 +447,12 @@ export async function convergeHost(input: ConvergeInput): Promise<ConvergeReport
 		// 0.5 configs are written first, then the units point at the bundled binary and them. A
 		// release without it renders the 0.3 units again, which is how a rollback resumes 0.3.
 		await step(report, 'backup-units', () => {
+			const installed = (name: string) => existsSync(join(paths.systemdDir, name));
+			const allBackupUnits = [...BACKUP_UNITS, 'yoal-litestream-identity.service'];
+			if (!allBackupUnits.some(installed)) return false;
 			const bundled = bundledLitestream(release) !== null;
 			const litestream = bundled ? null : runner.capture(['sh', '-c', 'command -v litestream']);
 			const changed: string[] = [];
-			const installed = (name: string) => existsSync(join(paths.systemdDir, name));
 			if (bundled && LITESTREAM_CONFIGS.some((config) => installed(config.unit))) {
 				const written = ensureLitestreamV5Configs({
 					repoDir: join(release, 'repo'),
@@ -442,7 +461,7 @@ export async function convergeHost(input: ConvergeInput): Promise<ConvergeReport
 				});
 				if (written.length) log(`wrote ${written.join(', ')}`);
 			}
-			for (const name of [...BACKUP_UNITS, 'yoal-litestream-identity.service']) {
+			for (const name of allBackupUnits) {
 				const path = join(paths.systemdDir, name);
 				const source = join(release, 'repo', 'scripts', 'systemd', name);
 				if (!existsSync(path) || !existsSync(source)) continue;

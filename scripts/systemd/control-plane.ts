@@ -70,6 +70,7 @@ function serviceBody(input: {
 	paths: ControlPlanePaths;
 	extraEnv?: string[];
 	preStart?: string;
+	timeoutStopSec?: number;
 	install: boolean;
 }): string {
 	const { paths } = input;
@@ -99,7 +100,7 @@ ${(input.extraEnv ?? []).map((line) => `Environment=${line}\n`).join('')}LoadCre
 ${input.preStart ? `ExecStartPre=${input.preStart}\n` : ''}ExecStart=${root}/runtime/bun ${root}/repo/apps/control-plane/build/index.js
 Restart=on-failure
 RestartSec=2
-TimeoutStopSec=35
+TimeoutStopSec=${input.timeoutStopSec ?? 10}
 KillSignal=SIGTERM
 LimitNOFILE=65535
 TasksMax=256
@@ -153,7 +154,9 @@ export function controlPlaneUnits(paths: ControlPlanePaths = DEFAULT_CONTROL_PLA
 			slot: 'current',
 			socketName: 'control-primary.sock',
 			paths,
+			extraEnv: ['SHUTDOWN_TIMEOUT=2'],
 			preStart: primaryPreStart(paths.runDir),
+			timeoutStopSec: 10,
 			install: true,
 		}),
 		[STANDBY_UNIT]: serviceBody({
@@ -161,7 +164,8 @@ export function controlPlaneUnits(paths: ControlPlanePaths = DEFAULT_CONTROL_PLA
 			slot: 'standby',
 			socketName: 'control-standby.sock',
 			paths,
-			extraEnv: ['YOAL_STANDBY=1'],
+			extraEnv: ['YOAL_STANDBY=1', 'SHUTDOWN_TIMEOUT=1'],
+			timeoutStopSec: 5,
 			install: false,
 		}),
 		[GUARD_UNIT]: `[Unit]

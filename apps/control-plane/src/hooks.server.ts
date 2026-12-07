@@ -28,6 +28,7 @@ import {
 	withErrorContext,
 } from '#lib/server/server-errors.js';
 import { forwardServerError, reconfigureSentry } from '#lib/server/sentry.js';
+import { platformVersion } from '#lib/server/version.js';
 
 // Settings → Server errors records into the core's store from here on (docs/SERVER-ERRORS.md).
 setServerErrorSink(core.serverErrors);
@@ -41,8 +42,40 @@ setServerErrorForwarder(forwardServerError);
  */
 export const init: ServerInit = async () => {
 	if (building) return;
-	const { runMigrations } = await getMigrations(auth.options);
-	await runMigrations();
+	// Once @sveltejs/adapter-bun has finished draining in-flight HTTP requests on SIGTERM/SIGINT
+	// it emits `sveltekit:shutdown` without calling process.exit(). Close SQLite cleanly and exit
+	// immediately instead of letting idle sockets/handles stall `systemctl stop` for 6–8 seconds.
+	const globalShutdown = globalThis as typeof globalThis & { __yoalShutdownHooked?: boolean };
+	if (!globalShutdown.__yoalShutdownHooked) {
+		globalShutdown.__yoalShutdownHooked = true;
+		(process as unknown as { on(event: string, listener: () => void): void }).on('sveltekit:shutdown', () => {
+			try {
+				sqlite.close(false);
+			} catch {
+				// Best effort.
+			}
+			process.exit(0);
+		});
+	}
+	// Better Auth's schema only changes across platform releases. Skip the 30+ table PRAGMA
+	// introspection diff on subsequent boots of the same production release (e.g. standby -> primary).
+	const schemaStamp =
+		process.env.NODE_ENV === 'production' && platformVersion !== '0.0.0-unknown' ? platformVersion : null;
+	const appliedAuthSchema = schemaStamp
+		? sqlite
+				.query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
+				.get('better_auth_schema_version')?.value
+		: null;
+	if (!schemaStamp || appliedAuthSchema !== schemaStamp) {
+		const { runMigrations } = await getMigrations(auth.options);
+		await runMigrations();
+		if (schemaStamp) {
+			sqlite.run(
+				'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+				['better_auth_schema_version', schemaStamp, Date.now()],
+			);
+		}
+	}
 	const syncedProviders = syncSsoProviders();
 	if (syncedProviders > 0) console.info(`[sso] synced ${syncedProviders} provider(s) to Better Auth`);
 	const lifted = backfillApiKeyRateLimits();

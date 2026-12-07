@@ -128,7 +128,7 @@ export async function warmPyodideCache(options: WarmPyodideOptions): Promise<War
 						}
 						lastSize = size;
 						if (child.exited() && current.length === 0) break;
-						await sleep(200);
+						await sleep(100);
 					}
 					if (!settled) throw new Error(`no Pyodide bundle arrived for compatibility date ${era}`);
 				} finally {

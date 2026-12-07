@@ -933,13 +933,24 @@ const host: Host = {
 			await runBuildJobs(jobs.slice(1), limit);
 		}
 		// Prune build intermediates and dev dependencies (~800+ MB) so source-built releases stay lean.
-		rmSync(join(repoDir, 'apps', 'docs'), { recursive: true, force: true });
-		rmSync(join(repoDir, 'apps', 'site'), { recursive: true, force: true });
-		rmSync(join(repoDir, 'apps', 'usage'), { recursive: true, force: true });
-		rmSync(join(repoDir, 'spikes'), { recursive: true, force: true });
-		rmSync(join(repoDir, 'apps', 'control-plane', '.svelte-kit'), { recursive: true, force: true });
-		rmSync(join(repoDir, 'node_modules'), { recursive: true, force: true });
-		rmSync(join(repoDir, 'apps', 'control-plane', 'node_modules'), { recursive: true, force: true });
+		for (const dir of [
+			join(repoDir, 'apps', 'docs'),
+			join(repoDir, 'apps', 'site'),
+			join(repoDir, 'apps', 'usage'),
+			join(repoDir, 'apps', 'cli'),
+			join(repoDir, 'apps', 'agent'),
+			join(repoDir, 'apps', 'builder'),
+			join(repoDir, 'apps', 'identity'),
+			join(repoDir, 'apps', 'ai-gateway'),
+			join(repoDir, 'packages', 'mail'),
+			join(repoDir, 'spikes'),
+			join(repoDir, 'apps', 'control-plane', '.svelte-kit'),
+			join(repoDir, 'apps', 'control-plane', '.data'),
+			join(repoDir, 'node_modules'),
+			join(repoDir, 'apps', 'control-plane', 'node_modules'),
+		]) {
+			rmSync(dir, { recursive: true, force: true });
+		}
 		await runStreaming([bun, 'install', '--frozen-lockfile', '--production', '--omit=peer'], { cwd: repoDir });
 	},
 
@@ -966,6 +977,28 @@ const host: Host = {
 	async releaseHook(release, hook, args, timeoutMs): Promise<HookOutcome> {
 		const script = join(release, 'repo', 'scripts', 'release', 'hooks.ts');
 		if (!existsSync(script)) return { kind: 'absent' };
+		// Fast path for `protocol`: read the static HOOKS declaration in-process (~0.05ms) instead
+		// of spawning a ~350ms Bun subprocess per release just to inspect a constant array.
+		if (hook === 'protocol' && args.length === 0) {
+			try {
+				const source = readFileSync(script, 'utf8');
+				const hooksMatch = /export const HOOKS\s*=\s*\[([^\]]*)\]/.exec(source);
+				if (hooksMatch) {
+					const hooks = [...hooksMatch[1]!.matchAll(/['"]([a-z0-9_-]+)['"]/g)].map((m) => m[1]!);
+					const canaryFile = join(release, 'repo', 'scripts', 'release', 'canary.ts');
+					const canarySource = existsSync(canaryFile) ? readFileSync(canaryFile, 'utf8') : '';
+					const protoMatch = /export const HOOK_PROTOCOL\s*=\s*(\d+)/.exec(canarySource);
+					if (hooks.length > 0 && protoMatch) {
+						return {
+							kind: 'verdict',
+							verdict: { protocol: Number(protoMatch[1]), ok: true, step: 'protocol', hooks },
+						};
+					}
+				}
+			} catch {
+				// Fall through to executing the hook subprocess.
+			}
+		}
 		const bun = existsSync(join(release, 'runtime', 'bun')) ? join(release, 'runtime', 'bun') : layout.bunBin;
 		const origin = platformOrigin();
 		const cmd = [bun, script, hook, ...args, ...(origin ? ['--origin', origin] : [])];
@@ -1061,15 +1094,20 @@ const host: Host = {
 	publicHealthy(timeoutMs) {
 		const origin = platformOrigin();
 		if (!origin) return Promise.resolve(false);
+		const fetchTimeout = Math.min(5_000, Math.max(500, timeoutMs));
+		const everyMs = Math.min(500, Math.max(100, Math.floor(timeoutMs / 4)));
 		return poll(async () => {
 			try {
-				const response = await fetch(`${origin}/api/setup/status`, { signal: AbortSignal.timeout(10_000) });
+				const response = await fetch(`${origin}/api/setup/status`, {
+					headers: { Connection: 'close' },
+					signal: AbortSignal.timeout(fetchTimeout),
+				});
 				await response.arrayBuffer();
 				return response.ok;
 			} catch {
 				return false;
 			}
-		}, timeoutMs, 2_000);
+		}, timeoutMs, everyMs);
 	},
 	agentEnrolled: () => existsSync(AGENT_ENV_FILE),
 	chownToYoal(path) {
@@ -1154,14 +1192,16 @@ const host: Host = {
 				assets: release.assets.map((asset) => ({ name: asset.name, url: asset.browser_download_url, size: asset.size })),
 			}));
 		};
-		// Start with a small page (15 releases) to avoid downloading ~1 MB of GitHub release JSON on
-		// every check; fall back to 100 only when no signed release appeared in the newest 15.
-		const recent = await fetchPage(15);
-		const hasSigned = recent.some(
-			(r) => !r.draft && r.assets.some((a) => a.name === 'manifest.json') && r.assets.some((a) => a.name === 'manifest.json.sig'),
-		);
-		if (hasSigned || recent.length < 15) return recent;
-		return fetchPage(100);
+		// Start with a tiny page (5 releases) to keep GitHub API latency & JSON minimal;
+		// fall back to 20 then 100 only when no signed release appeared in the newest batch.
+		for (const perPage of [5, 20, 100]) {
+			const page = await fetchPage(perPage);
+			const hasSigned = page.some(
+				(r) => !r.draft && r.assets.some((a) => a.name === 'manifest.json') && r.assets.some((a) => a.name === 'manifest.json.sig'),
+			);
+			if (hasSigned || page.length < perPage || perPage === 100) return page;
+		}
+		return [];
 	},
 	async fetchBytes(url) {
 		const response = await fetch(url, { headers: { 'User-Agent': 'yoal-update-self' }, signal: AbortSignal.timeout(30_000) });
@@ -1359,13 +1399,19 @@ async function main(): Promise<number> {
 
 	preflight();
 	// `check` and `plan` are read-only queries; skip mutating systemd units/keys for them.
+	// For modern releases that own host convergence (`converge` hook), skip legacy unit/key setup
+	// before `update`: `prepareHost` + `convergeHost` (or `syncHost` on up-to-date) handle it once.
 	if (command !== 'check' && command !== 'plan') {
-		try {
-			ensureTriggerUnits();
-		} catch (error) {
-			host.warn(`could not install the dashboard trigger units: ${(error as Error).message}`);
+		const currentRelease = readLink(layout.currentLink);
+		const ownsHost = currentRelease ? await updater.releaseOwnsHost(currentRelease) : false;
+		if (!ownsHost) {
+			try {
+				ensureTriggerUnits();
+			} catch (error) {
+				host.warn(`could not install the dashboard trigger units: ${(error as Error).message}`);
+			}
+			ensurePushKeys();
 		}
-		ensurePushKeys();
 	}
 
 	if (command === 'check') {

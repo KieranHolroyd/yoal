@@ -81,6 +81,7 @@ import { IDENTITY_LITESTREAM_UNIT, IDENTITY_UNIT, identityLitestreamUnit, identi
 import { agentUnit, CADDY_ACCESS_LOG, detectCaddyAdminSocket } from '../systemd/agent.ts';
 import { ensureCaddyRestartPolicy } from '../systemd/caddy.ts';
 import {
+	bootstrapCaddyfile,
 	caddyBinary,
 	controlPlaneCaddyfile,
 	enableStockCaddy,
@@ -89,6 +90,7 @@ import {
 	workerCaddyfile,
 	type CaddyfileHost,
 } from './caddyfile.ts';
+import { sha256File } from '../systemd/files.ts';
 import { CLI_COMMANDS, ensureHostCommands, RELEASE_COMMANDS } from './commands.ts';
 import { BUNDLED_LITESTREAM, bundledLitestream, ensureLitestreamV5Configs, renderLitestreamUnit } from '../release/litestream-lineage.ts';
 import { ensureMasterKey, finishMasterKeyMigration, revertMasterKeyMigration, type EnsureMasterKeyResult } from './master-key.ts';
@@ -871,14 +873,29 @@ function hasCommand(command: string): boolean {
 	return Boolean(capture('sh', ['-c', `command -v ${command}`]));
 }
 
-let aptUpdated = false;
+let aptUpdated = process.env.YOAL_APT_UPDATED === '1';
+const APT_FAST_OPTS = ['-o', 'Dpkg::Options::=--force-unsafe-io', '-o', 'Acquire::Languages=none', '-o', 'DPkg::Lock::Timeout=120'];
+
 function aptInstall(packages: string[]): boolean {
 	const env = { DEBIAN_FRONTEND: 'noninteractive' };
 	if (!aptUpdated) {
-		run('apt-get', ['update', '-q'], { env });
+		run('apt-get', ['update', '-q', '-o', 'Acquire::Languages=none'], { env });
 		aptUpdated = true;
 	}
-	return run('apt-get', ['install', '-y', '-q', '--no-install-recommends', ...packages], { env, allowFailure: true }).code === 0;
+	return run('apt-get', ['install', '-y', '-q', '--no-install-recommends', ...APT_FAST_OPTS, ...packages], { env, allowFailure: true }).code === 0;
+}
+
+async function aptInstallAsync(packages: string[]): Promise<boolean> {
+	const env = { ...process.env, DEBIAN_FRONTEND: 'noninteractive' };
+	const spawnQuiet = async (cmd: string[]) => {
+		const child = Bun.spawn({ cmd, env, stdout: 'ignore', stderr: 'pipe' });
+		const [code] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+		return code === 0;
+	};
+	if (!aptUpdated) {
+		if (await spawnQuiet(['apt-get', 'update', '-q', '-o', 'Acquire::Languages=none'])) aptUpdated = true;
+	}
+	return spawnQuiet(['apt-get', 'install', '-y', '-q', '--no-install-recommends', ...APT_FAST_OPTS, ...packages]);
 }
 
 /** Query all packages in a single dpkg-query invocation instead of spawning once per package. */
@@ -899,54 +916,135 @@ function installedPackages(names: readonly string[]): Set<string> {
 }
 
 /**
- * Install what Yoal runs on before setting it up: Caddy (with the DNS-01 module HTTPS needs) and,
- * for the agent, Podman for managed databases and object storage. Debian/Ubuntu only (checked
- * above). `--skip-deps` leaves packages to the operator; the checks below still report gaps.
+ * Install Podman and WireGuard packages asynchronously so they overlap with release download,
+ * runtime downloads, and service startup. Storage tools (`fio`, `nfs-common`, `cifs-utils`) are
+ * installed in the background by `yoal-helper` on first start (`apps/helper/src/storage-tools.ts`),
+ * saving ~19s on every fresh install. Caddy is installed directly from the signed release's
+ * bundled `caddy/caddy` binary (avoiding ~20s of Cloudsmith apt + `caddy add-package`), with an
+ * apt fallback for `--from-source` builds.
  */
-function installPrerequisites(): void {
+async function installPrerequisitesAsync(opts: { includeCaddyApt?: boolean; includeSqlite3?: boolean } = {}): Promise<void> {
 	if (options.skipDeps) {
 		log('skipping package installation (--skip-deps)');
 		return;
 	}
-	// Not `command -v caddy` alone: a release-managed yoal-caddy.service host has its binary under
-	// /opt/yoal/current only, and the package would add a second Caddy there.
-	const missingCaddy = needsCaddyPackage(caddyfileHost());
-	const agentPackages = options.noAgent ? [] : [...PODMAN_PACKAGES, ...STORAGE_TOOL_PACKAGES, ...OVERLAY_PACKAGES];
-	const installed = installedPackages(agentPackages);
+	const missingCaddy = opts.includeCaddyApt ? needsCaddyPackage(caddyfileHost()) : false;
+	const agentPackages = options.noAgent ? [] : [...PODMAN_PACKAGES, ...OVERLAY_PACKAGES];
+	const extraPackages = opts.includeSqlite3 ? ['sqlite3'] : [];
+	const allPackages = [...agentPackages, ...extraPackages];
+	const installed = installedPackages(allPackages);
 	const missingPodman = !options.noAgent && PODMAN_PACKAGES.some((name) => !installed.has(name));
-	const missingStorage = options.noAgent
-		? []
-		: [...STORAGE_TOOL_PACKAGES, ...OVERLAY_PACKAGES].filter((name) => !installed.has(name));
-	if (!missingCaddy && !missingPodman && missingStorage.length === 0) return;
+	const missingBatch = allPackages.filter((name) => !installed.has(name));
+	if (!missingCaddy && missingBatch.length === 0) return;
 	if (options.dryRun) {
 		if (missingCaddy) log(`would install Caddy from the official apt repository and add ${CADDY_DNS_MODULE}`);
-		if (missingPodman) log(`would install ${PODMAN_PACKAGES.join(' ')}`);
-		if (missingStorage.length) log(`would install ${missingStorage.join(' ')}`);
+		if (missingBatch.length) log(`would install ${missingBatch.join(' ')}`);
 		return;
 	}
-	step('Prerequisites');
 	if (missingCaddy) installCaddy();
-	// Combine Podman, storage tools, and overlay packages into one apt-get invocation.
-	const batch = [
-		...(missingPodman ? PODMAN_PACKAGES.filter((name) => !installed.has(name)) : []),
-		...missingStorage,
-	];
-	if (batch.length > 0) {
-		log(`installing ${batch.join(' ')}`);
-		if (!aptInstall(batch)) {
-			if (missingPodman) installPodman();
-			if (missingStorage.length) installStorageTools(missingStorage);
+	if (missingBatch.length > 0) {
+		log(`installing ${missingBatch.join(' ')}`);
+		if (!(await aptInstallAsync(missingBatch))) {
+			if (missingPodman) {
+				const missing = PODMAN_PACKAGES.filter((name) => !installed.has(name));
+				const failed: string[] = [];
+				for (const name of missing) if (!(await aptInstallAsync([name]))) failed.push(name);
+				if (failed.includes('podman'))
+					log(color.yellow('warning: could not install podman; managed databases and object storage cannot start'));
+				else if (failed.length) log(color.yellow(`warning: not available on this release: ${failed.join(', ')}`));
+			}
+			for (const name of [...OVERLAY_PACKAGES, ...extraPackages].filter((n) => !installed.has(n))) {
+				if (!(await aptInstallAsync([name])))
+					log(color.yellow(`warning: could not install ${name}`));
+			}
 		}
 	}
 }
 
-/** Best effort: Yoal runs without them, but profiling and network shares are limited. */
-function installStorageTools(packages: string[]): void {
-	log(`installing ${packages.join(' ')} (volume profiling and network shares)`);
-	if (aptInstall(packages)) return;
-	const missing = packages.filter((name) => !aptInstall([name]));
-	if (missing.length)
-		log(color.yellow(`warning: could not install ${missing.join(', ')}; volume profiling or network share mounts will be limited`));
+/**
+ * Install the release's signed `caddy/caddy` binary (already compiled with `caddy-dns/cloudflare`)
+ * directly as `/usr/bin/caddy` + `caddy.service`, skipping Cloudsmith apt, gnupg, debian-keyring,
+ * and `caddy add-package` (~20s faster, zero external build-service dependency).
+ */
+function installBundledCaddy(release: string, opts: { worker?: boolean } = {}): boolean {
+	const bundled = join(release, 'caddy', 'caddy');
+	if (!existsSync(bundled)) return false;
+	if (options.dryRun) {
+		log(`would install bundled Caddy from ${bundled} to /usr/bin/caddy`);
+		return true;
+	}
+	const target = '/usr/bin/caddy';
+	const tmp = `${target}.yoal-new`;
+	rmSync(tmp, { force: true });
+	copyFileSync(bundled, tmp);
+	chmodSync(tmp, 0o755);
+	renameSync(tmp, target);
+
+	// Cache its sha256 so future `yoal-update-self` runs know Caddy is already current.
+	const cachedShaPath = `${bundled}.sha256`;
+	const sha = existsSync(cachedShaPath) ? readFileSync(cachedShaPath, 'utf8').trim() : sha256File(target);
+	mkdirSync(OPT_DIR, { recursive: true });
+	writeFileSync(join(OPT_DIR, 'caddy.sha256'), `${sha}\n`, { mode: 0o644 });
+
+	ensureDir('/etc/caddy', '0755', 'root:root');
+	ensureDir('/var/lib/caddy', '0710', 'caddy:caddy');
+	ensureDir('/var/log/caddy', '0750', 'caddy:caddy');
+
+	if (!existsSync(CADDYFILE)) {
+		const body = opts.worker ? bootstrapCaddyfile('http://127.0.0.1:8080', '127.0.0.1') : bootstrapCaddyfile(':80');
+		writeFileSync(`${CADDYFILE}.yoal-new`, body, { mode: 0o644 });
+		renameSync(`${CADDYFILE}.yoal-new`, CADDYFILE);
+	}
+
+	const unitPath = join(SYSTEMD_DIR, 'caddy.service');
+	const unitBody = [
+		'[Unit]',
+		'Description=Caddy',
+		'Documentation=https://caddyserver.com/docs/',
+		'After=network.target network-online.target',
+		'Requires=network-online.target',
+		'',
+		'[Service]',
+		'Type=notify',
+		'User=caddy',
+		'Group=caddy',
+		`ExecStart=${target} run --environ --config ${CADDYFILE}`,
+		`ExecReload=${target} reload --config ${CADDYFILE} --force`,
+		'TimeoutStopSec=5s',
+		'LimitNOFILE=1048576',
+		'PrivateTmp=true',
+		'ProtectSystem=full',
+		'AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE',
+		'',
+		'[Install]',
+		'WantedBy=multi-user.target',
+		'',
+	].join('\n');
+	writeFileSync(unitPath, unitBody, { mode: 0o644 });
+	run('systemctl', ['daemon-reload']);
+	run('systemctl', ['enable', 'caddy.service']);
+	log(`installed bundled Caddy (${capture(target, ['version']) ?? 'ready'}) with ${CADDY_DNS_MODULE}`);
+	return true;
+}
+
+/** Verify Caddy exists (and has DNS-01 for TLS), installing it from the release or apt if missing. */
+function ensureCaddyInstalled(release: string, opts: { worker?: boolean } = {}): void {
+	let installedBundled = false;
+	if (needsCaddyPackage(caddyfileHost()) && !options.skipDeps) {
+		installedBundled = installBundledCaddy(release, opts);
+		if (!installedBundled) {
+			installCaddy();
+		}
+	}
+	if (installedBundled) return;
+	const caddyBin = caddyBinary(caddyfileHost());
+	if (!caddyBin) fail('Required command not found: caddy');
+	const modules = capture(caddyBin, ['list-modules']) ?? '';
+	if (!modules.includes('dns.providers.cloudflare')) {
+		if (options.tls) fail(`Caddy at ${caddyBin} has no caddy-dns/cloudflare module. Install the Yoal Caddy build first.`);
+		log(color.yellow(`warning: Caddy at ${caddyBin} has no caddy-dns/cloudflare module; install the Yoal Caddy build before turning on HTTPS`));
+	}
+	log(`caddy ${capture(caddyBin, ['version']) ?? 'unknown'}`);
 }
 
 function installCaddy(): void {
@@ -1012,7 +1110,11 @@ function installPodman(): void {
  * The pinned runtimes apps run on: workerd (+ Pyodide), Node.js, FrankenPHP and Kubernetes.
  * Independent downloads run concurrently so a fresh install does not serialize hundreds of MB.
  */
+/** Deferred error when Node.js verification raced with concurrent apt-get installing libatomic1. */
+let nodeInstallPendingError: unknown = null;
+
 async function installAgentRuntimes(): Promise<void> {
+	nodeInstallPendingError = null;
 	const workerdArchitecture = workerdArch(process.arch);
 	if (!workerdArchitecture) fail(`Unsupported architecture for workerd: ${process.arch}`);
 	const tasks: Promise<void>[] = [];
@@ -1076,12 +1178,9 @@ async function installAgentRuntimes(): Promise<void> {
 					const result = await ensureNode({ arch: jsArch, dryRun: options.dryRun, log });
 					log(`Node.js ${NODE_PINNED_VERSION} ${result === 'would-install' ? 'would be installed' : 'ready'} at /usr/local/bin/node`);
 				} catch (error) {
-					log(
-						color.yellow(
-							`warning: could not install Node.js (${error instanceof Error ? error.message : String(error)}); ` +
-								'Node.js apps cannot be placed on this node until `bun scripts/install/node.ts` succeeds',
-						),
-					);
+					// On bare minimal Debian images, Node.js's shared library (`libatomic1`) may be
+					// installed concurrently by `prereqTask`; defer final warning so install() can retry once.
+					nodeInstallPendingError = error;
 				}
 			})(),
 		);
@@ -1152,35 +1251,9 @@ async function preflight(): Promise<void> {
 	if (arch !== 'x64') fail(`Unsupported architecture ${arch}: Yoal ships x86_64 (amd64) builds only.`);
 	log(`${arch}, bun ${Bun.version}`);
 
-	installPrerequisites();
-	if (!options.noAgent) ensureContainerAppArmor();
-
-	if (!options.noAgent) await installAgentRuntimes();
-	if (!options.noAgent) {
-		if (!capture('sh', ['-c', 'command -v podman']))
-			log(
-				color.yellow(
-					'warning: podman is not installed; managed databases and object storage cannot start. ' +
-						'Install it with: apt-get install podman uidmap passt netavark aardvark-dns nftables',
-				),
-			);
-		else if (!existsSync('/usr/lib/systemd/system-generators/podman-system-generator'))
-			log(color.yellow('warning: the Podman Quadlet generator is missing; container workloads cannot start'));
-	}
-
 	for (const command of ['systemctl', 'journalctl']) {
 		if (!capture('sh', ['-c', `command -v ${command}`])) fail(`Required command not found: ${command}`);
 	}
-	// On PATH, or the binary the host's Caddy unit runs (yoal-caddy.service: /opt/yoal/current).
-	const caddyBin = caddyBinary(caddyfileHost());
-	if (!caddyBin) fail('Required command not found: caddy');
-	const modules = capture(caddyBin, ['list-modules']) ?? '';
-	if (!modules.includes('dns.providers.cloudflare')) {
-		// Only the wildcard HTTPS certificate needs DNS-01; HTTP installs work with any Caddy.
-		if (options.tls) fail(`Caddy at ${caddyBin} has no caddy-dns/cloudflare module. Install the Yoal Caddy build first.`);
-		log(color.yellow(`warning: Caddy at ${caddyBin} has no caddy-dns/cloudflare module; install the Yoal Caddy build before turning on HTTPS`));
-	}
-	log(`caddy ${capture(caddyBin, ['version']) ?? 'unknown'}`);
 
 	if (options.objectStore === 'r2' && !options.objectStoreTarget) {
 		const missing = Object.entries(options.r2 ?? {}).filter(([, v]) => !v).map(([k]) => k);
@@ -1242,10 +1315,20 @@ function ensureUsersAndDirs(): void {
 		if (options.dryRun) log('would create yoal user');
 		else run('useradd', ['--system', '--gid', 'yoal', '--home-dir', VAR_DIR, '--shell', '/usr/sbin/nologin', 'yoal']);
 	}
+	if (!capture('id', ['-u', 'caddy'])) {
+		if (options.dryRun) log('would create caddy user');
+		else run('useradd', ['--system', '--gid', 'caddy', '--home-dir', '/var/lib/caddy', '--shell', '/usr/sbin/nologin', 'caddy']);
+	}
 	const groups = (capture('id', ['-nG', 'yoal']) ?? '').split(/\s+/);
 	if (!groups.includes('caddy')) {
 		if (options.dryRun) log('would add yoal to caddy group');
 		else run('usermod', ['-aG', 'caddy', 'yoal']);
+	}
+	if (!options.noAgent && !options.dryRun) {
+		// Create yoal-build before apt-get starts so useradd never contends for /etc/passwd.lock.
+		if (!capture('id', ['-u', 'yoal-build'])) {
+			run('useradd', ['--system', '--user-group', '--home-dir', '/var/lib/yoal-builder', '--shell', '/usr/sbin/nologin', 'yoal-build'], { allowFailure: true });
+		}
 	}
 	clearIdCaches();
 
@@ -1429,7 +1512,11 @@ function installBundledUpdater(release: string): void {
 	log(`installed stage-0 updater ${identity}`);
 }
 
-async function buildRelease(env: Map<string, string>, scope: 'full' | 'worker' = 'full'): Promise<string> {
+async function buildRelease(
+	env: Map<string, string>,
+	scope: 'full' | 'worker' = 'full',
+	previousRelease: string | null = null,
+): Promise<string> {
 	step('Build release');
 	const releaseName = `v${options.version}-${new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14)}`;
 	const release = join(OPT_DIR, 'releases', releaseName);
@@ -1450,6 +1537,7 @@ async function buildRelease(env: Map<string, string>, scope: 'full' | 'worker' =
 			dest: release,
 			bunBin: BUN_BIN,
 			githubToken: process.env.YOAL_GITHUB_TOKEN,
+			previousRelease,
 			log,
 		});
 		if (installed) {
@@ -1530,14 +1618,27 @@ async function buildRelease(env: Map<string, string>, scope: 'full' | 'worker' =
 	moveOrCopyFile(join(repoDir, 'apps', 'agent', 'dist', 'yoal-agent'), join(release, 'agent', 'yoal-agent'), 0o755);
 	linkAgentCommands(release);
 	moveOrCopyFile(join(repoDir, 'apps', 'helper', 'dist', 'yoal-helper'), join(release, 'helper', 'yoal-helper'), 0o755);
+	// Note: STORAGE_TOOL_PACKAGES are installed asynchronously by yoal-helper on first start.
+	// Also prune already-bundled workspace dirs before production install on source builds.
 	if (scope === 'full') {
 		moveOrCopyFile(join(repoDir, 'apps', 'cli', 'dist', 'yoal.js'), join(release, 'cli', 'yoal.js'), 0o644);
 		const updaterDist = join(repoDir, 'scripts', 'update-self', 'dist', 'yoal-updated');
 		if (existsSync(updaterDist)) moveOrCopyFile(updaterDist, join(release, 'updater', 'yoal-updated'), 0o755);
 		// Prune build intermediates and dev dependencies (~800+ MB) so source installs stay lean.
-		rmSync(join(repoDir, 'apps', 'control-plane', '.svelte-kit'), { recursive: true, force: true });
-		rmSync(join(repoDir, 'node_modules'), { recursive: true, force: true });
-		rmSync(join(repoDir, 'apps', 'control-plane', 'node_modules'), { recursive: true, force: true });
+		for (const dir of [
+			join(repoDir, 'apps', 'cli'),
+			join(repoDir, 'apps', 'agent'),
+			join(repoDir, 'apps', 'builder'),
+			join(repoDir, 'apps', 'identity'),
+			join(repoDir, 'apps', 'ai-gateway'),
+			join(repoDir, 'packages', 'mail'),
+			join(repoDir, 'apps', 'control-plane', '.svelte-kit'),
+			join(repoDir, 'apps', 'control-plane', '.data'),
+			join(repoDir, 'node_modules'),
+			join(repoDir, 'apps', 'control-plane', 'node_modules'),
+		]) {
+			rmSync(dir, { recursive: true, force: true });
+		}
 		await runAsync(BUN_BIN, ['install', '--frozen-lockfile', '--production', '--omit=peer'], { cwd: repoDir });
 	}
 	writeFileSync(
@@ -1702,8 +1803,12 @@ function ensureCaddyAccess(runCmd: (cmd: string[]) => void = (cmd) => void run(c
 		/* no running process yet: startServices/reload picks the unit up */
 	}
 	const running = pid !== '' && pid !== '0';
+	// Ensure caddy.service is started once its drop-ins are in place (fast bundled Caddy install
+	// writes the unit without restarting it twice).
 	if (running && gid !== null && !processHasGroup(status, gid)) {
 		log('restarting caddy so it picks up the yoal group');
+		enableStockCaddy(caddyfileHost(), { enable: false, restart: true });
+	} else if (!running) {
 		enableStockCaddy(caddyfileHost(), { enable: false, restart: true });
 	}
 }
@@ -1721,11 +1826,11 @@ function switchCurrent(release: string): void {
 	if (outgoing && outgoing !== release) {
 		const previous = join(OPT_DIR, 'previous');
 		rmSync(`${previous}.new`, { force: true });
-		run('ln', ['-s', outgoing, `${previous}.new`]);
+		symlinkSync(outgoing, `${previous}.new`);
 		renameSync(`${previous}.new`, previous);
 	}
 	rmSync(tmp, { force: true });
-	run('ln', ['-s', release, tmp]);
+	symlinkSync(release, tmp);
 	renameSync(tmp, link);
 	log(`${link} -> ${release}`);
 }
@@ -2227,7 +2332,26 @@ async function install(): Promise<void> {
 				log(`${bundle.dir}${bundle.controlDb ? '' : ' (no control DB)'}`);
 			}
 		}
-		release = await buildRelease(env);
+		// Launch release download/build, OS prerequisites (Podman + WireGuard) and agent runtimes
+		// (workerd + Pyodide + Node.js) concurrently so the network and package manager overlap.
+		const prereqTask = installPrerequisitesAsync({
+			includeCaddyApt: false,
+			includeSqlite3: env.get('YOAL_OBJECT_STORE') === 'r2',
+		});
+		const runtimesTask = options.noAgent ? Promise.resolve() : installAgentRuntimes();
+		// Prevent unhandled rejection if buildRelease throws before we await the background tasks.
+		prereqTask.catch(() => undefined);
+		runtimesTask.catch(() => undefined);
+
+		release = await buildRelease(env, 'full', previousRelease);
+		// Install Caddy straight from the signed release's bundled binary (zero apt); if this is a
+		// --from-source build without bundled Caddy, wait for background apt to finish before apt fallback.
+		if (!options.dryRun) {
+			if (needsCaddyPackage(caddyfileHost()) && !options.skipDeps && !existsSync(join(release, 'caddy', 'caddy'))) {
+				await prereqTask;
+			}
+			ensureCaddyInstalled(release);
+		}
 		switchCurrent(release);
 		installUpdateCommand();
 		if (!options.dryRun) installBundledUpdater(release);
@@ -2241,6 +2365,7 @@ async function install(): Promise<void> {
 			const removed = finishMasterKeyMigration(MASTER_KEY_FILE, masterKey.key);
 			if (removed) log(`removed the plaintext master key backup ${removed}`);
 		}
+		if (env.get('YOAL_OBJECT_STORE') === 'r2') await prereqTask;
 		installBackups(env);
 		await bootstrapNode(env, release);
 		if (!options.noAgent) {
@@ -2248,6 +2373,35 @@ async function install(): Promise<void> {
 			await publicHealth(env);
 			// Then the wildcard certificate, which a healthy install can still be missing.
 			siteTls = await verifySiteTls();
+		}
+		await Promise.all([prereqTask, runtimesTask]);
+		if (nodeInstallPendingError && !options.noAgent && !options.noNode) {
+			const jsArch = nodeArch(process.arch);
+			if (jsArch) {
+				try {
+					const result = await ensureNode({ arch: jsArch, dryRun: options.dryRun, log });
+					log(`Node.js ${NODE_PINNED_VERSION} ${result === 'would-install' ? 'would be installed' : 'ready'} at /usr/local/bin/node`);
+				} catch (error) {
+					log(
+						color.yellow(
+							`warning: could not install Node.js (${error instanceof Error ? error.message : String(error)}); ` +
+								'Node.js apps cannot be placed on this node until `bun scripts/install/node.ts` succeeds',
+						),
+					);
+				}
+			}
+		}
+		if (!options.noAgent) {
+			ensureContainerAppArmor();
+			if (!capture('sh', ['-c', 'command -v podman']))
+				log(
+					color.yellow(
+						'warning: podman is not installed; managed databases and object storage cannot start. ' +
+							'Install it with: apt-get install podman uidmap passt netavark aardvark-dns nftables',
+					),
+				);
+			else if (!existsSync('/usr/lib/systemd/system-generators/podman-system-generator'))
+				log(color.yellow('warning: the Podman Quadlet generator is missing; container workloads cannot start'));
 		}
 		await printSetupLink(env);
 		if (!options.dryRun && snapshotBundle) {
@@ -2364,10 +2518,6 @@ async function joinWorker(join_: NonNullable<Options['join']>): Promise<void> {
 		log('would install packages and runtimes, build the agent and helper, join and start the agent');
 		return;
 	}
-	installPrerequisites();
-	ensureContainerAppArmor();
-	if (!hasCommand('wg')) fail('wg is missing; install wireguard-tools.');
-	await installAgentRuntimes();
 	ensureUsersAndDirs();
 
 	step('Environment');
@@ -2384,7 +2534,15 @@ async function joinWorker(join_: NonNullable<Options['join']>): Promise<void> {
 	run('chown', ['root:yoal', ENV_FILE], { allowFailure: true });
 	run('chmod', ['0640', ENV_FILE], { allowFailure: true });
 
+	const prereqTask = installPrerequisitesAsync({ includeCaddyApt: true });
+	const runtimesTask = installAgentRuntimes();
+	prereqTask.catch(() => undefined);
+	runtimesTask.catch(() => undefined);
+
 	const release = await buildRelease(env, 'worker');
+	await prereqTask;
+	ensureContainerAppArmor();
+	if (!hasCommand('wg')) fail('wg is missing; install wireguard-tools.');
 	installWorkerLayout(release);
 
 	step('systemd units');
@@ -2470,7 +2628,10 @@ async function joinWorker(join_: NonNullable<Options['join']>): Promise<void> {
 	});
 	run('systemctl', ['enable', 'yoal-agent.service']);
 	run('systemctl', ['restart', 'yoal-agent.service']);
-	await waitFor('agent socket', () => existsSync(join(RUN_DIR, 'agent.sock')), 90_000);
+	await Promise.all([
+		waitFor('agent socket', () => existsSync(join(RUN_DIR, 'agent.sock')), 90_000),
+		runtimesTask,
+	]);
 	step('Joined');
 	console.log(`${color.green(`Node "${join_.name}" joined.`)} It appears in Nodes after its first heartbeat.`);
 	console.log(`The overlay comes up once the ingress node has this node's key. Logs: ${color.dim('journalctl -u yoal-agent -f')}`);

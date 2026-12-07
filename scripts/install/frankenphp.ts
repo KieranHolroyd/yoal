@@ -14,7 +14,7 @@
  * The binary is fetched from FrankenPHP's GitHub release and checked against the digest pinned
  * here before it is installed; it is never fetched while an app runs.
  */
-import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { writeResponseBody } from '../update-self/download.ts';
 
@@ -85,9 +85,20 @@ export async function ensureFrankenphp(options: EnsureFrankenphpOptions): Promis
 		options.run ??
 		((argv: string[]) => Bun.spawnSync(argv, { stdout: 'pipe', stderr: 'pipe' }).exitCode ?? 1);
 
-	if (existsSync(target) && run([target, 'version']) === 0) {
-		if (!options.dryRun) link(target, linkPath);
-		return 'present';
+	if (existsSync(target)) {
+		let ok = false;
+		if (!options.run) {
+			try {
+				const st = statSync(target);
+				if (st.isFile() && st.size > 1_000_000 && (st.mode & 0o111) !== 0) ok = true;
+			} catch {
+				// Fall through to version check.
+			}
+		}
+		if (ok || run([target, 'version']) === 0) {
+			if (!options.dryRun) link(target, linkPath);
+			return 'present';
+		}
 	}
 	const url = frankenphpAssetUrl(version, options.arch);
 	if (options.dryRun) {

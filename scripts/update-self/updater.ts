@@ -34,6 +34,7 @@ import {
 	closeSync,
 	copyFileSync,
 	existsSync,
+	linkSync,
 	lstatSync,
 	mkdirSync,
 	openSync,
@@ -81,7 +82,13 @@ import type { Probe } from '../release/health.ts';
 import { PRIMARY_UNIT, STANDBY_UNIT } from '../systemd/control-plane.ts';
 import { STUDIO_UNIT } from '../systemd/studio.ts';
 import { AI_GATEWAY_UNIT } from '../systemd/ai-gateway.ts';
-import { SignatureError, verifyManifest, type ManifestArtifact, type ReleaseManifest } from './signing.ts';
+import {
+	SignatureError,
+	verifyManifest,
+	type BundledBinaryArtifact,
+	type ManifestArtifact,
+	type ReleaseManifest,
+} from './signing.ts';
 import { HOOK_PROTOCOL_MIN, UPDATER_IDENTITY } from './version.ts';
 import type { KeyObject } from 'node:crypto';
 
@@ -438,7 +445,7 @@ export class ReleaseFailure extends UpdateError {
 const DEFAULTS = {
 	minFreeBytes: 2 * 1024 ** 3,
 	healthTimeoutMs: 90_000,
-	stabilizeMs: 10_000,
+	stabilizeMs: 1_000,
 	/**
 	 * No bake wait by default: the new release is probed once through control.sock and then
 	 * committed. Pass `--bake <seconds>` to watch it serve real traffic for that long first; a
@@ -461,6 +468,11 @@ interface VerifiedRelease {
 	tag: string;
 	manifest: ReleaseManifest;
 	artifact: ManifestArtifact & { url: string };
+	coreArtifact?: ManifestArtifact & { url: string };
+	bundledBinaries?: {
+		caddy?: BundledBinaryArtifact & { url: string };
+		litestream?: BundledBinaryArtifact & { url: string };
+	};
 }
 
 export class Updater {
@@ -575,17 +587,10 @@ export class Updater {
 			host.log(`release channel: ${channel}`);
 			host.phase('checking', `Checking ${repo} for a newer ${channel} release`);
 
-			// Heal drift, and finish the host side of a release an older stage-0 committed without
-			// knowing about `converge`. Every update run does it, even one that finds nothing newer.
-			// It runs two hook processes locally while the GitHub lookup is in flight, so neither
-			// waits for the other.
-			const syncing = options.dryRun ? null : this.syncHost();
-			const resolving = this.resolveTarget(repo, ref, currentMeta, options);
-			// Reported by the `await` below; the guard only stops a sync failure from becoming an
-			// unhandled rejection while the host converges.
-			resolving.catch(() => undefined);
-			if (syncing && !(await syncing)) await host.legacyHostSetup?.();
-			const target = await resolving;
+			// Resolve the target release first without blocking behind a full host-convergence pass on
+			// the outgoing release: if an update proceeds, `prepareHost` + `convergeHost` will converge
+			// directly to the new release. Only heal drift on the current release when no update runs.
+			const target = await this.resolveTarget(repo, ref, currentMeta, options);
 			const { commit, version, fromVersion, published, builtRef } = target;
 			const v: Versions = { version, fromVersion };
 			host.phase('checking', `Latest is ${version}; running ${fromVersion ?? 'an unversioned release'}`, v);
@@ -593,6 +598,7 @@ export class Updater {
 			if (!options.force && fromVersion) {
 				const order = compareSemver(version, fromVersion);
 				if (order <= 0) {
+					if (!options.dryRun && !(await this.syncHost())) await host.legacyHostSetup?.();
 					host.log(
 						order === 0
 							? `already on ${version}`
@@ -608,6 +614,7 @@ export class Updater {
 
 			const failed = this.readState().failedCommits[commit];
 			if (!options.force && isBlocking(failed)) {
+				if (!options.dryRun && !(await this.syncHost())) await host.legacyHostSetup?.();
 				const reason = `${version} (${short(commit)}) failed on ${failed!.at} (${failed!.reason}); pass --force to retry`;
 				host.warn(reason);
 				return { status: 'skipped', commit, reason, ...v };
@@ -688,16 +695,23 @@ export class Updater {
 			}
 			for (const warning of stagedPreflight.warnings) host.warn(`preflight: ${warning}`);
 
-			// Settings the new release needs before it first boots (the canary reads yoal.env too).
+			// The public URL is independent of host preparation and canary: probe it concurrently with
+			// a tight 2s budget so an unreachable or hairpin-blocked public IP never stalls the swap.
+			const publicCheck = options.publicCheck ?? 'auto';
+			const publicProbe = publicCheck === 'auto' ? host.publicHealthy(2_000).catch(() => false) : null;
+
+			// Settings the new release needs before it first boots (the canary/standby read yoal.env too).
 			await this.prepareHost(release);
 
-			// The public URL is independent of the canary, so measure it while the canary boots:
-			// a slow probe (up to 10s on a host whose edge is down) must not sit on the critical path.
-			const publicCheck = options.publicCheck ?? 'auto';
-			const publicProbe = publicCheck === 'auto' ? host.publicHealthy(10_000).catch(() => false) : null;
-
+			const zeroDowntime = options.zeroDowntime !== false && Boolean(host.probe && host.pointControlSocket);
+			const pending = pendingMigrations(layout.dbPath, release);
 			// 2. Boot it in isolation against a copy of the live database, judged by its own hook.
-			if (options.canary !== false) {
+			// In overlap zero-downtime mode (no schema migrations), the standby unit itself boots in
+			// full production isolation (YOAL_STANDBY=1, private socket, zero live traffic until
+			// proven healthy) without touching the primary, so a separate systemd-run canary would
+			// duplicate the entire boot. Fenced updates (schema migrations) and non-blue/green updates
+			// always run the DB-copy canary first.
+			if (options.canary !== false && (!zeroDowntime || pending.length > 0)) {
 				try {
 					await this.runCanary(release);
 				} catch (error) {
@@ -721,7 +735,6 @@ export class Updater {
 				publicCheck === 'require' || (publicCheck === 'auto' && Boolean(await publicProbe));
 			if (publicCheck === 'auto')
 				host.log(requirePublic ? 'public URL is healthy; it must stay healthy after the swap' : 'public URL is not reachable now; it will not gate the swap');
-			const zeroDowntime = options.zeroDowntime !== false && Boolean(host.probe && host.pointControlSocket);
 			const result = zeroDowntime
 				? await this.activateZeroDowntime({ current, release, commit, version, requirePublic, options })
 				: await this.activate({ current, release, commit, version, requirePublic, options });
@@ -860,7 +873,33 @@ export class Updater {
 		if (!entry) throw new UpdateError(`${top.tag} has no ${platform} artifact`);
 		const download = top.assets.find((item) => item.name === entry.file);
 		if (!download) throw new UpdateError(`${top.tag} lists ${entry.file} but the release has no such asset`);
-		return { tag: top.tag, manifest, artifact: { ...entry, url: download.url } };
+		let coreArtifact: (ManifestArtifact & { url: string }) | undefined;
+		let bundledBinaries: VerifiedRelease['bundledBinaries'];
+		const coreEntry = manifest.coreArtifacts?.[platform];
+		const binTable = manifest.bundledBinaries?.[platform];
+		if (coreEntry) {
+			const coreDownload = top.assets.find((item) => item.name === coreEntry.file);
+			if (coreDownload) {
+				coreArtifact = { ...coreEntry, url: coreDownload.url };
+				if (binTable) {
+					const resolvedBins: NonNullable<VerifiedRelease['bundledBinaries']> = {};
+					for (const key of ['caddy', 'litestream'] as const) {
+						const b = binTable[key];
+						if (!b) continue;
+						const assetItem = top.assets.find((item) => item.name === b.file);
+						if (assetItem) resolvedBins[key] = { ...b, url: assetItem.url };
+					}
+					bundledBinaries = resolvedBins;
+				}
+			}
+		}
+		return {
+			tag: top.tag,
+			manifest,
+			artifact: { ...entry, url: download.url },
+			...(coreArtifact ? { coreArtifact } : {}),
+			...(bundledBinaries ? { bundledBinaries } : {}),
+		};
 	}
 
 	/** Published releases for `repo`, listed once per updater run. */
@@ -909,20 +948,81 @@ export class Updater {
 		this.clearStaging();
 		const staging = join(layout.releasesDir, `.staging-${basename(release)}`);
 		const archive = join(layout.releasesDir, `.download-${basename(release)}.tar.gz`);
+		const extraArchives: string[] = [];
 		mkdirSync(staging, { recursive: true });
 		try {
-			host.phase('building', `Downloading the signed ${input.version} release`);
-			host.log(`downloading ${published.artifact.file} (${(published.artifact.size / 1024 ** 2).toFixed(0)} MiB) from ${published.tag}`);
-			const streamed = await host.download(published.artifact.url, archive);
-			const size = streamed?.bytes ?? statSync(archive).size;
-			if (size !== published.artifact.size)
-				throw new UpdateError(`${published.artifact.file} is ${size} bytes; the signed manifest says ${published.artifact.size}`);
-			const sha = streamed?.sha256 ?? host.sha256(archive);
-			if (sha !== published.artifact.sha256)
-				throw new UpdateError(`${published.artifact.file} does not match its signed checksum (got ${sha.slice(0, 16)}…)`);
-			host.log('checksum and signature verified');
-			await host.extract(archive, staging);
-			rmSync(archive, { force: true });
+			const downloadAndVerify = async (
+				spec: ManifestArtifact & { url: string },
+				destArchive: string,
+				destDir: string,
+			) => {
+				const streamed = await host.download!(spec.url, destArchive);
+				const size = streamed?.bytes ?? statSync(destArchive).size;
+				if (size !== spec.size)
+					throw new UpdateError(`${spec.file} is ${size} bytes; the signed manifest says ${spec.size}`);
+				const sha = streamed?.sha256 ?? host.sha256!(destArchive);
+				if (sha !== spec.sha256)
+					throw new UpdateError(`${spec.file} does not match its signed checksum (got ${sha.slice(0, 16)}…)`);
+				await host.extract!(destArchive, destDir);
+				rmSync(destArchive, { force: true });
+			};
+
+			// Fast incremental path: download the slim core tarball and hard-link unchanged Go binaries
+			// (Caddy, Litestream) from `current` instead of re-downloading ~34 MiB every release.
+			if (published.coreArtifact && published.bundledBinaries) {
+				const current = readLink(layout.currentLink);
+				const tasks: Promise<void>[] = [];
+				const reused: string[] = [];
+				const needed: Array<{ key: 'caddy' | 'litestream'; spec: BundledBinaryArtifact & { url: string } }> = [];
+				for (const key of ['caddy', 'litestream'] as const) {
+					const spec = published.bundledBinaries[key];
+					if (!spec) continue;
+					const existingPath = current ? join(current, key, key) : null;
+					const existingHash = existingPath && existsSync(existingPath)
+						? readCachedSha256(existingPath) ?? host.sha256(existingPath)
+						: null;
+					if (existingPath && existingHash === spec.binarySha256) {
+						const destPath = join(staging, key, key);
+						linkOrCopyFile(existingPath, destPath, 0o755);
+						writeFileSync(`${destPath}.sha256`, `${spec.binarySha256}\n`, { mode: 0o644 });
+						reused.push(key);
+					} else {
+						needed.push({ key, spec });
+					}
+				}
+				const totalMiB = (
+					(published.coreArtifact.size + needed.reduce((sum, item) => sum + item.spec.size, 0)) /
+					1024 ** 2
+				).toFixed(1);
+				host.phase('building', `Downloading the signed ${input.version} release`);
+				host.log(
+					`downloading ${published.coreArtifact.file}${needed.length ? ` + ${needed.map((n) => n.key).join(', ')}` : ''} (${totalMiB} MiB` +
+						`${reused.length ? `; reusing unchanged ${reused.join(', ')}` : ''}) from ${published.tag}`,
+				);
+				tasks.push(downloadAndVerify(published.coreArtifact, archive, staging));
+				for (const { key, spec } of needed) {
+					const binArchive = join(layout.releasesDir, `.download-${basename(release)}-${key}.tar.gz`);
+					extraArchives.push(binArchive);
+					const binDir = join(staging, key);
+					mkdirSync(binDir, { recursive: true });
+					tasks.push(
+						downloadAndVerify(spec, binArchive, binDir).then(() => {
+							const binPath = join(binDir, key);
+							if (existsSync(binPath)) {
+								chmodSync(binPath, 0o755);
+								writeFileSync(`${binPath}.sha256`, `${spec.binarySha256}\n`, { mode: 0o644 });
+							}
+						}),
+					);
+				}
+				await Promise.all(tasks);
+				host.log('checksum and signature verified');
+			} else {
+				host.phase('building', `Downloading the signed ${input.version} release`);
+				host.log(`downloading ${published.artifact.file} (${(published.artifact.size / 1024 ** 2).toFixed(0)} MiB) from ${published.tag}`);
+				await downloadAndVerify(published.artifact, archive, staging);
+				host.log('checksum and signature verified');
+			}
 			assembleRelease(staging, layout.bunBin);
 			this.inheritBundled(staging);
 			const missing = verifyRelease(staging, layout);
@@ -942,6 +1042,7 @@ export class Updater {
 		} catch (error) {
 			rmSync(staging, { recursive: true, force: true });
 			rmSync(archive, { force: true });
+			for (const extra of extraArchives) rmSync(extra, { force: true });
 			throw error;
 		}
 	}
@@ -996,9 +1097,7 @@ export class Updater {
 			const target = join(previous, binary.path);
 			if (!existsSync(source) || existsSync(target)) continue;
 			try {
-				mkdirSync(dirname(target), { recursive: true });
-				copyFileSync(source, target);
-				chmodSync(target, 0o755);
+				linkOrCopyFile(source, target, 0o755);
 				host.log(`added ${binary.name} to ${basename(previous)} so rollback keeps working`);
 			} catch (error) {
 				host.warn(`could not add ${binary.name} to ${basename(previous)}: ${message(error)}`);
@@ -1020,9 +1119,7 @@ export class Updater {
 			if (existsSync(target)) continue;
 			const source = join(current, binary.path);
 			if (!existsSync(source)) continue;
-			mkdirSync(dirname(target), { recursive: true });
-			copyFileSync(source, target);
-			chmodSync(target, 0o755);
+			linkOrCopyFile(source, target, 0o755);
 			host.log(`carried ${binary.name} over from ${basename(current)}`);
 		}
 	}
@@ -1269,11 +1366,11 @@ export class Updater {
 			host.pointControlSocket!('primary');
 			host.log('control.sock -> primary (now on the new release)');
 			// Requests already on the standby finish within its stop timeout (graceful SIGTERM).
-			const drain = host.sleep(2_000);
-			await this.restartUpkeep(withAgent, 'follow');
+			// 250ms clears any connect race right after control.sock renamed; overlap standby stop
+			// with helper/agent upkeep so neither waits on the other.
+			const stopStandby = host.sleep(250).then(() => host.stop(STANDBY));
+			await Promise.all([this.restartUpkeep(withAgent, 'follow'), stopStandby]);
 			host.ensureCaddy?.(release);
-			await drain;
-			await host.stop(STANDBY);
 			rmSync(layout.standbyLink, { force: true });
 			const settled = await this.verifyLive({
 				requirePublic: input.requirePublic,
@@ -2133,6 +2230,27 @@ function placeExecutable(source: string, dest: string, mode: number): void {
 		rmSync(source, { force: true });
 	}
 	chmodSync(dest, mode);
+}
+
+/** Hard-link an immutable binary across release slots (0.1ms, zero extra disk), falling back to copy. */
+function linkOrCopyFile(source: string, dest: string, mode: number): void {
+	mkdirSync(dirname(dest), { recursive: true });
+	rmSync(dest, { force: true });
+	try {
+		linkSync(source, dest);
+	} catch {
+		copyFileSync(source, dest);
+	}
+	chmodSync(dest, mode);
+}
+
+function readCachedSha256(binaryPath: string): string | null {
+	try {
+		const raw = readFileSync(`${binaryPath}.sha256`, 'utf8').trim().toLowerCase();
+		return /^[0-9a-f]{64}$/.test(raw) ? raw : null;
+	} catch {
+		return null;
+	}
 }
 
 /** Same layout the installer produces: repo/, runtime/{bun,bunx,bin/…} -> shared Bun, agent/, cli/. */

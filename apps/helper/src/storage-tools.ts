@@ -67,12 +67,13 @@ export async function ensureStorageTools(options: StorageToolsOptions): Promise<
 		options.log('info', `installing storage tools: ${missing.join(' ')}`);
 		const env = { DEBIAN_FRONTEND: 'noninteractive' };
 		// Wait for another apt (unattended-upgrades) instead of failing on the lock.
-		const lock = ['-o', 'DPkg::Lock::Timeout=120'];
+		const lock = ['-o', 'DPkg::Lock::Timeout=120', '-o', 'Acquire::Languages=none'];
+		const fastInstall = [...lock, '-o', 'Dpkg::Options::=--force-unsafe-io'];
 		await options.run([aptGet, ...lock, 'update', '-q'], env);
-		let result = await options.run([aptGet, ...lock, 'install', '-y', '-q', '--no-install-recommends', ...missing], env);
+		let result = await options.run([aptGet, ...fastInstall, 'install', '-y', '-q', '--no-install-recommends', ...missing], env);
 		if (result.code !== 0) {
 			// An older release may lack one of them; install what exists.
-			for (const name of missing) await options.run([aptGet, ...lock, 'install', '-y', '-q', '--no-install-recommends', name], env);
+			for (const name of missing) await options.run([aptGet, ...fastInstall, 'install', '-y', '-q', '--no-install-recommends', name], env);
 			result = { code: 0, stdout: '', stderr: '' };
 		}
 		const still = await missingStorageTools(exists);

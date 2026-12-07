@@ -26,7 +26,9 @@ function headersFor(origin: string | null | undefined): Record<string, string> {
 	const cached = headersCache.get(key);
 	if (cached) return cached;
 	const host = new URL(key).host;
-	const headers = { Host: host, 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': host };
+	// Close probe sockets immediately so `Bun.serve().stop()` never stalls waiting on our own
+	// idle HTTP/1.1 keep-alive connection during standby/primary restarts.
+	const headers = { Host: host, 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': host, Connection: 'close' };
 	headersCache.set(key, headers);
 	return headers;
 }

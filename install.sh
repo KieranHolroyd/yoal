@@ -63,41 +63,64 @@ case "$(uname -m)" in
 	*) die "unsupported architecture $(uname -m)" ;;
 esac
 
+has_unzip_tool() {
+	command -v unzip >/dev/null 2>&1 || command -v bsdtar >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1
+}
+
+extract_zip() {
+	if command -v unzip >/dev/null 2>&1; then
+		unzip -q "$1" -d "$2"
+	elif command -v bsdtar >/dev/null 2>&1; then
+		bsdtar -xf "$1" -C "$2"
+	else
+		python3 -m zipfile -e "$1" "$2"
+	fi
+}
+
 missing=""
-for cmd in curl tar unzip; do
+for cmd in curl tar; do
 	command -v "$cmd" >/dev/null 2>&1 || missing="$missing $cmd"
 done
+if [ ! -x "$BUN" ] && ! has_unzip_tool; then
+	missing="$missing unzip"
+fi
 if [ -n "$missing" ]; then
 	command -v apt-get >/dev/null 2>&1 || die "missing:$missing and apt-get is unavailable"
 	say "installing:$missing"
-	apt-get update -qq
-	DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl tar unzip
+	apt-get update -qq -o Acquire::Languages=none
+	DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+		-o Dpkg::Options::=--force-unsafe-io -o Acquire::Languages=none \
+		ca-certificates $missing
+	export YOAL_APT_UPDATED=1
 fi
 
-# --- Bun ------------------------------------------------------------------
+# --- Bun + repository (downloaded in parallel when both are needed) -------
+# The branch source builds track (meta.json `ref`); a stable install also records its tag.
+TRACK_REF="${YOAL_REF:-main}"
+TAG=""
+WORK_TMP="$(mktemp -d)"
+trap 'rm -rf "$WORK_TMP"' EXIT HUP INT TERM
+
+BUN_PID=""
 if [ -x "$BUN" ]; then
 	HAVE="$("$BUN" --version 2>/dev/null || true)"
 	say "using Bun $HAVE at $BUN"
 else
 	say "downloading Bun v$BUN_VERSION for linux-$ARCH"
-	tmp="$(mktemp -d)"
-	trap 'rm -rf "$tmp"' EXIT HUP INT TERM
-	url="https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-${ARCH}.zip"
-	curl -fsSL --retry 3 --retry-delay 2 -o "$tmp/bun.zip" "$url" || die "failed to download Bun from $url"
-	unzip -q "$tmp/bun.zip" -d "$tmp"
-	bin="$(find "$tmp" -type f -name bun -perm -u+x | head -n 1)"
-	[ -n "$bin" ] || die "Bun archive did not contain a bun binary"
-	install -d -m 0755 "$BUN_DIR/bin"
-	install -m 0755 "$bin" "$BUN"
-	rm -rf "$tmp"
-	trap - EXIT HUP INT TERM
-	say "installed Bun $("$BUN" --version) at $BUN"
+	(
+		bun_tmp="$WORK_TMP/bun"
+		mkdir -p "$bun_tmp"
+		url="https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-${ARCH}.zip"
+		curl -fsSL --retry 3 --retry-delay 2 -o "$bun_tmp/bun.zip" "$url" || exit 1
+		extract_zip "$bun_tmp/bun.zip" "$bun_tmp" || exit 1
+		bin="$(find "$bun_tmp" -type f -name bun | head -n 1)"
+		[ -n "$bin" ] || exit 1
+		install -d -m 0755 "$BUN_DIR/bin"
+		install -m 0755 "$bin" "$BUN"
+	) &
+	BUN_PID=$!
 fi
 
-# --- repository -----------------------------------------------------------
-# The branch source builds track (meta.json `ref`); a stable install also records its tag.
-TRACK_REF="${YOAL_REF:-main}"
-TAG=""
 if [ -n "${YOAL_SOURCE_DIR:-}" ]; then
 	[ -f "$YOAL_SOURCE_DIR/scripts/install/main.ts" ] || die "YOAL_SOURCE_DIR does not look like Yoal"
 	SRC="$YOAL_SOURCE_DIR"
@@ -125,29 +148,40 @@ else
 		[ -n "$TAG" ] || die "no stable release of $REPO found; pass --canary to install main, or set YOAL_REF"
 		REF="$TAG"
 	fi
-	tmp="$(mktemp -d)"
-	trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 	say "downloading $REPO@$REF ($CHANNEL)"
 	if [ -n "${YOAL_GITHUB_TOKEN:-}" ]; then
 		curl -fsSL --retry 3 --retry-delay 2 \
 			-H "Authorization: Bearer $YOAL_GITHUB_TOKEN" \
 			-H "Accept: application/vnd.github+json" \
 			"https://api.github.com/repos/$REPO/tarball/$REF" \
-			-o "$tmp/repo.tar.gz" || die "failed to download repository (token/ref?)"
+			-o "$WORK_TMP/repo.tar.gz" || die "failed to download repository (token/ref?)"
 	else
 		curl -fsSL --retry 3 --retry-delay 2 \
 			"https://codeload.github.com/$REPO/tar.gz/$REF" \
-			-o "$tmp/repo.tar.gz" || die "failed to download repository"
+			-o "$WORK_TMP/repo.tar.gz" || die "failed to download repository"
 	fi
-	mkdir -p "$tmp/src"
-	tar -xzf "$tmp/repo.tar.gz" -C "$tmp/src" --strip-components=1
-	[ -f "$tmp/src/scripts/install/main.ts" ] || die "repository archive is missing the installer"
-	SRC="$tmp/src"
+	mkdir -p "$WORK_TMP/src"
+	tar -xzf "$WORK_TMP/repo.tar.gz" -C "$WORK_TMP/src" --strip-components=1
+	rm -f "$WORK_TMP/repo.tar.gz"
+	[ -f "$WORK_TMP/src/scripts/install/main.ts" ] || die "repository archive is missing the installer"
+	SRC="$WORK_TMP/src"
+fi
+
+if [ -n "$BUN_PID" ]; then
+	wait "$BUN_PID" || die "failed to download and install Bun v$BUN_VERSION"
+	rm -rf "$WORK_TMP/bun"
+	say "installed Bun $("$BUN" --version) at $BUN"
+fi
+
+# Keep $WORK_TMP alive when it holds the downloaded source tree; clean it only if unused.
+if [ "$DOWNLOADED_SOURCE" -eq 0 ]; then
+	rm -rf "$WORK_TMP"
+	trap - EXIT HUP INT TERM
 fi
 
 # --- hand over ------------------------------------------------------------
 export YOAL_SOURCE_DIR="$SRC"
-export YOAL_INSTALL_DOWNLOADED_SOURCE="$DOWNLOADED_SOURCE"
+export YOAL_INSTALL_DOWNLOADED_SOURCE="${YOAL_INSTALL_DOWNLOADED_SOURCE:-$DOWNLOADED_SOURCE}"
 export YOAL_REPO="$REPO"
 export YOAL_INSTALL_CHANNEL="$CHANNEL"
 export YOAL_SOURCE_REF="$TRACK_REF"

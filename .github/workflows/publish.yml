@@ -144,7 +144,10 @@ jobs:
         run: |
           chmod 0755 caddy/caddy
           caddy/caddy list-modules | grep -x 'dns.providers.cloudflare'
-          tar -czf "yoal-caddy-${VERSION}-linux-${{ matrix.arch }}.tar.gz" -C caddy caddy
+          gz='gzip -9'
+          command -v pigz >/dev/null && gz='pigz -9'
+          tar --use-compress-program="$gz" -cf "yoal-caddy-${VERSION}-linux-${{ matrix.arch }}.tar.gz" -C caddy caddy
+          sha256sum caddy/caddy | cut -d' ' -f1 > "yoal-caddy-${VERSION}-linux-${{ matrix.arch }}.tar.gz.binary-sha256"
 
       - name: Restore Litestream
         id: litestream-cache
@@ -182,6 +185,10 @@ jobs:
           got="$(sha256sum litestream/litestream | cut -d' ' -f1)"
           echo "litestream sha256 $got"
           [ "$got" = "$want" ] || { echo "::error::Litestream build is not the pinned one (got $got, want $want)"; exit 1; }
+          gz='gzip -9'
+          command -v pigz >/dev/null && gz='pigz -9'
+          tar --use-compress-program="$gz" -cf "yoal-litestream-${VERSION}-linux-${{ matrix.arch }}.tar.gz" -C litestream litestream
+          printf '%s\n' "$got" > "yoal-litestream-${VERSION}-linux-${{ matrix.arch }}.tar.gz.binary-sha256"
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -254,12 +261,30 @@ jobs:
       - name: Prune to production dependencies
         working-directory: repo
         run: |
-          rm -rf apps/docs apps/site apps/usage spikes
+          # Drop non-runtime apps and already-bundled packages (agent, cli, builder, identity, mail)
+          # so their dependencies (esbuild, mailauth, mailparser, smtp-server, ...) never bloat node_modules.
+          rm -rf apps/docs apps/site apps/usage spikes \
+                 apps/cli apps/agent apps/builder apps/identity apps/ai-gateway packages/mail \
+                 apps/control-plane/.data apps/control-plane/.svelte-kit
           find . -name node_modules -type d -prune -exec rm -rf {} +
-          rm -rf apps/control-plane/.svelte-kit
           bun install --frozen-lockfile --production --omit=peer
-          # Source maps and docs/types are build artifacts: the shipped server never reads them.
-          find node_modules -type f \( -name '*.map' -o -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' \) -delete
+          # `--frozen-lockfile` still materialises deps of removed workspaces from bun.lock. Prune
+          # packages exclusive to already-bundled/excluded workspaces (cli, mail, studio, usage,
+          # docs, spikes) and musl bindings unused on glibc Debian/Ubuntu.
+          rm -rf \
+            node_modules/.bun/esbuild@* node_modules/.bun/@esbuild+* \
+            node_modules/.bun/@duckdb+* \
+            node_modules/.bun/mongodb@* node_modules/.bun/bson@* node_modules/.bun/mysql2@* \
+            node_modules/.bun/@mongodb-js+* node_modules/.bun/mongodb-connection-string-url@* \
+            node_modules/.bun/mailauth@* node_modules/.bun/mailparser@* node_modules/.bun/smtp-server@* \
+            node_modules/.bun/@zone-eu+* node_modules/.bun/html-to-text@* node_modules/.bun/libmime@* \
+            node_modules/.bun/linkify-it@* node_modules/.bun/tlds@* \
+            node_modules/.bun/encoding-japanese@* \
+            node_modules/.bun/react@* node_modules/.bun/react-dom@* node_modules/.bun/scheduler@* \
+            node_modules/.bun/uqr@* node_modules/.bun/@fontsource-variable+* \
+            node_modules/.bun/@oxc-parser+binding-linux-x64-musl@*
+          find node_modules -type f \( -name '*.map' -o -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' -o -name '*.md' -o -name '*.markdown' \) -delete
+          find node_modules -type d \( -name 'test' -o -name 'tests' -o -name '__tests__' -o -name 'docs' -o -name 'example' -o -name 'examples' \) -prune -exec rm -rf {} +
           find apps/control-plane/build -name '*.map' -type f -delete
           du -sh node_modules .
 
@@ -275,52 +300,66 @@ jobs:
           gz='gzip -9'
           command -v pigz >/dev/null && gz='pigz -9'
           echo "compressing with $gz"
+          EXCLUDES=(
+            --exclude='repo/.git'
+            --exclude='repo/.github'
+            --exclude='repo/.githooks'
+            --exclude='repo/.claude'
+            --exclude='repo/docs'
+            --exclude='repo/research_notes'
+            --exclude='repo/reports'
+            --exclude='repo/examples'
+            --exclude='repo/local-examples'
+            --exclude='repo/tests'
+            --exclude='repo/docker'
+            --exclude='repo/deploy'
+            --exclude='repo/floorplan'
+            --exclude='repo/spikes'
+            --exclude='repo/crates'
+            --exclude='repo/apps/docs'
+            --exclude='repo/apps/site'
+            --exclude='repo/apps/usage'
+            --exclude='repo/apps/builder'
+            --exclude='repo/apps/identity'
+            --exclude='repo/apps/control-plane/src'
+            --exclude='repo/apps/control-plane/static'
+            --exclude='repo/apps/control-plane/tests'
+            --exclude='repo/apps/control-plane/.svelte-kit'
+            --exclude='repo/apps/control-plane/.data'
+            --exclude='repo/apps/agent/src'
+            --exclude='repo/apps/agent/dist'
+            --exclude='repo/apps/cli/src'
+            --exclude='repo/apps/cli/dist'
+            --exclude='repo/apps/helper/dist'
+            --exclude='repo/packages/docs'
+            --exclude='repo/packages/mail'
+            --exclude='repo/packages/studio'
+            --exclude='repo/packages/function-bindings'
+            --exclude='repo/scripts/dev'
+            --exclude='repo/scripts/e2e'
+            --exclude='*.test.ts'
+            --exclude='*.test.tsx'
+            --exclude='*.map'
+            --exclude='*.db'
+            --exclude='repo/README.md'
+            --exclude='repo/LANE-*.md'
+            --exclude='repo/pnpm-lock.yaml'
+            --exclude='repo/bun.lock'
+            --exclude='repo/node_modules/.old_modules-*'
+            --exclude='repo/node_modules/.cache'
+          )
+          # Slim core release (no caddy/litestream): modern updaters hard-link unchanged Go binaries
+          # from `current` instead of re-downloading ~34 MiB every release.
+          tar --use-compress-program="$gz" -cf "yoal-core-${VERSION}-linux-${{ matrix.arch }}.tar.gz" \
+            "${EXCLUDES[@]}" \
+            repo agent helper cli updater &
+          p_core=$!
+          # Full release tarball kept for backwards compatibility with older updaters.
           tar --use-compress-program="$gz" -cf "yoal-${VERSION}-linux-${{ matrix.arch }}.tar.gz" \
-            --exclude='repo/.git' \
-            --exclude='repo/.github' \
-            --exclude='repo/.githooks' \
-            --exclude='repo/.claude' \
-            --exclude='repo/docs' \
-            --exclude='repo/research_notes' \
-            --exclude='repo/reports' \
-            --exclude='repo/examples' \
-            --exclude='repo/local-examples' \
-            --exclude='repo/tests' \
-            --exclude='repo/docker' \
-            --exclude='repo/deploy' \
-            --exclude='repo/floorplan' \
-            --exclude='repo/spikes' \
-            --exclude='repo/crates' \
-            --exclude='repo/apps/docs' \
-            --exclude='repo/apps/site' \
-            --exclude='repo/apps/usage' \
-            --exclude='repo/apps/builder' \
-            --exclude='repo/apps/identity' \
-            --exclude='repo/apps/control-plane/src' \
-            --exclude='repo/apps/control-plane/static' \
-            --exclude='repo/apps/control-plane/tests' \
-            --exclude='repo/apps/control-plane/.svelte-kit' \
-            --exclude='repo/apps/agent/src' \
-            --exclude='repo/apps/agent/dist' \
-            --exclude='repo/apps/cli/src' \
-            --exclude='repo/apps/cli/dist' \
-            --exclude='repo/apps/helper/dist' \
-            --exclude='repo/packages/docs' \
-            --exclude='repo/packages/mail' \
-            --exclude='repo/packages/studio' \
-            --exclude='repo/packages/function-bindings' \
-            --exclude='repo/scripts/dev' \
-            --exclude='repo/scripts/e2e' \
-            --exclude='*.test.ts' \
-            --exclude='*.test.tsx' \
-            --exclude='*.map' \
-            --exclude='repo/README.md' \
-            --exclude='repo/LANE-*.md' \
-            --exclude='repo/pnpm-lock.yaml' \
-            --exclude='repo/bun.lock' \
-            --exclude='repo/node_modules/.old_modules-*' \
-            --exclude='repo/node_modules/.cache' \
-            repo agent helper cli updater caddy litestream
+            "${EXCLUDES[@]}" \
+            repo agent helper cli updater caddy litestream &
+          p_full=$!
+          wait $p_core $p_full
           tar -tzf "yoal-${VERSION}-linux-${{ matrix.arch }}.tar.gz" > "$RUNNER_TEMP/entries.txt"
           grep -qx 'repo/apps/control-plane/build/index.js' "$RUNNER_TEMP/entries.txt"
           # scripts/install/kubernetes.ts imports this source at update time, on every host.
@@ -337,7 +376,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: yoal-${{ matrix.arch }}
-          path: yoal-*.tar.gz
+          path: |
+            yoal-*.tar.gz
+            yoal-*.tar.gz.binary-sha256
           compression-level: 0
           retention-days: 7
 
@@ -505,6 +546,8 @@ jobs:
         run: |
           bun scripts/release/manifest.ts \
             --version "$VERSION" --commit "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --dir dist
+          # Sidecar hashes are embedded into the signed manifest; do not publish them as extra assets.
+          rm -f dist/*.binary-sha256
           cp scripts/release/recover.sh dist/yoal-recover.sh
 
       - name: Publish

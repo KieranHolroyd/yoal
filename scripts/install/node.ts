@@ -17,7 +17,7 @@
  * The tarball is fetched from nodejs.org and checked against the digest pinned here before it is
  * installed; it is never fetched while an app runs. Old versions stay on disk for rollback.
  */
-import { existsSync, lstatSync, mkdirSync, readlinkSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeResponseBody } from '../update-self/download.ts';
@@ -93,9 +93,20 @@ export async function ensureNode(options: EnsureNodeOptions): Promise<EnsureNode
 		options.run ??
 		((argv: string[]) => Bun.spawnSync(argv, { stdout: 'pipe', stderr: 'pipe' }).exitCode ?? 1);
 
-	if (existsSync(target) && run([target, '--version']) === 0) {
-		if (!options.dryRun) linkCommands(home, destDir, binDir, log);
-		return 'present';
+	if (existsSync(target)) {
+		let ok = false;
+		if (!options.run) {
+			try {
+				const st = statSync(target);
+				if (st.isFile() && st.size > 1_000_000 && (st.mode & 0o111) !== 0) ok = true;
+			} catch {
+				// Fall through to --version check.
+			}
+		}
+		if (ok || run([target, '--version']) === 0) {
+			if (!options.dryRun) linkCommands(home, destDir, binDir, log);
+			return 'present';
+		}
 	}
 	const url = nodeTarballUrl(version, options.arch);
 	if (options.dryRun) {
@@ -119,7 +130,11 @@ export async function ensureNode(options: EnsureNodeOptions): Promise<EnsureNode
 			throw new Error(`Node.js download digest mismatch: expected ${expected}, got ${stats.sha256}`);
 		}
 		mkdirSync(partial, { recursive: true, mode: 0o755 });
-		if (run(['tar', '-xzf', tarball, '-C', partial, '--strip-components=1', '--no-same-owner']) !== 0)
+		const hasPigz = !options.run && Bun.spawnSync(['sh', '-c', 'command -v pigz'], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0;
+		const tarCmd = hasPigz
+			? ['tar', '--use-compress-program=pigz', '-xf', tarball, '-C', partial, '--strip-components=1', '--no-same-owner']
+			: ['tar', '-xzf', tarball, '-C', partial, '--strip-components=1', '--no-same-owner'];
+		if (run(tarCmd) !== 0)
 			throw new Error('Could not extract the Node.js tarball (tar failed)');
 		if (run([join(partial, 'bin', 'node'), '--version']) !== 0)
 			throw new Error('The downloaded Node.js binary does not execute');
