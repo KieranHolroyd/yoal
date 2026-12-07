@@ -17,6 +17,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import signal
 import subprocess
 import threading
 import time
@@ -166,6 +167,19 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(500, {"error": str(exc)})
 
 
-if __name__ == "__main__":
+def _serve() -> None:
+    # PID 1 in the container: the kernel drops SIGTERM unless a handler is installed, so without
+    # this `podman stop` waits out its timeout and SIGKILLs (exit 137).
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+
+    def _stop(signum: int, _frame: Any) -> None:
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
     srv.serve_forever()
+    srv.server_close()
+
+
+if __name__ == "__main__":
+    _serve()

@@ -1,5 +1,6 @@
 import { REGISTRY_CONFIG_MOUNT, REGISTRY_ENGINES, registryImage } from './registry.ts';
 import {
+	type AiEngineId,
 	AI_INTERNAL_NETWORK,
 	AI_MODELS_ROOT,
 	BROKER_ENGINES,
@@ -854,7 +855,7 @@ function quoteExecArg(arg: string): string {
  * never exists and every start fails with "Unit … not found".
  */
 export function podmanArg(
-	flag: 'network-alias' | 'add-host' | 'entrypoint' | 'group-add' | 'stop-timeout',
+	flag: 'network-alias' | 'add-host' | 'entrypoint' | 'group-add' | 'stop-timeout' | 'stop-signal',
 	value: string,
 ): string {
 	return `PodmanArgs=${quoteExecArg(`--${flag}=${value}`)}`;
@@ -1581,7 +1582,10 @@ const AI_SERVER_STOP_TIMEOUT_SECONDS = 30;
  * re-applied to running servers on upgrade; the helper does not depend on that package, so a unit
  * test pins the rendered unit to this number and an agent test checks the two agree.
  */
-export const AI_SERVER_UNIT_REVISION = 2;
+export const AI_SERVER_UNIT_REVISION = 3;
+
+/** Engines whose image runs a Python server as PID 1 (docker/yoal-tasks*, docker/yoal-whisper). */
+const PYTHON_PID1_ENGINES: ReadonlySet<AiEngineId> = new Set<AiEngineId>(['yoal-tasks', 'yoal-tasks-docling', 'whisper']);
 
 export function renderAiServerUnit(options: {
 	workload: WorkloadDesired;
@@ -1622,11 +1626,12 @@ export function renderAiServerUnit(options: {
 	lines.push('DropCapability=all');
 	lines.push('NoNewPrivileges=true');
 	lines.push('ReadOnly=true');
-	// Engine entrypoints (yoal-tasks' Python server, model servers) run as PID 1, where the kernel
-	// drops SIGTERM that has no handler: `podman stop` then waited out Podman's 10 s default and
-	// SIGKILLed (exit 137). An init forwards the signal and reaps children, and the longer stop
-	// timeout lets in-flight inference drain, inside systemd's own `TimeoutStopSec=` below.
-	lines.push('RunInit=true');
+	// Our Python images run `python server.py` as PID 1, where the kernel drops a SIGTERM that has
+	// no handler, so `podman stop` waited 10 s and SIGKILLed (exit 137). Python always installs a
+	// SIGINT handler, so stop those with SIGINT: the 0.1 images exit via KeyboardInterrupt (130),
+	// later ones drain in-flight requests and exit 0. Not `RunInit=`: that needs `catatonit` on
+	// the host, which no Yoal node is guaranteed to have (every start failed with exit 125).
+	if (PYTHON_PID1_ENGINES.has(ai.engine)) lines.push(podmanArg('stop-signal', 'SIGINT'));
 	lines.push(podmanArg('stop-timeout', String(AI_SERVER_STOP_TIMEOUT_SECONDS)));
 	pushApparmor(lines, options.apparmorProfile);
 	lines.push('');
@@ -1635,6 +1640,8 @@ export function renderAiServerUnit(options: {
 	lines.push('RestartSec=5');
 	lines.push('TimeoutStartSec=600');
 	lines.push('TimeoutStopSec=60');
+	// A SIGINT stop of a 0.1 Python image exits 130; that is a clean stop, not a failure.
+	if (PYTHON_PID1_ENGINES.has(ai.engine)) lines.push('SuccessExitStatus=130');
 	lines.push(`MemoryMax=${workload.memoryMb}M`);
 	lines.push(`CPUQuota=${cpuQuota(workload.cpus)}`);
 	lines.push(`Slice=${WORKLOAD_SLICE}`);

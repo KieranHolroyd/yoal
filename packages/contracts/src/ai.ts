@@ -23,9 +23,10 @@ export const AI_SERVER_PORT_MAX = 14999;
  * of each server. Bump it with every template change, here and in the helper's copy in
  * apps/helper/src/units.ts; the helper's unit test pins the rendered output to that number.
  *
- * 1: initial template. 2: `RunInit=true` and a 30 s stop timeout (SIGTERM stops cleanly).
+ * 1: initial template. 2: `RunInit=true` and a 30 s stop timeout (broke every start: no
+ * `catatonit` on the host). 3: no init; SIGINT stop for the Python images, 30 s stop timeout.
  */
-export const AI_SERVER_UNIT_REVISION = 2;
+export const AI_SERVER_UNIT_REVISION = 3;
 
 export const aiTasks = [
 	'chat',

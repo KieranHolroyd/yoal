@@ -45,6 +45,26 @@ function sampleWorkload(overrides: Record<string, unknown> = {}) {
 }
 
 describe('Helper AI server validation & Quadlet rendering (AI8)', () => {
+	test('only the Python images are stopped with SIGINT; other engines keep SIGTERM', () => {
+		const base = sampleWorkload();
+		const workload = parseWorkload({
+			...base,
+			image: 'ghcr.io/ggml-org/llama.cpp:server-b4000',
+			aiServer: { ...base.aiServer, engine: 'llama.cpp', engineVersion: 'b4000' },
+		});
+		const unit = renderContainerUnit({
+			workload,
+			image: workload.image!,
+			envFile: '/run/yoal/workloads/ais_0123456789abcdef/env',
+			dataDir: '/var/lib/yoal/workloads/ais_0123456789abcdef',
+			secretsDir: null,
+		});
+		expect(unit).not.toContain('stop-signal');
+		expect(unit).not.toContain('SuccessExitStatus');
+		expect(unit).not.toContain('RunInit');
+		expect(unit).toContain('PodmanArgs="--stop-timeout=30"');
+	});
+
 	test('the rendered template is pinned to AI_SERVER_UNIT_REVISION', () => {
 		// Running AI servers only pick up a template change when the agent's fingerprint moves, and
 		// the fingerprint carries AI_SERVER_UNIT_REVISION. If this fails, you changed the template:
@@ -59,7 +79,7 @@ describe('Helper AI server validation & Quadlet rendering (AI8)', () => {
 			secretsDir: null,
 		});
 		const hash = createHash('sha256').update(unit).digest('hex');
-		expect({ revision: AI_SERVER_UNIT_REVISION, hash }).toEqual({ revision: 2, hash: 'dda1c1746eef0bb506df02ef8a561b8e3ca36c80fd349785a431746c7d7ea40f' });
+		expect({ revision: AI_SERVER_UNIT_REVISION, hash }).toEqual({ revision: 3, hash: '2299d6654532770a34cd537f9749b70a4f4dcceba72030e47acfb804a99a99af' });
 	});
 
 	test('renders read-only, UserNS=auto, internal no-egress network and read-only weights mount', () => {
@@ -76,8 +96,10 @@ describe('Helper AI server validation & Quadlet rendering (AI8)', () => {
 		expect(unit).toContain('UserNS=auto:size=65536');
 		expect(unit).toContain('DropCapability=all');
 		expect(unit).toContain('NoNewPrivileges=true');
-		// PID 1 ignores an unhandled SIGTERM: an init forwards it, and stop gets time to drain.
-		expect(unit).toContain('RunInit=true');
+		// PID 1 ignores an unhandled SIGTERM but Python always handles SIGINT; no host init binary.
+		expect(unit).not.toContain('RunInit');
+		expect(unit).toContain('PodmanArgs="--stop-signal=SIGINT"');
+		expect(unit).toContain('SuccessExitStatus=130');
 		expect(unit).toContain('PodmanArgs="--stop-timeout=30"');
 		expect(unit).toContain(`Network=${AI_INTERNAL_NETWORK}.network`);
 		expect(unit).toContain('PublishPort=127.0.0.1:14800:8000');
