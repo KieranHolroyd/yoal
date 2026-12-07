@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, lte, or } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, lte, ne, or } from 'drizzle-orm';
 import {
 	aiModels,
 	aiNodeModelCache,
@@ -89,6 +89,9 @@ const ACTIVE_SERVER_STATUSES: AiServerStatus[] = ['pending', 'pulling', 'startin
  * workloads (`ais_*`), private direct-access project attachments (`YOAL_AI_<NAME>_URL`), and
  * soft delete with node-side purge.
  */
+/** Engines whose images Yoal builds and publishes (docker/yoal-tasks*, docker/yoal-whisper). */
+const FIRST_PARTY_ENGINES: ReadonlySet<string> = new Set(['yoal-tasks', 'yoal-tasks-docling', 'whisper']);
+
 export class AiService {
 	readonly gateway: AiGatewayService;
 	readonly providers: AiProviderService;
@@ -251,6 +254,69 @@ export class AiService {
 
 		const row = this.ctx.db.select().from(aiModels).where(eq(aiModels.id, id)).get()!;
 		return this.toModelView(row);
+	}
+
+	/**
+	 * Refresh enabled catalogue models from the catalogue this release ships. A model row copies
+	 * its entry when it is enabled, so a corrected entry (a weights file the engine cannot load, a
+	 * new revision) would otherwise never reach the servers running it: the new manifest hash moves
+	 * their desired state and each node fetches the new weights and restarts the server on its own.
+	 * A row whose engine or licence terms changed is left alone: servers pin the engine, and new
+	 * licence terms need a person to accept them.
+	 *
+	 * Servers of a first-party engine (an image Yoal builds and publishes) also move to the
+	 * catalogue's `engineVersion`, so a fixed image reaches them without a redeploy. Third-party
+	 * engine versions stay pinned per server. Returns how many model and server rows changed.
+	 */
+	syncCatalogueModels(): number {
+		const rows = this.ctx.db.select().from(aiModels).where(isNotNull(aiModels.catalogueId)).all();
+		const licenceTerms = (licence: Partial<AiModelLicence>): string => {
+			const { acceptedBy: _by, acceptedAt: _at, ...terms } = licence;
+			return JSON.stringify(terms, Object.keys(terms).sort());
+		};
+		let changed = 0;
+		for (const row of rows) {
+			const entry = findCatalogueEntry(row.catalogueId!);
+			if (!entry || entry.engine !== row.engine) continue;
+			const stored = parseJson<Partial<AiModelLicence>>(row.licenceJson, {});
+			if (licenceTerms(stored) !== licenceTerms(entry.licence)) continue;
+			const next = {
+				tasksJson: JSON.stringify(entry.tasks),
+				sourceJson: JSON.stringify(entry.source),
+				format: entry.format,
+				bytes: entry.bytes,
+				manifestHash: computeManifestHash(entry.source, entry.taskManifest ?? null),
+				profileJson: JSON.stringify(entry.profile),
+				optionsJson: JSON.stringify(entry.options),
+				taskManifestJson: entry.taskManifest ? JSON.stringify(entry.taskManifest) : null,
+			};
+			const same = (Object.keys(next) as (keyof typeof next)[]).every((key) => row[key] === next[key]);
+			if (!same) {
+				this.ctx.db
+					.update(aiModels)
+					.set({ ...next, updatedAt: Date.now() })
+					.where(eq(aiModels.id, row.id))
+					.run();
+				changed += 1;
+			}
+			if (FIRST_PARTY_ENGINES.has(entry.engine)) {
+				const moved = this.ctx.db
+					.update(aiServers)
+					.set({ engineVersion: entry.engineVersion, updatedAt: Date.now() })
+					.where(
+						and(
+							eq(aiServers.modelId, row.id),
+							eq(aiServers.engine, entry.engine),
+							ne(aiServers.engineVersion, entry.engineVersion),
+							isNull(aiServers.deletedAt),
+						),
+					)
+					.run();
+				changed += moved.changes;
+			}
+		}
+		if (changed > 0) this.ctx.projects.bump();
+		return changed;
 	}
 
 	listModels(principal: Principal): AiModelView[] {

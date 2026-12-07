@@ -95,18 +95,19 @@ class ClassifyImageHead:
 
 class OcrHead:
     def __init__(self, manifest: dict[str, Any]) -> None:
-        from rapidocr import EngineType, RapidOCR
+        # rapidocr 2.0.x (pinned): the engine is chosen globally and has no `EngineType`; that
+        # enum and per-model `engine_type` keys are rapidocr 3.x.
+        from rapidocr import RapidOCR
 
         det_path = str(MODEL_DIR / manifest["detFile"])
         rec_path = str(MODEL_DIR / manifest["recFile"])
         dict_path = str(MODEL_DIR / manifest["dictFile"])
         self.ocr = RapidOCR(
             params={
+                "Global.with_onnx": True,
                 "EngineConfig.onnxruntime.intra_op_num_threads": CPU_THREADS,
                 "EngineConfig.onnxruntime.inter_op_num_threads": 1,
-                "Det.engine_type": EngineType.ONNXRUNTIME,
                 "Det.model_path": det_path,
-                "Rec.engine_type": EngineType.ONNXRUNTIME,
                 "Rec.model_path": rec_path,
                 "Rec.rec_keys_path": dict_path,
                 "Global.use_cls": False,

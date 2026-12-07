@@ -562,9 +562,11 @@ export class ProjectService {
 	/** Bump the global desired-state watermark; agents converge on their next pull. */
 	bump(_orgId?: string): void {
 		const now = this.ctx.now();
+		// No row reads as version 1 (`stateVersion`), so the first bump writes 2: writing 1 would
+		// leave the version unchanged and nodes would miss that change.
 		this.ctx.sqlite.run(
 			'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT), updated_at = excluded.updated_at',
-			['state_version', '1', now],
+			['state_version', '2', now],
 		);
 	}
 

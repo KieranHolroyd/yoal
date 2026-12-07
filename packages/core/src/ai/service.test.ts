@@ -57,6 +57,7 @@ function makeHarness() {
 		admin,
 		deployer,
 		addNode,
+		sqlite: opened.sqlite,
 		cleanup: () => {
 			opened.sqlite.close();
 			rmSync(dir, { recursive: true, force: true });
@@ -142,6 +143,44 @@ describe('AiService lifecycle (N1)', () => {
 
 		const cat = h.core.ai.listCatalogue(h.deployer);
 		expect(cat.find((e) => e.id === 'falconsai-nsfw-int8')?.enabled).toBe(true);
+	});
+
+	test('syncCatalogueModels refreshes an enabled model from the shipped catalogue and bumps desired state', () => {
+		const current = h.core.ai.getModel(h.admin, 'nsfw');
+		// What an older release enabled: the int8 export onnxruntime's CPU provider cannot load.
+		const stale = (json: string) => json.replaceAll('model_uint8.onnx', 'model_int8.onnx');
+		const row = h.sqlite
+			.query<{ source_json: string; options_json: string; task_manifest_json: string }, []>(
+				"SELECT source_json, options_json, task_manifest_json FROM ai_models WHERE catalogue_id = 'falconsai-nsfw-int8'",
+			)
+			.get()!;
+		h.sqlite.run(
+			"UPDATE ai_models SET source_json = ?, options_json = ?, task_manifest_json = ?, manifest_hash = ? WHERE catalogue_id = 'falconsai-nsfw-int8'",
+			[stale(row.source_json), stale(row.options_json), stale(row.task_manifest_json), 'f'.repeat(64)],
+		);
+		const before = h.core.projects.stateVersion();
+
+		expect(h.core.ai.syncCatalogueModels()).toBe(1);
+		const synced = h.core.ai.getModel(h.admin, 'nsfw');
+		expect(synced.manifestHash).toBe(current.manifestHash);
+		expect(JSON.stringify(synced.source)).toContain('onnx/model_uint8.onnx');
+		expect(synced.licence.acceptedBy).toBe('user_admin');
+		expect(h.core.projects.stateVersion()).toBe(before + 1);
+
+		// Already current: nothing to write, no desired-state churn.
+		expect(h.core.ai.syncCatalogueModels()).toBe(0);
+		expect(h.core.projects.stateVersion()).toBe(before + 1);
+	});
+
+	test('syncCatalogueModels leaves a model alone when its licence terms changed', () => {
+		h.sqlite.run(
+			"UPDATE ai_models SET licence_json = json_set(licence_json, '$.spdx', 'Other'), manifest_hash = ? WHERE catalogue_id = 'falconsai-nsfw-int8'",
+			['f'.repeat(64)],
+		);
+		expect(h.core.ai.syncCatalogueModels()).toBe(0);
+		expect(h.core.ai.getModel(h.admin, 'nsfw').manifestHash).toBe('f'.repeat(64));
+		// Restore for the tests that follow.
+		h.core.ai.enableCatalogueEntry(h.admin, 'falconsai-nsfw-int8');
 	});
 
 	test('creates CPU server, prefers warm-cached node, emits desired workload, attaches to project and purges', async () => {
@@ -556,5 +595,26 @@ describe('AiService lifecycle (N1)', () => {
 		// Cleanup
 		h.core.ai.deleteServer(h.admin, ded.id);
 		h.core.ai.deleteServer(h.admin, sharedEmbed.id);
+	});
+});
+
+describe('AiService catalogue sync moves first-party engine servers (yoal-tasks 0.2)', () => {
+	const h = makeHarness();
+	afterAll(() => h.cleanup());
+
+	test('a server pinned to an older yoal-tasks image moves to the catalogue version and re-renders', () => {
+		h.addNode('nod_a', 'worker-a', 16_384, true);
+		h.core.ai.enableCatalogueEntry(h.admin, 'falconsai-nsfw-int8');
+		const server = h.core.ai.createServer(h.admin, { name: 'nsfw-old', model: 'nsfw', memoryMb: 512, cpus: 2 });
+		// What an earlier release created.
+		h.sqlite.run("UPDATE ai_servers SET engine_version = '0.1' WHERE id = ?", [server.id]);
+		const imageOf = () => h.core.ai.desiredForNode('nod_a').find((w) => w.id === server.id)?.image;
+		expect(imageOf()).toBe('ghcr.io/kieranholroyd/yoal-tasks:0.1');
+		const before = h.core.projects.stateVersion();
+
+		expect(h.core.ai.syncCatalogueModels()).toBe(1);
+		expect(imageOf()).toBe('ghcr.io/kieranholroyd/yoal-tasks:0.2');
+		expect(h.core.projects.stateVersion()).toBe(before + 1);
+		expect(h.core.ai.syncCatalogueModels()).toBe(0);
 	});
 });

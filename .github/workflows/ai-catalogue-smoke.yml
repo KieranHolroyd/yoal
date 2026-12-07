@@ -1,0 +1,73 @@
+name: AI catalogue smoke
+
+# Boots every first-party (`yoal-tasks`) catalogue model in the engine image nodes will run and
+# sends it one real request (scripts/ai-catalogue-smoke.ts). A catalogue entry the engine cannot
+# load (the int8 NSFW export onnxruntime's CPU provider has no kernel for) or an image whose task
+# head is broken fails here instead of crash-looping on a node.
+#
+# The image is the one the engine driver renders for the catalogue's `engineVersion`. A published
+# tag is pulled, since that is what nodes run; a tag this change introduces is built from
+# docker/yoal-tasks first, so the test covers what yoal-tasks-images.yml will publish.
+
+on:
+  pull_request:
+    paths:
+      - 'packages/contracts/src/ai-catalogue.ts'
+      - 'packages/core/src/ai/engines.ts'
+      - 'docker/yoal-tasks/**'
+      - 'scripts/ai-catalogue-smoke.ts'
+      - '.github/workflows/ai-catalogue-smoke.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'packages/contracts/src/ai-catalogue.ts'
+      - 'packages/core/src/ai/engines.ts'
+      - 'docker/yoal-tasks/**'
+      - 'scripts/ai-catalogue-smoke.ts'
+      - '.github/workflows/ai-catalogue-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.4'
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Resolve the engine images
+        run: |
+          set -eu
+          bun -e "
+            import { aiCatalogue } from './packages/contracts/src/ai-catalogue.ts';
+            import { getEngineDriver } from './packages/core/src/ai/engines.ts';
+            const images = new Set(aiCatalogue.filter((e) => e.engine === 'yoal-tasks')
+              .map((e) => getEngineDriver(e.engine).image(e.engineVersion, 'cpu')));
+            console.log([...images].join('\n'));
+          " > images.txt
+          cat images.txt
+          while read -r image; do
+            if docker pull -q "$image"; then
+              echo "Pulled published $image"
+            else
+              echo "$image is not published yet: building it from docker/yoal-tasks"
+              docker build -q -t "$image" docker/yoal-tasks
+            fi
+          done < images.txt
+
+      - name: Boot and probe every yoal-tasks catalogue model
+        run: bun scripts/ai-catalogue-smoke.ts

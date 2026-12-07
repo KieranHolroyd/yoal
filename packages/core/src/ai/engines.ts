@@ -81,7 +81,7 @@ const yoalTasksDriver: InferenceEngineDriver = {
 	devices: ['cpu', 'nvidia'],
 	formats: ['onnx'],
 	protocol: 'yoal-tasks',
-	defaultVersion: '0.1',
+	defaultVersion: '0.2',
 	containerPort: 8000,
 	readinessPath: '/healthz',
 	nativePaths: ['/healthz', '/metrics', '/tasks/classify-image', '/tasks/detect-image', '/tasks/redact-image', '/tasks/ocr', '/tasks/raster-pdf', '/tasks/speak'],

@@ -1,7 +1,7 @@
 {
 	"single-node": {
 		"solo": {
-			"version": 84,
+			"version": 85,
 			"nodeId": "nod_588672b7687746748b108a01fa51bb17",
 			"agentVersion": "0.1.0",
 			"nodeUpdate": null,
@@ -1510,7 +1510,7 @@
 	},
 	"edge-and-two-workers": {
 		"edge": {
-			"version": 54,
+			"version": 55,
 			"nodeId": "nod_9876633285164cfc9259ce6171eaf6a5",
 			"agentVersion": "0.1.0",
 			"nodeUpdate": null,
@@ -2093,7 +2093,7 @@
 			}
 		},
 		"worker-a": {
-			"version": 54,
+			"version": 55,
 			"nodeId": "nod_2be00e74758a492f974fce5690b0d578",
 			"agentVersion": "0.1.0",
 			"nodeUpdate": null,
@@ -2734,7 +2734,7 @@
 			}
 		},
 		"worker-b": {
-			"version": 54,
+			"version": 55,
 			"nodeId": "nod_80b01a31d10f42caa4b6b881d01ca176",
 			"agentVersion": "0.1.0",
 			"nodeUpdate": null,
@@ -3408,7 +3408,7 @@
 	},
 	"configured-edge": {
 		"first": {
-			"version": 7,
+			"version": 8,
 			"nodeId": "nod_97c780c3b646487bb63c445bfdc7fc69",
 			"agentVersion": "0.1.0",
 			"nodeUpdate": null,
@@ -3566,7 +3566,7 @@
 			"serviceProviders": []
 		},
 		"second": {
-			"version": 7,
+			"version": 8,
 			"nodeId": "nod_17cf3bf85d12441991a52fb7d1995aa1",
 			"agentVersion": "0.1.0",
 			"nodeUpdate": null,

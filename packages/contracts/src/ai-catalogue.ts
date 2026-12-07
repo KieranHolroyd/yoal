@@ -8,30 +8,36 @@ import type { AiCatalogueEntry } from './ai.ts';
  * default catalogue.
  */
 
-export const AI_CATALOGUE_VERSION = '2026-12-06.1';
+export const AI_CATALOGUE_VERSION = '2026-12-07.1';
 
 export const aiCatalogue: readonly AiCatalogueEntry[] = [
 	{
 		id: 'falconsai-nsfw-int8',
 		name: 'nsfw',
-		displayName: 'Falconsai NSFW Classifier (int8 ONNX)',
+		displayName: 'Falconsai NSFW Classifier (uint8 ONNX)',
 		description:
 			'Fast CPU image moderation classifier (normal vs nsfw). Default shared model behind /v1/moderations (AI29). Does not detect CSAM.',
 		tasks: ['moderate'],
 		engine: 'yoal-tasks',
-		engineVersion: '0.1',
+		engineVersion: '0.2',
 		format: 'onnx',
 		source: {
 			kind: 'hf',
 			repo: 'onnx-community/nsfw_image_detection-ONNX',
 			revision: '1ceb3c7fe1e9f3f2507e6df577437f23a9149fd5',
 			files: [
-				{ path: 'onnx/model_int8.onnx', bytes: 87_321_000 },
+				// The uint8 export: the int8 one quantises weights as signed int8, and onnxruntime's CPU
+				// ConvInteger kernel only takes uint8 (NOT_IMPLEMENTED at session start).
+				{
+					path: 'onnx/model_uint8.onnx',
+					bytes: 87_333_629,
+					sha256: 'd9afb1e057104e6cc8616d174f0f6a8b8b0389c839eea7d5efa4bdf1a77efd27',
+				},
 				{ path: 'config.json', bytes: 724 },
 				{ path: 'preprocessor_config.json', bytes: 325 },
 			],
 		},
-		bytes: 87_322_049,
+		bytes: 87_334_678,
 		profile: {
 			devices: ['cpu'],
 			minMemoryMb: 512,
@@ -41,7 +47,7 @@ export const aiCatalogue: readonly AiCatalogueEntry[] = [
 		},
 		options: {
 			taskHead: 'classify-image',
-			modelFile: 'onnx/model_int8.onnx',
+			modelFile: 'onnx/model_uint8.onnx',
 		},
 		licence: {
 			spdx: 'Apache-2.0',
@@ -52,7 +58,7 @@ export const aiCatalogue: readonly AiCatalogueEntry[] = [
 		},
 		taskManifest: {
 			head: 'classify-image',
-			modelFile: 'onnx/model_int8.onnx',
+			modelFile: 'onnx/model_uint8.onnx',
 			inputSize: [224, 224],
 			mean: [0.5, 0.5, 0.5],
 			std: [0.5, 0.5, 0.5],
@@ -70,7 +76,7 @@ export const aiCatalogue: readonly AiCatalogueEntry[] = [
 		description: 'Fast CPU OCR for scanned documents, receipts and PDFs with positioned text boxes.',
 		tasks: ['read'],
 		engine: 'yoal-tasks',
-		engineVersion: '0.1',
+		engineVersion: '0.2',
 		format: 'onnx',
 		source: {
 			kind: 'hf',
@@ -116,7 +122,7 @@ export const aiCatalogue: readonly AiCatalogueEntry[] = [
 		description: 'Natural English/multilingual CPU text-to-speech running nearly 5× faster than real-time.',
 		tasks: ['speak'],
 		engine: 'yoal-tasks',
-		engineVersion: '0.1',
+		engineVersion: '0.2',
 		format: 'onnx',
 		source: {
 			kind: 'url',

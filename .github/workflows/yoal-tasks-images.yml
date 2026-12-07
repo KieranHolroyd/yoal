@@ -39,7 +39,7 @@ jobs:
       matrix:
         include:
           - image: yoal-tasks
-            version: '0.1'
+            version: '0.2'
           - image: yoal-tasks-docling
             version: '0.1'
     env:

@@ -280,7 +280,7 @@ card before shipping; licences change*):
 | transcribe | `mobiuslabsgmbh/faster-whisper-large-v3-turbo` (MIT, 1.62 GB `ctranslate2`, `0a363e9161cb`) on `whisper` | `openai/whisper-large-v3-turbo` (MIT, `41f01f3fe87f`) on `vllm` |
 | speak | `Kokoro-82M` v1.0 ONNX (Apache-2.0, `1939ad2a8e41` / `kokoro-onnx` v1.0) on `yoal-tasks` (N1 head) | — |
 | read | PP-OCRv5 mobile ONNX via RapidOCR (Apache-2.0) on `yoal-tasks`; `ibm-granite/granite-docling-258M` (Apache-2.0, `cfc93c2fafd4`) on `yoal-tasks-docling` (N4) | `PaddlePaddle/PaddleOCR-VL` (Apache-2.0, custom code), `allenai/olmOCR-2-7B-1025` (Apache-2.0, `7c6fa1611328`) on `vllm` |
-| moderate (image) | `onnx-community/nsfw_image_detection-ONNX` (`model_int8.onnx`, 83 MB, Apache-2.0 from `Falconsai/nsfw_image_detection`, `1ceb3c7fe1e9`) on `yoal-tasks`; `Marqo/nsfw-image-detection-384` (Apache-2.0, 22 MB, needs ONNX export) | `google/shieldgemma-2-4b-it` (Gemma Terms, gated, `eaf60452b5fc`) on `vllm`, opt-in |
+| moderate (image) | `onnx-community/nsfw_image_detection-ONNX` (`model_uint8.onnx`, 83 MB, Apache-2.0 from `Falconsai/nsfw_image_detection`, `1ceb3c7fe1e9`) on `yoal-tasks`; `Marqo/nsfw-image-detection-384` (Apache-2.0, 22 MB, needs ONNX export) | `google/shieldgemma-2-4b-it` (Gemma Terms, gated, `eaf60452b5fc`) on `vllm`, opt-in |
 | moderate (text) | — | `ibm-granite/granite-guardian-3.2-5b` (Apache-2.0, `d97903719a4f`), Llama Guard 4 (Llama licence) on `vllm`, opt-in |
 | detect | `notAI-tech/NudeNet` v3 (**confirmed AGPL-3.0** + YOLOv8n/m): not in the default catalogue; opt-in only after accepting AGPL-3.0 | same |
 
@@ -291,7 +291,7 @@ model with `commercialUse: conditional` shows its conditions on every enable and
 model without an operator ticking each condition.
 
 **Default shared model (AI29).** One catalogue entry is enabled on install with no operator step:
-`onnx-community/nsfw_image_detection-ONNX` (`onnx/model_int8.onnx`, 83 MB, Apache-2.0, verified in S3/S6:
+`onnx-community/nsfw_image_detection-ONNX` (`onnx/model_uint8.onnx`, 83 MB, Apache-2.0; the `int8` export needs a ConvInteger kernel onnxruntime's CPU provider lacks. Benchmarked in S3/S6 as int8:
 24.3 img/s, 301 MB peak RSS, 0.34 s cold start), as the shared model `yoal/nsfw` behind `/v1/moderations`. It
 is Apache-2.0, so no conditions need accepting, and it is small enough to run on a shared node. Every org may
 call it unless an operator turns it off for the install or for that org. It is placed on the `default` pool as a

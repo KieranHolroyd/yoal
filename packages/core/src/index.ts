@@ -561,6 +561,13 @@ export function createCore(options: CoreOptions): Core {
 	ctx.storage = new StorageService(ctx);
 	ctx.brokers = new BrokerService(ctx);
 	ctx.ai = new AiService(ctx);
+	// Enabled catalogue models pick up this release's catalogue (fixed files, new revisions), and
+	// their servers re-apply on the nodes by themselves. Best effort, like `platformIam.syncAll()`.
+	try {
+		ctx.ai.syncCatalogueModels();
+	} catch (error) {
+		console.warn('AI catalogue sync failed:', error instanceof Error ? error.message : error);
+	}
 	ctx.kubernetes = new KubernetesService(ctx);
 	ctx.email = new EmailService(ctx, options.email ?? defaultEmailOptions());
 	// Pool mail (verification, magic link, reset and invite) uses the platform's sender or the
