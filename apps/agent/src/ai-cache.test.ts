@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AiModelCache } from './ai-cache.ts';
@@ -86,5 +86,44 @@ describe('AiModelCache (AI6)', () => {
 			}),
 		).rejects.toThrow(/SHA-256 mismatch/i);
 		expect(await cache.listEntries()).toEqual([]);
+	});
+	test('leaves the cache world-readable under the agent umask, and repairs entries on a hit', async () => {
+		// The agent runs with UMask=0007 and model containers run under `UserNS=auto`, as a uid that
+		// is neither the owner nor in the group: without an explicit chmod the weights are unreadable.
+		const rootDir = tempDir();
+		const payload = Buffer.from('fake-kokoro-weights');
+		const sha = createHash('sha256').update(payload).digest('hex');
+		const mockFetch = (async () => new Response(payload, { status: 200 })) as unknown as typeof fetch;
+		const cache = new AiModelCache({ rootDir: join(rootDir, 'models'), fetchFn: mockFetch });
+		const hash = 'c'.repeat(64);
+		const source = {
+			kind: 'url' as const,
+			files: [{ path: 'nested/kokoro.onnx', sha256: sha, bytes: payload.length, url: 'https://x/kokoro.onnx' }],
+		};
+		const mode = (p: string) => statSync(p).mode & 0o777;
+
+		const previous = process.umask(0o007);
+		try {
+			const dir = await cache.ensureCached(hash, source, { head: 'speak' });
+			expect(mode(join(rootDir, 'models'))).toBe(0o755);
+			expect(mode(dir)).toBe(0o755);
+			expect(mode(join(dir, 'nested'))).toBe(0o755);
+			expect(mode(join(dir, 'nested/kokoro.onnx'))).toBe(0o644);
+			expect(mode(join(dir, 'yoal-task.json'))).toBe(0o644);
+			expect(mode(join(dir, '.yoal-complete.json'))).toBe(0o644);
+
+			// Entries written by an older agent (0750/0640) are repaired on the next hit.
+			chmodSync(join(rootDir, 'models'), 0o750);
+			chmodSync(dir, 0o750);
+			chmodSync(join(dir, 'nested'), 0o750);
+			chmodSync(join(dir, 'nested/kokoro.onnx'), 0o640);
+			await cache.ensureCached(hash, source);
+			expect(mode(join(rootDir, 'models'))).toBe(0o755);
+			expect(mode(dir)).toBe(0o755);
+			expect(mode(join(dir, 'nested'))).toBe(0o755);
+			expect(mode(join(dir, 'nested/kokoro.onnx'))).toBe(0o644);
+		} finally {
+			process.umask(previous);
+		}
 	});
 });

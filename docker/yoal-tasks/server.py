@@ -167,8 +167,32 @@ class OcrHead:
         return {"model": MODEL_NAME, "pages": pages, "usage": {"pages": len(pages)}}
 
 
+def _load_espeak_without_copy() -> None:
+    """Make phonemizer load libespeak-ng in place instead of from a copy in /tmp.
+
+    phonemizer's EspeakAPI copies the shared library into `tempfile.mkdtemp()` and dlopens the
+    copy. The helper runs this container with a read-only root and a `noexec` /tmp, so mapping
+    the copy fails ("failed to map segment from shared object"). A symlink in that folder makes
+    the kernel map the original file from the read-only, executable image layer instead. The copy
+    only exists to isolate several espeak instances in one process; this server makes one.
+    """
+    import shutil
+    import types
+
+    from phonemizer.backend.espeak import api
+
+    def _symlink(src: str | os.PathLike[str], dst: str | os.PathLike[str], **_: Any) -> str:
+        os.symlink(os.path.realpath(src), dst)
+        return str(dst)
+
+    shim = types.SimpleNamespace(**{name: getattr(shutil, name) for name in dir(shutil) if not name.startswith("__")})
+    shim.copy = _symlink
+    api.shutil = shim
+
+
 class SpeakHead:
     def __init__(self, manifest: dict[str, Any]) -> None:
+        _load_espeak_without_copy()
         from kokoro_onnx import Kokoro
 
         model_path = str(MODEL_DIR / manifest["modelFile"])

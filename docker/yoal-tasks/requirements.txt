@@ -4,4 +4,7 @@ pillow==11.1.0
 pypdfium2==4.30.1
 rapidocr==2.0.7
 kokoro-onnx==0.4.9
+# server.py patches phonemizer's EspeakAPI (no library copy into the noexec /tmp): pinned.
+phonemizer-fork==3.3.2
+espeakng-loader==0.2.4
 soundfile==0.13.1

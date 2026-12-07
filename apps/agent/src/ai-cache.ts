@@ -13,6 +13,21 @@ import type { AiModelCacheEntry, AiModelSource } from '@yoal/contracts';
 
 export const DEFAULT_AI_MODELS_ROOT = '/var/lib/yoal/models';
 const COMPLETE_MARKER = '.yoal-complete.json';
+
+/**
+ * Model containers run under `UserNS=auto`, as a host uid that is neither the agent's user nor in
+ * its group, and mount the cache read-only. The agent's unit sets UMask=0007, which strips the
+ * "other" bits from every `mode:` passed to mkdir/writeFile, so the tree is chmod-ed explicitly
+ * (chmod ignores the umask): directories 0755, files 0644. Weights hold no secrets.
+ */
+async function makeWorldReadable(dir: string): Promise<void> {
+	await fs.chmod(dir, 0o755);
+	for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+		const path = join(dir, entry.name);
+		if (entry.isDirectory()) await makeWorldReadable(path);
+		else if (entry.isFile()) await fs.chmod(path, 0o644);
+	}
+}
 const HEX64 = /^[a-f0-9]{64}$/;
 
 interface CompleteMeta {
@@ -68,6 +83,7 @@ export class AiModelCache {
 		taskManifest?: Record<string, unknown>,
 	): Promise<string> {
 		await fs.mkdir(this.rootDir, { recursive: true, mode: 0o755 });
+		await fs.chmod(this.rootDir, 0o755);
 		const finalDir = this.dirFor(manifestHash);
 		const markerPath = join(finalDir, COMPLETE_MARKER);
 
@@ -75,6 +91,8 @@ export class AiModelCache {
 			const meta = JSON.parse(await fs.readFile(markerPath, 'utf8')) as CompleteMeta;
 			meta.lastUsedAt = Date.now();
 			await fs.writeFile(markerPath, JSON.stringify(meta), { mode: 0o644 });
+			// Repairs entries an older agent left at 0750/0640 under its umask.
+			await makeWorldReadable(finalDir);
 			return finalDir;
 		} catch {
 			// Cache miss or incomplete dir; download into staging.
@@ -125,6 +143,7 @@ export class AiModelCache {
 				lastUsedAt: now,
 			};
 			await fs.writeFile(join(stagingDir, COMPLETE_MARKER), JSON.stringify(meta), { mode: 0o644 });
+			await makeWorldReadable(stagingDir);
 
 			await fs.rm(finalDir, { recursive: true, force: true });
 			await fs.rename(stagingDir, finalDir);

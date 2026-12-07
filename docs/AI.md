@@ -653,7 +653,7 @@ the sandboxed `yoal-tasks` container alongside detection, never inside the gatew
 | **Apps** | "Attach AI" on a project (§7.2) and per-server attachment for direct access (§8.1). Blueprint keys `ai.servers[]`, `ai.attach`. |
 | **Capacity** | Kind `aiServer` in the ledger; GPU claims (RA11); cache disk claims (RA12); platform claims for shared models. AI servers appear on the Capacity page and a project's Resources tab. |
 | **Assistant** | Provider `yoal` = a shared model or an org's alias through the gateway, so an install with a GPU needs no outside LLM. |
-| **Registry** | `yoal-tasks` and `yoal-tasks-docling` images published by the release workflow; optional org-uploaded OCI model artifacts in N5 (§5.4). |
+| **Registry** | `yoal-tasks` and `yoal-tasks-docling` images published to public GHCR packages by `.github/workflows/yoal-tasks-images.yml` (immutable tags; the tag is the engine's `defaultVersion`, and each image is smoke-tested under the helper's sandbox first); optional org-uploaded OCI model artifacts in N5 (§5.4). Model containers run with a read-only root, a `noexec` `/tmp` and `UserNS=auto`, so the agent makes the weight cache world-readable (0755/0644) and `yoal-tasks` loads espeak-ng in place instead of from a `/tmp` copy. |
 | **Events and queues** | AI actions on storage rules (§9.4). |
 | **Logs** | Gateway access lines (metadata only by default) and model server stdout into Logs Explorer; `full` logging per policy. |
 | **Metrics and alerts** | Per server: queue depth, KV-cache use, tokens/s, TTFT, cold starts, OOMs. Alerts: `ai_server_failing`, `ai_gpu_missing` (from CAPACITY), `ai_queue_saturated`, `ai_budget_near` (80% of a budget). |

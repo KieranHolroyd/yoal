@@ -1,0 +1,152 @@
+name: yoal-tasks images
+
+# The first-party AI task engines (docs/AI.md §5): `yoal-tasks` (ONNX NSFW/detect, PP-OCRv5,
+# Kokoro TTS) and `yoal-tasks-docling` (PyTorch document layout), built from docker/yoal-tasks*.
+# Published as ghcr.io/<owner>/<image>:<version> for linux/amd64 (Yoal ships no arm64 builds).
+# Nodes pull them anonymously, so each GHCR package must be public.
+#
+# The version is the engine's `defaultVersion` in packages/core/src/ai/engines.ts, which the
+# catalogue and every ai_servers row pins (`engine_version`). A published tag is immutable: this
+# workflow refuses to push over one. Changing an image means bumping VERSION here and the
+# engine's `defaultVersion` in the same commit.
+
+on:
+  pull_request:
+    paths:
+      - 'docker/yoal-tasks/**'
+      - 'docker/yoal-tasks-docling/**'
+      - '.github/workflows/yoal-tasks-images.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docker/yoal-tasks/**'
+      - 'docker/yoal-tasks-docling/**'
+      - '.github/workflows/yoal-tasks-images.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: yoal-tasks
+            version: '0.1'
+          - image: yoal-tasks-docling
+            version: '0.1'
+    env:
+      VERSION: ${{ matrix.version }}
+      SMOKE: ${{ matrix.image }}:smoke-amd64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve image name
+        run: echo "IMAGE=ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/${{ matrix.image }}" >> "$GITHUB_ENV"
+
+      - name: Check the version matches the engine seam
+        run: |
+          set -eu
+          # `image(version)` and the `defaultVersion` it is rendered with sit in the same engine block.
+          block="$(awk "/id: '${{ matrix.image }}',/,/image\\(version/" packages/core/src/ai/engines.ts)"
+          echo "$block" | grep -q "defaultVersion: '$VERSION'" || {
+            echo "packages/core/src/ai/engines.ts: ${{ matrix.image }} defaultVersion is not '$VERSION'"
+            exit 1
+          }
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Refuse to overwrite a published tag
+        id: published
+        if: github.event_name != 'pull_request'
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
+            echo "$IMAGE:$VERSION is already published; bump VERSION to publish a change."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Build into the local daemon first so the smoke test runs the exact layers that get pushed
+      # (the push below reuses the same cache).
+      - name: Build amd64 for the smoke test
+        if: steps.published.outputs.exists != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: docker/${{ matrix.image }}
+          file: docker/${{ matrix.image }}/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.SMOKE }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+      # The helper's unit (apps/helper/src/units.ts): read-only root, every capability dropped,
+      # a 256 MiB /tmp, weights mounted read-only and owned by another uid.
+      - name: Smoke test (Kokoro TTS under the helper's sandbox)
+        if: steps.published.outputs.exists != 'true' && matrix.image == 'yoal-tasks'
+        run: |
+          set -eu
+          models="$(mktemp -d)/kokoro-82m"
+          mkdir -p "$models"
+          base=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
+          curl -fsSL -o "$models/kokoro-v1.0.onnx" "$base/kokoro-v1.0.onnx"
+          curl -fsSL -o "$models/voices-v1.0.bin" "$base/voices-v1.0.bin"
+          printf '%s' '{"head":"speak","modelFile":"kokoro-v1.0.onnx","voicesFile":"voices-v1.0.bin","defaultVoice":"af_heart"}' \
+            > "$models/yoal-task.json"
+          chmod 0755 "$models" && chmod 0644 "$models"/*
+          docker run -d --name tasks-smoke --read-only --cap-drop=all --security-opt=no-new-privileges \
+            --tmpfs /tmp:rw,size=256m --shm-size=64m -p 127.0.0.1:8000:8000 \
+            -e YOAL_MODEL_DIR=/models/kokoro-82m -v "$models:/models/kokoro-82m:ro" "$SMOKE"
+          trap 'docker logs tasks-smoke 2>&1 | tail -50; docker rm -f tasks-smoke >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8000/healthz >/dev/null 2>&1 && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/healthz | grep -q '"head": "speak"'
+          curl -fsS -o /tmp/smoke.wav -H 'Content-Type: application/json' \
+            -d '{"input":"Yoal text to speech smoke test."}' http://127.0.0.1:8000/tasks/speak
+          test "$(head -c 4 /tmp/smoke.wav)" = RIFF
+          test "$(stat -c %s /tmp/smoke.wav)" -gt 10000
+          echo "Kokoro TTS OK ($(stat -c %s /tmp/smoke.wav) bytes)"
+
+      - name: Smoke test (Docling imports under a read-only root)
+        if: steps.published.outputs.exists != 'true' && matrix.image == 'yoal-tasks-docling'
+        run: |
+          docker run --rm --read-only --cap-drop=all --tmpfs /tmp:rw,size=256m \
+            --entrypoint python "$SMOKE" -c 'import docling.document_converter; print("docling OK")'
+
+      - name: Publish
+        id: push
+        if: steps.published.outputs.exists != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: docker/${{ matrix.image }}
+          file: docker/${{ matrix.image }}/Dockerfile
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ env.IMAGE }}:${{ env.VERSION }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+
+      - name: Summary
+        if: steps.published.outputs.exists != 'true' && github.event_name != 'pull_request'
+        run: |
+          echo "### $IMAGE:$VERSION" >> "$GITHUB_STEP_SUMMARY"
+          echo "Digest \`${{ steps.push.outputs.digest }}\`. A new GHCR package is private: set it to public (package settings) so nodes can pull it." >> "$GITHUB_STEP_SUMMARY"
