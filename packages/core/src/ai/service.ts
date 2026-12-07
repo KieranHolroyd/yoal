@@ -311,8 +311,9 @@ export class AiService {
 							isNull(aiServers.deletedAt),
 						),
 					)
-					.run();
-				changed += moved.changes;
+					.returning({ id: aiServers.id })
+					.all();
+				changed += moved.length;
 			}
 		}
 		if (changed > 0) this.ctx.projects.bump();
