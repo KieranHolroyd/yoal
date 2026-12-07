@@ -58,6 +58,9 @@ describe('Helper AI server validation & Quadlet rendering (AI8)', () => {
 		expect(unit).toContain('UserNS=auto:size=65536');
 		expect(unit).toContain('DropCapability=all');
 		expect(unit).toContain('NoNewPrivileges=true');
+		// PID 1 ignores an unhandled SIGTERM: an init forwards it, and stop gets time to drain.
+		expect(unit).toContain('RunInit=true');
+		expect(unit).toContain('PodmanArgs="--stop-timeout=30"');
 		expect(unit).toContain(`Network=${AI_INTERNAL_NETWORK}.network`);
 		expect(unit).toContain('PublishPort=127.0.0.1:14800:8000');
 		expect(unit).toContain('Environment=HF_HUB_OFFLINE=1');

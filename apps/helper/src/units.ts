@@ -853,7 +853,10 @@ function quoteExecArg(arg: string): string {
  * 24.04 ships Podman 4.9, whose Quadlet drops the whole file over one unknown key, so the unit
  * never exists and every start fails with "Unit … not found".
  */
-export function podmanArg(flag: 'network-alias' | 'add-host' | 'entrypoint' | 'group-add', value: string): string {
+export function podmanArg(
+	flag: 'network-alias' | 'add-host' | 'entrypoint' | 'group-add' | 'stop-timeout',
+	value: string,
+): string {
 	return `PodmanArgs=${quoteExecArg(`--${flag}=${value}`)}`;
 }
 
@@ -1569,6 +1572,9 @@ export function renderBrokerUnit(options: {
  *  - Published on host loopback only (`127.0.0.1:<port>:<containerPort>`)
  *  - `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` always enforced
  */
+/** Seconds `podman stop` gives an AI server to exit on SIGTERM before SIGKILL. */
+const AI_SERVER_STOP_TIMEOUT_SECONDS = 30;
+
 export function renderAiServerUnit(options: {
 	workload: WorkloadDesired;
 	image: string;
@@ -1608,6 +1614,12 @@ export function renderAiServerUnit(options: {
 	lines.push('DropCapability=all');
 	lines.push('NoNewPrivileges=true');
 	lines.push('ReadOnly=true');
+	// Engine entrypoints (yoal-tasks' Python server, model servers) run as PID 1, where the kernel
+	// drops SIGTERM that has no handler: `podman stop` then waited out Podman's 10 s default and
+	// SIGKILLed (exit 137). An init forwards the signal and reaps children, and the longer stop
+	// timeout lets in-flight inference drain, inside systemd's own `TimeoutStopSec=` below.
+	lines.push('RunInit=true');
+	lines.push(podmanArg('stop-timeout', String(AI_SERVER_STOP_TIMEOUT_SECONDS)));
 	pushApparmor(lines, options.apparmorProfile);
 	lines.push('');
 	lines.push('[Service]');

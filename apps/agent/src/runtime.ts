@@ -833,6 +833,17 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 				if (workload.objectStorage) await this.recoverStorageAdmin(workload, signal);
 				const status = await this.helper.status(id);
 				restarts = status.restarts;
+				// A crash-looping model server reports `starting` and returns below, so the cache-hit
+				// repair in ensureCached (old 0750/0640 entries the sandboxed container cannot read)
+				// would otherwise wait for the unit to give up. The applied state outlives an agent
+				// upgrade, so this is the only path an existing entry takes.
+				if (workload.aiServer?.source && status.status !== 'running') {
+					await this.aiCache.ensureCached(
+						workload.aiServer.manifestHash,
+						workload.aiServer.source,
+						workload.aiServer.taskManifest,
+					);
+				}
 				if (status.status === 'running') {
 					const healthy = await this.probeHealth(workload, signal);
 					this.noteHealth(id, healthy);

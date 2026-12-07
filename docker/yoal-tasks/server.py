@@ -22,6 +22,7 @@ import base64
 import io
 import json
 import os
+import signal
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -555,6 +556,27 @@ class Handler(BaseHTTPRequestHandler):
                 _metrics["latency_seconds_sum"] += elapsed
 
 
-if __name__ == "__main__":
+def _serve() -> None:
+    # PID 1 in the container: the kernel drops SIGTERM unless a handler is installed, so without
+    # this `podman stop` waits out its timeout and SIGKILLs (exit 137). Stop accepting, let
+    # in-flight requests finish (bounded), then exit cleanly.
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    drain_seconds = float(os.environ.get("YOAL_DRAIN_SECONDS", "20"))
+
+    def _stop(signum: int, _frame: Any) -> None:
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
     srv.serve_forever()
+    deadline = time.monotonic() + drain_seconds
+    while time.monotonic() < deadline:
+        with _metrics_lock:
+            if _metrics["inflight"] <= 0:
+                break
+        time.sleep(0.1)
+    srv.server_close()
+
+
+if __name__ == "__main__":
+    _serve()
