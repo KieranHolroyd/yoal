@@ -1717,7 +1717,7 @@ function writeUnits(release: string, firstInstall: boolean): void {
 	// the operator passed --replace-caddyfile.
 	controlPlaneCaddyfile({ ...caddyfileHost(), firstInstall, force: options.replaceCaddyfile });
 	const unitsRunner = makeCoalescedRunner();
-	ensureCaddyAccess(unitsRunner.exec);
+	ensureCaddyAccess(unitsRunner.exec, unitsRunner.flush);
 	// Primary + standby (zero-downtime updates) + boot guard; shared with the self-updater.
 	const controlUnits = controlPlaneUnits({
 		...DEFAULT_CONTROL_PLANE_PATHS,
@@ -1795,7 +1795,10 @@ function writeUnits(release: string, firstInstall: boolean): void {
  * Caddy creates its admin socket 0600. The agent must reach it, so grant the caddy group
  * read/write and make the change survive Caddy restarts. The socket is never exposed on TCP.
  */
-function ensureCaddyAccess(runCmd: (cmd: string[]) => void = (cmd) => void run(cmd[0]!, cmd.slice(1), { allowFailure: true })): void {
+function ensureCaddyAccess(
+	runCmd: (cmd: string[]) => void = (cmd) => void run(cmd[0]!, cmd.slice(1), { allowFailure: true }),
+	flushReload: () => void = () => undefined,
+): void {
 	const socket = detectCaddyAdminSocket();
 	if (options.dryRun) {
 		log(`would grant group caddy rw on ${socket} and add Caddy drop-ins (admin socket, restart on failure)`);
@@ -1820,6 +1823,10 @@ function ensureCaddyAccess(runCmd: (cmd: string[]) => void = (cmd) => void run(c
 		const mode = statSync(socketDir).mode & 0o7777;
 		if ((mode & 0o010) === 0) run('chmod', ['g+x', socketDir], { allowFailure: true });
 	}
+	// A coalesced runner only marks `daemon-reload` as pending. The restart below goes straight to
+	// systemctl, so load the drop-ins first or Caddy restarts without the yoal group (and without
+	// Restart=), cannot read any release, and every assets-first file check falls through.
+	flushReload();
 	// `systemctl show -p SupplementaryGroups` reports the unit file, which already lists yoal once
 	// the drop-in is written, so it cannot tell whether the running process has it. A Caddy started
 	// before this drop-in does not, and then it cannot read release artifacts: every site is a 403
@@ -2580,7 +2587,7 @@ async function joinWorker(join_: NonNullable<Options['join']>): Promise<void> {
 	workerCaddyfile({ ...caddyfileHost() });
 	enableStockCaddy(caddyfileHost());
 	const workerUnitsRunner = makeCoalescedRunner();
-	ensureCaddyAccess(workerUnitsRunner.exec);
+	ensureCaddyAccess(workerUnitsRunner.exec, workerUnitsRunner.flush);
 	writeFileSync(join(SYSTEMD_DIR, 'yoal-agent.service'), agentUnit({ optDir: OPT_DIR, etcDir: ETC_DIR, varDir: VAR_DIR, runDir: RUN_DIR }));
 	writeFileSync(join(SYSTEMD_DIR, STUDIO_UNIT), studioUnit({ optDir: OPT_DIR, runDir: RUN_DIR, socketGroup: 'caddy' }));
 	writeFileSync(join(SYSTEMD_DIR, MAIL_UNIT), mailUnit({ optDir: OPT_DIR, runDir: RUN_DIR, socketGroup: 'caddy' }));
