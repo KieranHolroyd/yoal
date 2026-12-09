@@ -14,6 +14,8 @@ export const GET: RequestHandler = (event) =>
 		const status = core.failover.status(principal);
 		return {
 			...status,
+			/** Three-plane HA configuration (workloads, agent, controlPlane; HA-PLANES H34). */
+			planes: core.cluster.get().ha.planes,
 			// W15 describes placement that already exists, so it is always present in the status; a
 			// platform operator sees the same numbers the metric exports.
 			haTargets: core.slos.targets(principal),

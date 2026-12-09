@@ -9,7 +9,7 @@ import { featureEnabled, reconcilePlatformDomains, startFailoverLoop } from '@yo
 import { ipInCidr } from '@yoal/contracts';
 import { isAuthenticatedApi, USER_POOL_PUBLIC_API } from '#lib/server/api-auth.js';
 import { checkCsrf } from '#lib/server/csrf.js';
-import { sqlite } from '#lib/server/db.js';
+import { isControlStandby, sqlite } from '#lib/server/db.js';
 import { needsSetup, setupUrl } from '#lib/server/setup.js';
 import { currentSetupToken } from '#lib/server/setup-token.js';
 import { core } from '#lib/server/core.js';
@@ -57,6 +57,19 @@ export const init: ServerInit = async () => {
 			process.exit(0);
 		});
 	}
+	// CONTROL-STANDBY-BUILD P2: a warm standby opened `yoal.db` read-only while `yoal-control-follow`
+	// streams frames from Litestream. Skip all schema migrations, settings writes and background
+	// loops — start only the W9 lease/readiness loop so `/readyz` reports live standby status.
+	if (isControlStandby) {
+		if (featureEnabled(core.ctx.config, 'CONTROL_STANDBY')) {
+			void core.controlPlane.start().catch((error) => {
+				reportBackgroundError('control-standby', error);
+			});
+		}
+		console.info('[control-standby] running read-only following yoal-control-follow.service');
+		return;
+	}
+
 	// Better Auth's schema only changes across platform releases. Skip the 30+ table PRAGMA
 	// introspection diff on subsequent boots of the same production release (e.g. standby -> primary).
 	const schemaStamp =

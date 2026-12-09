@@ -47,7 +47,10 @@ import {
 	type Principal,
 	type PlatformPermission,
 	IDENTITY_CAPABILITY,
+	AGENT_DATAPLANE_CAPABILITY,
+	DB_CONSUMER_DISCOVERY_CAPABILITY,
 	ENDPOINTS_GATEWAY_CAPABILITY,
+	MEMBER_RPC_DEFAULT_PORT,
 	selectIdentityNode,
 	KUBERNETES_CAPABILITY,
 	RELEASE_PHASE_CAPABILITY,
@@ -610,6 +613,7 @@ export class NodeService {
 					lastHeartbeatAt: now,
 					statsJson: input.stats ? JSON.stringify(input.stats) : node.statsJson,
 					storageStatusJson: input.storage ? JSON.stringify(input.storage) : node.storageStatusJson,
+					agentPlaneJson: input.agentPlane ? JSON.stringify(input.agentPlane) : node.agentPlaneJson,
 					updatedAt: now,
 				})
 				.where(eq(nodes.id, node.id))
@@ -1503,6 +1507,18 @@ export class NodeService {
 			...(ingressPayload ? { ingress: ingressPayload } : {}),
 			// Control-plane HA (W9): the address list and highest epoch, only with CONTROL_STANDBY on.
 			...(controlDesired ? { control: controlDesired } : {}),
+			// Agent-plane HA (HA-PLANES H30/H33): isolated yoal-dataplane + autonomous primary discovery.
+			...(featureEnabled(this.ctx.config, 'AGENT_DATAPLANE') && nodeHasCapability(node, AGENT_DATAPLANE_CAPABILITY)
+				? {
+						agentPlane: {
+							dataplane: true,
+							memberRpcPort: MEMBER_RPC_DEFAULT_PORT,
+							consumerDiscovery:
+								featureEnabled(this.ctx.config, 'DB_AUTO_PROMOTE') &&
+								nodeHasCapability(node, DB_CONSUMER_DISCOVERY_CAPABILITY),
+						},
+					}
+				: {}),
 			serviceEndpoints: endpoints.serviceEndpointsForNode(node.id),
 			readEndpoints: endpoints.readEndpointsForNode(node.id),
 			nodeTrust: endpoints.nodeTrustForNode(node.id),

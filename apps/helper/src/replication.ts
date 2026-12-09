@@ -320,12 +320,13 @@ export function renderSyncConfigureSql(members: readonly string[]): string {
 	return [
 		`ALTER SYSTEM SET synchronous_commit = 'on';`,
 		`ALTER SYSTEM SET synchronous_standby_names = '${names}';`,
+		`SELECT pg_reload_conf();`,
+		`SELECT pg_sleep(0.25);`,
 		`DO $$
 DECLARE
   expected text := '${expected}';
   deadline timestamptz := clock_timestamp() + interval '10 seconds';
 BEGIN
-  PERFORM pg_reload_conf();
   LOOP
     EXIT WHEN current_setting('synchronous_standby_names') = expected
       AND current_setting('synchronous_commit') = 'on';

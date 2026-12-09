@@ -1,4 +1,5 @@
 import {
+	AGENT_DATAPLANE_CAPABILITY,
 	ENDPOINTS_GATEWAY_CAPABILITY,
 	HA_EPOCH_CAPABILITY,
 	INGRESS_SET_CAPABILITY,
@@ -118,6 +119,8 @@ export type CapabilityGateFlags = Pick<FeatureFlags, 'ENDPOINTS_GATEWAY' | 'RELE
 	INGRESS_SET?: boolean;
 	/** Optional for the same reason: absent means CONTROL_STANDBY is off. */
 	CONTROL_STANDBY?: boolean;
+	/** Optional: absent means AGENT_DATAPLANE is off. */
+	AGENT_DATAPLANE?: boolean;
 };
 
 export function featureFlagsForGate(config: Pick<CoreConfig, 'features'>): CapabilityGateFlags {
@@ -126,6 +129,7 @@ export function featureFlagsForGate(config: Pick<CoreConfig, 'features'>): Capab
 		RELEASE_PHASE: featureEnabled(config, 'RELEASE_PHASE'),
 		INGRESS_SET: featureEnabled(config, 'INGRESS_SET'),
 		CONTROL_STANDBY: featureEnabled(config, 'CONTROL_STANDBY'),
+		AGENT_DATAPLANE: featureEnabled(config, 'AGENT_DATAPLANE'),
 	};
 }
 
@@ -146,11 +150,16 @@ export function gateDesiredState(state: DesiredState, capabilities: readonly str
 	const release = flags.RELEASE_PHASE && capabilities.includes(RELEASE_PHASE_CAPABILITY);
 	const ingress = Boolean(flags.INGRESS_SET) && capabilities.includes(INGRESS_SET_CAPABILITY);
 	const control = Boolean(flags.CONTROL_STANDBY) && capabilities.includes(HA_EPOCH_CAPABILITY);
-	if (gateway && release && ingress && control) return state;
+	const dataplane = Boolean(flags.AGENT_DATAPLANE) && capabilities.includes(AGENT_DATAPLANE_CAPABILITY);
+	if (gateway && release && ingress && control && dataplane) return state;
 	let next: DesiredState = state;
 	const set = <K extends keyof DesiredState>(key: K, value: DesiredState[K]) => {
 		if (value !== next[key]) next = { ...next, [key]: value };
 	};
+	if (!dataplane && next.agentPlane !== undefined) {
+		const { agentPlane: _agentPlane, ...rest } = next;
+		next = rest;
+	}
 	if (!control && next.control !== undefined) {
 		const { control: _control, ...rest } = next;
 		next = rest;

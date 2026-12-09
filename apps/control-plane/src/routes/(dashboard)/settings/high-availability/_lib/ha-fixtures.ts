@@ -1,12 +1,15 @@
 import {
+	DEFAULT_HA_PLANES,
 	haCheckIds,
-	haInitPlan,
-	summarizeHaChecks,
+	haInitPlanesPlan,
+	resolveHaInitTarget,
+	summarizeHaChecksForPlanes,
 	type HaCheck,
 	type HaCheckId,
 	type HaDrillRunView,
 	type HaInitAnswers,
 	type HaInitPlanView,
+	type HaPlanesUpdate,
 	type HaProfile,
 	type RegionsView
 } from '@yoal/contracts';
@@ -38,6 +41,11 @@ const TITLES: Readonly<Record<HaCheckId, string>> = {
 	identity: 'Identity has a capable online node',
 	mail: 'The mail node is online',
 	'telemetry-spool': 'Agents spool telemetry to disk',
+	'agent-dataplane': 'Isolated yoal-dataplane active on every node',
+	'agent-cache': 'Every node holds fresh cached desired state',
+	'control-nodes': 'Two online control-plane nodes',
+	'control-zones': 'Control-plane nodes span two zones',
+	'control-backup': 'Control plane backed up to off-node object store',
 	'flags-consistent': 'Every control-plane host runs the same flags',
 	'ha-dependents': 'Nothing depends on an HA feature'
 };
@@ -117,15 +125,21 @@ export function failingChecks(profile: HaProfile): HaCheck[] {
 export function planView(
 	profile: HaProfile,
 	options: {
+		planes?: HaPlanesUpdate;
 		answers?: HaInitAnswers;
 		checks?: HaCheck[];
 		flagsSet?: boolean;
 		currentProfile?: HaProfile;
 	} = {}
 ): HaInitPlanView {
-	const plan = haInitPlan(profile, options.answers ?? {}, {
+	const target = resolveHaInitTarget(
+		options.planes ? { planes: options.planes } : { profile },
+		DEFAULT_HA_PLANES
+	);
+	const plan = haInitPlanesPlan(target.planes, options.answers ?? {}, {
 		otherRegions: ['ukwest'],
 		settings: { 'steering.driver': 'direct', 'failover.enabled': false },
+		targetedPlanes: target.targetedPlanes,
 		applied:
 			profile === 'single' && options.currentProfile !== 'single'
 				? {
@@ -136,10 +150,8 @@ export function planView(
 							'INGRESS_SET',
 							'SHARED_CERTIFICATES',
 							'STEERING',
-							'CONTROL_STANDBY',
 							'SYNC_REPLICA',
-							'PITR_REWIND',
-							'DB_AUTO_PROMOTE'
+							'PITR_REWIND'
 						],
 						settings: [
 							{ path: 'steering.driver', previous: 'direct' },
@@ -165,7 +177,7 @@ export function planView(
 					}
 				]
 			: passingChecks(profile));
-	const summary = summarizeHaChecks(profile, checks);
+	const summary = summarizeHaChecksForPlanes(plan.planes, checks, { turningOff: plan.turningOff });
 	const flagsToChange = options.flagsSet === false ? plan.flags : [];
 	const settingsToChange = plan.settings.filter(
 		(setting) => setting.path !== 'ha.profile' || options.currentProfile !== profile

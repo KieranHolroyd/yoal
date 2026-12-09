@@ -661,8 +661,10 @@ export class ApiClient {
 		return (await this.request('POST', `/api/v1/ha/drills/${encodeURIComponent(id)}/cancel`, { body: {} })) as DrillView;
 	}
 
-	/** `yoal ha preflight`: every HA check against a profile (the arbiter is probed first). */
-	async getHaPreflight(query: { profile?: string; steering?: string; certificates?: string } = {}): Promise<{ report: HaChecksReport; raw: unknown }> {
+	/** `yoal ha preflight`: every HA check against a plane combination or profile (the arbiter is probed first). */
+	async getHaPreflight(
+		query: { profile?: string; workloads?: string; agent?: string; controlPlane?: string; steering?: string; certificates?: string } = {},
+	): Promise<{ report: HaChecksReport; raw: unknown }> {
 		const params = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1])));
 		const raw = await this.request('GET', `/api/v1/ha/preflight${params.size > 0 ? `?${params}` : ''}`);
 		return { report: raw as HaChecksReport, raw };
@@ -675,13 +677,21 @@ export class ApiClient {
 	}
 
 	/** `yoal ha init` without applying: the plan, what differs and why apply would refuse. */
-	async planHaInit(input: { profile: string; answers: Record<string, string> }): Promise<{ view: HaInitPlanView; raw: unknown }> {
+	async planHaInit(input: {
+		profile?: string;
+		planes?: { workloads?: string; agent?: string; controlPlane?: string };
+		answers: Record<string, string>;
+	}): Promise<{ view: HaInitPlanView; raw: unknown }> {
 		const raw = await this.request('POST', '/api/v1/ha/init', { body: { ...input, apply: false } });
 		return { view: raw as HaInitPlanView, raw };
 	}
 
-	/** Apply an HA profile: one audited cluster-config change (platform admin session). */
-	async applyHaInit(input: { profile: string; answers: Record<string, string> }): Promise<{ view: HaInitApplyView; raw: unknown }> {
+	/** Apply an HA plan: one audited cluster-config change (platform admin session). */
+	async applyHaInit(input: {
+		profile?: string;
+		planes?: { workloads?: string; agent?: string; controlPlane?: string };
+		answers: Record<string, string>;
+	}): Promise<{ view: HaInitApplyView; raw: unknown }> {
 		const raw = await this.request('POST', '/api/v1/ha/init', { body: { ...input, apply: true } });
 		return { view: raw as HaInitApplyView, raw };
 	}

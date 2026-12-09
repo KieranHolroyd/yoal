@@ -205,6 +205,12 @@ export const databaseMemberSchema = z.object({
 	 * agents ignore the additive field.
 	 */
 	workloadId: z.string().max(100).nullable().default(null),
+	/**
+	 * Overlay provider port (`ServiceProvider.listenPort`) on this member node, used by autonomous
+	 * consumer discovery (HA-PLANES H31) to re-point endpoints after a failover while the control
+	 * plane is offline. Omitted while `DB_AUTO_PROMOTE` is off.
+	 */
+	providerPort: z.number().int().min(1).max(65_535).nullable().optional(),
 });
 
 export type DatabaseMember = z.infer<typeof databaseMemberSchema>;

@@ -56,7 +56,8 @@ describe('feature registry', () => {
 			'LOG_INDEX',
 			'EDGE_REQUEST_LOGS',
 			'OTLP_LOGS',
-			'DISK_POOLS'
+			'DISK_POOLS',
+			'AGENT_DATAPLANE'
 		]);
 		for (const name of FEATURE_FLAG_NAMES) {
 			expect(FEATURE_FLAGS[name].name).toBe(name);

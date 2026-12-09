@@ -63,6 +63,8 @@ export interface HaStatusView {
 	}>;
 	counts: { lastMinute: number; inProgress: number; queued: number };
 	recent: HaEventView[];
+	/** Three-plane HA configuration (HA-PLANES H34). */
+	planes?: { workloads: string; agent: string; controlPlane: string };
 	/** Control-plane standby nodes (HA-PLAN H21, W9); present only while CONTROL_STANDBY is on. */
 	controlPlane?: HaControlNodeView[];
 	/** The install CA; present only while ENDPOINTS_GATEWAY is on. */
@@ -365,6 +367,11 @@ export function formatControlStatus(nodes: readonly HaControlNodeView[]): string
 
 export function formatHaStatus(view: HaStatusView, options: { events?: number } = {}): string {
 	const lines: string[] = [];
+	if (view.planes) {
+		lines.push(
+			`HA planes: workloads=${view.planes.workloads} (priority 1) · agent=${view.planes.agent} (priority 2) · control-plane=${view.planes.controlPlane} (optional)`,
+		);
+	}
 	const lease = view.lease;
 	lines.push(
 		`Automatic failover: ${view.enabled ? 'on' : 'off (drains still move replica copies)'}`,

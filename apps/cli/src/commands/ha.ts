@@ -53,6 +53,10 @@ const flags: FlagSpec = {
 	'plan-hash': { type: 'string' },
 	'accept-data-loss': { type: 'boolean' },
 	profile: { type: 'string' },
+	workloads: { type: 'string' },
+	agent: { type: 'string' },
+	'control-plane': { type: 'string' },
+	plane: { type: 'string' },
 	steering: { type: 'string' },
 	certificates: { type: 'string' },
 	'standby-region': { type: 'string' },
@@ -73,16 +77,18 @@ const usage = `Usage: yoal ha <action> [options]
 HA and the control plane (platform admin).
 
 Actions:
-  init --profile <ha|ha-dr|single> [--steering <driver>] [--certificates <shared|per-node>]
+  init [--workloads <ha|ha-dr|single>] [--agent <ha|standard>] [--control-plane <single|ha>]
+       [--profile <ha|ha-dr|single>] [--steering <driver>] [--certificates <shared|per-node>]
        [--standby-region <region>] [--yes] [--json]
-      Turn HA on (or off with single) as one profile. Shows the plan: the YOAL_FEATURE_* lines to
-      put in yoal.env on every control-plane host, the cluster settings it sets, and the preflight.
-      Asks the open questions (each has a default) unless --yes or a flag answers it. Refuses with
-      every reason while a flag differs or a required check fails; nothing changes until it applies.
-      Applying needs a platform admin signed in to the dashboard (an API key gets 403).
-  preflight [--profile <ha|ha-dr|single>] [--steering <driver>] [--certificates <source>] [--json]
-      Every HA check with what was found and the exact fix. Changes nothing. Without --profile it
-      checks the install's own profile, or ha on a single install. Exit status 1 when not ready.
+      Configure HA across three independent planes: Workloads (apps, ingress, databases), Agent
+      (node runtime & failover) and Control Plane (single by default, optional warm standby).
+      With no plane/profile flags, enables Workloads HA + Agent HA while keeping Control Plane in
+      its current mode (single on new installs). Refuses with every blocker until ready.
+  preflight [--plane <workloads|agent|control-plane>] [--workloads <m>] [--agent <m>]
+            [--control-plane <m>] [--profile <ha|ha-dr|single>] [--steering <driver>]
+            [--certificates <source>] [--json]
+      Every HA check grouped by plane with what was found and the exact fix. Changes nothing.
+      Exit status 1 when not ready.
   status [--events <n>] [--json]
       Failover controller: lease, lost nodes, ingress, database candidates and recent events.
   control status [--json]
@@ -496,6 +502,34 @@ async function attachmentCommand(action: 'attachments' | 'migrate' | 'ca', args:
 }
 
 const PROFILES = ['single', 'ha', 'ha-dr'];
+const WORKLOADS_MODES = ['single', 'ha', 'ha-dr'];
+const AGENT_MODES = ['standard', 'ha'];
+const CONTROL_MODES = ['single', 'ha'];
+const PLANE_ALIASES: Record<string, 'workloads' | 'agent' | 'controlPlane'> = {
+	workloads: 'workloads',
+	agent: 'agent',
+	'control-plane': 'controlPlane',
+	controlPlane: 'controlPlane',
+	control: 'controlPlane',
+};
+
+/** Parse optional per-plane flags (`--workloads`, `--agent`, `--control-plane`). */
+function parsePlaneFlags(args: ReturnType<typeof parseArgs>): { workloads?: string; agent?: string; controlPlane?: string } | undefined {
+	const workloads = args.string('workloads');
+	const agent = args.string('agent');
+	const controlPlane = args.string('control-plane');
+	if (workloads !== undefined && !WORKLOADS_MODES.includes(workloads))
+		throw new UsageError('--workloads must be ha, ha-dr or single.');
+	if (agent !== undefined && !AGENT_MODES.includes(agent))
+		throw new UsageError('--agent must be ha or standard.');
+	if (controlPlane !== undefined && !CONTROL_MODES.includes(controlPlane))
+		throw new UsageError('--control-plane must be single or ha.');
+	const out: { workloads?: string; agent?: string; controlPlane?: string } = {};
+	if (workloads !== undefined) out.workloads = workloads;
+	if (agent !== undefined) out.agent = agent;
+	if (controlPlane !== undefined) out.controlPlane = controlPlane;
+	return Object.keys(out).length > 0 ? out : undefined;
+}
 
 /** The answers given as flags; an empty flag is no answer. */
 function initAnswers(args: ReturnType<typeof parseArgs>): Record<string, string> {
@@ -509,16 +543,19 @@ function initAnswers(args: ReturnType<typeof parseArgs>): Record<string, string>
 	return answers;
 }
 
-/** `yoal ha init --profile <p>` (HA-PLAN H27, §8 step 3). */
+/** Three-plane `yoal ha init` (HA-PLAN H27; HA-PLANES H35). */
 async function initCommand(args: ReturnType<typeof parseArgs>): Promise<void> {
 	if (args.positionals.length > 1) throw new UsageError(usage);
 	const profile = args.string('profile');
-	if (!profile || !PROFILES.includes(profile)) throw new UsageError('Missing --profile: one of ha, ha-dr or single.');
+	if (profile !== undefined && !PROFILES.includes(profile)) throw new UsageError('--profile must be ha, ha-dr or single.');
+	const planes = parsePlaneFlags(args);
+	// Default with no plane/profile flags: Workloads HA + Agent HA, keeping Control Plane as-is (single on new installs).
+	const target = planes ? { planes } : { profile: profile ?? 'ha' };
 	const json = args.boolean('json');
 	const yes = args.boolean('yes');
 	const client = await authenticatedClient();
 	const answers = initAnswers(args);
-	let { view, raw } = await client.planHaInit({ profile, answers });
+	let { view, raw } = await client.planHaInit({ ...target, answers });
 	// At most the plan's questions, each with its default, and only those no flag answered.
 	if (!yes && !json && process.stdin.isTTY) {
 		let asked = false;
@@ -529,7 +566,7 @@ async function initCommand(args: ReturnType<typeof parseArgs>): Promise<void> {
 			if (answer) answers[question.id] = answer;
 			asked = true;
 		}
-		if (asked) ({ view, raw } = await client.planHaInit({ profile, answers }));
+		if (asked) ({ view, raw } = await client.planHaInit({ ...target, answers }));
 	}
 	if (json && (view.blockers.length > 0 || view.settingsToChange.length === 0 || !yes)) {
 		printJson(raw);
@@ -543,33 +580,48 @@ async function initCommand(args: ReturnType<typeof parseArgs>): Promise<void> {
 		return;
 	}
 	if (view.settingsToChange.length === 0) return;
-	const confirmed = await confirmOrRefuse(`\nApply the ${profile} profile now? [y/N] `, {
+	const targetLabel = view.plan.planes
+		? `workloads=${view.plan.planes.workloads}, agent=${view.plan.planes.agent}, control-plane=${view.plan.planes.controlPlane}`
+		: `${view.plan.profile} profile`;
+	const confirmed = await confirmOrRefuse(`\nApply HA (${targetLabel}) now? [y/N] `, {
 		yes,
-		refusal: `Not confirmed: stdin is not a terminal, so there's no one to ask before applying the ${profile} profile.`,
+		refusal: `Not confirmed: stdin is not a terminal, so there's no one to ask before applying HA (${targetLabel}).`,
 	});
 	if (!confirmed) {
 		console.error('Cancelled. Nothing was changed.');
 		process.exitCode = 1;
 		return;
 	}
-	const applied = await client.applyHaInit({ profile, answers });
+	const applied = await client.applyHaInit({ ...target, answers });
 	if (json) printJson(applied.raw);
 	else console.log(`\n${formatInitApplied(applied.view)}`);
 }
 
-/** `yoal ha preflight` (HA-PLAN H27). */
+/** `yoal ha preflight` (HA-PLAN H27; HA-PLANES H35). */
 async function preflightCommand(args: ReturnType<typeof parseArgs>): Promise<void> {
 	if (args.positionals.length > 1) throw new UsageError(usage);
 	const profile = args.string('profile');
 	if (profile !== undefined && !PROFILES.includes(profile)) throw new UsageError('--profile must be ha, ha-dr or single.');
+	const planes = parsePlaneFlags(args);
+	const rawPlane = args.string('plane');
+	const plane = rawPlane !== undefined ? PLANE_ALIASES[rawPlane] : undefined;
+	if (rawPlane !== undefined && !plane)
+		throw new UsageError('--plane must be workloads, agent or control-plane.');
 	const client = await authenticatedClient();
-	const query = { profile, steering: args.string('steering'), certificates: args.string('certificates') };
+	const query = {
+		profile,
+		...(planes ?? {}),
+		steering: args.string('steering'),
+		certificates: args.string('certificates'),
+	};
 	let { report, raw } = await client.getHaPreflight(query);
-	// A single install's own profile always checks out; what an operator wants is what ha lacks.
-	if (profile === undefined && report.profile === 'single') ({ report, raw } = await client.getHaPreflight({ ...query, profile: 'ha' }));
+	// A single install's own profile always checks out; what an operator wants is what Workloads + Agent HA lacks.
+	if (profile === undefined && !planes && report.profile === 'single')
+		({ report, raw } = await client.getHaPreflight({ ...query, profile: 'ha' }));
 	if (args.boolean('json')) printJson(raw);
-	else console.log(formatChecks(report));
-	if (!report.ok) process.exitCode = 1;
+	else console.log(formatChecks(report, { plane }));
+	const ok = plane ? (report.planeSummaries?.[plane]?.ok ?? report.ok) : report.ok;
+	if (!ok) process.exitCode = 1;
 }
 
 function isCatalogueAction(sub: string | undefined): boolean {

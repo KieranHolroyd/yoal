@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { nodes } from '@yoal/db';
-import { IDENTITY_CAPABILITY, haProfiles, selectIdentityNode, type HaProfile, type Principal } from '@yoal/contracts';
+import { IDENTITY_CAPABILITY, haProfiles, selectIdentityNode, type HaPlanes, type HaProfile, type Principal } from '@yoal/contracts';
 import type { CoreContext } from './context.ts';
 import { CoreError, NotFoundError, ValidationError } from './errors.ts';
 import { haFindings, type HaFinding } from './ha-preflight.ts';
@@ -30,6 +30,8 @@ export interface HaDependencyView {
 
 export interface HaPlatformView {
 	profile: HaProfile;
+	/** Per-plane modes (workloads, agent, controlPlane; HA-PLANES H34). */
+	planes: HaPlanes;
 	/** No blockers: the profile can be asserted (or is already). */
 	ok: boolean;
 	blockers: number;
@@ -170,7 +172,9 @@ export class HaService {
 	}
 
 	#view(): HaPlatformView {
-		const profile = this.ctx.cluster.get().ha.profile;
+		const haConfig = this.ctx.cluster.get().ha;
+		const profile = haConfig.profile;
+		const planes = haConfig.planes;
 		const findings = haFindings(this.ctx, profile);
 		const store = this.ctx.config.platformStore;
 		const registry = this.ctx.registry.storagePlacement();
@@ -181,6 +185,7 @@ export class HaService {
 			nodeId ? (this.ctx.db.select({ name: nodes.name }).from(nodes).where(eq(nodes.id, nodeId)).get()?.name ?? nodeId) : null;
 		return {
 			profile,
+			planes,
 			ok: findings.every((finding) => finding.severity !== 'blocker'),
 			blockers: findings.filter((finding) => finding.severity === 'blocker').length,
 			findings,

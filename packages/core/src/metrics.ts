@@ -1,8 +1,9 @@
 import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import { deployments, nodes, projects, releases } from '@yoal/db';
-import type { Principal, TelemetrySpoolGap } from '@yoal/contracts';
+import { resolveHaPlanes, type AgentPlaneReport, type Principal, type TelemetrySpoolGap } from '@yoal/contracts';
 import type { CoreContext } from './context.ts';
 import { ValidationError } from './errors.ts';
+import { parseJson } from './util.ts';
 import {
 	TELEMETRY_NOT_INSTALLED,
 	emptyTrafficReport,
@@ -200,7 +201,8 @@ export class MetricsService {
 	/** The fleet counters that open every platform exposition. */
 	platformLines(): string[] {
 		const summary = this.rawSummary();
-		return [
+		const planes = resolveHaPlanes(this.ctx.cluster.get().ha);
+		const lines = [
 			'# HELP yoal_nodes_total Nodes known to the control plane.',
 			'# TYPE yoal_nodes_total gauge',
 			`yoal_nodes_total ${summary.nodes}`,
@@ -219,11 +221,29 @@ export class MetricsService {
 			'# HELP yoal_agent_desired_version_info Agent version the control plane wants nodes on.',
 			'# TYPE yoal_agent_desired_version_info gauge',
 			`yoal_agent_desired_version_info{version="${escape(summary.agentVersion)}"} 1`,
+			'# HELP yoal_ha_plane_mode Active high-availability mode per plane (HA-PLANES H35).',
+			'# TYPE yoal_ha_plane_mode gauge',
+			`yoal_ha_plane_mode{plane="workloads",mode="${escape(planes.workloads)}"} 1`,
+			`yoal_ha_plane_mode{plane="agent",mode="${escape(planes.agent)}"} 1`,
+			`yoal_ha_plane_mode{plane="controlPlane",mode="${escape(planes.controlPlane)}"} 1`,
 		];
+		if (summary.dataplaneNodes.length > 0) {
+			lines.push(
+				'# HELP yoal_agent_dataplane_up Whether yoal-dataplane.service is active on an online node (1=up, 0=down).',
+				'# TYPE yoal_agent_dataplane_up gauge',
+			);
+			for (const entry of summary.dataplaneNodes) {
+				lines.push(`yoal_agent_dataplane_up{node="${escape(entry.name)}"} ${entry.active ? 1 : 0}`);
+			}
+		}
+		return lines;
 	}
 
 	private rawSummary() {
-		const nodeRows = this.ctx.db.select({ status: nodes.status }).from(nodes).all();
+		const nodeRows = this.ctx.db
+			.select({ name: nodes.name, status: nodes.status, agentPlaneJson: nodes.agentPlaneJson })
+			.from(nodes)
+			.all();
 		const deploymentsRow = this.ctx.db
 			.select({ active: sql<number>`sum(case when ${deployments.status} = 'active' then 1 else 0 end)` })
 			.from(deployments)
@@ -236,6 +256,12 @@ export class MetricsService {
 			.where(isNull(projects.deletedAt))
 			.get();
 		const storage = this.ctx.db.select({ total: sql<number>`coalesce(sum(${releases.sizeBytes}), 0)` }).from(releases).get();
+		const dataplaneNodes = nodeRows
+			.filter((row) => row.status === 'online' && row.agentPlaneJson)
+			.map((row) => {
+				const report = parseJson<AgentPlaneReport | null>(row.agentPlaneJson, null);
+				return { name: row.name, active: Boolean(report?.dataplaneActive) };
+			});
 		return {
 			nodes: nodeRows.length,
 			online: nodeRows.filter((row) => row.status === 'online').length,
@@ -243,6 +269,7 @@ export class MetricsService {
 			activeDeployments: deploymentsRow?.active ?? 0,
 			storageBytes: storage?.total ?? 0,
 			agentVersion: this.ctx.config.desiredAgentVersion ?? '0.1.0',
+			dataplaneNodes,
 		};
 	}
 }

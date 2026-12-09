@@ -84,6 +84,8 @@ export const nodes = sqliteTable(
 		actualStateAt: integer('actual_state_at'),
 		/** The fleet certificate fingerprint the agent last reported (HA-PLAN H20, 0124). */
 		certificateFingerprint: text('certificate_fingerprint'),
+		/** Latest agent-plane dataplane/watchdog/cache status (`AgentPlaneReport`, HA-PLANES H30). */
+		agentPlaneJson: text('agent_plane_json'),
 		/** Outstanding dashboard update target (D99); NULL when none is pending. */
 		updateVersion: text('update_version'),
 		/** Bumped on every update request, so a retry is a new task. */

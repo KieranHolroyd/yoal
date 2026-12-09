@@ -7,6 +7,7 @@ import type {
 	HaInitApplyView,
 	HaInitPlanView,
 	HaInitRequest,
+	HaPlanesUpdate,
 	HaPreflightReport,
 	HaProfile,
 	RegionsView
@@ -50,14 +51,16 @@ import type { AttachmentMigrationResponse, CaStatusResponse } from './ha-types.j
 
 export const haKeys = {
 	preflight: ['ha-setup', 'preflight'] as const,
-	plan: (profile: HaProfile, answers: HaInitAnswers) =>
-		['ha-setup', 'plan', profile, answers] as const,
+	plan: (target: HaInitTarget, answers: HaInitAnswers) =>
+		['ha-setup', 'plan', target, answers] as const,
 	catalogue: ['ha-setup', 'drill-catalogue'] as const,
 	drillRuns: ['ha-setup', 'drill-runs'] as const,
 	regions: ['ha-setup', 'regions'] as const,
 	ca: ['ha-setup', 'ca'] as const,
 	migration: ['ha-setup', 'migration'] as const
 };
+
+export type HaInitTarget = { profile?: HaProfile; planes?: HaPlanesUpdate };
 
 /** The service behind the route is not built on this control plane (501). */
 export class NotAvailableError extends HttpError {
@@ -120,25 +123,33 @@ export async function loadPreflight(
 	});
 }
 
-/** The `POST /api/v1/ha/init` body: the request schema's shape, `answers` only as changed. */
+/** The `POST /api/v1/ha/init` body: accepts either `planes` or legacy `profile`. */
 export function initRequest(
-	profile: HaProfile,
+	target: HaProfile | HaInitTarget,
 	answers: HaInitAnswers,
 	apply: boolean
-): Required<HaInitRequest> {
-	return { profile, answers, apply };
+): HaInitRequest {
+	if (typeof target === 'string') return { profile: target, answers, apply };
+	return {
+		...(target.planes ? { planes: target.planes } : { profile: target.profile ?? 'ha' }),
+		answers,
+		apply
+	};
 }
 
 export async function planInit(
-	profile: HaProfile,
+	target: HaProfile | HaInitTarget,
 	answers: HaInitAnswers,
 	signal?: AbortSignal
 ): Promise<HaInitPlanView> {
+	const req = initRequest(target, answers, false);
 	if (import.meta.env.DEV) {
 		const mode = fixtureMode();
 		if (mode) {
 			const f = await fixtures();
+			const profile = req.planes?.workloads ?? req.profile ?? 'ha';
 			return f.planView(profile, {
+				planes: req.planes,
 				answers,
 				checks:
 					profile === 'single' || mode === 'ready' || mode === 'flags'
@@ -149,23 +160,30 @@ export async function planInit(
 		}
 	}
 	return call<HaInitPlanView>('/api/v1/ha/init', {
-		...post(initRequest(profile, answers, false)),
+		...post(req),
 		signal,
-		fallback: 'Could not plan the profile'
+		fallback: 'Could not plan high availability'
 	});
 }
 
 export async function applyInit(
-	profile: HaProfile,
+	target: HaProfile | HaInitTarget,
 	answers: HaInitAnswers
 ): Promise<HaInitApplyView> {
+	const req = initRequest(target, answers, true);
 	if (import.meta.env.DEV && fixtureMode()) {
-		const view = (await fixtures()).planView(profile, { answers });
-		return { profile, applied: view.settingsToChange, auditId: 'aud_fixture' };
+		const profile = req.planes?.workloads ?? req.profile ?? 'ha';
+		const view = (await fixtures()).planView(profile, { planes: req.planes, answers });
+		return {
+			profile: view.plan.profile,
+			planes: view.plan.planes,
+			applied: view.settingsToChange,
+			auditId: 'aud_fixture'
+		};
 	}
 	return call<HaInitApplyView>('/api/v1/ha/init', {
-		...post(initRequest(profile, answers, true)),
-		fallback: 'Could not apply the profile'
+		...post(req),
+		fallback: 'Could not apply high availability'
 	});
 }
 

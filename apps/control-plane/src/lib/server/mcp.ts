@@ -7048,6 +7048,7 @@ function buildServer(
 		async () =>
 			run(() => ({
 				...core.failover.status(principal),
+				planes: core.cluster.get().ha.planes,
 				haTargets: core.slos.targets(principal),
 				...(core.regions.enabled() ? { regions: core.regions.view(principal) } : {}),
 			})),
@@ -7058,12 +7059,15 @@ function buildServer(
 		{
 			title: 'Get HA init plan',
 			description:
-				'Read what `yoal ha init --profile <single|ha|ha-dr>` would do (read-only): the YOAL_FEATURE_* lines to put in yoal.env on every ' +
-				'control-plane host, the cluster settings it sets and their current values, the questions (steering, certificate source, ' +
-				'standby region) with defaults, the preflight, and every reason applying it would be refused now. ' +
+				'Read what `yoal ha init` would do across the three HA planes (workloads, agent, controlPlane) or a legacy profile (read-only): ' +
+				'the YOAL_FEATURE_* lines to put in yoal.env on every control-plane host, the cluster settings it sets and their current values, ' +
+				'the questions (steering, certificate source, standby region) with defaults, the preflight, and every reason applying it would be refused now. ' +
 				'Requires a platform operator or admin role. MCP never applies a profile; a platform admin applies it from the dashboard or CLI.',
 			inputSchema: z.object({
-				profile: z.enum(haProfiles).default('ha').describe('The profile to plan'),
+				profile: z.enum(haProfiles).optional().describe('Legacy profile shorthand (default ha when no plane mode is given)'),
+				workloads: z.enum(['single', 'ha', 'ha-dr']).optional().describe('Workloads plane mode (apps, ingress, databases)'),
+				agent: z.enum(['standard', 'ha']).optional().describe('Agent plane mode (node runtime & autonomous failover)'),
+				controlPlane: z.enum(['single', 'ha']).optional().describe('Control plane mode (single or warm standby)'),
 				steering: z.enum(haInitSteeringDrivers as [HaInitSteering, ...HaInitSteering[]]).optional().describe('Steering driver answer'),
 				certificates: z.enum(haCertificateSources).optional().describe('Certificate source answer'),
 				standbyRegion: z.string().max(64).optional().describe('ha-dr only: the standby region'),
@@ -7071,17 +7075,22 @@ function buildServer(
 			annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
 			scopeChallenge: requires('project:read'),
 		},
-		async ({ profile, steering, certificates, standbyRegion }) =>
-			run(() =>
-				core.haInit.plan(principal, {
-					profile,
+		async ({ profile, workloads, agent, controlPlane, steering, certificates, standbyRegion }) =>
+			run(() => {
+				const planes = {
+					...(workloads ? { workloads } : {}),
+					...(agent ? { agent } : {}),
+					...(controlPlane ? { controlPlane } : {}),
+				};
+				return core.haInit.plan(principal, {
+					...(Object.keys(planes).length > 0 ? { planes } : { profile: profile ?? 'ha' }),
 					answers: {
 						...(steering ? { steering } : {}),
 						...(certificates ? { certificates } : {}),
 						...(standbyRegion ? { standbyRegion } : {}),
 					},
-				}),
-			),
+				});
+			}),
 	);
 
 	tool(
@@ -7089,19 +7098,34 @@ function buildServer(
 		{
 			title: 'Get HA checks',
 			description:
-				'Run the HA preflight (`yoal ha preflight`) or the doctor (`yoal doctor`), read-only: every check with pass, warn, fail or skip, ' +
-				'what was observed, and the exact fix (a command, a setting, a yoal.env line or a manual step). The preflight checks a profile ' +
-				'before `ha init`; the doctor checks the running install and each node (heartbeat, Caddy, drift, agent version, disk). ' +
-				'The arbiter probe result is the last one the API ran (at most a minute old); a never-probed arbiter is a skip. ' +
+				'Run the HA preflight (`yoal ha preflight`) or the doctor (`yoal doctor`), read-only: every check tagged with its owning plane ' +
+				'(workloads, agent, controlPlane), pass/warn/fail/skip, what was observed, and the exact fix. The preflight checks a plane ' +
+				'combination or profile before `ha init`; the doctor checks the running install and each node. ' +
 				'Requires a platform operator or admin role.',
 			inputSchema: z.object({
 				mode: z.enum(['preflight', 'doctor']).default('preflight'),
-				profile: z.enum(haProfiles).optional().describe('Preflight only; default the install’s own profile'),
+				profile: z.enum(haProfiles).optional().describe('Preflight only; default the install’s own planes'),
+				workloads: z.enum(['single', 'ha', 'ha-dr']).optional().describe('Preflight only: target workloads plane mode'),
+				agent: z.enum(['standard', 'ha']).optional().describe('Preflight only: target agent plane mode'),
+				controlPlane: z.enum(['single', 'ha']).optional().describe('Preflight only: target control plane mode'),
 			}),
 			annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
 			scopeChallenge: requires('project:read'),
 		},
-		async ({ mode, profile }) => run(() => (mode === 'doctor' ? core.haDoctor.doctor(principal) : core.haDoctor.preflight(principal, profile))),
+		async ({ mode, profile, workloads, agent, controlPlane }) =>
+			run(() => {
+				if (mode === 'doctor') return core.haDoctor.doctor(principal);
+				const current = core.cluster.get().ha.planes;
+				const hasPlanes = workloads !== undefined || agent !== undefined || controlPlane !== undefined;
+				const planes = hasPlanes
+					? {
+							workloads: workloads ?? current.workloads,
+							agent: agent ?? current.agent,
+							controlPlane: controlPlane ?? current.controlPlane,
+						}
+					: undefined;
+				return core.haDoctor.preflight(principal, profile, planes ? { planes } : {});
+			}),
 	);
 
 	tool(

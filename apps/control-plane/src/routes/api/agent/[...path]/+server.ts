@@ -104,6 +104,14 @@ const handler: RequestHandler = async (event) => {
 			return json(core.ingressSet.activation(node.id), 200, { 'cache-control': 'no-store' });
 		}
 
+		// Scoped arbiter credentials for data nodes (HA-PLANES H31, W11): node authenticated, never
+		// in desired state. Cached 0600 on disk so DB self-fencing/promotion works without control plane.
+		if (action === 'ha/arbiter') {
+			if (method !== 'GET') return json({ error: 'method_not_allowed' }, 405);
+			const node = core.nodes.authenticate(token);
+			return json(core.databaseMembers.arbiterActivation(node.id), 200, { 'cache-control': 'no-store' });
+		}
+
 		// Shared certificates (HA-PLAN H20, W7). An ingress fetches the pairs it serves; the holder
 		// uploads the pair its issuer produced. Both are node-authenticated, and the private key
 		// travels only here — never in desired state, logs or an audit argument. With the flag off

@@ -22,6 +22,7 @@ import { copyMailTls, MAIL_UNIT } from './mail.ts';
 import { caddyDataDirs } from './caddy-storage.ts';
 import { IDENTITY_LITESTREAM_UNIT, IDENTITY_UNIT } from './identity.ts';
 import { AI_GATEWAY_UNIT, aiGatewayUnit } from '../../../scripts/systemd/ai-gateway.ts';
+import { DATAPLANE_UNIT, dataplaneUnit } from '../../../scripts/systemd/dataplane.ts';
 import { constants as fsConstants, promises as fs } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
@@ -1539,10 +1540,11 @@ export class SystemdDriver {
 	 */
 	async replicaPromote(
 		replicaId: string,
-		raw: { databaseId?: unknown },
+		raw: { databaseId?: unknown; inPlace?: unknown },
 	): Promise<{ databaseId: string; lsn: string | null; promoted: boolean; error?: string }> {
 		const id = assertReplicaWorkloadId(replicaId);
 		const databaseId = assertPrimaryDatabaseId(raw.databaseId, 'databaseId');
+		const inPlace = raw.inPlace === true;
 		const source = await this.dataDirFor(id);
 		const target = join(dirname(source), databaseId);
 		const sourceExists = await fs.lstat(source).then((stat) => stat.isDirectory()).catch(() => false);
@@ -1590,10 +1592,16 @@ export class SystemdDriver {
 			}
 			const lsn = await query('SELECT pg_current_wal_lsn()::text');
 			await query('CHECKPOINT');
-			await this.systemctl(['stop', serviceUnitName(id)]);
 			for (const marker of ['standby.signal', 'recovery.signal'])
 				await fs.rm(join(source, 'pgdata', marker), { force: true });
-			await fs.rename(source, target);
+			// Autonomous W11 promotion (HA-PLANES H31, I19): keep the promoted Postgres container
+			// running and writable on its existing hostPort so consumers can write immediately even
+			// while the control plane is completely offline. A later control-plane handover re-runs
+			// replicaPromote without `inPlace` to perform the stop + directory rename.
+			if (!inPlace) {
+				await this.systemctl(['stop', serviceUnitName(id)]);
+				await fs.rename(source, target);
+			}
 			return {
 				databaseId,
 				lsn: lsn && /^[0-9A-F]{1,8}\/[0-9A-F]{1,8}$/i.test(lsn) ? lsn : null,
@@ -1993,6 +2001,22 @@ export class SystemdDriver {
 
 	async stopAiGateway(): Promise<void> {
 		await this.systemctl(['stop', AI_GATEWAY_UNIT], { allowFailure: true });
+	}
+
+	/**
+	 * Start and enable `yoal-dataplane.service` (docs/HA-PLANES.md H30). Writes the fixed unit
+	 * first so joined workers receive it automatically; enabled so cold boots converge from
+	 * `/var/lib/yoal/agent/dataplane-state.json` even while the control plane is offline.
+	 */
+	async startDataplane(): Promise<void> {
+		const changed = await this.writeIfChanged(join(this.unitDir, DATAPLANE_UNIT), dataplaneUnit(), 0o644);
+		if (changed) await this.daemonReload();
+		await this.systemctl(['enable', DATAPLANE_UNIT]);
+		await this.systemctl([changed ? 'restart' : 'start', DATAPLANE_UNIT]);
+	}
+
+	async stopDataplane(): Promise<void> {
+		await this.systemctl(['disable', '--now', DATAPLANE_UNIT], { allowFailure: true });
 	}
 
 	/**

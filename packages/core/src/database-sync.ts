@@ -38,8 +38,8 @@ export const DB_LEASE_TTL_MS = 15_000;
  */
 export function renewedLease(lease: DatabaseLease, now: number, ttlMs = DB_LEASE_TTL_MS): DatabaseLease {
 	const previous = Date.parse(lease.expiresAt);
-	const base = Number.isFinite(previous) ? Math.max(now, previous) : now;
-	return { ...lease, expiresAt: new Date(base + ttlMs).toISOString() };
+	const next = Number.isFinite(previous) ? Math.max(now + ttlMs, Math.min(previous, now + ttlMs)) : now + ttlMs;
+	return { ...lease, expiresAt: new Date(next).toISOString() };
 }
 
 /** A lease that has expired by the arbiter's clock cannot be held (W9-SPEC §3, §5.2). */

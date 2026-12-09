@@ -15,36 +15,41 @@
 	import { formatDateTime } from '../../_lib/format.js';
 	import CheckIssues from './_CheckIssues.svelte';
 	import {
-		HA_MEMBER_ROLES,
+		HA_WORKLOAD_ROLES,
 		machineNeeds,
 		memberRoleInfo,
 		missingMemberRoles,
 		suggestZone,
 		zoneIssue,
 		type CheckRow,
+		type HaMemberRole,
 		type SetupMachine
 	} from './_lib/ha-setup.js';
 
 	/**
-	 * The setup's Machines step: what HA needs from the fleet, each machine with the roles it holds
-	 * and its zone, one click to make a machine a full member, and a join command for a new one.
-	 * The server's `nodes` and `zones` checks decide when the step is done.
+	 * The setup's Machines step, scoped to either the Workloads plane (`ingress`, `compute`, `data`)
+	 * or the Control Plane (`control`). The server's checks decide when the step is done.
 	 */
 	let {
 		machines,
 		rows,
 		canEdit,
+		mode = 'workloads',
 		onchange
 	}: {
 		/** Null when the viewer may not list nodes; the checks below still say what is missing. */
 		machines: readonly SetupMachine[] | null;
 		rows: readonly CheckRow[];
 		canEdit: boolean;
+		mode?: 'workloads' | 'controlPlane';
 		/** Something about the machines changed: check again. */
 		onchange: () => void;
 	} = $props();
 
-	const needs = $derived(machines ? machineNeeds(machines) : []);
+	const activeRoles = $derived<readonly HaMemberRole[]>(
+		mode === 'controlPlane' ? ['control'] : HA_WORKLOAD_ROLES
+	);
+	const needs = $derived(machines ? machineNeeds(machines, { roles: activeRoles }) : []);
 	const failing = $derived(rows.filter((row) => row.check.status !== 'pass'));
 
 	// ------------------------------------------------------------------ existing machines
@@ -58,17 +63,20 @@
 	}
 
 	function makeMember(machine: SetupMachine) {
-		const missing = missingMemberRoles(machine);
+		const missing = missingMemberRoles(machine, activeRoles);
+		const isControl = mode === 'controlPlane';
 		askConfirm({
-			title: `Make ${machine.name} a full member?`,
+			title: isControl
+				? `Add control role to ${machine.name}?`
+				: `Make ${machine.name} a workload HA member?`,
 			description: `${machine.name} gains: ${missing.map((role) => memberRoleInfo[role].label.toLowerCase()).join(', ')}. ${
 				missing.includes('ingress')
 					? 'A machine that serves traffic receives the shared certificate and session secrets, so only do this for a machine you trust with them. '
 					: ''
 			}Nothing moves onto it until you finish the setup.`,
-			confirmLabel: 'Make a full member',
+			confirmLabel: isControl ? 'Add control role' : 'Make workload member',
 			action: '?/setMachine',
-			fields: { nodeId: machine.id, member: '1' },
+			fields: isControl ? { nodeId: machine.id, control: '1' } : { nodeId: machine.id, workloads: '1' },
 			apply: false,
 			onResult: async (result) => {
 				if (result.type === 'success') await changed();
@@ -107,7 +115,7 @@
 		creating = true;
 		const result = await runAction(
 			'?/joinCommand',
-			{ roles: HA_MEMBER_ROLES.join(','), zone: newZone.trim(), name: newName.trim() },
+			{ roles: activeRoles.join(','), zone: newZone.trim(), name: newName.trim() },
 			{ apply: false, toast: false }
 		);
 		creating = false;
@@ -150,10 +158,16 @@
 
 <div class="space-y-4">
 	<p class="text-sm text-muted-foreground">
-		High availability needs at least two machines that can each do everything: serve traffic, run
-		apps, hold data and stand in for the control plane. Put them in different
-		<span class="font-medium text-foreground">zones</span>: a zone is a set of machines that fail
-		together, such as one rack, one site or one provider location.
+		{#if mode === 'controlPlane'}
+			Control-plane warm standby needs at least two online machines with the
+			<span class="font-medium text-foreground">control</span> role in different
+			<span class="font-medium text-foreground">zones</span>. Leave Control Plane in single mode if
+			you only want Workloads and Agent HA.
+		{:else}
+			Workloads HA needs at least two machines that serve traffic, run apps and hold database
+			replicas, in different <span class="font-medium text-foreground">zones</span> (no second
+			control-plane host is needed).
+		{/if}
 	</p>
 
 	{#if machines}
@@ -180,7 +194,7 @@
 
 		<ul class="divide-y rounded-md border">
 			{#each machines as machine (machine.id)}
-				{@const missing = missingMemberRoles(machine)}
+				{@const missing = missingMemberRoles(machine, activeRoles)}
 				{@const draft = zoneDraft[machine.id] ?? machine.zone}
 				{@const draftIssue = draft !== machine.zone ? zoneIssue(draft) : null}
 				<li
@@ -194,7 +208,7 @@
 						{#if !machine.online}<Badge variant="warning">{machine.status}</Badge>{/if}
 					</div>
 					<div class="flex flex-wrap gap-1" aria-label="Roles of {machine.name}">
-						{#each HA_MEMBER_ROLES as role (role)}
+						{#each activeRoles as role (role)}
 							{@const has = machine.roles.includes(role)}
 							<span
 								class="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] {has
@@ -236,7 +250,7 @@
 							class="h-7 px-2 text-xs"
 							onclick={() => makeMember(machine)}
 						>
-							Make a full member
+							{mode === 'controlPlane' ? 'Add control role' : 'Make workload member'}
 						</Button>
 					{/if}
 				</li>

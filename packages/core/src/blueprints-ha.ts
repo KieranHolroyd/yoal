@@ -87,16 +87,23 @@ import { assertRegionWrites } from './region-gate.ts';
 /** The plan keys of the HA section. */
 export const blueprintHaStepKeys = {
 	requires: 'cluster.requires',
+	ha: 'cluster.ha',
 	steering: 'cluster.steering',
 	project: (slug: string) => `projects.${slug}.ha`,
 	database: (name: string) => `databases.${name}.ha`,
 } as const;
 
-export type BlueprintHaTarget = { section: 'requires' } | { section: 'steering' } | { section: 'project'; name: string } | { section: 'database'; name: string };
+export type BlueprintHaTarget =
+	| { section: 'requires' }
+	| { section: 'ha' }
+	| { section: 'steering' }
+	| { section: 'project'; name: string }
+	| { section: 'database'; name: string };
 
 /** The HA target a plan key names, or null. */
 export function parseBlueprintHaKey(key: string): BlueprintHaTarget | null {
 	if (key === blueprintHaStepKeys.requires) return { section: 'requires' };
+	if (key === blueprintHaStepKeys.ha) return { section: 'ha' };
 	if (key === blueprintHaStepKeys.steering) return { section: 'steering' };
 	const parts = key.split('.');
 	if (parts.length === 3 && parts[2] === 'ha' && parts[1]) {
@@ -149,6 +156,7 @@ export function planBlueprintHa(ctx: CoreContext, principal: Principal, doc: Blu
 		plan.warnings.push(...result.warnings);
 	};
 	if (doc.cluster?.requires) add(requiresStep(ctx, principal, doc.cluster.requires));
+	if (doc.cluster?.ha) add(haPlanesStep(ctx, principal, doc.cluster.ha));
 	if (doc.cluster?.steering) add(steeringStep(ctx, principal, doc.cluster.steering).result);
 	for (const [slug, project] of Object.entries(doc.projects)) {
 		if (!projectHaFields(project)) continue;
@@ -178,6 +186,11 @@ export async function applyBlueprintHa(ctx: CoreContext, principal: Principal, d
 	switch (target.section) {
 		case 'requires': {
 			const result = requiresStep(ctx, principal, doc.cluster?.requires ?? {});
+			refuse(result.problems);
+			return upToDate;
+		}
+		case 'ha': {
+			const result = haPlanesStep(ctx, principal, doc.cluster?.ha ?? {});
 			refuse(result.problems);
 			return upToDate;
 		}
@@ -325,6 +338,43 @@ function requiresStep(ctx: CoreContext, principal: Principal, requires: NonNulla
 			message: `The file requires ${plural(requires.dataNodes, 'data node')}; ${data} online node${data === 1 ? ' has' : 's have'} the data role, ${requires.dataNodes - data} short. Enrol one with --roles data, or add the role to a node.${offlineNote}`,
 		});
 	const reason = `online: ${plural(zones.length, 'zone')}, ${plural(ingress, 'ingress node')}, ${plural(data, 'data node')}`;
+	return { step: { key, action: 'noop', changes: [], reason, permissions: [] }, problems, warnings: [] };
+}
+
+// ---------------------------------------------------------------- cluster.ha (HA-PLANES H35)
+
+function haPlanesStep(
+	ctx: CoreContext,
+	principal: Principal,
+	wanted: NonNullable<BlueprintCluster['ha']>,
+): StepResult {
+	const problems: BlueprintHaProblem[] = [];
+	const key = blueprintHaStepKeys.ha;
+	if (!ctx.platformIam.canView(principal)) {
+		problems.push({ path: [key], message: 'Checking cluster HA planes needs a platform admin role.' });
+		return { step: { key, action: 'noop', changes: [], reason: null, permissions: [] }, problems, warnings: [] };
+	}
+	const live = ctx.cluster.get().ha.planes;
+	const workloadsRank: Record<string, number> = { single: 0, ha: 1, 'ha-dr': 2 };
+	if (wanted.workloads && workloadsRank[live.workloads]! < workloadsRank[wanted.workloads]!) {
+		problems.push({
+			path: ['cluster.ha.workloads'],
+			message: `The blueprint requires Workloads HA "${wanted.workloads}", but the cluster is "${live.workloads}". Run \`yoal ha init --workloads ${wanted.workloads} --apply\`.`,
+		});
+	}
+	if (wanted.agent === 'ha' && live.agent !== 'ha') {
+		problems.push({
+			path: ['cluster.ha.agent'],
+			message: `The blueprint requires Agent HA "ha", but the cluster is "${live.agent}". Run \`yoal ha init --agent ha --apply\`.`,
+		});
+	}
+	if (wanted.controlPlane === 'ha' && live.controlPlane !== 'ha') {
+		problems.push({
+			path: ['cluster.ha.controlPlane'],
+			message: `The blueprint requires Control Plane HA "ha", but the cluster is "${live.controlPlane}". Run \`yoal ha init --control-plane ha --apply\`.`,
+		});
+	}
+	const reason = `planes: workloads=${live.workloads}, agent=${live.agent}, controlPlane=${live.controlPlane}`;
 	return { step: { key, action: 'noop', changes: [], reason, permissions: [] }, problems, warnings: [] };
 }
 

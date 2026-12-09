@@ -69,6 +69,8 @@ yoal-storage.service
 yoal-studio.service
 yoal-mail.service
 yoal-ai-gateway.service
+yoal-dataplane.service
+yoal-control-follow.service
 yoal-identity.service
 yoal-litestream-identity.service
 yoal-agent.service

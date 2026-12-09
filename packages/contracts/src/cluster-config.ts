@@ -148,13 +148,86 @@ const steering = z.object({
 });
 
 /**
- * The install's HA profile (HA-PLAN H27/W12). `single` is today's install and the default. `ha`
- * and `ha-dr` are assertions, not a switch: they turn nothing on by themselves, and the preflight
- * refuses the profile until every blocker it names is fixed. W14's `yoal ha init` is the guided
- * surface on top; this row is the durable setting it writes.
+ * The install's HA profile and three-plane configuration (HA-PLAN H27/W12; HA-PLANES H29–H34).
+ *
+ * HA is split into three distinct planes ordered by availability priority:
+ * - `workloads` (`single | ha | ha-dr`): apps, ingress set, steering, certs, databases, backups.
+ * - `agent` (`standard | ha`): node runtime resilience, capabilities, clocks, telemetry spool,
+ *   and (when armed per database) autonomous database failover.
+ * - `controlPlane` (`single | ha`): optional warm standby (`CONTROL_STANDBY`). `single` is a
+ *   first-class, supported default inside an HA fleet.
+ *
+ * `profile` is kept in sync with `planes.workloads` for backwards compatibility with scripts,
+ * blueprints and older clients.
  */
 export const haProfiles = ['single', 'ha', 'ha-dr'] as const;
 export type HaProfile = (typeof haProfiles)[number];
+
+export const haPlaneNames = ['workloads', 'agent', 'controlPlane'] as const;
+export type HaPlaneName = (typeof haPlaneNames)[number];
+
+export const workloadsHaModes = ['single', 'ha', 'ha-dr'] as const;
+export type WorkloadsHaMode = (typeof workloadsHaModes)[number];
+
+export const agentHaModes = ['standard', 'ha'] as const;
+export type AgentHaMode = (typeof agentHaModes)[number];
+
+export const controlPlaneHaModes = ['single', 'ha'] as const;
+export type ControlPlaneHaMode = (typeof controlPlaneHaModes)[number];
+
+export const haPlanesSchema = z.object({
+	workloads: z.enum(workloadsHaModes).default('single'),
+	agent: z.enum(agentHaModes).default('standard'),
+	controlPlane: z.enum(controlPlaneHaModes).default('single'),
+});
+export type HaPlanes = z.infer<typeof haPlanesSchema>;
+
+export const haPlanesUpdateSchema = z
+	.object({
+		workloads: z.enum(workloadsHaModes).optional(),
+		agent: z.enum(agentHaModes).optional(),
+		controlPlane: z.enum(controlPlaneHaModes).optional(),
+	})
+	.strict();
+export type HaPlanesUpdate = z.infer<typeof haPlanesUpdateSchema>;
+
+export const DEFAULT_HA_PLANES: Readonly<HaPlanes> = Object.freeze({
+	workloads: 'single',
+	agent: 'standard',
+	controlPlane: 'single',
+});
+
+/** Derive the legacy `ha.profile` from `planes` (workloads plane is the user-facing HA profile). */
+export function profileFromHaPlanes(planes: Pick<HaPlanes, 'workloads'>): HaProfile {
+	return planes.workloads === 'ha-dr' ? 'ha-dr' : planes.workloads === 'ha' ? 'ha' : 'single';
+}
+
+/**
+ * Resolve `planes` from a stored `ha` section, migrating rows written before three-plane HA
+ * cleanly: `ha` / `ha-dr` imply `workloads` + `agent` HA, while `controlPlane` is `ha` only when
+ * explicitly stored or when `CONTROL_STANDBY` is already running.
+ */
+export function resolveHaPlanes(
+	ha: { profile?: HaProfile; planes?: Partial<HaPlanes> | null } | null | undefined,
+	options: { controlStandby?: boolean } = {},
+): HaPlanes {
+	const profile = ha?.profile ?? 'single';
+	const fallback: HaPlanes =
+		profile === 'single'
+			? { workloads: 'single', agent: 'standard', controlPlane: options.controlStandby ? 'ha' : 'single' }
+			: { workloads: profile, agent: 'ha', controlPlane: options.controlStandby ? 'ha' : 'single' };
+	if (!ha?.planes) return fallback;
+	return {
+		workloads: ha.planes.workloads ?? fallback.workloads,
+		agent: ha.planes.agent ?? fallback.agent,
+		controlPlane: ha.planes.controlPlane ?? fallback.controlPlane,
+	};
+}
+
+const haAppliedSettingSchema = z.object({
+	path: z.string().min(1).max(100),
+	previous: z.union([z.string().max(100), z.number(), z.boolean(), z.array(z.string().max(100)).max(8)]),
+});
 
 /**
  * What `yoal ha init` itself set (HA Wave 5), so `--profile single` reverses exactly that: the flags
@@ -167,20 +240,30 @@ export type HaProfile = (typeof haProfiles)[number];
 export const haProfileAppliedSchema = z.object({
 	profile: z.enum(['ha', 'ha-dr']),
 	flags: z.array(z.string().min(1).max(64)).max(32),
-	settings: z
-		.array(
-			z.object({
-				path: z.string().min(1).max(100),
-				previous: z.union([z.string().max(100), z.number(), z.boolean(), z.array(z.string().max(100)).max(8)]),
-			}),
-		)
-		.max(32),
+	settings: z.array(haAppliedSettingSchema).max(32),
 });
 export type HaProfileApplied = z.infer<typeof haProfileAppliedSchema>;
 
+/** Per-plane reversal ledger (HA-PLANES H34), so disabling one plane never reverts another. */
+export const haPlaneAppliedSchema = z.object({
+	mode: z.enum(['ha', 'ha-dr']),
+	flags: z.array(z.string().min(1).max(64)).max(32),
+	settings: z.array(haAppliedSettingSchema).max(32),
+});
+export type HaPlaneApplied = z.infer<typeof haPlaneAppliedSchema>;
+
+export const haAppliedByPlaneSchema = z.object({
+	workloads: haPlaneAppliedSchema.nullable().optional(),
+	agent: haPlaneAppliedSchema.nullable().optional(),
+	controlPlane: haPlaneAppliedSchema.nullable().optional(),
+});
+export type HaAppliedByPlane = z.infer<typeof haAppliedByPlaneSchema>;
+
 const ha = z.object({
 	profile: z.enum(haProfiles).default('single'),
+	planes: haPlanesSchema.default({ ...DEFAULT_HA_PLANES }),
 	applied: haProfileAppliedSchema.nullable().default(null),
+	appliedByPlane: haAppliedByPlaneSchema.default({}),
 });
 
 export const clusterConfigSchema = z.object({
@@ -236,7 +319,14 @@ const sectionUpdates = {
 	updates: updates.partial().optional(),
 	ingress: ingressSettingsSchema.partial().optional(),
 	steering: steering.partial().optional(),
-	ha: ha.partial().optional(),
+	ha: z
+		.object({
+			profile: z.enum(haProfiles).optional(),
+			planes: haPlanesUpdateSchema.optional(),
+			applied: haProfileAppliedSchema.nullable().optional(),
+			appliedByPlane: haAppliedByPlaneSchema.optional(),
+		})
+		.optional(),
 	/** Only ever held `mountRoot`; kept so an older saved document still parses. */
 	shares: z.object(unwired('shares')).optional(),
 };

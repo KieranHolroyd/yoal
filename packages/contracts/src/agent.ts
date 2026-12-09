@@ -475,8 +475,69 @@ export const desiredStateSchema = z.object({
 	 * flag off, so a single-node install receives a byte-identical payload.
 	 */
 	control: controlDesiredSchema.optional(),
+	/**
+	 * Agent plane isolation & autonomous member RPC (HA-PLANES H30, H31). Present only while
+	 * `AGENT_DATAPLANE` is on and the node declares `agent-dataplane`; omitted otherwise so
+	 * single-node installs stay byte-identical.
+	 */
+	agentPlane: z
+		.object({
+			dataplane: z.boolean(),
+			memberRpcPort: z.number().int().min(1024).max(65535).optional(),
+			consumerDiscovery: z.boolean().optional(),
+		})
+		.optional(),
 });
 export type DesiredState = z.infer<typeof desiredStateSchema>;
+
+/** Three-plane HA agent capabilities (docs/HA-PLANES.md H30, H31). */
+export const AGENT_DATAPLANE_CAPABILITY = 'agent-dataplane';
+export const AGENT_OFFLINE_BOOT_CAPABILITY = 'agent-offline-boot';
+export const DB_CONSUMER_DISCOVERY_CAPABILITY = 'db-consumer-discovery';
+export const MEMBER_RPC_DEFAULT_PORT = 25_100;
+
+export const agentPlaneReportSchema = z.object({
+	dataplaneActive: z.boolean(),
+	dataplaneVersion: z.string().max(64).nullable().optional(),
+	dataplanePid: z.number().int().positive().nullable().optional(),
+	dataplaneReloadedAt: z.string().max(40).nullable().optional(),
+	cachedStateVersion: z.number().int().nullable().optional(),
+	watchdogEnabled: z.boolean().optional(),
+	memberRpcPort: z.number().int().min(1024).max(65535).nullable().optional(),
+	endpointsActive: z.number().int().nonnegative().optional(),
+	discoveredPrimaries: z
+		.array(
+			z.object({
+				databaseId: z.string(),
+				primaryNodeId: z.string().nullable(),
+				generation: z.number().int().nonnegative(),
+			}),
+		)
+		.max(100)
+		.optional(),
+});
+export type AgentPlaneReport = z.infer<typeof agentPlaneReportSchema>;
+
+/**
+ * Node-authenticated arbiter credentials (HA-PLANES H31, W11). Delivered only over
+ * `GET /api/agent/ha/arbiter` to data nodes — never in desired state or logs — and cached 0600 on
+ * disk so autonomous database fencing/promotion works while the control plane is offline.
+ */
+export const arbiterActivationSchema = z.discriminatedUnion('enabled', [
+	z.object({ enabled: z.literal(false) }),
+	z.object({
+		enabled: z.literal(true),
+		kind: z.literal('s3'),
+		endpoint: z.string().url(),
+		bucket: z.string().min(1).max(255),
+		region: z.string().min(1).max(100),
+		accessKeyId: z.string().min(1).max(255),
+		secretAccessKey: z.string().min(1).max(1024),
+		pathStyle: z.boolean(),
+		prefix: z.string().min(1).max(128).default('yoal/ha/db/'),
+	}),
+]);
+export type ArbiterActivation = z.infer<typeof arbiterActivationSchema>;
 
 /**
  * Capabilities an agent build declares in its heartbeat. Add one whenever the control plane hands
@@ -775,6 +836,8 @@ export const heartbeatSchema = z.object({
 	databaseSyncResults: z.array(databaseSyncResultSchema).max(20).optional(),
 	/** Outcomes of `databaseSwitchovers` since the last heartbeat. */
 	databaseSwitchoverResults: z.array(databaseSwitchoverResultSchema).max(20).optional(),
+	/** Agent plane isolation & autonomous discovery status (docs/HA-PLANES.md H30, H31). */
+	agentPlane: agentPlaneReportSchema.optional(),
 	/**
 	 * Retired with the D60 studio console (D96). 0.7.x agents may still send console results;
 	 * they are accepted and ignored. Remove once no 0.7.x agents remain.

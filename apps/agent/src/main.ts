@@ -6,7 +6,11 @@ import {
 	nodeCapabilities,
 	nodeDrillLimits,
 	nodeDrillPollSchema,
+	AGENT_DATAPLANE_CAPABILITY,
+	AGENT_OFFLINE_BOOT_CAPABILITY,
+	DB_CONSUMER_DISCOVERY_CAPABILITY,
 	ENDPOINTS_GATEWAY_CAPABILITY,
+	MEMBER_RPC_DEFAULT_PORT,
 	FUNCTIONS_PYTHON_CAPABILITY,
 	PROCESS_NODE_CAPABILITY,
 	RELEASE_PHASE_CAPABILITY,
@@ -65,7 +69,9 @@ import { NodeUpdateRunner } from './node-update.ts';
 import { DatabasePoolerRestartRunner } from './database-pooler-restarts.ts';
 import { DatabaseReplicationRunner } from './database-replication.ts';
 import { DatabaseDurabilityRunner } from './database-durability.ts';
-import { DatabaseMemberRunner, memberOperations, reportOnlyPeerTransport } from './database-member.ts';
+import { DatabaseMemberRunner, memberOperations } from './database-member.ts';
+import { DynamicMemberLeaseArbiter } from './arbiter-transport.ts';
+import { MemberRpcServer, MtlsMemberPeerTransport } from './member-rpc.ts';
 import { ReplicaLinkForwarder } from './replica-links.ts';
 import { DatabaseRotationRunner } from './database-rotations.ts';
 import { DATABASE_STATS_INTERVAL_MS, DatabaseStatsSampler } from './database-stats.ts';
@@ -82,6 +88,9 @@ import { ReleaseManager, servesReleaseLocally } from './releases.ts';
 import { databaseTlsHeartbeat, WorkloadRuntime, workloadHeartbeat } from './runtime.ts';
 import { HardwareCollector } from './hardware.ts';
 import { ServiceForwarder, wantsGateway } from './endpoints.ts';
+import { DataplaneSync } from './dataplane-sync.ts';
+import type { DataplaneConsumerDiscoveryEntry, DataplaneStatus } from './dataplane.ts';
+import { notifyReady, notifyStopping, startWatchdog } from './sd-notify.ts';
 import { PublicDatabaseProxy, type PublicDbCertificate } from './public-db.ts';
 import { NodeCertificateManager } from './node-cert.ts';
 import { NodeCaIdentity } from './node-ca.ts';
@@ -157,6 +166,11 @@ class AgentRuntime {
 	private readonly stats: StatsCollector;
 	private readonly hardware: HardwareCollector;
 	private readonly serviceForwarder: ServiceForwarder;
+	/** Isolated `yoal-dataplane.service` synchroniser (HA-PLANES H30). */
+	private readonly dataplaneSync: DataplaneSync;
+	private dataplaneActive = false;
+	private lastDataplaneStatus: DataplaneStatus | null = null;
+	private watchdog: { enabled: boolean; stop(): void } = { enabled: false, stop: () => undefined };
 	private readonly nodeCertificate: NodeCertificateManager;
 	/** The install-CA key, CSR and leaf (HA-PLAN H24 "Trust"); idle until desired state has `nodeTrust`. */
 	private readonly nodeCa: NodeCaIdentity;
@@ -219,9 +233,13 @@ class AgentRuntime {
 	/** W10: sync set, switchover drain/resume, rewind and member probes. */
 	private readonly databaseDurability: DatabaseDurabilityRunner;
 	/**
-	 * W11: the database member machine. It is report-only until this node has a direct arbiter
-	 * transport and a peer channel; with `arbiter: null` it never fences or promotes (LANE-A-HANDOFF).
+	 * W11: the database member machine backed by the direct S3 arbiter transport and mTLS member
+	 * RPC peer channel (HA-PLANES H31). Stays report-only until both arbiter credentials and
+	 * install-CA mTLS trust material are ready.
 	 */
+	private readonly memberPeer: MtlsMemberPeerTransport;
+	private readonly memberArbiter: DynamicMemberLeaseArbiter;
+	private readonly memberRpc: MemberRpcServer;
 	private readonly databaseMember: DatabaseMemberRunner;
 	/** Unix sockets the replica containers stream through (C7). */
 	private readonly replicaLinks: ReplicaLinkForwarder;
@@ -377,6 +395,11 @@ class AgentRuntime {
 				)
 			: null;
 		this.helper = new HelperClient(config.helperSocket);
+		this.dataplaneSync = new DataplaneSync({
+			statePath: join(config.dataDir, 'dataplane-state.json'),
+			helper: this.helper,
+			log,
+		});
 		this.identity = new WorkloadIdentityBroker({
 			mint: (id, audience, signal) => this.fetchWorkloadIdentity(id, audience, signal),
 			helper: this.helper,
@@ -526,15 +549,68 @@ class AgentRuntime {
 			helper: this.helper,
 			log,
 		});
+		this.memberPeer = new MtlsMemberPeerTransport(config.nodeId);
+		this.memberArbiter = new DynamicMemberLeaseArbiter({
+			dataDir: config.dataDir,
+			peerReady: () => this.memberPeer.ready && this.memberRpc.listening,
+			log: (level, message) => log(level, message),
+		});
 		this.databaseMember = new DatabaseMemberRunner({
 			nodeId: config.nodeId,
 			helper: memberOperations(this.helper),
-			// The foundation gives agents no direct arbiter transport or peer channel yet. Reporting
-			// still works; automatic fencing/promotion stays disabled rather than guessed.
-			arbiter: null,
-			peer: reportOnlyPeerTransport(),
+			arbiter: this.memberArbiter,
+			peer: this.memberPeer,
 			log: (level, message) => log(level, message),
 		});
+		this.memberRpc = new MemberRpcServer(
+			config.nodeId,
+			{
+				getRole: async (databaseId) => {
+					const report = this.databaseMember.reports().find((r) => r.databaseId === databaseId);
+					if (report) {
+						return {
+							databaseId,
+							nodeId: config.nodeId,
+							role: report.role,
+							generation: report.generation,
+							epoch: report.epoch,
+							streaming: report.streaming,
+							inRecovery: report.inRecovery,
+							lsn: report.lsn,
+							readOnly: report.readOnly,
+							observedAt: report.observedAt,
+						};
+					}
+					const desiredDb = this.desired?.databaseMembers?.find((m) => m.databaseId === databaseId);
+					const member = desiredDb?.members.find((m) => m.nodeId === config.nodeId);
+					if (!desiredDb || !member) return null;
+					const workloadId = member.workloadId ?? (member.role === 'primary' ? databaseId : null);
+					if (!workloadId) return null;
+					const st = await memberOperations(this.helper).status(workloadId).catch(() => null);
+					if (!st) return null;
+					const role = st.inRecovery ? (st.streaming ? 'streaming' : 'rewind') : st.readOnly ? 'fenced' : 'primary';
+					return {
+						databaseId,
+						nodeId: config.nodeId,
+						role,
+						generation: desiredDb.generation,
+						epoch: desiredDb.leaseEpoch,
+						streaming: st.streaming,
+						inRecovery: st.inRecovery,
+						lsn: st.lsn,
+						readOnly: st.readOnly,
+						observedAt: new Date().toISOString(),
+					};
+				},
+				onKeepAlive: (databaseId, peerNodeId) => {
+					this.memberPeer.recordKeepAlive(databaseId, peerNodeId);
+				},
+				onFenceNotice: (databaseId, _peerNodeId, notice) => {
+					this.databaseMember.receiveFenceNotice(databaseId, notice);
+				},
+			},
+			(level, message) => log(level, message),
+		);
 		// Must equal the helper's YOAL_HELPER_REPLICATION_DIR (the installer uses /var/lib/yoal/agent).
 		this.replicaLinks = new ReplicaLinkForwarder({
 			root: join(config.dataDir, 'replication'),
@@ -665,6 +741,7 @@ class AgentRuntime {
 		await fs.mkdir(this.config.dataDir, { recursive: true, mode: 0o755 });
 		await this.releases.init();
 		this.ingressSecrets = this.ingressSecretsStore.load();
+		this.memberArbiter.loadCached();
 		await this.control.load();
 
 		const cached = await this.store.readCached();
@@ -804,6 +881,8 @@ class AgentRuntime {
 			this.loops.push(this.logDrain.run(() => this.desired, this.shutdownController.signal));
 		if (this.config.platformLogDrain)
 			this.loops.push(this.platformLogDrain.run(this.shutdownController.signal));
+		this.watchdog = startWatchdog();
+		notifyReady(`agent ${this.config.agentVersion} for ${this.config.nodeId}`);
 		log(
 			'info',
 			`Agent ${this.config.agentVersion} for ${this.config.nodeId} running (control ${this.config.controlUrl})`,
@@ -812,6 +891,8 @@ class AgentRuntime {
 
 	private async shutdown(): Promise<void> {
 		log('info', 'Shutting down');
+		notifyStopping();
+		this.watchdog.stop();
 		this.shutdownController.abort();
 		await Promise.allSettled(this.loops);
 		this.brokerStats.close();
@@ -827,6 +908,9 @@ class AgentRuntime {
 		this.identity.stop();
 		await this.mail.close();
 		await this.poolIdentity.close();
+		await this.memberRpc.close();
+		// Never stop `yoal-dataplane.service` on agent shutdown (I18): active DB connections and
+		// replication streams stay live across agent restarts, crashes and upgrades.
 		this.serviceForwarder.close();
 		this.publicDb.close();
 		this.certificateDelivery.close();
@@ -1217,35 +1301,61 @@ class AgentRuntime {
 			log('error', `Volume registry sync failed: ${errorText(error)}`);
 		}
 
-		// Consumer loopback endpoints and provider overlay listeners (C2). Harmless when empty.
-		try {
-			// HA-PLAN H24 fields reach only an `endpoints-gateway` node with the flag on; without them
-			// this is the C2 call as before (no gateway binds, no CA material, no read endpoints).
-			const wantsGatewayListeners =
-				wantsGateway(state.serviceEndpoints, state.readEndpoints ?? []);
-			if (wantsGatewayListeners && !this.endpointGuardReady) {
-				try {
-					await this.helper.endpointGuard();
-					this.endpointGuardReady = true;
-				} catch (error) {
-					log('warn', `Endpoint guard not applied, gateway listeners stay off: ${errorText(error)}`);
-				}
+		// Consumer loopback endpoints, provider overlay listeners, public DB proxy, and replica links.
+		// When `agentPlane.dataplane` is enabled (HA-PLANES H30), hand these over to the isolated
+		// `yoal-dataplane.service` so agent crashes/restarts never drop live connections (I18).
+		const wantsGatewayListeners = wantsGateway(state.serviceEndpoints, state.readEndpoints ?? []);
+		if (wantsGatewayListeners && !this.endpointGuardReady) {
+			try {
+				await this.helper.endpointGuard();
+				this.endpointGuardReady = true;
+			} catch (error) {
+				log('warn', `Endpoint guard not applied, gateway listeners stay off: ${errorText(error)}`);
 			}
-			this.serviceForwarder.converge(state.serviceEndpoints, state.serviceProviders, {
-				...(state.readEndpoints ? { readEndpoints: state.readEndpoints } : {}),
-				trust: this.nodeCa.material(state.nodeTrust),
-				gatewayAllowed: this.endpointGuardReady,
-			});
-		} catch (error) {
-			log('error', `Service endpoint converge failed: ${errorText(error)}`);
 		}
-		// Public database listeners after the endpoints they may dial (D241).
-		await this.syncPublicDatabases(state.publicDatabases ?? []);
-		// Replica link sockets before the replica workloads, whose units mount their directories (C7).
-		try {
-			await this.replicaLinks.converge(state.databaseReplicaLinks ?? []);
-		} catch (error) {
-			log('error', `Replica link converge failed: ${errorText(error)}`);
+		// HA-PLANES H31: keep mTLS member RPC listener and direct arbiter transport current whenever
+		// install-CA trust material and an overlay address are present.
+		const memberTrust = this.nodeCa.material(state.nodeTrust);
+		const memberRpcPort = state.agentPlane?.memberRpcPort ?? MEMBER_RPC_DEFAULT_PORT;
+		const overlayAddress = state.wireguard?.address ?? null;
+		this.memberPeer.update(state.databaseMembers ?? [], memberTrust, memberRpcPort);
+		if (memberTrust && overlayAddress) {
+			await this.memberRpc.reconfigure(overlayAddress, memberRpcPort, memberTrust).catch((error) => {
+				log('warn', `Member mTLS RPC listen failed: ${errorText(error)}`);
+			});
+			await this.memberArbiter.sync(
+				(path, init) => this.control.request(path, init),
+				this.config.nodeToken,
+				this.shutdownController.signal,
+			);
+		} else {
+			await this.memberRpc.close();
+		}
+		if (state.agentPlane?.dataplane) {
+			await this.syncDataplane(state);
+		} else {
+			if (this.dataplaneActive) {
+				await this.dataplaneSync.disable();
+				this.dataplaneActive = false;
+				this.lastDataplaneStatus = null;
+			}
+			try {
+				this.serviceForwarder.converge(state.serviceEndpoints, state.serviceProviders, {
+					...(state.readEndpoints ? { readEndpoints: state.readEndpoints } : {}),
+					trust: this.nodeCa.material(state.nodeTrust),
+					gatewayAllowed: this.endpointGuardReady,
+				});
+			} catch (error) {
+				log('error', `Service endpoint converge failed: ${errorText(error)}`);
+			}
+			// Public database listeners after the endpoints they may dial (D241).
+			await this.syncPublicDatabases(state.publicDatabases ?? []);
+			// Replica link sockets before the replica workloads, whose units mount their directories (C7).
+			try {
+				await this.replicaLinks.converge(state.databaseReplicaLinks ?? []);
+			} catch (error) {
+				log('error', `Replica link converge failed: ${errorText(error)}`);
+			}
 		}
 
 		// The overlay must be up before a workload tries a cross-node service endpoint (C1).
@@ -1821,6 +1931,13 @@ class AgentRuntime {
 			const state = this.desired;
 			if (!state) continue;
 			try {
+				if (this.memberPeer.ready && !this.memberArbiter.ready()) {
+					await this.memberArbiter.sync(
+						(path, init) => this.control.request(path, init),
+						this.config.nodeToken,
+						this.shutdownController.signal,
+					);
+				}
 				await this.databaseDurability.runOnce(state, this.shutdownController.signal);
 				await this.databaseMember.runOnce(state, this.shutdownController.signal);
 			} catch (error) {
@@ -1957,51 +2074,155 @@ class AgentRuntime {
 	}
 
 	/**
+	 * Hand forwarders, replica links and public-DB listeners to `yoal-dataplane.service` (H30).
+	 * Closes embedded listeners before first activation so there are zero port conflicts.
+	 */
+	private async syncDataplane(state: DesiredState): Promise<void> {
+		try {
+			const listeners = state.publicDatabases ?? [];
+			const firewallReady = await this.preparePublicDatabasePrerequisites(listeners);
+			if (!this.dataplaneActive) {
+				this.serviceForwarder.close();
+				this.publicDb.close();
+				await this.replicaLinks.close();
+			}
+			const trustMaterial = this.nodeCa.material(state.nodeTrust);
+			const nodeCert = this.nodeCertificate.ensure();
+			const rpcPort = state.agentPlane?.memberRpcPort ?? MEMBER_RPC_DEFAULT_PORT;
+			const consumerDiscovery: DataplaneConsumerDiscoveryEntry[] = [];
+			if (state.agentPlane?.consumerDiscovery && state.databaseMembers?.length) {
+				const byDb = new Map(state.databaseMembers.map((m) => [m.databaseId, m]));
+				for (const ep of state.serviceEndpoints) {
+					if (ep.kind !== 'database' || (ep.role && ep.role !== 'primary')) continue;
+					const desiredDb = byDb.get(ep.serviceId);
+					if (!desiredDb || desiredDb.members.length < 2) continue;
+					const members = desiredDb.members
+						.filter((m): m is typeof m & { address: string; providerPort: number } =>
+							Boolean(m.address) && typeof m.providerPort === 'number' && m.providerPort > 0,
+						)
+						.map((m) => ({
+							nodeId: m.nodeId,
+							address: m.address,
+							providerPort: m.providerPort,
+							fingerprint: null,
+						}));
+					if (members.length >= 2) {
+						consumerDiscovery.push({
+							databaseId: ep.serviceId,
+							localPort: ep.localPort,
+							...(ep.gatewayAddress ? { gatewayAddress: ep.gatewayAddress } : {}),
+							memberRpcPort: rpcPort,
+							members,
+						});
+					}
+				}
+			}
+			const status = await this.dataplaneSync.apply({
+				version: 1,
+				desiredStateVersion: state.version,
+				nodeId: this.config.nodeId,
+				dataDir: this.config.dataDir,
+				serviceEndpoints: state.serviceEndpoints,
+				readEndpoints: state.readEndpoints ?? [],
+				serviceProviders: state.serviceProviders,
+				gatewayAllowed: this.endpointGuardReady,
+				trust: trustMaterial
+					? {
+							keyPem: trustMaterial.keyPem,
+							certPem: trustMaterial.certPem,
+							caBundlePem: trustMaterial.caBundlePem,
+							revokedSerials: [...trustMaterial.revokedSerials],
+							generation: trustMaterial.generation,
+						}
+					: null,
+				nodeCertificate: nodeCert ? { certPem: nodeCert.certPem, keyPem: nodeCert.keyPem } : null,
+				databaseReplicaLinks: state.databaseReplicaLinks ?? [],
+				publicDatabases: {
+					listeners,
+					firewallReady,
+					helperOutdated: this.publicDbHelperOutdated,
+					certificates: [...this.publicDbCertificates.entries()],
+				},
+				...(consumerDiscovery.length > 0 ? { consumerDiscovery } : {}),
+			});
+			this.lastDataplaneStatus = status;
+			if (status) {
+				this.dataplaneActive = true;
+			} else {
+				// Helper did not have the dataplane verb or unit failed to start: fall back to embedded
+				// forwarders so workloads are never left without DB connectivity.
+				this.dataplaneActive = false;
+				log('warn', 'yoal-dataplane did not come up; falling back to embedded forwarders');
+				this.serviceForwarder.converge(state.serviceEndpoints, state.serviceProviders, {
+					...(state.readEndpoints ? { readEndpoints: state.readEndpoints } : {}),
+					trust: trustMaterial,
+					gatewayAllowed: this.endpointGuardReady,
+				});
+				this.publicDb.converge(listeners, {
+					firewallReady,
+					helperOutdated: this.publicDbHelperOutdated,
+					certificates: this.publicDbCertificates,
+				});
+				await this.replicaLinks.converge(state.databaseReplicaLinks ?? []);
+			}
+		} catch (error) {
+			log('error', `Dataplane sync failed: ${errorText(error)}`);
+		}
+	}
+
+	/** Apply per-port firewall rules & copy TLS certs for public DB listeners; returns whether firewall is ready. */
+	private async preparePublicDatabasePrerequisites(listeners: PublicDatabaseListener[]): Promise<boolean> {
+		if (listeners.length > 0) this.publicDbReported = true;
+		const rules = listeners.map((listener) => ({ port: listener.port, allow: [...listener.allow].sort() })).sort((a, b) => a.port - b.port);
+		const key = JSON.stringify(rules);
+		// A node that never served a listener leaves the helper alone (and older helpers quiet).
+		if (key !== this.publicDbFirewallKey && (listeners.length > 0 || this.publicDbReported)) {
+			try {
+				const applied = await this.helper.publicDbFirewall(rules);
+				this.publicDbHelperOutdated = applied === null;
+				this.publicDbFirewallKey = applied === null ? null : key;
+			} catch (error) {
+				this.publicDbFirewallKey = null;
+				log('warn', `Public database firewall not applied, listeners stay closed: ${errorText(error)}`);
+			}
+		}
+		const names = [...new Set(listeners.flatMap((listener) => listener.certificateNames))].sort();
+		const namesKey = names.join(',');
+		const missing = listeners.some((listener) => !listener.certificateNames.some((name) => this.publicDbCertificates.has(name)));
+		const age = Date.now() - this.publicDbCertsAt;
+		if (names.length === 0) {
+			this.publicDbCertificates = new Map();
+			this.publicDbCertNames = '';
+		} else if (!this.publicDbHelperOutdated && (namesKey !== this.publicDbCertNames || age > 10 * 60_000 || (missing && age > 60_000))) {
+			this.publicDbCertsAt = Date.now();
+			this.publicDbCertNames = namesKey;
+			try {
+				const results = (await this.helper.publicDbTls(names)) ?? [];
+				const next = new Map<string, PublicDbCertificate>();
+				for (const result of results) {
+					if (!result.found || !result.certPath || !result.keyPath) continue;
+					const [certPem, keyPem] = await Promise.all([fs.readFile(result.certPath, 'utf8'), fs.readFile(result.keyPath, 'utf8')]);
+					next.set(result.name, { certPem, keyPem });
+				}
+				this.publicDbCertificates = next;
+			} catch (error) {
+				log('warn', `Copying public database certificates failed: ${errorText(error)}`);
+			}
+		}
+		return this.publicDbFirewallKey === key;
+	}
+
+	/**
 	 * Public database access (docs/DATABASES.md §19.4, D241): apply the helper's per-port firewall
 	 * when the rule set changed (listeners bind only while it is current), keep the `*.db`
 	 * certificates copied out of Caddy's storage, then converge the proxy. Never throws.
 	 */
 	private async syncPublicDatabases(listeners: PublicDatabaseListener[]): Promise<void> {
 		try {
-			if (listeners.length > 0) this.publicDbReported = true;
-			const rules = listeners.map((listener) => ({ port: listener.port, allow: [...listener.allow].sort() })).sort((a, b) => a.port - b.port);
-			const key = JSON.stringify(rules);
-			// A node that never served a listener leaves the helper alone (and older helpers quiet).
-			if (key !== this.publicDbFirewallKey && (listeners.length > 0 || this.publicDbReported)) {
-				try {
-					const applied = await this.helper.publicDbFirewall(rules);
-					this.publicDbHelperOutdated = applied === null;
-					this.publicDbFirewallKey = applied === null ? null : key;
-				} catch (error) {
-					this.publicDbFirewallKey = null;
-					log('warn', `Public database firewall not applied, listeners stay closed: ${errorText(error)}`);
-				}
-			}
-			const names = [...new Set(listeners.flatMap((listener) => listener.certificateNames))].sort();
-			const namesKey = names.join(',');
-			const missing = listeners.some((listener) => !listener.certificateNames.some((name) => this.publicDbCertificates.has(name)));
-			const age = Date.now() - this.publicDbCertsAt;
-			if (names.length === 0) {
-				this.publicDbCertificates = new Map();
-				this.publicDbCertNames = '';
-			} else if (!this.publicDbHelperOutdated && (namesKey !== this.publicDbCertNames || age > 10 * 60_000 || (missing && age > 60_000))) {
-				this.publicDbCertsAt = Date.now();
-				this.publicDbCertNames = namesKey;
-				try {
-					const results = (await this.helper.publicDbTls(names)) ?? [];
-					const next = new Map<string, PublicDbCertificate>();
-					for (const result of results) {
-						if (!result.found || !result.certPath || !result.keyPath) continue;
-						const [certPem, keyPem] = await Promise.all([fs.readFile(result.certPath, 'utf8'), fs.readFile(result.keyPath, 'utf8')]);
-						next.set(result.name, { certPem, keyPem });
-					}
-					this.publicDbCertificates = next;
-				} catch (error) {
-					log('warn', `Copying public database certificates failed: ${errorText(error)}`);
-				}
-			}
+			const firewallReady = await this.preparePublicDatabasePrerequisites(listeners);
+			if (this.dataplaneActive) return;
 			this.publicDb.converge(listeners, {
-				firewallReady: this.publicDbFirewallKey === key,
+				firewallReady,
 				helperOutdated: this.publicDbHelperOutdated,
 				certificates: this.publicDbCertificates,
 			});
@@ -2104,6 +2325,26 @@ class AgentRuntime {
 		// The endpoint is Caddy's answer from the state file; refresh it so the fleet view matches.
 		await this.refreshIngressHealth().catch((error) => log('warn', `Ingress health update failed: ${errorText(error)}`));
 		const controlReport = this.controlReadyzUrl ? await readControlReport(this.controlReadyzUrl) : null;
+		// Probe `yoal-dataplane.service` on every heartbeat so the control plane's `agent-dataplane`
+		// and `agent-cache` doctor checks see live process & cache telemetry (HA-PLANES H30/H32).
+		const dataplaneStatus =
+			this.dataplaneActive || this.desired?.agentPlane?.dataplane
+				? await this.dataplaneSync.probeStatus()
+				: null;
+		if (dataplaneStatus) this.lastDataplaneStatus = dataplaneStatus;
+		const agentPlane = {
+			dataplaneActive: Boolean(dataplaneStatus?.ok),
+			dataplaneVersion: dataplaneStatus?.version ?? null,
+			dataplanePid: dataplaneStatus?.pid ?? null,
+			dataplaneReloadedAt: dataplaneStatus?.reloadedAt ?? null,
+			cachedStateVersion: this.desired?.version ?? null,
+			watchdogEnabled: this.watchdog.enabled || Boolean(dataplaneStatus?.watchdogEnabled),
+			memberRpcPort: this.memberRpc.listening ? this.memberRpc.port : null,
+			endpointsActive: dataplaneStatus?.endpointsActive ?? 0,
+			...(dataplaneStatus?.discoveredPrimaries.length
+				? { discoveredPrimaries: dataplaneStatus.discoveredPrimaries }
+				: {}),
+		};
 		const body: Heartbeat = {
 			nodeId: this.config.nodeId,
 			agentVersion: this.config.agentVersion,
@@ -2115,6 +2356,7 @@ class AgentRuntime {
 			// with the flag off, where Caddy issues per node.
 			certificateFingerprint: this.certificateDelivery.fingerprint(),
 			stats,
+			agentPlane,
 			...(this.latestIngressHealth ? { ingressHealth: this.latestIngressHealth } : {}),
 			// A control node reports its own lease view so `/api/v1/ha/status` can show standbys
 			// instead of only the primary's row (W9-SPEC §4.6).
@@ -2704,7 +2946,16 @@ if (import.meta.main) {
 	const subcommand = (name: string) => (process.argv[2] === name ? 2 : process.argv[1] === name ? 1 : -1);
 	const joinIndex = subcommand('join');
 	const storageIndex = subcommand('storage');
-	if (subcommand('mail') >= 0) {
+	if (subcommand('dataplane') >= 0) {
+		// Isolated node-local data-path process (docs/HA-PLANES.md H30), run by yoal-dataplane.service.
+		// Owns ServiceForwarder, ReplicaLinkForwarder and PublicDatabaseProxy so yoal-agent restarts
+		// never drop live workload/database connections.
+		const { runDataplaneProcess } = await import('./dataplane.ts');
+		await runDataplaneProcess().catch((error: unknown) => {
+			console.error(`[yoal-agent dataplane] fatal: ${errorText(error)}`);
+			process.exit(1);
+		});
+	} else if (subcommand('mail') >= 0) {
 		// Email's MTA (docs/EMAIL.md), run by yoal-mail.service in its own cgroup. It reads no agent
 		// config and never sees the node token: the agent feeds it over /run/yoal/mail.sock.
 		const { runMailProcess } = await import('@yoal/mail/process');
@@ -2801,6 +3052,8 @@ export function advertisedCapabilities(
 	capabilities.push(INGRESS_SET_CAPABILITY);
 	// W9: holds the control address list in `control`, persists the epoch and refuses a lower one.
 	capabilities.push(HA_EPOCH_CAPABILITY);
+	// HA-PLANES H30/H31/H32: isolated yoal-dataplane, cold-boot cache, and autonomous consumer discovery.
+	capabilities.push(AGENT_DATAPLANE_CAPABILITY, AGENT_OFFLINE_BOOT_CAPABILITY, DB_CONSUMER_DISCOVERY_CAPABILITY);
 	// W11: advertise self-fencing only when this process really has an arbiter transport and a peer
 	// channel. Report-only builds must not claim it, or the control plane would arm `auto` (F1).
 	if (selfFencing) capabilities.push(DB_MEMBER_SELF_FENCING_CAPABILITY);

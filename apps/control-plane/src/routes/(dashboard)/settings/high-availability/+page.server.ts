@@ -13,10 +13,12 @@ import {
 	featureEnvKey,
 	haInitAnswersSchema,
 	haInitSteeringDrivers,
+	haPlanesUpdateSchema,
 	haProfiles,
 	projectHaTargetInputSchema,
 	systemToggleChanges,
 	type FeatureName,
+	type HaPlanesUpdate,
 	type HaProfile,
 	type NodeRole,
 	type Principal
@@ -29,7 +31,7 @@ import { failStatus, formBoolean, formRawString, formString, toFormFailure } fro
 import { createJoinCommand, parseRoles } from '../../nodes/_join.server.js';
 import { configState, queueConfig } from '../_platform.server.js';
 import { policyState, savePolicies } from '../_lib/policies.server.js';
-import { HA_MEMBER_ROLES, turnOnGate, type SetupMachine } from './_lib/ha-setup.js';
+import { HA_MEMBER_ROLES, HA_WORKLOAD_ROLES, turnOnGate, type SetupMachine } from './_lib/ha-setup.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /** The flags the guided setup and the drill catalogue read: every flag a profile sets or a drill needs. */
@@ -143,13 +145,28 @@ function setupMachines(principal: Principal): SetupMachine[] | null {
 	}
 }
 
-/** The profile and answers a setup form carries; answers arrive as the JSON the plan was made with. */
-function setupRequest(data: FormData): { profile: HaProfile; answers: ReturnType<typeof haInitAnswersSchema.parse> } | null {
+/** The planes/profile and answers a setup form carries; answers arrive as the JSON the plan was made with. */
+function setupRequest(
+	data: FormData
+): { profile?: HaProfile; planes?: HaPlanesUpdate; answers: ReturnType<typeof haInitAnswersSchema.parse> } | null {
+	const rawPlanes = formString(data, 'planes');
 	const profile = formString(data, 'profile');
-	if (!haProfiles.includes(profile as HaProfile)) return null;
+	let planes: HaPlanesUpdate | undefined;
+	if (rawPlanes) {
+		try {
+			const parsed = haPlanesUpdateSchema.safeParse(JSON.parse(rawPlanes));
+			if (!parsed.success) return null;
+			if (Object.keys(parsed.data).length > 0) planes = parsed.data;
+		} catch {
+			return null;
+		}
+	}
+	if (!planes && !haProfiles.includes(profile as HaProfile)) return null;
 	try {
 		const answers = haInitAnswersSchema.safeParse(JSON.parse(formString(data, 'answers') || '{}'));
-		return answers.success ? { profile: profile as HaProfile, answers: answers.data } : null;
+		return answers.success
+			? { ...(planes ? { planes } : { profile: profile as HaProfile }), answers: answers.data }
+			: null;
 	} catch {
 		return null;
 	}
@@ -317,11 +334,20 @@ export const actions: Actions = {
 			if (!node) return fail(404, { message: 'That machine is not enrolled any more.' });
 			const patch: { roles?: NodeRole[]; zone?: string } = {};
 			if (data.has('member')) patch.roles = [...new Set<NodeRole>([...node.roles, ...HA_MEMBER_ROLES])];
+			else if (data.has('workloads')) patch.roles = [...new Set<NodeRole>([...node.roles, ...HA_WORKLOAD_ROLES])];
+			else if (data.has('control')) patch.roles = [...new Set<NodeRole>([...node.roles, 'control'])];
 			if (zone && zone !== node.zone) patch.zone = zone;
 			if (!patch.roles && !patch.zone) return fail(400, { message: 'Nothing to change.' });
 			const updated = core.nodes.update(principal, nodeId, patch);
+			const roleNote = data.has('member')
+				? 'now a full member'
+				: data.has('workloads')
+					? 'now a workload member'
+					: data.has('control')
+						? 'added control role'
+						: '';
 			return {
-				success: `${updated.name}: ${[patch.roles ? 'now a full member' : '', patch.zone ? `in zone ${updated.zone}` : ''].filter(Boolean).join(', ')}.`
+				success: `${updated.name}: ${[roleNote, patch.zone ? `in zone ${updated.zone}` : ''].filter(Boolean).join(', ')}.`
 			};
 		} catch (cause) {
 			return failure(cause);

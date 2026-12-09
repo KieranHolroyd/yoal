@@ -100,6 +100,50 @@ export class EndpointState {
 			});
 		}
 		for (const provider of this.ctx.databaseReplicas.providersForNode(nodeId, node.privateAddress)) add(provider);
+		// HA-PLANES H31 / W11: when automatic failover is enabled, pre-provision standby overlay
+		// providers on replica nodes for every database that has consumer endpoints, so a replica
+		// that promotes itself while the control plane is offline is immediately dialable over mTLS.
+		if (featureEnabled(this.ctx.config, 'DB_AUTO_PROMOTE')) {
+			const replicasHere = this.ctx.db
+				.select({
+					id: databaseReplicas.id,
+					databaseId: databaseReplicas.databaseId,
+					hostPort: databaseReplicas.hostPort,
+				})
+				.from(databaseReplicas)
+				.where(and(eq(databaseReplicas.nodeId, nodeId), isNull(databaseReplicas.removingAt)))
+				.all();
+			if (replicasHere.length > 0) {
+				const trust = this.trustForProvider(nodeId);
+				for (const replica of replicasHere) {
+					if (!replica.hostPort) continue;
+					const consumers = this.ctx.db
+						.select({ consumerNodeId: serviceEndpoints.consumerNodeId })
+						.from(serviceEndpoints)
+						.where(and(eq(serviceEndpoints.serviceKind, 'database'), eq(serviceEndpoints.serviceId, replica.databaseId)))
+						.all();
+					if (consumers.length === 0) continue;
+					const consumerIds = [...new Set(consumers.map((c) => c.consumerNodeId))];
+					const fingerprints: string[] = [];
+					for (const cid of consumerIds) {
+						const cert = this.ctx.db
+							.select({ serial: nodeCertificates.serial })
+							.from(nodeCertificates)
+							.where(eq(nodeCertificates.nodeId, cid))
+							.get();
+						if (cert) fingerprints.push(cert.serial);
+					}
+					add({
+						id: `svp_stby_${replica.id}`.slice(0, 100),
+						listenAddress: node.privateAddress,
+						listenPort: replica.hostPort,
+						targetPort: replica.hostPort,
+						allowedClientFingerprints: fingerprints,
+						...(gateway ? { clientAuth: trust, allowedClientNodeIds: consumerIds } : {}),
+					});
+				}
+			}
+		}
 		return [...byPort.values()]
 			.map((provider) => ({
 				...provider,

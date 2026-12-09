@@ -54,11 +54,12 @@ Description=Yoal node agent
 After=network-online.target caddy.service
 Wants=network-online.target
 ConditionPathExists=${agentEnvFile}
-StartLimitIntervalSec=60
-StartLimitBurst=5
+StartLimitIntervalSec=0
 
 [Service]
-Type=simple
+Type=notify
+NotifyAccess=all
+WatchdogSec=30s
 User=yoal
 Group=yoal
 SupplementaryGroups=caddy
@@ -70,8 +71,8 @@ Environment=YOAL_AGENT_SOCKET=${runDir}/agent.sock
 Environment=YOAL_CADDY_ADMIN_SOCKET=${paths.caddyAdminSocket ?? detectCaddyAdminSocket()}
 Environment=YOAL_CADDY_ACCESS_LOG=${paths.caddyAccessLog ?? CADDY_ACCESS_LOG}
 ExecStart=${optDir}/current/agent/yoal-agent
-Restart=on-failure
-RestartSec=2
+Restart=always
+RestartSec=1
 TimeoutStopSec=150
 KillSignal=SIGTERM
 LimitNOFILE=65535

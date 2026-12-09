@@ -9,7 +9,9 @@
 	import { NotAvailableError, haKeys, listDrillRuns, loadRegions } from './_lib/ha-api.js';
 	import {
 		databaseFailoverState,
-		profileLabel,
+		isPlaneHa,
+		planeLabels,
+		planeModeLabel,
 		regionsCard,
 		type StatusCardsInput
 	} from './_lib/ha-setup.js';
@@ -78,17 +80,22 @@
 >
 	<div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
 		<div class="rounded-lg border p-3" data-card="profile">
-			<p class="text-xs text-muted-foreground">Profile</p>
-			<p class="mt-1">
-				<Badge variant={input.profile === 'single' ? 'neutral' : 'success'}
-					>{profileLabel[input.profile]}</Badge
-				>
-			</p>
-			<p class="mt-1 text-xs text-muted-foreground">
-				{input.profile === 'single'
-					? 'One edge; recovery is by hand.'
-					: 'Set by the guided setup above or yoal ha init.'}
-			</p>
+			<p class="text-xs text-muted-foreground">HA planes</p>
+			<ul class="mt-1.5 space-y-1 text-xs">
+				{#each ['workloads', 'agent', 'controlPlane'] as const as plane (plane)}
+					{@const mode = input.planes[plane]}
+					{@const haOn = isPlaneHa(input.planes, plane)}
+					<li class="flex items-center justify-between gap-2">
+						<span class="font-medium text-foreground">{planeLabels[plane]}</span>
+						<Badge variant={haOn ? 'success' : 'neutral'}>{planeModeLabel(plane, mode)}</Badge>
+					</li>
+				{/each}
+			</ul>
+			{#if input.planes.workloads !== 'single' && input.planes.controlPlane === 'single'}
+				<p class="mt-2 text-xs text-muted-foreground">
+					Control Plane is in single mode: apps, traffic and databases keep serving if this host restarts.
+				</p>
+			{/if}
 		</div>
 
 		<div class="rounded-lg border p-3" data-card="ingress">

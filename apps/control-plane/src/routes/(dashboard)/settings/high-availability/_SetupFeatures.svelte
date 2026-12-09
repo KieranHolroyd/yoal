@@ -5,7 +5,8 @@
 		FEATURE_FLAGS,
 		type FeatureName,
 		type HaInitAnswers,
-		type HaInitPlanView
+		type HaInitPlanView,
+		type HaPlanesUpdate
 	} from '@yoal/contracts';
 	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -25,19 +26,24 @@
 	 */
 	let {
 		view,
+		targetPlanes,
 		answers,
 		config,
 		canTurnOn,
 		controlHosts
 	}: {
 		view: HaInitPlanView;
+		targetPlanes?: HaPlanesUpdate;
 		answers: HaInitAnswers;
 		config: PageData['setup']['config'];
 		canTurnOn: boolean;
 		controlHosts: number;
 	} = $props();
 
-	const off = $derived(view.plan.profile === 'single');
+	const off = $derived(
+		view.plan.turningOff.length > 0 &&
+			view.plan.turningOff.length === view.plan.targetedPlanes.length
+	);
 	const pending = $derived(view.flagsToChange);
 	const helper = $derived(config.availability === 'ready' || config.availability === 'local');
 	const oneClick = $derived(canTurnOn && helper);
@@ -53,7 +59,11 @@
 		submitting = true;
 		const result = await runAction(
 			'?/enableFeatures',
-			{ profile: view.plan.profile, answers: JSON.stringify(answers) },
+			{
+				profile: view.plan.profile,
+				...(targetPlanes ? { planes: JSON.stringify(targetPlanes) } : {}),
+				answers: JSON.stringify(answers)
+			},
 			{ apply: false }
 		);
 		submitting = false;

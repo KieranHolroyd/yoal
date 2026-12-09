@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
+	AGENT_DATAPLANE_CAPABILITY,
 	DATABASE_REPLICAS_CAPABILITY,
 	DB_MEMBER_CAPABILITY,
 	DB_MEMBER_SELF_FENCING_CAPABILITY,
 	ENDPOINTS_GATEWAY_CAPABILITY,
 	FEATURE_FLAG_NAMES,
+	HA_CHECK_PLANE,
 	HA_EPOCH_CAPABILITY,
 	INGRESS_SET_CAPABILITY,
 	OBJECT_STORE_KINDS_CAPABILITY,
@@ -14,14 +16,19 @@ import {
 	featureFlagDrift,
 	haCheckIds,
 	haDependentChecks,
-	haInitPlan,
-	summarizeHaChecks,
+	haInitPlanesPlan,
+	profileFromHaPlanes,
+	resolveHaInitTarget,
+	summarizeHaChecksForPlanes,
+	type AgentPlaneReport,
 	type FeatureName,
 	type HaCheck,
 	type HaCheckId,
 	type HaCertificateSource,
 	type HaDependent,
 	type HaInitAnswers,
+	type HaPlaneName,
+	type HaPlanes,
 	type HaPreflightReport,
 	type HaProfile,
 	type NodeRole,
@@ -43,9 +50,9 @@ import { parseJson } from './util.ts';
 const W12_CHECKS: ReadonlySet<HaCheckId> = new Set(['platform-store', 'registry-storage', 'identity', 'mail', 'telemetry-spool']);
 
 const TITLES: Readonly<Record<HaCheckId, string>> = {
-	nodes: 'Nodes and roles',
+	nodes: 'Workload nodes and roles',
 	'node-capabilities': 'Agent capabilities',
-	zones: 'Zones',
+	zones: 'Workload zones',
 	regions: 'Regions',
 	clocks: 'Clocks',
 	'overlay-links': 'Overlay links',
@@ -59,6 +66,11 @@ const TITLES: Readonly<Record<HaCheckId, string>> = {
 	identity: 'Identity',
 	mail: 'Mail',
 	'telemetry-spool': 'Telemetry spool',
+	'agent-dataplane': 'Isolated agent data plane',
+	'agent-cache': 'Agent cached desired state',
+	'control-nodes': 'Control-plane nodes',
+	'control-zones': 'Control-plane zones',
+	'control-backup': 'Control-plane backup',
 	'flags-consistent': 'Control-plane hosts run the same flags',
 	'ha-dependents': 'Nothing depends on an HA feature',
 };
@@ -91,6 +103,7 @@ const FLAG_CAPABILITIES: ReadonlyArray<{ flag: FeatureName; capability: string; 
 	{ flag: 'ENDPOINTS_GATEWAY', capability: ENDPOINTS_GATEWAY_CAPABILITY, roles: ['compute', 'data'] },
 	{ flag: 'RELEASE_PHASE', capability: RELEASE_PHASE_CAPABILITY, roles: ['compute'] },
 	{ flag: 'INGRESS_SET', capability: INGRESS_SET_CAPABILITY, roles: ['ingress'] },
+	{ flag: 'AGENT_DATAPLANE', capability: AGENT_DATAPLANE_CAPABILITY, roles: 'all' },
 	{ flag: 'CONTROL_STANDBY', capability: HA_EPOCH_CAPABILITY, roles: 'all' },
 	{ flag: 'SYNC_REPLICA', capability: DATABASE_REPLICAS_CAPABILITY, roles: ['data'] },
 	{ flag: 'SYNC_REPLICA', capability: DB_MEMBER_CAPABILITY, roles: ['data'] },
@@ -120,6 +133,10 @@ interface ArbiterProbe {
 export interface HaPreflightOptions {
 	/** The `ha init` answers the checks should assume (steering driver, certificate source). */
 	answers?: HaInitAnswers;
+	/** Explicit three-plane target (HA-PLANES H34); defaults from `profile` or stored planes. */
+	planes?: HaPlanes;
+	/** Planes moving back to `single`/`standard`, so `ha-dependents` scopes to them. */
+	turningOff?: readonly HaPlaneName[];
 }
 
 const subject = (kind: NonNullable<HaCheck['subject']>['kind'], id: string, name: string): HaCheck['subject'] => ({ kind, id, name });
@@ -176,25 +193,45 @@ export class HaDoctorService {
 
 	preflight(principal: Principal, profile?: HaProfile, options: HaPreflightOptions = {}): HaPreflightReport {
 		this.#assert(principal);
-		const target = profile ?? this.ctx.cluster.get().ha.profile;
-		const checks = this.#checks(target, 'preflight', options.answers ?? {});
-		const { ok, counts } = summarizeHaChecks(target, checks);
-		return { profile: target, mode: 'preflight', ok, counts, checks, generatedAt: new Date(this.ctx.now()).toISOString() };
+		const currentPlanes = this.ctx.cluster.get().ha.planes;
+		const targetPlanes =
+			options.planes ??
+			(profile !== undefined ? resolveHaInitTarget({ profile }, currentPlanes).planes : currentPlanes);
+		const target = profile ?? profileFromHaPlanes(targetPlanes);
+		const checks = this.#checks(targetPlanes, 'preflight', options.answers ?? {});
+		const { ok, counts, planeSummaries } = summarizeHaChecksForPlanes(targetPlanes, checks, {
+			turningOff: options.turningOff,
+		});
+		return {
+			profile: target,
+			planes: targetPlanes,
+			planeSummaries,
+			mode: 'preflight',
+			ok,
+			counts,
+			checks,
+			generatedAt: new Date(this.ctx.now()).toISOString(),
+		};
 	}
 
 	doctor(principal: Principal): HaPreflightReport {
 		this.#assert(principal);
-		const target = this.ctx.cluster.get().ha.profile;
+		const currentPlanes = this.ctx.cluster.get().ha.planes;
+		const target = profileFromHaPlanes(currentPlanes);
 		const health = this.#nodeHealth();
 		const covered = new Set(health.map((check) => check.id));
 		// The per-node entries replace a "not required by the single profile" skip of the same id.
 		const checks = [
-			...this.#checks(target, 'doctor', {}).filter((check) => !(check.status === 'skip' && covered.has(check.id) && check.evidence[0] === NOT_REQUIRED)),
+			...this.#checks(currentPlanes, 'doctor', {}).filter(
+				(check) => !(check.status === 'skip' && covered.has(check.id) && check.evidence[0] === NOT_REQUIRED),
+			),
 			...health,
 		];
-		const { ok, counts } = summarizeHaChecks(target, checks);
+		const { ok, counts, planeSummaries } = summarizeHaChecksForPlanes(currentPlanes, checks);
 		return {
 			profile: target,
+			planes: currentPlanes,
+			planeSummaries,
 			mode: 'doctor',
 			ok: ok && counts.fail === 0,
 			counts,
@@ -322,28 +359,40 @@ export class HaDoctorService {
 			throw new CoreError('forbidden', 'High availability is for platform operators and admins.', 403);
 	}
 
-	#checks(profile: HaProfile, mode: 'preflight' | 'doctor', answers: HaInitAnswers): HaCheck[] {
+	#checks(planes: HaPlanes, mode: 'preflight' | 'doctor', answers: HaInitAnswers): HaCheck[] {
 		const facts = this.#nodes();
-		const ha = profile !== 'single';
+		const profile = profileFromHaPlanes(planes);
+		const workloadsHa = planes.workloads !== 'single';
+		const agentHa = planes.agent === 'ha';
+		const controlHa = planes.controlPlane === 'ha';
+		const anyHa = workloadsHa || agentHa || controlHa;
 		// On a running single install the HA-only checks are not the doctor's business.
-		const haOnly = (id: HaCheckId, build: () => HaCheck[]): HaCheck[] =>
-			ha || mode === 'preflight' ? build() : [skip(id, TITLES[id], [NOT_REQUIRED])];
-		const plan = haInitPlan(profile === 'single' ? 'ha' : profile, answers);
-		const planFlags = ha ? plan.flags.filter((flag) => flag.value).map((flag) => flag.name) : [];
+		const when = (active: boolean, id: HaCheckId, build: () => HaCheck[]): HaCheck[] =>
+			active || mode === 'preflight' ? build() : [skip(id, TITLES[id], [NOT_REQUIRED])];
+		const plan = haInitPlanesPlan(
+			anyHa ? planes : { workloads: 'ha', agent: 'ha', controlPlane: 'single' },
+			answers,
+		);
+		const planFlags = anyHa ? plan.flags.filter((flag) => flag.value).map((flag) => flag.name) : [];
 		const steeringAnswer = plan.questions.find((question) => question.id === 'steering')?.value ?? 'external-lb';
 		const certificates = (plan.questions.find((question) => question.id === 'certificates')?.value ?? 'shared') as HaCertificateSource;
 
 		const checks: HaCheck[] = [
-			...haOnly('nodes', () => this.#nodesCheck(profile, facts)),
-			...haOnly('node-capabilities', () => this.#capabilitiesCheck(profile, facts, planFlags)),
-			...haOnly('zones', () => this.#zonesCheck(profile, facts)),
-			...haOnly('clocks', () => this.#clocksCheck(facts)),
-			...haOnly('overlay-links', () => this.#overlayCheck(facts)),
-			...haOnly('arbiter-conditional-writes', () => [this.#arbiterCheck()]),
-			...haOnly('certificates', () => this.#certificatesCheck(profile, facts, certificates)),
-			...haOnly('steering', () => this.#steeringCheck(profile, answers.steering ?? null, steeringAnswer as SteeringDriverKind)),
-			...haOnly('backups', () => this.#backupsCheck()),
-			...haOnly('headroom', () => this.#headroomCheck()),
+			...when(workloadsHa, 'nodes', () => this.#nodesCheck(planes, facts)),
+			...when(agentHa || anyHa, 'node-capabilities', () => this.#capabilitiesCheck(planes, facts, planFlags)),
+			...when(workloadsHa, 'zones', () => this.#zonesCheck(planes, facts)),
+			...when(agentHa || anyHa, 'clocks', () => this.#clocksCheck(facts)),
+			...when(workloadsHa || controlHa, 'overlay-links', () => this.#overlayCheck(facts, controlHa)),
+			...when(controlHa || anyHa, 'arbiter-conditional-writes', () => [this.#arbiterCheck(controlHa)]),
+			...when(workloadsHa, 'certificates', () => this.#certificatesCheck(profile, facts, certificates)),
+			...when(workloadsHa, 'steering', () => this.#steeringCheck(profile, answers.steering ?? null, steeringAnswer as SteeringDriverKind)),
+			...when(workloadsHa, 'backups', () => this.#backupsCheck()),
+			...when(workloadsHa, 'headroom', () => this.#headroomCheck()),
+			...when(agentHa || anyHa, 'agent-dataplane', () => this.#agentDataplaneCheck(planes, facts)),
+			...when(agentHa || anyHa, 'agent-cache', () => this.#agentCacheCheck(planes, facts)),
+			...when(controlHa, 'control-nodes', () => this.#controlNodesCheck(planes, facts)),
+			...when(controlHa, 'control-zones', () => this.#controlZonesCheck(planes, facts)),
+			...when(workloadsHa || controlHa, 'control-backup', () => [this.#controlBackupCheck(planes)]),
 		];
 		// Lane A (W13): the `regions` check, including region values stored while REGIONS is off.
 		checks.push(...regionChecks(this.ctx, profile));
@@ -355,10 +404,10 @@ export class HaDoctorService {
 				checks.push({ id, title: TITLES[id], status: 'pass', evidence: ['Checked: nothing to report.'], fix: null, subject: null });
 		checks.push(this.#flagsConsistent());
 		checks.push(...this.#dependentChecks());
-		// Display order is `haCheckIds`; entries of one id keep their order.
+		// Display order is `haCheckIds`; entries of one id keep their order, each tagged with its plane.
 		const order = new Map(haCheckIds.map((id, index) => [id, index]));
 		return checks
-			.map((check, index) => ({ check, index }))
+			.map((check, index) => ({ check: { ...check, plane: check.plane ?? HA_CHECK_PLANE[check.id] }, index }))
 			.sort((a, b) => order.get(a.check.id)! - order.get(b.check.id)! || a.index - b.index)
 			.map(({ check }) => check);
 	}
@@ -383,16 +432,17 @@ export class HaDoctorService {
 
 	// ---------------------------------------------------------------- checks
 
-	#nodesCheck(profile: HaProfile, facts: NodeFact[]): HaCheck[] {
+	/** Workloads plane: enough online ingress, compute and data nodes (never checks `control`). */
+	#nodesCheck(planes: HaPlanes, facts: NodeFact[]): HaCheck[] {
 		const title = TITLES.nodes;
-		if (profile === 'single') return [pass('nodes', title, [`${plural(facts.length, 'node')}; the single profile needs one.`])];
+		if (planes.workloads === 'single')
+			return [pass('nodes', title, [`${plural(facts.length, 'node')}; the single workloads plane needs one.`])];
 		const online = facts.filter((node) => node.online);
 		const count = (role: NodeRole) => online.filter((node) => node.roles.includes(role)).length;
 		const needs: Array<{ role: NodeRole; min: number; why: string }> = [
 			{ role: 'ingress', min: 2, why: 'the balancer needs a second ingress to fail over to' },
 			{ role: 'compute', min: 2, why: 'app copies need a second node' },
 			{ role: 'data', min: 2, why: 'a database needs a replica on another node' },
-			{ role: 'control', min: 2, why: 'the control plane needs a standby' },
 		];
 		const evidence = [
 			`${plural(online.length, 'online node')} of ${facts.length}.`,
@@ -405,7 +455,7 @@ export class HaDoctorService {
 			return [
 				{
 					id: 'nodes',
-					title: 'Not enough nodes with the HA roles',
+					title: 'Not enough nodes with the workload HA roles',
 					status: 'fail',
 					evidence: [...evidence, ...missing.map((need) => `Too few ${need.role} nodes: ${need.why}.`)],
 					fix: {
@@ -429,9 +479,160 @@ export class HaDoctorService {
 		return [pass('nodes', title, evidence)];
 	}
 
-	#capabilitiesCheck(profile: HaProfile, facts: NodeFact[], planFlags: FeatureName[]): HaCheck[] {
+	/** Agent plane HA (H30): every online node runs `yoal-dataplane.service` when `AGENT_DATAPLANE` is on. */
+	#agentDataplaneCheck(planes: HaPlanes, facts: NodeFact[]): HaCheck[] {
+		const title = TITLES['agent-dataplane'];
+		if (planes.agent === 'standard')
+			return [pass('agent-dataplane', title, ['Agent plane runs in standard single-process mode.'])];
+		if (!featureEnabled(this.ctx.config, 'AGENT_DATAPLANE'))
+			return [
+				{
+					id: 'agent-dataplane',
+					title: 'Isolated agent data plane is off',
+					status: 'fail',
+					evidence: ['YOAL_FEATURE_AGENT_DATAPLANE is off, so live DB/storage forwarders still share the yoal-agent process.'],
+					fix: { kind: 'env', value: `${featureEnvKey('AGENT_DATAPLANE')}=1` },
+					subject: null,
+				},
+			];
+		const online = facts.filter((node) => node.online);
+		if (online.length === 0) return [skip('agent-dataplane', title, ['No node is online.'])];
+		const out: HaCheck[] = [];
+		const evidence: string[] = [];
+		for (const node of online) {
+			const report = parseJson<AgentPlaneReport | null>(node.row.agentPlaneJson, null);
+			if (!report || !report.dataplaneActive) {
+				out.push({
+					id: 'agent-dataplane',
+					title: `${node.name}'s isolated data plane is not active`,
+					status: 'fail',
+					evidence: [
+						report
+							? `${node.name} reports yoal-dataplane inactive.`
+							: `${node.name} has not reported yoal-dataplane status yet (update its agent and helper).`,
+					],
+					fix: { kind: 'command', value: `yoal nodes update ${node.name}` },
+					subject: subject('node', node.id, node.name),
+				});
+			} else {
+				evidence.push(
+					`${node.name}: yoal-dataplane active${report.dataplanePid ? ` (pid ${report.dataplanePid})` : ''}, ${report.endpointsActive ?? 0} endpoint(s)${report.watchdogEnabled ? ', watchdog on' : ''}.`,
+				);
+			}
+		}
+		return out.length > 0 ? out : [pass('agent-dataplane', title, evidence)];
+	}
+
+	/** Agent plane HA (H30): every online node has fresh cached desired state for cold boot without CP. */
+	#agentCacheCheck(planes: HaPlanes, facts: NodeFact[]): HaCheck[] {
+		const title = TITLES['agent-cache'];
+		if (planes.agent === 'standard')
+			return [pass('agent-cache', title, ['Agent plane runs in standard mode.'])];
+		const online = facts.filter((node) => node.online);
+		if (online.length === 0) return [skip('agent-cache', title, ['No node is online.'])];
+		const desiredVersion = this.ctx.nodes.stateVersion();
+		const out: HaCheck[] = [];
+		const evidence: string[] = [];
+		for (const node of online) {
+			const report = parseJson<AgentPlaneReport | null>(node.row.agentPlaneJson, null);
+			const cached = report?.cachedStateVersion ?? node.row.actualStateVersion;
+			if (cached === null || cached === undefined) {
+				out.push({
+					id: 'agent-cache',
+					title: `${node.name} has no cached desired state`,
+					status: 'fail',
+					evidence: [`${node.name} has not confirmed writing desired-state.json yet.`],
+					fix: { kind: 'manual', value: `Check journalctl -u yoal-agent on ${node.name} and confirm /var/lib/yoal/agent is writable.` },
+					subject: subject('node', node.id, node.name),
+				});
+			} else {
+				evidence.push(`${node.name}: cached desired state v${cached} (control plane v${desiredVersion}).`);
+			}
+		}
+		return out.length > 0 ? out : [pass('agent-cache', title, evidence)];
+	}
+
+	/** Control plane HA (H33): 2+ online `control` nodes when `controlPlane: ha`. */
+	#controlNodesCheck(planes: HaPlanes, facts: NodeFact[]): HaCheck[] {
+		const title = TITLES['control-nodes'];
+		const online = facts.filter((node) => node.online);
+		const controlNodes = online.filter((node) => node.roles.includes('control'));
+		if (planes.controlPlane === 'single')
+			return [
+				pass('control-nodes', title, [
+					`Control plane runs in single mode (${plural(controlNodes.length, 'online control node')}). Workloads and agents remain HA while this host restarts or recovers.`,
+				]),
+			];
+		if (controlNodes.length < 2)
+			return [
+				{
+					id: 'control-nodes',
+					title: 'Control-plane HA needs a second control node',
+					status: 'fail',
+					evidence: [
+						`control: ${controlNodes.length} online (needs 2 for warm standby).`,
+						'Keep Control Plane in single mode if you only want Workloads and Agent HA.',
+					],
+					fix: {
+						kind: 'command',
+						value: 'Add a second node with the control role (node.sh --roles control --zone <another-zone>) or grant the control role on an existing node: Nodes → Edit node → Roles.',
+					},
+					subject: null,
+				},
+			];
+		return [pass('control-nodes', title, [`${plural(controlNodes.length, 'online control node')}: ${controlNodes.map((node) => node.name).join(', ')}.`])];
+	}
+
+	/** Control plane HA (H33): `control` nodes span 2+ zones when `controlPlane: ha`. */
+	#controlZonesCheck(planes: HaPlanes, facts: NodeFact[]): HaCheck[] {
+		const title = TITLES['control-zones'];
+		if (planes.controlPlane === 'single')
+			return [pass('control-zones', title, ['Control plane runs in single mode; multi-zone control placement is not required.'])];
+		const holders = facts.filter((node) => node.online && node.roles.includes('control'));
+		const zones = [...new Set(holders.map((node) => node.zone))].sort();
+		const line = `control: ${plural(holders.length, 'node')} in ${plural(zones.length, 'zone')} (${zones.join(', ') || 'none'}).`;
+		if (holders.length >= 2 && zones.length < 2) {
+			const node = holders[holders.length - 1]!;
+			return [
+				{
+					id: 'control-zones',
+					title: 'Every control node is in one zone',
+					status: 'fail',
+					evidence: [`${holders.map((item) => item.name).join(', ')} are all in zone ${zones[0]}; losing that zone loses every control node.`],
+					fix: { kind: 'setting', value: editNode(node, 'Zone', '"<another zone>"') },
+					subject: subject('zone', zones[0]!, zones[0]!),
+				},
+			];
+		}
+		return [pass('control-zones', title, [line])];
+	}
+
+	/** Control plane backup check for `controlPlane: single` inside an HA fleet (never blocks). */
+	#controlBackupCheck(planes: HaPlanes): HaCheck {
+		const title = TITLES['control-backup'];
+		const store = this.ctx.config.platformStore;
+		if (planes.controlPlane === 'ha')
+			return pass('control-backup', title, ['Control plane warm standby is enabled; yoal.db replicates to the platform object store.']);
+		if (!store || store.kind === 'local')
+			return {
+				id: 'control-backup',
+				title: 'Single control plane has no off-node Litestream store',
+				status: 'warn',
+				evidence: [
+					'Control plane runs in single mode without an external platform store, so losing the control host requires a manual backup to restore yoal.db.',
+				],
+				fix: { kind: 'setting', value: 'Settings → High availability → Store and steering: configure an external S3, Azure or GCS store for Litestream backups.' },
+				subject: null,
+			};
+		return pass('control-backup', title, [
+			`Control plane runs in single mode backed by the external ${store.kind} platform store (Litestream cold recovery; workloads and agents keep serving if this host restarts).`,
+		]);
+	}
+
+	#capabilitiesCheck(planes: HaPlanes, facts: NodeFact[], planFlags: FeatureName[]): HaCheck[] {
 		const title = TITLES['node-capabilities'];
-		if (profile === 'single') return [pass('node-capabilities', title, ['The single profile needs no agent capability.'])];
+		if (planes.workloads === 'single' && planes.agent === 'standard' && planes.controlPlane === 'single')
+			return [pass('node-capabilities', title, ['Single mode needs no HA agent capability.'])];
 		const online = facts.filter((node) => node.online);
 		if (online.length === 0) return [skip('node-capabilities', title, ['No node is online, so no agent has reported its capabilities.'])];
 		const out: HaCheck[] = [];
@@ -460,19 +661,20 @@ export class HaDoctorService {
 				subject: subject('node', node.id, node.name),
 			});
 		}
-		const evidence = [`${plural(online.length, 'online node')} declare every capability the ${profile} profile's flags need.`];
+		const evidence = [`${plural(online.length, 'online node')} declare every capability the enabled HA planes need.`];
 		if (planFlags.includes('DB_AUTO_PROMOTE') && !online.some((node) => node.capabilities.includes(DB_MEMBER_SELF_FENCING_CAPABILITY)))
 			evidence.push('No node declares db-member-self-fencing, so DB_AUTO_PROMOTE stays inert: automatic database failover cannot be armed yet.');
 		return out.length > 0 ? out : [pass('node-capabilities', title, evidence)];
 	}
 
-	#zonesCheck(profile: HaProfile, facts: NodeFact[]): HaCheck[] {
+	/** Workloads plane: ingress and data nodes span 2+ zones (control zones are checked by `control-zones`). */
+	#zonesCheck(planes: HaPlanes, facts: NodeFact[]): HaCheck[] {
 		const title = TITLES.zones;
-		if (profile === 'single') return [pass('zones', title, ['The single profile needs no zones.'])];
+		if (planes.workloads === 'single') return [pass('zones', title, ['The single workloads plane needs no zones.'])];
 		const online = facts.filter((node) => node.online);
 		const out: HaCheck[] = [];
 		const evidence: string[] = [];
-		for (const role of ['ingress', 'data', 'control'] as const) {
+		for (const role of ['ingress', 'data'] as const) {
 			const holders = online.filter((node) => node.roles.includes(role));
 			const zones = [...new Set(holders.map((node) => node.zone))].sort();
 			evidence.push(`${role}: ${plural(holders.length, 'node')} in ${plural(zones.length, 'zone')} (${zones.join(', ') || 'none'}).`);
@@ -530,11 +732,11 @@ export class HaDoctorService {
 		return out.length > 0 ? out : [pass('clocks', title, evidence)];
 	}
 
-	#overlayCheck(facts: NodeFact[]): HaCheck[] {
+	#overlayCheck(facts: NodeFact[], includeControl: boolean): HaCheck[] {
 		const title = TITLES['overlay-links'];
 		const now = this.ctx.now();
 		const involved = facts.filter(
-			(node) => node.online && node.roles.some((role) => role === 'ingress' || role === 'data' || role === 'control'),
+			(node) => node.online && node.roles.some((role) => role === 'ingress' || role === 'data' || (includeControl && role === 'control')),
 		);
 		if (involved.length < 2) return [skip('overlay-links', title, ['Fewer than two ingress, data or control nodes are online, so there is no link to check.'])];
 		const onOverlay = (node: NodeFact) => node.row.networkMode !== 'external' && Boolean(node.row.wgPublicKey);
@@ -607,13 +809,13 @@ export class HaDoctorService {
 		return out.length > 0 ? out : [pass('overlay-links', title, [`${plural(up, 'link')} between ${plural(involved.length, 'node')} answered in the last 5 minutes.`])];
 	}
 
-	#arbiterCheck(): HaCheck {
+	#arbiterCheck(required: boolean): HaCheck {
 		const title = TITLES['arbiter-conditional-writes'];
 		const probe = this.#arbiter;
 		const env = (detail: string): HaCheck => ({
 			id: 'arbiter-conditional-writes',
-			title: 'The arbiter cannot do conditional writes',
-			status: 'fail',
+			title: required ? 'The arbiter cannot do conditional writes' : 'Arbiter conditional writes are not ready (only needed for Control Plane HA or auto DB failover)',
+			status: required ? 'fail' : 'warn',
 			evidence: [detail],
 			fix: {
 				kind: 'setting',
@@ -632,7 +834,7 @@ export class HaDoctorService {
 		return {
 			id: 'arbiter-conditional-writes',
 			title: 'The arbiter probe did not finish',
-			status: 'fail',
+			status: required ? 'fail' : 'warn',
 			evidence: [`The ${probe.kind} store could not be probed: ${probe.detail ?? 'unknown error'} (probed ${at}).`],
 			fix: { kind: 'manual', value: 'Check that this control plane reaches the object store and its credentials allow put, get and delete under yoal/ha/, then re-run the preflight.' },
 			subject: null,

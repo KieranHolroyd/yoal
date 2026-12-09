@@ -8,8 +8,23 @@ import { renderTable } from './output.ts';
 
 export type HaCheckStatus = 'pass' | 'warn' | 'fail' | 'skip';
 
+export type HaPlaneName = 'workloads' | 'agent' | 'controlPlane';
+
+export interface HaPlanesView {
+	workloads: 'single' | 'ha' | 'ha-dr';
+	agent: 'standard' | 'ha';
+	controlPlane: 'single' | 'ha';
+}
+
+export interface HaPlaneSummaryView {
+	mode: string;
+	ok: boolean;
+	counts: Record<HaCheckStatus, number>;
+}
+
 export interface HaCheckView {
 	id: string;
+	plane?: HaPlaneName;
 	title: string;
 	status: HaCheckStatus;
 	evidence: string[];
@@ -19,6 +34,8 @@ export interface HaCheckView {
 
 export interface HaChecksReport {
 	profile: 'single' | 'ha' | 'ha-dr';
+	planes?: HaPlanesView;
+	planeSummaries?: Record<HaPlaneName, HaPlaneSummaryView>;
 	mode: 'preflight' | 'doctor';
 	ok: boolean;
 	counts: Record<HaCheckStatus, number>;
@@ -37,6 +54,7 @@ export interface HaInitQuestionView {
 export interface HaInitFlagView {
 	name: string;
 	value: boolean;
+	plane?: HaPlaneName;
 	env: string;
 }
 
@@ -48,6 +66,9 @@ export interface HaInitSettingView {
 export interface HaInitPlanView {
 	plan: {
 		profile: 'single' | 'ha' | 'ha-dr';
+		planes?: HaPlanesView;
+		targetedPlanes?: HaPlaneName[];
+		turningOff?: HaPlaneName[];
 		questions: HaInitQuestionView[];
 		unanswered: string[];
 		flags: HaInitFlagView[];
@@ -66,6 +87,7 @@ export interface HaInitPlanView {
 
 export interface HaInitApplyView {
 	profile: string;
+	planes?: HaPlanesView;
 	applied: HaInitSettingView[];
 	auditId: string | null;
 }
@@ -106,19 +128,54 @@ export interface HaDrillAllView {
 
 const STATUS_LABEL: Record<HaCheckStatus, string> = { fail: 'FAIL', warn: 'WARN', skip: 'SKIP', pass: 'ok' };
 
+const PLANE_LABEL: Record<HaPlaneName, string> = {
+	workloads: 'Workloads',
+	agent: 'Agent',
+	controlPlane: 'Control Plane',
+};
+
+function formatPlanesLine(planes: HaPlanesView): string {
+	return `workloads=${planes.workloads} · agent=${planes.agent} · control-plane=${planes.controlPlane}`;
+}
+
 /** One check report, failures first with their evidence and fix, passes as one line each. */
-export function formatChecks(report: HaChecksReport): string {
-	const { counts } = report;
+export function formatChecks(report: HaChecksReport, options: { plane?: HaPlaneName } = {}): string {
+	const checks = options.plane ? report.checks.filter((check) => check.plane === options.plane) : report.checks;
+	const counts: Record<HaCheckStatus, number> = options.plane
+		? checks.reduce(
+				(acc, check) => {
+					acc[check.status] += 1;
+					return acc;
+				},
+				{ pass: 0, warn: 0, fail: 0, skip: 0 },
+			)
+		: report.counts;
+	const ok = options.plane ? (report.planeSummaries?.[options.plane]?.ok ?? counts.fail === 0) : report.ok;
+	const targetLabel = options.plane
+		? `${PLANE_LABEL[options.plane]} plane`
+		: report.planes
+			? formatPlanesLine(report.planes)
+			: report.profile;
 	const head =
 		report.mode === 'doctor'
-			? `Doctor (profile ${report.profile}): ${report.ok ? 'healthy' : 'needs attention'}`
-			: `Preflight for ${report.profile}: ${report.ok ? 'ready' : 'not ready'}`;
+			? `Doctor (${targetLabel}): ${ok ? 'healthy' : 'needs attention'}`
+			: `Preflight (${targetLabel}): ${ok ? 'ready' : 'not ready'}`;
 	const lines = [`${head} (${counts.pass} ok, ${counts.warn} warn, ${counts.fail} fail, ${counts.skip} skip)`];
+	if (!options.plane && report.planeSummaries) {
+		for (const plane of ['workloads', 'agent', 'controlPlane'] as const) {
+			const s = report.planeSummaries[plane];
+			lines.push(
+				`  ${PLANE_LABEL[plane].padEnd(14)} mode=${s.mode.padEnd(8)} ${s.ok ? 'ready' : 'blocked'} (${s.counts.pass} ok, ${s.counts.warn} warn, ${s.counts.fail} fail)`,
+			);
+		}
+		lines.push('');
+	}
 	const rank: Record<HaCheckStatus, number> = { fail: 0, warn: 1, skip: 2, pass: 3 };
-	const sorted = [...report.checks].sort((a, b) => rank[a.status] - rank[b.status]);
+	const sorted = [...checks].sort((a, b) => rank[a.status] - rank[b.status]);
 	for (const check of sorted) {
 		const about = check.subject && !check.title.includes(check.subject.name) ? ` [${check.subject.name}]` : '';
-		lines.push(`${STATUS_LABEL[check.status].padEnd(4)}  ${check.id.padEnd(26)}  ${check.title}${about}`);
+		const planeTag = !options.plane && check.plane ? `[${check.plane === 'controlPlane' ? 'control' : check.plane}] ` : '';
+		lines.push(`${STATUS_LABEL[check.status].padEnd(4)}  ${check.id.padEnd(26)}  ${planeTag}${check.title}${about}`);
 		if (check.status === 'pass') continue;
 		for (const fact of check.evidence) lines.push(`${' '.repeat(34)}${fact}`);
 		if (check.fix) lines.push(`${' '.repeat(34)}fix (${check.fix.kind}): ${check.fix.value}`);
@@ -128,10 +185,17 @@ export function formatChecks(report: HaChecksReport): string {
 
 const show = (value: unknown) => (typeof value === 'string' ? value : JSON.stringify(value));
 
-/** The `ha init` plan: questions, the yoal.env lines, the settings, the preflight and the blockers. */
+/** The `ha init` plan: target planes, questions, yoal.env lines, settings, preflight and blockers. */
 export function formatInitPlan(view: HaInitPlanView): string {
 	const { plan } = view;
-	const lines = [`HA profile: ${plan.profile}`];
+	const lines = plan.planes
+		? [`HA planes: ${formatPlanesLine(plan.planes)}`]
+		: [`HA profile: ${plan.profile}`];
+	if (plan.planes?.controlPlane === 'single' && plan.planes.workloads !== 'single') {
+		lines.push(
+			'  Control Plane runs in single mode (recommended start): workloads and agents stay HA if the control host restarts; upgrade later with `yoal ha init --control-plane ha`.',
+		);
+	}
 	if (plan.questions.length > 0) {
 		lines.push('', 'Answers:');
 		for (const question of plan.questions)
@@ -151,23 +215,24 @@ export function formatInitPlan(view: HaInitPlanView): string {
 	}
 	for (const note of plan.notes) lines.push('', `Note: ${note}`);
 	const { counts } = view.preflight;
-	lines.push('', `Preflight: ${counts.pass} ok, ${counts.warn} warn, ${counts.fail} fail, ${counts.skip} skip (yoal ha preflight --profile ${plan.profile} shows each).`);
+	lines.push('', `Preflight: ${counts.pass} ok, ${counts.warn} warn, ${counts.fail} fail, ${counts.skip} skip (yoal ha preflight shows each plane).`);
 	if (view.blockers.length > 0) {
 		lines.push('', 'Refused until:');
 		for (const blocker of view.blockers) lines.push(`  - ${blocker}`);
-	} else if (view.settingsToChange.length === 0) lines.push('', `Nothing to change: the ${plan.profile} profile is already applied.`);
+	} else if (view.settingsToChange.length === 0) lines.push('', `Nothing to change: these HA settings are already applied.`);
 	else lines.push('', 'Ready to apply.');
 	return lines.join('\n');
 }
 
 export function formatInitApplied(view: HaInitApplyView): string {
-	if (view.applied.length === 0) return `Nothing changed: the ${view.profile} profile was already applied.`;
+	const label = view.planes ? formatPlanesLine(view.planes) : `${view.profile} profile`;
+	if (view.applied.length === 0) return `Nothing changed: ${label} was already applied.`;
 	return [
-		`Applied the ${view.profile} profile${view.auditId ? ` (audit ${view.auditId})` : ''}:`,
+		`Applied HA (${label})${view.auditId ? ` (audit ${view.auditId})` : ''}:`,
 		...view.applied.map((setting) => `  ${setting.path} = ${show(setting.value)}`),
-		view.profile === 'single'
+		view.profile === 'single' && (!view.planes || view.planes.controlPlane === 'single')
 			? 'Every setting ha init changed is back to its earlier value.'
-			: 'Undo with: yoal ha init --profile single',
+			: 'Undo per plane (e.g. `yoal ha init --control-plane single`) or all at once (`yoal ha init --profile single`).',
 	].join('\n');
 }
 

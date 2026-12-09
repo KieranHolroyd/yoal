@@ -28,7 +28,7 @@
 	import GuidedSetup from './_GuidedSetup.svelte';
 	import PlatformSettings from './_PlatformSettings.svelte';
 	import StatusCards from './_StatusCards.svelte';
-	import { databaseFailoverState, type StatusCardsInput } from './_lib/ha-setup.js';
+	import { anyPlaneHa, databaseFailoverState, type StatusCardsInput } from './_lib/ha-setup.js';
 	import SettingsHeader from '../_lib/SettingsHeader.svelte';
 	import type { PageProps } from './$types';
 
@@ -102,6 +102,7 @@
 
 	const statusInput = $derived<StatusCardsInput>({
 		profile: data.ha.profile,
+		planes: data.ha.planes,
 		steering: { driver: data.steering.driver, stacked: data.steering.stacked, flag: !!data.flags.STEERING },
 		ingress: {
 			nodes: data.status.nodes.length,
@@ -163,7 +164,7 @@
 
 <SettingsHeader
 	id="high-availability"
-	description="Keep serving when a machine is lost. Set it up in five steps, see what is in force, and prove it with a drill."
+	description="Split HA into three independent planes: Workloads (always HA), Agent (high-priority runtime), and Control Plane (optional standby)."
 />
 
 <div class="space-y-6">
@@ -187,11 +188,16 @@
 	</Tabs.Root>
 
 	{#if tab === 'overview'}
-		{#if data.ha.profile !== 'single'}
+		{#if anyPlaneHa(data.ha.planes)}
 			<StatusCards input={statusInput} />
 		{/if}
-		<GuidedSetup currentProfile={data.ha.profile} canApply={data.canEditPolicies} setup={data.setup} />
-		{#if data.ha.profile === 'single'}
+		<GuidedSetup
+			currentProfile={data.ha.profile}
+			currentPlanes={data.ha.planes}
+			canApply={data.canEditPolicies}
+			setup={data.setup}
+		/>
+		{#if !anyPlaneHa(data.ha.planes)}
 			<p class="text-xs text-muted-foreground">
 				Not ready for more machines yet? Nothing here changes a single-machine install until you
 				finish the last step. Replica moves and the failover controller on their own are under

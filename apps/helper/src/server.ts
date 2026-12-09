@@ -119,7 +119,7 @@ export interface HelperRuntime {
 	 */
 	replicationConfigure?(id: string, input: { slots?: unknown; password?: unknown }): Promise<{ slots: string[] }>;
 	replicationStatus?(id: string): Promise<{ slots: ReplicationSlotStatus[] }>;
-	replicaPromote?(id: string, input: { databaseId?: unknown }): Promise<{ databaseId: string; lsn: string | null; promoted: boolean; error?: string }>;
+	replicaPromote?(id: string, input: { databaseId?: unknown; inPlace?: unknown }): Promise<{ databaseId: string; lsn: string | null; promoted: boolean; error?: string }>;
 	/** The synchronous set (H23, W10): setting, barrier, stop/resume writes and the member probe. */
 	syncConfigure?(id: string, input: { members?: unknown }): Promise<{ members: string[] }>;
 	syncBarrier?(id: string): Promise<{ lsn: string }>;
@@ -146,6 +146,10 @@ export interface HelperRuntime {
 	startAiGateway?(): Promise<void>;
 	/** `systemctl stop yoal-ai-gateway.service`. */
 	stopAiGateway?(): Promise<void>;
+	/** Write, enable and start `yoal-dataplane.service` (docs/HA-PLANES.md H30). */
+	startDataplane?(): Promise<void>;
+	/** `systemctl disable --now yoal-dataplane.service`. */
+	stopDataplane?(): Promise<void>;
 	/** Copy the submission host's certificate from Caddy's storage for `yoal-mail`. */
 	copyMailTls?(host: string): Promise<{ found: boolean; changed: boolean }>;
 	/** `systemctl start/stop yoal-identity.service` (docs/IAM.md §11.2). Optional for older runtimes. */
@@ -497,6 +501,16 @@ export function createHandler(
 				if (method !== 'POST') return methodNotAllowed('POST');
 				assertNoVerbInput({ search: url.search, body: await readText(request, maxBodyBytes) });
 				const verb = path === '/v1/ai-gateway/start' ? runtime.startAiGateway : runtime.stopAiGateway;
+				if (!verb) return json({ error: 'not_supported' }, 501);
+				await verb.call(runtime);
+				return json({ ok: true });
+			}
+
+			// --- Agent dataplane (docs/HA-PLANES.md H30): isolated data-path forwarder unit ------
+			if (path === '/v1/dataplane/start' || path === '/v1/dataplane/stop') {
+				if (method !== 'POST') return methodNotAllowed('POST');
+				assertNoVerbInput({ search: url.search, body: await readText(request, maxBodyBytes) });
+				const verb = path === '/v1/dataplane/start' ? runtime.startDataplane : runtime.stopDataplane;
 				if (!verb) return json({ error: 'not_supported' }, 501);
 				await verb.call(runtime);
 				return json({ ok: true });
@@ -916,7 +930,7 @@ export function createHandler(
 				const id = assertDatabaseId(decodeURIComponent(promoteMatch[1]!), 'replica id');
 				const body = assertRecord(await readJson(request, maxBodyBytes), 'request');
 				for (const key of Object.keys(body))
-					if (key !== 'databaseId') throw new ValidationError(`request.${key} is not supported`);
+					if (key !== 'databaseId' && key !== 'inPlace') throw new ValidationError(`request.${key} is not supported`);
 				return json({ ok: true, ...(await runtime.replicaPromote(id, body)) });
 			}
 

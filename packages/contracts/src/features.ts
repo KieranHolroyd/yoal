@@ -400,6 +400,16 @@ export const FEATURE_FLAGS = {
 		area: 'storage',
 		description:
 			'Disk pools: join a node\'s disks into one tiered filesystem that moves hot files to fast disks, optionally replicated to other nodes, with built-in disk and network speed tests (docs/POOLFS.md). Set 0 to hide pools and refuse changes; running pools are left as they are.'
+	},
+	AGENT_DATAPLANE: {
+		name: 'AGENT_DATAPLANE',
+		// HA-PLANES H30: run live node-local data-path forwarding (ServiceForwarder,
+		// ReplicaLinkForwarder, PublicDatabaseProxy) in an isolated yoal-dataplane.service unit so
+		// yoal-agent restarts, crashes and upgrades drop zero connections. Opt-in until soaked.
+		default: false,
+		area: 'agents',
+		description:
+			'Isolate node-local DB/storage forwarding and autonomous primary discovery into yoal-dataplane.service so yoal-agent restarts drop zero connections (docs/HA-PLANES.md H30).'
 	}
 } as const satisfies Record<string, FeatureFlagDefinition>;
 
@@ -437,7 +447,8 @@ export const OPT_IN_FEATURES: ReadonlySet<FeatureName> = new Set<FeatureName>([
 	'EXTERNAL_PROBER',
 	'REGIONS',
 	'DB_PUBLIC_ANYWHERE',
-	'DISK_POOLS'
+	'DISK_POOLS',
+	'AGENT_DATAPLANE'
 ]);
 
 export type FeatureFlags = {

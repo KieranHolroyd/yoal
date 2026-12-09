@@ -11,9 +11,11 @@
  */
 export const PLATFORM_LOG_UNITS: Readonly<Record<string, readonly string[]>> = Object.freeze({
 	'yoal-agent': ['yoal-agent.service'],
+	'yoal-dataplane': ['yoal-dataplane.service'],
 	'yoal-helper': ['yoal-helper.service'],
 	'yoal-control-plane': ['yoal-control-plane.service'],
 	'yoal-control-plane-standby': ['yoal-control-plane-standby.service'],
+	'yoal-control-follow': ['yoal-control-follow.service'],
 	'yoal-builder': ['yoal-builder.service'],
 	caddy: ['yoal-caddy.service', 'caddy.service'],
 	'yoal-mail': ['yoal-mail.service'],

@@ -20,6 +20,7 @@ import {
 import { itemStatuses, operationStatuses } from './operations.ts';
 import { SLUG_PATTERN } from './slugs.ts';
 import { steeringDriverKinds } from './ingress.ts';
+import { haPlanesUpdateSchema } from './cluster-config.ts';
 import { databaseFailoverModes } from './database-failover-policy.ts';
 import { databaseDurabilities } from './database-member.ts';
 import { replicaSpreads } from './replica.ts';
@@ -403,6 +404,11 @@ export const blueprintClusterSchema = z.strictObject({
 			drainSeconds: z.number().int().min(0).max(120).optional(),
 		})
 		.optional(),
+	/**
+	 * Three-plane HA assertions (HA-PLANES H35): `plan` checks that the cluster's active planes
+	 * meet these modes (`workloads`, `agent`, `controlPlane`). Provisions nothing.
+	 */
+	ha: haPlanesUpdateSchema.optional(),
 });
 export type BlueprintCluster = z.infer<typeof blueprintClusterSchema>;
 

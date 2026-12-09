@@ -27,6 +27,22 @@ export function parseProfile(value: string): InstallProfile {
 	return value as InstallProfile;
 }
 
+/**
+ * Env lines written on a host installed with `--control-standby` (CONTROL-STANDBY-BUILD P3,
+ * docs/HA-PLANES.md P4). Leaves `master.key` and `BETTER_AUTH_SECRET` to the enrolment bundle.
+ */
+export function controlStandbyEnvLines(input: {
+	nodeId: string;
+	controlLocalUrl?: string;
+}): Array<[string, string]> {
+	return [
+		['YOAL_CONTROL_ROLE', 'standby'],
+		['YOAL_NODE_ID', input.nodeId],
+		['YOAL_FEATURE_CONTROL_STANDBY', '1'],
+		...(input.controlLocalUrl ? ([['YOAL_CONTROL_LOCAL_URL', input.controlLocalUrl]] as Array<[string, string]>) : []),
+	];
+}
+
 /** The `yoal.env` flag lines for a profile, exactly as `yoal ha init --profile <p>` prints them. */
 export function profileFlagLines(profile: InstallProfile): Array<[string, string]> {
 	if (profile === 'single') return [];

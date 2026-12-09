@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDb } from '@yoal/db';
 import {
+	AGENT_DATAPLANE_CAPABILITY,
+	AGENT_OFFLINE_BOOT_CAPABILITY,
 	DATABASE_REPLICAS_CAPABILITY,
 	DB_MEMBER_CAPABILITY,
 	DEFAULT_FEATURES,
@@ -31,6 +33,8 @@ const CAPS = [
 	ENDPOINTS_GATEWAY_CAPABILITY,
 	RELEASE_PHASE_CAPABILITY,
 	HA_EPOCH_CAPABILITY,
+	AGENT_DATAPLANE_CAPABILITY,
+	AGENT_OFFLINE_BOOT_CAPABILITY,
 	DATABASE_REPLICAS_CAPABILITY,
 	DB_MEMBER_CAPABILITY,
 	PITR_REWIND_CAPABILITY,
@@ -90,8 +94,16 @@ async function fleet(shape: 'single' | 'ha', options: { localStore?: boolean } =
 		ids[name] = core.nodes.join({ token: core.nodes.createJoinToken(admin, name).token, name }).nodeId;
 		opened.sqlite.run(
 			`UPDATE nodes SET status = 'online', zone = ?, roles_json = ?, capabilities_json = ?, agent_version = '0.1.0',
-			   last_heartbeat_at = ?, certificate_fingerprint = 'sha256:aaaa', network_mode = 'external' WHERE id = ?`,
-			[`uksouth-${index + 1}`, JSON.stringify(['ingress', 'compute', 'data', 'control']), JSON.stringify(CAPS), NOW, ids[name]!],
+			   last_heartbeat_at = ?, certificate_fingerprint = 'sha256:aaaa', network_mode = 'external',
+			   agent_plane_json = ? WHERE id = ?`,
+			[
+				`uksouth-${index + 1}`,
+				JSON.stringify(['ingress', 'compute', 'data', 'control']),
+				JSON.stringify(CAPS),
+				NOW,
+				JSON.stringify({ dataplaneActive: true, cachedStateVersion: 1, watchdogEnabled: true, endpointsActive: 0 }),
+				ids[name]!,
+			],
 		);
 		core.ctx.haDoctor.recordClock(ids[name]!, NOW, NOW);
 	}
@@ -121,6 +133,68 @@ describe('ha init', () => {
 		await expect(core.haInit.apply(key, { profile: 'ha', apply: true })).rejects.toMatchObject({ status: 403 });
 		const member = buildPrincipal({ kind: 'user', userId: 'user_2', orgId: 'org_1', role: 'viewer', platformAdmin: false });
 		expect(() => core.haInit.plan(member, { profile: 'ha' })).toThrow(expect.objectContaining({ status: 403 }));
+	});
+
+	test('three-plane HA (I17): Workloads + Agent HA applies with only ONE control node and CONTROL_STANDBY off, and Control Plane HA upgrades/reverts independently', async () => {
+		const { core, sqlite, ids, setFlags } = await fleet('ha');
+		// Make a2 and a3 pure workload nodes (no `control` role) — only a1 is a control node.
+		for (const name of ['a2', 'a3']) {
+			sqlite.run('UPDATE nodes SET roles_json = ? WHERE id = ?', [
+				JSON.stringify(['ingress', 'compute', 'data']),
+				ids[name]!,
+			]);
+		}
+		// Turn on Workloads + Agent flags — CONTROL_STANDBY and DB_AUTO_PROMOTE remain OFF.
+		setFlags(
+			[
+				'ENDPOINTS_GATEWAY',
+				'RELEASE_PHASE',
+				'INGRESS_SET',
+				'SHARED_CERTIFICATES',
+				'STEERING',
+				'SYNC_REPLICA',
+				'PITR_REWIND',
+				'AGENT_DATAPLANE',
+			],
+			true,
+		);
+
+		const plan = core.haInit.plan(admin, { planes: { workloads: 'ha', agent: 'ha' } });
+		expect(plan.blockers).toEqual([]);
+		expect(plan.ready).toBe(true);
+		expect(plan.plan.planes).toEqual({ workloads: 'ha', agent: 'ha', controlPlane: 'single' });
+		expect(plan.preflight.planeSummaries?.workloads.ok).toBe(true);
+		expect(plan.preflight.planeSummaries?.agent.ok).toBe(true);
+		expect(plan.preflight.planeSummaries?.controlPlane.ok).toBe(true);
+
+		const applied = await core.haInit.apply(admin, { planes: { workloads: 'ha', agent: 'ha' }, apply: true });
+		expect(applied.planes).toEqual({ workloads: 'ha', agent: 'ha', controlPlane: 'single' });
+		expect(applied.profile).toBe('ha');
+		expect(core.cluster.get().ha.planes).toEqual({ workloads: 'ha', agent: 'ha', controlPlane: 'single' });
+		expect(core.ha.view(admin).planes).toEqual({ workloads: 'ha', agent: 'ha', controlPlane: 'single' });
+
+		// Attempting to upgrade Control Plane to HA refuses cleanly because only 1 control node exists and CONTROL_STANDBY is off.
+		const cpBlocked = core.haInit.plan(admin, { planes: { controlPlane: 'ha' } });
+		expect(cpBlocked.ready).toBe(false);
+		expect(cpBlocked.flagsToChange.map((flag) => flag.name)).toEqual(['CONTROL_STANDBY']);
+		expect(cpBlocked.blockers.some((b) => b.includes('second control node'))).toBe(true);
+
+		// Grant `control` to a2 (in a second zone), enable CONTROL_STANDBY, and upgrade Control Plane independently.
+		sqlite.run('UPDATE nodes SET roles_json = ? WHERE id = ?', [
+			JSON.stringify(['ingress', 'compute', 'data', 'control']),
+			ids['a2']!,
+		]);
+		setFlags(['CONTROL_STANDBY'], true);
+		const cpApplied = await core.haInit.apply(admin, { planes: { controlPlane: 'ha' }, apply: true });
+		expect(cpApplied.planes).toEqual({ workloads: 'ha', agent: 'ha', controlPlane: 'ha' });
+		expect(core.cluster.get().ha.planes).toEqual({ workloads: 'ha', agent: 'ha', controlPlane: 'ha' });
+
+		// Return ONLY Control Plane to single: Workloads HA + Agent HA stay active.
+		setFlags(['CONTROL_STANDBY'], false);
+		const cpReverted = await core.haInit.apply(admin, { planes: { controlPlane: 'single' }, apply: true });
+		expect(cpReverted.planes).toEqual({ workloads: 'ha', agent: 'ha', controlPlane: 'single' });
+		expect(core.cluster.get().ha.planes).toEqual({ workloads: 'ha', agent: 'ha', controlPlane: 'single' });
+		expect(core.cluster.get().steering.driver).toBe('external-lb');
 	});
 });
 

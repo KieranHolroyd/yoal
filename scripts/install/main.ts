@@ -40,7 +40,7 @@
  *                             the newest stable release; D128)
  */
 import { chmodSync, chownSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
+import { availableParallelism, hostname } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { confirm } from './confirm.ts';
@@ -53,7 +53,7 @@ import { TRIGGER_PATH_UNIT, triggerUnits, updateCommandScript } from '../update-
 import { controlPlaneUnits, DEFAULT_CONTROL_PLANE_PATHS, ensureMasterKeyDropIns, GUARD_UNIT, MASTER_KEY_DROP_IN, PRIMARY_UNIT, STANDBY_UNIT } from '../systemd/control-plane.ts';
 import { CONFIG_COMMAND, CONFIG_PATH_UNIT, CONFIG_SERVICE_UNIT, ensurePlatformConfigUnits } from '../platform-config/units.ts';
 import { readEnvFile, writeEnvFile } from './env-file.ts';
-import { applyProfileBlock, objectStoreEnv, parseObjectStore, parseProfile, parseRoles, parseZone, profileFlagLines, type InstallProfile } from './ha-flags.ts';
+import { applyProfileBlock, controlStandbyEnvLines, objectStoreEnv, parseObjectStore, parseProfile, parseRoles, parseZone, profileFlagLines, type InstallProfile } from './ha-flags.ts';
 import { ensureVapidKeys } from '../../packages/contracts/src/vapid.ts';
 import { ensureWorkerd, pinnedWorkerdVersion, workerdArch } from './workerd.ts';
 import { ensureFrankenphp, frankenphpArch, FRANKENPHP_LINK, FRANKENPHP_PINNED_VERSION } from './frankenphp.ts';
@@ -77,6 +77,8 @@ import { ensureStorageUnits, STORAGE_PATH_UNIT } from '../systemd/storage.ts';
 import { STUDIO_UNIT, studioUnit } from '../systemd/studio.ts';
 import { MAIL_UNIT, mailUnit } from '../systemd/mail.ts';
 import { AI_GATEWAY_UNIT, aiGatewayUnit } from '../systemd/ai-gateway.ts';
+import { DATAPLANE_UNIT, dataplaneUnit } from '../systemd/dataplane.ts';
+import { CONTROL_FOLLOW_UNIT, controlFollowUnit } from '../systemd/control-follow.ts';
 import { IDENTITY_LITESTREAM_UNIT, IDENTITY_UNIT, identityLitestreamUnit, identityUnit } from '../systemd/identity.ts';
 import { agentUnit, CADDY_ACCESS_LOG, detectCaddyAdminSocket } from '../systemd/agent.ts';
 import { ensureCaddyRestartPolicy } from '../systemd/caddy.ts';
@@ -193,6 +195,8 @@ interface Options {
 	zone?: string;
 	/** `--roles` (HA Wave 5, with --join): this machine's roles, sent with its join. */
 	roles?: string[];
+	/** `--control-standby` (CONTROL-STANDBY-BUILD P3): configure this control plane as a warm standby. */
+	controlStandby?: boolean;
 	noAgent: boolean;
 	/** Install the pinned FrankenPHP binary for PHP process apps (D121). Opt-in: it is large. */
 	withPhp: boolean;
@@ -369,6 +373,9 @@ try {
 	if (has('--roles')) {
 		if (!options.join) throw new Error('--roles is for a machine that joins (--join, or node.sh); the first machine holds every role.');
 		options.roles = parseRoles(value('--roles'));
+	}
+	if (has('--control-standby')) {
+		options.controlStandby = true;
 	}
 } catch (error) {
 	console.error((error as Error).message);
@@ -1445,6 +1452,10 @@ function writeSecrets(): Map<string, string> {
 		env.clear();
 		for (const [key, value] of next) env.set(key, value);
 	}
+	if (options.controlStandby) {
+		const nodeId = env.get('YOAL_NODE_ID')?.trim() || hostname();
+		for (const [key, value] of controlStandbyEnvLines({ nodeId })) env.set(key, value);
+	}
 	if (!options.dryRun) {
 		writeEnvFile(ENV_FILE, env);
 		syncRememberedChannel();
@@ -1726,6 +1737,18 @@ function writeUnits(release: string, firstInstall: boolean): void {
 	// Static, like the studio: the mail node's agent starts it (docs/EMAIL.md).
 	writeFileSync(join(SYSTEMD_DIR, MAIL_UNIT), mailUnit({ optDir: OPT_DIR, runDir: RUN_DIR, socketGroup: 'caddy' }));
 	writeFileSync(join(SYSTEMD_DIR, AI_GATEWAY_UNIT), aiGatewayUnit({ optDir: OPT_DIR, runDir: RUN_DIR, socketGroup: 'caddy' }));
+	writeFileSync(join(SYSTEMD_DIR, DATAPLANE_UNIT), dataplaneUnit({ optDir: OPT_DIR, varDir: VAR_DIR, runDir: RUN_DIR }));
+	writeFileSync(
+		join(SYSTEMD_DIR, CONTROL_FOLLOW_UNIT),
+		controlFollowUnit({
+			...DEFAULT_CONTROL_PLANE_PATHS,
+			optDir: OPT_DIR,
+			runDir: RUN_DIR,
+			varDir: VAR_DIR,
+			envFile: ENV_FILE,
+			masterKeyFile: MASTER_KEY_FILE,
+		}),
+	);
 	// Static, like mail: the identity node's agent starts it (docs/IAM.md §11.2).
 	writeFileSync(join(SYSTEMD_DIR, IDENTITY_UNIT), identityUnit({ optDir: OPT_DIR, runDir: RUN_DIR, socketGroup: 'caddy' }));
 	writeFileSync(join(SYSTEMD_DIR, IDENTITY_LITESTREAM_UNIT), identityLitestreamUnit());
@@ -2555,6 +2578,18 @@ async function joinWorker(join_: NonNullable<Options['join']>): Promise<void> {
 	writeFileSync(join(SYSTEMD_DIR, STUDIO_UNIT), studioUnit({ optDir: OPT_DIR, runDir: RUN_DIR, socketGroup: 'caddy' }));
 	writeFileSync(join(SYSTEMD_DIR, MAIL_UNIT), mailUnit({ optDir: OPT_DIR, runDir: RUN_DIR, socketGroup: 'caddy' }));
 	writeFileSync(join(SYSTEMD_DIR, AI_GATEWAY_UNIT), aiGatewayUnit({ optDir: OPT_DIR, runDir: RUN_DIR, socketGroup: 'caddy' }));
+	writeFileSync(join(SYSTEMD_DIR, DATAPLANE_UNIT), dataplaneUnit({ optDir: OPT_DIR, varDir: VAR_DIR, runDir: RUN_DIR }));
+	writeFileSync(
+		join(SYSTEMD_DIR, CONTROL_FOLLOW_UNIT),
+		controlFollowUnit({
+			...DEFAULT_CONTROL_PLANE_PATHS,
+			optDir: OPT_DIR,
+			runDir: RUN_DIR,
+			varDir: VAR_DIR,
+			envFile: ENV_FILE,
+			masterKeyFile: MASTER_KEY_FILE,
+		}),
+	);
 	writeFileSync(join(SYSTEMD_DIR, IDENTITY_UNIT), identityUnit({ optDir: OPT_DIR, runDir: RUN_DIR, socketGroup: 'caddy' }));
 	writeFileSync(join(SYSTEMD_DIR, IDENTITY_LITESTREAM_UNIT), identityLitestreamUnit());
 	ensureHelper({

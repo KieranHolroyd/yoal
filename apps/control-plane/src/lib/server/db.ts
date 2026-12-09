@@ -1,12 +1,26 @@
-import { createDb, platformDbPath } from '@yoal/db';
+import { createDb, platformDbPath, waitForRollbackHeader } from '@yoal/db';
 import { dataDir } from './config';
 
 /**
- * One SQLite handle shared by Better Auth (raw) and Yoal's Drizzle schema. Yoal migrations run
- * here; Better Auth applies its own schema on boot in `hooks.server.ts` (TODO(release): replace
- * with forward-only migrations run by the updater after a snapshot — DESIGN §12).
+ * True when this process runs as an enrolled warm control-plane standby (`YOAL_CONTROL_ROLE=standby`,
+ * CONTROL-STANDBY-BUILD P2). A standby opens `yoal.db` read-only once Litestream's follower has
+ * written a rollback-mode header (byte 18 = 1) and skips all migrations/writes; promotion restarts
+ * into primary read-write mode after stopping `yoal-control-follow.service`.
  */
-const opened = createDb({ path: platformDbPath(dataDir) });
+export const isControlStandby = process.env.YOAL_CONTROL_ROLE?.trim().toLowerCase() === 'standby';
+
+const dbPath = platformDbPath(dataDir);
+if (isControlStandby) {
+	waitForRollbackHeader(dbPath, 15_000);
+}
+
+/**
+ * One SQLite handle shared by Better Auth (raw) and Yoal's Drizzle schema. Yoal migrations run
+ * here on the primary; standbys open read-only without running either migration stream.
+ */
+const opened = isControlStandby
+	? createDb({ path: dbPath, readonly: true, migrate: false })
+	: createDb({ path: dbPath });
 
 export const sqlite = opened.sqlite;
 export const db = opened.db;

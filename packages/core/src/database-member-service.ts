@@ -16,6 +16,7 @@ import {
 	effectiveDurability,
 	reconcilePromotionReport,
 	selectConsumerTarget,
+	type ArbiterActivation,
 	type ConsumerMemberAnswer,
 	type DatabaseDurability,
 	type DatabaseDurabilityStatus,
@@ -35,6 +36,7 @@ import {
 	type Principal,
 	type ReaderAlert,
 } from '@yoal/contracts';
+import { rolesFor } from './nodes.ts';
 import { featureEnabled } from './config.ts';
 import type { CoreContext } from './context.ts';
 import {
@@ -89,27 +91,70 @@ export class DatabaseMemberService {
 	members(databaseId: string): DatabaseMember[] {
 		const database = this.ctx.db.select().from(databases).where(eq(databases.id, databaseId)).get();
 		if (!database || database.deletedAt) throw new NotFoundError('Database');
+		const includePorts = featureEnabled(this.ctx.config, 'DB_AUTO_PROMOTE');
 		const primary = this.ctx.db
 			.select({ id: nodes.id, address: nodes.privateAddress })
 			.from(nodes)
 			.where(eq(nodes.id, database.nodeId))
 			.get();
 		const replicas = this.ctx.db
-			.select({ id: databaseReplicas.id, nodeId: databaseReplicas.nodeId, address: nodes.privateAddress, slot: databaseReplicas.slot })
+			.select({
+				id: databaseReplicas.id,
+				nodeId: databaseReplicas.nodeId,
+				address: nodes.privateAddress,
+				slot: databaseReplicas.slot,
+				hostPort: databaseReplicas.hostPort,
+			})
 			.from(databaseReplicas)
 			.innerJoin(nodes, eq(nodes.id, databaseReplicas.nodeId))
 			.where(and(eq(databaseReplicas.databaseId, databaseId), isNull(databaseReplicas.removingAt)))
 			.all();
 		return [
-			...(primary ? [{ nodeId: primary.id, address: primary.address, role: 'primary' as const, slot: null, workloadId: database.id }] : []),
+			...(primary
+				? [
+						{
+							nodeId: primary.id,
+							address: primary.address,
+							role: 'primary' as const,
+							slot: null,
+							workloadId: database.id,
+							...(includePorts ? { providerPort: database.hostPort } : {}),
+						},
+					]
+				: []),
 			...replicas.map((row) => ({
 				nodeId: row.nodeId,
 				address: row.address,
 				role: 'replica' as const,
 				slot: row.slot,
 				workloadId: `db_${row.id}`,
+				...(includePorts ? { providerPort: row.hostPort ?? null } : {}),
 			})),
 		];
+	}
+
+	/**
+	 * Scoped arbiter credentials for a data node (HA-PLANES H31, W11). Delivered only over
+	 * `GET /api/agent/ha/arbiter` — never in desired state — so data nodes can autonomously read
+	 * and CAS `yoal/ha/db/<databaseId>.json` while the control plane is offline.
+	 */
+	arbiterActivation(nodeId: string): ArbiterActivation {
+		const node = this.ctx.db.select().from(nodes).where(eq(nodes.id, nodeId)).get();
+		if (!node || !rolesFor(node).includes('data')) return { enabled: false };
+		if (!featureEnabled(this.ctx.config, 'DB_AUTO_PROMOTE')) return { enabled: false };
+		const s3 = this.ctx.config.platformStore?.s3;
+		if (!s3 || !this.ctx.arbiter) return { enabled: false };
+		return {
+			enabled: true,
+			kind: 's3',
+			endpoint: s3.endpoint,
+			bucket: s3.bucket,
+			region: s3.region,
+			accessKeyId: s3.accessKeyId,
+			secretAccessKey: s3.secretAccessKey,
+			pathStyle: Boolean(s3.pathStyle),
+			prefix: 'yoal/ha/db/',
+		};
 	}
 
 	durability(databaseId: string): DurabilitySettings {

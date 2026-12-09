@@ -15,27 +15,41 @@
 	 */
 	let {
 		rows,
+		needsArbiter = false,
 		refreshing,
 		onrefresh
-	}: { rows: readonly CheckRow[]; refreshing: boolean; onrefresh: () => void } = $props();
+	}: {
+		rows: readonly CheckRow[];
+		needsArbiter?: boolean;
+		refreshing: boolean;
+		onrefresh: () => void;
+	} = $props();
 
-	const failing = $derived(rows.filter((row) => row.check.status !== 'pass'));
+	const failing = $derived(rows.filter((row) => row.blocks));
 	const passing = $derived(rows.filter((row) => row.check.status === 'pass'));
 </script>
 
 <div class="space-y-4">
 	<p class="text-sm text-muted-foreground">
-		High availability needs one S3-compatible bucket that lives on none of your machines, such as
-		Cloudflare R2, AWS S3, Backblaze B2, Azure Blob or Google Cloud Storage. Yoal uses it for two
-		things: to
-		<span class="font-medium text-foreground">break ties</span> when machines cannot see each other, so
-		two of them never both take charge, and to hold the release files and images every machine needs.
+		{#if needsArbiter}
+			Control-plane warm standby needs an off-node S3-compatible, Azure Blob or GCS store that
+			supports <span class="font-medium text-foreground">conditional writes</span> (the arbiter) to
+			break ties cleanly so two control planes never both take charge.
+		{:else}
+			Workloads HA needs an off-node object store (Cloudflare R2, AWS S3, Backblaze B2, Azure Blob
+			or GCS) for releases, registry images and backups so losing one machine loses no artifact.
+			Conditional-write arbitration is only required if you also enable Control Plane Warm Standby
+			or automatic database failover.
+		{/if}
 	</p>
 
 	{#if failing.length === 0}
 		<p class="flex items-center gap-2 text-sm">
 			<CircleCheckIcon class="size-4 text-success" aria-hidden="true" />
-			{passing[0]?.check.evidence[0] ?? 'The store is outside the machines and can break ties.'}
+			{passing[0]?.check.evidence[0] ??
+				(needsArbiter
+					? 'The store is outside the machines and can break ties.'
+					: 'The off-node object store is ready for workloads and backups.')}
 		</p>
 	{:else}
 		<CheckIssues rows={failing} />

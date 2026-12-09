@@ -9,9 +9,11 @@
  */
 export const PLATFORM_LOG_UNIT_NAMES = [
 	'yoal-agent',
+	'yoal-dataplane',
 	'yoal-helper',
 	'yoal-control-plane',
 	'yoal-control-plane-standby',
+	'yoal-control-follow',
 	'yoal-builder',
 	'caddy',
 	'yoal-mail',

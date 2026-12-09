@@ -39,6 +39,8 @@ export interface MemberLeaseRecord {
 }
 
 export interface MemberLeaseArbiter {
+	/** Optional live-readiness check for dynamic transports (false until credentials arrive). */
+	ready?(): boolean;
 	read(databaseId: string): Promise<MemberLeaseRecord | null>;
 	/** Conditional write. `expectedEtag` null means create. The result carries the store's clock. */
 	compareAndSwap(
@@ -185,7 +187,7 @@ export class DatabaseMemberRunner {
 
 	/** Whether the node has a member machine that can fence itself; false is report-only. */
 	get selfFencing(): boolean {
-		return this.arbiter !== null;
+		return this.arbiter !== null && (this.arbiter.ready ? this.arbiter.ready() : true);
 	}
 
 	/**
@@ -332,12 +334,20 @@ export class DatabaseMemberRunner {
 				await this.#fence(desired, state, workloadId, 'the lease expired before this member could renew it');
 				return;
 			}
-			const due = state.lastRenewAt === null || this.now() - state.lastRenewAt >= this.renewMs || expiry - arbiterNow < this.leaseTtlMs / 2;
+			const remainingMs = expiry - arbiterNow;
+			const due =
+				remainingMs < this.leaseTtlMs / 2 ||
+				(record.lease.syncState !== 'changing' &&
+					(state.lastRenewAt === null || this.now() - state.lastRenewAt >= this.renewMs) &&
+					remainingMs < this.leaseTtlMs * 0.75);
 			if (due) {
 				try {
+					// Never extend beyond `arbiterNow + leaseTtlMs`: adding TTL onto `expiry` on
+					// every renewal would push the lease arbitrarily far into the future.
+					const nextExpiry = Math.max(arbiterNow + this.leaseTtlMs, Math.min(expiry || 0, arbiterNow + this.leaseTtlMs));
 					const next: DatabaseLease = {
 						...record.lease,
-						expiresAt: new Date(Math.max(arbiterNow, expiry || 0) + this.leaseTtlMs).toISOString(),
+						expiresAt: new Date(nextExpiry).toISOString(),
 					};
 					const result = await this.arbiter.compareAndSwap(desired.databaseId, record.etag, next);
 					state.lastRenewAt = this.now();
@@ -714,7 +724,9 @@ export function memberOperations(helper: Pick<HelperApi, 'memberStatus' | 'fence
 	return {
 		status: (workloadId) => helper.memberStatus(workloadId),
 		fence: (workloadId, mode) => helper.fenceWorkload(workloadId, mode),
-		promote: (workloadId, databaseId) => helper.replicaPromote(workloadId, databaseId),
+		// Autonomous W11 promotion keeps the promoted Postgres container running in place so
+		// consumers resume writes immediately even while the control plane is offline (HA-PLANES I19).
+		promote: (workloadId, databaseId) => helper.replicaPromote(workloadId, databaseId, { inPlace: true }),
 		clearSync: (workloadId) => helper.syncConfigure(workloadId, []),
 	};
 }

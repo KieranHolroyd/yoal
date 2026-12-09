@@ -3,19 +3,26 @@ import {
 	HA_PROFILE_REQUIRED_CHECKS,
 	featureEnvKey,
 	haCheckIds,
+	haCheckPlane,
 	haDrillConfirmationIssue,
+	type AgentHaMode,
+	type ControlPlaneHaMode,
 	type FeatureName,
 	type HaCheck,
 	type HaCheckArea,
 	type HaCheckFix,
+	type HaCheckId,
 	type HaCheckStatus,
 	type HaDrillScenario,
 	type HaInitAnswers,
 	type HaInitPlanView,
+	type HaPlaneName,
+	type HaPlanes,
 	type HaProfile,
 	type NodeRole,
 	type RegionPromotionView,
-	type RegionsView
+	type RegionsView,
+	type WorkloadsHaMode
 } from '@yoal/contracts';
 import { nodeRoleCopy } from '../../../_lib/node-roles.js';
 
@@ -37,6 +44,48 @@ export const profileLabel: Readonly<Record<HaProfile, string>> = {
 	ha: 'HA',
 	'ha-dr': 'HA with disaster recovery'
 };
+
+export const planeLabels: Readonly<Record<HaPlaneName, string>> = {
+	workloads: 'Workloads',
+	agent: 'Agent',
+	controlPlane: 'Control Plane'
+};
+
+export const planeDescriptions: Readonly<
+	Record<HaPlaneName, { priority: string; summary: string; singleNote: string }>
+> = {
+	workloads: {
+		priority: 'Priority 1',
+		summary: 'Apps, ingress routing, certificates, steering and databases. Highest priority — must never go down.',
+		singleNote: 'One edge and manual recovery.'
+	},
+	agent: {
+		priority: 'Priority 2',
+		summary: 'Node agents managing workloads, health checks, clocks, telemetry spooling and autonomous failover.',
+		singleNote: 'Standard single-node agent mode.'
+	},
+	controlPlane: {
+		priority: 'Optional HA',
+		summary: 'Dashboard, API, deploys and settings. Safe to run in single mode inside an HA fleet.',
+		singleNote: 'Single mode (backed up via Litestream). Workloads and agents keep running if this host restarts; dashboard and deploys pause until back.'
+	}
+};
+
+export function planeModeLabel(plane: HaPlaneName, mode: string): string {
+	if (plane === 'workloads') return profileLabel[mode as WorkloadsHaMode] ?? mode;
+	if (plane === 'agent') return (mode as AgentHaMode) === 'ha' ? 'HA' : 'Standard';
+	return (mode as ControlPlaneHaMode) === 'ha' ? 'Warm Standby' : 'Single';
+}
+
+export function isPlaneHa(planes: HaPlanes, plane: HaPlaneName): boolean {
+	if (plane === 'workloads') return planes.workloads !== 'single';
+	if (plane === 'agent') return planes.agent === 'ha';
+	return planes.controlPlane === 'ha';
+}
+
+export function anyPlaneHa(planes: HaPlanes): boolean {
+	return isPlaneHa(planes, 'workloads') || isPlaneHa(planes, 'agent') || isPlaneHa(planes, 'controlPlane');
+}
 
 export const profileChoices: ReadonlyArray<{ id: HaProfile; label: string; summary: string }> = [
 	{
@@ -163,19 +212,22 @@ export interface CheckGroup {
 
 const statusOrder: Readonly<Record<HaCheckStatus, number>> = { fail: 0, skip: 1, warn: 2, pass: 3 };
 
-/** One entry fails the profile when the profile requires its check and it is neither `pass` nor `warn`. */
-function failsRequired(profile: HaProfile, check: HaCheck): boolean {
-	return (
-		HA_PROFILE_REQUIRED_CHECKS[profile].includes(check.id) &&
-		check.status !== 'pass' &&
-		check.status !== 'warn'
-	);
+/** One entry fails the target when the plan requires its check and it is neither `pass` nor `warn`. */
+function failsRequired(
+	requiredIds: readonly HaCheckId[],
+	check: HaCheck,
+	turningOff?: readonly HaPlaneName[]
+): boolean {
+	if (!requiredIds.includes(check.id)) return false;
+	if (check.id === 'ha-dependents' && turningOff && turningOff.length > 0 && turningOff.length < 3) {
+		if (!turningOff.includes(haCheckPlane(check))) return false;
+	}
+	return check.status !== 'pass' && check.status !== 'warn';
 }
 
 /**
- * The one entry the server excuses: on `single`, the platform-level `ha-dependents` entry for a
- * steering driver, when the server's blockers do not name it (it names each blocking entry as
- * `"<title>: <fix>"`). Without the server's blockers nothing is excused.
+ * The one entry the server excuses: on turning Workloads off, the platform-level `ha-dependents`
+ * entry for a steering driver, when the server's blockers do not name it.
  */
 function excused(profile: HaProfile, check: HaCheck, blockers: readonly string[] | undefined): boolean {
 	return (
@@ -188,19 +240,19 @@ function excused(profile: HaProfile, check: HaCheck, blockers: readonly string[]
 }
 
 /**
- * Every check, grouped by area in contract order; inside an area the worst first. Platform-level
- * entries (no subject: the platform store, registry, identity, mail, telemetry spool, flags) and
- * per-subject entries (a node, zone, database, ingress) are all kept, several of one id included.
- * A required check that did not appear at all is added as `skip`, so a missing check never reads
- * as a pass. Pass the plan's `blockers` so an entry the server excuses is not shown as blocking.
+ * Every check, grouped by area in contract order; inside an area the worst first. Pass
+ * `requiredIds` from `view.plan.preflight` so checks are evaluated against the exact planes being
+ * configured (never blocking Workloads HA on Control Plane checks).
  */
 export function groupChecks(
 	profile: HaProfile,
 	checks: readonly HaCheck[],
-	blockers?: readonly string[]
+	blockers?: readonly string[],
+	options: { requiredIds?: readonly HaCheckId[]; turningOff?: readonly HaPlaneName[] } = {}
 ): CheckGroup[] {
+	const requiredIds = options.requiredIds ?? HA_PROFILE_REQUIRED_CHECKS[profile];
 	const all = [...checks];
-	for (const id of HA_PROFILE_REQUIRED_CHECKS[profile])
+	for (const id of requiredIds)
 		if (!all.some((check) => check.id === id))
 			all.push({
 				id,
@@ -217,11 +269,11 @@ export function groupChecks(
 	)) {
 		const area = HA_CHECK_AREAS[check.id];
 		const rows = groups.get(area) ?? [];
-		const fails = failsRequired(profile, check);
+		const fails = failsRequired(requiredIds, check, options.turningOff);
 		const cleared = fails && excused(profile, check, blockers);
 		rows.push({
 			check,
-			required: HA_PROFILE_REQUIRED_CHECKS[profile].includes(check.id),
+			required: requiredIds.includes(check.id),
 			blocks: fails && !cleared,
 			clearedByApply: cleared
 		});
@@ -267,7 +319,10 @@ export function applyGate(
 		reasons.push(
 			`${view.flagsToChange.length} feature flag${view.flagsToChange.length === 1 ? '' : 's'} must be turned on first (the Turn on step); standby control planes take them from the primary.`
 		);
-	const failing = groupChecks(view.plan.profile, view.preflight.checks, view.blockers)
+	const failing = groupChecks(view.plan.profile, view.preflight.checks, view.blockers, {
+		requiredIds: view.plan.preflight,
+		turningOff: view.plan.turningOff
+	})
 		.flatMap((group) => group.rows)
 		.filter((row) => row.blocks);
 	if (failing.length > 0)
@@ -284,18 +339,27 @@ export function applyGate(
 	return { enabled: reasons.length === 0, reasons };
 }
 
-/** True when applying the plan changes nothing: same profile and no setting differs. */
-export function planIsNoop(view: HaInitPlanView, currentProfile: HaProfile): boolean {
-	return (
-		view.plan.profile === currentProfile &&
-		view.settingsToChange.length === 0 &&
-		view.flagsToChange.length === 0
-	);
+/** True when applying the plan changes nothing: same plane modes and no setting/flag differs. */
+export function planIsNoop(
+	view: HaInitPlanView,
+	currentProfile: HaProfile,
+	currentPlanes?: HaPlanes
+): boolean {
+	const samePlanes = currentPlanes
+		? view.plan.planes.workloads === currentPlanes.workloads &&
+			view.plan.planes.agent === currentPlanes.agent &&
+			view.plan.planes.controlPlane === currentPlanes.controlPlane
+		: view.plan.profile === currentProfile;
+	return samePlanes && view.settingsToChange.length === 0 && view.flagsToChange.length === 0;
 }
 
 // ------------------------------------------------------------------ machines
 
-/** The roles one machine holds to be a full member of a basic HA install. */
+/** Workload HA roles: what Workloads HA needs without forcing a standby control plane. */
+export const HA_WORKLOAD_ROLES = ['ingress', 'compute', 'data'] as const satisfies readonly NodeRole[];
+export type HaWorkloadRole = (typeof HA_WORKLOAD_ROLES)[number];
+
+/** All member roles when Control Plane HA is also enabled. */
 export const HA_MEMBER_ROLES = ['ingress', 'compute', 'data', 'control'] as const satisfies readonly NodeRole[];
 export type HaMemberRole = (typeof HA_MEMBER_ROLES)[number];
 
@@ -339,20 +403,27 @@ export interface MachineNeed {
 	missing: string;
 }
 
-/** The member roles `machine` does not hold yet. */
-export function missingMemberRoles(machine: Pick<SetupMachine, 'roles'>): HaMemberRole[] {
-	return HA_MEMBER_ROLES.filter((role) => !machine.roles.includes(role));
+/** The roles `machine` does not hold yet for the active scope (workloads-only or control-plane). */
+export function missingMemberRoles(
+	machine: Pick<SetupMachine, 'roles'>,
+	roles: readonly HaMemberRole[] = HA_WORKLOAD_ROLES
+): HaMemberRole[] {
+	return roles.filter((role) => !machine.roles.includes(role));
 }
 
 /**
- * What the machines still lack for HA, as the page shows it before the server's checks say the
- * same: two online machines for each member role, and the ingress, data and control machines in
- * two zones. The `nodes` and `zones` checks stay the rule; this only explains it in advance.
+ * What the machines still lack for the targeted plane:
+ * - Workloads HA checks `ingress`, `compute`, `data` across 2+ zones (never `control`).
+ * - Control Plane HA checks `control` across 2+ zones.
  */
-export function machineNeeds(machines: readonly SetupMachine[]): MachineNeed[] {
+export function machineNeeds(
+	machines: readonly SetupMachine[],
+	options: { roles?: readonly HaMemberRole[] } = {}
+): MachineNeed[] {
+	const roles = options.roles ?? HA_WORKLOAD_ROLES;
 	const online = machines.filter((machine) => machine.online);
 	const holders = (role: NodeRole) => online.filter((machine) => machine.roles.includes(role));
-	const needs: MachineNeed[] = HA_MEMBER_ROLES.map((role) => {
+	const needs: MachineNeed[] = roles.map((role) => {
 		const have = holders(role).length;
 		const short = HA_MACHINES_PER_ROLE - have;
 		return {
@@ -367,8 +438,8 @@ export function machineNeeds(machines: readonly SetupMachine[]): MachineNeed[] {
 					: `${short} more online machine${short === 1 ? '' : 's'}, so ${memberRoleInfo[role].lost}.`
 		};
 	});
-	// The zone rule covers the roles a zone loss would take away entirely: ingress, data, control.
-	const spans = (['ingress', 'data', 'control'] as const).map(
+	const zoneRoles = roles.filter((role) => role === 'ingress' || role === 'data' || role === 'control');
+	const spans = (zoneRoles.length > 0 ? zoneRoles : roles).map(
 		(role) => new Set(holders(role).map((machine) => machine.zone)).size
 	);
 	const zones = Math.min(...spans);
@@ -492,28 +563,38 @@ const STEP_LABELS: Readonly<Record<SetupStepId, string>> = {
 	apply: 'Finish'
 };
 
-/** A step's name. On the way back to `single` the features are turned off, not on. */
-export function stepLabel(id: SetupStepId, profile: HaProfile = 'ha'): string {
-	if (profile !== 'single') return STEP_LABELS[id];
+/** A step's name. Turning a plane off turns features off instead of on. */
+export function stepLabel(id: SetupStepId, turningOff = false): string {
+	if (!turningOff) return STEP_LABELS[id];
 	return id === 'features' ? 'Turn off' : id === 'checks' ? 'What still depends on it' : STEP_LABELS[id];
 }
 
 /**
- * The steps a profile walks through, in order. Turning HA on: machines, shared storage, traffic,
- * features, checks, finish. Shared storage comes before the features on purpose: one of them
- * (`CONTROL_STANDBY`) makes the control plane refuse every change until it has a store to break
- * ties with (`turnOnGate`). Back to `single` there is nothing to add or steer, and the order flips:
- * whatever still depends on an HA feature is cleared first, because the flags to turn off are only
- * shown after.
+ * The steps a plan walks through, in order, adapted to the targeted planes:
+ * - Turning any plane off: checks (dependents) → features (=0) → apply.
+ * - Control Plane HA only: machines (2 control nodes) → storage (arbiter) → features → checks → apply.
+ * - Agent HA only: checks (capabilities & clocks) → apply (plus features if flags change).
+ * - Workloads HA: machines → storage → traffic → features → checks → apply.
  */
-export function stepOrder(profile: HaProfile): SetupStepId[] {
+export function stepOrder(
+	profile: HaProfile,
+	options: { targetedPlanes?: readonly HaPlaneName[]; turningOff?: readonly HaPlaneName[]; hasFlags?: boolean } = {}
+): SetupStepId[] {
+	const turningOff = options.turningOff ?? [];
+	const targeted = options.targetedPlanes ?? [];
+	if (turningOff.length > 0 && turningOff.length === targeted.length)
+		return ['checks', 'features', 'apply'];
+	if (targeted.length === 1 && targeted[0] === 'controlPlane')
+		return ['machines', 'storage', 'features', 'checks', 'apply'];
+	if (targeted.length === 1 && targeted[0] === 'agent')
+		return options.hasFlags ? ['features', 'checks', 'apply'] : ['checks', 'apply'];
 	return profile === 'single'
 		? ['checks', 'features', 'apply']
 		: ['machines', 'storage', 'traffic', 'features', 'checks', 'apply'];
 }
 
 /** Checks the Machines step owns: enough machines per role, in enough zones. */
-const MACHINE_CHECKS: readonly string[] = ['nodes', 'zones'];
+const MACHINE_CHECKS: readonly string[] = ['nodes', 'zones', 'control-nodes', 'control-zones'];
 
 /**
  * Checks the Shared storage step owns: the platform object store is off the machines, it can
@@ -575,9 +656,13 @@ export interface SetupStepRows {
  * the flag is what it waits for), flag-dependent entries to Turn on, the rest to Checks.
  */
 export function stepRows(view: HaInitPlanView): SetupStepRows {
-	const rows = groupChecks(view.plan.profile, view.preflight.checks, view.blockers).flatMap(
-		(group) => group.rows
-	);
+	const targeted = new Set<HaPlaneName>(view.plan.targetedPlanes);
+	const rows = groupChecks(view.plan.profile, view.preflight.checks, view.blockers, {
+		requiredIds: view.plan.preflight,
+		turningOff: view.plan.turningOff
+	})
+		.flatMap((group) => group.rows)
+		.filter((row) => targeted.size === 0 || targeted.has(haCheckPlane(row.check)) || row.required);
 	const out: SetupStepRows = { machines: [], storage: [], traffic: [], features: [], checks: [] };
 	for (const row of rows) {
 		if (row.check.status !== 'pass' && clearedByFlags(row.check, view)) out.features.push(row);
@@ -610,6 +695,7 @@ export function setupSteps(input: {
 	gate: ApplyGate;
 	/** The profile the install runs now: a plan that changes nothing from it is already applied. */
 	currentProfile?: HaProfile;
+	currentPlanes?: HaPlanes;
 }): SetupStep[] {
 	const { view, gate } = input;
 	if (!view)
@@ -619,10 +705,12 @@ export function setupSteps(input: {
 			summary: index === 0 ? 'Checking…' : ''
 		}));
 	const profile = view.plan.profile;
+	const turningOff = view.plan.turningOff.length > 0 && view.plan.turningOff.length === view.plan.targetedPlanes.length;
 	const rows = stepRows(view);
 	const blocking = (list: CheckRow[]) => list.filter((row) => row.blocks).length;
 	const flags = view.flagsToChange.length;
 	const steering = view.plan.questions.find((question) => question.id === 'steering');
+	const needsArbiter = view.plan.preflight.includes('arbiter-conditional-writes');
 	const facts: Record<Exclude<SetupStepId, 'apply'>, { ok: boolean; known: boolean; summary: string }> = {
 		machines: {
 			ok: blocking(rows.machines) === 0,
@@ -637,8 +725,12 @@ export function setupSteps(input: {
 			known: true,
 			summary:
 				blocking(rows.storage) === 0
-					? 'A store outside the machines, able to break ties'
-					: 'An S3-compatible bucket is needed'
+					? needsArbiter
+						? 'Off-node store verified as arbiter'
+						: 'Off-node store ready for artifacts and registry'
+					: needsArbiter
+						? 'An arbiter-capable object store is needed'
+						: 'An external object store is needed'
 		},
 		traffic: {
 			ok: blocking(rows.traffic) === 0 && !view.plan.unanswered.includes('steering'),
@@ -651,19 +743,23 @@ export function setupSteps(input: {
 			summary:
 				flags === 0
 					? 'Features match'
-					: `${count(flags, 'feature')} to turn ${profile === 'single' ? 'off' : 'on'}`
+					: `${count(flags, 'feature')} to turn ${turningOff ? 'off' : 'on'}`
 		},
 		checks: {
 			ok: blocking(rows.checks) === 0,
 			// Turning HA on, a check can fail only because its feature is still off.
-			known: profile === 'single' || flags === 0,
+			known: turningOff || flags === 0,
 			summary:
 				blocking(rows.checks) === 0
 					? 'Nothing is blocking'
 					: `${count(blocking(rows.checks), 'thing')} to fix`
 		}
 	};
-	const order = stepOrder(profile).filter((id): id is Exclude<SetupStepId, 'apply'> => id !== 'apply');
+	const order = stepOrder(profile, {
+		targetedPlanes: view.plan.targetedPlanes,
+		turningOff: view.plan.turningOff,
+		hasFlags: view.plan.flags.length > 0
+	}).filter((id): id is Exclude<SetupStepId, 'apply'> => id !== 'apply');
 	const firstOpen = order.findIndex((id) => !facts[id].ok);
 	const steps: SetupStep[] = order.map((id, index) => ({
 		id,
@@ -676,7 +772,8 @@ export function setupSteps(input: {
 					: 'todo',
 		summary: facts[id].summary
 	}));
-	const applied = input.currentProfile !== undefined && planIsNoop(view, input.currentProfile);
+	const applied =
+		input.currentProfile !== undefined && planIsNoop(view, input.currentProfile, input.currentPlanes);
 	steps.push({
 		id: 'apply',
 		state: applied ? 'done' : gate.enabled ? 'current' : 'todo',
@@ -694,8 +791,16 @@ export function settingInWords(setting: { path: string; value: unknown }): strin
 	switch (setting.path) {
 		case 'ha.profile':
 			return setting.value === 'single'
-				? 'The install goes back to the single profile: one edge, recovery by hand.'
-				: `The install runs the ${profileLabel[setting.value as HaProfile] ?? value} profile.`;
+				? 'The overall profile goes back to single: one edge, recovery by hand.'
+				: `The overall profile is ${profileLabel[setting.value as HaProfile] ?? value}.`;
+		case 'ha.planes.workloads':
+			return `Workloads plane: ${planeModeLabel('workloads', value)}.`;
+		case 'ha.planes.agent':
+			return `Agent plane: ${planeModeLabel('agent', value)}.`;
+		case 'ha.planes.controlPlane':
+			return setting.value === 'ha'
+				? 'Control Plane: Warm Standby (HA).'
+				: 'Control Plane: Single mode (workloads and agents remain HA if the control host restarts).';
 		case 'steering.driver':
 			return setting.value === 'direct'
 				? 'Traffic goes straight to one machine again; nothing steers it.'
@@ -888,6 +993,7 @@ export function databaseFailoverState(
 /** What the status cards show, assembled by the page from its load data. */
 export interface StatusCardsInput {
 	profile: HaProfile;
+	planes: HaPlanes;
 	steering: { driver: string; stacked: string[]; flag: boolean };
 	ingress: { nodes: number; ready: number; inRotation: number | null; setFlag: boolean };
 	arbiter: { kind: string; detail: string; external: boolean };

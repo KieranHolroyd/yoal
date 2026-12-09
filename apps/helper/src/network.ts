@@ -24,6 +24,8 @@ export type OverlayPort = number | readonly [number, number];
 export const OVERLAY_PROVIDER_PORTS: readonly OverlayPort[] = [
 	[15432, 16431],
 	[19000, 19999],
+	/** mTLS database member RPC (HA-PLANES H31, mirrors `MEMBER_RPC_DEFAULT_PORT`). */
+	25100,
 ];
 
 /**

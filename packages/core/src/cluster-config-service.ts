@@ -3,11 +3,15 @@ import {
 	clusterConfigSchema,
 	clusterConfigUpdateSchema,
 	PLATFORM_HOST_PORTS,
+	profileFromHaPlanes,
 	RESERVED_LATER_HOST_PORTS,
+	resolveHaPlanes,
 	type ClusterConfig,
 	type ClusterConfigUpdate,
+	type HaPlanes,
 	type Principal,
 } from '@yoal/contracts';
+import { featureEnabled } from './config.ts';
 import type { CoreContext } from './context.ts';
 import { CoreError, ValidationError } from './errors.ts';
 import { assertRegionWrites } from './region-gate.ts';
@@ -35,6 +39,11 @@ export class ClusterConfigService {
 		} catch {
 			// First boot or a hand-edited row: defaults are the documented behaviour.
 		}
+		const rawObj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+		const rawHa = rawObj.ha && typeof rawObj.ha === 'object' ? (rawObj.ha as Record<string, unknown>) : {};
+		const planes = resolveHaPlanes(rawHa as { profile?: ClusterConfig['ha']['profile']; planes?: Partial<HaPlanes> }, {
+			controlStandby: featureEnabled(this.ctx.config, 'CONTROL_STANDBY'),
+		});
 		this.#cache = clusterConfigSchema.parse({
 			overlay: {},
 			endpoints: {},
@@ -47,8 +56,8 @@ export class ClusterConfigService {
 			updates: {},
 			ingress: {},
 			steering: {},
-			ha: {},
-			...(raw && typeof raw === 'object' ? raw : {}),
+			...rawObj,
+			ha: { ...rawHa, planes },
 		});
 		return this.#cache;
 	}
@@ -84,6 +93,24 @@ export class ClusterConfigService {
 		assertRegionWrites(this.ctx.config, [
 			{ field: 'cluster.replicas.spread', value: sent('replicas').spread, current: current.replicas.spread },
 		]);
+		const sentHa = sent('ha');
+		const nextPlanes: HaPlanes = sentHa.planes
+			? { ...current.ha.planes, ...sentHa.planes }
+			: sentHa.profile !== undefined
+				? sentHa.profile === 'single'
+					? { workloads: 'single', agent: 'standard', controlPlane: 'single' }
+					: { workloads: sentHa.profile, agent: 'ha', controlPlane: current.ha.planes.controlPlane }
+				: current.ha.planes;
+		const nextProfile = sentHa.planes ? profileFromHaPlanes(nextPlanes) : (sentHa.profile ?? current.ha.profile);
+		const mergedHa = {
+			...current.ha,
+			...sentHa,
+			profile: nextProfile,
+			planes: nextPlanes,
+			...(sentHa.appliedByPlane !== undefined
+				? { appliedByPlane: { ...current.ha.appliedByPlane, ...sentHa.appliedByPlane } }
+				: {}),
+		};
 		const merged = clusterConfigSchema.safeParse({
 			...current,
 			overlay: { ...current.overlay, ...sent('overlay') },
@@ -97,7 +124,7 @@ export class ClusterConfigService {
 			updates: { ...current.updates, ...sent('updates') },
 			ingress: { ...current.ingress, ...sent('ingress') },
 			steering: { ...current.steering, ...sent('steering') },
-			ha: { ...current.ha, ...sent('ha') },
+			ha: mergedHa,
 		});
 		if (!merged.success) throw new ValidationError('Invalid cluster configuration.', merged.error.issues);
 		// The HA profile is refusal-first (HA-PLAN H27/H28): it cannot be asserted while a

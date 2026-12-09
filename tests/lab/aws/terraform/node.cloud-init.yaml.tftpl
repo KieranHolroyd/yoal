@@ -1,0 +1,74 @@
+#cloud-config
+# One HA lab node, AWS form (tests/lab/aws). The same package set and Bun as the other forms
+# (tests/lab/node.Dockerfile, tests/lab/vm/lab-node.lima.yaml), so one fault build runs on all
+# three; Yoal itself is installed later by lab-aws.ts over SSH, from the checkout.
+hostname: ${hostname}
+preserve_hostname: false
+manage_etc_hosts: true
+package_update: true
+packages:
+  - ca-certificates
+  - curl
+  - unzip
+  - git
+  - gnupg
+  - iproute2
+  - iputils-ping
+  - nftables
+  - podman
+  - uidmap
+  - passt
+  - netavark
+  - aardvark-dns
+  - fio
+  - nfs-common
+  - cifs-utils
+  - wireguard-tools
+  - faketime
+  - e2fsprogs
+  - util-linux
+  - openssl
+  - jq
+write_files:
+  # The lab's cost guard: power off at the lab's expiry, which terminates the instance
+  # (instance_initiated_shutdown_behavior). `lab-aws.ts extend` rewrites the file.
+  - path: /etc/yoal-lab-ttl/expires-at
+    permissions: "0644"
+    content: |
+      ${expires_at}
+  - path: /usr/local/sbin/yoal-lab-ttl
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      set -eu
+      deadline=$(date -d "$(cat /etc/yoal-lab-ttl/expires-at)" +%s)
+      if [ "$(date +%s)" -ge "$deadline" ]; then
+        logger -t yoal-lab-ttl "lab expired at $(cat /etc/yoal-lab-ttl/expires-at): powering off (terminates the instance)"
+        systemctl poweroff
+      fi
+  - path: /etc/systemd/system/yoal-lab-ttl.service
+    content: |
+      [Unit]
+      Description=Yoal HA lab: power off (terminate) after the lab's expiry
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/yoal-lab-ttl
+  - path: /etc/systemd/system/yoal-lab-ttl.timer
+    content: |
+      [Unit]
+      Description=Yoal HA lab: check the lab's expiry every minute
+      [Timer]
+      OnBootSec=2min
+      OnUnitActiveSec=1min
+      [Install]
+      WantedBy=timers.target
+runcmd:
+  - systemctl daemon-reload
+  - systemctl enable --now yoal-lab-ttl.timer
+  - install -d /opt/yoal/runtime/bin
+  - |
+    set -eu
+    case "$(uname -m)" in x86_64) a=x64 ;; aarch64) a=aarch64 ;; *) echo "unsupported $(uname -m)"; exit 1 ;; esac
+    curl -fsSL --retry 5 -o /tmp/bun.zip "https://github.com/oven-sh/bun/releases/download/bun-v${bun_version}/bun-linux-$a.zip"
+    rm -rf /tmp/bun && unzip -qo /tmp/bun.zip -d /tmp/bun && install -m 0755 /tmp/bun/*/bun /opt/yoal/runtime/bin/bun
+  - echo 'lab node (aws)' > /etc/yoal-lab-node

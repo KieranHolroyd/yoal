@@ -115,7 +115,7 @@ export interface HelperApi {
 	 */
 	replicationConfigure(id: string, input: { slots: string[]; password: string | null }): Promise<void>;
 	replicationStatus(id: string): Promise<DatabaseReplicationSlotStatus[]>;
-	replicaPromote(replicaId: string, databaseId: string): Promise<{ lsn: string | null; promoted: boolean; error?: string }>;
+	replicaPromote(replicaId: string, databaseId: string, options?: { inPlace?: boolean }): Promise<{ lsn: string | null; promoted: boolean; error?: string }>;
 	/** Set or clear the synchronous set (H23); validated names only. */
 	syncConfigure(id: string, members: string[]): Promise<void>;
 	/** Write the barrier commit; returns the position the target must replay. */
@@ -397,12 +397,16 @@ export class HelperClient
 		return databaseReplicationSlotStatusSchema.array().max(32).parse(body.slots ?? []);
 	}
 
-	async replicaPromote(replicaId: string, databaseId: string): Promise<{ lsn: string | null; promoted: boolean; error?: string }> {
-		// pg_ctl promote waits up to 60 s, then a checkpoint and a clean stop.
+	async replicaPromote(
+		replicaId: string,
+		databaseId: string,
+		options?: { inPlace?: boolean },
+	): Promise<{ lsn: string | null; promoted: boolean; error?: string }> {
+		// pg_ctl promote waits up to 60 s, then a checkpoint and (unless inPlace) a clean stop.
 		const body = (await this.request(
 			'POST',
 			`/v1/workloads/${encodeURIComponent(replicaId)}/replica/promote`,
-			{ databaseId },
+			{ databaseId, ...(options?.inPlace ? { inPlace: true } : {}) },
 			240_000,
 		)) as { lsn?: unknown; promoted?: unknown; error?: unknown };
 		return {
@@ -504,6 +508,15 @@ export class HelperClient
 
 	async aiGatewayStop(): Promise<void> {
 		await this.request('POST', '/v1/ai-gateway/stop', undefined, STUDIO_TIMEOUT_MS);
+	}
+
+	/** Write, enable and start `yoal-dataplane.service` (docs/HA-PLANES.md H30). */
+	async dataplaneStart(): Promise<void> {
+		await this.request('POST', '/v1/dataplane/start', undefined, STUDIO_TIMEOUT_MS);
+	}
+
+	async dataplaneStop(): Promise<void> {
+		await this.request('POST', '/v1/dataplane/stop', undefined, STUDIO_TIMEOUT_MS);
 	}
 
 	async identityStart(): Promise<void> {

@@ -1,7 +1,9 @@
 # Yoal — HA execution plan: from 0.15 to a production HA platform
 
 Status: **plan, 2026-11-19.** Audited against `main` at `83d4e469` (platform 0.15.3, migrations to
-`0117`). This is the execution plan for the unbuilt half of [CLUSTERING.md](./CLUSTERING.md)
+`0117`). Extended by the Three-Plane HA architecture in [HA-PLANES.md](./HA-PLANES.md) (**H29–H35**,
+**D295–D298**), which separates Workloads HA (Tier 0), Agent HA (Tier 1), and optional Control Plane
+HA (Tier 2). This is the execution plan for the unbuilt half of [CLUSTERING.md](./CLUSTERING.md)
 (C5–C8, the rest of C2 and C7), plus the gaps that document does not cover. Where this plan
 changes that design it says so and names a new proposal (**H17–H28**); everything else in
 CLUSTERING.md stands. "Today" means verified in code at the audit commit; "the plan" means unbuilt.

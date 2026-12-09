@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, openSync, readSync, closeSync } from 'node:fs';
 import { dirname } from 'node:path';
 import * as schema from './schema.ts';
 import { migrations } from './migrations.ts';
@@ -15,6 +15,12 @@ export interface OpenOptions {
 	path: string;
 	/** Run pending SQL migrations on open. Default true. */
 	migrate?: boolean;
+	/**
+	 * Open read-only without changing journal_mode or running migrations (CONTROL-STANDBY-BUILD P2).
+	 * Required on a control-plane standby following Litestream `restore -f` so the standby never
+	 * overwrites frames being applied by `yoal-control-follow.service`.
+	 */
+	readonly?: boolean;
 }
 
 /**
@@ -91,11 +97,51 @@ export function createDb(options: OpenOptions) {
 		sqlite.run('PRAGMA temp_store = MEMORY');
 		return { sqlite, db: drizzle(sqlite, { schema }) };
 	}
+	if (options.readonly) {
+		const sqlite = new Database(options.path, { readonly: true, create: false, strict: true });
+		sqlite.run('PRAGMA busy_timeout = 5000');
+		sqlite.run('PRAGMA query_only = ON');
+		sqlite.run('PRAGMA temp_store = MEMORY');
+		return { sqlite, db: drizzle(sqlite, { schema }) };
+	}
 	mkdirSync(dirname(options.path), { recursive: true });
 	const sqlite = new Database(options.path, { create: true, strict: true });
 	for (const pragma of DISK_PRAGMAS) sqlite.run(`PRAGMA ${pragma}`);
 	if (options.migrate !== false) migrate(sqlite);
 	return { sqlite, db: drizzle(sqlite, { schema }) };
+}
+
+/**
+ * S2 finding 1 (CONTROL-STANDBY-BUILD P2): a standby following `litestream restore -f` may only
+ * open `yoal.db` read-only once SQLite header byte 18 (file format write version) is `1` (legacy
+ * rollback journal mode, which Litestream writes for followers). A WAL-mode file has byte 18 = `2`.
+ */
+export function isSqliteRollbackHeader(path: string): boolean {
+	try {
+		if (!existsSync(path)) return false;
+		const fd = openSync(path, 'r');
+		try {
+			const header = Buffer.alloc(20);
+			const read = readSync(fd, header, 0, 20, 0);
+			if (read < 20) return false;
+			if (header.subarray(0, 16).toString('utf8') !== 'SQLite format 3\0') return false;
+			return header[18] === 1;
+		} finally {
+			closeSync(fd);
+		}
+	} catch {
+		return false;
+	}
+}
+
+/** Synchronously wait up to `timeoutMs` for `path` to appear with SQLite rollback header byte 18 === 1. */
+export function waitForRollbackHeader(path: string, timeoutMs = 15_000): boolean {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		if (isSqliteRollbackHeader(path)) return true;
+		Bun.sleepSync(200);
+	}
+	return isSqliteRollbackHeader(path);
 }
 
 /**
