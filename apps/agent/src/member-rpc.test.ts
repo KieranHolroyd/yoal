@@ -185,8 +185,8 @@ describe('Phase 3: mTLS member RPC, S3 arbiter transport, and consumer discovery
 		let seq = 0;
 		const serverDate = 'Wed, 09 Dec 2026 14:30:00 GMT';
 
-		const fakeFetch = (async (input: RequestInfo | URL) => {
-			const req = input instanceof Request ? input : new Request(input);
+		const fakeFetch = (async (input: string | URL | Request) => {
+			const req = input instanceof Request ? input : new Request(String(input));
 			const key = new URL(req.url).pathname;
 			if (req.method === 'GET') {
 				const found = objects.get(key);

@@ -41,7 +41,7 @@
  */
 import { chmodSync, chownSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { availableParallelism, hostname } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { confirm } from './confirm.ts';
 import { randomBytes } from 'node:crypto';
@@ -1578,15 +1578,19 @@ async function buildRelease(
 	cpSync(SOURCE, join(release, 'repo'), {
 		recursive: true,
 		filter: (path) => {
-			const normalized = path.replaceAll('\\', '/');
-			if (normalized.includes('/.git/') || normalized.endsWith('/.git')) return false;
-			if (normalized.includes('/node_modules')) return false;
-			if (normalized.includes('/.svelte-kit')) return false;
-			if (normalized.includes('/.data')) return false;
-			if (normalized.endsWith('/dist') || normalized.includes('/dist/')) return false;
-			if (/\/(docs|research_notes|reports|examples|local-examples|tests|docker|deploy|floorplan|crates|spikes)(\/|$)/.test(normalized)) return false;
-			if (/\/apps\/(docs|site|usage)(\/|$)/.test(normalized)) return false;
-			if (scope === 'worker' && /\/(apps\/(control-plane|cli)|packages\/docs)(\/|$)/.test(normalized)) return false;
+			// Match against the path inside the checkout, so neither the checkout's own location nor a
+			// nested folder that shares a name with a top-level one (packages/docs, the dashboard's
+			// routes/docs) is dropped. packages/docs is a workspace the control plane depends on.
+			const rel = `/${relative(SOURCE, path).replaceAll('\\', '/')}`;
+			if (rel.includes('/.git/') || rel.endsWith('/.git')) return false;
+			if (rel.includes('/node_modules')) return false;
+			if (rel.includes('/.svelte-kit')) return false;
+			if (rel.includes('/.data')) return false;
+			if (rel.endsWith('/dist') || rel.includes('/dist/')) return false;
+			if (/^\/(docs|research_notes|reports|examples|local-examples|docker|deploy|floorplan|crates|spikes)(\/|$)/.test(rel)) return false;
+			if (/\/tests(\/|$)/.test(rel)) return false;
+			if (/^\/apps\/(docs|site|usage)(\/|$)/.test(rel)) return false;
+			if (scope === 'worker' && /^\/(apps\/(control-plane|cli)|packages\/docs)(\/|$)/.test(rel)) return false;
 			return true;
 		},
 	});

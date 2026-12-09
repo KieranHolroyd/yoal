@@ -88,6 +88,8 @@ if [ -n "$missing" ]; then
 	command -v apt-get >/dev/null 2>&1 || die "missing:$missing and apt-get is unavailable"
 	say "installing:$missing"
 	apt-get update -qq -o Acquire::Languages=none
+	# $missing is a space-separated package list and must split into words.
+	# shellcheck disable=SC2086
 	DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
 		-o Dpkg::Options::=--force-unsafe-io -o Acquire::Languages=none \
 		ca-certificates $missing
