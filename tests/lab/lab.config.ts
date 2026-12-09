@@ -37,10 +37,10 @@ export const LAB = {
 		bunVersion: '1.4.4',
 	},
 	nodes: [
-		{ name: 'lab-a', ip: '172.30.147.11', role: 'control', zone: 'cloud-a', memory: '4g', cpus: 3, hostHttpPort: 47080 },
-		{ name: 'lab-b', ip: '172.30.147.12', role: 'worker', zone: 'cloud-b', memory: '3g', cpus: 2, hostHttpPort: 47081 },
-		{ name: 'lab-c', ip: '172.30.147.13', role: 'worker', zone: 'home', memory: '3g', cpus: 2, hostHttpPort: 47082 },
-		{ name: 'lab-ctl', ip: '172.30.147.14', role: 'worker', zone: 'ctl', memory: '2g', cpus: 1, hostHttpPort: 47083 },
+		{ name: 'lab-a', ip: '172.30.147.11', role: 'control', zone: 'cloud-a', memory: '4g', cpus: 3, hostHttpPort: 27080 },
+		{ name: 'lab-b', ip: '172.30.147.12', role: 'worker', zone: 'cloud-b', memory: '3g', cpus: 2, hostHttpPort: 27081 },
+		{ name: 'lab-c', ip: '172.30.147.13', role: 'worker', zone: 'home', memory: '3g', cpus: 2, hostHttpPort: 27082 },
+		{ name: 'lab-ctl', ip: '172.30.147.14', role: 'worker', zone: 'ctl', memory: '2g', cpus: 1, hostHttpPort: 27083 },
 	] satisfies LabNode[],
 	s3lab: {
 		/**
@@ -55,8 +55,8 @@ export const LAB = {
 		proxyIp: '172.30.147.20',
 		s3Port: 9000,
 		controlPort: 9001,
-		hostS3Port: 47900,
-		hostControlPort: 47901,
+		hostS3Port: 27900,
+		hostControlPort: 27901,
 		bucket: 'yoal-ha',
 		accessKey: 'yoallab',
 	},

@@ -1326,6 +1326,9 @@ function ensureUsersAndDirs(): void {
 		if (options.dryRun) log('would create caddy user');
 		else run('useradd', ['--system', '--gid', 'caddy', '--home-dir', '/var/lib/caddy', '--shell', '/usr/sbin/nologin', 'caddy']);
 	}
+	// Caddy's package only makes its home when its postinst creates the user, and the user now
+	// exists before apt runs. The admin socket lives there, so without it Caddy cannot start.
+	ensureDir('/var/lib/caddy', '0710', 'caddy:caddy');
 	const groups = (capture('id', ['-nG', 'yoal']) ?? '').split(/\s+/);
 	if (!groups.includes('caddy')) {
 		if (options.dryRun) log('would add yoal to caddy group');

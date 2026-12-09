@@ -3,7 +3,7 @@
  * call these, never `docker` or `ssh` directly, so one scenario runs on either form:
  *
  * - `container` (default): `docker exec` into `yoal-w0-<node>`; power is `docker kill|stop|start`;
- *   the platform is lab-a's published port, `http://127.0.0.1:47080`.
+ *   the platform is lab-a's published port, `http://127.0.0.1:27080`.
  * - `aws` (`YOAL_LAB_FORM=aws`, tests/lab/aws): SSH to the node's public IP; power is an EC2 force
  *   stop or stop, and an EC2 start; the platform is lab-a's public IP on port 80.
  *

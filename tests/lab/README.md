@@ -59,9 +59,9 @@ Workers trust the CA for the join only (`NODE_EXTRA_CA_CERTS`); the agents then 
 own `http://172.30.147.11` origin.
 
 **Reaching the lab.** The host does not need to route to 172.30.147.0/24 (OrbStack does not): each
-node's `:80` is published on `127.0.0.1:47080`–`47083`, and the lab's scripts call the platform at
-`http://127.0.0.1:47080` with `Host: 172.30.147.11`. s3lab is on `127.0.0.1:47900` (S3) and
-`127.0.0.1:47901` (control). Platform-admin calls that refuse API keys go through
+node's `:80` is published on `127.0.0.1:27080`–`27083`, and the lab's scripts call the platform at
+`http://127.0.0.1:27080` with `Host: 172.30.147.11`. s3lab is on `127.0.0.1:27900` (S3) and
+`127.0.0.1:27901` (control). Platform-admin calls that refuse API keys go through
 [`node/bootstrap.ts`](./node/bootstrap.ts) on lab-a, which signs the lab's throwaway owner in.
 
 ## Commands

@@ -1,7 +1,7 @@
 /**
  * How a scenario's traffic reaches the app.
  *
- * - `edge`: lab-a's public route (`127.0.0.1:47080` with the app's Host). What a user sees.
+ * - `edge`: lab-a's public route (`127.0.0.1:27080` with the app's Host). What a user sees.
  * - `direct`: **the edge is bypassed.** The scenario's own client-side balancer (round robin, 5 s
  *   passive mark-down, half-open probes) sends each request straight to a copy at the address the
  *   edge would dial, through a stdio relay on a relay node (lab-a by default), because the host
