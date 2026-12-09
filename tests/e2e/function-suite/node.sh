@@ -66,6 +66,21 @@ collect() {
 		done
 		echo "### denials"; journalctl -k --since "$STARTED" --no-pager | grep -i 'apparmor="DENIED"' | tail -50
 	} >"$OUT/apparmor.txt" 2>&1
+	# Edge: the live Caddy routes, where releases sit on disk, and whether Caddy can read them.
+	# Assets-first routing falls through to the Worker when Caddy cannot see the files.
+	{
+		echo "### caddy unit"; systemctl show caddy -p User -p Group -p ExecStart --no-pager
+		echo "### caddy routes"
+		curl -sS --unix-socket /var/lib/caddy/admin.sock http://localhost/config/apps/http/servers 2>&1
+		echo
+		echo "### agent data"; ls -la /var/lib/yoal /var/lib/yoal/agent /var/lib/yoal/agent/sites /var/lib/yoal/agent/releases
+		for site in /var/lib/yoal/agent/sites/*; do
+			echo "### $site -> $(readlink "$site")"
+			find -L "$site/" -maxdepth 3 -printf "%M %u:%g %p\n" | head -40
+			namei -l "$site/public/index.html"
+			sudo -u caddy head -c 80 "$site/public/index.html"; echo " (read as caddy: $?)"
+		done
+	} >"$OUT/edge.txt" 2>&1
 	cp "$EXAMPLE/.suite-report.json" "$OUT/suite-report.json" 2>/dev/null
 	chmod -R a+rX "$OUT"
 	exit "$rc"
