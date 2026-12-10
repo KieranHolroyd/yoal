@@ -623,14 +623,27 @@ export class DatabaseReplicaService {
 		return new Map(rows.map((row) => [row.nodeId, row.total ?? 0]));
 	}
 
-	/** Databases whose primary must not run on its node right now: fenced for a promotion. */
+	/**
+	 * Databases whose primary must not run on its node right now: fenced for a promotion. A planned
+	 * switchover fences only at its `promote` step: while it drains (and while it resumes after a
+	 * refused drain) the old primary must keep running, read-only, to report its final LSN.
+	 */
 	fencedDatabaseIds(): Set<string> {
 		const rows = this.ctx.db
-			.select({ databaseId: databaseFailovers.databaseId, fromNodeId: databaseFailovers.fromNodeId, promotedAt: databaseFailovers.promotedAt })
+			.select({
+				databaseId: databaseFailovers.databaseId,
+				promotedAt: databaseFailovers.promotedAt,
+				kind: databaseFailovers.kind,
+				switchoverStep: databaseFailovers.switchoverStep,
+			})
 			.from(databaseFailovers)
 			.where(inArray(databaseFailovers.status, [...ACTIVE_FAILOVER]))
 			.all();
-		return new Set(rows.filter((row) => row.promotedAt === null).map((row) => row.databaseId));
+		return new Set(
+			rows
+				.filter((row) => row.promotedAt === null && (row.kind !== 'switchover' || row.switchoverStep === 'promote'))
+				.map((row) => row.databaseId),
+		);
 	}
 
 	/**

@@ -162,6 +162,9 @@ describe('planned switchover (W10)', () => {
 		const target = db.replicas.find((replica) => replica.nodeId === second.nodeId)!;
 		const view = await core.databaseMembers.switchover(owner, 'billing', { replicaId: target.id, confirm: true });
 		expect(view).toMatchObject({ step: 'checkpoint', toNodeId: second.nodeId, generation: 1 });
+		// The old primary keeps running while it drains: it must report its final LSN.
+		const onPrimary = () => core.databases.desiredForNode(primary.nodeId).some((workload) => workload.id === db.id);
+		expect(onPrimary()).toBe(true);
 
 		// The old primary's node drains and reports its final LSN equal to the replica's replay.
 		await core.databaseMembers.applySwitchoverResults(primary.nodeId, [
@@ -177,6 +180,8 @@ describe('planned switchover (W10)', () => {
 		const promoting = core.databaseMembers.switchovers(owner, 'billing')[0]!;
 		expect(promoting.step).toBe('promote');
 		expect(promoting.primaryLsn).toBe('0/3000148');
+		// Drained and at LSN equality: now it is fenced while the replica promotes.
+		expect(onPrimary()).toBe(false);
 
 		// The replica's node promotes through the existing C7 task, then the re-point runs.
 		const promotion = (await core.databaseReplicas.promotionsForNode(second.nodeId)).find((task) => task.databaseId === db.id)!;
