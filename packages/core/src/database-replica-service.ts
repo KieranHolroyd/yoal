@@ -963,7 +963,12 @@ export class DatabaseReplicaService {
 			// Do not hand the promotion to the node while the database is non-promotable. The row is
 			// the display cache; the lease is the gate (W10 review blocker 2).
 			if (database.syncState === 'changing') continue;
-			if (await this.ctx.databaseMembers.promotionRefusal(database, row.toNodeId, false)) continue;
+			// A promotion started with acceptDataLoss keeps that acceptance here: promoting a primary
+			// that crashed always meets an expired lease (its holder stopped renewing), which the
+			// operator already accepted when `promoteRow` checked the same refusal. An open sync
+			// change still refuses either way.
+			const accepted = parseJson<{ acceptDataLoss?: unknown }>(row.evidenceJson, {}).acceptDataLoss === true;
+			if (await this.ctx.databaseMembers.promotionRefusal(database, row.toNodeId, accepted)) continue;
 			if (row.promotionIssuedAt === null)
 				this.ctx.db
 					.update(databaseFailovers)

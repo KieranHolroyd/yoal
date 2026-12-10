@@ -188,3 +188,22 @@ describe('planned switchover (W10)', () => {
 		expect(moved.primaryGeneration).toBe(1);
 	});
 });
+
+describe('manual promotion of a crashed primary', () => {
+	test('a promotion that accepted data loss is handed out although the dead holder\'s lease expired', async () => {
+		const db = database('crashed-holder');
+		reportSlots(db.id, db.replicas);
+		// The primary held the lease, then its node died: no heartbeat, no renewal.
+		await core.databaseMembers.onPromotion(db.id, primary.nodeId, 0);
+		clock += 5 * 60_000;
+		for (const node of [edge, second, third]) beat(node);
+		opened.sqlite.run('UPDATE database_replicas SET reported_at = ? WHERE database_id = ?', [clock, db.id]);
+		const target = db.replicas.find((replica) => replica.nodeId === second.nodeId)!;
+		expect(await core.databaseMembers.promotionRefusal({ id: db.id, durability: 'async' }, second.nodeId)).toMatch(/expired/);
+
+		await core.databaseReplicas.promote(owner, 'crashed-holder', target.id, { confirm: true, acceptDataLoss: true });
+		const tasks = await core.databaseReplicas.promotionsForNode(second.nodeId);
+		expect(tasks.some((task) => task.databaseId === db.id)).toBe(true);
+		beat(primary);
+	});
+});
