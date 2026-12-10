@@ -383,6 +383,19 @@ export function renderReadOnlySql(on: boolean): string {
 	].join('\n');
 }
 
+/**
+ * `postgresql.auto.conf` without a read-only flag. `pg_basebackup` copies the file, so a replica
+ * taken from a primary that was fenced or drained at the time carries `default_transaction_read_only
+ * = 'on'`; the replica masks it on its command line, but the promoted primary starts without that
+ * override and would come up read-only. Every other line is kept as it was.
+ */
+export function withoutReadOnlyFlag(autoConf: string): string {
+	return autoConf
+		.split('\n')
+		.filter((line) => !/^\s*default_transaction_read_only\s*=/.test(line))
+		.join('\n');
+}
+
 /** The reloaded read-only flag, read by a command after `renderReadOnlySql`: `on` or `off`. */
 export const READ_ONLY_SETTING_SQL = 'SHOW default_transaction_read_only';
 

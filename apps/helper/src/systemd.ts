@@ -95,6 +95,7 @@ import {
 	READ_ONLY_SETTING_SQL,
 	renderReadOnlySql,
 	renderWaitInFlightSql,
+	withoutReadOnlyFlag,
 	renderSyncConfigureSql,
 	withReplicationHba,
 	type MemberStatus,
@@ -1684,6 +1685,11 @@ export class SystemdDriver {
 			await query('CHECKPOINT');
 			for (const marker of ['standby.signal', 'recovery.signal'])
 				await fs.rm(join(source, 'pgdata', marker), { force: true });
+			// The new primary must not start read-only from a flag its base backup inherited.
+			const autoConf = join(source, 'pgdata', 'postgresql.auto.conf');
+			const inherited = await fs.readFile(autoConf, 'utf8').catch(() => null);
+			if (inherited !== null && withoutReadOnlyFlag(inherited) !== inherited)
+				await fs.writeFile(autoConf, withoutReadOnlyFlag(inherited));
 			// Autonomous W11 promotion (HA-PLANES H31, I19): keep the promoted Postgres container
 			// running and writable on its existing hostPort so consumers can write immediately even
 			// while the control plane is completely offline. A later control-plane handover re-runs
