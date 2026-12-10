@@ -83,7 +83,7 @@ Runs every HA check and prints each with `ok`, `WARN`, `FAIL` or `SKIP`, what it
 | `headroom` | The other nodes can take the memory of the largest node, and of the largest zone. |
 | `platform-store`, `registry-storage`, `identity`, `mail`, `telemetry-spool` | Nothing the platform needs lives only on one node. |
 | `flags-consistent` | Every control-plane host runs the same flags. |
-| `ha-dependents` | Nothing still depends on an HA feature; this is what `--profile single` requires. |
+| `ha-dependents` | Nothing still depends on an HA feature; this is what `--profile single` requires. `yoal ha doctor` passes a dependent whose plane is on, since it only blocks turning that plane down. |
 | `regions` | Not checked yet: it is reported as `SKIP`. |
 
 A check that cannot be worked out, for example a node whose agent does not report its clock yet, is `SKIP` with the reason, never `ok`. A required check that is skipped keeps the profile from applying.

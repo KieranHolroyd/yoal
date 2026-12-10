@@ -294,9 +294,26 @@ export class HaDoctorService {
 			});
 	}
 
-	/** `ha-dependents`, with the steering entry's fix saying what a writing driver leaves behind. */
-	#dependentChecks(): HaCheck[] {
-		const checks = haDependentChecks(this.haDependents());
+	/**
+	 * `ha-dependents`, with the steering entry's fix saying what a writing driver leaves behind. The
+	 * check gates turning a plane down (HA-PLANES §5.3), so the doctor (`running`: the planes as
+	 * they are) passes a dependent whose plane is on: it is what that plane is for, not a fault.
+	 */
+	#dependentChecks(running: HaPlanes | null): HaCheck[] {
+		const planeOn = (plane: HaPlaneName | undefined) =>
+			running !== null &&
+			(plane === 'agent' ? running.agent === 'ha' : plane === 'controlPlane' ? running.controlPlane === 'ha' : running.workloads !== 'single');
+		const checks = haDependentChecks(this.haDependents()).map((check): HaCheck =>
+			check.status === 'fail' && planeOn(check.plane)
+				? {
+						...check,
+						status: 'pass',
+						evidence: [
+							`${check.subject?.name ?? 'It'} uses an HA feature of the ${check.plane} plane, which is on. It blocks only turning that plane down.`,
+						],
+					}
+				: check,
+		);
 		if (!this.steeringWrites()) return checks;
 		const { driver, stacked } = this.ctx.cluster.get().steering;
 		const writers = [driver, ...stacked].filter((kind) => kind !== 'direct').join(' and ');
@@ -332,7 +349,14 @@ export class HaDoctorService {
 		if (workloadColumns.includes('endpoints_gateway'))
 			for (const row of sqlite
 				.query<{ id: string; slug: string | null }, []>(
-					"SELECT w.id AS id, p.slug AS slug FROM workloads w LEFT JOIN projects p ON p.id = w.project_id WHERE coalesce(w.endpoints_gateway, 0) NOT IN (0, '0', '') ORDER BY w.id",
+					// Every deploy marks its project, attachments or not; only one that reaches a live
+					// database or storage instance through the gateway would be stranded by turning it off.
+					`SELECT w.id AS id, p.slug AS slug FROM workloads w LEFT JOIN projects p ON p.id = w.project_id
+					 WHERE coalesce(w.endpoints_gateway, 0) NOT IN (0, '0', '')
+					   AND (EXISTS (SELECT 1 FROM database_attachments a JOIN databases d ON d.id = a.database_id
+					                WHERE a.project_id = w.project_id AND d.deleted_at IS NULL)
+					     OR EXISTS (SELECT 1 FROM storage_attachments s WHERE s.project_id = w.project_id))
+					 ORDER BY w.id`,
 				)
 				.all())
 				out.push({ kind: 'gateway-attachment', id: row.id, name: row.slug ?? row.id });
@@ -403,7 +427,7 @@ export class HaDoctorService {
 			if (!findings.some((check) => check.id === id))
 				checks.push({ id, title: TITLES[id], status: 'pass', evidence: ['Checked: nothing to report.'], fix: null, subject: null });
 		checks.push(this.#flagsConsistent());
-		checks.push(...this.#dependentChecks());
+		checks.push(...this.#dependentChecks(mode === 'doctor' ? planes : null));
 		// Display order is `haCheckIds`; entries of one id keep their order, each tagged with its plane.
 		const order = new Map(haCheckIds.map((id, index) => [id, index]));
 		return checks

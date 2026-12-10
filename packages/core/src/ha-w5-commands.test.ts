@@ -198,6 +198,37 @@ describe('ha init', () => {
 	});
 });
 
+describe('ha doctor dependents', () => {
+	test('a running HA plane passes its own dependents; a gateway-marked app with nothing attached is not one', async () => {
+		const { core, sqlite, ids, setFlags } = await fleet('ha');
+		setFlags(['ENDPOINTS_GATEWAY', 'RELEASE_PHASE', 'INGRESS_SET', 'SHARED_CERTIFICATES', 'STEERING', 'SYNC_REPLICA', 'PITR_REWIND', 'AGENT_DATAPLANE'], true);
+		await core.haInit.apply(admin, { planes: { workloads: 'ha', agent: 'ha' }, apply: true });
+		const workload = (id: string, projectId: string) =>
+			sqlite.run(
+				`INSERT INTO workloads (id, org_id, project_id, deployment_id, runtime, spec_json, memory_mb, endpoints_gateway, created_at, updated_at)
+				 VALUES (?, 'org_1', ?, 'dep_1', 'process', '{}', 128, 1, ?, ?)`,
+				[id, projectId, NOW, NOW],
+			);
+		// Every deploy marks its project for the gateway; only the one with a database depends on it.
+		workload('wld_plain', 'prj_plain');
+		workload('wld_db', 'prj_db');
+		sqlite.run(
+			`INSERT INTO databases (id, org_id, name, version, node_id, host_port, memory_mb, owner_secret, monitor_secret, created_by, created_at, updated_at)
+			 VALUES ('db_1', 'org_1', 'orders', '17', ?, 15432, 256, 'x', 'x', 'user_1', ?, ?)`,
+			[ids['a1']!, NOW, NOW],
+		);
+		sqlite.run("INSERT INTO database_attachments (id, org_id, database_id, project_id, created_by, created_at) VALUES ('dba_1', 'org_1', 'db_1', 'prj_db', 'user_1', ?)", [NOW]);
+		expect(core.ctx.haDoctor.haDependents().map((row) => `${row.kind}:${row.id}`)).toEqual(['gateway-attachment:wld_db', 'steering:external-lb']);
+
+		const dependents = core.ctx.haDoctor.doctor(admin).checks.filter((check) => check.id === 'ha-dependents');
+		expect(dependents.map((check) => check.status)).toEqual(['pass', 'pass']);
+		expect(dependents[0]!.evidence[0]).toContain('blocks only turning that plane down');
+		// Turning Workloads down is still refused on them.
+		const down = core.haInit.plan(admin, { planes: { workloads: 'single' } });
+		expect(down.ready).toBe(false);
+	});
+});
+
 describe('join with --zone and --roles (node.sh, HA-PLAN §8 step 2)', () => {
 	test('a join token carries the roles it allows: a join may take a subset, never more, and a token without roles allows none', async () => {
 		const { core, sqlite } = await fleet('ha');
