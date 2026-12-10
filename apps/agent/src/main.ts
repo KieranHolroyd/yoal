@@ -2127,6 +2127,7 @@ class AgentRuntime {
 							localPort: ep.localPort,
 							...(ep.gatewayAddress ? { gatewayAddress: ep.gatewayAddress } : {}),
 							memberRpcPort: rpcPort,
+							minGeneration: desiredDb.generation,
 							members,
 						});
 					}

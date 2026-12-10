@@ -216,6 +216,7 @@ To fulfill **I19** (database failover and discovery work even with a single cont
 3. **Autonomous consumer primary discovery in `yoal-dataplane`:**
    - For every database attachment with `members[]` present in `dataplane-state.json`, `ServiceForwarder` polls each member's `GET /member/:dbId/role` over mTLS every 1.5 s.
    - Applies the exact W11 §6 selection rule (highest-generation `primary`, fail closed on none or a same-generation tie — already implemented in `DatabaseMemberService.consumerTarget()`).
+   - Never re-points below the generation the control plane last published for the database (`minGeneration` on each discovery entry). An old primary that answers `primary` at a lower generation, for example one that rebooted before its node removed it, is not a target. Discovery only follows promotions past the published one, which is the control-plane-offline case it exists for.
    - When the winning primary's `(nodeId, generation)` advances, `ServiceForwarder` swaps the upstream in place and drops existing client sockets to the old primary so apps reconnect immediately to the new primary—with **zero control-plane involvement and zero app restarts**.
    - Control plane catches up asynchronously via heartbeats once it returns, reconciling DB rows, rebuilding the old primary with `pg_rewind`, and recording audit/failover events.
 

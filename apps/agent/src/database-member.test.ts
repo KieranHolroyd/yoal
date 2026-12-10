@@ -251,6 +251,34 @@ describe('the fencing primary', () => {
 		expect(events.map((event) => event.kind)).toEqual(expect.arrayContaining(['fence-notice-sent', 'fenced']));
 	});
 
+	test('a replica the control plane promoted adopts the new generation instead of fencing itself', async () => {
+		// The control plane ran the promotion and took the lease at generation 2 for A.
+		const arbiter = new FakeArbiter(lease({ generation: 1, holderNodeId: P, expiresAt: iso(T0 + 10_000) }));
+		const peers = new FakePeers();
+		const calls: Calls = { promoted: 0, fenced: [], cleared: 0 };
+		const status = { inRecovery: true, streaming: true, readOnly: false };
+		const machine = runner({ nodeId: A, arbiter, peers, ops: ops(status, calls) });
+		const manual = { mode: 'manual' as const, acceptDataLoss: false, autoArmedAt: null };
+		await machine.runOnce(state([desired({ failover: manual })]), AbortSignal.timeout(1_000));
+
+		arbiter.record = { lease: lease({ generation: 2, holderNodeId: A, expiresAt: iso(T0 + 10_000) }), etag: 'etag-9' };
+		status.inRecovery = false;
+		const promoted = desired({
+			generation: 2,
+			members: [
+				{ nodeId: A, address: '10.0.0.2', role: 'primary', slot: null, workloadId: DB },
+				{ nodeId: P, address: '10.0.0.1', role: 'replica', slot: 'slot_p', workloadId: 'db_dbr_p' },
+			],
+			holderNodeId: A,
+			leaseGeneration: 2,
+			leaseEtag: 'etag-9',
+			failover: manual,
+		});
+		await machine.runOnce(state([promoted]), AbortSignal.timeout(1_000));
+		await machine.runOnce(state([promoted]), AbortSignal.timeout(1_000));
+		expect(calls.fenced).toEqual([]);
+	});
+
 	test('does not fence a healthy primary that can still prove the lease', async () => {
 		const arbiter = new FakeArbiter(lease({ holderNodeId: P, expiresAt: iso(T0 + 10_000) }));
 		const peers = new FakePeers();

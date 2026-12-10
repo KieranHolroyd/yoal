@@ -205,4 +205,87 @@ describe('DataplaneRuntime and DataplaneSync (HA-PLANES H30/I18)', () => {
 		});
 		expect(await sendAndRead(client2, 'hello-ep2\n')).toBe('hello-ep2\n');
 	});
+	test('consumer discovery never re-points below the generation the control plane published', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'yoal-dataplane-'));
+		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		const tagged = (tag: string) =>
+			new Promise<{ server: Server; port: number }>((resolve) => {
+				const server = createServer((socket) => socket.on('data', () => socket.write(tag)));
+				server.listen(0, '127.0.0.1', () => resolve({ server, port: (server.address() as { port: number }).port }));
+			});
+		const current = await tagged('current');
+		const stale = await tagged('stale');
+		const newer = await tagged('newer');
+		for (const item of [current, stale, newer]) cleanups.push(() => new Promise<void>((r) => item.server.close(() => r())));
+		const localPort = await freePort();
+		// Answers name this node, so the forwarder dials them over plain loopback TCP.
+		let answer = { nodeId: 'node_test', port: stale.port, generation: 1 };
+		const runtime = new DataplaneRuntime({
+			statePath: join(dir, 'dataplane-state.json'),
+			socketPath: join(dir, 'dataplane.sock'),
+			dataDir: dir,
+			pollDiscovery: async () => [
+				{
+					databaseId: 'db_1',
+					primaryNodeId: answer.nodeId,
+					generation: answer.generation,
+					upstream: { nodeId: answer.nodeId, address: '127.0.0.1', port: answer.port, fingerprint: null },
+				},
+			],
+		});
+		cleanups.push(() => runtime.stop());
+		await runtime.apply({
+			version: 1,
+			desiredStateVersion: 1,
+			nodeId: 'node_test',
+			dataDir: dir,
+			serviceEndpoints: [
+				{
+					id: 'ep_1',
+					kind: 'database',
+					serviceId: 'db_1',
+					localPort,
+					upstream: { nodeId: 'node_new', address: '127.0.0.1', port: current.port },
+					tlsFingerprint: null,
+					version: 1,
+				},
+			],
+			readEndpoints: [],
+			serviceProviders: [],
+			gatewayAllowed: false,
+			trust: null,
+			nodeCertificate: null,
+			databaseReplicaLinks: [],
+			publicDatabases: { listeners: [], firewallReady: true, helperOutdated: false, certificates: [] },
+			consumerDiscovery: [
+				{
+					databaseId: 'db_1',
+					localPort,
+					memberRpcPort: 1,
+					minGeneration: 2,
+					members: [
+						{ nodeId: 'node_old', address: '127.0.0.1', providerPort: stale.port, fingerprint: null },
+						{ nodeId: 'node_new', address: '127.0.0.1', providerPort: current.port, fingerprint: null },
+					],
+				},
+			],
+			digest: 'test',
+			writtenAt: new Date().toISOString(),
+		});
+		const ask = async () => {
+			const socket = connect(localPort, '127.0.0.1');
+			await new Promise<void>((r) => socket.once('connect', () => r()));
+			const reply = await sendAndRead(socket, 'x');
+			socket.destroy();
+			return reply;
+		};
+
+		// An old primary still answering at generation 1 is not followed past generation 2.
+		await runtime.tickDiscovery();
+		expect(await ask()).toBe('current');
+		// A promotion past the published generation (the control plane is down) is.
+		answer = { nodeId: 'node_test', port: newer.port, generation: 3 };
+		await runtime.tickDiscovery();
+		expect(await ask()).toBe('newer');
+	});
 });

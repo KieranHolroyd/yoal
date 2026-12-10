@@ -642,7 +642,14 @@ export class DatabaseMemberRunner {
 
 	#state(databaseId: string, desiredRole: 'primary' | 'replica', generation: number): DatabaseMemberState {
 		const existing = this.states.get(databaseId);
-		if (existing) return existing;
+		if (existing) {
+			// The control plane promoted this node (a manual or drill promotion it ran itself): the
+			// state was made while this member was a replica, at the old generation. Keeping that
+			// generation would read the new lease as "a higher generation is visible" and fence the
+			// primary it just promoted. The lease, not this number, still decides whether it serves.
+			if (desiredRole === 'primary' && generation > existing.generation) existing.generation = generation;
+			return existing;
+		}
 		const state: DatabaseMemberState = {
 			role: desiredRole === 'primary' ? 'primary' : 'streaming',
 			generation,

@@ -95,6 +95,8 @@ export class ServiceForwarder {
 	/** `<address>:<port>` -> last bind error, so a failing bind logs once, not every converge. */
 	private readonly bindFailures = new Map<string, string>();
 	private retryTimer: ReturnType<typeof setTimeout> | null = null;
+	/** The providers the last converge asked for, so a listener whose bind failed is retried. */
+	private wantedProviders = new Map<number, ServiceProvider>();
 	private closed = false;
 	/** The gateway of this node's own container bridge: the only non-loopback address a consumer binds. */
 	private readonly bridgeGateway: string;
@@ -135,6 +137,7 @@ export class ServiceForwarder {
 		for (const endpoint of extras.readEndpoints ?? []) wanted.set(endpoint.localPort, readRoute(endpoint, binds(endpoint.gatewayAddress)));
 		const wantedProviders = new Map<number, ServiceProvider>();
 		for (const provider of providers) wantedProviders.set(provider.listenPort, provider);
+		this.wantedProviders = wantedProviders;
 
 		const result: ConvergeResult = { started: 0, stopped: 0, updated: 0 };
 		for (const [port, entry] of this.consumers) {
@@ -238,6 +241,8 @@ export class ServiceForwarder {
 			this.retryTimer = null;
 			if (this.closed) return;
 			for (const [port, entry] of this.consumers) if (this.consumers.get(port) === entry) this.bindConsumer(entry);
+			for (const [port, provider] of this.wantedProviders)
+				if (!this.providers.has(port)) this.providers.set(port, this.listenProvider(provider));
 		}, BIND_RETRY_MS);
 		(this.retryTimer as { unref?: () => void }).unref?.();
 	}
@@ -364,7 +369,7 @@ export class ServiceForwarder {
 				}
 				this.pipeLoopback(socket, entry.provider.targetPort);
 			});
-			entry.server.on('error', (error) => this.log('warn', `provider ${bind}:${port} could not listen: ${error.message}`));
+			this.watchProviderBind(entry);
 			entry.server.listen(port, bind);
 			return entry;
 		}
@@ -385,9 +390,28 @@ export class ServiceForwarder {
 			this.pipeLoopback(socket, entry.provider.targetPort);
 		});
 		entry.server.on('tlsClientError', () => undefined);
-		entry.server.on('error', (error) => this.log('warn', `provider ${bind}:${port} could not listen: ${error.message}`));
+		this.watchProviderBind(entry);
 		entry.server.listen(port, bind);
 		return entry;
+	}
+
+	/**
+	 * A provider whose bind fails is dropped and retried, like a consumer's gateway bind: at boot
+	 * the data plane can start before the overlay interface has its address (EADDRNOTAVAIL), and a
+	 * listener that never bound would otherwise stay dead until its address or port changed.
+	 */
+	private watchProviderBind(entry: ProviderEntry): void {
+		const key = `provider ${entry.provider.listenAddress}:${entry.provider.listenPort}`;
+		entry.server.on('listening', () => {
+			if (this.bindFailures.delete(key)) this.log('info', `${key} is listening`);
+		});
+		entry.server.on('error', (error) => {
+			if (this.providers.get(entry.provider.listenPort) === entry) this.providers.delete(entry.provider.listenPort);
+			closeServer(entry.server);
+			if (this.bindFailures.get(key) !== error.message) this.log('warn', `${key} could not listen: ${error.message}`);
+			this.bindFailures.set(key, error.message);
+			this.scheduleRetry();
+		});
 	}
 
 	/** Why a client may not use this listener, or null. Checked per connection, after the handshake. */

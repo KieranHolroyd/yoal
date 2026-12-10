@@ -33,6 +33,12 @@ export interface DataplaneConsumerDiscoveryEntry {
 	localPort: number;
 	gatewayAddress?: string;
 	memberRpcPort: number;
+	/**
+	 * The primary generation the control plane last published. A member answering `primary` at a
+	 * lower generation is an old primary that has not yet stopped (it rebooted, or its agent still
+	 * remembers the role), never a target: discovery only follows promotions past this one.
+	 */
+	minGeneration?: number;
 	members: Array<{
 		nodeId: string;
 		address: string;
@@ -301,6 +307,7 @@ export class DataplaneRuntime {
 				if (!res.upstream) continue;
 				const entry = state.consumerDiscovery.find((item) => item.databaseId === res.databaseId);
 				if (!entry) continue;
+				if (res.generation < (entry.minGeneration ?? 0)) continue;
 				const target = updatedEndpoints.find((ep) => ep.localPort === entry.localPort);
 				if (!target) continue;
 				const sameNode = res.upstream.nodeId === state.nodeId;
