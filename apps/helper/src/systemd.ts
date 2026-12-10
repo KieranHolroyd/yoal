@@ -2133,6 +2133,13 @@ export class SystemdDriver {
 		await this.systemctl(['disable', '--now', DATAPLANE_UNIT], { allowFailure: true });
 	}
 
+	/** Restart `yoal-dataplane.service` on the current release (the agent asks after an update). */
+	async restartDataplane(): Promise<void> {
+		if (await this.writeIfChanged(join(this.unitDir, DATAPLANE_UNIT), dataplaneUnit(), 0o644)) await this.daemonReload();
+		await this.systemctl(['enable', DATAPLANE_UNIT]);
+		await this.systemctl(['restart', DATAPLANE_UNIT]);
+	}
+
 	/**
 	 * Start the identity process and its Litestream companion (docs/IAM.md §11.2). The companion is
 	 * best-effort: an install without R2 or without Litestream still serves sign-in, just without

@@ -21,12 +21,20 @@ import {
 export interface DataplaneHelper {
 	dataplaneStart(): Promise<void>;
 	dataplaneStop(): Promise<void>;
+	/** Restart the unit on the installed release; absent on older helpers. */
+	dataplaneRestart?(): Promise<void>;
 }
 
 export interface DataplaneSyncOptions {
 	statePath?: string;
 	socketPath?: string;
 	helper?: DataplaneHelper;
+	/**
+	 * This agent's build. The dataplane outlives agent restarts on purpose (I18), so after an update
+	 * it still runs the old code; a dataplane reporting another build is restarted once onto this
+	 * one (the agent and the dataplane ship as one binary).
+	 */
+	version?: string;
 	log?: (level: 'info' | 'warn', message: string) => void;
 }
 
@@ -40,12 +48,16 @@ export class DataplaneSync {
 	private readonly statePath: string;
 	private readonly socketPath: string;
 	private readonly helper: DataplaneHelper | null;
+	private readonly version: string | null;
+	/** The build a restart was last asked for, so a dataplane that stays behind is not restarted in a loop. */
+	private restartedFor: string | null = null;
 	private readonly log: (level: 'info' | 'warn', message: string) => void;
 
 	constructor(options: DataplaneSyncOptions = {}) {
 		this.statePath = options.statePath ?? DEFAULT_DATAPLANE_STATE;
 		this.socketPath = options.socketPath ?? DEFAULT_DATAPLANE_SOCKET;
 		this.helper = options.helper ?? null;
+		this.version = options.version ?? null;
 		this.log = options.log ?? (() => undefined);
 	}
 
@@ -82,6 +94,17 @@ export class DataplaneSync {
 			}
 		}
 		if (!live) return null;
+
+		if (this.version && live.version !== this.version && this.restartedFor !== this.version && this.helper?.dataplaneRestart) {
+			this.restartedFor = this.version;
+			this.log('info', `Restarting yoal-dataplane onto ${this.version} (it runs ${live.version})`);
+			try {
+				await this.helper.dataplaneRestart();
+				live = (await this.waitForSocket(10_000)) ?? live;
+			} catch (error) {
+				this.log('warn', `Could not restart yoal-dataplane: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
 
 		if (changed || live.digest !== digest) {
 			const reloaded = await this.reload();

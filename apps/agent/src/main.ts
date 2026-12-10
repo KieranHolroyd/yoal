@@ -89,6 +89,7 @@ import { databaseTlsHeartbeat, WorkloadRuntime, workloadHeartbeat } from './runt
 import { HardwareCollector } from './hardware.ts';
 import { ServiceForwarder, wantsGateway } from './endpoints.ts';
 import { DataplaneSync } from './dataplane-sync.ts';
+import { BUILD_VERSION } from './build-version.ts';
 import type { DataplaneConsumerDiscoveryEntry, DataplaneStatus } from './dataplane.ts';
 import { notifyReady, notifyStopping, startWatchdog } from './sd-notify.ts';
 import { PublicDatabaseProxy, type PublicDbCertificate } from './public-db.ts';
@@ -398,6 +399,7 @@ class AgentRuntime {
 		this.dataplaneSync = new DataplaneSync({
 			statePath: join(config.dataDir, 'dataplane-state.json'),
 			helper: this.helper,
+			version: BUILD_VERSION,
 			log,
 		});
 		this.identity = new WorkloadIdentityBroker({

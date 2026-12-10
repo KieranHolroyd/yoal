@@ -163,6 +163,35 @@ describe('DataplaneRuntime and DataplaneSync (HA-PLANES H30/I18)', () => {
 		// Socket was already live, so helper.dataplaneStart() was not even needed.
 		expect(startCalls).toBe(0);
 
+		// An agent on another build restarts the long-lived dataplane onto its own, once (I18 keeps
+		// it running across agent restarts, so an update would otherwise never reach it).
+		let restartCalls = 0;
+		const updated = new DataplaneSync({
+			statePath,
+			socketPath,
+			version: 'agent-after-update',
+			helper: {
+				dataplaneStart: async () => undefined,
+				dataplaneStop: async () => undefined,
+				dataplaneRestart: async () => {
+					restartCalls += 1;
+				},
+			},
+		});
+		expect(await updated.apply(baseState(11, true))).not.toBeNull();
+		expect(await updated.apply(baseState(11, true))).not.toBeNull();
+		expect(restartCalls).toBe(1);
+		// The same build is never restarted.
+		let sameBuildRestarts = 0;
+		const current = new DataplaneSync({
+			statePath,
+			socketPath,
+			version: reloaded!.version,
+			helper: { dataplaneStart: async () => undefined, dataplaneStop: async () => undefined, dataplaneRestart: async () => void (sameBuildRestarts += 1) },
+		});
+		await current.apply(baseState(11, true));
+		expect(sameBuildRestarts).toBe(0);
+
 		// Existing TCP connection on ep_1 MUST still be alive and responsive (zero rebind, I18).
 		expect(await sendAndRead(client, 'ping-after-reload\n')).toBe('ping-after-reload\n');
 

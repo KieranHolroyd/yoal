@@ -519,6 +519,10 @@ export class HelperClient
 		await this.request('POST', '/v1/dataplane/stop', undefined, STUDIO_TIMEOUT_MS);
 	}
 
+	async dataplaneRestart(): Promise<void> {
+		await this.request('POST', '/v1/dataplane/restart', undefined, STUDIO_TIMEOUT_MS);
+	}
+
 	async identityStart(): Promise<void> {
 		await this.request('POST', '/v1/identity/start', undefined, STUDIO_TIMEOUT_MS);
 	}

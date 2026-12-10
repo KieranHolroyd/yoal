@@ -150,6 +150,8 @@ export interface HelperRuntime {
 	startDataplane?(): Promise<void>;
 	/** `systemctl disable --now yoal-dataplane.service`. */
 	stopDataplane?(): Promise<void>;
+	/** Write the unit and `systemctl restart yoal-dataplane.service`: new code after an update. */
+	restartDataplane?(): Promise<void>;
 	/** Copy the submission host's certificate from Caddy's storage for `yoal-mail`. */
 	copyMailTls?(host: string): Promise<{ found: boolean; changed: boolean }>;
 	/** `systemctl start/stop yoal-identity.service` (docs/IAM.md §11.2). Optional for older runtimes. */
@@ -507,10 +509,15 @@ export function createHandler(
 			}
 
 			// --- Agent dataplane (docs/HA-PLANES.md H30): isolated data-path forwarder unit ------
-			if (path === '/v1/dataplane/start' || path === '/v1/dataplane/stop') {
+			if (path === '/v1/dataplane/start' || path === '/v1/dataplane/stop' || path === '/v1/dataplane/restart') {
 				if (method !== 'POST') return methodNotAllowed('POST');
 				assertNoVerbInput({ search: url.search, body: await readText(request, maxBodyBytes) });
-				const verb = path === '/v1/dataplane/start' ? runtime.startDataplane : runtime.stopDataplane;
+				const verb =
+					path === '/v1/dataplane/start'
+						? runtime.startDataplane
+						: path === '/v1/dataplane/stop'
+							? runtime.stopDataplane
+							: runtime.restartDataplane;
 				if (!verb) return json({ error: 'not_supported' }, 501);
 				await verb.call(runtime);
 				return json({ ok: true });
