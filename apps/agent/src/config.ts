@@ -81,8 +81,6 @@ export interface AgentConfig {
 	 * node doesn't terminate TLS. Defaults to loopback on the first non-:80 Caddy listen port.
 	 */
 	certProbe: { host: string; port: number } | null;
-	/** `YOAL_CERT_PROBE_ADDR=off`: never probe, even when desired state turns TLS on. */
-	certProbeOff: boolean;
 	/** Root-only helper socket that renders systemd units (tier 2/3). */
 	helperSocket: string;
 	/** Node workload-slice memory budget applied to `yoal-workloads.slice`. */
@@ -410,7 +408,6 @@ export function loadConfig(env: Env = process.env): AgentConfig {
 		platformHost: parseContentDomain(env.YOAL_PLATFORM_HOST),
 		platformUpstream: optional(env, 'YOAL_PLATFORM_UPSTREAM', 'unix//run/yoal/control.sock'),
 		certProbe: parseCertProbe(env.YOAL_CERT_PROBE_ADDR, caddyListen, tls),
-		certProbeOff: ['off', '0', 'false'].includes(env.YOAL_CERT_PROBE_ADDR?.trim() ?? ''),
 		helperSocket: parseAbsolutePath(env, 'YOAL_HELPER_SOCKET', '/run/yoal-helper/helper.sock'),
 		workloadSliceMb: parseIntegerEnv(env, 'YOAL_WORKLOAD_SLICE_MB', 1024, 32, 1_048_576),
 		workloadSocketDir: parseAbsolutePath(

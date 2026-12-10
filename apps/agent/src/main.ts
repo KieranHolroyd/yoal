@@ -1785,12 +1785,15 @@ class AgentRuntime {
 
 	/**
 	 * The certificate this node's Caddy serves, cached for a minute. Null when TLS is off. TLS is on
-	 * when agent.env says so or, on an ingress-set worker, when desired state does (the same rule
-	 * the Caddy render uses); a worker's agent.env has no TLS, so its probe defaults to :443.
+	 * when the env says so or, on an ingress-set worker, when desired state does (the same rule the
+	 * Caddy render uses). A joined worker's env says `YOAL_TLS=0` and `YOAL_CERT_PROBE_ADDR=off`
+	 * (the expiry probe of a node that never terminated TLS), so with ingress TLS from desired state
+	 * the fleet check reads the :443 listener that the render adds.
 	 */
 	private async servedCertificateFingerprint(): Promise<string | null> {
-		const tls = this.config.tls || Boolean(this.desired?.ingress?.tls);
-		const probe = this.config.certProbe ?? (tls && !this.config.certProbeOff ? { host: '127.0.0.1', port: 443 } : null);
+		const ingressTls = Boolean(this.desired?.ingress?.tls);
+		const tls = this.config.tls || ingressTls;
+		const probe = this.config.certProbe ?? (ingressTls ? { host: '127.0.0.1', port: 443 } : null);
 		if (!probe || !tls) return null;
 		const now = Date.now();
 		if (this.fingerprintRead && now - this.fingerprintRead.at < 60_000) return this.fingerprintRead.value;
