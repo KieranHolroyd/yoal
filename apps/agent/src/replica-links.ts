@@ -3,6 +3,7 @@ import { createServer, connect, type Server, type Socket } from 'node:net';
 import { connect as connectTls } from 'node:tls';
 import { join } from 'node:path';
 import { isDatabaseReplicaWorkloadId, type DatabaseReplicaLink } from '@yoal/contracts';
+import { certificateNodeIds, normalizeSerial, type NodeTrustMaterial } from './endpoints.ts';
 
 /**
  * Replica upstream links (docs/CLUSTERING.md §9.2, C7).
@@ -40,6 +41,8 @@ export class ReplicaLinkForwarder {
 	private readonly certificate?: { certPem: string; keyPem: string };
 	private readonly log: (level: 'info' | 'warn', message: string) => void;
 	private readonly links = new Map<string, Link>();
+	/** Install-CA material for `trust: install-ca` upstreams (H24); swapped on every converge. */
+	private trust: NodeTrustMaterial | null = null;
 
 	constructor(options: ReplicaLinkOptions) {
 		this.root = options.root;
@@ -48,7 +51,11 @@ export class ReplicaLinkForwarder {
 	}
 
 	/** Reconcile sockets to desired state; a changed upstream restarts that socket only. */
-	async converge(links: readonly DatabaseReplicaLink[]): Promise<{ started: number; stopped: number }> {
+	async converge(
+		links: readonly DatabaseReplicaLink[],
+		options: { trust?: NodeTrustMaterial | null } = {},
+	): Promise<{ started: number; stopped: number }> {
+		this.trust = options.trust ?? null;
 		const wanted = new Map(
 			links.filter((link) => isDatabaseReplicaWorkloadId(link.workloadId)).map((link) => [link.workloadId, link]),
 		);
@@ -133,6 +140,10 @@ export class ReplicaLinkForwarder {
 			socket.destroy();
 			return;
 		}
+		if (upstream.trust === 'install-ca') {
+			this.forwardInstallCa(link, upstream, socket);
+			return;
+		}
 		if (!this.certificate || !upstream.tlsFingerprint) {
 			// No node certificate yet: plain over WireGuard, like the C2 endpoint fallback.
 			pipe(socket, connect({ host: upstream.address, port: upstream.port }), (message) =>
@@ -166,7 +177,51 @@ export class ReplicaLinkForwarder {
 		});
 		socket.on('error', () => remote.destroy());
 	}
+
+	/**
+	 * The primary's listener checks clients against the install CA (H24): dial it like a C2
+	 * consumer does, with this node's CA leaf, verifying the chain and that the leaf names the
+	 * primary's node. Fails closed without the material.
+	 */
+	private forwardInstallCa(link: DatabaseReplicaLink, upstream: RemoteUpstream, socket: Socket): void {
+		const trust = this.trust;
+		if (!trust || !upstream.address) {
+			this.log('warn', `replica link ${link.workloadId}: install-ca upstream without a signed node certificate`);
+			socket.destroy();
+			return;
+		}
+		const remote = connectTls(
+			{
+				host: upstream.address,
+				port: upstream.port,
+				key: trust.keyPem,
+				cert: trust.certPem,
+				ca: trust.caBundlePem,
+				rejectUnauthorized: true,
+				checkServerIdentity: (_host, certificate) =>
+					certificateNodeIds(certificate).includes(upstream.nodeId)
+						? undefined
+						: new Error(`the primary's certificate does not name ${upstream.nodeId}`),
+			},
+			() => {
+				if (trust.revokedSerials.has(normalizeSerial(remote.getPeerCertificate().serialNumber ?? ''))) {
+					this.log('warn', `replica link ${link.workloadId}: the primary node's certificate is revoked`);
+					socket.destroy();
+					remote.destroy();
+					return;
+				}
+				remote.pipe(socket).pipe(remote);
+			},
+		);
+		remote.on('error', (error) => {
+			this.log('warn', `replica link ${link.workloadId} -> ${upstream.address}:${upstream.port}: ${error.message}`);
+			socket.destroy();
+		});
+		socket.on('error', () => remote.destroy());
+	}
 }
+
+type RemoteUpstream = Extract<DatabaseReplicaLink['upstream'], { kind: 'remote' }>;
 
 function pipe(socket: Socket, upstream: Socket, onError: (message: string) => void): void {
 	upstream.on('error', (error) => {
@@ -181,7 +236,7 @@ function signatureOf(link: DatabaseReplicaLink): string {
 	const upstream = link.upstream;
 	return upstream.kind === 'local'
 		? `local:${upstream.port}`
-		: `remote:${upstream.address ?? ''}:${upstream.port}:${upstream.tlsFingerprint ?? 'plain'}`;
+		: `remote:${upstream.nodeId}:${upstream.address ?? ''}:${upstream.port}:${upstream.tlsFingerprint ?? 'plain'}:${upstream.trust ?? 'pinned'}`;
 }
 
 async function closeLink(link: Link): Promise<void> {

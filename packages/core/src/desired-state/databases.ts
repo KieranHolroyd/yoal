@@ -1,4 +1,5 @@
-import type { DesiredState } from '@yoal/contracts';
+import type { DesiredState, ServiceProvider } from '@yoal/contracts';
+import { EndpointState } from './endpoints.ts';
 import { featureEnabled } from '../config.ts';
 import { DesiredStatePart } from './context.ts';
 
@@ -41,7 +42,7 @@ export class DatabaseState extends DesiredStatePart {
 			databaseStudioPrincipals: this.ctx.databaseStudio.principals.tasksForNode(node.id),
 			databasePoolerRestarts: this.ctx.databases.poolerRestartTasksForNode(node.id),
 			databaseReplication: this.ctx.databaseReplicas.replicationTasksForNode(node.id),
-			databaseReplicaLinks: this.ctx.databaseReplicas.linksForNode(node.id),
+			databaseReplicaLinks: this.replicaLinks(node.id),
 			databaseReplicaPromotions: await this.ctx.databaseReplicas.promotionsForNode(node.id),
 		};
 		// Lane C's rewinds are omitted while empty, so the flag-off desired state (and the golden
@@ -68,5 +69,27 @@ export class DatabaseState extends DesiredStatePart {
 			databaseSyncTasks: this.ctx.databaseMembers.syncTasksForNode(node.id),
 			databaseSwitchovers: switchovers,
 		};
+	}
+
+	/**
+	 * Replica links, each told how the primary's listener on its port checks clients. That listener
+	 * is merged with the C2/H24 endpoint providers by port, so it is read from the merged plan: a
+	 * pin against an install-CA listener is refused on both ends (C7, H24).
+	 */
+	private replicaLinks(nodeId: string): DesiredState['databaseReplicaLinks'] {
+		const providers = new Map<string, Map<number, ServiceProvider>>();
+		const providerOn = (primaryNodeId: string, port: number) => {
+			let byPort = providers.get(primaryNodeId);
+			if (!byPort) {
+				byPort = new Map(new EndpointState(this.ctx).serviceProvidersForNode(primaryNodeId).map((provider) => [provider.listenPort, provider]));
+				providers.set(primaryNodeId, byPort);
+			}
+			return byPort.get(port);
+		};
+		return this.ctx.databaseReplicas.linksForNode(nodeId).map((link) => {
+			if (link.upstream.kind !== 'remote') return link;
+			const trust = providerOn(link.upstream.nodeId, link.upstream.port)?.clientAuth;
+			return trust === 'install-ca' ? { ...link, upstream: { ...link.upstream, trust } } : link;
+		});
 	}
 }

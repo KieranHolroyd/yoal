@@ -1352,7 +1352,7 @@ class AgentRuntime {
 			await this.syncPublicDatabases(state.publicDatabases ?? []);
 			// Replica link sockets before the replica workloads, whose units mount their directories (C7).
 			try {
-				await this.replicaLinks.converge(state.databaseReplicaLinks ?? []);
+				await this.replicaLinks.converge(state.databaseReplicaLinks ?? [], { trust: this.nodeCa.material(state.nodeTrust) });
 			} catch (error) {
 				log('error', `Replica link converge failed: ${errorText(error)}`);
 			}

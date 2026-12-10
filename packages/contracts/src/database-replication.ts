@@ -1,4 +1,5 @@
 import * as z from 'zod';
+import { endpointTrustModes } from './endpoint.ts';
 
 /**
  * Postgres streaming replication between nodes (docs/CLUSTERING.md §9.2, C7): the agent/helper
@@ -104,6 +105,12 @@ export const databaseReplicaLinkSchema = z.object({
 			port: z.number().int().min(1).max(65_535),
 			/** The primary node's certificate fingerprint for the mTLS pin. */
 			tlsFingerprint: z.string().max(128).nullable(),
+			/**
+			 * How the primary's listener on `port` checks its clients, which the link must match: that
+			 * listener is shared with C2/H24 endpoint consumers, and once the endpoint gateway puts it in
+			 * `install-ca` mode it presents the install-CA leaf and wants one back. Absent is `pinned`.
+			 */
+			trust: z.enum(endpointTrustModes).optional(),
 		}),
 	]),
 });

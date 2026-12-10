@@ -223,7 +223,7 @@ export class DataplaneRuntime {
 			trust,
 			gatewayAllowed: next.gatewayAllowed,
 		});
-		await this.replicaLinks!.converge(next.databaseReplicaLinks);
+		await this.replicaLinks!.converge(next.databaseReplicaLinks, { trust });
 		this.publicDb.converge(next.publicDatabases.listeners, {
 			firewallReady: next.publicDatabases.firewallReady,
 			helperOutdated: next.publicDatabases.helperOutdated,
