@@ -472,6 +472,28 @@ describe('ingress-set overlay listener', () => {
 		expect(overlay.trusted_proxies).toEqual({ source: 'static', ranges: ['203.0.113.0/24', '10.47.0.0/22'] });
 	});
 
+	test('the overlay copy of the platform route keeps the peer ingress X-Forwarded-Proto', () => {
+		const value = state();
+		const compiled = buildCaddyConfig({
+			state: value,
+			listen: [':443', '10.47.1.1:8080'],
+			dataDir: '/data',
+			agentSocket: '/run/yoal-agent/agent.sock',
+			caddyAdminSocket: '/var/lib/caddy/admin.sock',
+			ingress: ingressDesiredSchema.parse({ listeners: [':443', '10.47.1.1:8080'] }),
+			ingressHealthDir: '/run/yoal/health',
+			tls: { email: 'ops@example.com', subjects: ['*.example.com'] },
+			platform: { host: 'cloud.example.com', upstream: 'unix//run/yoal/control.sock' },
+		});
+		const proto = (name: string) => {
+			const route = ((servers(compiled)[name] as Json).routes as Json[]).find((entry) => String(entry['@id']).endsWith('platform'));
+			const proxy = (route!.handle as Json[]).find((handler) => handler.handler === 'reverse_proxy')!;
+			return ((proxy.headers as Json).request as { set: Record<string, string[]> }).set['X-Forwarded-Proto'];
+		};
+		expect(proto('content')).toEqual(['{http.request.scheme}']);
+		expect(proto('overlay')).toEqual(['{http.request.header.X-Forwarded-Proto}']);
+	});
+
 	test('without TLS the content server keeps every listener', () => {
 		const all = servers(withIngress(false));
 		expect(all.overlay).toBeUndefined();

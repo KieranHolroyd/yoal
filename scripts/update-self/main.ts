@@ -1125,18 +1125,28 @@ const host: Host = {
 				mkdirSync(dir, { recursive: true });
 				return { ok: true, kind: 'local' };
 			}
-			const accountId = env.get('R2_ACCOUNT_ID');
+			// The same rules as the control plane (platform-object-store.ts): an S3-compatible store
+			// names its endpoint, and only Cloudflare R2 derives one from the account id.
+			const endpoint = env.get('R2_ENDPOINT')?.trim() || undefined;
+			const accountId = env.get('R2_ACCOUNT_ID')?.trim() ?? '';
 			const bucket = env.get('R2_BUCKET');
 			const accessKeyId = env.get('R2_ACCESS_KEY_ID');
 			const secretAccessKey = env.get('R2_SECRET_ACCESS_KEY');
-			if (!accountId || !bucket || !accessKeyId || !secretAccessKey)
-				return { ok: false, kind: 'r2', error: 'R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID or R2_SECRET_ACCESS_KEY is missing.' };
+			if ((!accountId && !endpoint) || !bucket || !accessKeyId || !secretAccessKey)
+				return {
+					ok: false,
+					kind: 'r2',
+					error: 'R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, and R2_ACCOUNT_ID or R2_ENDPOINT, are needed.',
+				};
+			const pathStyle = env.get('R2_PATH_STYLE');
 			const store = new R2ObjectStore({
 				accountId,
 				bucket,
 				accessKeyId,
 				secretAccessKey,
-				...(env.get('R2_ENDPOINT') ? { endpoint: env.get('R2_ENDPOINT')! } : {})
+				region: env.get('R2_REGION') || 'auto',
+				...(pathStyle === undefined ? {} : { forcePathStyle: pathStyle !== '0' }),
+				...(endpoint ? { endpoint } : {})
 			});
 			const result = await Promise.race([
 				store.testConnection(),

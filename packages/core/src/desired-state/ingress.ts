@@ -91,7 +91,7 @@ export class IngressState extends DesiredStatePart {
 	 */
 	ingress(): DesiredState['ingress'] | undefined {
 		if (!featureEnabled(this.ctx.config, 'INGRESS_SET') || !this.state.isIngress) return undefined;
-		const { node, nodeById, ingressId } = this.state;
+		const { node, nodeById, ingressId, proxyAddress } = this.state;
 		const email = this.ctx.config.acmeEmail;
 		const tls = email ? { email, ...(this.ctx.config.acmeCa ? { ca: this.ctx.config.acmeCa } : {}) } : null;
 		const platformHost = platformHostOf(this.ctx.config.platformOrigin);
@@ -102,13 +102,17 @@ export class IngressState extends DesiredStatePart {
 		const first = ingressId ? nodeById.get(ingressId) : undefined;
 		const selfFirst = first?.id === node.id;
 		const relay = first ? addressHost(first.privateAddress ?? first.publicAddress) : null;
+		// On the managed overlay the relay is the first ingress's plain listener (<overlay>:8080):
+		// the overlay firewall admits only that port, so an HTTPS relay to its :443 never connects.
+		const overlayRelay =
+			first?.privateAddress && proxyAddress(first.id) === `${first.privateAddress}:8080` ? `http://${first.privateAddress}:8080` : null;
 		// A control node dials its own socket. Any other ingress relays to the first ingress, but
 		// never to itself: a worker pinned as the first ingress with no local platform would loop.
 		const upstream = control
 			? (this.ctx.config.platformUpstream ?? 'unix//run/yoal/control.sock')
-			: relay && tls && !selfFirst
-				? `https://${relay}`
-				: null;
+			: selfFirst
+				? null
+				: (overlayRelay ?? (relay && tls ? `https://${relay}` : null));
 		// Control-plane HA (W9, CLUSTERING §6.4): an ordered upstream list to the control nodes.
 		// Caddy health-checks each `/readyz` with `lb_policy first`; the lease holder is first, this
 		// node's own socket next when it is a control node, then its peers. A standby may answer

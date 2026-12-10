@@ -642,8 +642,9 @@ function splitOverlayListeners(servers: Record<string, HttpServerConfig>, option
 	];
 	const { listen: _listen, listener_wrappers: _wrappers, tls_connection_policies: _policies, ...rest } = content;
 	// Caddy refuses a config where two objects share an `@id` (routes and error routes alike), so
-	// the copy carries its own.
-	const copy = withIdPrefix(rest, 'overlay:') as HttpServerConfig;
+	// the copy carries its own. Every request here comes from a peer ingress that terminated TLS and
+	// set X-Forwarded-Proto; a route that sets it from this hop's scheme would turn it into `http`.
+	const copy = overlayCopy(rest) as HttpServerConfig;
 	servers.overlay = {
 		...copy,
 		listen: overlay,
@@ -654,12 +655,20 @@ function splitOverlayListeners(servers: Record<string, HttpServerConfig>, option
 	};
 }
 
-/** A deep copy of `value` with every `@id` prefixed. */
-function withIdPrefix(value: unknown, prefix: string): unknown {
-	if (Array.isArray(value)) return value.map((item) => withIdPrefix(item, prefix));
+/**
+ * A deep copy of a content server for the overlay listener: every `@id` prefixed with `overlay:`,
+ * and X-Forwarded-Proto passed through from the peer instead of set from this hop's scheme.
+ */
+function overlayCopy(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map((item) => overlayCopy(item));
 	if (!value || typeof value !== 'object') return value;
 	return Object.fromEntries(
-		Object.entries(value).map(([key, item]) => [key, key === '@id' && typeof item === 'string' ? `${prefix}${item}` : withIdPrefix(item, prefix)]),
+		Object.entries(value).map(([key, item]) => {
+			if (key === '@id' && typeof item === 'string') return [key, `overlay:${item}`];
+			if (key === 'X-Forwarded-Proto' && Array.isArray(item) && item.length === 1 && item[0] === '{http.request.scheme}')
+				return [key, ['{http.request.header.X-Forwarded-Proto}']];
+			return [key, overlayCopy(item)];
+		}),
 	);
 }
 
