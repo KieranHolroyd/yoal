@@ -259,7 +259,19 @@ export interface CommandRunOptions {
 	 * reaches `podman exec -i … psql` without ever appearing in argv.
 	 */
 	stdin?: string;
+	/**
+	 * Kill the child (SIGKILL) once it has run this long and answer code 124. A periodic probe must
+	 * set one: a wedged `podman exec` never exits, and the agent asks again on its next tick, so
+	 * without it the hung children pile up until the node runs out of memory.
+	 */
+	timeoutMs?: number;
 }
+
+/** The exit code a timed-out command reports, as coreutils `timeout` does. */
+export const COMMAND_TIMEOUT_CODE = 124;
+
+/** How long a database status probe may take before the helper gives up on it. */
+export const DATABASE_PROBE_TIMEOUT_MS = 15_000;
 
 export interface CommandRunner {
 	run(argv: string[], options?: CommandRunOptions): Promise<RunResult>;
@@ -276,16 +288,30 @@ export function spawnRunner(): CommandRunner {
 				stderr: 'pipe',
 				...(options.env ? { env: { ...process.env, ...options.env } } : {}),
 			});
-			if (options.stdin !== undefined && child.stdin && typeof child.stdin !== 'number') {
-				child.stdin.write(options.stdin);
-				await child.stdin.end();
+			let timedOut = false;
+			const timer =
+				options.timeoutMs !== undefined
+					? setTimeout(() => {
+							timedOut = true;
+							child.kill('SIGKILL');
+						}, options.timeoutMs)
+					: null;
+			try {
+				if (options.stdin !== undefined && child.stdin && typeof child.stdin !== 'number') {
+					child.stdin.write(options.stdin);
+					await child.stdin.end();
+				}
+				const [stdout, stderr, code] = await Promise.all([
+					new Response(child.stdout).text(),
+					new Response(child.stderr).text(),
+					child.exited,
+				]);
+				if (timedOut)
+					return { code: COMMAND_TIMEOUT_CODE, stdout, stderr: `${stderr}${stderr ? '\n' : ''}timed out after ${options.timeoutMs} ms` };
+				return { code, stdout, stderr };
+			} finally {
+				if (timer) clearTimeout(timer);
 			}
-			const [stdout, stderr, code] = await Promise.all([
-				new Response(child.stdout).text(),
-				new Response(child.stderr).text(),
-				child.exited,
-			]);
-			return { code, stdout, stderr };
 		},
 	};
 }
@@ -1525,6 +1551,7 @@ export class SystemdDriver {
 		const env = await this.readPostgresEnv(databaseId);
 		const result = await this.runner.run(this.psqlArgs(databaseId, env, ['-tA', '-c', REPLICATION_STATUS_SQL]), {
 			env: { PGPASSWORD: env.password },
+			timeoutMs: DATABASE_PROBE_TIMEOUT_MS,
 		});
 		if (result.code !== 0)
 			throw new Error(`replication status failed (${result.code}): ${result.stderr.trim().slice(0, 500) || 'no detail'}`);
@@ -1696,6 +1723,7 @@ export class SystemdDriver {
 		const env = await this.readPostgresEnv(databaseId);
 		const result = await this.runner.run(this.psqlArgs(databaseId, env, ['-tA', '-c', MEMBER_STATUS_SQL]), {
 			env: { PGPASSWORD: env.password },
+			timeoutMs: DATABASE_PROBE_TIMEOUT_MS,
 		});
 		if (result.code !== 0)
 			throw new Error(`member status failed (${result.code}): ${result.stderr.trim().slice(0, 500) || 'no detail'}`);
@@ -2538,11 +2566,14 @@ END $$;`];
 				workloadId: id,
 				args: [`--stanza=${stanza}`, '--output=json', 'info'],
 			}),
+			// `pgbackrest info` reads the repository, which can be remote: give it longer than a probe.
+			{ timeoutMs: DATABASE_PROBE_TIMEOUT_MS * 4 },
 		);
 		if (info.code !== 0) throw new Error(`pgbackrest info failed (${info.code}): ${commandDetail(info)}`);
 		const summary = parsePgBackRestInfo(info.stdout, stanza);
 		const archiverRun = await this.runner.run(
 			renderPitrArchiverArgs({ podmanPath: this.podmanPath, workloadId: id, user: env.user, database: env.database }),
+			{ timeoutMs: DATABASE_PROBE_TIMEOUT_MS },
 		);
 		const archiver = archiverRun.code === 0 ? parseArchiverStats(archiverRun.stdout) : null;
 		const window: PitrWindow = computePitrWindow(summary, archiver);

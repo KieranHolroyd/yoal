@@ -9,7 +9,15 @@ import {
 	parseReplicationPassword,
 	parseSlots,
 } from './replication.ts';
-import { SystemdDriver, type CommandRunOptions, type CommandRunner, type RunResult } from './systemd.ts';
+import {
+	COMMAND_TIMEOUT_CODE,
+	DATABASE_PROBE_TIMEOUT_MS,
+	SystemdDriver,
+	spawnRunner,
+	type CommandRunOptions,
+	type CommandRunner,
+	type RunResult,
+} from './systemd.ts';
 
 const PRIMARY = 'db_0123456789abcdef0123456789abcdef';
 const REPLICA = 'db_dbr_0123456789abcdef0123456789abcdef';
@@ -87,6 +95,28 @@ async function driverFixture() {
 	};
 	return { root, runtimeDir, stateDir, replicationDir, runner, driver, envFor };
 }
+
+describe('probe timeouts', () => {
+	test('the spawn runner kills a command that outlives its timeout and reports code 124', async () => {
+		const started = Date.now();
+		const result = await spawnRunner().run(['sleep', '5'], { timeoutMs: 100 });
+		expect(result.code).toBe(COMMAND_TIMEOUT_CODE);
+		expect(result.stderr).toContain('timed out after 100 ms');
+		expect(Date.now() - started).toBeLessThan(2000);
+		expect((await spawnRunner().run(['true'], { timeoutMs: 1000 })).code).toBe(0);
+	});
+
+	test('the periodic member and replication probes are bounded, so a wedged podman exec cannot pile up', async () => {
+		const f = await driverFixture();
+		await f.envFor(REPLICA);
+		await f.envFor(PRIMARY);
+		await f.driver.memberStatus(REPLICA).catch(() => undefined);
+		await f.driver.replicationStatus(PRIMARY);
+		const psql = f.runner.calls.filter((call) => call.argv.includes('psql'));
+		expect(psql).toHaveLength(2);
+		for (const call of psql) expect(call.options?.timeoutMs).toBe(DATABASE_PROBE_TIMEOUT_MS);
+	});
+});
 
 describe('SystemdDriver replication verbs', () => {
 	test('a failure after pg_ctl promote is latched as promoted, never thrown', async () => {
