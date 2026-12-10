@@ -39,7 +39,7 @@
  *   --canary                  follow the canary channel (install.sh then builds main instead of
  *                             the newest stable release; D128)
  */
-import { chmodSync, chownSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, chownSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { availableParallelism, hostname } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -1933,9 +1933,11 @@ function installBackups(env: Map<string, string>): void {
 			env: { DEBIAN_FRONTEND: 'noninteractive' },
 		});
 	}
-	// A release that ships its own Litestream (litestream-lineage.ts) starts on the 0.5 lineage; the
-	// unit runs it through `current`, so only when this is the release `current` points at.
-	const bundled = bundledLitestream(dirname(SOURCE)) !== null && sameDir(join(OPT_DIR, 'current'), dirname(SOURCE));
+	// A release that ships its own Litestream (litestream-lineage.ts) starts on the 0.5 lineage. The
+	// unit runs it through `current`, which switchCurrent has already pointed at this install's
+	// release, so ask that release. (The installer itself runs from a download or a checkout, never
+	// from `current`, so comparing against SOURCE never matched on a `curl | sh` install.)
+	const bundled = bundledLitestream(join(OPT_DIR, 'current')) !== null;
 	const litestream = bundled ? join(OPT_DIR, 'current', BUNDLED_LITESTREAM) : capture('sh', ['-c', 'command -v litestream']);
 	copyFileSync(join(SOURCE, 'scripts', 'litestream.yml'), `${LITESTREAM_CONFIG}.tmp`);
 	renameSync(`${LITESTREAM_CONFIG}.tmp`, LITESTREAM_CONFIG);
@@ -1973,15 +1975,6 @@ function installBackups(env: Map<string, string>): void {
 	run('systemctl', ['restart', 'yoal-litestream.service'], { allowFailure: true });
 	run('systemctl', ['start', 'yoal-restore-drill.timer'], { allowFailure: true });
 	log(`Litestream replicating ${env.get('YOAL_DATA_DIR')}/yoal.db to ${env.get('R2_BUCKET')}/${bundled ? 'yoal/sqlite-v5' : 'yoal/sqlite'}`);
-}
-
-/** Whether two paths resolve to the same directory (a missing one never matches). */
-function sameDir(a: string, b: string): boolean {
-	try {
-		return realpathSync(a) === realpathSync(b);
-	} catch {
-		return false;
-	}
 }
 
 /**

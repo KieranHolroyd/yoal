@@ -44,3 +44,11 @@ export function isIngressNode(nodeId: string, ingressIds: readonly string[]): bo
 export function nodeRoles(node: IngressCandidate): string[] {
 	return parseJson<string[]>(node.rolesJson ?? null, []);
 }
+
+/**
+ * Whether the node runs a control plane. The installer's first node is the edge and may have no
+ * stored roles; it always holds the control plane (an edge cannot drop `control`).
+ */
+export function holdsControl(node: IngressCandidate): boolean {
+	return node.mode === 'edge' || nodeRoles(node).includes('control');
+}

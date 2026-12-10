@@ -423,6 +423,10 @@ export class ControlPlaneService {
 			}
 			const record = readPlatformEnv(this.ctx);
 			if (!record) return;
+			// This host wrote the record: it is a primary that restarted with new settings and has not
+			// taken the lease back yet. Its own file is newer than the record, so applying the record
+			// would undo the change that restarted it. It re-records once it holds the lease.
+			if (record.nodeId === this.#nodeId) return;
 			const change = platformEnvChange(record, process.env);
 			if (!change) return;
 			if (!this.ctx.config.platformEnvApply) {

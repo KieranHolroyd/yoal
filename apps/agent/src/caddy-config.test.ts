@@ -428,3 +428,53 @@ describe('request ids (docs/LOGS.md LP6)', () => {
 		]);
 	});
 });
+
+describe('ingress-set overlay listener', () => {
+	function servers(compiled: Json): Json {
+		return ((compiled.apps as Json).http as Json).servers as Json;
+	}
+
+	function withIngress(tls: boolean): Json {
+		const value = state();
+		value.wireguard = { mode: 'managed', address: '10.47.1.2', cidr: '10.47.0.0/22', mtu: 1420, listenPort: 51820, peers: [], routes: [], machineSubnet: null } as never;
+		return buildCaddyConfig({
+			state: value,
+			listen: tls ? [':443', '10.47.1.2:8080'] : [':8080', '10.47.1.2:8080'],
+			dataDir: '/data',
+			agentSocket: '/run/yoal-agent/agent.sock',
+			caddyAdminSocket: '/var/lib/caddy/admin.sock',
+			ingress: ingressDesiredSchema.parse({
+				trustedProxies: ['203.0.113.0/24'],
+				proxyProtocol: 'v2',
+				listeners: tls ? [':443', '10.47.1.2:8080'] : ['10.47.1.2:8080'],
+			}),
+			ingressHealthDir: '/run/yoal/health',
+			...(tls ? { tls: { email: 'ops@example.com', cloudflareApiToken: 'cf-token', subjects: ['*.example.com', 'example.com'] } } : {}),
+		});
+	}
+
+	test('with TLS the overlay listener is its own plain-HTTP server with the same routes', () => {
+		const all = servers(withIngress(true));
+		const content = all.content as Json;
+		const overlay = all.overlay as Json;
+		expect(content.listen).toEqual([':443']);
+		expect(overlay.listen).toEqual(['10.47.1.2:8080']);
+		expect(overlay.automatic_https).toEqual({ disable: true });
+		// Same routes; Caddy needs every `@id` unique across servers, so the copy's are prefixed.
+		const strip = (value: unknown): string => JSON.stringify(value).replaceAll('"@id":"overlay:', '"@id":"');
+		expect(strip(overlay.routes)).toBe(JSON.stringify(content.routes));
+		const ids = JSON.stringify(all).match(/"@id":"[^"]+"/g) ?? [];
+		expect(ids.length).toBeGreaterThan(0);
+		expect(new Set(ids).size).toBe(ids.length);
+		expect(overlay.listener_wrappers).toBeUndefined();
+		expect(overlay.tls_connection_policies).toBeUndefined();
+		// The ingress that terminated TLS is a trusted proxy, so X-Forwarded-Proto survives the hop.
+		expect(overlay.trusted_proxies).toEqual({ source: 'static', ranges: ['203.0.113.0/24', '10.47.0.0/22'] });
+	});
+
+	test('without TLS the content server keeps every listener', () => {
+		const all = servers(withIngress(false));
+		expect(all.overlay).toBeUndefined();
+		expect((all.content as Json).listen).toEqual([':8080', '10.47.1.2:8080']);
+	});
+});

@@ -1,6 +1,6 @@
 import type { DesiredState } from '@yoal/contracts';
 import { featureEnabled } from '../config.ts';
-import { nodeRoles } from '../ingress.ts';
+import { holdsControl, nodeRoles } from '../ingress.ts';
 import { DesiredStatePart } from './context.ts';
 import type { DeploymentRoutes } from './routes.ts';
 import type { EnvironmentRoutes } from './environment-routes.ts';
@@ -115,7 +115,7 @@ export class IngressState extends DesiredStatePart {
 		// `/readyz` 200 for humans but is never preferred while the primary is healthy.
 		const controlNodes = featureEnabled(this.ctx.config, 'CONTROL_STANDBY')
 			? this.state.allNodes
-					.filter((candidate) => nodeRoles(candidate).includes('control'))
+					.filter((candidate) => holdsControl(candidate))
 					.sort((a, b) => {
 						const holder = this.ctx.controlPlane.snapshot()?.lease.holderNodeId ?? null;
 						if (a.id === holder) return -1;

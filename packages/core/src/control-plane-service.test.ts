@@ -8,6 +8,7 @@ import { createCore, type Core } from './index.ts';
 import { MemoryObjectStore } from './object-store/memory.ts';
 import { CONTROL_LEASE_KEY } from './ha-lease.ts';
 import { CONTROL_EPOCH_FILE } from './control-plane-service.ts';
+import { recordPlatformEnv, type PlatformEnvChange } from './platform-env-sync.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'yoal-control-service-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -18,7 +19,13 @@ function flags(control: boolean): FeatureFlags {
 	});
 }
 
-function open(options: { control: boolean; role?: 'primary' | 'standby'; objectStore?: MemoryObjectStore; dataDir?: string }): Core {
+function open(options: {
+	control: boolean;
+	role?: 'primary' | 'standby';
+	objectStore?: MemoryObjectStore;
+	dataDir?: string;
+	platformEnvApply?: (change: PlatformEnvChange) => void;
+}): Core {
 	const opened = createDb({ path: ':memory:' });
 	return createCore({
 		db: opened.db,
@@ -36,6 +43,7 @@ function open(options: { control: boolean; role?: 'primary' | 'standby'; objectS
 			controlNodeId: 'nod_a',
 			...(options.role ? { controlRole: options.role } : {}),
 			features: flags(options.control),
+			...(options.platformEnvApply ? { platformEnvApply: options.platformEnvApply } : {}),
 			now: () => Date.now(),
 		},
 	});
@@ -53,5 +61,24 @@ describe('ControlPlaneService (W9-SPEC §4)', () => {
 		const lease = await store.readVersioned(CONTROL_LEASE_KEY);
 		expect(JSON.parse(lease.body ?? '{}').epoch).toBeGreaterThanOrEqual(6);
 		expect(JSON.parse(readFileSync(join(dataDir, CONTROL_EPOCH_FILE), 'utf8')).epoch).toBeGreaterThanOrEqual(6);
+	});
+
+	test('a restarted primary does not apply its own older settings record before it takes the lease back', async () => {
+		const applied: PlatformEnvChange[] = [];
+		const core = open({ control: true, role: 'primary', dataDir: join(dir, 'env-own'), platformEnvApply: (change) => applied.push(change) });
+		// The record this host wrote before the restart names a setting its new yoal.env no longer has.
+		recordPlatformEnv(core.ctx, { ...process.env, YOAL_FEATURE_SLO_OBJECTS: '1' }, 'nod_a');
+		await core.controlPlane.start();
+		core.controlPlane.stop();
+		expect(applied).toEqual([]);
+	});
+
+	test('a standby still applies the record another node wrote', async () => {
+		const applied: PlatformEnvChange[] = [];
+		const core = open({ control: true, role: 'standby', dataDir: join(dir, 'env-peer'), platformEnvApply: (change) => applied.push(change) });
+		recordPlatformEnv(core.ctx, { ...process.env, YOAL_FEATURE_SLO_OBJECTS: '1' }, 'nod_b');
+		await core.controlPlane.start();
+		core.controlPlane.stop();
+		expect(applied.map((change) => change.set)).toEqual([{ YOAL_FEATURE_SLO_OBJECTS: '1' }]);
 	});
 });

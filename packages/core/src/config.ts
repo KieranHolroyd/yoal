@@ -275,9 +275,8 @@ export function coreConfigFromEnv(
 		cloudflareApiToken:
 			overrides.cloudflareApiToken ??
 			(env.YOAL_CLOUDFLARE_API_TOKEN?.trim() ||
-				(env.YOAL_CLOUDFLARE_API_TOKEN_FILE
-					? readSecretFileSync(env.YOAL_CLOUDFLARE_API_TOKEN_FILE)
-					: undefined)),
+				// The installer writes `YOAL_CLOUDFLARE_TOKEN_FILE`; bootstrapped nodes the `_API_` spelling.
+				readSecretFileSync(env.YOAL_CLOUDFLARE_API_TOKEN_FILE || env.YOAL_CLOUDFLARE_TOKEN_FILE)),
 		platformUpstream: overrides.platformUpstream ?? (env.YOAL_PLATFORM_UPSTREAM?.trim() || undefined),
 		controlNodeId: overrides.controlNodeId ?? (env.YOAL_NODE_ID?.trim() || undefined),
 		dbMemberSelfFencing:
@@ -342,7 +341,8 @@ function positiveInteger(value: string | undefined, fallback: number): number {
 }
 
 /** Trimmed file contents, or undefined when unset/unreadable; for `*_FILE` secret settings. */
-function readSecretFileSync(path: string): string | undefined {
+function readSecretFileSync(path: string | undefined): string | undefined {
+	if (!path) return undefined;
 	try {
 		const value = readFileSync(path, 'utf8').trim();
 		return value || undefined;

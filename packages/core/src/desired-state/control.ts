@@ -1,6 +1,6 @@
 import type { DesiredState } from '@yoal/contracts';
 import { featureEnabled } from '../config.ts';
-import { nodeRoles } from '../ingress.ts';
+import { holdsControl } from '../ingress.ts';
 import { DesiredStatePart } from './context.ts';
 
 /**
@@ -20,7 +20,7 @@ export class ControlState extends DesiredStatePart {
 	async desired(): Promise<DesiredState['control'] | undefined> {
 		if (!featureEnabled(this.ctx.config, 'CONTROL_STANDBY')) return undefined;
 		const { allNodes } = this.state;
-		const controls = allNodes.filter((node) => nodeRoles(node).includes('control'));
+		const controls = allNodes.filter((node) => holdsControl(node));
 		if (controls.length === 0) return undefined;
 		const holder = this.ctx.controlPlane.snapshot()?.lease.holderNodeId ?? null;
 		const ordered = [...controls].sort((a, b) => {

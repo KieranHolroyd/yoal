@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -71,7 +72,9 @@ export class LegoAcmeIssuer implements CertificateIssuer {
 		if (!this.options.email.trim()) throw new Error('ACME needs an account email (YOAL_ACME_EMAIL).');
 		const dir = await mkdtemp(join(tmpdir(), 'yoal-acme-'));
 		try {
+			// lego v5 takes every option after the command; v4 read them as global flags before it.
 			const args = [
+				'run',
 				'--accept-tos',
 				'--email',
 				this.options.email,
@@ -82,7 +85,6 @@ export class LegoAcmeIssuer implements CertificateIssuer {
 			];
 			if (this.options.directory) args.push('--server', this.options.directory);
 			if (this.options.dnsProvider) args.push('--dns', this.options.dnsProvider);
-			args.push('run');
 			const result = await this.run([this.options.bin, ...args], this.options.env ?? {});
 			if (result.code !== 0)
 				throw new Error(`lego exited ${result.code} for ${host}: ${(result.stderr || result.stdout).trim().slice(0, 500)}`);
@@ -110,8 +112,9 @@ export function acmeIssuerFromEnv(
 	const credentialEnv: Record<string, string> = {};
 	// lego reads provider credentials from the environment; pass only the ones it documents.
 	if (dnsProvider === 'cloudflare') {
-		const token = env.CF_API_TOKEN?.trim() ?? env.CLOUDFLARE_DNS_API_TOKEN?.trim();
-		if (token) credentialEnv.CF_API_TOKEN = token;
+		const token = cloudflareToken(env);
+		// lego reads CF_DNS_API_TOKEN; CF_API_TOKEN is kept for wrappers that still look for it.
+		if (token) Object.assign(credentialEnv, { CF_DNS_API_TOKEN: token, CF_API_TOKEN: token });
 	}
 	return new LegoAcmeIssuer({
 		bin,
@@ -120,4 +123,27 @@ export function acmeIssuerFromEnv(
 		dnsProvider,
 		env: credentialEnv,
 	});
+}
+
+/**
+ * The DNS-01 token: an explicit lego variable first, then the platform's Cloudflare token, which
+ * the installer stores in a file (`YOAL_CLOUDFLARE_TOKEN_FILE`; bootstrapped nodes use the `_API_`
+ * spelling).
+ */
+function cloudflareToken(env: Record<string, string | undefined>): string | undefined {
+	for (const key of ['CF_DNS_API_TOKEN', 'CF_API_TOKEN', 'CLOUDFLARE_DNS_API_TOKEN', 'YOAL_CLOUDFLARE_API_TOKEN']) {
+		const value = env[key]?.trim();
+		if (value) return value;
+	}
+	for (const key of ['YOAL_CLOUDFLARE_API_TOKEN_FILE', 'YOAL_CLOUDFLARE_TOKEN_FILE']) {
+		const path = env[key]?.trim();
+		if (!path) continue;
+		try {
+			const value = readFileSync(path, 'utf8').trim();
+			if (value) return value;
+		} catch {
+			// unreadable: try the next source
+		}
+	}
+	return undefined;
 }

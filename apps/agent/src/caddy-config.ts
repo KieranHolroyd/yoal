@@ -618,6 +618,51 @@ export function compileIdentityIssuerRoutes(identity: IdentityDesired): CaddyRou
 	});
 }
 
+/**
+ * An ingress-set node's private listener (`<overlay address>:8080`) carries plain HTTP from the
+ * other ingresses (desired-state `proxyAddress`). Caddy puts TLS on every listener of a server
+ * that has TLS policies, so left in the content server it would answer those hops with `400 Client
+ * sent an HTTP request to an HTTPS server`. It gets its own server with the same routes and no
+ * automatic HTTPS. Peers on the overlay are trusted proxies there, so the X-Forwarded-Proto and
+ * client address of the ingress that terminated TLS reach the upstream.
+ */
+function splitOverlayListeners(servers: Record<string, HttpServerConfig>, options: CompileAgentConfigOptions): void {
+	const content = servers.content;
+	if (!content || !Array.isArray(content.listen)) return;
+	const privateListeners = new Set((options.ingress?.listeners ?? []).filter((address) => !/:443$/.test(address)));
+	const overlay = (content.listen as string[]).filter((address) => privateListeners.has(address));
+	if (overlay.length === 0) return;
+	content.listen = (content.listen as string[]).filter((address) => !privateListeners.has(address));
+	const wireguard = options.state.wireguard;
+	const ranges = [
+		...new Set([
+			...(options.ingress?.trustedProxies ?? []),
+			...(wireguard?.mode !== 'external' && wireguard?.cidr ? [wireguard.cidr] : []),
+		]),
+	];
+	const { listen: _listen, listener_wrappers: _wrappers, tls_connection_policies: _policies, ...rest } = content;
+	// Caddy refuses a config where two objects share an `@id` (routes and error routes alike), so
+	// the copy carries its own.
+	const copy = withIdPrefix(rest, 'overlay:') as HttpServerConfig;
+	servers.overlay = {
+		...copy,
+		listen: overlay,
+		automatic_https: { disable: true },
+		...(ranges.length > 0
+			? { trusted_proxies: { source: 'static', ranges }, client_ip_headers: ['X-Forwarded-For'], trusted_proxies_strict: 1 }
+			: {}),
+	};
+}
+
+/** A deep copy of `value` with every `@id` prefixed. */
+function withIdPrefix(value: unknown, prefix: string): unknown {
+	if (Array.isArray(value)) return value.map((item) => withIdPrefix(item, prefix));
+	if (!value || typeof value !== 'object') return value;
+	return Object.fromEntries(
+		Object.entries(value).map(([key, item]) => [key, key === '@id' && typeof item === 'string' ? `${prefix}${item}` : withIdPrefix(item, prefix)]),
+	);
+}
+
 /** Only the loopback may carry the internal gateway; a public listener would expose private S3. */
 export function isLoopbackListen(listen: string): boolean {
 	return /^(127\.0\.0\.1|\[::1\]|localhost):\d{1,5}$/.test(listen);
@@ -1057,6 +1102,8 @@ export function buildCaddyConfig(options: CompileAgentConfigOptions): Record<str
 		});
 		// Probes are not requests to a site: keep them out of the 1-minute analytics buckets.
 	}
+
+	if (apps && options.tls) splitOverlayListeners(apps.http.servers, options);
 
 	// Preserve the unix-socket admin endpoint when replacing the config; a full /load without it
 	// would let Caddy fall back to its default TCP admin listener (D7).

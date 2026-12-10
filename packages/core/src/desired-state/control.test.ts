@@ -55,4 +55,12 @@ describe('control-plane desired state (W9-SPEC §4.4)', () => {
 			],
 		});
 	});
+
+	test('an edge with no stored roles still counts as a control node', async () => {
+		const desired = await part(context({ enabled: true, holder: 'nod_a' }), [
+			{ id: 'nod_a', status: 'online', rolesJson: null as unknown as string, mode: 'edge', publicAddress: 'a.test', privateAddress: '10.0.0.1' },
+			{ id: 'nod_c', status: 'online', rolesJson: '["ingress","compute"]', mode: 'worker', publicAddress: 'c.test', privateAddress: '10.0.0.3' },
+		]).desired();
+		expect(desired?.nodes.map((entry) => entry.nodeId)).toEqual(['nod_a']);
+	});
 });
