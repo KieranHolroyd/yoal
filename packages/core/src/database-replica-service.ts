@@ -72,6 +72,7 @@ import { resolvePlacement } from './placement.ts';
 import { pickReplicaNodes, replicaFleet } from './database-replica-placement.ts';
 import { crossRegionPromotionRefusal, syncTargetRefusal } from './regions.ts';
 import { newId, parseJson, randomBytes, sha256Hex } from './util.ts';
+import { OFFLINE_AFTER_MS } from './nodes.ts';
 
 type ReplicaRow = typeof databaseReplicas.$inferSelect;
 type FailoverRow = typeof databaseFailovers.$inferSelect;
@@ -393,6 +394,7 @@ export class DatabaseReplicaService {
 			automatic: false,
 			source: options.source ?? 'manual',
 			drillId: options.drillId,
+			acceptDataLoss: input.acceptDataLoss === true,
 		});
 
 		this.ctx.audit.record({
@@ -1388,10 +1390,33 @@ export class DatabaseReplicaService {
 			.run();
 	}
 
-	/** Maintenance: a fence the old node never confirms is abandoned; nothing irreversible ran. */
+	/**
+	 * Maintenance: a fence the old node never confirms is abandoned; nothing irreversible ran.
+	 * A promotion started with acceptDataLoss whose old node has since gone silent proceeds instead,
+	 * as one started against an already-unreachable node does (`begin`): its next desired state no
+	 * longer has the primary. Without this, promoting a primary that just crashed (its node still
+	 * looked online) waits for a confirmation a dead node cannot send, then gives up.
+	 */
 	tick(now = this.ctx.now()): number {
 		let changed = 0;
 		for (const failover of this.ctx.db.select().from(databaseFailovers).where(eq(databaseFailovers.status, 'pending')).all()) {
+			const accepted = parseJson<{ acceptDataLoss?: unknown }>(failover.evidenceJson, {}).acceptDataLoss === true;
+			const fromNodeId = failover.fromNodeId;
+			const fromNode = accepted && fromNodeId ? this.ctx.db.select().from(nodes).where(eq(nodes.id, fromNodeId)).get() : undefined;
+			if (accepted && !this.nodeReachable(fromNode)) {
+				this.ctx.db
+					.update(databaseFailovers)
+					.set({
+						status: 'promoting',
+						fencedAt: now,
+						message: "The old primary's node went silent before it confirmed the fence; promoting without it (data loss was accepted).",
+					})
+					.where(eq(databaseFailovers.id, failover.id))
+					.run();
+				this.ctx.projects.bump();
+				changed += 1;
+				continue;
+			}
 			if (now - failover.startedAt < DATABASE_FENCE_TIMEOUT_MS) continue;
 			this.failFailover(
 				failover,
@@ -1521,17 +1546,18 @@ export class DatabaseReplicaService {
 		return risks;
 	}
 
+	/** Online and heard from within the platform's own offline threshold (`OFFLINE_AFTER_MS`). */
 	private nodeReachable(node: typeof nodes.$inferSelect | undefined): boolean {
 		if (!node || node.status === 'offline') return false;
 		const last = node.lastHeartbeatAt ?? 0;
-		return this.ctx.now() - last < 2 * 60_000;
+		return this.ctx.now() - last < OFFLINE_AFTER_MS;
 	}
 
 	/** Record the failover and fence the old primary (it leaves its node's desired state). */
 	private begin(
 		database: DatabaseRow,
 		replica: ReplicaRow,
-		options: { reason: string; automatic: boolean; source?: 'manual' | 'auto' | 'drill'; drillId?: string },
+		options: { reason: string; automatic: boolean; source?: 'manual' | 'auto' | 'drill'; drillId?: string; acceptDataLoss?: boolean },
 	): FailoverRow {
 		if (this.activeFailover(database.id)) throw new ConflictError(`"${database.name}" is already failing over.`);
 		if (replica.nodeId === database.nodeId) throw new ValidationError('A same-node replica cannot be promoted.');
@@ -1552,9 +1578,13 @@ export class DatabaseReplicaService {
 				reason: options.reason.slice(0, 500),
 				startedAt: now,
 				replicaId: replica.id,
-				// The drill link travels in the existing evidence column, so no migration is needed.
+				// The drill link and the data-loss acceptance travel in the existing evidence column,
+				// so no migration is needed.
 				promotionSource: options.source ?? 'manual',
-				evidenceJson: options.drillId ? JSON.stringify({ drillId: options.drillId }) : '{}',
+				evidenceJson: JSON.stringify({
+					...(options.drillId ? { drillId: options.drillId } : {}),
+					...(options.acceptDataLoss ? { acceptDataLoss: true } : {}),
+				}),
 				...(reachable ? {} : { fencedAt: now }),
 			})
 			.run();

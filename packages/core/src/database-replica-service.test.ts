@@ -12,6 +12,7 @@ import { buildPrincipal } from './orgs.ts';
 import { createCore, type Core } from './index.ts';
 import { LocalObjectStore } from './object-store.ts';
 import { DATABASE_FENCE_TIMEOUT_MS } from './database-replica-service.ts';
+import { OFFLINE_AFTER_MS } from './nodes.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'yoal-db-replicas-'));
 const opened = createDb({ path: ':memory:' });
@@ -171,6 +172,36 @@ describe('promotion', () => {
 		clock += DATABASE_FENCE_TIMEOUT_MS + 1;
 		expect(core.databaseReplicas.tick()).toBe(1);
 		expect(core.databaseReplicas.failovers(owner, 'slow-fence')[0]!.stage).toBe('failed');
+		for (const node of [edge, primary, second, third]) beat(node);
+	});
+
+	test('a primary that crashed just before the promotion is fenced once its node goes silent, if data loss was accepted', async () => {
+		const db = core.databases.create(owner, { name: 'crashed', placement: primary.nodeId });
+		const replica = core.databaseReplicas.add(owner, 'crashed', { node: third.nodeId });
+		report(primary, db.id, [slotSample(replica.slot!)]);
+		const careful = core.databases.create(owner, { name: 'careful', placement: primary.nodeId });
+		const carefulReplica = core.databaseReplicas.add(owner, 'careful', { node: third.nodeId });
+		report(primary, careful.id, [slotSample(carefulReplica.slot!)]);
+		// The node still looks online, so both promotions wait for it to confirm the fence.
+		await core.databaseReplicas.promote(owner, 'crashed', replica.id, { confirm: true, acceptDataLoss: true });
+		await core.databaseReplicas.promote(owner, 'careful', carefulReplica.id, { confirm: true });
+		expect(core.databaseReplicas.failovers(owner, 'crashed')[0]!.stage).toBe('fencing');
+		expect(core.databaseReplicas.tick()).toBe(0);
+
+		// It never heartbeats again. The accepted one proceeds; the other still waits for its timeout.
+		clock += OFFLINE_AFTER_MS + 1;
+		for (const node of [edge, second, third]) beat(node);
+		expect(core.databaseReplicas.tick()).toBe(1);
+		expect(core.databaseReplicas.failovers(owner, 'crashed')[0]).toMatchObject({
+			stage: 'promoting',
+			message: expect.stringContaining('went silent'),
+		});
+		expect(core.databaseReplicas.failovers(owner, 'careful')[0]!.stage).toBe('fencing');
+		expect((await core.nodes.desiredState(primary.token)).workloads.some((item) => item.id === db.id)).toBe(false);
+		clock += DATABASE_FENCE_TIMEOUT_MS + 1;
+		for (const node of [edge, second, third]) beat(node);
+		expect(core.databaseReplicas.tick()).toBe(1);
+		expect(core.databaseReplicas.failovers(owner, 'careful')[0]!.stage).toBe('failed');
 		for (const node of [edge, primary, second, third]) beat(node);
 	});
 });

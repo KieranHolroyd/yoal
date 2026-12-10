@@ -427,6 +427,8 @@ The promotion is refused unless the replica is streaming, within 64 MB and 60 se
 
 Over REST, send `POST /api/v1/databases/main/replicas/{id}/promote` with `{"confirm": true}` and the `If-Match` header set to the database's `primaryGeneration` from `GET …/replicas`. A different generation returns 412. The response describes the promotion, which goes from `fencing` to `promoting`, `repointing` and `completed`, or `failed`.
 
+In `fencing`, Yoal waits for the old primary's node to confirm that it stopped the primary. If the node does not confirm within 10 minutes, the promotion fails and the old primary restarts. One exception applies when the promotion was started with `--accept-data-loss` and the node goes silent for 30 seconds before it confirms, for example because it crashed just before you promoted. In that case the promotion goes on without the confirmation, just as it would have if the node had already been offline.
+
 > [!WARNING]
 > Promote with `--accept-data-loss` only once you are sure the old primary is down. Yoal cannot stop a primary on a node it cannot reach, and an app on that node keeps writing to it until the node checks in again.
 
