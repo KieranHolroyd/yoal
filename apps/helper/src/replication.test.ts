@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+	MEMBER_STATUS_SQL,
 	REPLICATION_STATUS_SQL,
 	assertPrimaryDatabaseId,
 	assertReplicaWorkloadId,
@@ -16,6 +17,7 @@ import {
 	SystemdDriver,
 	spawnRunner,
 	type CommandRunOptions,
+	type PostgresProbe,
 	type CommandRunner,
 	type RunResult,
 } from './systemd.ts';
@@ -68,7 +70,7 @@ class ReplicationRunner implements CommandRunner {
 	}
 }
 
-async function driverFixture() {
+async function driverFixture(options: { postgresProbe?: PostgresProbe } = {}) {
 	const root = await fs.mkdtemp(join(tmpdir(), 'yoal-helper-replication-'));
 	directories.push(root);
 	const runtimeDir = join(root, 'run');
@@ -82,6 +84,7 @@ async function driverFixture() {
 		chown: async () => undefined,
 		unitDir: join(root, 'units'),
 		quadletDir: join(root, 'quadlet'),
+		...(options.postgresProbe ? { postgresProbe: options.postgresProbe } : {}),
 		runtimeDir,
 		stateDir,
 		replicationDir,
@@ -94,7 +97,7 @@ async function driverFixture() {
 		await fs.mkdir(join(runtimeDir, id), { recursive: true });
 		await fs.writeFile(join(runtimeDir, id, 'env'), 'POSTGRES_USER=orders\nPOSTGRES_DB=orders\nPOSTGRES_PASSWORD=owner-secret\n');
 	};
-	return { root, runtimeDir, stateDir, replicationDir, runner, driver, envFor };
+	return { root, runtimeDir, stateDir, replicationDir, quadletDir: join(root, 'quadlet'), runner, driver, envFor };
 }
 
 describe('probe timeouts', () => {
@@ -124,6 +127,30 @@ describe('probe timeouts', () => {
 		const psql = f.runner.calls.filter((call) => call.argv.includes('psql'));
 		expect(psql).toHaveLength(2);
 		for (const call of psql) expect(call.options?.timeoutMs).toBe(DATABASE_PROBE_TIMEOUT_MS);
+	});
+
+	test('a container that publishes its port is probed over loopback TCP, never through podman exec', async () => {
+		const probes: Array<{ port: number; user: string; database: string; sql: string; timeoutMs: number }> = [];
+		const f = await driverFixture({
+			postgresProbe: async (target, sql, timeoutMs) => {
+				probes.push({ port: target.port, user: target.user, database: target.database, sql, timeoutMs });
+				return sql === MEMBER_STATUS_SQL
+					? '{"inRecovery":true,"lsn":"0/5000060","streaming":true,"readOnly":false}'
+					: '[]';
+			},
+		});
+		await f.envFor(REPLICA);
+		await f.envFor(PRIMARY);
+		await fs.mkdir(f.quadletDir, { recursive: true });
+		for (const [id, port] of [[REPLICA, 15435], [PRIMARY, 15432]] as const)
+			await fs.writeFile(join(f.quadletDir, `yoal-workload-${id}.container`), `[Container]\nImage=postgres:17\nPublishPort=127.0.0.1:${port}:5432\n`);
+		expect(await f.driver.memberStatus(REPLICA)).toEqual({ inRecovery: true, lsn: '0/5000060', streaming: true, readOnly: false });
+		expect(await f.driver.replicationStatus(PRIMARY)).toEqual({ slots: [] });
+		expect(probes.map((probe) => [probe.port, probe.user, probe.database, probe.timeoutMs])).toEqual([
+			[15435, 'orders', 'orders', DATABASE_PROBE_TIMEOUT_MS],
+			[15432, 'orders', 'orders', DATABASE_PROBE_TIMEOUT_MS],
+		]);
+		expect(f.runner.calls.some((call) => call.argv.includes('exec'))).toBe(false);
 	});
 });
 

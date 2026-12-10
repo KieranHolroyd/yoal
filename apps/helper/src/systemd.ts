@@ -360,8 +360,60 @@ export interface SliceOptions {
 	cpuWeight?: number;
 }
 
+/** Where a database's published loopback port answers, and as whom (`probePostgres`). */
+export interface PostgresProbeTarget {
+	port: number;
+	user: string;
+	password: string;
+	database: string;
+}
+
+/**
+ * Run one single-value query over TCP and return the value as text. The default uses Bun's own
+ * Postgres client; tests inject one.
+ */
+export type PostgresProbe = (target: PostgresProbeTarget, sql: string, timeoutMs: number) => Promise<string>;
+
+/**
+ * Query the database through its published `127.0.0.1` port with `sslmode=require`, the way a
+ * process app connects. No `podman exec`: a probe killed by a helper restart cannot leave a
+ * podman container lock held and wedge every later exec into that container.
+ */
+export const tcpPostgresProbe: PostgresProbe = async (target, sql, timeoutMs) => {
+	const { SQL } = await import('bun');
+	const client = new SQL({
+		hostname: '127.0.0.1',
+		port: target.port,
+		username: target.user,
+		password: target.password,
+		database: target.database,
+		// The node's own self-signed server certificate on loopback: encrypted, not verified, as
+		// `sslmode=require` does for the apps.
+		tls: { rejectUnauthorized: false },
+		max: 1,
+		connectionTimeout: Math.max(1, Math.ceil(timeoutMs / 1000)),
+		idleTimeout: 1,
+	});
+	let timer: ReturnType<typeof setTimeout> | null = null;
+	try {
+		const rows = (await Promise.race([
+			client.unsafe(sql),
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs);
+			}),
+		])) as Array<Record<string, unknown>>;
+		const value = rows[0] ? Object.values(rows[0])[0] : null;
+		return value === null || value === undefined ? '' : typeof value === 'string' ? value : JSON.stringify(value);
+	} finally {
+		if (timer) clearTimeout(timer);
+		await client.close({ timeout: 0 }).catch(() => undefined);
+	}
+};
+
 export interface SystemdDriverOptions {
 	runner: CommandRunner;
+	/** Single-value status queries over the database's loopback port (`tcpPostgresProbe`). */
+	postgresProbe?: PostgresProbe;
 	/** Where generated units live, normally /etc/systemd/system. */
 	unitDir: string;
 	/** Quadlet source directory, normally /etc/containers/systemd. Defaults to `unitDir` (tests). */
@@ -453,6 +505,7 @@ export class SystemdDriver {
 	private readonly runner: CommandRunner;
 	private readonly unitDir: string;
 	private readonly quadletDir: string;
+	private readonly postgresProbe: PostgresProbe;
 	private readonly registriesConfDir: string;
 	private readonly rootAuthFile: string;
 	private readonly runtimeDir: string;
@@ -490,6 +543,7 @@ export class SystemdDriver {
 
 	constructor(options: SystemdDriverOptions) {
 		this.runner = options.runner;
+		this.postgresProbe = options.postgresProbe ?? tcpPostgresProbe;
 		this.restorePollMs = options.restorePollMs ?? 1_000;
 		this.unitDir = assertAbsolutePath(options.unitDir, 'unitDir');
 		this.quadletDir = assertAbsolutePath(options.quadletDir ?? options.unitDir, 'quadletDir');
@@ -1559,13 +1613,7 @@ export class SystemdDriver {
 	async replicationStatus(id: string): Promise<{ slots: ReplicationSlotStatus[] }> {
 		const databaseId = assertPrimaryDatabaseId(id);
 		const env = await this.readPostgresEnv(databaseId);
-		const result = await this.runner.run(this.psqlArgs(databaseId, env, ['-tA', '-c', REPLICATION_STATUS_SQL]), {
-			env: { PGPASSWORD: env.password },
-			timeoutMs: DATABASE_PROBE_TIMEOUT_MS,
-		});
-		if (result.code !== 0)
-			throw new Error(`replication status failed (${result.code}): ${result.stderr.trim().slice(0, 500) || 'no detail'}`);
-		return { slots: parseReplicationStatus(result.stdout) };
+		return { slots: parseReplicationStatus(await this.statusQuery(databaseId, env, REPLICATION_STATUS_SQL, 'replication status')) };
 	}
 
 	/**
@@ -1731,13 +1779,41 @@ export class SystemdDriver {
 		// A replica workload (`db_dbr_…`) answers the same probe; role discovery asks both kinds.
 		const databaseId = assertDatabaseId(id, 'database id');
 		const env = await this.readPostgresEnv(databaseId);
-		const result = await this.runner.run(this.psqlArgs(databaseId, env, ['-tA', '-c', MEMBER_STATUS_SQL]), {
+		return parseMemberStatus(await this.statusQuery(databaseId, env, MEMBER_STATUS_SQL, 'member status'));
+	}
+
+	/**
+	 * A periodic single-value status query. Over the published loopback port when the container
+	 * unit has one (every managed Postgres does), else `podman exec … psql` as before. The agent asks
+	 * every couple of seconds, so this path must never hold a podman lock a restart can strand.
+	 */
+	private async statusQuery(id: string, env: DatabaseEnv, sql: string, label: string): Promise<string> {
+		const port = await this.publishedPostgresPort(id);
+		if (port !== null) {
+			try {
+				return await this.postgresProbe(
+					{ port, user: env.user, password: env.password, database: env.database },
+					sql,
+					DATABASE_PROBE_TIMEOUT_MS,
+				);
+			} catch (error) {
+				throw new Error(`${label} failed: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
+		const result = await this.runner.run(this.psqlArgs(id, env, ['-tA', '-c', sql]), {
 			env: { PGPASSWORD: env.password },
 			timeoutMs: DATABASE_PROBE_TIMEOUT_MS,
 		});
-		if (result.code !== 0)
-			throw new Error(`member status failed (${result.code}): ${result.stderr.trim().slice(0, 500) || 'no detail'}`);
-		return parseMemberStatus(result.stdout);
+		if (result.code !== 0) throw new Error(`${label} failed (${result.code}): ${result.stderr.trim().slice(0, 500) || 'no detail'}`);
+		return result.stdout;
+	}
+
+	/** The host port a database container publishes on `127.0.0.1` for 5432, from its quadlet. */
+	private async publishedPostgresPort(id: string): Promise<number | null> {
+		const unit = await fs.readFile(join(this.quadletDir, containerUnitName(id)), 'utf8').catch(() => null);
+		const match = unit ? /^PublishPort=127\.0\.0\.1:(\d+):5432$/m.exec(unit) : null;
+		const port = match ? Number(match[1]) : NaN;
+		return Number.isInteger(port) && port > 0 && port < 65_536 ? port : null;
 	}
 
 	async #writeToggle(id: string, sql: string, label: string): Promise<void> {
