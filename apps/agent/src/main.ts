@@ -1783,13 +1783,19 @@ class AgentRuntime {
 		});
 	}
 
-	/** The certificate this node's Caddy serves, cached for a minute. Null when TLS is off. */
+	/**
+	 * The certificate this node's Caddy serves, cached for a minute. Null when TLS is off. TLS is on
+	 * when agent.env says so or, on an ingress-set worker, when desired state does (the same rule
+	 * the Caddy render uses); a worker's agent.env has no TLS, so its probe defaults to :443.
+	 */
 	private async servedCertificateFingerprint(): Promise<string | null> {
-		if (!this.config.certProbe || !this.config.tls) return null;
+		const tls = this.config.tls || Boolean(this.desired?.ingress?.tls);
+		const probe = this.config.certProbe ?? (tls && !this.config.certProbeOff ? { host: '127.0.0.1', port: 443 } : null);
+		if (!probe || !tls) return null;
 		const now = Date.now();
 		if (this.fingerprintRead && now - this.fingerprintRead.at < 60_000) return this.fingerprintRead.value;
 		const servername = this.desired ? this.contentDomain(this.desired) : this.config.contentDomain;
-		const leaf = servername ? await tlsCertFingerprint(this.config.certProbe, servername) : null;
+		const leaf = servername ? await tlsCertFingerprint(probe, servername) : null;
 		const value = loadedCertificateFingerprint(leaf, {
 			fleet: this.certificateDelivery.fingerprint(),
 			fingerprints: this.certificateDelivery.fingerprints(),

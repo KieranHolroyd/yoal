@@ -1046,6 +1046,18 @@ export function buildCaddyConfig(options: CompileAgentConfigOptions): Record<str
 			certificates.automate = (certificates.automate as string[]).filter(
 				(name) => !options.certificateManager!.subjects.includes(normalizeHost(name)),
 			);
+		// Automatic HTTPS would still manage the routes' hosts itself and load any certificate it
+		// issued before (storage outlives the switch to shared mode). A cached certificate wins over
+		// `get_certificate`, so such a node kept serving its own pair, never matched the fleet
+		// fingerprint and stayed out of rotation. Skipping them leaves every handshake to the manager.
+		const content = apps.http.servers.content;
+		if (content) {
+			const automatic = (content.automatic_https ?? {}) as { skip_certificates?: string[] };
+			content.automatic_https = {
+				...automatic,
+				skip_certificates: [...new Set([...(automatic.skip_certificates ?? []), ...options.certificateManager.subjects])],
+			};
+		}
 	}
 
 	// H20 item 2: every ingress forwards a challenge that lands on it to the current lease holder

@@ -172,6 +172,9 @@ describe('buildCaddyConfig', () => {
 		expect(named.length).toBe(new Set(named).size);
 		// No policy without subjects either: that would be Caddy's catch-all.
 		expect(policies.every((policy) => Array.isArray(policy.subjects) && (policy.subjects as string[]).length > 0)).toBe(true);
+		// Automatic HTTPS leaves the manager's hosts alone, so a certificate this node issued before
+		// shared mode cannot sit in Caddy's cache and win over the delivered pair.
+		expect(server(withShared).automatic_https).toEqual({ skip_certificates: ['*.example.com', 'example.com', 'public.example.com'] });
 
 		// A host the manager does not cover keeps its own ACME policy.
 		const partial = buildCaddyConfig({
