@@ -42,7 +42,7 @@ import { startAnalyticsSink, type AnalyticsSink } from './analytics-sink.ts';
 import { CaddyAdmin } from './caddy.ts';
 import { CertProbe, certProbeTargets, tlsCertReader, tlsCertFingerprint } from './certs.ts';
 import { CERTIFICATE_REFRESH_MS, CertificateDelivery } from './certificates.ts';
-import { ingressHealth, ingressHealthWord } from './ingress-health.ts';
+import { ingressHealth, ingressHealthWord, loadedCertificateFingerprint } from './ingress-health.ts';
 import { LameDuck } from './lame-duck.ts';
 import { OfflineDrill } from './offline-drill.ts';
 import { buildCaddyConfig, isProductionRoute, tlsSubjects } from './caddy-config.ts';
@@ -1789,7 +1789,11 @@ class AgentRuntime {
 		const now = Date.now();
 		if (this.fingerprintRead && now - this.fingerprintRead.at < 60_000) return this.fingerprintRead.value;
 		const servername = this.desired ? this.contentDomain(this.desired) : this.config.contentDomain;
-		const value = servername ? await tlsCertFingerprint(this.config.certProbe, servername) : null;
+		const leaf = servername ? await tlsCertFingerprint(this.config.certProbe, servername) : null;
+		const value = loadedCertificateFingerprint(leaf, {
+			fleet: this.certificateDelivery.fingerprint(),
+			fingerprints: this.certificateDelivery.fingerprints(),
+		});
 		this.fingerprintRead = { value, at: now };
 		return value;
 	}

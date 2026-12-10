@@ -84,6 +84,11 @@ export class CertificateDelivery {
 		);
 	}
 
+	/** The per-pair SHA-256 fingerprints of the delivered certificates. */
+	fingerprints(): string[] {
+		return this.activation?.certificates.map((entry) => entry.fingerprint) ?? [];
+	}
+
 	/** What Caddy's `get_certificate` policy needs, or null for today's per-node issuance. */
 	manager(): { url: string; subjects: string[] } | null {
 		if (!this.activation || this.activation.certificates.length === 0) return null;

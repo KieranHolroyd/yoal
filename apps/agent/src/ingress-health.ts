@@ -65,6 +65,21 @@ export function ingressHealth(input: IngressHealthInput): IngressHealth {
 	return { status: 'ok', reason: null, ...versions };
 }
 
+/**
+ * The fingerprint to compare with desired state's. With shared certificates (H20) the control plane
+ * sends the fleet fingerprint, a digest over every delivered pair, while a TLS probe reads one leaf.
+ * A node that serves one of the pairs it was delivered reports the set's fingerprint; one serving
+ * anything else (its own ACME certificate, a stale pair) reports the leaf, which never matches.
+ */
+export function loadedCertificateFingerprint(
+	leaf: string | null,
+	delivered: { fleet: string | null; fingerprints: readonly string[] },
+): string | null {
+	const served = normalizeFingerprint(leaf);
+	if (served === null || delivered.fleet === null) return served;
+	return delivered.fingerprints.some((fingerprint) => normalizeFingerprint(fingerprint) === served) ? delivered.fleet : served;
+}
+
 /** The one word the endpoint returns for a decision. */
 export function ingressHealthWord(health: IngressHealth): IngressHealthWord {
 	if (health.status === 'draining') return ingressHealthWords.draining;
