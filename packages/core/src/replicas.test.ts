@@ -56,3 +56,19 @@ describe('replica planner', () => {
 		expect(fewer.ok && fewer.plan.assignments.map((item) => item.index)).toEqual([0]);
 	});
 });
+
+describe('replica planner refusals', () => {
+	test('nodes the caller left out are named with their reason', () => {
+		const decision = planReplicas({
+			count: 2,
+			memoryMb: 128,
+			spread: 'node',
+			candidates: [node('a', 'z1', 1024)],
+			excluded: [{ nodeId: 'b', name: 'b', reason: 'port 3000 is used by "web"' }],
+		});
+		expect(decision.ok).toBe(false);
+		if (decision.ok) return;
+		expect(decision.message).toContain('b: port 3000 is used by "web"');
+		expect(decision.refusals.map((row) => row.nodeId)).toEqual(['b', 'a']);
+	});
+});

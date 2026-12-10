@@ -48,6 +48,12 @@ export interface ReplicaRequest {
 	 * On, `spread: region` never puts two copies in one region (and so never in one zone).
 	 */
 	regions?: boolean;
+	/**
+	 * Nodes the caller left out of `candidates` before planning, with why (a port another app holds,
+	 * a runtime the node lacks, a placement rule). They are reported with the refusals, so a refused
+	 * plan names them instead of reading as if no node were online.
+	 */
+	excluded?: ReplicaRefusal[];
 }
 
 export type ReplicaDecision =
@@ -70,6 +76,7 @@ export function planReplicas(request: ReplicaRequest): ReplicaDecision {
 	const refusals: ReplicaRefusal[] = candidates
 		.filter((candidate) => candidate.status !== 'online')
 		.map((candidate) => ({ nodeId: candidate.id, name: candidate.name, reason: `node is ${candidate.status}` }));
+	refusals.push(...(request.excluded ?? []));
 	const reason = request.reason ?? 'deploy';
 	const assignments: WorkloadReplica[] = [];
 	const copiesOn = new Map<string, number>();

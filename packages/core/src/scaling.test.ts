@@ -181,3 +181,14 @@ describe('automatic rollback', () => {
 		expect(f.copies('web').every((copy) => copy.status === 'running')).toBe(true);
 	});
 });
+
+describe('placement refusals', () => {
+	test('a set refused because another app holds its port on every node names that app, not "no node is online"', async () => {
+		const f = fleet(['a', 'b', 'c']);
+		await f.app('first', { replicas: 3, socketActivation: false });
+		expect(f.copies('first')).toHaveLength(3);
+		const refused = f.app('second', { replicas: 3, socketActivation: false });
+		await expect(refused).rejects.toThrow('is already used by "first"');
+		await expect(refused).rejects.not.toThrow('no node is online');
+	});
+});

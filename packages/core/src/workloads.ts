@@ -49,6 +49,7 @@ import {
 	type WorkloadVariables,
 	type WorkloadView,
 	type WorkloadReplica,
+	type ReplicaRefusal,
 } from '@yoal/contracts';
 import { featureEnabled } from './config.ts';
 import { assertReleasePhaseSpec } from './release-phase-gate.ts';
@@ -278,7 +279,7 @@ export class WorkloadService {
 				stack: mode === 'stack',
 				reason: 'deploy',
 				existing: existing ? this.copyPlacements(existing) : [],
-				candidates: this.copyCandidates(project, spec, existing?.id),
+				...this.copyCandidateSet(project, spec, existing?.id),
 			});
 			if (!planned.ok) throw new ValidationError(planned.message, planned.refusals);
 			replicas = planned.plan.assignments;
@@ -865,17 +866,40 @@ export class WorkloadService {
 
 	/** Nodes that may hold a copy of this app: compute nodes that match its placement and can run it. */
 	private copyCandidates(project: ProjectRow, spec: WorkloadSpec, excludeWorkloadId?: string) {
+		return this.copyCandidateSet(project, spec, excludeWorkloadId).candidates;
+	}
+
+	/**
+	 * `copyCandidates` plus every online compute node it left out and why, for `planReplicas`'
+	 * `excluded`: a refused deploy then names the port, runtime or placement rule that blocked each
+	 * node rather than "no node is online".
+	 */
+	private copyCandidateSet(project: ProjectRow, spec: WorkloadSpec, excludeWorkloadId?: string) {
 		const all = this.candidates({ excludeWorkloadId });
 		const placementSpec = placementSpecFor(project);
 		const matching = placementSpec ? matchingPlacementSpec(all, placementSpec) : all;
+		const matched = new Set(matching.map((candidate) => candidate.id));
 		const gateway = this.gatewayCrossNode(project, spec);
-		return this.replicaCandidates(
-			matching.filter(
-				(candidate) =>
-					this.canHost(candidate.id, spec, project.id) &&
-					(!gateway || this.nodeHasCapability(candidate.id, ENDPOINTS_GATEWAY_CAPABILITY)),
-			),
+		// Only online compute nodes are worth naming: the planner reports offline ones itself, and a
+		// node without the compute role never runs apps.
+		const reportable = new Set(
+			this.replicaCandidates(all)
+				.filter((candidate) => candidate.status === 'online')
+				.map((candidate) => candidate.id),
 		);
+		const excluded: ReplicaRefusal[] = [];
+		const refuse = (candidate: PlacementCandidate, reason: string) => {
+			if (reportable.has(candidate.id)) excluded.push({ nodeId: candidate.id, name: candidate.name, reason });
+		};
+		for (const candidate of all) if (!matched.has(candidate.id)) refuse(candidate, "outside the project's placement rule");
+		const kept = matching.filter((candidate) => {
+			const blocker =
+				this.hostBlocker(candidate.id, spec, project.id, candidate.name) ??
+				(gateway && !this.nodeHasCapability(candidate.id, ENDPOINTS_GATEWAY_CAPABILITY) ? 'its agent has no endpoint gateway' : null);
+			if (blocker) refuse(candidate, blocker);
+			return blocker === null;
+		});
+		return { candidates: this.replicaCandidates(kept), excluded };
 	}
 
 	/** A deployment a copy can still run: active, with its release and the spec it was made with. */
@@ -1393,19 +1417,27 @@ export class WorkloadService {
 
 	/** Can this node run the workload at all (a functions host, a Node.js runtime)? */
 	private canHost(nodeId: string, spec: WorkloadSpec, projectId?: string): boolean {
+		return this.hostBlocker(nodeId, spec, projectId) === null;
+	}
+
+	/** Why this node cannot run the workload, or null when it can (`canHost`). */
+	private hostBlocker(nodeId: string, spec: WorkloadSpec, projectId?: string, nodeName?: string): string | null {
 		// A node where another app holds this one's port can never take it (D225).
-		if (projectId && nodePortConflict(this.ctx, projectId, spec, nodeId)) return false;
+		if (projectId) {
+			const conflict = nodePortConflict(this.ctx, projectId, spec, nodeId, nodeName);
+			if (conflict) return conflict;
+		}
 		// With the gateway on, a container needs the node's forwarder and CA: an agent that does not
 		// declare the capability cannot host one, wherever the move was planned (H24, mixed versions).
 		if (spec.runtime === 'container' && featureEnabled(this.ctx.config, 'ENDPOINTS_GATEWAY')) {
-			if (!this.nodeHasCapability(nodeId, ENDPOINTS_GATEWAY_CAPABILITY)) return false;
+			if (!this.nodeHasCapability(nodeId, ENDPOINTS_GATEWAY_CAPABILITY)) return 'its agent has no endpoint gateway';
 		}
 		try {
 			if (spec.runtime === 'function') this.assertFunctionTarget(nodeId, Boolean(spec.function && functionIsPython(spec.function)));
 			if (spec.runtime === 'process' && spec.engine === 'node') this.assertNodeEngineTarget(nodeId);
-			return true;
-		} catch {
-			return false;
+			return null;
+		} catch (error) {
+			return error instanceof Error ? error.message : 'it cannot run this runtime';
 		}
 	}
 
@@ -2407,7 +2439,7 @@ export class WorkloadService {
 						stack: mode === 'stack',
 						reason: 'scale',
 						existing: this.copyPlacements(workload),
-						candidates: this.copyCandidates(project, next, workload.id),
+						...this.copyCandidateSet(project, next, workload.id),
 					});
 				let planned = plan(replicas);
 				if (!planned.ok && options.partial && planned.placeable > from) {
