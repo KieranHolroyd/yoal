@@ -368,26 +368,36 @@ export function parseBarrierLsn(stdout: string): string {
 	return last;
 }
 
-/** Stop accepting writes without stopping Postgres, and wait for in-flight transactions to end. */
-export function renderStopWritesSql(): string {
-	// `ALTER SYSTEM` only writes the file: the reload must be verified before the wait, and the wait
-	// must precede the LSN sample, or a transaction that began earlier commits after the sample and
-	// the promotion loses it (W10 review blocker 4).
+/**
+ * Set (or clear) read-only for every session and signal the reload. A backend applies a reload
+ * between its commands, never inside a running statement: a `DO` loop that waits for
+ * `current_setting` to change after its own `pg_reload_conf()` never sees it (checked on
+ * PostgreSQL 17), which made every fence and switchover drain fail. The caller confirms with
+ * `READ_ONLY_SETTING_SQL` from a later command instead.
+ */
+export function renderReadOnlySql(on: boolean): string {
 	return [
-		`ALTER SYSTEM SET default_transaction_read_only = on;`,
+		on ? `ALTER SYSTEM SET default_transaction_read_only = on;` : `ALTER SYSTEM RESET default_transaction_read_only;`,
+		`SELECT pg_reload_conf();`,
+		'',
+	].join('\n');
+}
+
+/** The reloaded read-only flag, read by a command after `renderReadOnlySql`: `on` or `off`. */
+export const READ_ONLY_SETTING_SQL = 'SHOW default_transaction_read_only';
+
+/**
+ * With read-only confirmed, wait for transactions already in flight to end. The wait must precede
+ * the LSN sample, or a transaction that began earlier commits after the sample and the promotion
+ * loses it (W10 review blocker 4). `pg_stat_activity` is live, so this loop does see them finish.
+ */
+export function renderWaitInFlightSql(): string {
+	return [
 		`DO $$
 DECLARE
   deadline timestamptz := clock_timestamp() + interval '20 seconds';
   busy integer;
 BEGIN
-  PERFORM pg_reload_conf();
-  LOOP
-    EXIT WHEN current_setting('default_transaction_read_only') = 'on';
-    IF clock_timestamp() > deadline THEN
-      RAISE EXCEPTION 'default_transaction_read_only did not take effect';
-    END IF;
-    PERFORM pg_sleep(0.1);
-  END LOOP;
   LOOP
     SELECT count(*) INTO busy FROM pg_stat_activity
       WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()
@@ -395,27 +405,6 @@ BEGIN
     EXIT WHEN busy = 0;
     IF clock_timestamp() > deadline THEN
       RAISE EXCEPTION 'in-flight transactions did not finish before the switchover (% still active)', busy;
-    END IF;
-    PERFORM pg_sleep(0.1);
-  END LOOP;
-END $$;`,
-		'',
-	].join('\n');
-}
-
-/** Resume writes after a refused switchover, and prove read-only is actually off. */
-export function renderResumeWritesSql(): string {
-	return [
-		`ALTER SYSTEM RESET default_transaction_read_only;`,
-		`DO $$
-DECLARE
-  deadline timestamptz := clock_timestamp() + interval '10 seconds';
-BEGIN
-  PERFORM pg_reload_conf();
-  LOOP
-    EXIT WHEN current_setting('default_transaction_read_only') = 'off';
-    IF clock_timestamp() > deadline THEN
-      RAISE EXCEPTION 'default_transaction_read_only did not clear; the database is still read-only';
     END IF;
     PERFORM pg_sleep(0.1);
   END LOOP;

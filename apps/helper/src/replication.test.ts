@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+	READ_ONLY_SETTING_SQL,
 	MEMBER_STATUS_SQL,
 	REPLICATION_STATUS_SQL,
 	assertPrimaryDatabaseId,
@@ -70,7 +71,7 @@ class ReplicationRunner implements CommandRunner {
 	}
 }
 
-async function driverFixture(options: { postgresProbe?: PostgresProbe } = {}) {
+async function driverFixture(options: { postgresProbe?: PostgresProbe; readOnlyConfirmMs?: number } = {}) {
 	const root = await fs.mkdtemp(join(tmpdir(), 'yoal-helper-replication-'));
 	directories.push(root);
 	const runtimeDir = join(root, 'run');
@@ -85,6 +86,7 @@ async function driverFixture(options: { postgresProbe?: PostgresProbe } = {}) {
 		unitDir: join(root, 'units'),
 		quadletDir: join(root, 'quadlet'),
 		...(options.postgresProbe ? { postgresProbe: options.postgresProbe } : {}),
+		...(options.readOnlyConfirmMs !== undefined ? { readOnlyConfirmMs: options.readOnlyConfirmMs } : {}),
 		runtimeDir,
 		stateDir,
 		replicationDir,
@@ -151,6 +153,49 @@ describe('probe timeouts', () => {
 			[15432, 'orders', 'orders', DATABASE_PROBE_TIMEOUT_MS],
 		]);
 		expect(f.runner.calls.some((call) => call.argv.includes('exec'))).toBe(false);
+	});
+});
+
+describe('read-only fence and switchover drain', () => {
+	async function fixture(answers: string[], readOnlyConfirmMs = 2_000) {
+		const shown: string[] = [];
+		const f = await driverFixture({
+			readOnlyConfirmMs,
+			postgresProbe: async (_target, sql) => {
+				shown.push(sql);
+				return answers.length > 1 ? answers.shift()! : answers[0]!;
+			},
+		});
+		await f.envFor(PRIMARY);
+		await fs.mkdir(f.quadletDir, { recursive: true });
+		await fs.writeFile(join(f.quadletDir, `yoal-workload-${PRIMARY}.container`), '[Container]\nImage=postgres:17\nPublishPort=127.0.0.1:15432:5432\n');
+		const scripts = () => f.runner.calls.filter((call) => call.argv.includes('psql') && call.options?.stdin).map((call) => call.options!.stdin!);
+		return { f, shown, scripts };
+	}
+
+	test('the flag is confirmed from later commands, never inside the script that reloads it', async () => {
+		// The reload lands a moment after pg_reload_conf(): the first reads still see the old value.
+		const { f, shown, scripts } = await fixture(['off', 'off', 'on']);
+		await f.driver.writesStop(PRIMARY);
+		const [setScript, waitScript] = scripts();
+		expect(setScript).toContain('ALTER SYSTEM SET default_transaction_read_only = on;');
+		expect(setScript).toContain('SELECT pg_reload_conf();');
+		expect(setScript).not.toContain('current_setting');
+		expect(waitScript).toContain('pg_stat_activity');
+		expect(shown).toEqual([READ_ONLY_SETTING_SQL, READ_ONLY_SETTING_SQL, READ_ONLY_SETTING_SQL]);
+	});
+
+	test('a flag that never lands fails the fence with what the database still says', async () => {
+		const { f, scripts } = await fixture(['off'], 300);
+		await expect(f.driver.fenceWorkload(PRIMARY, 'readonly')).rejects.toThrow(/still off, not on/);
+		// It never waits on in-flight transactions for a fence that did not take.
+		expect(scripts()).toHaveLength(1);
+	});
+
+	test('resume clears the flag and confirms it is off', async () => {
+		const { f, scripts } = await fixture(['on', 'off']);
+		await f.driver.writesResume(PRIMARY);
+		expect(scripts()).toEqual([expect.stringContaining('ALTER SYSTEM RESET default_transaction_read_only;')]);
 	});
 });
 

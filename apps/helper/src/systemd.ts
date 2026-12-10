@@ -92,8 +92,9 @@ import {
 	renderReplicaStartScript,
 	renderReplicationConfigureSql,
 	renderReplicationTeardownSql,
-	renderResumeWritesSql,
-	renderStopWritesSql,
+	READ_ONLY_SETTING_SQL,
+	renderReadOnlySql,
+	renderWaitInFlightSql,
 	renderSyncConfigureSql,
 	withReplicationHba,
 	type MemberStatus,
@@ -414,6 +415,8 @@ export interface SystemdDriverOptions {
 	runner: CommandRunner;
 	/** Single-value status queries over the database's loopback port (`tcpPostgresProbe`). */
 	postgresProbe?: PostgresProbe;
+	/** How long a read-only change may take to reach new commands (default 20 s). */
+	readOnlyConfirmMs?: number;
 	/** Where generated units live, normally /etc/systemd/system. */
 	unitDir: string;
 	/** Quadlet source directory, normally /etc/containers/systemd. Defaults to `unitDir` (tests). */
@@ -506,6 +509,7 @@ export class SystemdDriver {
 	private readonly unitDir: string;
 	private readonly quadletDir: string;
 	private readonly postgresProbe: PostgresProbe;
+	private readonly readOnlyConfirmMs: number;
 	private readonly registriesConfDir: string;
 	private readonly rootAuthFile: string;
 	private readonly runtimeDir: string;
@@ -544,6 +548,7 @@ export class SystemdDriver {
 	constructor(options: SystemdDriverOptions) {
 		this.runner = options.runner;
 		this.postgresProbe = options.postgresProbe ?? tcpPostgresProbe;
+		this.readOnlyConfirmMs = options.readOnlyConfirmMs ?? 20_000;
 		this.restorePollMs = options.restorePollMs ?? 1_000;
 		this.unitDir = assertAbsolutePath(options.unitDir, 'unitDir');
 		this.quadletDir = assertAbsolutePath(options.quadletDir ?? options.unitDir, 'quadletDir');
@@ -1741,12 +1746,12 @@ export class SystemdDriver {
 
 	/** Stop accepting writes without stopping the server (switchover step 2). */
 	async writesStop(id: string): Promise<void> {
-		await this.#writeToggle(id, renderStopWritesSql(), 'stop writes');
+		await this.#stopWrites(id, 'stop writes');
 	}
 
-	/** Resume writes after a refused switchover. */
+	/** Resume writes after a refused switchover, and prove read-only is actually off. */
 	async writesResume(id: string): Promise<void> {
-		await this.#writeToggle(id, renderResumeWritesSql(), 'resume writes');
+		await this.#setReadOnly(id, false, 'resume writes');
 	}
 
 	/** Flush the primary before writes stop (switchover step 1). Fixed statement, no input. */
@@ -1768,7 +1773,7 @@ export class SystemdDriver {
 	async fenceWorkload(id: string, mode: 'stop' | 'readonly'): Promise<void> {
 		const databaseId = assertPrimaryDatabaseId(id);
 		if (mode === 'readonly') {
-			await this.#writeToggle(databaseId, renderStopWritesSql(), 'fence (read-only)');
+			await this.#stopWrites(databaseId, 'fence (read-only)');
 			return;
 		}
 		await this.systemctl(['stop', serviceUnitName(databaseId)], { allowFailure: true });
@@ -1816,7 +1821,35 @@ export class SystemdDriver {
 		return Number.isInteger(port) && port > 0 && port < 65_536 ? port : null;
 	}
 
-	async #writeToggle(id: string, sql: string, label: string): Promise<void> {
+	/** Read-only confirmed, then no transaction still in flight: the drain and the read-only fence. */
+	async #stopWrites(id: string, label: string): Promise<void> {
+		await this.#setReadOnly(id, true, label);
+		await this.#writeScript(id, renderWaitInFlightSql(), label);
+	}
+
+	/**
+	 * Set or clear read-only, then confirm it from later commands until the reload has landed
+	 * (`renderReadOnlySql` explains why the script cannot confirm it itself).
+	 */
+	async #setReadOnly(id: string, on: boolean, label: string): Promise<void> {
+		const databaseId = assertPrimaryDatabaseId(id);
+		const env = await this.readPostgresEnv(databaseId);
+		await this.#writeScript(databaseId, renderReadOnlySql(on), label);
+		const want = on ? 'on' : 'off';
+		const deadline = Date.now() + this.readOnlyConfirmMs;
+		let seen = 'unknown';
+		for (;;) {
+			seen = await this.statusQuery(databaseId, env, READ_ONLY_SETTING_SQL, label)
+				.then((value) => value.trim())
+				.catch((error: unknown) => (error instanceof Error ? error.message : String(error)));
+			if (seen === want) return;
+			if (Date.now() >= deadline) break;
+			await Bun.sleep(100);
+		}
+		throw new Error(`${label} failed: default_transaction_read_only is still ${seen.slice(0, 200)}, not ${want}`);
+	}
+
+	async #writeScript(id: string, sql: string, label: string): Promise<void> {
 		const databaseId = assertPrimaryDatabaseId(id);
 		const env = await this.readPostgresEnv(databaseId);
 		const result = await this.runner.run(this.psqlArgs(databaseId, env, ['-v', 'ON_ERROR_STOP=1']), {
