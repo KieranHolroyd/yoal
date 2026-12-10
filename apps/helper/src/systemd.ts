@@ -260,15 +260,20 @@ export interface CommandRunOptions {
 	 */
 	stdin?: string;
 	/**
-	 * Kill the child (SIGKILL) once it has run this long and answer code 124. A periodic probe must
-	 * set one: a wedged `podman exec` never exits, and the agent asks again on its next tick, so
-	 * without it the hung children pile up until the node runs out of memory.
+	 * Stop the child once it has run this long and answer code 124: SIGTERM first, so `podman exec`
+	 * can release its container lock (a podman killed while holding it wedges every later exec into
+	 * that container), then SIGKILL after `COMMAND_KILL_GRACE_MS`. A periodic probe must set one: a
+	 * wedged `podman exec` never exits, and the agent asks again on its next tick, so without it the
+	 * hung children pile up until the node runs out of memory.
 	 */
 	timeoutMs?: number;
 }
 
 /** The exit code a timed-out command reports, as coreutils `timeout` does. */
 export const COMMAND_TIMEOUT_CODE = 124;
+
+/** How long a timed-out command gets between SIGTERM and SIGKILL. */
+export const COMMAND_KILL_GRACE_MS = 5_000;
 
 /** How long a database status probe may take before the helper gives up on it. */
 export const DATABASE_PROBE_TIMEOUT_MS = 15_000;
@@ -289,11 +294,13 @@ export function spawnRunner(): CommandRunner {
 				...(options.env ? { env: { ...process.env, ...options.env } } : {}),
 			});
 			let timedOut = false;
+			let killer: ReturnType<typeof setTimeout> | null = null;
 			const timer =
 				options.timeoutMs !== undefined
 					? setTimeout(() => {
 							timedOut = true;
-							child.kill('SIGKILL');
+							child.kill('SIGTERM');
+							killer = setTimeout(() => child.kill('SIGKILL'), COMMAND_KILL_GRACE_MS);
 						}, options.timeoutMs)
 					: null;
 			try {
@@ -301,16 +308,19 @@ export function spawnRunner(): CommandRunner {
 					child.stdin.write(options.stdin);
 					await child.stdin.end();
 				}
-				const [stdout, stderr, code] = await Promise.all([
-					new Response(child.stdout).text(),
-					new Response(child.stderr).text(),
-					child.exited,
-				]);
+				const output = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+				const code = await child.exited;
+				// A killed child can leave a descendant (conmon, a shell's child) holding the pipes open:
+				// once it timed out, take what arrived within a second rather than wait for them to close.
+				const [stdout, stderr] = timedOut
+					? await Promise.race([output, Bun.sleep(1_000).then(() => ['', ''] as const)])
+					: await output;
 				if (timedOut)
 					return { code: COMMAND_TIMEOUT_CODE, stdout, stderr: `${stderr}${stderr ? '\n' : ''}timed out after ${options.timeoutMs} ms` };
 				return { code, stdout, stderr };
 			} finally {
 				if (timer) clearTimeout(timer);
+				if (killer) clearTimeout(killer);
 			}
 		},
 	};

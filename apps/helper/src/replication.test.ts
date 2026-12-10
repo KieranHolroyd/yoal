@@ -10,6 +10,7 @@ import {
 	parseSlots,
 } from './replication.ts';
 import {
+	COMMAND_KILL_GRACE_MS,
 	COMMAND_TIMEOUT_CODE,
 	DATABASE_PROBE_TIMEOUT_MS,
 	SystemdDriver,
@@ -105,6 +106,14 @@ describe('probe timeouts', () => {
 		expect(Date.now() - started).toBeLessThan(2000);
 		expect((await spawnRunner().run(['true'], { timeoutMs: 1000 })).code).toBe(0);
 	});
+
+	test('a child that ignores SIGTERM is killed after the grace period', async () => {
+		const started = Date.now();
+		const result = await spawnRunner().run(['sh', '-c', 'trap "" TERM; sleep 30'], { timeoutMs: 100 });
+		expect(result.code).toBe(COMMAND_TIMEOUT_CODE);
+		expect(Date.now() - started).toBeGreaterThanOrEqual(COMMAND_KILL_GRACE_MS);
+		expect(Date.now() - started).toBeLessThan(COMMAND_KILL_GRACE_MS + 3000);
+	}, 15_000);
 
 	test('the periodic member and replication probes are bounded, so a wedged podman exec cannot pile up', async () => {
 		const f = await driverFixture();
