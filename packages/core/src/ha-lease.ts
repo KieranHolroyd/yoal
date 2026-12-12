@@ -183,9 +183,10 @@ export class ControlLease {
 
 	/**
 	 * One step of the protocol; call every renew interval (5 s). `mayTakeOver` is the caller's
-	 * promotion gate: replay current, `ha.mode=auto` or an operator's Promote (§6.5).
+	 * promotion gate: replay current, `ha.mode=auto` or an operator's Promote (§6.5). `mayReclaim`
+	 * gates taking back an expired lease that still names this node: its readiness checks pass.
 	 */
-	async tick(options: { mayTakeOver?: boolean } = {}): Promise<ControlLeaseStatus> {
+	async tick(options: { mayTakeOver?: boolean; mayReclaim?: boolean } = {}): Promise<ControlLeaseStatus> {
 		if (this.#role === 'fenced') return this.status();
 		const read = await this.#read();
 		if (read.kind === 'error') {
@@ -210,7 +211,20 @@ export class ControlLease {
 				(this.#role === 'unknown' && !record.released && record.expiresAt > (serverDate ?? Number.POSITIVE_INFINITY));
 			if (!continuing) {
 				if (this.#role === 'primary') return this.#fence(`the lease moved to epoch ${record.epoch} under this node`);
-				return this.#follow(record, etag, 'the lease names this node from an earlier term');
+				this.#follow(record, etag, 'the lease names this node from an earlier term');
+				// Nobody took a later term: the object still names this node. A process that was down
+				// past the TTL (an update, a reboot) would otherwise follow itself forever and refuse
+				// every write. It reclaims under the same gate as any takeover (expired by the store's
+				// clock and unchanged for `takeoverAfterMs`), CASes a new epoch, and never adopts the
+				// old one. A released lease is excluded: this node handed it to a successor on purpose.
+				if (!options.mayReclaim || record.released) return this.status();
+				const observedFor = this.#monotonic() - this.#observedSince;
+				const expired = serverDate !== null && serverDate >= record.expiresAt;
+				if (!expired || observedFor < this.policy.takeoverAfterMs) {
+					this.#reason = `the lease names this node from an earlier term; reclaiming it needs the lease expired and unchanged for ${Math.round(this.policy.takeoverAfterMs / 1000)} s`;
+					return this.status();
+				}
+				return this.#takeOver(record, etag, serverDate);
 			}
 			this.#epoch = record.epoch;
 			const write = await this.#write(
@@ -338,7 +352,11 @@ export class ControlLease {
 			expiresAt: this.#expiry(serverDate),
 		};
 		const write = await this.#write(next, { ifMatch: etag });
-		if (write.outcome === 'won') this.#reason = `took over at epoch ${next.epoch} from ${record.holderNodeId}`;
+		if (write.outcome === 'won')
+			this.#reason =
+				record.holderNodeId === this.#nodeId
+					? `reclaimed this node's expired lease at epoch ${next.epoch}`
+					: `took over at epoch ${next.epoch} from ${record.holderNodeId}`;
 		else if (write.outcome === 'lost') this.#reason = 'lost the takeover race; following the winner';
 		return this.status();
 	}

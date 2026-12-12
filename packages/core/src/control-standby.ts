@@ -260,9 +260,30 @@ export class ControlStandby {
 			this.#state === 'standby' &&
 			this.#promotionCheck.ok;
 
-		const status = await this.#lease.tick({ mayTakeOver });
+		// The lease still names this node from an earlier term (the process was down past the TTL).
+		// No one else holds a later one, so this node's state is the newest; it needs only its own
+		// readiness, not `autoPromote` or an enrolment that the original owner never has (so its
+		// Promote is refused too). Only a primary-capable process: a standby opens its DB read-only.
+		const mayReclaim = this.#roleHint === 'primary' && this.#state === 'standby' && this.#promotionCheck.ok;
+
+		const status = await this.#lease.tick({ mayTakeOver, mayReclaim });
 		await this.#absorb(status, now);
 		return this.snapshot();
+	}
+
+	/**
+	 * A primary-capable standby whose lease still names this node may queue a self-update. No other
+	 * node holds a later term, so this host's state (and its writable database) is its own, and
+	 * without it a node stuck on an older release could only be updated from a shell.
+	 */
+	acceptsSelfUpdate(): boolean {
+		const lease = this.#lease.status();
+		return (
+			this.#roleHint === 'primary' &&
+			this.#state === 'standby' &&
+			lease.reachable &&
+			lease.holderNodeId === this.#nodeId
+		);
 	}
 
 	/**

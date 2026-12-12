@@ -158,4 +158,48 @@ describe('ControlLease (CLUSTERING §6.3)', () => {
 			}
 		}
 	});
+	test('a node restarted after its own lease expired reclaims it at a new epoch, not the old one', async () => {
+		const w = world();
+		const first = w.node('a');
+		await first.lease.bootstrap();
+		// The process stops (an update, a reboot) for longer than the TTL; a new process starts.
+		w.advance(5 * 60_000);
+		const a = w.node('a');
+		const restarted = await a.lease.tick({ mayReclaim: true });
+		expect(restarted).toMatchObject({ role: 'standby', epoch: 1, holderNodeId: 'a' });
+		// Same quiet window as any takeover, so an old process still renewing would reset it.
+		w.advance(35_000);
+		expect((await a.lease.tick({ mayReclaim: true })).role).toBe('standby');
+		w.advance(5_000);
+		const status = await a.lease.tick({ mayReclaim: true });
+		expect(status).toMatchObject({ role: 'primary', epoch: 2, holderNodeId: 'a' });
+		expect(status.reason).toBe("reclaimed this node's expired lease at epoch 2");
+		expect(a.lease.holds()).toBe(true);
+	});
+
+	test('without mayReclaim a node keeps following its own expired lease', async () => {
+		const w = world();
+		await w.node('a').lease.bootstrap();
+		w.advance(5 * 60_000);
+		const a = w.node('a');
+		for (let i = 0; i < 20; i++) {
+			w.advance(5_000);
+			expect((await a.lease.tick()).role).toBe('standby');
+		}
+		expect((await a.lease.tick()).reason).toBe('the lease names this node from an earlier term');
+	});
+
+	test('a lease this node released for a switchover is not reclaimed', async () => {
+		const w = world();
+		const a = w.node('a');
+		await a.lease.bootstrap();
+		await a.lease.release();
+		for (let i = 0; i < 20; i++) {
+			w.advance(5_000);
+			expect((await a.lease.tick({ mayReclaim: true })).role).toBe('standby');
+		}
+		// The intended successor can still take it at once.
+		const b = w.node('b');
+		expect(await b.lease.tick({ mayTakeOver: true })).toMatchObject({ role: 'primary', holderNodeId: 'b' });
+	});
 });

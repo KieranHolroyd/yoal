@@ -202,6 +202,16 @@ export class ControlPlaneService {
 		return this.#runtime ? this.#runtime.writeGate(method, path) : this.#notStartedGate();
 	}
 
+	/**
+	 * Whether a refused write may still queue this host's self-update (Settings → Updates): only a
+	 * standby whose lease still names this node. See `ControlStandby.acceptsSelfUpdate`.
+	 */
+	acceptsSelfUpdate(): boolean {
+		if (!this.enabled()) return true;
+		if (this.#failure || !this.#runtime) return false;
+		return this.#runtime.acceptsSelfUpdate();
+	}
+
 	/** A run lease may be renewed only while this node is a confirmed primary (W9-SPEC §4.6). */
 	mayRenewRunLease(): boolean {
 		if (!this.enabled()) return true;

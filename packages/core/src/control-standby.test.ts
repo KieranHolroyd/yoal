@@ -162,4 +162,55 @@ describe('W9 control-plane machine (W9-SPEC §4)', () => {
 		// The standby's own CAS is the one write it may attempt.
 		expect(control.writeGate('POST', '/api/v1/ha/control/promote')).toBeNull();
 	});
+	test('the original owner, restarted after its lease expired, reclaims it and serves writes again', async () => {
+		const w = world();
+		await w.node('owner').lease.bootstrap(1);
+		w.advance(10 * 60_000);
+		const owner = w.node('owner');
+		// The install's first control node has no enrolment record, so Promote and the automatic
+		// takeover both refuse it; reclaiming its own lease is the only way back.
+		const control = standby(owner.lease, 'owner', {
+			roleHint: 'primary',
+			enrolled: false,
+			evidence: () => readyEvidence({ expectedMasterKeyFingerprint: null, expectedConfigDigest: null }),
+			now: () => w.now,
+		});
+		await control.start();
+		expect(control.snapshot()).toMatchObject({ role: 'standby', reason: expect.stringContaining('earlier term') });
+		expect(control.writeGate('POST', '/settings/domains')?.status).toBe(503);
+		expect(control.acceptsSelfUpdate()).toBe(true);
+		for (let t = 0; t < CONTROL_STANDBY_TIMERS.takeoverQuietMs + 10_000; t += CONTROL_STANDBY_TIMERS.renewMs) {
+			w.advance(CONTROL_STANDBY_TIMERS.renewMs);
+			await control.tick();
+		}
+		expect(control.snapshot()).toMatchObject({ role: 'primary', epoch: 2 });
+		expect(control.writeGate('POST', '/settings/domains')).toBeNull();
+		expect(control.acceptsSelfUpdate()).toBe(false);
+	});
+
+	test('a standby-role process does not reclaim its own expired lease or accept a self-update', async () => {
+		const w = world();
+		await w.node('b').lease.bootstrap(1);
+		w.advance(10 * 60_000);
+		const b = w.node('b');
+		const control = standby(b.lease, 'b', { now: () => w.now });
+		await control.start();
+		for (let t = 0; t < CONTROL_STANDBY_TIMERS.takeoverQuietMs + 10_000; t += CONTROL_STANDBY_TIMERS.renewMs) {
+			w.advance(CONTROL_STANDBY_TIMERS.renewMs);
+			await control.tick();
+		}
+		expect(control.snapshot().role).toBe('standby');
+		expect(control.acceptsSelfUpdate()).toBe(false);
+	});
+
+	test('a standby following another holder does not accept a self-update', async () => {
+		const w = world();
+		await w.node('a').lease.bootstrap(1);
+		const b = w.node('b');
+		const control = standby(b.lease, 'b', { roleHint: 'primary', now: () => w.now });
+		await control.start();
+		await control.tick();
+		expect(control.snapshot().role).toBe('standby');
+		expect(control.acceptsSelfUpdate()).toBe(false);
+	});
 });

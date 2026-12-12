@@ -51,6 +51,14 @@ A restart does not decrease the epoch: the highest epoch is written to
 `<dataDir>/ha-control-epoch.json` before the node serves, and the lease is created at
 `highest + 1` only when the object is absent.
 
+A restart inside the lease TTL continues the same term. A primary that was stopped for longer (an
+update, a reboot, the flag turned off and on again) finds an expired lease that still names it.
+It starts as a standby. Once its readiness checks pass, it reclaims the lease at a new epoch after
+the same 40 s unchanged-object window as any takeover. This applies only to the primary-capable
+process (not `YOAL_CONTROL_ROLE=standby`) and never to a lease it released for a switchover. While
+it waits, every write answers 503 except the promote CAS and Settings → Updates → Update, so a
+node stuck on an older release can still be updated from the dashboard.
+
 ## Enrol a standby (second factor)
 
 The ceremony needs a platform-admin dashboard session that has proved a passkey or authenticator
