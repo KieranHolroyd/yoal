@@ -316,7 +316,8 @@ const handleRequest: Handle = async ({ event, resolve }) => {
 	// Control-plane HA (W9-SPEC §4.4): an agent request, or any write, is served only by a confirmed
 	// primary. A standby or fenced node answers 503 with `x-yoal-role`/`x-yoal-epoch` so agents keep
 	// their cached desired state (I11) and never receive authority from a node that lost it. A
-	// standby whose lease still names itself may queue a self-update, so a release can repair it.
+	// standby whose lease still names itself may check for and queue a self-update, so a release can
+	// repair it.
 	const controlGate = core.controlPlane.writeGate(event.request.method, event.url.pathname);
 	if (controlGate && !(isSelfUpdateRequest(event.request.method, event.url) && core.controlPlane.acceptsSelfUpdate()))
 		return withFrameProtection(
