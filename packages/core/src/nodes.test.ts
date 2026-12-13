@@ -142,4 +142,20 @@ describe('join activities (D315)', () => {
 		core.nodes.markStale();
 		expect(activityFor(tokenId)).toMatchObject({ status: 'failed', error: expect.stringContaining('expired') });
 	});
+
+	test('cancelling a waiting join withdraws its command; a used one cannot be cancelled', async () => {
+		const { token } = core.nodes.createJoinToken(admin, 'withdrawn');
+		const tokenId = latestTokenId();
+		const activityId = opened.sqlite
+			.query<{ id: string }, [string]>("SELECT id FROM activities WHERE source = 'node-join' AND source_id = ?")
+			.get(tokenId)!.id;
+		await core.inbox!.activities.cancel(admin, activityId);
+		expect(activityFor(tokenId)).toMatchObject({ status: 'cancelled', message: 'The join command was withdrawn.' });
+		expect(() => core.nodes.join({ token, name: 'withdrawn' })).toThrow(/Invalid or expired join token/);
+
+		const used = core.nodes.createJoinToken(admin, 'usedbox');
+		const usedId = latestTokenId();
+		core.nodes.join({ token: used.token, name: 'usedbox' });
+		expect(() => core.nodes.revokeJoinToken(admin, usedId)).toThrow(/already used/);
+	});
 });

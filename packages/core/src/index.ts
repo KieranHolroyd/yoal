@@ -673,6 +673,7 @@ export function createCore(options: CoreOptions): Core {
 	ctx.builds.registerActivitySource();
 	ctx.pipelines.registerActivitySource();
 	ctx.nodeDrills.registerActivitySource();
+	ctx.nodes.registerActivitySource();
 	const source = new SourceService(ctx);
 
 	const deploy = new DeployService(ctx);

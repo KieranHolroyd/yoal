@@ -458,8 +458,37 @@ export class NodeService {
 			message: 'Waiting for the machine to run the join command…',
 			actor: { type: 'user', id: principal.userId },
 			href: '/nodes',
+			cancellable: true,
 		});
 		return { token, expiresAt: new Date(expiresAt).toISOString(), roles };
+	}
+
+	/** Cancel on a `node-join` activity withdraws its join command (D315). */
+	registerActivitySource(): void {
+		this.ctx.inbox?.activities.registerSource('node-join', {
+			cancel: (principal, sourceId) => {
+				this.revokeJoinToken(principal, sourceId);
+			},
+		});
+	}
+
+	/** Withdraw a join command no machine has used yet; the command stops working at once. */
+	revokeJoinToken(principal: Principal, tokenId: string): void {
+		this.assertPlatformAdmin(principal);
+		const token = this.ctx.sqlite
+			.query<{ usedAt: number | null; nodeName: string | null }, [string]>('SELECT used_at AS usedAt, node_name AS nodeName FROM node_join_tokens WHERE id = ?')
+			.get(tokenId);
+		if (!token) throw new NotFoundError('Join command');
+		if (token.usedAt !== null) throw new ConflictError('A machine already used this join command; remove the node instead.');
+		this.ctx.sqlite.run('DELETE FROM node_join_tokens WHERE id = ? AND used_at IS NULL', [tokenId]);
+		this.ctx.audit.record({
+			principal,
+			action: 'node.join_token_revoke',
+			resource: 'node',
+			args: { tokenId, ...(token.nodeName ? { nodeName: token.nodeName } : {}) },
+			result: 'ok',
+		});
+		this.ctx.inbox?.activities.update('node-join', tokenId, { status: 'cancelled', message: 'The join command was withdrawn.' });
 	}
 
 	/**
@@ -588,6 +617,7 @@ export class NodeService {
 			title: `Join ${input.name}`,
 			status: 'running',
 			message: 'Enrolled, waiting for the first heartbeat…',
+			cancellable: false,
 			subject: { kind: 'node', id: nodeId, label: input.name },
 		});
 		this.bump();

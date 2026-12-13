@@ -23,7 +23,7 @@ Hover a notification to mark it read or unread, snooze it (1 hour, 4 hours, tomo
 Deploys from git, pipeline runs, mass actions (such as deleting several projects), database backups (scheduled ones too), restores, database and storage moves, failovers, fleet updates, node updates, node drains, machines joining, HA drills, disk and disk-pool work and speed tests, Kubernetes installs and cluster starts, Yoal updates and platform settings changes all show up as activity while they work. Pages that show this work update by themselves when it moves on. A scheduled backup only notifies you if it fails. Each one shows who started it, what it is working on, and a link to where it happens.
 
 - **Notify me when done** (the bell icon on a running job) sends you a notification when it finishes, even if you have closed the tab. Jobs you start are followed automatically; turn that off in preferences if you prefer to choose.
-- **Stop** appears when the job can be stopped safely.
+- **Stop** appears when the job can be stopped safely. Stopping a machine join that is still waiting withdraws its join command, so it no longer works.
 - **Activity** in the panel, or `/activity`, lists every job you can see, filtered by status, kind or "started by me". Open one for its steps, details and log.
 
 Finished jobs are kept for the operation history period set in Settings → Retention & defaults.
