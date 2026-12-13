@@ -289,6 +289,7 @@ export class MaintenanceService {
 			});
 			if (renewal?.errors.length)
 				console.error('[maintenance] certificate renewal errors:', renewal.errors);
+			if (renewal) alertsFired.push(...(await this.certificateIssueAlerts(renewal)));
 			certificateRenewal = {
 				due: [...new Set([...certificates.due, ...wanted])].sort(),
 				renewed: renewal?.renewed ?? [],
@@ -773,6 +774,37 @@ export class MaintenanceService {
 	}
 
 	/**
+	 * A certificate the issuer cannot get (a DNS token without the zone, CAA, rate limits) alerts
+	 * under the `cert` kind instead of only reaching the journal, and resolves once it is issued.
+	 */
+	async certificateIssueAlerts(renewal: { renewed: string[]; errors: Array<{ host: string; error: string }> }): Promise<string[]> {
+		const fired: string[] = [];
+		for (const { host, error } of renewal.errors) {
+			const key = `cert:issue:${host}`;
+			fired.push(key);
+			await this.notify({
+				key,
+				title: `Certificate for ${host} cannot be issued`,
+				detail: `${certificateIssueReason(error)} Names it covers get TLS errors until it is issued.`,
+				severity: 'critical',
+			});
+		}
+		for (const host of renewal.renewed) {
+			const key = `cert:issue:${host}`;
+			if (!this.ctx.sqlite.query<{ key: string }, [string]>('SELECT key FROM alert_state WHERE key = ?').get(key)) continue;
+			this.ctx.sqlite.run('DELETE FROM alert_state WHERE key = ?', [key]);
+			await this.ctx.alerts.deliverSystem({
+				key,
+				title: `Certificate for ${host} issued`,
+				detail: 'The certificate was issued after earlier failures.',
+				severity: 'info',
+				status: 'resolved',
+			});
+		}
+		return fired;
+	}
+
+	/**
 	 * A node whose offline alert fired and that is healthy again gets a resolved alert, so the
 	 * notification centre and chat channels do not leave a critical "Node offline" standing. Rows
 	 * older than a day (a recovery nobody was told about before this existed) are cleared quietly.
@@ -824,6 +856,13 @@ function quotaValue(value: number, unit: string): string {
 	}
 	if (unit === 'megabytes') return `${value} MB`;
 	return String(value);
+}
+
+/** The useful part of a failed ACME order: lego's last `error="…"`, else the first line, capped. */
+export function certificateIssueReason(error: string): string {
+	const quoted = [...error.matchAll(/error="((?:[^"\\]|\\.)*)"/g)].map((match) => match[1]!.replace(/\\"/g, '"'));
+	const reason = (quoted.at(-1) ?? error.split('\n')[0] ?? error).trim();
+	return reason.length > 300 ? `${reason.slice(0, 299)}…` : reason;
 }
 
 /**

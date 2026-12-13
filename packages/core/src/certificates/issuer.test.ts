@@ -48,6 +48,17 @@ describe('acmeIssuerFromEnv', () => {
 		const options = (issuer as unknown as { options: { env: Record<string, string> } }).options;
 		expect(options.env.CF_DNS_API_TOKEN).toBe('explicit');
 	});
+
+	test('a leftover generic CF_API_TOKEN does not shadow the platform token', () => {
+		const file = join(dir, 'platform.token');
+		writeFileSync(file, 'platform-token\n');
+		const issuer = acmeIssuerFromEnv({ YOAL_LEGO_BIN: '/usr/local/bin/lego', YOAL_ACME_EMAIL: 'ops@example.com', CF_API_TOKEN: 'stale', YOAL_CLOUDFLARE_TOKEN_FILE: file });
+		const options = (issuer as unknown as { options: { env: Record<string, string> } }).options;
+		expect(options.env.CF_DNS_API_TOKEN).toBe('platform-token');
+		// With nothing else configured, the generic name still works.
+		const legacy = acmeIssuerFromEnv({ YOAL_LEGO_BIN: '/usr/local/bin/lego', YOAL_ACME_EMAIL: 'ops@example.com', CF_API_TOKEN: 'only' });
+		expect((legacy as unknown as { options: { env: Record<string, string> } }).options.env.CF_DNS_API_TOKEN).toBe('only');
+	});
 });
 
 describe('legoFailureReason', () => {

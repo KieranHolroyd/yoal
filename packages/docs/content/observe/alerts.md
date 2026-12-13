@@ -32,6 +32,7 @@ System alerts need no setup. The maintenance loop, which runs every minute, rais
 | Node offline | A node stops sending heartbeats, or reports that its proxy (Caddy) is down, for longer than the threshold. Default 2 minutes. When the node is healthy again, a **Node back online** message follows on the same channels. | Critical |
 | Node disk full | A node's root disk is above the threshold. Default 85%. | Warning |
 | TLS certificate expiring | A certificate Caddy serves is inside the warning window (default 14 days), or the critical window (default 3 days). Caddy normally renews about 30 days ahead, so an alert usually means renewal is failing. | Warning, then critical |
+| Certificate cannot be issued | With shared certificates on, the platform's ACME order for a host fails (for example, the Cloudflare token cannot see the domain's zone). The message gives the reason. A follow-up says when it is issued. | Critical |
 | 5xx spike after promote | In the 30 minutes after a promote, at least 5% of production requests return 5xx (from at least 20 requests), and the rate is at least double the rate before the promote. Fires once per deployment. | Critical |
 | Backup or restore drill failed | The platform database backup or the monthly restore drill records a failure. | Critical |
 | Database storage | A managed database passes its storage threshold. Default 85%. | Warning, critical at 95% |

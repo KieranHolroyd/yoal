@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { createDb } from '@yoal/db';
 import { systemAlertTopic } from './alerts.ts';
 import { createCore, type Core } from './index.ts';
+import { certificateIssueReason } from './maintenance.ts';
 import { LocalObjectStore } from './object-store.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'yoal-maint-recovery-'));
@@ -73,5 +74,33 @@ describe('built-in alert topics', () => {
 		expect(systemAlertTopic('failover:replica:wrl_1', true)).toBe('alert.resolved');
 		expect(systemAlertTopic('database_storage:db_1', false)).toBe('alert.firing');
 		expect(systemAlertTopic('node_offline:nod_1', true)).toBe('node.status');
+	});
+});
+
+describe('certificate issuance alerts', () => {
+	const lego =
+		'lego exited 1 for kieranlab.dev: 2026-12-13T20:50:07Z WARN  Cleaning up failed. domain=kieranlab.dev error="cloudflare: failed to find zone kieranlab.dev.: zone could not be found"\n' +
+		'2026-12-13T20:50:08Z ERROR Error error="obtain certificate: resolver: one or more domains had a problem: [kieranlab.dev: dns01: error presenting token (kieranlab.dev): cloudflare: failed to find zone kieranlab.dev.: zone could not be found]"';
+
+	test("lego's last error is the reason", () => {
+		expect(certificateIssueReason(lego)).toBe(
+			'obtain certificate: resolver: one or more domains had a problem: [kieranlab.dev: dns01: error presenting token (kieranlab.dev): cloudflare: failed to find zone kieranlab.dev.: zone could not be found]',
+		);
+		expect(certificateIssueReason('no online ingress can hold the ACME lease')).toBe('no online ingress can hold the ACME lease');
+	});
+
+	test('a failed order alerts once per cooldown and resolves when the certificate is issued', async () => {
+		const before = titles().length;
+		expect(await core.maintenance.certificateIssueAlerts({ renewed: [], errors: [{ host: '*.kieranlab.dev', error: lego }] })).toEqual(['cert:issue:*.kieranlab.dev']);
+		await core.maintenance.certificateIssueAlerts({ renewed: [], errors: [{ host: '*.kieranlab.dev', error: lego }] });
+		const fired = titles().slice(before);
+		expect(fired).toHaveLength(1);
+		expect(fired[0]).toMatchObject({ title: 'Certificate for *.kieranlab.dev cannot be issued', severity: 'critical' });
+		expect(fired[0]!.body).toContain('failed to find zone kieranlab.dev');
+
+		await core.maintenance.certificateIssueAlerts({ renewed: ['*.kieranlab.dev', 'other.dev'], errors: [] });
+		expect(titles().slice(before + 1)).toEqual([
+			{ title: 'Certificate for *.kieranlab.dev issued', severity: 'success', body: 'The certificate was issued after earlier failures.' },
+		]);
 	});
 });

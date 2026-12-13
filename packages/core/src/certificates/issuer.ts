@@ -151,24 +151,29 @@ export function acmeIssuerFromEnv(
 }
 
 /**
- * The DNS-01 token: an explicit lego variable first, then the platform's Cloudflare token, which
- * the installer stores in a file (`YOAL_CLOUDFLARE_TOKEN_FILE`; bootstrapped nodes use the `_API_`
- * spelling).
+ * The DNS-01 token: lego's own `CF_DNS_API_TOKEN` when an operator set one on purpose, then the
+ * platform's Cloudflare token (the one every other Cloudflare call uses; the installer stores it in
+ * a file, `YOAL_CLOUDFLARE_TOKEN_FILE`, and bootstrapped nodes use the `_API_` spelling). The
+ * generic `CF_API_TOKEN`/`CLOUDFLARE_DNS_API_TOKEN` come last: a leftover one must not shadow the
+ * platform token, or a newly added zone can never get a certificate.
  */
 function cloudflareToken(env: Record<string, string | undefined>): string | undefined {
-	for (const key of ['CF_DNS_API_TOKEN', 'CF_API_TOKEN', 'CLOUDFLARE_DNS_API_TOKEN', 'YOAL_CLOUDFLARE_API_TOKEN']) {
-		const value = env[key]?.trim();
-		if (value) return value;
-	}
-	for (const key of ['YOAL_CLOUDFLARE_API_TOKEN_FILE', 'YOAL_CLOUDFLARE_TOKEN_FILE']) {
+	const direct = (key: string) => env[key]?.trim() || undefined;
+	const fromFile = (key: string) => {
 		const path = env[key]?.trim();
-		if (!path) continue;
+		if (!path) return undefined;
 		try {
-			const value = readFileSync(path, 'utf8').trim();
-			if (value) return value;
+			return readFileSync(path, 'utf8').trim() || undefined;
 		} catch {
-			// unreadable: try the next source
+			return undefined; // unreadable: try the next source
 		}
-	}
-	return undefined;
+	};
+	return (
+		direct('CF_DNS_API_TOKEN') ??
+		direct('YOAL_CLOUDFLARE_API_TOKEN') ??
+		fromFile('YOAL_CLOUDFLARE_API_TOKEN_FILE') ??
+		fromFile('YOAL_CLOUDFLARE_TOKEN_FILE') ??
+		direct('CF_API_TOKEN') ??
+		direct('CLOUDFLARE_DNS_API_TOKEN')
+	);
 }
