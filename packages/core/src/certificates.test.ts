@@ -151,3 +151,72 @@ describe('custody: sealed at rest, never in a view', () => {
 		});
 	});
 });
+
+describe('renewal retries', () => {
+	test('a host with no certificate is retried in minutes, not hours, after a failed order', async () => {
+		const f = fixture();
+		f.addIngress('a', '10.47.0.2');
+		const attempts: string[] = [];
+		f.core.certificates.setIssuer({
+			issue: async (host) => {
+				attempts.push(host);
+				throw new Error('cloudflare: failed to find zone sites.test.');
+			},
+		});
+		expect(f.core.certificates.bootstrap()).toContain('*.sites.test');
+		const first = await f.core.certificates.renewDue();
+		expect(first.errors.map((error) => error.host)).toContain('*.sites.test');
+		expect(attempts.filter((host) => host === '*.sites.test')).toHaveLength(1);
+
+		// Inside the backoff: nothing is retried.
+		f.setClock(clockStart + 9 * 60_000);
+		expect((await f.core.certificates.renewDue()).skipped).toBe('cooldown');
+		// Ten minutes later the order runs again; then twenty minutes after that.
+		f.setClock(clockStart + 10 * 60_000);
+		await f.core.certificates.renewDue();
+		expect(attempts.filter((host) => host === '*.sites.test')).toHaveLength(2);
+		f.setClock(clockStart + 25 * 60_000);
+		expect((await f.core.certificates.renewDue()).skipped).toBe('retry_wait');
+		f.setClock(clockStart + 30 * 60_000);
+		await f.core.certificates.renewDue();
+		expect(attempts.filter((host) => host === '*.sites.test')).toHaveLength(3);
+
+		// Once the issuer works the host is issued and leaves the bootstrap set.
+		f.core.certificates.setIssuer({
+			issue: async (host) => {
+				attempts.push(host);
+				const pair = makePair([host]);
+				return { certPem: pair.certPem, keyPem: pair.keyPem };
+			},
+		});
+		f.setClock(clockStart + 70 * 60_000);
+		const issued = await f.core.certificates.renewDue();
+		expect(issued.renewed).toContain('*.sites.test');
+	});
+
+	test('a host that still has a valid certificate waits the full 6 h after a failed renewal', async () => {
+		const f = fixture();
+		const a = f.addIngress('a', '10.47.0.2');
+		// A 20-day pair is inside the renewal window, so the sweep finds it due.
+		const pair = makePair(['app.sites.test'], 20);
+		f.core.certificates.claimLease('app.sites.test', a.id);
+		f.core.certificates.ingest(a.id, { host: 'app.sites.test', certPem: pair.certPem, keyPem: pair.keyPem });
+		f.core.certificates.releaseLease('app.sites.test', a.id);
+		const attempts: string[] = [];
+		f.core.certificates.setIssuer({
+			issue: async (host) => {
+				attempts.push(host);
+				throw new Error('rate limited');
+			},
+		});
+		await f.core.certificates.renewDue({ force: true });
+		expect(attempts).toContain('app.sites.test');
+		const count = () => attempts.filter((host) => host === 'app.sites.test').length;
+		f.setClock(clockStart + 5 * 3_600_000);
+		await f.core.certificates.renewDue({ force: true });
+		expect(count()).toBe(1);
+		f.setClock(clockStart + 6 * 3_600_000 + 1);
+		await f.core.certificates.renewDue({ force: true });
+		expect(count()).toBe(2);
+	});
+});

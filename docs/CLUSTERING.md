@@ -1441,7 +1441,11 @@ multiply the duplicate risk and the key copies.
 - **ACME lease.** `yoal/ha/acme-lease.json` in the platform object store, separate from the control
   lease: `{holderNodeId, expiresAt, generation}`, 600 s TTL renewed every 120 s. Only the holder
   runs the ACME issuer; if it dies another ingress takes the lease. Renewal starts 30 days before
-  expiry and retries every 6 h, so a slow issuance does not lose the lease. (S4 moved the issuer
+  expiry and retries every 6 h, so a slow issuance does not lose the lease. A name with no valid
+  certificate (a new content domain, a new custom domain, an expired pair) is unreachable until it
+  is issued, so its failed orders retry after 10, 20 and 40 minutes, then hourly. The ingress health
+  check reads a name the delivered set covers, so a fleet that is still waiting for a new domain's
+  certificate is not pulled from its balancer as a whole. (S4 moved the issuer
   from Caddy to the control plane — O1 below — so the lease now elects the ingress through which
   the control-plane issuer answers: the relay target and the uploader.)
 - **Custody.** S4 chose the control-plane issuer over Caddy as the holder: `lego` performs one order

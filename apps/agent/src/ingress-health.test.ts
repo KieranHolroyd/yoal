@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { certificateFleetFingerprint } from '@yoal/contracts';
-import { ingressHealth, loadedCertificateFingerprint } from './ingress-health.ts';
+import { certificateProbeName, ingressHealth, loadedCertificateFingerprint } from './ingress-health.ts';
 
 const pairs = [
 	{ host: 'app.example.com', fingerprint: 'a'.repeat(64) },
@@ -37,5 +37,26 @@ describe('shared-certificate health (HA-PLAN H19/H20)', () => {
 
 	test('without delivered certificates the leaf is reported as before', () => {
 		expect(loadedCertificateFingerprint('AA:BB', { fleet: null, fingerprints: [] })).toBe('aabb');
+	});
+});
+
+describe('certificateProbeName', () => {
+	test('probes the content domain when the delivered set covers it', () => {
+		expect(certificateProbeName('sites.test', ['*.sites.test', 'sites.test', 'control.test'])).toBe('sites.test');
+		expect(certificateProbeName('a.sites.test', ['*.sites.test'])).toBe('a.sites.test');
+	});
+
+	test('after a domain change with no certificate for the new name yet, probes a delivered host instead', () => {
+		// The fleet still holds the old domain's pairs; every node would otherwise fail `certificates`.
+		const delivered = ['*.old.test', 'control.test', 'old.test'];
+		expect(certificateProbeName('new.test', delivered)).toBe('control.test');
+		expect(certificateProbeName('new.test', ['*.old.test'])).toBe('yoal-health.old.test');
+		// A wildcard covers one label only.
+		expect(certificateProbeName('a.b.old.test', ['*.old.test'])).toBe('yoal-health.old.test');
+	});
+
+	test('with nothing delivered (per-node issuance) the content domain is kept', () => {
+		expect(certificateProbeName('sites.test', [])).toBe('sites.test');
+		expect(certificateProbeName(null, [])).toBeNull();
 	});
 });

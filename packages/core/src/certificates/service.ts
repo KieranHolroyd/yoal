@@ -80,15 +80,25 @@ interface PublicCertificateRow {
 }
 
 const DAY_MS = 86_400_000;
-/** Retry every 6 h after a failed order (CLUSTERING §7.3). */
+/** Retry every 6 h after a failed order for a host that still has a valid certificate (CLUSTERING §7.3). */
 const RENEW_RETRY_MS = 6 * 3_600_000;
 /** One renewal attempt per host per 10 minutes, even if the maintenance sweep runs every minute. */
 const RENEW_COOLDOWN_MS = 10 * 60_000;
+/** A host with nothing to serve (new content domain, new custom domain, expired) is down until it
+ * is issued, so it retries after 10, 20 and 40 minutes, then hourly: well inside Let's Encrypt's
+ * five failed validations per host per hour. */
+const MISSING_RETRY_MAX_MS = 3_600_000;
+
+export function missingCertificateRetryMs(failures: number): number {
+	return Math.min(RENEW_COOLDOWN_MS * 2 ** Math.max(0, failures - 1), MISSING_RETRY_MAX_MS);
+}
 
 export class CertificateService {
 	private issuer: CertificateIssuer | null;
 	private lastRenewAt = 0;
 	private readonly retryAfter = new Map<string, number>();
+	/** Consecutive failed orders per host, for the backoff of a host with no usable certificate. */
+	private readonly failures = new Map<string, number>();
 	/** Hosts the fleet should serve but has no row for yet (cold start); filled by `bootstrap()`. */
 	private readonly bootstrapHosts = new Set<string>();
 
@@ -501,9 +511,14 @@ export class CertificateService {
 				this.ingest(holder, { host, certPem: pair.certPem, keyPem: pair.keyPem });
 				this.bootstrapHosts.delete(host);
 				this.retryAfter.delete(host);
+				this.failures.delete(host);
 				renewed.push(host);
 			} catch (cause) {
-				this.retryAfter.set(host, this.ctx.now() + RENEW_RETRY_MS);
+				const failures = (this.failures.get(host) ?? 0) + 1;
+				this.failures.set(host, failures);
+				const at = this.ctx.now();
+				const serving = this.liveRows().some((row) => row.host === host && row.notAfter > at);
+				this.retryAfter.set(host, at + (serving ? RENEW_RETRY_MS : missingCertificateRetryMs(failures)));
 				errors.push({ host, error: (cause as Error).message });
 			} finally {
 				this.releaseLease(host, holder);

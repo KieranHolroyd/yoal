@@ -87,7 +87,7 @@ export class LegoAcmeIssuer implements CertificateIssuer {
 			if (this.options.dnsProvider) args.push('--dns', this.options.dnsProvider);
 			const result = await this.run([this.options.bin, ...args], this.options.env ?? {});
 			if (result.code !== 0)
-				throw new Error(`lego exited ${result.code} for ${host}: ${(result.stderr || result.stdout).trim().slice(0, 500)}`);
+				throw new Error(`lego exited ${result.code} for ${host}: ${legoFailureReason(`${result.stderr}\n${result.stdout}`)}`);
 			const base = join(dir, 'certificates', `${host.replace(/^\*\./, '_.')}.crt`);
 			const certPem = await readFile(base, 'utf8');
 			const keyPem = await readFile(base.replace(/\.crt$/, '.key'), 'utf8');
@@ -96,6 +96,31 @@ export class LegoAcmeIssuer implements CertificateIssuer {
 			await rm(dir, { recursive: true, force: true }).catch(() => undefined);
 		}
 	}
+}
+
+/**
+ * Why lego failed, from its output. lego logs progress at INFO and prints an account banner before
+ * it does anything; the reason is the last ERROR/WARN line (or plain text) at the end. Keeping the
+ * start of the output would report only the banner.
+ */
+export function legoFailureReason(output: string, max = 600): string {
+	const kept: string[] = [];
+	let banner = false;
+	for (const raw of output.split('\n')) {
+		const line = raw.trim();
+		if (!line) continue;
+		const logged = /^\d{4}-\d{2}-\d{2}T\S+\s+[A-Z]+\s/.test(line);
+		// The account banner follows a "HEADS UP" WARN line and runs until the next log line.
+		if (/HEADS UP/.test(line)) {
+			banner = true;
+			continue;
+		}
+		if (logged) banner = false;
+		if (banner || /^\S+\s+INFO\s/.test(line)) continue;
+		kept.push(line);
+	}
+	const reason = (kept.length > 0 ? kept.join('\n') : output.trim()) || 'no output';
+	return reason.length > max ? `…${reason.slice(-max)}` : reason;
 }
 
 /**

@@ -80,6 +80,30 @@ export function loadedCertificateFingerprint(
 	return delivered.fingerprints.some((fingerprint) => normalizeFingerprint(fingerprint) === served) ? delivered.fleet : served;
 }
 
+/**
+ * The SNI to read the served certificate with. The content domain is the natural name, but right
+ * after a domain change the fleet may hold no certificate for it yet. Probing it then fails the
+ * `certificates` check on every node at once, and a balancer pulls the whole fleet, dashboard and
+ * custom domains included, though no node is worse than another. So the probe uses a name the
+ * delivered set covers: the preferred one when it is covered, else an exact host, else a name under
+ * a delivered wildcard. With nothing delivered (per-node issuance) the preferred name is kept.
+ */
+export function certificateProbeName(preferred: string | null, delivered: readonly string[]): string | null {
+	const hosts = delivered.map((host) => host.trim().toLowerCase()).filter(Boolean);
+	if (hosts.length === 0) return preferred;
+	const name = preferred?.trim().toLowerCase() || null;
+	const covers = (host: string, candidate: string) => {
+		if (host === candidate) return true;
+		if (!host.startsWith('*.')) return false;
+		const suffix = host.slice(1);
+		return candidate.endsWith(suffix) && !candidate.slice(0, -suffix.length).includes('.');
+	};
+	if (name && hosts.some((host) => covers(host, name))) return preferred;
+	const exact = hosts.find((host) => !host.startsWith('*.'));
+	if (exact) return exact;
+	return `yoal-health.${hosts[0]!.slice(2)}`;
+}
+
 /** The one word the endpoint returns for a decision. */
 export function ingressHealthWord(health: IngressHealth): IngressHealthWord {
 	if (health.status === 'draining') return ingressHealthWords.draining;
