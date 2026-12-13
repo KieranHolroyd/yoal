@@ -138,9 +138,14 @@ and returns an unsubscribe for an `$effect` (D315):
 
 What still polls, and why:
 
-- live state rather than a job: the HA status, regions and setup-plan cards, the alerts pages, and a
-  project's container panel and logs;
+- live state rather than a job: the HA status, regions and setup-plan cards, the alerts pages and
+  the sidebar's firing-alert badge, the overview's resource summary, a project's container panel,
+  logs and scaling panel (copies starting, autoscaling), and custom dashboards' chosen auto-refresh;
 - log tails, which are not activity events: a pipeline run's page and an activity's detail page;
+- a pipeline trigger while it resolves (cloning to read the workflows): it may end with no run, so
+  there is no `pipeline` activity to wait for; the poll stops when it settles;
+- error tracking's setup, which re-reads every few seconds (up to 15 minutes) until the first event
+  arrives;
 - the database studio, which waits a few seconds for its read-only account while a session opens.
 
 Cron and job runs are not mirrored: a schedule can fire every minute and would bury the activity
