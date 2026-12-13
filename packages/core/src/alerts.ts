@@ -189,6 +189,17 @@ export function fingerprintOf(labels: Record<string, string>): string {
 	return JSON.stringify(Object.fromEntries(Object.entries(labels).sort(([a], [b]) => a.localeCompare(b))));
 }
 
+/**
+ * The notification topic a built-in alert publishes under (docs/NOTIFICATIONS.md §3.5). Only a
+ * database primary's failover is `database.failover`; workload replica placement
+ * (`failover:replica:`) and database capacity alerts are ordinary alerts.
+ */
+export function systemAlertTopic(key: string, resolved: boolean): 'node.status' | 'database.failover' | 'alert.firing' | 'alert.resolved' {
+	if (systemAlertKindOf(key)?.startsWith('node_')) return 'node.status';
+	if (key.startsWith('failover:database:')) return 'database.failover';
+	return resolved ? 'alert.resolved' : 'alert.firing';
+}
+
 export function matchesSilence(silence: { ruleId: string | null; matchers: AlertMatcher[] }, ruleId: string, labels: Record<string, string>): boolean {
 	if (silence.ruleId !== null && silence.ruleId !== ruleId) return false;
 	return silence.matchers.every((matcher) => labels[matcher.label] === matcher.value);
@@ -1026,18 +1037,10 @@ export class AlertService {
 	 * §3.5), routed by topic so a person can mute node health without muting failovers.
 	 */
 	#notifyPlatform(alert: AlertMessage): void {
-		const kind = systemAlertKindOf(alert.key);
 		const resolved = alert.status === 'resolved';
-		const topic = kind?.startsWith('node_')
-			? 'node.status'
-			: kind?.includes('failover') || kind?.includes('replica') || kind?.includes('database')
-				? 'database.failover'
-				: resolved
-					? 'alert.resolved'
-					: 'alert.firing';
 		try {
 			this.ctx.inbox?.notifications.publish({
-				topic,
+				topic: systemAlertTopic(alert.key, resolved),
 				severity: resolved ? 'success' : alert.severity === 'critical' ? 'critical' : alert.severity === 'info' ? 'info' : 'warning',
 				title: alert.title,
 				body: alert.detail,

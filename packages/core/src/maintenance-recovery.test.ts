@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDb } from '@yoal/db';
+import { systemAlertTopic } from './alerts.ts';
 import { createCore, type Core } from './index.ts';
 import { LocalObjectStore } from './object-store.ts';
 
@@ -62,5 +63,15 @@ describe('node offline alerts resolve', () => {
 		// The next sweep has nothing left to say.
 		await core.maintenance.resolveRecoveredNodes(new Set(['nod_down']));
 		expect(titles()).toHaveLength(1);
+	});
+});
+
+describe('built-in alert topics', () => {
+	test('only a database primary failover is a database failover; node health is node.status', () => {
+		expect(systemAlertTopic('failover:database:db_1', false)).toBe('database.failover');
+		expect(systemAlertTopic('failover:replica:wrl_1', false)).toBe('alert.firing');
+		expect(systemAlertTopic('failover:replica:wrl_1', true)).toBe('alert.resolved');
+		expect(systemAlertTopic('database_storage:db_1', false)).toBe('alert.firing');
+		expect(systemAlertTopic('node_offline:nod_1', true)).toBe('node.status');
 	});
 });

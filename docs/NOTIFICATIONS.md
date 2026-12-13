@@ -198,7 +198,8 @@ account) are shown disabled.
   firing and resolving (`alert.*`), cron runs failing for good, a schedule pausing and recovering
   (`cron.failed`).
 - `AlertService.deliverSystem`: built-in system alerts go to platform admins, routed to
-  `node.status`, `database.failover` or `alert.*` by kind.
+  `node.status` (node offline and back online), `database.failover` (only a database primary's
+  failover, `failover:database:`) or `alert.*` (everything else, workload replica placement included).
 - IAM governance: access requests to their approvers, decisions to the requester, review starts
   and overdue reviews to the reviewer (`access.request`), alongside the existing emails.
 - Activity finishes (§2.3) and the control-plane host: `update.available` once per new release,
