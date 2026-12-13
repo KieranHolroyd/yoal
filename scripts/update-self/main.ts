@@ -15,6 +15,7 @@ import {
 	lstatSync,
 	mkdirSync,
 	openSync,
+	readdirSync,
 	readFileSync,
 	readlinkSync,
 	renameSync,
@@ -933,12 +934,19 @@ const host: Host = {
 			await runBuildJobs(jobs.slice(1), limit);
 		}
 		// Prune build intermediates and dev dependencies (~800+ MB) so source-built releases stay lean.
+		// The agent and CLI keep their `dist/`: `assembleRelease` copies the binaries just built from
+		// there into `agent/` and `cli/`, and a release without the agent is refused.
+		for (const app of ['agent', 'cli']) {
+			const appDir = join(repoDir, 'apps', app);
+			if (!existsSync(appDir)) continue;
+			for (const entry of readdirSync(appDir)) {
+				if (entry !== 'dist') rmSync(join(appDir, entry), { recursive: true, force: true });
+			}
+		}
 		for (const dir of [
 			join(repoDir, 'apps', 'docs'),
 			join(repoDir, 'apps', 'site'),
 			join(repoDir, 'apps', 'usage'),
-			join(repoDir, 'apps', 'cli'),
-			join(repoDir, 'apps', 'agent'),
 			join(repoDir, 'apps', 'builder'),
 			join(repoDir, 'apps', 'identity'),
 			join(repoDir, 'apps', 'ai-gateway'),
