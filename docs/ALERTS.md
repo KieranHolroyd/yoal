@@ -30,7 +30,9 @@ admins only.
 `backup`, `database_storage`, `database_connections`, `database_pool`, `database_replica`,
 `storage_usage`,
 `broker_store`, `cron_failing`, `quota`, `telemetry`) can be turned off or sent to particular channels. The routing is stored as one JSON
-row in `settings` (`system_alert_routing`). A kind that is not listed is on and goes to every
+row in `settings` (`system_alert_routing`). `node_offline` resolves: once a node whose alert fired is healthy again, the next sweep sends
+"Node back online" (status `resolved`) and clears the cooldown; one that fired over a day ago is
+cleared without a message. A kind that is not listed is on and goes to every
 channel. Thresholds are platform policies: `nodeAlertMinutes`, `diskAlertPercent` (85),
 `certWarnDays`/`certCriticalDays` (14/3), `databaseStorageAlertPercent` (85),
 `databaseConnectionsAlertPercent` (90), `poolSaturationAlertPercent` (90),

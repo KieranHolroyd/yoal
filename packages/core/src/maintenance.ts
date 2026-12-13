@@ -14,6 +14,8 @@ import {
 
 const DAY_MS = 86_400_000;
 const MINUTE_MS = 60_000;
+/** A node back from an offline alert older than this is not announced (see resolveRecoveredNodes). */
+const RECOVERY_NOTICE_WINDOW_MS = DAY_MS;
 /** How long after a promote the 5xx comparison keeps running (DESIGN §8 "5xx spike after promote"). */
 export const PROMOTE_WATCH_MS = 30 * MINUTE_MS;
 /** Thresholds: enough traffic to judge, a real error rate, and clearly worse than before. */
@@ -207,6 +209,7 @@ export class MaintenanceService {
 		}
 		for (const nodeId of this.caddyDownSince.keys())
 			if (!caddyDown.has(nodeId)) this.caddyDownSince.delete(nodeId);
+		await this.resolveRecoveredNodes(new Set(unhealthy.map((node) => node.nodeId)));
 
 		// Disk pressure and certificate expiry come from the stats each agent reports in heartbeats.
 		const nodesWithStats = this.ctx.sqlite
@@ -767,6 +770,32 @@ export class MaintenanceService {
 			}
 		}
 		return fired;
+	}
+
+	/**
+	 * A node whose offline alert fired and that is healthy again gets a resolved alert, so the
+	 * notification centre and chat channels do not leave a critical "Node offline" standing. Rows
+	 * older than a day (a recovery nobody was told about before this existed) are cleared quietly.
+	 */
+	async resolveRecoveredNodes(unhealthy: ReadonlySet<string>): Promise<void> {
+		const now = this.ctx.now();
+		const fired = this.ctx.sqlite
+			.query<{ key: string; last_fired_at: number | null }, []>("SELECT key, last_fired_at FROM alert_state WHERE key LIKE 'node_offline:%'")
+			.all();
+		for (const row of fired) {
+			const nodeId = row.key.slice('node_offline:'.length);
+			if (unhealthy.has(nodeId)) continue;
+			this.ctx.sqlite.run('DELETE FROM alert_state WHERE key = ?', [row.key]);
+			const node = this.ctx.sqlite.query<{ name: string }, [string]>('SELECT name FROM nodes WHERE id = ?').get(nodeId);
+			if (!node || !row.last_fired_at || now - row.last_fired_at > RECOVERY_NOTICE_WINDOW_MS) continue;
+			await this.ctx.alerts.deliverSystem({
+				key: row.key,
+				title: 'Node back online',
+				detail: `Node ${node.name} (${nodeId}) is healthy again.`,
+				severity: 'info',
+				status: 'resolved',
+			});
+		}
 	}
 
 	private async notify(alert: { key: string; title: string; detail: string; severity: 'info' | 'warning' | 'critical' }): Promise<void> {

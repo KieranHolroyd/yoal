@@ -29,7 +29,7 @@ System alerts need no setup. The maintenance loop, which runs every minute, rais
 
 | Alert | Fires when | Severity |
 |---|---|---|
-| Node offline | A node stops sending heartbeats, or reports that its proxy (Caddy) is down, for longer than the threshold. Default 2 minutes. | Critical |
+| Node offline | A node stops sending heartbeats, or reports that its proxy (Caddy) is down, for longer than the threshold. Default 2 minutes. When the node is healthy again, a **Node back online** message follows on the same channels. | Critical |
 | Node disk full | A node's root disk is above the threshold. Default 85%. | Warning |
 | TLS certificate expiring | A certificate Caddy serves is inside the warning window (default 14 days), or the critical window (default 3 days). Caddy normally renews about 30 days ahead, so an alert usually means renewal is failing. | Warning, then critical |
 | 5xx spike after promote | In the 30 minutes after a promote, at least 5% of production requests return 5xx (from at least 20 requests), and the rate is at least double the rate before the promote. Fires once per deployment. | Critical |
