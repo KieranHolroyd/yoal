@@ -88,7 +88,7 @@ async function route(request: Request): Promise<Response> {
 		}
 		const job = engine.authenticateJob(token);
 		if (action === 'heartbeat') return json(engine.heartbeat(job));
-		if (action === 'secrets') return json({ secrets: engine.secrets(job) });
+		if (action === 'secrets') return json({ secrets: await engine.secrets(job) });
 		if (action === 'steps') {
 			engine.reportStep(job, Number(id), pipelineStepReportSchema.parse(await request.json()));
 			return json({ ok: true });
