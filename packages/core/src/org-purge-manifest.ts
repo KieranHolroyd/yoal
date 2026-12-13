@@ -16,6 +16,8 @@ export const ORG_PURGE_TABLES = [
 	'access_review_items',
 	'access_reviews',
 	'access_service_tokens',
+	// Jobs and notifications addressed to the org (platform rows have no org id and stay).
+	'activities',
 	'ai_aliases',
 	'ai_jobs',
 	'ai_key_limits',
@@ -109,6 +111,7 @@ export const ORG_PURGE_TABLES = [
 	'log_saved_queries',
 	'mcp_grant_orgs',
 	'node_tasks',
+	'notifications',
 	'observability_dashboards',
 	'operations',
 	'org_auth_policies',
@@ -163,6 +166,7 @@ export const ORG_PURGE_KEPT = ['org_keys', 'org_state'] as const;
 /** Tables keyed by an org-owned parent's id rather than the org. Parent ids are read at the start. */
 export const ORG_PURGE_CHILD_TABLES: ReadonlyArray<{ table: string; column: string; parent: string }> = [
 	{ table: 'access_policy_rules', column: 'policy_id', parent: 'access_policies' },
+	{ table: 'activity_followers', column: 'activity_id', parent: 'activities' },
 	{ table: 'ai_server_attachments', column: 'server_id', parent: 'ai_servers' },
 	{ table: 'alert_instances', column: 'rule_id', parent: 'alert_rules' },
 	{ table: 'database_failover_drills', column: 'database_id', parent: 'databases' },
@@ -200,6 +204,8 @@ export const ORG_PURGE_CHILD_TABLES: ReadonlyArray<{ table: string; column: stri
 	{ table: 'user_pool_users', column: 'pool_id', parent: 'user_pools' },
 	{ table: 'workload_replicas', column: 'workload_id', parent: 'workloads' },
 	{ table: 'workload_usage', column: 'workload_id', parent: 'workloads' },
+	// Notice receipts (`notice:<id>`) are per person and stay with the user.
+	{ table: 'notification_receipts', column: 'notification_id', parent: 'notifications' },
 ];
 
 /**
@@ -214,6 +220,8 @@ export const ORG_PURGE_NOT_ORG_SCOPED = [
 	'app_error_issues',
 	'app_error_keys',
 	'app_error_usage',
+	// A person's own notification settings, kept with the user, not an org.
+	'notification_preferences',
 	// Fleet and platform.
 	'acme_leases',
 	'ai_node_model_cache',

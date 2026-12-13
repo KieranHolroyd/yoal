@@ -5,7 +5,7 @@
 	 */
 	import type { JobConcurrency, JobRunStatus, JobRunView, JobView } from '@yoal/contracts';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import ClockIcon from '@lucide/svelte/icons/clock';
 	import HistoryIcon from '@lucide/svelte/icons/history';

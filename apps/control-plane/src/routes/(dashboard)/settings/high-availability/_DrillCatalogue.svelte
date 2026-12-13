@@ -11,6 +11,7 @@
 	} from '@yoal/contracts';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { errorText } from '#lib/query.js';
+	import { inbox } from '#lib/inbox/store.svelte.js';
 	import StatusBadge from '#lib/components/yoal/StatusBadge.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -54,10 +55,11 @@
 	const runs = createQuery(() => ({
 		queryKey: haKeys.drillRuns,
 		queryFn: ({ signal }) => listDrillRuns(signal),
-		refetchInterval: (query) =>
-			query.state.data?.some((run) => run.status === 'running') ? 3_000 : 30_000,
 		retry: (count: number, error: Error) => !(error instanceof NotAvailableError) && count < 1
 	}));
+
+	// Runs finish as `drill` activities (D315): re-read the list on their events instead of polling.
+	$effect(() => inbox.refreshOn((activity) => activity.source === 'drill', () => runs.refetch()));
 
 	let selected = $state<HaDrillScenarioId | null>(null);
 	let resource = $state('');

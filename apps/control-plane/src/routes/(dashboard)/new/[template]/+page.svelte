@@ -13,7 +13,7 @@
 	import RocketIcon from '@lucide/svelte/icons/rocket';
 	import SparklesIcon from '@lucide/svelte/icons/sparkles';
 	import type { TemplatePlan } from '@yoal/contracts';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import Notice from '#lib/components/yoal/Notice.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';

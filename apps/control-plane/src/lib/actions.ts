@@ -1,6 +1,6 @@
 import { applyAction, deserialize, type ActionResult } from '$app/forms';
 import { invalidateAll } from '$app/navigation';
-import { toast } from 'svelte-sonner';
+import { toast } from '#lib/inbox/toast.js';
 import { askVerify } from '#lib/verify.svelte.js';
 
 /** The message shown when the server needs a fresh step-up verification (STEP-UP.md §6). */

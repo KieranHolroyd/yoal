@@ -25,7 +25,7 @@
 		type ObservabilitySchema
 	} from '@yoal/contracts';
 	import { untrack } from 'svelte';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import { resolve } from '$app/paths';
 	import CodeXmlIcon from '@lucide/svelte/icons/code-xml';
 	import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';

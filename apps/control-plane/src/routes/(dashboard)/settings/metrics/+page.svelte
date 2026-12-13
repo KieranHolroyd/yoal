@@ -3,7 +3,7 @@
 	import GaugeIcon from '@lucide/svelte/icons/gauge';
 	import LinkIcon from '@lucide/svelte/icons/link';
 	import { enhance } from '$app/forms';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import type { MetricsSection } from '@yoal/contracts';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';

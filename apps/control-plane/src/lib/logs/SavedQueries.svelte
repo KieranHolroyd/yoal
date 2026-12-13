@@ -11,7 +11,7 @@
 	import LayersIcon from '@lucide/svelte/icons/layers';
 	import TrashIcon from '@lucide/svelte/icons/trash-2';
 	import UsersIcon from '@lucide/svelte/icons/users';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import {
 		formatLogScope,
 		type LogCapabilities,

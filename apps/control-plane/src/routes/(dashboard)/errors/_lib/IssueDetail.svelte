@@ -12,7 +12,7 @@
 	import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import TrashIcon from '@lucide/svelte/icons/trash';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { runAction } from '#lib/actions.js';

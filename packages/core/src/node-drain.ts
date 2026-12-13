@@ -9,13 +9,38 @@ import {
 	projects,
 	storageInstances,
 } from '@yoal/db';
-import { databaseReplicaReadable, type NodeDrainItem, type NodeDrainReport } from '@yoal/contracts';
+import { databaseReplicaReadable, type ActivityStep, type NodeDrainItem, type NodeDrainReport, type Principal } from '@yoal/contracts';
 import type { CoreContext } from './context.ts';
 import { CoreError } from './errors.ts';
 import type { FailoverFence } from './failover-service.ts';
 import { buildSystemPrincipal } from './iam/system.ts';
 
 type NodeRow = typeof nodes.$inferSelect;
+
+/** `<nodeId>:<started ms>`: one activity per drain, so a second drain is a new row. */
+function drainNodeId(sourceId: string): string {
+	return sourceId.slice(0, sourceId.lastIndexOf(':'));
+}
+
+/** Message, steps and item progress for a drain activity. `total` only grows. */
+function drainProgress(
+	report: NodeDrainReport,
+	total: number | null,
+): { message: string; steps: ActivityStep[]; progress: { done: number; total: number } } {
+	const left = report.items.length;
+	const count = (state: NodeDrainItem['state']) => report.items.filter((item) => item.state === state).length;
+	const parts = [`${count('moving')} moving`, `${count('waiting')} waiting`, `${count('blocked')} blocked`].filter((part) => !part.startsWith('0 '));
+	const max = Math.max(total ?? 0, left);
+	return {
+		message: left === 0 ? 'Nothing left on the node.' : `${left} left${parts.length ? ` (${parts.join(', ')})` : ''}`,
+		steps: report.items.map((item, index) => ({
+			key: `${item.kind}:${item.name}:${index}`,
+			label: `${item.name}: ${item.detail}`,
+			state: item.state === 'moving' ? 'running' : item.state === 'blocked' ? 'failed' : 'pending',
+		})),
+		progress: { done: max - left, total: max },
+	};
+}
 type DatabaseRow = typeof databases.$inferSelect;
 type ReplicaRow = typeof databaseReplicas.$inferSelect;
 
@@ -54,6 +79,7 @@ export class NodeDrainService {
 		const draining = this.#drainingNodes();
 		if (draining.length === 0) {
 			this.#lastError.clear();
+			this.mirror();
 			return;
 		}
 		const budget = { copying: this.#copyingReplacements() };
@@ -73,6 +99,64 @@ export class NodeDrainService {
 			}
 		}
 		for (const key of this.#lastError.keys()) if (!seen.has(key)) this.#lastError.delete(key);
+		this.mirror();
+	}
+
+	// ---------------------------------------------------------------- activities (D315)
+
+	/** A drain someone started: one `node-drain` activity until the node is clear or resumed. */
+	startActivity(principal: Principal, node: Pick<NodeRow, 'id' | 'name'>): void {
+		const inbox = this.ctx.inbox;
+		if (!inbox) return;
+		if (inbox.activities.openFor('node-drain').some((open) => drainNodeId(open.sourceId) === node.id)) return;
+		const report = this.report(node.id);
+		inbox.activities.track({
+			source: 'node-drain',
+			sourceId: `${node.id}:${this.ctx.now()}`,
+			kind: 'node.drain',
+			title: `Drain ${node.name}`,
+			orgId: null,
+			visibility: 'platform',
+			status: 'running',
+			...drainProgress(report, null),
+			subject: { kind: 'node', id: node.id, label: node.name },
+			actor: { type: 'user', id: principal.userId },
+			href: '/nodes',
+		});
+	}
+
+	/**
+	 * Bring every open drain activity up to date: progress from the report, done once the node is
+	 * clear, cancelled once it is no longer draining. Runs on every failover tick and on resume.
+	 */
+	mirror(): void {
+		const inbox = this.ctx.inbox;
+		if (!inbox) return;
+		for (const open of inbox.activities.openFor('node-drain')) {
+			const nodeId = drainNodeId(open.sourceId);
+			const node = this.ctx.db.select({ name: nodes.name, status: nodes.status }).from(nodes).where(eq(nodes.id, nodeId)).get();
+			if (!node || node.status !== 'draining') {
+				inbox.activities.update('node-drain', open.sourceId, {
+					status: 'cancelled',
+					message: node ? `Drain stopped: ${node.name} takes work again.` : 'Drain stopped: the node was removed.',
+				});
+				continue;
+			}
+			const report = this.report(nodeId);
+			if (report.clear) {
+				inbox.activities.update('node-drain', open.sourceId, {
+					status: 'succeeded',
+					message: `${node.name} is clear. It is safe to take it offline.`,
+					progress: { done: open.total ?? 0, total: open.total ?? 0 },
+				});
+				continue;
+			}
+			const blocked = report.items.some((item) => item.state === 'blocked');
+			inbox.activities.update('node-drain', open.sourceId, {
+				status: blocked && report.items.every((item) => item.state !== 'moving') ? 'waiting' : 'running',
+				...drainProgress(report, open.total),
+			});
+		}
 	}
 
 	/** What is still on the node and what the drain is doing about each. Never changes anything. */

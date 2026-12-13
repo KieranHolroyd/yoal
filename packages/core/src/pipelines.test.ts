@@ -141,6 +141,18 @@ jobs:
 		run = await core.pipelines.getRun(owner, r.name, '#1');
 		expect(run.status).toBe('completed');
 		expect(run.conclusion).toBe('success');
+		// The run is mirrored as an activity with its jobs as steps (D315).
+		const activity = core.inbox.activities.forSource(owner, 'pipeline', `${run.id}:1`)!;
+		expect(activity).toMatchObject({
+			status: 'succeeded',
+			title: `${r.name} · ci #1`,
+			progress: { done: 2, total: 2, failed: 0 },
+			href: `/pipelines/${r.name}/runs/1`,
+		});
+		expect(activity.steps?.map((step) => [step.label, step.state])).toEqual([
+			['build', 'done'],
+			['deploy', 'done'],
+		]);
 		const logs = core.pipelines.jobLogs(owner, r.name, run.id, run.jobs[0]!.id);
 		expect(logs.lines.map((line) => line.text)).toEqual(['hello']);
 		expect(logs.lines[0]!.ts).toBeLessThanOrEqual(clock + 5 * 60_000);

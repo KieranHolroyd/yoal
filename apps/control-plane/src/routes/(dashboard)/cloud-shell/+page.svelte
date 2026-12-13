@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import { cloudShellLimits } from '@yoal/contracts';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import HardDriveIcon from '@lucide/svelte/icons/hard-drive';

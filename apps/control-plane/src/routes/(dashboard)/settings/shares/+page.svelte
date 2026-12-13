@@ -20,6 +20,7 @@
 	import { askConfirm } from '#lib/confirm.svelte.js';
 	import { runAction } from '#lib/actions.js';
 	import { invalidateAll } from '$app/navigation';
+	import { inbox } from '#lib/inbox/store.svelte.js';
 	import GaugeIcon from '@lucide/svelte/icons/gauge';
 	import VolumeProfileStats from '#lib/components/yoal/VolumeProfileStats.svelte';
 	import type { Tone } from '#lib/status.js';
@@ -40,17 +41,14 @@
 	let activeMount = $state<ShareMountView | null>(null);
 	let grantText = $state('');
 
-	// Refresh while a linked mount is being profiled, so results appear without a reload.
-	const profiling = $derived(
-		data.shares.some((share) =>
-			share.mounts.some((mount) => mount.disk?.profile?.status === 'queued' || mount.disk?.profile?.status === 'running')
+	// A linked mount's benchmark is a `disk` activity (D315): refresh when it changes, so
+	// results appear without a reload or a poll.
+	$effect(() =>
+		inbox.refreshOn(
+			(activity) => activity.source === 'disk',
+			() => invalidateAll()
 		)
 	);
-	$effect(() => {
-		if (!profiling) return;
-		const timer = setInterval(() => void invalidateAll(), 4_000);
-		return () => clearInterval(timer);
-	});
 
 	const mountTones: Record<ShareMountView['status'], Tone> = {
 		pending: 'info',

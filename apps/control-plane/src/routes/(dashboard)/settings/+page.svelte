@@ -2,7 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 	import BellRingIcon from '@lucide/svelte/icons/bell-ring';
 	import CheckIcon from '@lucide/svelte/icons/check';
@@ -34,6 +34,7 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import type { Tone } from '#lib/status.js';
+	import { inbox } from '#lib/inbox/store.svelte.js';
 	import Panel from '../_lib/Panel.svelte';
 	import { formatDate, plural, shortId } from '../_lib/format.js';
 	import SettingsHeader from './_lib/SettingsHeader.svelte';
@@ -42,6 +43,11 @@
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
+
+	/** The update notice from the notification centre (one source for every "update available" hint). */
+	const updateNotice = $derived(
+		inbox.notices.find((n) => n.id === 'update-available' || n.id === 'update-approval') ?? null
+	);
 
 	const AVATARS = 6;
 	const shownMembers = $derived(data.members.slice(0, AVATARS));
@@ -451,35 +457,29 @@
 					</a>
 				</li>
 			{/each}
-			{#if data.updateAvailable}
-				{#await data.updateAvailable then update}
-					{#if update}
-						<li>
-							<a
-								href={resolve('/(dashboard)/settings/updates')}
-								class="group flex items-center gap-3.5 bg-brand/5 px-4 py-3 transition-colors hover:bg-brand/10"
-							>
-								<CircleArrowUpIcon class="size-[1.125rem] shrink-0 text-brand" />
-								<span
-									class="hidden size-8 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground sm:flex"
-								>
-									<ServerCogIcon class="size-4" />
-								</span>
-								<span class="min-w-0 flex-1">
-									<span class="text-sm font-medium"
-										>Yoal <span class="font-mono">{update.latest}</span> is available</span
-									>
-									<span class="block text-sm text-muted-foreground">
-										Running {update.current}. Upgrades snapshot first and roll back on failure.
-									</span>
-								</span>
-								<ChevronRightIcon
-									class="size-4 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
-								/>
-							</a>
-						</li>
-					{/if}
-				{/await}
+			{#if updateNotice}
+				<li>
+					<a
+						href={resolve('/(dashboard)/settings/updates')}
+						class="group flex items-center gap-3.5 bg-brand/5 px-4 py-3 transition-colors hover:bg-brand/10"
+					>
+						<CircleArrowUpIcon class="size-[1.125rem] shrink-0 text-brand" />
+						<span
+							class="hidden size-8 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground sm:flex"
+						>
+							<ServerCogIcon class="size-4" />
+						</span>
+						<span class="min-w-0 flex-1">
+							<span class="text-sm font-medium">{updateNotice.title}</span>
+							<span class="block text-sm text-muted-foreground">
+								{updateNotice.body}
+							</span>
+						</span>
+						<ChevronRightIcon
+							class="size-4 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
+						/>
+					</a>
+				</li>
 			{/if}
 		</ul>
 		{#snippet footer()}

@@ -7,7 +7,7 @@
 	import SendIcon from '@lucide/svelte/icons/send';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import { onMount } from 'svelte';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import { invalidateAll } from '$app/navigation';
 	import { runAction } from '#lib/actions.js';
 	import { formatRelative } from '#lib/assistant/format.js';

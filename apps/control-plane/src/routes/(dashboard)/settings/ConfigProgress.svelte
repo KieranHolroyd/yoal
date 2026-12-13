@@ -1,28 +1,27 @@
 <script lang="ts">
-	import { browser } from '$app/env';
 	import { invalidateAll } from '$app/navigation';
-	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
 	import InfoIcon from '@lucide/svelte/icons/info';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
-	import type { PlatformConfigOutcome, PlatformConfigStatus } from '@yoal/contracts';
+	import {
+		isTerminalActivity,
+		type PlatformConfigOutcome,
+		type PlatformConfigStatus
+	} from '@yoal/contracts';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
-	import { fetchJson } from '#lib/query.js';
+	import ActivityProgress from '#lib/inbox/ActivityProgress.svelte';
+	import { inbox } from '#lib/inbox/store.svelte.js';
 	import { formatDateTime } from '../_lib/format.js';
 
 	type StatusView = PlatformConfigStatus & { stale: boolean };
-	interface Live {
-		status: StatusView | null;
-		pending: boolean;
-		inFlight: boolean;
-	}
 
 	/**
-	 * Progress and result of a platform-settings change. Applying restarts the control plane, so
-	 * polls fail for a few seconds; keep going and say we are reconnecting. Only shows a finished
-	 * result for the sections this page owns.
+	 * Progress and result of a platform-settings change. The change runs as a `platform-config`
+	 * activity (docs/NOTIFICATIONS.md §5.2), so its progress arrives over the notification centre's
+	 * stream, survives the control plane restarting, and the person who asked is notified when it
+	 * ends even if they left this page. Only shows a finished result for the sections this page owns.
 	 */
 	let {
 		status,
@@ -42,36 +41,27 @@
 		restartPending?: boolean;
 	} = $props();
 
-	const queryClient = useQueryClient();
-	/** True from the moment a change is in flight until its result has been loaded. */
-	let following = $state(false);
-	$effect(() => {
-		if (inFlight) following = true;
-	});
+	/** The change running now, from the notification centre (any section: one helper runs at a time). */
+	const run = $derived(
+		inbox.active.find((a) => a.source === 'platform-config' && !isTerminalActivity(a.status)) ??
+			null
+	);
+	const ours = $derived(Boolean(run?.subject && sections.includes(run.subject.id)));
+	const busy = $derived(Boolean(run) || inFlight);
+	const reconnecting = $derived(
+		busy && (inbox.state === 'connecting' || inbox.state === 'offline')
+	);
 
-	// Failed polls are expected while the control plane restarts: no retries, just keep the
-	// interval going and say we are reconnecting.
-	const poll = createQuery(() => ({
-		queryKey: ['platform-status'] as const,
-		queryFn: ({ signal }) =>
-			fetchJson<Live>('/settings/platform-status', { signal, cache: 'no-store' }),
-		enabled: browser && following,
-		refetchInterval: 1_500,
-		staleTime: 0,
-		retry: false
-	}));
-
+	// Reload the page's data once the change ends, so the form shows what is now applied.
 	$effect(() => {
-		if (!following || !poll.data || poll.data.inFlight) return;
-		void invalidateAll().then(() => {
-			following = false;
-			queryClient.removeQueries({ queryKey: ['platform-status'] });
+		const id = run?.id;
+		if (!id) return;
+		return inbox.watch(id, (activity) => {
+			if (isTerminalActivity(activity.status)) void invalidateAll();
 		});
 	});
 
-	const live = $derived(following ? (poll.data ?? null) : null);
-	const reconnecting = $derived(following && poll.isError);
-	const view = $derived<Live>(live ?? { status, pending, inFlight });
+	const view = $derived({ status, pending, inFlight: busy });
 	const relevant = $derived(
 		view.status && sections.includes(view.status.section ?? view.status.action) ? view.status : null
 	);
@@ -141,11 +131,22 @@
 {#if view.inFlight}
 	<Alert.Root variant="info" aria-live="polite">
 		<Spinner />
-		<Alert.Title>Applying…</Alert.Title>
-		<Alert.Description>
-			{view.status?.running && !view.status.stale
-				? view.status.message
-				: 'Queued — the server picks it up in a moment.'}
+		<Alert.Title>
+			{run && !ours ? `${run.title} is running` : 'Applying…'}
+		</Alert.Title>
+		<Alert.Description class="w-full space-y-2">
+			<span class="block">
+				{run?.message ??
+					(status?.running && !status.stale
+						? status.message
+						: 'Queued — the server picks it up in a moment.')}
+			</span>
+			{#if run}
+				<ActivityProgress activity={run} />
+				<!-- eslint-disable svelte/no-navigation-without-resolve -- the activity page for an id -->
+				<a href="/activity/{run.id}" class="text-xs underline underline-offset-4">Details</a>
+				<!-- eslint-enable svelte/no-navigation-without-resolve -->
+			{/if}
 			{#if reconnecting}<span class="block text-xs opacity-80"
 					>The control plane is restarting; reconnecting…</span
 				>{/if}

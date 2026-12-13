@@ -15,7 +15,7 @@
 		type VizType
 	} from '@yoal/contracts';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import ChartLineIcon from '@lucide/svelte/icons/chart-line';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import HistoryIcon from '@lucide/svelte/icons/history';

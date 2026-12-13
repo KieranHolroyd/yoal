@@ -6,7 +6,6 @@ import type {
 	PoolReplicationMode,
 	PoolState,
 	PoolStatus,
-	PoolView,
 	StorageTier
 } from '@yoal/contracts';
 
@@ -72,11 +71,6 @@ export const STALE_MS = 2 * 60_000;
 
 export function benchActive(bench: PoolBenchView): boolean {
 	return bench.status === 'queued' || bench.status === 'running';
-}
-
-/** Anything the page should poll for: a starting pool or a speed test in flight. */
-export function poolsBusy(pools: PoolView[]): boolean {
-	return pools.some((pool) => pool.state === 'pending' || pool.state === 'removing' || pool.benches.some(benchActive));
 }
 
 export function usedPercent(disk: { sizeBytes: number | null; freeBytes: number | null }): number {

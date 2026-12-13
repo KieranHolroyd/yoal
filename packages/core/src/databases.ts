@@ -1775,6 +1775,20 @@ export class DatabaseService {
 			args: { name, backupId: id },
 			result: 'ok',
 		});
+		// Every backup is an activity (D315); a manual one is followed by the person who asked.
+		this.ctx.inbox?.activities.track({
+			source: 'backup',
+			sourceId: id,
+			kind: 'database.backup',
+			title: `Back up ${name}`,
+			orgId: db.orgId,
+			visibility: 'org',
+			status: 'queued',
+			message: 'Waiting for the node to start the dump…',
+			subject: { kind: 'database', id: db.id, label: name },
+			actor: { type: 'user', id: principal.userId },
+			href: `/databases/${encodeURIComponent(name)}?tab=backups`,
+		});
 		this.ctx.projects.bump(principal.orgId);
 		return this.getBackup(principal, name, id);
 	}
@@ -1875,6 +1889,20 @@ export class DatabaseService {
 			args: { source: sourceName, backupId, name: input.name },
 			result: 'ok',
 		});
+		this.ctx.inbox?.activities.track({
+			source: 'restore',
+			sourceId: `${row.id}:${backup.id}`,
+			kind: 'database.restore',
+			title: `Restore ${sourceName} into ${input.name}`,
+			orgId: row.orgId,
+			visibility: 'org',
+			status: 'queued',
+			message: 'Waiting for the new database to start…',
+			subject: { kind: 'database', id: row.id, label: input.name },
+			actor: { type: 'user', id: principal.userId },
+			href: `/databases/${encodeURIComponent(input.name)}`,
+			broadcast: { failure: 'backup.failed', permission: 'database:read' },
+		});
 		this.ctx.projects.bump(principal.orgId);
 		return this.toView(this.requireRow(principal, input.name));
 	}
@@ -1964,6 +1992,21 @@ export class DatabaseService {
 				args: { name: db.name, backupId: id, scheduled: true },
 				result: 'ok',
 			});
+			// A system actor has no followers, so a scheduled backup that succeeds tells nobody; a
+			// failure still notifies the org as `backup.failed` from `emitBackup` (D315).
+			this.ctx.inbox?.activities.track({
+				source: 'backup',
+				sourceId: id,
+				kind: 'database.backup.scheduled',
+				title: `Scheduled backup of ${db.name}`,
+				orgId: db.orgId,
+				visibility: 'org',
+				status: 'queued',
+				message: 'Waiting for the node to start the dump…',
+				subject: { kind: 'database', id: db.id, label: db.name },
+				actor: { type: 'system', name: 'Backup schedule' },
+				href: `/databases/${encodeURIComponent(db.name)}?tab=backups`,
+			});
 			queued += 1;
 		}
 		if (queued > 0) this.ctx.projects.bump();
@@ -1992,6 +2035,7 @@ export class DatabaseService {
 				continue;
 			}
 			const { store } = recorded;
+			this.ctx.inbox?.activities.update('backup', backup.id, { status: 'running', message: 'Dumping on the node…' });
 			tasks.push({
 				id: backup.id,
 				action: 'backup',
@@ -2029,6 +2073,7 @@ export class DatabaseService {
 				continue;
 			}
 			const { store } = recorded;
+			this.ctx.inbox?.activities.update('restore', `${db.id}:${backup.id}`, { status: 'running', message: 'Restoring on the node…' });
 			tasks.push({
 				id: `restore:${db.id}`,
 				action: 'restore',
@@ -2099,6 +2144,11 @@ export class DatabaseService {
 					sizeBytes: result.sizeBytes ?? backup.backup.sizeBytes ?? null,
 					error: ok ? null : result.error ?? 'Backup failed on the node.',
 				});
+				this.ctx.inbox?.activities.update('backup', backup.backup.id, {
+					status: ok ? 'succeeded' : 'failed',
+					message: ok ? `Backed up ${backup.db.name}${result.sizeBytes ? ` (${(result.sizeBytes / 1048576).toFixed(1)} MiB)` : ''}.` : null,
+					error: ok ? null : result.error ?? 'Backup failed on the node.',
+				});
 				// A move's final dump advances the move (D97).
 				this.ctx.moves.onBackupResult(backup.backup.id, ok, ok ? null : result.error ?? 'Backup failed on the node.');
 				changed = true;
@@ -2145,6 +2195,11 @@ export class DatabaseService {
 					.where(eq(databaseBackups.id, backup.id))
 					.run();
 			}
+			this.ctx.inbox?.activities.update('restore', `${db.id}:${backup.id}`, {
+				status: ok ? 'succeeded' : 'failed',
+				message: ok ? `${db.name} is restored from backup ${backup.id}.` : null,
+				error: ok ? null : result.error ?? 'Restore failed on the node.',
+			});
 			this.ctx.audit.record({
 				orgId: db.orgId,
 				action: ok ? 'database.restore-backup-ok' : 'database.restore-backup-failed',

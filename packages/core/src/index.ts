@@ -106,6 +106,7 @@ import { SourceService } from './source.ts';
 import { createOperationService, type OperationService } from './operations/index.ts';
 import { SchedulerService } from './scheduler.ts';
 import { FlowService } from './flows/service.ts';
+import { InboxService } from './inbox/index.ts';
 import { ServiceActionsService } from './service-actions.ts';
 import { BackupTargetService } from './backup-targets.ts';
 import { UpgradeService } from './upgrades.ts';
@@ -270,6 +271,7 @@ export * from './telemetry.ts';
 export * from './operations/index.ts';
 export * from './scheduler.ts';
 export * from './flows/index.ts';
+export * from './inbox/index.ts';
 export * from './usage.ts';
 export * from './service-actions.ts';
 export * from './backup-targets.ts';
@@ -374,6 +376,8 @@ export interface Core {
 	blueprints: BlueprintService;
 	scheduler: SchedulerService;
 	flows: FlowService;
+	/** The notification centre: activities, notifications, notices (docs/NOTIFICATIONS.md). */
+	inbox: InboxService;
 	serviceActions: ServiceActionsService;
 	backupTargets: BackupTargetService;
 	usage: UsageService;
@@ -528,6 +532,7 @@ export function createCore(options: CoreOptions): Core {
 	ctx.usageAnalytics = new UsageAnalyticsService(ctx, { version: options.version ?? '0.0.0' });
 	ctx.whatsNew = new WhatsNewService(ctx, { version: options.version ?? '0.0.0' });
 	ctx.platformIam = new PlatformIamService(ctx);
+	ctx.inbox = new InboxService(ctx);
 	// Seed `platform-admin` from the Better Auth admin flag once, best effort. A boot before Better
 	// Auth's tables exist is covered by `sync(userId)` on demand; this is not a schema migration.
 	ctx.platformIam.syncAll();
@@ -662,6 +667,12 @@ export function createCore(options: CoreOptions): Core {
 	// Flow definitions register once every service exists, so their steps can call any of them.
 	ctx.flows.register(ctx.moves.databaseMoveFlow());
 	ctx.flows.register(ctx.nodeRollouts.rolloutFlow());
+	ctx.inbox.registerCoreNotices();
+	ctx.flows.registerActivitySource();
+	ctx.operations.registerActivitySource();
+	ctx.builds.registerActivitySource();
+	ctx.pipelines.registerActivitySource();
+	ctx.nodeDrills.registerActivitySource();
 	const source = new SourceService(ctx);
 
 	const deploy = new DeployService(ctx);
@@ -729,6 +740,7 @@ export function createCore(options: CoreOptions): Core {
 		blueprints: ctx.blueprints,
 		scheduler: ctx.scheduler,
 		flows: ctx.flows,
+		inbox: ctx.inbox,
 		serviceActions: ctx.serviceActions,
 		backupTargets: ctx.backupTargets,
 		usage: ctx.usage,

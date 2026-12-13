@@ -14,7 +14,7 @@
 		type PruneCategory,
 		type PruneScope
 	} from '@yoal/contracts';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import Notice from '#lib/components/yoal/Notice.svelte';
 	import StatusBadge from '#lib/components/yoal/StatusBadge.svelte';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';

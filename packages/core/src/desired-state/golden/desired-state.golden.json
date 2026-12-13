@@ -2,7 +2,7 @@
 	"single-node": {
 		"solo": {
 			"version": 85,
-			"nodeId": "nod_588672b7687746748b108a01fa51bb17",
+			"nodeId": "nod_aebba33463a841abacf3ed5a10bfeff3",
 			"agentVersion": "0.1.0",
 			"nodeUpdate": null,
 			"generatedAt": "2026-11-20T12:00:52.000Z",
@@ -95,9 +95,9 @@
 			],
 			"routes": [
 				{
-					"projectId": "prj_f450124ee5cf4aad83d6778824b5773b",
+					"projectId": "prj_fafa4a4ae47743c78e43e8d68bd0ca3e",
 					"slug": "journal",
-					"deploymentId": "dep_9cc74bd874f04873b5ef52edc89f5d14",
+					"deploymentId": "dep_c9975619d0364bd0afb2ae5c3c4dd34a",
 					"release": "25d859fd7f740d13b1a658c8a71504b2d5b9b9bb617515591ffff6ff95908987",
 					"spa": true,
 					"cleanUrls": false,
@@ -124,20 +124,20 @@
 						}
 					],
 					"upstream": null,
-					"host": "blog--jtt60p0egf.sites.test",
+					"host": "blog--s93k91k0cv.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "hQ-F6MEayqCTNEIuxkPMpQbRq32MCHvinR7jxm70LMo",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_f450124ee5cf4aad83d6778824b5773b",
+						"siteKey": "78nFlvwSI8Q5PTI1kXGKnptdm2a3edNWjDXQPdZLkUQ",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_fafa4a4ae47743c78e43e8d68bd0ca3e",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_f450124ee5cf4aad83d6778824b5773b",
+					"projectId": "prj_fafa4a4ae47743c78e43e8d68bd0ca3e",
 					"slug": "journal",
-					"deploymentId": "dep_2be86d1eb8da403183e842ea4120acb1",
+					"deploymentId": "dep_abf788050b4e451c93a1e85ed669c0b8",
 					"release": "8d03d1a6543b321fcdbcee98cd60f985fe1fbec2b04db80e7d7bef4259400fad",
 					"spa": true,
 					"cleanUrls": false,
@@ -164,20 +164,20 @@
 						}
 					],
 					"upstream": null,
-					"host": "blog--h8gs3he81g.sites.test",
+					"host": "blog--gf1s7zqexh.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "hQ-F6MEayqCTNEIuxkPMpQbRq32MCHvinR7jxm70LMo",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_f450124ee5cf4aad83d6778824b5773b",
+						"siteKey": "78nFlvwSI8Q5PTI1kXGKnptdm2a3edNWjDXQPdZLkUQ",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_fafa4a4ae47743c78e43e8d68bd0ca3e",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_f450124ee5cf4aad83d6778824b5773b",
+					"projectId": "prj_fafa4a4ae47743c78e43e8d68bd0ca3e",
 					"slug": "journal",
-					"deploymentId": "dep_adce42f01b8044ada9652485f31ab98f",
+					"deploymentId": "dep_22179400ba8b459dbfd28c87e2f48d71",
 					"release": "45ecdfb1cb7d27101e5d261daa0a69359644a89f3c0e6d6f9ca32d9cfa075e66",
 					"spa": true,
 					"cleanUrls": false,
@@ -204,20 +204,20 @@
 						}
 					],
 					"upstream": null,
-					"host": "journal--h01hggpdtb.sites.test",
+					"host": "journal--yvw0rmavja.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "hQ-F6MEayqCTNEIuxkPMpQbRq32MCHvinR7jxm70LMo",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_f450124ee5cf4aad83d6778824b5773b",
+						"siteKey": "78nFlvwSI8Q5PTI1kXGKnptdm2a3edNWjDXQPdZLkUQ",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_fafa4a4ae47743c78e43e8d68bd0ca3e",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_f450124ee5cf4aad83d6778824b5773b",
+					"projectId": "prj_fafa4a4ae47743c78e43e8d68bd0ca3e",
 					"slug": "journal",
-					"deploymentId": "dep_ab14657083304faa835a585fe70f7194",
+					"deploymentId": "dep_d246270a89e04dfa91fa89f4050fd313",
 					"release": "930102b771b0dbf841bc465fe33ba3b68e3faa81170555d9e22c1b799239e071",
 					"spa": true,
 					"cleanUrls": false,
@@ -244,20 +244,20 @@
 						}
 					],
 					"upstream": null,
-					"host": "blog--m3w03jgc30.sites.test",
+					"host": "blog--mmdy2xr133.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "hQ-F6MEayqCTNEIuxkPMpQbRq32MCHvinR7jxm70LMo",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_f450124ee5cf4aad83d6778824b5773b",
+						"siteKey": "78nFlvwSI8Q5PTI1kXGKnptdm2a3edNWjDXQPdZLkUQ",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_fafa4a4ae47743c78e43e8d68bd0ca3e",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_c2ae8f01f6f54d8e9410e13791d608f6",
+					"projectId": "prj_e76c9d640904414bb3ca8b87b59db946",
 					"slug": "backend",
-					"deploymentId": "dep_aeeab793bc05468686f13b5e67d90330",
+					"deploymentId": "dep_46e2672948f94224bee7db883f804572",
 					"release": "c0ec1d61a33f8524be8a60c07222a20f8901215bc563bca15407c258571abcc8",
 					"spa": false,
 					"cleanUrls": false,
@@ -265,20 +265,20 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/prj_c2ae8f01f6f54d8e9410e13791d608f6.sock",
-					"host": "backend--hwjb8thnm3.sites.test",
+					"upstream": "unix//run/yoal-workloads/prj_e76c9d640904414bb3ca8b87b59db946.sock",
+					"host": "backend--sn4nz5k9qd.sites.test",
 					"production": false,
 					"accessMode": "access",
 					"access": {
 						"mode": "access",
-						"siteKey": "Mb4EmZgWWSfFtGI_uZyB5-Y90fHHAVehwATpYSvklB0",
-						"loginUrl": "https://control.test/api/v1/access/authorize?project=prj_c2ae8f01f6f54d8e9410e13791d608f6",
-						"policyId": "apol_c60bc99807e84bec9c0be412fd55fe41",
+						"siteKey": "7UzOC2cCxZqGasurS68aBMlF4bfiUHMeu4fc3s1UW88",
+						"loginUrl": "https://control.test/api/v1/access/authorize?project=prj_e76c9d640904414bb3ca8b87b59db946",
+						"policyId": "apol_d1f66b315d5e45518ade7e37c8beb5af",
 						"policyEnabled": true,
 						"serviceTokens": [
 							{
 								"header": "x-deploy-token",
-								"tokenHash": "91cc3248ea93686bf3417d0be85c7dfe1ad9dd646b1dcf5bfe37d93c9c7126f1",
+								"tokenHash": "5b6ca48c7788ddbbbc46bbe31355d4cbfac62496f7908bae38e291996c599513",
 								"action": "allow"
 							}
 						],
@@ -286,9 +286,9 @@
 					}
 				},
 				{
-					"projectId": "prj_b5696cc7de894a53adf90155f47780dc",
+					"projectId": "prj_6727a416a94d4ddaa7edf16b805f25bc",
 					"slug": "shop",
-					"deploymentId": "dep_80ae0864be094a84808c0bc2e2093112",
+					"deploymentId": "dep_c1af239c0c8a4dd39c36886b0b3648cf",
 					"release": "b4c04ef42937427f1730a1ab1b5583918ba7612c6fa53ffe21b0d661539b0901",
 					"spa": false,
 					"cleanUrls": false,
@@ -297,20 +297,20 @@
 					"redirects": [],
 					"headers": [],
 					"upstream": "127.0.0.1:3000",
-					"host": "shop--ja30xb37pt.sites.test",
+					"host": "shop--fphvkeb4s6.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "_hIZwLTUiW0vzk5_LMEXWOG-UdSie0SEJZoaWXVm9TU",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_b5696cc7de894a53adf90155f47780dc",
+						"siteKey": "S5c9FJQ88zyjnZNMBDRt8PnVeqEyt2tOTwSGpFFpoWk",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_6727a416a94d4ddaa7edf16b805f25bc",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_dac356640621489fa59ecbfe4ab5a2bb",
+					"projectId": "prj_c9d6ae11392c46b7bbb15249f7d0a5c3",
 					"slug": "stack",
-					"deploymentId": "dep_6aad24b0519d44b68a28a1a0a0472009",
+					"deploymentId": "dep_a786597e45f34dd39cca70a1c16258d4",
 					"release": "24f219c3636456ba277834b45d2ba068ee22623d1cc4167a0d914740c08d23a9",
 					"spa": false,
 					"cleanUrls": false,
@@ -319,20 +319,20 @@
 					"redirects": [],
 					"headers": [],
 					"upstream": "127.0.0.1:30000",
-					"host": "stack--2rj1kb5xb1.sites.test",
+					"host": "stack--dbanrx338t.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "xqj_EG_shJ3wsEv4YS5998mF58_LT_BomUyckkhv_7M",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_dac356640621489fa59ecbfe4ab5a2bb",
+						"siteKey": "JAcZ-v4LcRMLZoHgFtylLIYOI7VSXUcWxEJPTkHEbT8",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_c9d6ae11392c46b7bbb15249f7d0a5c3",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_19806d06d7034f358a9b59a4327e6672",
+					"projectId": "prj_2e0807e427f4479f95f025f91494b8ea",
 					"slug": "edge-fn",
-					"deploymentId": "dep_5a7edee6e0bd4c5e82831fd8eabfc7b3",
+					"deploymentId": "dep_7e178e1069984845b385a94d1e0d6f65",
 					"release": "520e3062fb3ce39a52de79fc76544eed02ae7dc38123f05a933d6369967ff20a",
 					"spa": false,
 					"cleanUrls": false,
@@ -340,27 +340,27 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/wld_7e178e1069984845b385a94d1e0d6f65.sock",
+					"upstream": "unix//run/yoal-workloads/wld_c19e639f214d42b2a5fb3ecc8e2ca13a.sock",
 					"function": {
 						"assetsDirectory": "public",
 						"runWorkerFirst": [
 							"/api/*"
 						]
 					},
-					"host": "edge-fn--9r1gx6a7t1.sites.test",
+					"host": "edge-fn--0sfhkncafe.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "cU7FYyxNrb-0yXaItB_dI7TmatoTpv0CY6wwrFjEaRU",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_19806d06d7034f358a9b59a4327e6672",
+						"siteKey": "PJRUA6Em9swsuYJ9FXPjYfIrcL1RpG654T3HqGPxcLA",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_2e0807e427f4479f95f025f91494b8ea",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_19806d06d7034f358a9b59a4327e6672",
+					"projectId": "prj_2e0807e427f4479f95f025f91494b8ea",
 					"slug": "edge-fn",
-					"deploymentId": "dep_5fab69fa989d4637a8a06e14fc0321f0",
+					"deploymentId": "dep_bf81efe2e0014eed87cdbffc055163cf",
 					"release": "520e3062fb3ce39a52de79fc76544eed02ae7dc38123f05a933d6369967ff20a",
 					"spa": false,
 					"cleanUrls": false,
@@ -368,31 +368,31 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/wld_7e178e1069984845b385a94d1e0d6f65.sock",
+					"upstream": "unix//run/yoal-workloads/wld_c19e639f214d42b2a5fb3ecc8e2ca13a.sock",
 					"function": {
 						"assetsDirectory": "public",
 						"runWorkerFirst": [
 							"/api/*"
 						],
 						"upstreams": [
-							"unix//run/yoal-workloads/wld_7e178e1069984845b385a94d1e0d6f65.sock",
-							"unix//run/yoal-workloads/wld_7e178e1069984845b385a94d1e0d6f65-r1.sock"
+							"unix//run/yoal-workloads/wld_c19e639f214d42b2a5fb3ecc8e2ca13a.sock",
+							"unix//run/yoal-workloads/wld_c19e639f214d42b2a5fb3ecc8e2ca13a-r1.sock"
 						]
 					},
-					"host": "edge-fn--4a2a0n07y6.sites.test",
+					"host": "edge-fn--rqeqjd63ba.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "cU7FYyxNrb-0yXaItB_dI7TmatoTpv0CY6wwrFjEaRU",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_19806d06d7034f358a9b59a4327e6672",
+						"siteKey": "PJRUA6Em9swsuYJ9FXPjYfIrcL1RpG654T3HqGPxcLA",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_2e0807e427f4479f95f025f91494b8ea",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_a30fb96fb3ef4171b9474329e068e632",
+					"projectId": "prj_ac572724e80c4c9db398508253639675",
 					"slug": "shop-clash",
-					"deploymentId": "dep_a0eec68fba9f40ad91957e445175dbea",
+					"deploymentId": "dep_afb9f7a0c6a2492cacba5de84e8c277f",
 					"release": "b4c04ef42937427f1730a1ab1b5583918ba7612c6fa53ffe21b0d661539b0901",
 					"spa": false,
 					"cleanUrls": false,
@@ -402,20 +402,20 @@
 					"headers": [],
 					"upstream": "unix//run/yoal/route-unavailable.sock",
 					"unavailable": "Port 3000 on this node belongs to another app.",
-					"host": "shop-clash--py3detx048.sites.test",
+					"host": "shop-clash--crh48se2an.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "Xyfy-EyBZzyQdqDwpdLQELD75rPav4QleXY1bDDigbM",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_a30fb96fb3ef4171b9474329e068e632",
+						"siteKey": "52V4zS3Upc8SyFVfIF-MBUwPTOBo5FEB9I2umHJcDso",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_ac572724e80c4c9db398508253639675",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_8183cdae5c53481498d0f4560a1d33db",
+					"projectId": "prj_b830e524756446c7a6c9a809c5093f73",
 					"slug": "legacy",
-					"deploymentId": "dep_59b75f48a87f4526a31f2c4086ca763b",
+					"deploymentId": "dep_5b61ba3324ac4092a4eece9f7fe10dea",
 					"release": "81cf99c140b6fc48102d92122da05b4640caabba345ab428174467dc3309fd06",
 					"spa": true,
 					"cleanUrls": false,
@@ -442,20 +442,20 @@
 						}
 					],
 					"upstream": null,
-					"host": "legacy--1mh60a6mf5.sites.test",
+					"host": "legacy--z211zr9ndp.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "loYOkggipJSLL2mq7AwX4hAII7wjco-fBxiOcR-32WU",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_8183cdae5c53481498d0f4560a1d33db",
+						"siteKey": "xXUQzrYEE9lEZJC7tmZiq-PfvHCMPvIvZjscEtPZELY",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_b830e524756446c7a6c9a809c5093f73",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_f038b4f024934e45a959b1c2ec959654",
+					"projectId": "prj_a750ed16f1ed4bc98007f6bbe3be6211",
 					"slug": "handbook",
-					"deploymentId": "dep_19eac9a57d014d7a8b4dc8294b8432d6",
+					"deploymentId": "dep_5d34fc3594fc43dba87c2e5378b1c5f9",
 					"release": "5e7074b26de027675cced0545f2faa101ddcd0386934a0a8143dd6cfc9479b9f",
 					"spa": false,
 					"cleanUrls": true,
@@ -464,20 +464,20 @@
 					"redirects": [],
 					"headers": [],
 					"upstream": null,
-					"host": "handbook--1ydmjtkqd5.sites.test",
+					"host": "handbook--kt3z56jwps.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "s4ttYjgHHcP8LOKhv7_1dVQkkZ2rpHSn9OoMdi9TH8w",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_f038b4f024934e45a959b1c2ec959654",
+						"siteKey": "DVQYzWxLDWh3c3EZFD3na2LYow3DszICDfj7e1MGh7U",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_a750ed16f1ed4bc98007f6bbe3be6211",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_4864067e9f584027a7fe6d48506f32dd",
+					"projectId": "prj_5c3e63aef4e74fb39c7ebd958ce43c58",
 					"slug": "shop-reserved",
-					"deploymentId": "dep_27ee697ec9324f458d9a578775a621fe",
+					"deploymentId": "dep_adc3d0988cc3495699305ebb0786c600",
 					"release": "b4c04ef42937427f1730a1ab1b5583918ba7612c6fa53ffe21b0d661539b0901",
 					"spa": false,
 					"cleanUrls": false,
@@ -487,20 +487,20 @@
 					"headers": [],
 					"upstream": "unix//run/yoal/route-unavailable.sock",
 					"unavailable": "Port 8083 is reserved for the database studio; the app cannot be served from it.",
-					"host": "shop-reserved--wrx2eb2mb8.sites.test",
+					"host": "shop-reserved--dj4rsbhybn.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "l8qqTSjpzcMr60lwgKtVoENEmq7vTpoeFja4s6CSCyw",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_4864067e9f584027a7fe6d48506f32dd",
+						"siteKey": "pu7_h8jvUOIfmV0cUdYg2u6cd5Zied4eDs4HJeUckyQ",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_5c3e63aef4e74fb39c7ebd958ce43c58",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_f450124ee5cf4aad83d6778824b5773b",
+					"projectId": "prj_fafa4a4ae47743c78e43e8d68bd0ca3e",
 					"slug": "journal",
-					"deploymentId": "dep_ab14657083304faa835a585fe70f7194",
+					"deploymentId": "dep_d246270a89e04dfa91fa89f4050fd313",
 					"release": "930102b771b0dbf841bc465fe33ba3b68e3faa81170555d9e22c1b799239e071",
 					"spa": true,
 					"cleanUrls": false,
@@ -532,14 +532,14 @@
 					"accessMode": "access",
 					"access": {
 						"mode": "access",
-						"siteKey": "hQ-F6MEayqCTNEIuxkPMpQbRq32MCHvinR7jxm70LMo",
-						"loginUrl": "https://control.test/api/v1/access/authorize?project=prj_f450124ee5cf4aad83d6778824b5773b",
-						"policyId": "apol_c60bc99807e84bec9c0be412fd55fe41",
+						"siteKey": "78nFlvwSI8Q5PTI1kXGKnptdm2a3edNWjDXQPdZLkUQ",
+						"loginUrl": "https://control.test/api/v1/access/authorize?project=prj_fafa4a4ae47743c78e43e8d68bd0ca3e",
+						"policyId": "apol_d1f66b315d5e45518ade7e37c8beb5af",
 						"policyEnabled": true,
 						"serviceTokens": [
 							{
 								"header": "x-deploy-token",
-								"tokenHash": "91cc3248ea93686bf3417d0be85c7dfe1ad9dd646b1dcf5bfe37d93c9c7126f1",
+								"tokenHash": "5b6ca48c7788ddbbbc46bbe31355d4cbfac62496f7908bae38e291996c599513",
 								"action": "allow"
 							}
 						],
@@ -547,9 +547,9 @@
 					}
 				},
 				{
-					"projectId": "prj_f450124ee5cf4aad83d6778824b5773b",
+					"projectId": "prj_fafa4a4ae47743c78e43e8d68bd0ca3e",
 					"slug": "journal",
-					"deploymentId": "dep_2be86d1eb8da403183e842ea4120acb1",
+					"deploymentId": "dep_abf788050b4e451c93a1e85ed669c0b8",
 					"release": "8d03d1a6543b321fcdbcee98cd60f985fe1fbec2b04db80e7d7bef4259400fad",
 					"spa": true,
 					"cleanUrls": false,
@@ -581,14 +581,14 @@
 					"accessMode": "access",
 					"access": {
 						"mode": "access",
-						"siteKey": "hQ-F6MEayqCTNEIuxkPMpQbRq32MCHvinR7jxm70LMo",
-						"loginUrl": "https://control.test/api/v1/access/authorize?project=prj_f450124ee5cf4aad83d6778824b5773b",
-						"policyId": "apol_c60bc99807e84bec9c0be412fd55fe41",
+						"siteKey": "78nFlvwSI8Q5PTI1kXGKnptdm2a3edNWjDXQPdZLkUQ",
+						"loginUrl": "https://control.test/api/v1/access/authorize?project=prj_fafa4a4ae47743c78e43e8d68bd0ca3e",
+						"policyId": "apol_d1f66b315d5e45518ade7e37c8beb5af",
 						"policyEnabled": true,
 						"serviceTokens": [
 							{
 								"header": "x-deploy-token",
-								"tokenHash": "91cc3248ea93686bf3417d0be85c7dfe1ad9dd646b1dcf5bfe37d93c9c7126f1",
+								"tokenHash": "5b6ca48c7788ddbbbc46bbe31355d4cbfac62496f7908bae38e291996c599513",
 								"action": "allow"
 							}
 						],
@@ -596,9 +596,9 @@
 					}
 				},
 				{
-					"projectId": "prj_f450124ee5cf4aad83d6778824b5773b",
+					"projectId": "prj_fafa4a4ae47743c78e43e8d68bd0ca3e",
 					"slug": "journal",
-					"deploymentId": "dep_adce42f01b8044ada9652485f31ab98f",
+					"deploymentId": "dep_22179400ba8b459dbfd28c87e2f48d71",
 					"release": "45ecdfb1cb7d27101e5d261daa0a69359644a89f3c0e6d6f9ca32d9cfa075e66",
 					"spa": true,
 					"cleanUrls": false,
@@ -630,15 +630,15 @@
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "hQ-F6MEayqCTNEIuxkPMpQbRq32MCHvinR7jxm70LMo",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_f450124ee5cf4aad83d6778824b5773b",
+						"siteKey": "78nFlvwSI8Q5PTI1kXGKnptdm2a3edNWjDXQPdZLkUQ",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_fafa4a4ae47743c78e43e8d68bd0ca3e",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_c2ae8f01f6f54d8e9410e13791d608f6",
+					"projectId": "prj_e76c9d640904414bb3ca8b87b59db946",
 					"slug": "backend",
-					"deploymentId": "dep_aeeab793bc05468686f13b5e67d90330",
+					"deploymentId": "dep_46e2672948f94224bee7db883f804572",
 					"release": "c0ec1d61a33f8524be8a60c07222a20f8901215bc563bca15407c258571abcc8",
 					"spa": false,
 					"cleanUrls": false,
@@ -646,21 +646,21 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/prj_c2ae8f01f6f54d8e9410e13791d608f6.sock",
+					"upstream": "unix//run/yoal-workloads/prj_e76c9d640904414bb3ca8b87b59db946.sock",
 					"host": "backend.sites.test",
 					"production": true,
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "Mb4EmZgWWSfFtGI_uZyB5-Y90fHHAVehwATpYSvklB0",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_c2ae8f01f6f54d8e9410e13791d608f6",
+						"siteKey": "7UzOC2cCxZqGasurS68aBMlF4bfiUHMeu4fc3s1UW88",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_e76c9d640904414bb3ca8b87b59db946",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_b5696cc7de894a53adf90155f47780dc",
+					"projectId": "prj_6727a416a94d4ddaa7edf16b805f25bc",
 					"slug": "shop",
-					"deploymentId": "dep_80ae0864be094a84808c0bc2e2093112",
+					"deploymentId": "dep_c1af239c0c8a4dd39c36886b0b3648cf",
 					"release": "b4c04ef42937427f1730a1ab1b5583918ba7612c6fa53ffe21b0d661539b0901",
 					"spa": false,
 					"cleanUrls": false,
@@ -674,15 +674,15 @@
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "_hIZwLTUiW0vzk5_LMEXWOG-UdSie0SEJZoaWXVm9TU",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_b5696cc7de894a53adf90155f47780dc",
+						"siteKey": "S5c9FJQ88zyjnZNMBDRt8PnVeqEyt2tOTwSGpFFpoWk",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_6727a416a94d4ddaa7edf16b805f25bc",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_dac356640621489fa59ecbfe4ab5a2bb",
+					"projectId": "prj_c9d6ae11392c46b7bbb15249f7d0a5c3",
 					"slug": "stack",
-					"deploymentId": "dep_6aad24b0519d44b68a28a1a0a0472009",
+					"deploymentId": "dep_a786597e45f34dd39cca70a1c16258d4",
 					"release": "24f219c3636456ba277834b45d2ba068ee22623d1cc4167a0d914740c08d23a9",
 					"spa": false,
 					"cleanUrls": false,
@@ -696,15 +696,15 @@
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "xqj_EG_shJ3wsEv4YS5998mF58_LT_BomUyckkhv_7M",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_dac356640621489fa59ecbfe4ab5a2bb",
+						"siteKey": "JAcZ-v4LcRMLZoHgFtylLIYOI7VSXUcWxEJPTkHEbT8",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_c9d6ae11392c46b7bbb15249f7d0a5c3",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_dac356640621489fa59ecbfe4ab5a2bb",
+					"projectId": "prj_c9d6ae11392c46b7bbb15249f7d0a5c3",
 					"slug": "stack",
-					"deploymentId": "dep_6aad24b0519d44b68a28a1a0a0472009",
+					"deploymentId": "dep_a786597e45f34dd39cca70a1c16258d4",
 					"release": "24f219c3636456ba277834b45d2ba068ee22623d1cc4167a0d914740c08d23a9",
 					"spa": false,
 					"cleanUrls": false,
@@ -719,15 +719,15 @@
 					"healthPath": "/",
 					"access": {
 						"mode": "public",
-						"siteKey": "xqj_EG_shJ3wsEv4YS5998mF58_LT_BomUyckkhv_7M",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_dac356640621489fa59ecbfe4ab5a2bb",
+						"siteKey": "JAcZ-v4LcRMLZoHgFtylLIYOI7VSXUcWxEJPTkHEbT8",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_c9d6ae11392c46b7bbb15249f7d0a5c3",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_dac356640621489fa59ecbfe4ab5a2bb",
+					"projectId": "prj_c9d6ae11392c46b7bbb15249f7d0a5c3",
 					"slug": "stack",
-					"deploymentId": "dep_6aad24b0519d44b68a28a1a0a0472009",
+					"deploymentId": "dep_a786597e45f34dd39cca70a1c16258d4",
 					"release": "24f219c3636456ba277834b45d2ba068ee22623d1cc4167a0d914740c08d23a9",
 					"spa": false,
 					"cleanUrls": false,
@@ -742,15 +742,15 @@
 					"healthPath": "/",
 					"access": {
 						"mode": "public",
-						"siteKey": "xqj_EG_shJ3wsEv4YS5998mF58_LT_BomUyckkhv_7M",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_dac356640621489fa59ecbfe4ab5a2bb",
+						"siteKey": "JAcZ-v4LcRMLZoHgFtylLIYOI7VSXUcWxEJPTkHEbT8",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_c9d6ae11392c46b7bbb15249f7d0a5c3",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_19806d06d7034f358a9b59a4327e6672",
+					"projectId": "prj_2e0807e427f4479f95f025f91494b8ea",
 					"slug": "edge-fn",
-					"deploymentId": "dep_5fab69fa989d4637a8a06e14fc0321f0",
+					"deploymentId": "dep_bf81efe2e0014eed87cdbffc055163cf",
 					"release": "520e3062fb3ce39a52de79fc76544eed02ae7dc38123f05a933d6369967ff20a",
 					"spa": false,
 					"cleanUrls": false,
@@ -758,15 +758,15 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/wld_7e178e1069984845b385a94d1e0d6f65.sock",
+					"upstream": "unix//run/yoal-workloads/wld_c19e639f214d42b2a5fb3ecc8e2ca13a.sock",
 					"function": {
 						"assetsDirectory": "public",
 						"runWorkerFirst": [
 							"/api/*"
 						],
 						"upstreams": [
-							"unix//run/yoal-workloads/wld_7e178e1069984845b385a94d1e0d6f65.sock",
-							"unix//run/yoal-workloads/wld_7e178e1069984845b385a94d1e0d6f65-r1.sock"
+							"unix//run/yoal-workloads/wld_c19e639f214d42b2a5fb3ecc8e2ca13a.sock",
+							"unix//run/yoal-workloads/wld_c19e639f214d42b2a5fb3ecc8e2ca13a-r1.sock"
 						]
 					},
 					"host": "edge-fn.sites.test",
@@ -774,15 +774,15 @@
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "cU7FYyxNrb-0yXaItB_dI7TmatoTpv0CY6wwrFjEaRU",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_19806d06d7034f358a9b59a4327e6672",
+						"siteKey": "PJRUA6Em9swsuYJ9FXPjYfIrcL1RpG654T3HqGPxcLA",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_2e0807e427f4479f95f025f91494b8ea",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_a30fb96fb3ef4171b9474329e068e632",
+					"projectId": "prj_ac572724e80c4c9db398508253639675",
 					"slug": "shop-clash",
-					"deploymentId": "dep_a0eec68fba9f40ad91957e445175dbea",
+					"deploymentId": "dep_afb9f7a0c6a2492cacba5de84e8c277f",
 					"release": "b4c04ef42937427f1730a1ab1b5583918ba7612c6fa53ffe21b0d661539b0901",
 					"spa": false,
 					"cleanUrls": false,
@@ -797,15 +797,15 @@
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "Xyfy-EyBZzyQdqDwpdLQELD75rPav4QleXY1bDDigbM",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_a30fb96fb3ef4171b9474329e068e632",
+						"siteKey": "52V4zS3Upc8SyFVfIF-MBUwPTOBo5FEB9I2umHJcDso",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_ac572724e80c4c9db398508253639675",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_8183cdae5c53481498d0f4560a1d33db",
+					"projectId": "prj_b830e524756446c7a6c9a809c5093f73",
 					"slug": "legacy",
-					"deploymentId": "dep_59b75f48a87f4526a31f2c4086ca763b",
+					"deploymentId": "dep_5b61ba3324ac4092a4eece9f7fe10dea",
 					"release": "81cf99c140b6fc48102d92122da05b4640caabba345ab428174467dc3309fd06",
 					"spa": true,
 					"cleanUrls": false,
@@ -837,15 +837,15 @@
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "loYOkggipJSLL2mq7AwX4hAII7wjco-fBxiOcR-32WU",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_8183cdae5c53481498d0f4560a1d33db",
+						"siteKey": "xXUQzrYEE9lEZJC7tmZiq-PfvHCMPvIvZjscEtPZELY",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_b830e524756446c7a6c9a809c5093f73",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_f038b4f024934e45a959b1c2ec959654",
+					"projectId": "prj_a750ed16f1ed4bc98007f6bbe3be6211",
 					"slug": "handbook",
-					"deploymentId": "dep_19eac9a57d014d7a8b4dc8294b8432d6",
+					"deploymentId": "dep_5d34fc3594fc43dba87c2e5378b1c5f9",
 					"release": "5e7074b26de027675cced0545f2faa101ddcd0386934a0a8143dd6cfc9479b9f",
 					"spa": false,
 					"cleanUrls": true,
@@ -859,15 +859,15 @@
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "s4ttYjgHHcP8LOKhv7_1dVQkkZ2rpHSn9OoMdi9TH8w",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_f038b4f024934e45a959b1c2ec959654",
+						"siteKey": "DVQYzWxLDWh3c3EZFD3na2LYow3DszICDfj7e1MGh7U",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_a750ed16f1ed4bc98007f6bbe3be6211",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_4864067e9f584027a7fe6d48506f32dd",
+					"projectId": "prj_5c3e63aef4e74fb39c7ebd958ce43c58",
 					"slug": "shop-reserved",
-					"deploymentId": "dep_27ee697ec9324f458d9a578775a621fe",
+					"deploymentId": "dep_adc3d0988cc3495699305ebb0786c600",
 					"release": "b4c04ef42937427f1730a1ab1b5583918ba7612c6fa53ffe21b0d661539b0901",
 					"spa": false,
 					"cleanUrls": false,
@@ -882,15 +882,15 @@
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "l8qqTSjpzcMr60lwgKtVoENEmq7vTpoeFja4s6CSCyw",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_4864067e9f584027a7fe6d48506f32dd",
+						"siteKey": "pu7_h8jvUOIfmV0cUdYg2u6cd5Zied4eDs4HJeUckyQ",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_5c3e63aef4e74fb39c7ebd958ce43c58",
 						"policyId": null
 					}
 				}
 			],
 			"revocations": [
 				{
-					"id": "shr_0c5723a0f4a34aaa8055c97a05cf93de",
+					"id": "shr_d4655f1cf632420eaf10b770be24d5f3",
 					"kind": "shareLink",
 					"revokedAt": "2026-11-20T12:00:08.000Z"
 				}
@@ -904,16 +904,16 @@
 			"placeholders": [
 				{
 					"host": "fresh.sites.test",
-					"projectId": "prj_dd03f7a781b349d0ba06d8443e0f0fd5",
+					"projectId": "prj_39030b764f0a40d6a0b01209ca2f18ca",
 					"dashboardUrl": "https://control.test/projects/fresh"
 				}
 			],
 			"workloads": [
 				{
-					"id": "wld_46e2672948f94224bee7db883f804572",
-					"projectId": "prj_c2ae8f01f6f54d8e9410e13791d608f6",
+					"id": "wld_550a4209930f489c9303d8ca70192165",
+					"projectId": "prj_e76c9d640904414bb3ca8b87b59db946",
 					"projectSlug": "backend",
-					"deploymentId": "dep_aeeab793bc05468686f13b5e67d90330",
+					"deploymentId": "dep_46e2672948f94224bee7db883f804572",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "process",
@@ -924,13 +924,13 @@
 						"run",
 						"start"
 					],
-					"upstream": "unix//run/yoal-workloads/prj_c2ae8f01f6f54d8e9410e13791d608f6.sock",
+					"upstream": "unix//run/yoal-workloads/prj_e76c9d640904414bb3ca8b87b59db946.sock",
 					"memoryMb": 256,
 					"cpus": 1,
 					"port": 3000,
 					"healthPath": "/healthz",
 					"socketActivation": true,
-					"activationVersion": "a57b5ba8cdac5a6645ed0bfa8944899a2672b74ea9ed5a76774b271e06143699",
+					"activationVersion": "4d795fa141e23975124818d3d63e6d7848a5b36405efe41de07f19e15eda11f0",
 					"env": {
 						"NODE_ENV": "production"
 					},
@@ -939,10 +939,10 @@
 					"identity": true
 				},
 				{
-					"id": "wld_3e4fd098068e4ba6b94964a6396b40b7",
-					"projectId": "prj_9819b54deccf4aa0a30bea7bae1ba80a",
+					"id": "wld_514071886c8f4e029986af71e92c40ff",
+					"projectId": "prj_0e1574ec32f64a16bb5f954bdf922abb",
 					"projectSlug": "queue",
-					"deploymentId": "dep_a1c7273abd844494ac783c2991ab3828",
+					"deploymentId": "dep_66181c93aec84dce8975e0aea825b649",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "process",
@@ -969,10 +969,10 @@
 					"identity": true
 				},
 				{
-					"id": "wld_c1af239c0c8a4dd39c36886b0b3648cf",
-					"projectId": "prj_b5696cc7de894a53adf90155f47780dc",
+					"id": "wld_dac356640621489fa59ecbfe4ab5a2bb",
+					"projectId": "prj_6727a416a94d4ddaa7edf16b805f25bc",
 					"projectSlug": "shop",
-					"deploymentId": "dep_80ae0864be094a84808c0bc2e2093112",
+					"deploymentId": "dep_c1af239c0c8a4dd39c36886b0b3648cf",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "container",
@@ -992,10 +992,10 @@
 					"identity": true
 				},
 				{
-					"id": "wld_a786597e45f34dd39cca70a1c16258d4",
-					"projectId": "prj_dac356640621489fa59ecbfe4ab5a2bb",
+					"id": "wld_5f809612b9da4e2ba8b2002b15e91d7a",
+					"projectId": "prj_c9d6ae11392c46b7bbb15249f7d0a5c3",
 					"projectSlug": "stack",
-					"deploymentId": "dep_6aad24b0519d44b68a28a1a0a0472009",
+					"deploymentId": "dep_a786597e45f34dd39cca70a1c16258d4",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "compose",
@@ -1084,16 +1084,16 @@
 					}
 				},
 				{
-					"id": "wld_7e178e1069984845b385a94d1e0d6f65",
-					"projectId": "prj_19806d06d7034f358a9b59a4327e6672",
+					"id": "wld_c19e639f214d42b2a5fb3ecc8e2ca13a",
+					"projectId": "prj_2e0807e427f4479f95f025f91494b8ea",
 					"projectSlug": "edge-fn",
-					"deploymentId": "dep_5fab69fa989d4637a8a06e14fc0321f0",
+					"deploymentId": "dep_bf81efe2e0014eed87cdbffc055163cf",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "function",
 					"status": "running",
 					"release": "520e3062fb3ce39a52de79fc76544eed02ae7dc38123f05a933d6369967ff20a",
-					"upstream": "unix//run/yoal-workloads/wld_7e178e1069984845b385a94d1e0d6f65.sock",
+					"upstream": "unix//run/yoal-workloads/wld_c19e639f214d42b2a5fb3ecc8e2ca13a.sock",
 					"memoryMb": 128,
 					"cpus": 1,
 					"port": 3000,
@@ -1135,16 +1135,16 @@
 					}
 				},
 				{
-					"id": "wld_7e178e1069984845b385a94d1e0d6f65-r1",
-					"projectId": "prj_19806d06d7034f358a9b59a4327e6672",
+					"id": "wld_c19e639f214d42b2a5fb3ecc8e2ca13a-r1",
+					"projectId": "prj_2e0807e427f4479f95f025f91494b8ea",
 					"projectSlug": "edge-fn",
-					"deploymentId": "dep_5fab69fa989d4637a8a06e14fc0321f0",
+					"deploymentId": "dep_bf81efe2e0014eed87cdbffc055163cf",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "function",
 					"status": "running",
 					"release": "520e3062fb3ce39a52de79fc76544eed02ae7dc38123f05a933d6369967ff20a",
-					"upstream": "unix//run/yoal-workloads/wld_7e178e1069984845b385a94d1e0d6f65-r1.sock",
+					"upstream": "unix//run/yoal-workloads/wld_c19e639f214d42b2a5fb3ecc8e2ca13a-r1.sock",
 					"memoryMb": 128,
 					"cpus": 1,
 					"port": 3000,
@@ -1186,10 +1186,10 @@
 					}
 				},
 				{
-					"id": "wld_afb9f7a0c6a2492cacba5de84e8c277f",
-					"projectId": "prj_a30fb96fb3ef4171b9474329e068e632",
+					"id": "wld_8183cdae5c53481498d0f4560a1d33db",
+					"projectId": "prj_ac572724e80c4c9db398508253639675",
 					"projectSlug": "shop-clash",
-					"deploymentId": "dep_a0eec68fba9f40ad91957e445175dbea",
+					"deploymentId": "dep_afb9f7a0c6a2492cacba5de84e8c277f",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "container",
@@ -1209,10 +1209,10 @@
 					"identity": true
 				},
 				{
-					"id": "wld_adc3d0988cc3495699305ebb0786c600",
-					"projectId": "prj_4864067e9f584027a7fe6d48506f32dd",
+					"id": "wld_22faa47bcb6142c597a438739b031674",
+					"projectId": "prj_5c3e63aef4e74fb39c7ebd958ce43c58",
 					"projectSlug": "shop-reserved",
-					"deploymentId": "dep_27ee697ec9324f458d9a578775a621fe",
+					"deploymentId": "dep_adc3d0988cc3495699305ebb0786c600",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "container",
@@ -1232,10 +1232,10 @@
 					"identity": true
 				},
 				{
-					"id": "db_9fec8d680c024a6b9a5371ff766cd2a2",
-					"projectId": "db_9fec8d680c024a6b9a5371ff766cd2a2",
+					"id": "db_f6ad1070ae264e6daf1bb03dea5e7057",
+					"projectId": "db_f6ad1070ae264e6daf1bb03dea5e7057",
 					"projectSlug": "main",
-					"deploymentId": "db_9fec8d680c024a6b9a5371ff766cd2a2",
+					"deploymentId": "db_f6ad1070ae264e6daf1bb03dea5e7057",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "container",
@@ -1248,7 +1248,7 @@
 					"port": 15432,
 					"healthPath": "/",
 					"socketActivation": false,
-					"activationVersion": "d6aeae20e1d62bece02cd789d35ddcbf2668c9ab326334ee31b538798402dc56",
+					"activationVersion": "23168048654c18d8bd63ceb02b9c1498dff04b5d4f42922272ddb0e06261cc20",
 					"env": {
 						"POSTGRES_USER": "main",
 						"POSTGRES_DB": "main",
@@ -1266,10 +1266,10 @@
 					}
 				},
 				{
-					"id": "db_be68ad8161834248a51f5fbe7a84526e",
-					"projectId": "db_be68ad8161834248a51f5fbe7a84526e",
+					"id": "db_98f51d4728ab4d8aa0abe9b64f0f59c1",
+					"projectId": "db_98f51d4728ab4d8aa0abe9b64f0f59c1",
 					"projectSlug": "pitr-db",
-					"deploymentId": "db_be68ad8161834248a51f5fbe7a84526e",
+					"deploymentId": "db_98f51d4728ab4d8aa0abe9b64f0f59c1",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "container",
@@ -1282,7 +1282,7 @@
 					"port": 15437,
 					"healthPath": "/",
 					"socketActivation": false,
-					"activationVersion": "0a0b17464d6c334c05d5d773381dfb4e38f027822fe08c33e615824f82046ebd",
+					"activationVersion": "b8d6370567105066a5718d208633f701778614df84c2d02fb4cd8f1b9beebcea",
 					"env": {
 						"POSTGRES_USER": "pitr_db",
 						"POSTGRES_DB": "pitr_db",
@@ -1294,7 +1294,7 @@
 						"engine": "postgres",
 						"version": "18",
 						"pitr": {
-							"stanza": "db_be68ad8161834248a51f5fbe7a84526e",
+							"stanza": "db_98f51d4728ab4d8aa0abe9b64f0f59c1",
 							"archiveTimeoutSeconds": 60
 						},
 						"tls": true
@@ -1304,10 +1304,10 @@
 					}
 				},
 				{
-					"id": "st_5f809612b9da4e2ba8b2002b15e91d7a",
-					"projectId": "st_5f809612b9da4e2ba8b2002b15e91d7a",
+					"id": "st_ba7e7855226748c18e98dacc22f6a3da",
+					"projectId": "st_ba7e7855226748c18e98dacc22f6a3da",
 					"projectSlug": "media",
-					"deploymentId": "st_5f809612b9da4e2ba8b2002b15e91d7a",
+					"deploymentId": "st_ba7e7855226748c18e98dacc22f6a3da",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "container",
@@ -1320,7 +1320,7 @@
 					"port": 19000,
 					"healthPath": "/health",
 					"socketActivation": false,
-					"activationVersion": "02a90806048ae662fe596872564290fe8b2c7afeff11603710b03ce2b148a8ee",
+					"activationVersion": "556a61c2f433d9d714718552976f42355a2f7503ebeed563a2df5e3b7b9e0140",
 					"env": {
 						"RUSTFS_VOLUMES": "/data",
 						"RUSTFS_ADDRESS": ":9000",
@@ -1353,7 +1353,7 @@
 						],
 						"users": [],
 						"deleteBuckets": [],
-						"keysVersion": "828ac5ca4eb00302326039dbba0a2c871895728f1f165119289a0ad5c4f5f6b7",
+						"keysVersion": "ec2f975a0cd2682d69ff5adeb98937fc04f4504dedf513669dcda87fc63b909d",
 						"replication": []
 					}
 				}
@@ -1361,7 +1361,7 @@
 			"volumes": [],
 			"shareMounts": [
 				{
-					"id": "shm_0b22a5ecc4ce4726a0cd244884005c1b",
+					"id": "shm_ef2e09e703d74abc9868fb524d4592ff",
 					"name": "media-nfs",
 					"protocol": "nfs",
 					"server": "10.0.0.5",
@@ -1373,7 +1373,7 @@
 			],
 			"shareUnmounts": [
 				{
-					"id": "shm_ad1331f2d3d74782836e7c2a66021b69",
+					"id": "shm_657eb27f1cc74cc3874607ce9c157f1a",
 					"name": "archive"
 				}
 			],
@@ -1386,32 +1386,32 @@
 			"appVolumePurges": [],
 			"appVolumeTasks": [],
 			"databasePurges": [
-				"db_4870a86a5bc54dcca059c074663c9044",
-				"db_d9e1a6084d8140a08a23a1b0b51e124c",
-				"db_de5a9c170c9b4918b51cdd755cd23632",
-				"db_dfb8223631484d2382e157c70d4ee0da"
+				"db_39accff217a14bb59dece5a41c0d0a13",
+				"db_42e4667166494a4486172cdcb9548954",
+				"db_8abefe67bfa7432b95f0da95e880fd9b",
+				"db_e57b07d2a3f74a26ba29663739fefe61"
 			],
 			"databaseBackupTasks": [
 				{
-					"id": "bkp_22faa47bcb6142c597a438739b031674",
+					"id": "bkp_be68ad8161834248a51f5fbe7a84526e",
 					"action": "backup",
-					"databaseId": "db_9fec8d680c024a6b9a5371ff766cd2a2",
+					"databaseId": "db_f6ad1070ae264e6daf1bb03dea5e7057",
 					"databaseName": "main",
 					"engine": "postgres",
 					"backupId": null,
-					"objectKey": "database-backups/org_1/db_9fec8d680c024a6b9a5371ff766cd2a2/bkp_22faa47bcb6142c597a438739b031674.dump",
-					"url": "https://control.test/api/objects/database-backups/org_1/db_9fec8d680c024a6b9a5371ff766cd2a2/bkp_22faa47bcb6142c597a438739b031674.dump?exp=1795179652&sig=mchrYpE7b1meLL4Ynww3l_k6pKB_TzeBW7_C5OrfNys",
+					"objectKey": "database-backups/org_1/db_f6ad1070ae264e6daf1bb03dea5e7057/bkp_be68ad8161834248a51f5fbe7a84526e.dump",
+					"url": "https://control.test/api/objects/database-backups/org_1/db_f6ad1070ae264e6daf1bb03dea5e7057/bkp_be68ad8161834248a51f5fbe7a84526e.dump?exp=1795179652&sig=n7eIVzXvY-O-qxA5S8aeP5tMl1I0MJgiNUGYcgYVM4Q",
 					"format": "pg_dump-custom"
 				}
 			],
 			"databasePitrTasks": [
 				{
-					"id": "pitr_783871c55e8c4b94b886d8bbb3cf2e57",
+					"id": "pitr_9af4041a6c5d48499d34d20f1176dbb3",
 					"action": "basebackup",
-					"databaseId": "db_be68ad8161834248a51f5fbe7a84526e",
+					"databaseId": "db_98f51d4728ab4d8aa0abe9b64f0f59c1",
 					"databaseName": "pitr_db",
 					"engine": "postgres",
-					"stanza": "db_be68ad8161834248a51f5fbe7a84526e",
+					"stanza": "db_98f51d4728ab4d8aa0abe9b64f0f59c1",
 					"baseBackupType": "full",
 					"targetDatabaseId": null,
 					"targetTime": null
@@ -1419,23 +1419,23 @@
 			],
 			"databaseRotations": [
 				{
-					"id": "rot_0d295806bbcd4204a2f90b6b88956628",
-					"databaseId": "db_9fec8d680c024a6b9a5371ff766cd2a2",
+					"id": "rot_6af90d6f8c62417f87118a8a76f1754f",
+					"databaseId": "db_f6ad1070ae264e6daf1bb03dea5e7057",
 					"role": "owner"
 				}
 			],
 			"databaseCredentialTasks": [
 				{
-					"id": "dbc_218be6c6cd6a4c8c80fba3830a60bd02",
-					"databaseId": "db_9fec8d680c024a6b9a5371ff766cd2a2",
+					"id": "dbc_ecb7f80c53b34ec18a7ff160247f1e2c",
+					"databaseId": "db_f6ad1070ae264e6daf1bb03dea5e7057",
 					"action": "grant",
 					"role": "app",
-					"username": "yoal_app_243da9d3"
+					"username": "yoal_app_9505b4a2"
 				}
 			],
 			"databaseStudioPrincipals": [
 				{
-					"databaseId": "db_9fec8d680c024a6b9a5371ff766cd2a2",
+					"databaseId": "db_f6ad1070ae264e6daf1bb03dea5e7057",
 					"generation": 1
 				}
 			],
@@ -1447,7 +1447,7 @@
 				"listen": "127.0.0.1:8081",
 				"routes": [
 					{
-						"host": "s3-5f809612b9da4e2ba8b2002b15e91d7a.storage.internal",
+						"host": "s3-ba7e7855226748c18e98dacc22f6a3da.storage.internal",
 						"upstream": "127.0.0.1:19000"
 					}
 				]
@@ -1455,18 +1455,18 @@
 			"studio": {
 				"port": 8083,
 				"sessions": [
-					"dss_NAxeFLodrdWEalLA1BjMCLpy"
+					"dss_ZNzUTcDQ9B1Z6hVHoWmbQcof"
 				]
 			},
 			"databaseGateway": {
 				"listen": "127.0.0.1:8082",
 				"routes": [
 					{
-						"host": "n-nod588672b7687746748b108a01fa51bb17.studio.internal",
+						"host": "n-nodaebba33463a841abacf3ed5a10bfeff3.studio.internal",
 						"upstream": "127.0.0.1:8083"
 					},
 					{
-						"host": "n-nod588672b7687746748b108a01fa51bb17.console.internal",
+						"host": "n-nodaebba33463a841abacf3ed5a10bfeff3.console.internal",
 						"upstream": "127.0.0.1:8084"
 					}
 				]
@@ -1485,7 +1485,7 @@
 			"kubernetesBackupTasks": [],
 			"mail": null,
 			"identity": {
-				"generation": 721771228,
+				"generation": 3238396810,
 				"host": "auth.sites.test",
 				"upstream": "127.0.0.1:8788",
 				"pools": []
@@ -1493,13 +1493,13 @@
 			"domains": [
 				{
 					"host": "blog.example.com",
-					"projectId": "prj_f450124ee5cf4aad83d6778824b5773b",
+					"projectId": "prj_fafa4a4ae47743c78e43e8d68bd0ca3e",
 					"kind": "apex",
 					"redirectTo": null
 				},
 				{
 					"host": "www.blog.example.com",
-					"projectId": "prj_f450124ee5cf4aad83d6778824b5773b",
+					"projectId": "prj_fafa4a4ae47743c78e43e8d68bd0ca3e",
 					"kind": "apex",
 					"redirectTo": "blog.example.com"
 				}
@@ -1511,7 +1511,7 @@
 	"edge-and-two-workers": {
 		"edge": {
 			"version": 55,
-			"nodeId": "nod_9876633285164cfc9259ce6171eaf6a5",
+			"nodeId": "nod_dd34deed2e8e4004945b10e9cf5c035d",
 			"agentVersion": "0.1.0",
 			"nodeUpdate": null,
 			"generatedAt": "2026-11-20T12:01:18.000Z",
@@ -1548,9 +1548,9 @@
 			],
 			"routes": [
 				{
-					"projectId": "prj_13d9fac6651e48d3b1f9d6ea8dcbcab9",
+					"projectId": "prj_00d5ab6fa6564a59bcd7ee70d9f74d83",
 					"slug": "manual",
-					"deploymentId": "dep_80a3fd6c5f8e443f96985516dc701f85",
+					"deploymentId": "dep_1a661efa35c248e5abce309ef7c2e543",
 					"release": "1241449b0e53328b254544372f48385842caf7a1d127c07a1603425b87f0b491",
 					"spa": true,
 					"cleanUrls": false,
@@ -1577,20 +1577,20 @@
 						}
 					],
 					"upstream": "http://worker-a.internal:8080",
-					"host": "docs--yq50t0r1wy.sites.test",
+					"host": "docs--m24ytq2qvx.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "G1l2_tH77EOzNGytkSvz7hNu4NA8MvXuCGRqMnH5EYc",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_13d9fac6651e48d3b1f9d6ea8dcbcab9",
+						"siteKey": "7nM3FBVPDo4mCtLrsWdvlXz3PErn_mNm35Q6MdYFHMw",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_00d5ab6fa6564a59bcd7ee70d9f74d83",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_37078766cf8d456b95fa44e0a3c394b4",
+					"projectId": "prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 					"slug": "web",
-					"deploymentId": "dep_e1110511215e4141bb26ffeffea02c47",
+					"deploymentId": "dep_d5fe68de5ebe4903a39c27e7fd78084d",
 					"release": "fa083f5e991efc0c16004ffc7690556553e675e414db8b4eb3b743281935882f",
 					"spa": false,
 					"cleanUrls": false,
@@ -1598,27 +1598,27 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/prj_37078766cf8d456b95fa44e0a3c394b4.sock",
+					"upstream": "unix//run/yoal-workloads/prj_1dd8cb55c7f24cc083f3deeefa7a5e8f.sock",
 					"upstreams": [
 						"http://worker-a.internal:8080",
-						"unix//run/yoal-workloads/prj_37078766cf8d456b95fa44e0a3c394b4.sock"
+						"unix//run/yoal-workloads/prj_1dd8cb55c7f24cc083f3deeefa7a5e8f.sock"
 					],
 					"healthPath": "/healthz",
 					"healthIntervalSeconds": 5,
-					"host": "web--93anpv926f.sites.test",
+					"host": "web--tyy0tjn2f0.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "61pd9ZxrveT56mJe_mtfmVF5iFOdYiUGwZEeGaEPF_o",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_37078766cf8d456b95fa44e0a3c394b4",
+						"siteKey": "ah94cWmcIfxK3ZV59OnPV-NzyTrOfeZM9sNSWeaEgpc",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_37078766cf8d456b95fa44e0a3c394b4",
+					"projectId": "prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 					"slug": "web",
-					"deploymentId": "dep_9f9e1fa390b44d2c8741873eadd35b3b",
+					"deploymentId": "dep_2cc94ad1e6764000a9e365b106953bb1",
 					"release": "580c315c24c6a7caec7a85b4d72c5f7555af504be63c06775f6eedb411b59f99",
 					"spa": false,
 					"cleanUrls": false,
@@ -1626,27 +1626,27 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/prj_37078766cf8d456b95fa44e0a3c394b4.sock",
+					"upstream": "unix//run/yoal-workloads/prj_1dd8cb55c7f24cc083f3deeefa7a5e8f.sock",
 					"upstreams": [
 						"http://worker-a.internal:8080",
-						"unix//run/yoal-workloads/prj_37078766cf8d456b95fa44e0a3c394b4.sock"
+						"unix//run/yoal-workloads/prj_1dd8cb55c7f24cc083f3deeefa7a5e8f.sock"
 					],
 					"healthPath": "/healthz",
 					"healthIntervalSeconds": 5,
-					"host": "web--mwmca64bpy.sites.test",
+					"host": "web--fx0kv65jw2.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "61pd9ZxrveT56mJe_mtfmVF5iFOdYiUGwZEeGaEPF_o",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_37078766cf8d456b95fa44e0a3c394b4",
+						"siteKey": "ah94cWmcIfxK3ZV59OnPV-NzyTrOfeZM9sNSWeaEgpc",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_37c8f3c59bc545b187804b596ecd7786",
+					"projectId": "prj_2e5c374bad104f53bfd4d059d412b048",
 					"slug": "shop",
-					"deploymentId": "dep_2481d827e24c48e69c963c09685845e6",
+					"deploymentId": "dep_54345454d0074c07b85a3a8542e747e4",
 					"release": "c264b705ef3ec6b537c3743bf74377c019296801aca901b02575ce64d2f782cf",
 					"spa": false,
 					"cleanUrls": false,
@@ -1661,20 +1661,20 @@
 					],
 					"healthPath": "/",
 					"healthIntervalSeconds": 5,
-					"host": "shop--ny8yyy933w.sites.test",
+					"host": "shop--x14k7gf4g5.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "54Yt0Pq0C9OWOUJrju-MixKvg92_2o123Tal4JuuJTc",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_37c8f3c59bc545b187804b596ecd7786",
+						"siteKey": "6aaJurivKWmZDm9sHZvPDxQTESIBWGPRMWHV1QByVmA",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_2e5c374bad104f53bfd4d059d412b048",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_54345454d0074c07b85a3a8542e747e4",
+					"projectId": "prj_4125914062ca4889965862d4ad145ce5",
 					"slug": "fresh-copies",
-					"deploymentId": "dep_c1e737fd9bc34e3a94aa8b9020364037",
+					"deploymentId": "dep_6d815f98914140f29f246e84275b8ccf",
 					"release": "c465d0ed5ab82574936426c4c47224cc24a5d6bd4901d12e21db38095af24de7",
 					"spa": false,
 					"cleanUrls": false,
@@ -1689,20 +1689,20 @@
 					],
 					"healthPath": "/ready",
 					"healthIntervalSeconds": 5,
-					"host": "fresh-copies--da8snwhcpg.sites.test",
+					"host": "fresh-copies--jhemracn25.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "lB_xJ5b4eZ5XK7LdDq2SOy6c21t91Ag00LXxLqifsK8",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_54345454d0074c07b85a3a8542e747e4",
+						"siteKey": "kiMEIHcjqa7kMEeEJfOiNf4lbePTyUCsv81Xw1n9d2Q",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_4125914062ca4889965862d4ad145ce5",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_e2daa40b276f45db980df0f9b93c4e96",
+					"projectId": "prj_afbc7ea7e4d74932a1b37d15620311d8",
 					"slug": "mover",
-					"deploymentId": "dep_536071e3769f43c9a71294e3fa0b1239",
+					"deploymentId": "dep_dc2864d289074d63b935e053d7412a18",
 					"release": "820373c4246048f7000981a5c7db362d1cd586432c2058059507b0cf7139fd1a",
 					"spa": false,
 					"cleanUrls": false,
@@ -1711,20 +1711,20 @@
 					"redirects": [],
 					"headers": [],
 					"upstream": "http://worker-a.internal:8080",
-					"host": "mover--xqwmtcjp4g.sites.test",
+					"host": "mover--c3pjw0255z.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "KETq1d6i9FAy4_7_0xJ7enQ2GEDP0hqGJw-oJfyC9K0",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_e2daa40b276f45db980df0f9b93c4e96",
+						"siteKey": "5k_cdlor7FejqCp-o5xIbmGyD1UEyrEksNhNkwYOQqE",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_afbc7ea7e4d74932a1b37d15620311d8",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_13d9fac6651e48d3b1f9d6ea8dcbcab9",
+					"projectId": "prj_00d5ab6fa6564a59bcd7ee70d9f74d83",
 					"slug": "manual",
-					"deploymentId": "dep_80a3fd6c5f8e443f96985516dc701f85",
+					"deploymentId": "dep_1a661efa35c248e5abce309ef7c2e543",
 					"release": "1241449b0e53328b254544372f48385842caf7a1d127c07a1603425b87f0b491",
 					"spa": true,
 					"cleanUrls": false,
@@ -1756,15 +1756,15 @@
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "G1l2_tH77EOzNGytkSvz7hNu4NA8MvXuCGRqMnH5EYc",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_13d9fac6651e48d3b1f9d6ea8dcbcab9",
+						"siteKey": "7nM3FBVPDo4mCtLrsWdvlXz3PErn_mNm35Q6MdYFHMw",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_00d5ab6fa6564a59bcd7ee70d9f74d83",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_37078766cf8d456b95fa44e0a3c394b4",
+					"projectId": "prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 					"slug": "web",
-					"deploymentId": "dep_9f9e1fa390b44d2c8741873eadd35b3b",
+					"deploymentId": "dep_2cc94ad1e6764000a9e365b106953bb1",
 					"release": "580c315c24c6a7caec7a85b4d72c5f7555af504be63c06775f6eedb411b59f99",
 					"spa": false,
 					"cleanUrls": false,
@@ -1772,10 +1772,10 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/prj_37078766cf8d456b95fa44e0a3c394b4.sock",
+					"upstream": "unix//run/yoal-workloads/prj_1dd8cb55c7f24cc083f3deeefa7a5e8f.sock",
 					"upstreams": [
 						"http://worker-a.internal:8080",
-						"unix//run/yoal-workloads/prj_37078766cf8d456b95fa44e0a3c394b4.sock"
+						"unix//run/yoal-workloads/prj_1dd8cb55c7f24cc083f3deeefa7a5e8f.sock"
 					],
 					"healthPath": "/healthz",
 					"healthIntervalSeconds": 5,
@@ -1784,15 +1784,15 @@
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "61pd9ZxrveT56mJe_mtfmVF5iFOdYiUGwZEeGaEPF_o",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_37078766cf8d456b95fa44e0a3c394b4",
+						"siteKey": "ah94cWmcIfxK3ZV59OnPV-NzyTrOfeZM9sNSWeaEgpc",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_37c8f3c59bc545b187804b596ecd7786",
+					"projectId": "prj_2e5c374bad104f53bfd4d059d412b048",
 					"slug": "shop",
-					"deploymentId": "dep_2481d827e24c48e69c963c09685845e6",
+					"deploymentId": "dep_54345454d0074c07b85a3a8542e747e4",
 					"release": "c264b705ef3ec6b537c3743bf74377c019296801aca901b02575ce64d2f782cf",
 					"spa": false,
 					"cleanUrls": false,
@@ -1812,15 +1812,15 @@
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "54Yt0Pq0C9OWOUJrju-MixKvg92_2o123Tal4JuuJTc",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_37c8f3c59bc545b187804b596ecd7786",
+						"siteKey": "6aaJurivKWmZDm9sHZvPDxQTESIBWGPRMWHV1QByVmA",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_2e5c374bad104f53bfd4d059d412b048",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_54345454d0074c07b85a3a8542e747e4",
+					"projectId": "prj_4125914062ca4889965862d4ad145ce5",
 					"slug": "fresh-copies",
-					"deploymentId": "dep_c1e737fd9bc34e3a94aa8b9020364037",
+					"deploymentId": "dep_6d815f98914140f29f246e84275b8ccf",
 					"release": "c465d0ed5ab82574936426c4c47224cc24a5d6bd4901d12e21db38095af24de7",
 					"spa": false,
 					"cleanUrls": false,
@@ -1840,15 +1840,15 @@
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "lB_xJ5b4eZ5XK7LdDq2SOy6c21t91Ag00LXxLqifsK8",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_54345454d0074c07b85a3a8542e747e4",
+						"siteKey": "kiMEIHcjqa7kMEeEJfOiNf4lbePTyUCsv81Xw1n9d2Q",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_4125914062ca4889965862d4ad145ce5",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_e2daa40b276f45db980df0f9b93c4e96",
+					"projectId": "prj_afbc7ea7e4d74932a1b37d15620311d8",
 					"slug": "mover",
-					"deploymentId": "dep_536071e3769f43c9a71294e3fa0b1239",
+					"deploymentId": "dep_dc2864d289074d63b935e053d7412a18",
 					"release": "820373c4246048f7000981a5c7db362d1cd586432c2058059507b0cf7139fd1a",
 					"spa": false,
 					"cleanUrls": false,
@@ -1862,8 +1862,8 @@
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "KETq1d6i9FAy4_7_0xJ7enQ2GEDP0hqGJw-oJfyC9K0",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_e2daa40b276f45db980df0f9b93c4e96",
+						"siteKey": "5k_cdlor7FejqCp-o5xIbmGyD1UEyrEksNhNkwYOQqE",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_afbc7ea7e4d74932a1b37d15620311d8",
 						"policyId": null
 					}
 				}
@@ -1878,16 +1878,16 @@
 			"placeholders": [
 				{
 					"host": "draft.sites.test",
-					"projectId": "prj_32916e74386a4c55822552295f729a96",
+					"projectId": "prj_74356211e1944f1c8f60f7fac6d48945",
 					"dashboardUrl": "https://control.test/projects/draft"
 				}
 			],
 			"workloads": [
 				{
-					"id": "wld_1dd8cb55c7f24cc083f3deeefa7a5e8f-r2",
-					"projectId": "prj_37078766cf8d456b95fa44e0a3c394b4",
+					"id": "wld_e1110511215e4141bb26ffeffea02c47-r2",
+					"projectId": "prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 					"projectSlug": "web",
-					"deploymentId": "dep_9f9e1fa390b44d2c8741873eadd35b3b",
+					"deploymentId": "dep_2cc94ad1e6764000a9e365b106953bb1",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "process",
@@ -1898,13 +1898,13 @@
 						"run",
 						"start"
 					],
-					"upstream": "unix//run/yoal-workloads/prj_37078766cf8d456b95fa44e0a3c394b4.sock",
+					"upstream": "unix//run/yoal-workloads/prj_1dd8cb55c7f24cc083f3deeefa7a5e8f.sock",
 					"memoryMb": 256,
 					"cpus": 1,
 					"port": 3000,
 					"healthPath": "/healthz",
 					"socketActivation": true,
-					"activationVersion": "e11f3fa9c2d7bbe99abcc77bd4e88012234650105b04682bb50b72f946a0a0e3",
+					"activationVersion": "807f0145875a15ecd85500f6945a843c510a55f0946d7660804c895a767b84fe",
 					"env": {
 						"NODE_ENV": "production"
 					},
@@ -1916,10 +1916,10 @@
 					}
 				},
 				{
-					"id": "wld_9a7ebe205ab245828f20e006e9f5db4b-r2",
-					"projectId": "prj_37c8f3c59bc545b187804b596ecd7786",
+					"id": "wld_1429349923864da098d1c15fb9639fde-r2",
+					"projectId": "prj_2e5c374bad104f53bfd4d059d412b048",
 					"projectSlug": "shop",
-					"deploymentId": "dep_2481d827e24c48e69c963c09685845e6",
+					"deploymentId": "dep_54345454d0074c07b85a3a8542e747e4",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "container",
@@ -1950,12 +1950,12 @@
 			"volumeProfileTasks": [],
 			"linkProbes": [
 				{
-					"nodeId": "nod_2be00e74758a492f974fce5690b0d578",
+					"nodeId": "nod_07fc8a3e33da4294b32ceea3c0d22de7",
 					"address": "10.47.1.3",
 					"port": 8080
 				},
 				{
-					"nodeId": "nod_80b01a31d10f42caa4b6b881d01ca176",
+					"nodeId": "nod_588fb4c8dc164d82a544bd00dabe0ee0",
 					"address": "10.47.1.4",
 					"port": 8080
 				}
@@ -1978,7 +1978,7 @@
 				"listen": "127.0.0.1:8081",
 				"routes": [
 					{
-						"host": "s3-afbc7ea7e4d74932a1b37d15620311d8.storage.internal",
+						"host": "s3-b3b4e3080b54443992c59a27a6fbff45.storage.internal",
 						"upstream": "http://worker-b.internal:8080"
 					}
 				]
@@ -1991,19 +1991,19 @@
 				"listen": "127.0.0.1:8082",
 				"routes": [
 					{
-						"host": "n-nod80b01a31d10f42caa4b6b881d01ca176.studio.internal",
+						"host": "n-nod588fb4c8dc164d82a544bd00dabe0ee0.studio.internal",
 						"upstream": "http://worker-b.internal:8080"
 					},
 					{
-						"host": "n-nod2be00e74758a492f974fce5690b0d578.console.internal",
+						"host": "n-nod07fc8a3e33da4294b32ceea3c0d22de7.console.internal",
 						"upstream": "http://worker-a.internal:8080"
 					},
 					{
-						"host": "n-nod80b01a31d10f42caa4b6b881d01ca176.console.internal",
+						"host": "n-nod588fb4c8dc164d82a544bd00dabe0ee0.console.internal",
 						"upstream": "http://worker-b.internal:8080"
 					},
 					{
-						"host": "n-nod9876633285164cfc9259ce6171eaf6a5.console.internal",
+						"host": "n-noddd34deed2e8e4004945b10e9cf5c035d.console.internal",
 						"upstream": "127.0.0.1:8084"
 					}
 				]
@@ -2022,7 +2022,7 @@
 			"kubernetesBackupTasks": [],
 			"mail": null,
 			"identity": {
-				"generation": 322492872,
+				"generation": 2283980775,
 				"host": "auth.sites.test",
 				"upstream": "127.0.0.1:8788",
 				"pools": []
@@ -2030,35 +2030,35 @@
 			"domains": [
 				{
 					"host": "docs.example.com",
-					"projectId": "prj_13d9fac6651e48d3b1f9d6ea8dcbcab9",
+					"projectId": "prj_00d5ab6fa6564a59bcd7ee70d9f74d83",
 					"kind": "custom",
 					"redirectTo": null
 				}
 			],
 			"serviceEndpoints": [
 				{
-					"id": "sep_nod_9876633285164cfc9259ce6171eaf6a5_database_db_00e1764a4c3d4aa9a50d4dd2bc520608",
+					"id": "sep_nod_dd34deed2e8e4004945b10e9cf5c035d_database_db_b1e288f8972741b295ab63eb3ea48c0a",
 					"kind": "database",
-					"serviceId": "db_00e1764a4c3d4aa9a50d4dd2bc520608",
+					"serviceId": "db_b1e288f8972741b295ab63eb3ea48c0a",
 					"localPort": 21000,
 					"upstream": {
-						"nodeId": "nod_80b01a31d10f42caa4b6b881d01ca176",
+						"nodeId": "nod_588fb4c8dc164d82a544bd00dabe0ee0",
 						"address": "10.47.1.4",
 						"port": 15432
 					},
-					"tlsFingerprint": "fd3262f899161fb7d676b246d151c82b14a08d3034e8f19a779e442ac0f05d2a"
+					"tlsFingerprint": "5101f9b7bfad3c8c5009ed0269d5ffd3280b84bc41873895a70f2a0ead4f0534"
 				},
 				{
-					"id": "sep_nod_9876633285164cfc9259ce6171eaf6a5_database_dbr_07ee931d2b54455db7c385543406bda1",
+					"id": "sep_nod_dd34deed2e8e4004945b10e9cf5c035d_database_dbr_5a73dde8a2b247d8ab6947401731f1f0",
 					"kind": "database",
-					"serviceId": "dbr_07ee931d2b54455db7c385543406bda1",
+					"serviceId": "dbr_5a73dde8a2b247d8ab6947401731f1f0",
 					"localPort": 21001,
 					"upstream": {
-						"nodeId": "nod_2be00e74758a492f974fce5690b0d578",
+						"nodeId": "nod_07fc8a3e33da4294b32ceea3c0d22de7",
 						"address": "10.47.1.3",
 						"port": 15432
 					},
-					"tlsFingerprint": "0f237394bfb6bd089ae7d6f42597c3ad7c862c176af2829f1a96c24e5724947e"
+					"tlsFingerprint": "5930c77bd7af94f64cbfe5309b03ad588ccb184be6d102ad1af07b764503dcb3"
 				}
 			],
 			"serviceProviders": [],
@@ -2070,7 +2070,7 @@
 				"listenPort": 51820,
 				"peers": [
 					{
-						"nodeId": "nod_2be00e74758a492f974fce5690b0d578",
+						"nodeId": "nod_07fc8a3e33da4294b32ceea3c0d22de7",
 						"publicKey": "gU58sadpj1MvXazt0oePiiT1Ms7Mw51vs7iRjgWBhI4=",
 						"endpoint": "worker-a.internal:51820",
 						"allowedIps": [
@@ -2079,7 +2079,7 @@
 						"persistentKeepalive": 0
 					},
 					{
-						"nodeId": "nod_80b01a31d10f42caa4b6b881d01ca176",
+						"nodeId": "nod_588fb4c8dc164d82a544bd00dabe0ee0",
 						"publicKey": "4khK9MUvIDPxNGOP2xO7H8Boot2SjP3AJMePg56lEq4=",
 						"endpoint": "worker-b.internal:51820",
 						"allowedIps": [
@@ -2094,7 +2094,7 @@
 		},
 		"worker-a": {
 			"version": 55,
-			"nodeId": "nod_2be00e74758a492f974fce5690b0d578",
+			"nodeId": "nod_07fc8a3e33da4294b32ceea3c0d22de7",
 			"agentVersion": "0.1.0",
 			"nodeUpdate": null,
 			"generatedAt": "2026-11-20T12:01:18.000Z",
@@ -2152,9 +2152,9 @@
 			],
 			"routes": [
 				{
-					"projectId": "prj_13d9fac6651e48d3b1f9d6ea8dcbcab9",
+					"projectId": "prj_00d5ab6fa6564a59bcd7ee70d9f74d83",
 					"slug": "manual",
-					"deploymentId": "dep_80a3fd6c5f8e443f96985516dc701f85",
+					"deploymentId": "dep_1a661efa35c248e5abce309ef7c2e543",
 					"release": "1241449b0e53328b254544372f48385842caf7a1d127c07a1603425b87f0b491",
 					"spa": true,
 					"cleanUrls": false,
@@ -2181,20 +2181,20 @@
 						}
 					],
 					"upstream": null,
-					"host": "docs--yq50t0r1wy.sites.test",
+					"host": "docs--m24ytq2qvx.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "G1l2_tH77EOzNGytkSvz7hNu4NA8MvXuCGRqMnH5EYc",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_13d9fac6651e48d3b1f9d6ea8dcbcab9",
+						"siteKey": "7nM3FBVPDo4mCtLrsWdvlXz3PErn_mNm35Q6MdYFHMw",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_00d5ab6fa6564a59bcd7ee70d9f74d83",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_37078766cf8d456b95fa44e0a3c394b4",
+					"projectId": "prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 					"slug": "web",
-					"deploymentId": "dep_e1110511215e4141bb26ffeffea02c47",
+					"deploymentId": "dep_d5fe68de5ebe4903a39c27e7fd78084d",
 					"release": "fa083f5e991efc0c16004ffc7690556553e675e414db8b4eb3b743281935882f",
 					"spa": false,
 					"cleanUrls": false,
@@ -2202,22 +2202,22 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/prj_37078766cf8d456b95fa44e0a3c394b4.sock",
+					"upstream": "unix//run/yoal-workloads/prj_1dd8cb55c7f24cc083f3deeefa7a5e8f.sock",
 					"healthPath": "/healthz",
-					"host": "web--93anpv926f.sites.test",
+					"host": "web--tyy0tjn2f0.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "61pd9ZxrveT56mJe_mtfmVF5iFOdYiUGwZEeGaEPF_o",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_37078766cf8d456b95fa44e0a3c394b4",
+						"siteKey": "ah94cWmcIfxK3ZV59OnPV-NzyTrOfeZM9sNSWeaEgpc",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_37078766cf8d456b95fa44e0a3c394b4",
+					"projectId": "prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 					"slug": "web",
-					"deploymentId": "dep_9f9e1fa390b44d2c8741873eadd35b3b",
+					"deploymentId": "dep_2cc94ad1e6764000a9e365b106953bb1",
 					"release": "580c315c24c6a7caec7a85b4d72c5f7555af504be63c06775f6eedb411b59f99",
 					"spa": false,
 					"cleanUrls": false,
@@ -2225,22 +2225,22 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/prj_37078766cf8d456b95fa44e0a3c394b4.sock",
+					"upstream": "unix//run/yoal-workloads/prj_1dd8cb55c7f24cc083f3deeefa7a5e8f.sock",
 					"healthPath": "/healthz",
-					"host": "web--mwmca64bpy.sites.test",
+					"host": "web--fx0kv65jw2.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "61pd9ZxrveT56mJe_mtfmVF5iFOdYiUGwZEeGaEPF_o",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_37078766cf8d456b95fa44e0a3c394b4",
+						"siteKey": "ah94cWmcIfxK3ZV59OnPV-NzyTrOfeZM9sNSWeaEgpc",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_37c8f3c59bc545b187804b596ecd7786",
+					"projectId": "prj_2e5c374bad104f53bfd4d059d412b048",
 					"slug": "shop",
-					"deploymentId": "dep_2481d827e24c48e69c963c09685845e6",
+					"deploymentId": "dep_54345454d0074c07b85a3a8542e747e4",
 					"release": "c264b705ef3ec6b537c3743bf74377c019296801aca901b02575ce64d2f782cf",
 					"spa": false,
 					"cleanUrls": false,
@@ -2250,20 +2250,20 @@
 					"headers": [],
 					"upstream": "127.0.0.1:3000",
 					"healthPath": "/",
-					"host": "shop--ny8yyy933w.sites.test",
+					"host": "shop--x14k7gf4g5.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "54Yt0Pq0C9OWOUJrju-MixKvg92_2o123Tal4JuuJTc",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_37c8f3c59bc545b187804b596ecd7786",
+						"siteKey": "6aaJurivKWmZDm9sHZvPDxQTESIBWGPRMWHV1QByVmA",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_2e5c374bad104f53bfd4d059d412b048",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_54345454d0074c07b85a3a8542e747e4",
+					"projectId": "prj_4125914062ca4889965862d4ad145ce5",
 					"slug": "fresh-copies",
-					"deploymentId": "dep_c1e737fd9bc34e3a94aa8b9020364037",
+					"deploymentId": "dep_6d815f98914140f29f246e84275b8ccf",
 					"release": "c465d0ed5ab82574936426c4c47224cc24a5d6bd4901d12e21db38095af24de7",
 					"spa": false,
 					"cleanUrls": false,
@@ -2271,22 +2271,22 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/prj_54345454d0074c07b85a3a8542e747e4.sock",
+					"upstream": "unix//run/yoal-workloads/prj_4125914062ca4889965862d4ad145ce5.sock",
 					"healthPath": "/ready",
-					"host": "fresh-copies--da8snwhcpg.sites.test",
+					"host": "fresh-copies--jhemracn25.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "lB_xJ5b4eZ5XK7LdDq2SOy6c21t91Ag00LXxLqifsK8",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_54345454d0074c07b85a3a8542e747e4",
+						"siteKey": "kiMEIHcjqa7kMEeEJfOiNf4lbePTyUCsv81Xw1n9d2Q",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_4125914062ca4889965862d4ad145ce5",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_e2daa40b276f45db980df0f9b93c4e96",
+					"projectId": "prj_afbc7ea7e4d74932a1b37d15620311d8",
 					"slug": "mover",
-					"deploymentId": "dep_536071e3769f43c9a71294e3fa0b1239",
+					"deploymentId": "dep_dc2864d289074d63b935e053d7412a18",
 					"release": "820373c4246048f7000981a5c7db362d1cd586432c2058059507b0cf7139fd1a",
 					"spa": false,
 					"cleanUrls": false,
@@ -2294,21 +2294,21 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/prj_e2daa40b276f45db980df0f9b93c4e96.sock",
-					"host": "mover--xqwmtcjp4g.sites.test",
+					"upstream": "unix//run/yoal-workloads/prj_afbc7ea7e4d74932a1b37d15620311d8.sock",
+					"host": "mover--c3pjw0255z.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "KETq1d6i9FAy4_7_0xJ7enQ2GEDP0hqGJw-oJfyC9K0",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_e2daa40b276f45db980df0f9b93c4e96",
+						"siteKey": "5k_cdlor7FejqCp-o5xIbmGyD1UEyrEksNhNkwYOQqE",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_afbc7ea7e4d74932a1b37d15620311d8",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_13d9fac6651e48d3b1f9d6ea8dcbcab9",
+					"projectId": "prj_00d5ab6fa6564a59bcd7ee70d9f74d83",
 					"slug": "manual",
-					"deploymentId": "dep_80a3fd6c5f8e443f96985516dc701f85",
+					"deploymentId": "dep_1a661efa35c248e5abce309ef7c2e543",
 					"release": "1241449b0e53328b254544372f48385842caf7a1d127c07a1603425b87f0b491",
 					"spa": true,
 					"cleanUrls": false,
@@ -2340,15 +2340,15 @@
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "G1l2_tH77EOzNGytkSvz7hNu4NA8MvXuCGRqMnH5EYc",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_13d9fac6651e48d3b1f9d6ea8dcbcab9",
+						"siteKey": "7nM3FBVPDo4mCtLrsWdvlXz3PErn_mNm35Q6MdYFHMw",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_00d5ab6fa6564a59bcd7ee70d9f74d83",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_37078766cf8d456b95fa44e0a3c394b4",
+					"projectId": "prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 					"slug": "web",
-					"deploymentId": "dep_9f9e1fa390b44d2c8741873eadd35b3b",
+					"deploymentId": "dep_2cc94ad1e6764000a9e365b106953bb1",
 					"release": "580c315c24c6a7caec7a85b4d72c5f7555af504be63c06775f6eedb411b59f99",
 					"spa": false,
 					"cleanUrls": false,
@@ -2356,22 +2356,22 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/prj_37078766cf8d456b95fa44e0a3c394b4.sock",
+					"upstream": "unix//run/yoal-workloads/prj_1dd8cb55c7f24cc083f3deeefa7a5e8f.sock",
 					"healthPath": "/healthz",
 					"host": "web.sites.test",
 					"production": true,
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "61pd9ZxrveT56mJe_mtfmVF5iFOdYiUGwZEeGaEPF_o",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_37078766cf8d456b95fa44e0a3c394b4",
+						"siteKey": "ah94cWmcIfxK3ZV59OnPV-NzyTrOfeZM9sNSWeaEgpc",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_37c8f3c59bc545b187804b596ecd7786",
+					"projectId": "prj_2e5c374bad104f53bfd4d059d412b048",
 					"slug": "shop",
-					"deploymentId": "dep_2481d827e24c48e69c963c09685845e6",
+					"deploymentId": "dep_54345454d0074c07b85a3a8542e747e4",
 					"release": "c264b705ef3ec6b537c3743bf74377c019296801aca901b02575ce64d2f782cf",
 					"spa": false,
 					"cleanUrls": false,
@@ -2386,15 +2386,15 @@
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "54Yt0Pq0C9OWOUJrju-MixKvg92_2o123Tal4JuuJTc",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_37c8f3c59bc545b187804b596ecd7786",
+						"siteKey": "6aaJurivKWmZDm9sHZvPDxQTESIBWGPRMWHV1QByVmA",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_2e5c374bad104f53bfd4d059d412b048",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_54345454d0074c07b85a3a8542e747e4",
+					"projectId": "prj_4125914062ca4889965862d4ad145ce5",
 					"slug": "fresh-copies",
-					"deploymentId": "dep_c1e737fd9bc34e3a94aa8b9020364037",
+					"deploymentId": "dep_6d815f98914140f29f246e84275b8ccf",
 					"release": "c465d0ed5ab82574936426c4c47224cc24a5d6bd4901d12e21db38095af24de7",
 					"spa": false,
 					"cleanUrls": false,
@@ -2402,22 +2402,22 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/prj_54345454d0074c07b85a3a8542e747e4.sock",
+					"upstream": "unix//run/yoal-workloads/prj_4125914062ca4889965862d4ad145ce5.sock",
 					"healthPath": "/ready",
 					"host": "fresh-copies.sites.test",
 					"production": true,
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "lB_xJ5b4eZ5XK7LdDq2SOy6c21t91Ag00LXxLqifsK8",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_54345454d0074c07b85a3a8542e747e4",
+						"siteKey": "kiMEIHcjqa7kMEeEJfOiNf4lbePTyUCsv81Xw1n9d2Q",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_4125914062ca4889965862d4ad145ce5",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_e2daa40b276f45db980df0f9b93c4e96",
+					"projectId": "prj_afbc7ea7e4d74932a1b37d15620311d8",
 					"slug": "mover",
-					"deploymentId": "dep_536071e3769f43c9a71294e3fa0b1239",
+					"deploymentId": "dep_dc2864d289074d63b935e053d7412a18",
 					"release": "820373c4246048f7000981a5c7db362d1cd586432c2058059507b0cf7139fd1a",
 					"spa": false,
 					"cleanUrls": false,
@@ -2425,14 +2425,14 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/prj_e2daa40b276f45db980df0f9b93c4e96.sock",
+					"upstream": "unix//run/yoal-workloads/prj_afbc7ea7e4d74932a1b37d15620311d8.sock",
 					"host": "mover.sites.test",
 					"production": true,
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "KETq1d6i9FAy4_7_0xJ7enQ2GEDP0hqGJw-oJfyC9K0",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_e2daa40b276f45db980df0f9b93c4e96",
+						"siteKey": "5k_cdlor7FejqCp-o5xIbmGyD1UEyrEksNhNkwYOQqE",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_afbc7ea7e4d74932a1b37d15620311d8",
 						"policyId": null
 					}
 				}
@@ -2447,10 +2447,10 @@
 			"placeholders": [],
 			"workloads": [
 				{
-					"id": "wld_1dd8cb55c7f24cc083f3deeefa7a5e8f",
-					"projectId": "prj_37078766cf8d456b95fa44e0a3c394b4",
+					"id": "wld_e1110511215e4141bb26ffeffea02c47",
+					"projectId": "prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 					"projectSlug": "web",
-					"deploymentId": "dep_9f9e1fa390b44d2c8741873eadd35b3b",
+					"deploymentId": "dep_2cc94ad1e6764000a9e365b106953bb1",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "process",
@@ -2461,13 +2461,13 @@
 						"run",
 						"start"
 					],
-					"upstream": "unix//run/yoal-workloads/prj_37078766cf8d456b95fa44e0a3c394b4.sock",
+					"upstream": "unix//run/yoal-workloads/prj_1dd8cb55c7f24cc083f3deeefa7a5e8f.sock",
 					"memoryMb": 256,
 					"cpus": 1,
 					"port": 3000,
 					"healthPath": "/healthz",
 					"socketActivation": true,
-					"activationVersion": "e11f3fa9c2d7bbe99abcc77bd4e88012234650105b04682bb50b72f946a0a0e3",
+					"activationVersion": "807f0145875a15ecd85500f6945a843c510a55f0946d7660804c895a767b84fe",
 					"env": {
 						"NODE_ENV": "production"
 					},
@@ -2479,10 +2479,10 @@
 					}
 				},
 				{
-					"id": "wld_9a7ebe205ab245828f20e006e9f5db4b",
-					"projectId": "prj_37c8f3c59bc545b187804b596ecd7786",
+					"id": "wld_1429349923864da098d1c15fb9639fde",
+					"projectId": "prj_2e5c374bad104f53bfd4d059d412b048",
 					"projectSlug": "shop",
-					"deploymentId": "dep_2481d827e24c48e69c963c09685845e6",
+					"deploymentId": "dep_54345454d0074c07b85a3a8542e747e4",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "container",
@@ -2505,10 +2505,10 @@
 					}
 				},
 				{
-					"id": "wld_76c571dbe3d54e4b90a9885efa401b7a",
-					"projectId": "prj_54345454d0074c07b85a3a8542e747e4",
+					"id": "wld_840701d1223d471d8dea59ae47445cba",
+					"projectId": "prj_4125914062ca4889965862d4ad145ce5",
 					"projectSlug": "fresh-copies",
-					"deploymentId": "dep_c1e737fd9bc34e3a94aa8b9020364037",
+					"deploymentId": "dep_6d815f98914140f29f246e84275b8ccf",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "process",
@@ -2519,7 +2519,7 @@
 						"run",
 						"start"
 					],
-					"upstream": "unix//run/yoal-workloads/prj_54345454d0074c07b85a3a8542e747e4.sock",
+					"upstream": "unix//run/yoal-workloads/prj_4125914062ca4889965862d4ad145ce5.sock",
 					"memoryMb": 128,
 					"cpus": 1,
 					"port": 3000,
@@ -2537,10 +2537,10 @@
 					}
 				},
 				{
-					"id": "wld_74356211e1944f1c8f60f7fac6d48945",
-					"projectId": "prj_e2daa40b276f45db980df0f9b93c4e96",
+					"id": "wld_d18a824dfd55483da71cd3e1cbe20892",
+					"projectId": "prj_afbc7ea7e4d74932a1b37d15620311d8",
 					"projectSlug": "mover",
-					"deploymentId": "dep_536071e3769f43c9a71294e3fa0b1239",
+					"deploymentId": "dep_dc2864d289074d63b935e053d7412a18",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "process",
@@ -2551,7 +2551,7 @@
 						"run",
 						"start"
 					],
-					"upstream": "unix//run/yoal-workloads/prj_e2daa40b276f45db980df0f9b93c4e96.sock",
+					"upstream": "unix//run/yoal-workloads/prj_afbc7ea7e4d74932a1b37d15620311d8.sock",
 					"memoryMb": 256,
 					"cpus": 1,
 					"port": 3000,
@@ -2566,10 +2566,10 @@
 					"identity": true
 				},
 				{
-					"id": "db_dbr_07ee931d2b54455db7c385543406bda1",
-					"projectId": "db_00e1764a4c3d4aa9a50d4dd2bc520608",
+					"id": "db_dbr_5a73dde8a2b247d8ab6947401731f1f0",
+					"projectId": "db_b1e288f8972741b295ab63eb3ea48c0a",
 					"projectSlug": "orders",
-					"deploymentId": "dbr_07ee931d2b54455db7c385543406bda1",
+					"deploymentId": "dbr_5a73dde8a2b247d8ab6947401731f1f0",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "container",
@@ -2582,7 +2582,7 @@
 					"port": 15432,
 					"healthPath": "/",
 					"socketActivation": false,
-					"activationVersion": "3ec023d4e4caf4aa2aa8f8280b447852338037efb3f585652cb9335d8395f1a0",
+					"activationVersion": "c0f1365c048ae4c1a24f7957ebd80a7b2de4495f93b50198728b91ff0b7fc94d",
 					"env": {
 						"POSTGRES_USER": "orders",
 						"POSTGRES_DB": "orders",
@@ -2595,7 +2595,7 @@
 						"version": "17",
 						"tls": true,
 						"replica": {
-							"slot": "yoal_dbr_07ee931d2b54455db7c385543406bda1"
+							"slot": "yoal_dbr_5a73dde8a2b247d8ab6947401731f1f0"
 						}
 					}
 				}
@@ -2608,12 +2608,12 @@
 			"volumeProfileTasks": [],
 			"linkProbes": [
 				{
-					"nodeId": "nod_9876633285164cfc9259ce6171eaf6a5",
+					"nodeId": "nod_dd34deed2e8e4004945b10e9cf5c035d",
 					"address": "10.47.1.2",
 					"port": 8080
 				},
 				{
-					"nodeId": "nod_80b01a31d10f42caa4b6b881d01ca176",
+					"nodeId": "nod_588fb4c8dc164d82a544bd00dabe0ee0",
 					"address": "10.47.1.4",
 					"port": 8080
 				}
@@ -2623,7 +2623,7 @@
 			"appVolumePurges": [],
 			"appVolumeTasks": [],
 			"databasePurges": [
-				"db_15ee377fee1a4e13a1c2560518a9381c"
+				"db_cf4798d46ff246d4a3659e861502b6c0"
 			],
 			"databaseBackupTasks": [],
 			"databasePitrTasks": [],
@@ -2634,14 +2634,14 @@
 			"databaseReplication": [],
 			"databaseReplicaLinks": [
 				{
-					"workloadId": "db_dbr_07ee931d2b54455db7c385543406bda1",
-					"databaseId": "db_00e1764a4c3d4aa9a50d4dd2bc520608",
+					"workloadId": "db_dbr_5a73dde8a2b247d8ab6947401731f1f0",
+					"databaseId": "db_b1e288f8972741b295ab63eb3ea48c0a",
 					"upstream": {
 						"kind": "remote",
-						"nodeId": "nod_80b01a31d10f42caa4b6b881d01ca176",
+						"nodeId": "nod_588fb4c8dc164d82a544bd00dabe0ee0",
 						"address": "10.47.1.4",
 						"port": 15432,
-						"tlsFingerprint": "fd3262f899161fb7d676b246d151c82b14a08d3034e8f19a779e442ac0f05d2a"
+						"tlsFingerprint": "5101f9b7bfad3c8c5009ed0269d5ffd3280b84bc41873895a70f2a0ead4f0534"
 					}
 				}
 			],
@@ -2658,7 +2658,7 @@
 				"listen": null,
 				"routes": [
 					{
-						"host": "n-nod2be00e74758a492f974fce5690b0d578.console.internal",
+						"host": "n-nod07fc8a3e33da4294b32ceea3c0d22de7.console.internal",
 						"upstream": "127.0.0.1:8084"
 					}
 				]
@@ -2680,34 +2680,34 @@
 			"domains": [
 				{
 					"host": "docs.example.com",
-					"projectId": "prj_13d9fac6651e48d3b1f9d6ea8dcbcab9",
+					"projectId": "prj_00d5ab6fa6564a59bcd7ee70d9f74d83",
 					"kind": "custom",
 					"redirectTo": null
 				}
 			],
 			"serviceEndpoints": [
 				{
-					"id": "sep_nod_2be00e74758a492f974fce5690b0d578_database_db_00e1764a4c3d4aa9a50d4dd2bc520608",
+					"id": "sep_nod_07fc8a3e33da4294b32ceea3c0d22de7_database_db_b1e288f8972741b295ab63eb3ea48c0a",
 					"kind": "database",
-					"serviceId": "db_00e1764a4c3d4aa9a50d4dd2bc520608",
+					"serviceId": "db_b1e288f8972741b295ab63eb3ea48c0a",
 					"localPort": 21000,
 					"upstream": {
-						"nodeId": "nod_80b01a31d10f42caa4b6b881d01ca176",
+						"nodeId": "nod_588fb4c8dc164d82a544bd00dabe0ee0",
 						"address": "10.47.1.4",
 						"port": 15432
 					},
-					"tlsFingerprint": "fd3262f899161fb7d676b246d151c82b14a08d3034e8f19a779e442ac0f05d2a"
+					"tlsFingerprint": "5101f9b7bfad3c8c5009ed0269d5ffd3280b84bc41873895a70f2a0ead4f0534"
 				}
 			],
 			"serviceProviders": [
 				{
-					"id": "svp_sep_nod_80b01a31d10f42caa4b6b881d01ca176_database_dbr_07ee931d2b54455db7c385543406bda1",
+					"id": "svp_sep_nod_588fb4c8dc164d82a544bd00dabe0ee0_database_dbr_5a73dde8a2b247d8ab6947401731f1f0",
 					"listenAddress": "10.47.1.3",
 					"listenPort": 15432,
 					"targetPort": 15432,
 					"allowedClientFingerprints": [
-						"17c6b49f7a706f3857a0ab2994178a0545af5b7d47ec146da190949bd8826eba",
-						"fd3262f899161fb7d676b246d151c82b14a08d3034e8f19a779e442ac0f05d2a"
+						"5101f9b7bfad3c8c5009ed0269d5ffd3280b84bc41873895a70f2a0ead4f0534",
+						"d2710dcef25d05b3e6ac871a06942f13be79507a7babc38b3a31fd066543fbca"
 					]
 				}
 			],
@@ -2719,7 +2719,7 @@
 				"listenPort": 51820,
 				"peers": [
 					{
-						"nodeId": "nod_9876633285164cfc9259ce6171eaf6a5",
+						"nodeId": "nod_dd34deed2e8e4004945b10e9cf5c035d",
 						"publicKey": "nCJyQvZSRfBbSJc5lWnt1e/j0zeChTrVd/G3TMfPifM=",
 						"endpoint": "edge.internal:51820",
 						"allowedIps": [
@@ -2735,7 +2735,7 @@
 		},
 		"worker-b": {
 			"version": 55,
-			"nodeId": "nod_80b01a31d10f42caa4b6b881d01ca176",
+			"nodeId": "nod_588fb4c8dc164d82a544bd00dabe0ee0",
 			"agentVersion": "0.1.0",
 			"nodeUpdate": null,
 			"generatedAt": "2026-11-20T12:01:18.000Z",
@@ -2786,9 +2786,9 @@
 			],
 			"routes": [
 				{
-					"projectId": "prj_37078766cf8d456b95fa44e0a3c394b4",
+					"projectId": "prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 					"slug": "web",
-					"deploymentId": "dep_e1110511215e4141bb26ffeffea02c47",
+					"deploymentId": "dep_d5fe68de5ebe4903a39c27e7fd78084d",
 					"release": "fa083f5e991efc0c16004ffc7690556553e675e414db8b4eb3b743281935882f",
 					"spa": false,
 					"cleanUrls": false,
@@ -2796,22 +2796,22 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/prj_37078766cf8d456b95fa44e0a3c394b4.sock",
+					"upstream": "unix//run/yoal-workloads/prj_1dd8cb55c7f24cc083f3deeefa7a5e8f.sock",
 					"healthPath": "/healthz",
-					"host": "web--93anpv926f.sites.test",
+					"host": "web--tyy0tjn2f0.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "61pd9ZxrveT56mJe_mtfmVF5iFOdYiUGwZEeGaEPF_o",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_37078766cf8d456b95fa44e0a3c394b4",
+						"siteKey": "ah94cWmcIfxK3ZV59OnPV-NzyTrOfeZM9sNSWeaEgpc",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_37078766cf8d456b95fa44e0a3c394b4",
+					"projectId": "prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 					"slug": "web",
-					"deploymentId": "dep_9f9e1fa390b44d2c8741873eadd35b3b",
+					"deploymentId": "dep_2cc94ad1e6764000a9e365b106953bb1",
 					"release": "580c315c24c6a7caec7a85b4d72c5f7555af504be63c06775f6eedb411b59f99",
 					"spa": false,
 					"cleanUrls": false,
@@ -2819,22 +2819,22 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/prj_37078766cf8d456b95fa44e0a3c394b4.sock",
+					"upstream": "unix//run/yoal-workloads/prj_1dd8cb55c7f24cc083f3deeefa7a5e8f.sock",
 					"healthPath": "/healthz",
-					"host": "web--mwmca64bpy.sites.test",
+					"host": "web--fx0kv65jw2.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "61pd9ZxrveT56mJe_mtfmVF5iFOdYiUGwZEeGaEPF_o",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_37078766cf8d456b95fa44e0a3c394b4",
+						"siteKey": "ah94cWmcIfxK3ZV59OnPV-NzyTrOfeZM9sNSWeaEgpc",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_37c8f3c59bc545b187804b596ecd7786",
+					"projectId": "prj_2e5c374bad104f53bfd4d059d412b048",
 					"slug": "shop",
-					"deploymentId": "dep_2481d827e24c48e69c963c09685845e6",
+					"deploymentId": "dep_54345454d0074c07b85a3a8542e747e4",
 					"release": "c264b705ef3ec6b537c3743bf74377c019296801aca901b02575ce64d2f782cf",
 					"spa": false,
 					"cleanUrls": false,
@@ -2844,20 +2844,20 @@
 					"headers": [],
 					"upstream": "127.0.0.1:3000",
 					"healthPath": "/",
-					"host": "shop--ny8yyy933w.sites.test",
+					"host": "shop--x14k7gf4g5.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "54Yt0Pq0C9OWOUJrju-MixKvg92_2o123Tal4JuuJTc",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_37c8f3c59bc545b187804b596ecd7786",
+						"siteKey": "6aaJurivKWmZDm9sHZvPDxQTESIBWGPRMWHV1QByVmA",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_2e5c374bad104f53bfd4d059d412b048",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_54345454d0074c07b85a3a8542e747e4",
+					"projectId": "prj_4125914062ca4889965862d4ad145ce5",
 					"slug": "fresh-copies",
-					"deploymentId": "dep_c1e737fd9bc34e3a94aa8b9020364037",
+					"deploymentId": "dep_6d815f98914140f29f246e84275b8ccf",
 					"release": "c465d0ed5ab82574936426c4c47224cc24a5d6bd4901d12e21db38095af24de7",
 					"spa": false,
 					"cleanUrls": false,
@@ -2865,22 +2865,22 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/prj_54345454d0074c07b85a3a8542e747e4.sock",
+					"upstream": "unix//run/yoal-workloads/prj_4125914062ca4889965862d4ad145ce5.sock",
 					"healthPath": "/ready",
-					"host": "fresh-copies--da8snwhcpg.sites.test",
+					"host": "fresh-copies--jhemracn25.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "lB_xJ5b4eZ5XK7LdDq2SOy6c21t91Ag00LXxLqifsK8",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_54345454d0074c07b85a3a8542e747e4",
+						"siteKey": "kiMEIHcjqa7kMEeEJfOiNf4lbePTyUCsv81Xw1n9d2Q",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_4125914062ca4889965862d4ad145ce5",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_e2daa40b276f45db980df0f9b93c4e96",
+					"projectId": "prj_afbc7ea7e4d74932a1b37d15620311d8",
 					"slug": "mover",
-					"deploymentId": "dep_536071e3769f43c9a71294e3fa0b1239",
+					"deploymentId": "dep_dc2864d289074d63b935e053d7412a18",
 					"release": "820373c4246048f7000981a5c7db362d1cd586432c2058059507b0cf7139fd1a",
 					"spa": false,
 					"cleanUrls": false,
@@ -2889,20 +2889,20 @@
 					"redirects": [],
 					"headers": [],
 					"upstream": "http://worker-a.internal:8080",
-					"host": "mover--xqwmtcjp4g.sites.test",
+					"host": "mover--c3pjw0255z.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "KETq1d6i9FAy4_7_0xJ7enQ2GEDP0hqGJw-oJfyC9K0",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_e2daa40b276f45db980df0f9b93c4e96",
+						"siteKey": "5k_cdlor7FejqCp-o5xIbmGyD1UEyrEksNhNkwYOQqE",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_afbc7ea7e4d74932a1b37d15620311d8",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_37078766cf8d456b95fa44e0a3c394b4",
+					"projectId": "prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 					"slug": "web",
-					"deploymentId": "dep_9f9e1fa390b44d2c8741873eadd35b3b",
+					"deploymentId": "dep_2cc94ad1e6764000a9e365b106953bb1",
 					"release": "580c315c24c6a7caec7a85b4d72c5f7555af504be63c06775f6eedb411b59f99",
 					"spa": false,
 					"cleanUrls": false,
@@ -2910,22 +2910,22 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/prj_37078766cf8d456b95fa44e0a3c394b4.sock",
+					"upstream": "unix//run/yoal-workloads/prj_1dd8cb55c7f24cc083f3deeefa7a5e8f.sock",
 					"healthPath": "/healthz",
 					"host": "web.sites.test",
 					"production": true,
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "61pd9ZxrveT56mJe_mtfmVF5iFOdYiUGwZEeGaEPF_o",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_37078766cf8d456b95fa44e0a3c394b4",
+						"siteKey": "ah94cWmcIfxK3ZV59OnPV-NzyTrOfeZM9sNSWeaEgpc",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_37c8f3c59bc545b187804b596ecd7786",
+					"projectId": "prj_2e5c374bad104f53bfd4d059d412b048",
 					"slug": "shop",
-					"deploymentId": "dep_2481d827e24c48e69c963c09685845e6",
+					"deploymentId": "dep_54345454d0074c07b85a3a8542e747e4",
 					"release": "c264b705ef3ec6b537c3743bf74377c019296801aca901b02575ce64d2f782cf",
 					"spa": false,
 					"cleanUrls": false,
@@ -2940,15 +2940,15 @@
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "54Yt0Pq0C9OWOUJrju-MixKvg92_2o123Tal4JuuJTc",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_37c8f3c59bc545b187804b596ecd7786",
+						"siteKey": "6aaJurivKWmZDm9sHZvPDxQTESIBWGPRMWHV1QByVmA",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_2e5c374bad104f53bfd4d059d412b048",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_54345454d0074c07b85a3a8542e747e4",
+					"projectId": "prj_4125914062ca4889965862d4ad145ce5",
 					"slug": "fresh-copies",
-					"deploymentId": "dep_c1e737fd9bc34e3a94aa8b9020364037",
+					"deploymentId": "dep_6d815f98914140f29f246e84275b8ccf",
 					"release": "c465d0ed5ab82574936426c4c47224cc24a5d6bd4901d12e21db38095af24de7",
 					"spa": false,
 					"cleanUrls": false,
@@ -2956,22 +2956,22 @@
 					"notFound": null,
 					"redirects": [],
 					"headers": [],
-					"upstream": "unix//run/yoal-workloads/prj_54345454d0074c07b85a3a8542e747e4.sock",
+					"upstream": "unix//run/yoal-workloads/prj_4125914062ca4889965862d4ad145ce5.sock",
 					"healthPath": "/ready",
 					"host": "fresh-copies.sites.test",
 					"production": true,
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "lB_xJ5b4eZ5XK7LdDq2SOy6c21t91Ag00LXxLqifsK8",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_54345454d0074c07b85a3a8542e747e4",
+						"siteKey": "kiMEIHcjqa7kMEeEJfOiNf4lbePTyUCsv81Xw1n9d2Q",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_4125914062ca4889965862d4ad145ce5",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_e2daa40b276f45db980df0f9b93c4e96",
+					"projectId": "prj_afbc7ea7e4d74932a1b37d15620311d8",
 					"slug": "mover",
-					"deploymentId": "dep_536071e3769f43c9a71294e3fa0b1239",
+					"deploymentId": "dep_dc2864d289074d63b935e053d7412a18",
 					"release": "820373c4246048f7000981a5c7db362d1cd586432c2058059507b0cf7139fd1a",
 					"spa": false,
 					"cleanUrls": false,
@@ -2985,8 +2985,8 @@
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "KETq1d6i9FAy4_7_0xJ7enQ2GEDP0hqGJw-oJfyC9K0",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_e2daa40b276f45db980df0f9b93c4e96",
+						"siteKey": "5k_cdlor7FejqCp-o5xIbmGyD1UEyrEksNhNkwYOQqE",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_afbc7ea7e4d74932a1b37d15620311d8",
 						"policyId": null
 					}
 				}
@@ -2996,10 +2996,10 @@
 			"placeholders": [],
 			"workloads": [
 				{
-					"id": "wld_1dd8cb55c7f24cc083f3deeefa7a5e8f-r1",
-					"projectId": "prj_37078766cf8d456b95fa44e0a3c394b4",
+					"id": "wld_e1110511215e4141bb26ffeffea02c47-r1",
+					"projectId": "prj_1dd8cb55c7f24cc083f3deeefa7a5e8f",
 					"projectSlug": "web",
-					"deploymentId": "dep_9f9e1fa390b44d2c8741873eadd35b3b",
+					"deploymentId": "dep_2cc94ad1e6764000a9e365b106953bb1",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "process",
@@ -3010,13 +3010,13 @@
 						"run",
 						"start"
 					],
-					"upstream": "unix//run/yoal-workloads/prj_37078766cf8d456b95fa44e0a3c394b4.sock",
+					"upstream": "unix//run/yoal-workloads/prj_1dd8cb55c7f24cc083f3deeefa7a5e8f.sock",
 					"memoryMb": 256,
 					"cpus": 1,
 					"port": 3000,
 					"healthPath": "/healthz",
 					"socketActivation": true,
-					"activationVersion": "70158678e99217498b651736dddb53702b85503f43b58643ced7138290b1b01a",
+					"activationVersion": "d8c551d604c8c44ee6beaa66379f9b71d34168498628d807ce50c587c489a909",
 					"env": {
 						"NODE_ENV": "production"
 					},
@@ -3028,10 +3028,10 @@
 					}
 				},
 				{
-					"id": "wld_9a7ebe205ab245828f20e006e9f5db4b-r1",
-					"projectId": "prj_37c8f3c59bc545b187804b596ecd7786",
+					"id": "wld_1429349923864da098d1c15fb9639fde-r1",
+					"projectId": "prj_2e5c374bad104f53bfd4d059d412b048",
 					"projectSlug": "shop",
-					"deploymentId": "dep_2481d827e24c48e69c963c09685845e6",
+					"deploymentId": "dep_54345454d0074c07b85a3a8542e747e4",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "container",
@@ -3054,10 +3054,10 @@
 					}
 				},
 				{
-					"id": "wld_76c571dbe3d54e4b90a9885efa401b7a-r1",
-					"projectId": "prj_54345454d0074c07b85a3a8542e747e4",
+					"id": "wld_840701d1223d471d8dea59ae47445cba-r1",
+					"projectId": "prj_4125914062ca4889965862d4ad145ce5",
 					"projectSlug": "fresh-copies",
-					"deploymentId": "dep_c1e737fd9bc34e3a94aa8b9020364037",
+					"deploymentId": "dep_6d815f98914140f29f246e84275b8ccf",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "process",
@@ -3068,7 +3068,7 @@
 						"run",
 						"start"
 					],
-					"upstream": "unix//run/yoal-workloads/prj_54345454d0074c07b85a3a8542e747e4.sock",
+					"upstream": "unix//run/yoal-workloads/prj_4125914062ca4889965862d4ad145ce5.sock",
 					"memoryMb": 128,
 					"cpus": 1,
 					"port": 3000,
@@ -3086,10 +3086,10 @@
 					}
 				},
 				{
-					"id": "wld_76c571dbe3d54e4b90a9885efa401b7a-r2",
-					"projectId": "prj_54345454d0074c07b85a3a8542e747e4",
+					"id": "wld_840701d1223d471d8dea59ae47445cba-r2",
+					"projectId": "prj_4125914062ca4889965862d4ad145ce5",
 					"projectSlug": "fresh-copies",
-					"deploymentId": "dep_c1e737fd9bc34e3a94aa8b9020364037",
+					"deploymentId": "dep_6d815f98914140f29f246e84275b8ccf",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "process",
@@ -3100,7 +3100,7 @@
 						"run",
 						"start"
 					],
-					"upstream": "unix//run/yoal-workloads/prj_54345454d0074c07b85a3a8542e747e4.sock",
+					"upstream": "unix//run/yoal-workloads/prj_4125914062ca4889965862d4ad145ce5.sock",
 					"memoryMb": 128,
 					"cpus": 1,
 					"port": 3000,
@@ -3118,10 +3118,10 @@
 					}
 				},
 				{
-					"id": "wld_74356211e1944f1c8f60f7fac6d48945",
-					"projectId": "prj_e2daa40b276f45db980df0f9b93c4e96",
+					"id": "wld_d18a824dfd55483da71cd3e1cbe20892",
+					"projectId": "prj_afbc7ea7e4d74932a1b37d15620311d8",
 					"projectSlug": "mover",
-					"deploymentId": "dep_536071e3769f43c9a71294e3fa0b1239",
+					"deploymentId": "dep_dc2864d289074d63b935e053d7412a18",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "process",
@@ -3132,7 +3132,7 @@
 						"run",
 						"start"
 					],
-					"upstream": "unix//run/yoal-workloads/prj_e2daa40b276f45db980df0f9b93c4e96.sock",
+					"upstream": "unix//run/yoal-workloads/prj_afbc7ea7e4d74932a1b37d15620311d8.sock",
 					"memoryMb": 256,
 					"cpus": 1,
 					"port": 3000,
@@ -3147,10 +3147,10 @@
 					"identity": true
 				},
 				{
-					"id": "db_00e1764a4c3d4aa9a50d4dd2bc520608",
-					"projectId": "db_00e1764a4c3d4aa9a50d4dd2bc520608",
+					"id": "db_b1e288f8972741b295ab63eb3ea48c0a",
+					"projectId": "db_b1e288f8972741b295ab63eb3ea48c0a",
 					"projectSlug": "orders",
-					"deploymentId": "db_00e1764a4c3d4aa9a50d4dd2bc520608",
+					"deploymentId": "db_b1e288f8972741b295ab63eb3ea48c0a",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "container",
@@ -3163,7 +3163,7 @@
 					"port": 15432,
 					"healthPath": "/",
 					"socketActivation": false,
-					"activationVersion": "2ffabc68986c62d176fd9b08613f767cd5207c3c2fc0994bbd3e646465969141",
+					"activationVersion": "9026b4788e4abea8e140baf48735dc35e29a1cb56bc346e6a81dfc2ce5eb59fc",
 					"env": {
 						"POSTGRES_USER": "orders",
 						"POSTGRES_DB": "orders",
@@ -3181,10 +3181,10 @@
 					}
 				},
 				{
-					"id": "db_15ee377fee1a4e13a1c2560518a9381c",
-					"projectId": "db_15ee377fee1a4e13a1c2560518a9381c",
+					"id": "db_cf4798d46ff246d4a3659e861502b6c0",
+					"projectId": "db_cf4798d46ff246d4a3659e861502b6c0",
 					"projectSlug": "ledger",
-					"deploymentId": "db_15ee377fee1a4e13a1c2560518a9381c",
+					"deploymentId": "db_cf4798d46ff246d4a3659e861502b6c0",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "container",
@@ -3197,7 +3197,7 @@
 					"port": 15433,
 					"healthPath": "/",
 					"socketActivation": false,
-					"activationVersion": "cebb759c35bcdfcb3b1a179631d6dd9625c662379237cd9061d24d056e81c00b",
+					"activationVersion": "a0b775bb8a2f305acfa670b51e454d7ee6d5093a1bf60e1cc844aa1b59d81271",
 					"env": {
 						"POSTGRES_USER": "ledger",
 						"POSTGRES_DB": "ledger",
@@ -3215,10 +3215,10 @@
 					}
 				},
 				{
-					"id": "st_afbc7ea7e4d74932a1b37d15620311d8",
-					"projectId": "st_afbc7ea7e4d74932a1b37d15620311d8",
+					"id": "st_b3b4e3080b54443992c59a27a6fbff45",
+					"projectId": "st_b3b4e3080b54443992c59a27a6fbff45",
 					"projectSlug": "assets",
-					"deploymentId": "st_afbc7ea7e4d74932a1b37d15620311d8",
+					"deploymentId": "st_b3b4e3080b54443992c59a27a6fbff45",
 					"orgId": "org_1",
 					"networkName": "yoal-org-org_1",
 					"runtime": "container",
@@ -3231,7 +3231,7 @@
 					"port": 19000,
 					"healthPath": "/health",
 					"socketActivation": false,
-					"activationVersion": "c1b1c56e4cbccca40024b7e9f1da93b4dd4710eea818bd0300da0dddf69dcfdb",
+					"activationVersion": "8442e5605970d2b72dff50f9466faff52f02d4706cd1dac4e65c43b2147833be",
 					"env": {
 						"RUSTFS_VOLUMES": "/data",
 						"RUSTFS_ADDRESS": ":9000",
@@ -3264,7 +3264,7 @@
 						],
 						"users": [],
 						"deleteBuckets": [],
-						"keysVersion": "cea45fe4861abef7c5bc6dc7be56ad804505548f673bf2804ddfa777694102a3",
+						"keysVersion": "564435b061151734519c7f0d51221e49d09668a4c7cefd377a2bd44d0380f272",
 						"replication": []
 					}
 				}
@@ -3277,12 +3277,12 @@
 			"volumeProfileTasks": [],
 			"linkProbes": [
 				{
-					"nodeId": "nod_9876633285164cfc9259ce6171eaf6a5",
+					"nodeId": "nod_dd34deed2e8e4004945b10e9cf5c035d",
 					"address": "10.47.1.2",
 					"port": 8080
 				},
 				{
-					"nodeId": "nod_2be00e74758a492f974fce5690b0d578",
+					"nodeId": "nod_07fc8a3e33da4294b32ceea3c0d22de7",
 					"address": "10.47.1.3",
 					"port": 8080
 				}
@@ -3298,17 +3298,17 @@
 			"databaseCredentialTasks": [],
 			"databaseStudioPrincipals": [
 				{
-					"databaseId": "db_00e1764a4c3d4aa9a50d4dd2bc520608",
+					"databaseId": "db_b1e288f8972741b295ab63eb3ea48c0a",
 					"generation": 1
 				}
 			],
 			"databasePoolerRestarts": [],
 			"databaseReplication": [
 				{
-					"databaseId": "db_00e1764a4c3d4aa9a50d4dd2bc520608",
-					"version": "a73d735cc443cb612b26c5ebf41cfb789e88cdd98b00d26e0940242ec82f6bed",
+					"databaseId": "db_b1e288f8972741b295ab63eb3ea48c0a",
+					"version": "f34151f9af27e4966361547dbc387387a01daa4d98764901e3e1570c1bd18afd",
 					"slots": [
-						"yoal_dbr_07ee931d2b54455db7c385543406bda1"
+						"yoal_dbr_5a73dde8a2b247d8ab6947401731f1f0"
 					]
 				}
 			],
@@ -3318,7 +3318,7 @@
 				"listen": null,
 				"routes": [
 					{
-						"host": "s3-afbc7ea7e4d74932a1b37d15620311d8.storage.internal",
+						"host": "s3-b3b4e3080b54443992c59a27a6fbff45.storage.internal",
 						"upstream": "127.0.0.1:19000"
 					}
 				]
@@ -3326,18 +3326,18 @@
 			"studio": {
 				"port": 8083,
 				"sessions": [
-					"dss_XOGPFXo9ncZnRoIWVqA5Xsu6"
+					"dss_xfjQf7ysg0RdaEEQGhmRoQZo"
 				]
 			},
 			"databaseGateway": {
 				"listen": null,
 				"routes": [
 					{
-						"host": "n-nod80b01a31d10f42caa4b6b881d01ca176.studio.internal",
+						"host": "n-nod588fb4c8dc164d82a544bd00dabe0ee0.studio.internal",
 						"upstream": "127.0.0.1:8083"
 					},
 					{
-						"host": "n-nod80b01a31d10f42caa4b6b881d01ca176.console.internal",
+						"host": "n-nod588fb4c8dc164d82a544bd00dabe0ee0.console.internal",
 						"upstream": "127.0.0.1:8084"
 					}
 				]
@@ -3359,27 +3359,27 @@
 			"domains": [],
 			"serviceEndpoints": [
 				{
-					"id": "sep_nod_80b01a31d10f42caa4b6b881d01ca176_database_dbr_07ee931d2b54455db7c385543406bda1",
+					"id": "sep_nod_588fb4c8dc164d82a544bd00dabe0ee0_database_dbr_5a73dde8a2b247d8ab6947401731f1f0",
 					"kind": "database",
-					"serviceId": "dbr_07ee931d2b54455db7c385543406bda1",
+					"serviceId": "dbr_5a73dde8a2b247d8ab6947401731f1f0",
 					"localPort": 21000,
 					"upstream": {
-						"nodeId": "nod_2be00e74758a492f974fce5690b0d578",
+						"nodeId": "nod_07fc8a3e33da4294b32ceea3c0d22de7",
 						"address": "10.47.1.3",
 						"port": 15432
 					},
-					"tlsFingerprint": "0f237394bfb6bd089ae7d6f42597c3ad7c862c176af2829f1a96c24e5724947e"
+					"tlsFingerprint": "5930c77bd7af94f64cbfe5309b03ad588ccb184be6d102ad1af07b764503dcb3"
 				}
 			],
 			"serviceProviders": [
 				{
-					"id": "svp_sep_nod_2be00e74758a492f974fce5690b0d578_database_db_00e1764a4c3d4aa9a50d4dd2bc520608",
+					"id": "svp_sep_nod_07fc8a3e33da4294b32ceea3c0d22de7_database_db_b1e288f8972741b295ab63eb3ea48c0a",
 					"listenAddress": "10.47.1.4",
 					"listenPort": 15432,
 					"targetPort": 15432,
 					"allowedClientFingerprints": [
-						"0f237394bfb6bd089ae7d6f42597c3ad7c862c176af2829f1a96c24e5724947e",
-						"17c6b49f7a706f3857a0ab2994178a0545af5b7d47ec146da190949bd8826eba"
+						"5930c77bd7af94f64cbfe5309b03ad588ccb184be6d102ad1af07b764503dcb3",
+						"d2710dcef25d05b3e6ac871a06942f13be79507a7babc38b3a31fd066543fbca"
 					]
 				}
 			],
@@ -3391,7 +3391,7 @@
 				"listenPort": 51820,
 				"peers": [
 					{
-						"nodeId": "nod_9876633285164cfc9259ce6171eaf6a5",
+						"nodeId": "nod_dd34deed2e8e4004945b10e9cf5c035d",
 						"publicKey": "nCJyQvZSRfBbSJc5lWnt1e/j0zeChTrVd/G3TMfPifM=",
 						"endpoint": "edge.internal:51820",
 						"allowedIps": [
@@ -3409,7 +3409,7 @@
 	"configured-edge": {
 		"first": {
 			"version": 8,
-			"nodeId": "nod_97c780c3b646487bb63c445bfdc7fc69",
+			"nodeId": "nod_f625b38c14504dcc9d31788cdc0b3bcd",
 			"agentVersion": "0.1.0",
 			"nodeUpdate": null,
 			"generatedAt": "2026-11-20T12:01:21.000Z",
@@ -3424,9 +3424,9 @@
 			"releases": [],
 			"routes": [
 				{
-					"projectId": "prj_f625b38c14504dcc9d31788cdc0b3bcd",
+					"projectId": "prj_78d7f06fd4a64e22b96685dc7549e20c",
 					"slug": "site",
-					"deploymentId": "dep_d318473d44d04735adf3c0793268dbf5",
+					"deploymentId": "dep_3216eff5118f4e43b5faa1801019600d",
 					"release": "cddbf091bf5af6afda16c82e320b6b6bdc244164785c05cd3044be0968a0f78a",
 					"spa": true,
 					"cleanUrls": false,
@@ -3453,20 +3453,20 @@
 						}
 					],
 					"upstream": "http://second.internal:8080",
-					"host": "site--94pzf0qvts.sites.test",
+					"host": "site--hy4mc0s5cj.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "k-3TVuQLUGu9zwTVX2uRVkAeZkO8IvLrodonN8NCrHw",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_f625b38c14504dcc9d31788cdc0b3bcd",
+						"siteKey": "aNGKjpCfJQetJC9-dVmPTDM2XnN-GYxUZGd5vRhAuYw",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_78d7f06fd4a64e22b96685dc7549e20c",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_f625b38c14504dcc9d31788cdc0b3bcd",
+					"projectId": "prj_78d7f06fd4a64e22b96685dc7549e20c",
 					"slug": "site",
-					"deploymentId": "dep_d318473d44d04735adf3c0793268dbf5",
+					"deploymentId": "dep_3216eff5118f4e43b5faa1801019600d",
 					"release": "cddbf091bf5af6afda16c82e320b6b6bdc244164785c05cd3044be0968a0f78a",
 					"spa": true,
 					"cleanUrls": false,
@@ -3498,8 +3498,8 @@
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "k-3TVuQLUGu9zwTVX2uRVkAeZkO8IvLrodonN8NCrHw",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_f625b38c14504dcc9d31788cdc0b3bcd",
+						"siteKey": "aNGKjpCfJQetJC9-dVmPTDM2XnN-GYxUZGd5vRhAuYw",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_78d7f06fd4a64e22b96685dc7549e20c",
 						"policyId": null
 					}
 				}
@@ -3509,7 +3509,7 @@
 			"placeholders": [
 				{
 					"host": "pending.sites.test",
-					"projectId": "prj_2ec3a30c107a4f93ad4aafea9aa15512",
+					"projectId": "prj_b40d6ff47fe04fcb8c9daa301009b008",
 					"dashboardUrl": "https://control.test/projects/pending"
 				}
 			],
@@ -3567,7 +3567,7 @@
 		},
 		"second": {
 			"version": 8,
-			"nodeId": "nod_17cf3bf85d12441991a52fb7d1995aa1",
+			"nodeId": "nod_be1ee67c63c640eaa3bd4b94bc9113df",
 			"agentVersion": "0.1.0",
 			"nodeUpdate": null,
 			"generatedAt": "2026-11-20T12:01:21.000Z",
@@ -3590,9 +3590,9 @@
 			],
 			"routes": [
 				{
-					"projectId": "prj_f625b38c14504dcc9d31788cdc0b3bcd",
+					"projectId": "prj_78d7f06fd4a64e22b96685dc7549e20c",
 					"slug": "site",
-					"deploymentId": "dep_d318473d44d04735adf3c0793268dbf5",
+					"deploymentId": "dep_3216eff5118f4e43b5faa1801019600d",
 					"release": "cddbf091bf5af6afda16c82e320b6b6bdc244164785c05cd3044be0968a0f78a",
 					"spa": true,
 					"cleanUrls": false,
@@ -3619,20 +3619,20 @@
 						}
 					],
 					"upstream": null,
-					"host": "site--94pzf0qvts.sites.test",
+					"host": "site--hy4mc0s5cj.sites.test",
 					"production": false,
 					"accessMode": "platform",
 					"access": {
 						"mode": "platform",
-						"siteKey": "k-3TVuQLUGu9zwTVX2uRVkAeZkO8IvLrodonN8NCrHw",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_f625b38c14504dcc9d31788cdc0b3bcd",
+						"siteKey": "aNGKjpCfJQetJC9-dVmPTDM2XnN-GYxUZGd5vRhAuYw",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_78d7f06fd4a64e22b96685dc7549e20c",
 						"policyId": null
 					}
 				},
 				{
-					"projectId": "prj_f625b38c14504dcc9d31788cdc0b3bcd",
+					"projectId": "prj_78d7f06fd4a64e22b96685dc7549e20c",
 					"slug": "site",
-					"deploymentId": "dep_d318473d44d04735adf3c0793268dbf5",
+					"deploymentId": "dep_3216eff5118f4e43b5faa1801019600d",
 					"release": "cddbf091bf5af6afda16c82e320b6b6bdc244164785c05cd3044be0968a0f78a",
 					"spa": true,
 					"cleanUrls": false,
@@ -3664,8 +3664,8 @@
 					"accessMode": "public",
 					"access": {
 						"mode": "public",
-						"siteKey": "k-3TVuQLUGu9zwTVX2uRVkAeZkO8IvLrodonN8NCrHw",
-						"loginUrl": "https://control.test/_yoal/site-login?project=prj_f625b38c14504dcc9d31788cdc0b3bcd",
+						"siteKey": "aNGKjpCfJQetJC9-dVmPTDM2XnN-GYxUZGd5vRhAuYw",
+						"loginUrl": "https://control.test/_yoal/site-login?project=prj_78d7f06fd4a64e22b96685dc7549e20c",
 						"policyId": null
 					}
 				}
@@ -3675,7 +3675,7 @@
 			"placeholders": [
 				{
 					"host": "pending.sites.test",
-					"projectId": "prj_2ec3a30c107a4f93ad4aafea9aa15512",
+					"projectId": "prj_b40d6ff47fe04fcb8c9daa301009b008",
 					"dashboardUrl": "https://control.test/projects/pending"
 				}
 			],
@@ -3727,7 +3727,7 @@
 			"kubernetesBackupTasks": [],
 			"mail": null,
 			"identity": {
-				"generation": 3850181296,
+				"generation": 1819984296,
 				"host": "auth.sites.test",
 				"upstream": "127.0.0.1:8788",
 				"pools": []

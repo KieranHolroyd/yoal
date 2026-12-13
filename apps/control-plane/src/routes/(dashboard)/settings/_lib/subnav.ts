@@ -20,7 +20,6 @@ export interface SettingsSubnavData {
 	};
 	org: { name: string };
 	hints: Hints;
-	updateAvailable: Promise<{ latest: string } | null> | null;
 }
 
 export function settingsSubnav(data: SettingsSubnavData, pathname: string): Subnav {
@@ -54,7 +53,7 @@ export function settingsSubnav(data: SettingsSubnavData, pathname: string): Subn
 					label: entry.label,
 					icon: entry.icon,
 					href: resolve(entry.href),
-					hint: slot(NavHint, { id: entry.id, hints: data.hints, update: data.updateAvailable })
+					hint: slot(NavHint, { id: entry.id, hints: data.hints })
 				}))
 		})).filter((group) => group.items.length > 0),
 		footer: slot(RoleAccessCard, { role: data.role })

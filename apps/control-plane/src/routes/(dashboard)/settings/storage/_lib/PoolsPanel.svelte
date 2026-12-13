@@ -7,7 +7,7 @@
 	import Panel from '../../../_lib/Panel.svelte';
 	import PoolCard from './PoolCard.svelte';
 	import PoolDialog from './PoolDialog.svelte';
-	import { poolsBusy } from './pools.js';
+	import { inbox } from '#lib/inbox/store.svelte.js';
 
 	/**
 	 * Settings → Storage → Disk pools (docs/POOLFS.md §7, D268). Only rendered while the
@@ -25,13 +25,8 @@
 		return (disk?.holds ?? []).filter((hold) => hold !== `the disk pool ${pool.name}`);
 	}
 
-	// While a pool starts or a speed test runs, refresh so the result appears.
-	const busy = $derived(poolsBusy(overview.pools));
-	$effect(() => {
-		if (!busy) return;
-		const timer = setInterval(() => void invalidateAll(), 4_000);
-		return () => clearInterval(timer);
-	});
+	// Starting a pool and speed tests are activities (D315): refresh when one changes.
+	$effect(() => inbox.refreshOn((activity) => activity.source === 'pool', () => invalidateAll()));
 
 	// The dialog is re-created each time it opens (see PoolDialog), keyed by this counter.
 	let dialogOpen = $state(false);

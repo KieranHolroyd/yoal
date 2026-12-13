@@ -2,7 +2,7 @@
 	import { onDestroy, untrack } from 'svelte';
 	import BracesIcon from '@lucide/svelte/icons/braces';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import type {

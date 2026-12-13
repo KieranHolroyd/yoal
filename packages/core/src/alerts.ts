@@ -1014,10 +1014,40 @@ export class AlertService {
 		if (!notifiers) return false;
 		// Webhook receivers get the documented `status` and a dashboard link on built-in alerts too.
 		const alert: AlertMessage = { ...input, status: input.status ?? 'firing', url: input.url ?? this.url() };
+		this.#notifyPlatform(alert);
 		const delivery = await this.#send(notifiers, alert);
 		if (notifiers.length === 0) delivery.none = 'no notification channel is configured';
 		this.recordSystemAlert(alert, delivery);
 		return true;
+	}
+
+	/**
+	 * Built-in alerts also land in platform admins' notification centres (docs/NOTIFICATIONS.md
+	 * §3.5), routed by topic so a person can mute node health without muting failovers.
+	 */
+	#notifyPlatform(alert: AlertMessage): void {
+		const kind = systemAlertKindOf(alert.key);
+		const resolved = alert.status === 'resolved';
+		const topic = kind?.startsWith('node_')
+			? 'node.status'
+			: kind?.includes('failover') || kind?.includes('replica') || kind?.includes('database')
+				? 'database.failover'
+				: resolved
+					? 'alert.resolved'
+					: 'alert.firing';
+		try {
+			this.ctx.inbox?.notifications.publish({
+				topic,
+				severity: resolved ? 'success' : alert.severity === 'critical' ? 'critical' : alert.severity === 'info' ? 'info' : 'warning',
+				title: alert.title,
+				body: alert.detail,
+				audience: { type: 'platform' },
+				href: '/alerts?tab=system',
+				groupKey: `system:${alert.key}:${resolved ? 'resolved' : 'firing'}`,
+			});
+		} catch (error) {
+			console.error('[alerts] notification failed:', (error as Error).message);
+		}
 	}
 
 	systemAlerts(principal: Principal): SystemAlertsView {

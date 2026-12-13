@@ -70,6 +70,8 @@ const KEY_ORG = 'platform';
 const STALE_MS = 2 * 60_000;
 /** A speed test nobody finished fails after this long. */
 const BENCH_TIMEOUT_MS = 10 * 60_000;
+/** A create or update whose members have not all started its generation by now has stalled (D315). */
+export const POOL_ROLLOUT_TIMEOUT_MS = 30 * 60_000;
 /** The network test listener's window. */
 const SERVE_SECONDS = 90;
 /** Replica lag that raises an alert. */
@@ -212,6 +214,21 @@ export class PoolService {
 			args: { name: input.name, members: plan.map((member) => ({ node: member.node.name, role: member.role, disks: member.disks.length })) },
 			result: 'ok',
 		});
+		// Starting the daemons is node work: an activity until every member runs it (D315).
+		this.ctx.inbox?.activities.track({
+			source: 'pool',
+			sourceId: `create:${id}`,
+			kind: 'pool.create',
+			title: `Create disk pool ${input.name}`,
+			orgId: null,
+			visibility: 'platform',
+			status: 'running',
+			message: plan.length === 1 ? `Starting on ${plan[0]!.node.name}…` : `Starting on ${plan.length} nodes…`,
+			progress: { done: 0, total: plan.length },
+			subject: { kind: 'pool', id, label: input.name },
+			actor: poolActor(principal),
+			href: '/settings/storage',
+		});
 		this.ctx.nodes.bump();
 		return this.view(this.requireRow(id));
 	}
@@ -262,10 +279,22 @@ export class PoolService {
 		const witness = witnessOf(changes.witnessName !== undefined ? { witnessName: changes.witnessName ?? null, witnessHost: changes.witnessHost ?? null } : row);
 		this.assertWitness(witness, plan ?? this.currentPlan(row.id));
 		if (restart) changes.generation = row.generation + 1;
+		const drainingBefore = new Set(
+			this.ctx.db
+				.select({ diskId: diskPoolBranches.diskId })
+				.from(diskPoolBranches)
+				.where(and(eq(diskPoolBranches.poolId, row.id), eq(diskPoolBranches.draining, true)))
+				.all()
+				.map((branch) => branch.diskId),
+		);
 		this.ctx.db.transaction(() => {
 			this.ctx.db.update(diskPools).set(changes).where(eq(diskPools.id, row.id)).run();
 			if (plan) this.writeMembers(row.id, plan);
 		});
+		if (restart) this.trackUpdate(principal, row, changes.generation!, { upgrade: Boolean(input.upgrade), members: plan !== null });
+		if (plan)
+			for (const member of plan)
+				for (const disk of member.draining) if (!drainingBefore.has(disk.id)) this.trackDrain(principal, row, member.node, disk);
 		this.ctx.audit.record({
 			principal,
 			action: 'storage.pool.update',
@@ -300,6 +329,11 @@ export class PoolService {
 			const holds = this.ctx.disks.holds(disk).filter((hold) => hold !== `the disk pool ${row.name}`);
 			if (holds.length) throw new ConflictError(`Pool "${row.name}" still holds ${holds.join(', ')}. Move or delete them first.`);
 		}
+		const benchesBefore = this.ctx.db
+			.select({ id: diskPoolBenches.id })
+			.from(diskPoolBenches)
+			.where(and(eq(diskPoolBenches.poolId, row.id), inArray(diskPoolBenches.status, ['queued', 'running'])))
+			.all();
 		this.ctx.db.transaction(() => {
 			if (disk) this.ctx.disks.forgetPoolDisk(disk.id);
 			this.ctx.db.delete(diskPoolBranches).where(eq(diskPoolBranches.poolId, row.id)).run();
@@ -308,8 +342,37 @@ export class PoolService {
 			this.ctx.db.delete(diskPools).where(eq(diskPools.id, row.id)).run();
 		});
 		this.ctx.audit.record({ principal, action: 'storage.pool.delete', resource: 'disk-pool', resourceId: row.id, args: { name: row.name }, result: 'ok' });
+		const filesKeptAt = `<disk>/yoal/pool/${row.id}/`;
+		const inbox = this.ctx.inbox;
+		if (inbox) {
+			// Work on the pool that never finished ends with it.
+			const open = [
+				`create:${row.id}`,
+				...benchesBefore.map((bench) => bench.id),
+				...inbox.activities
+					.openFor('pool')
+					.map((item) => item.sourceId)
+					.filter((sourceId) => sourceId.startsWith(`update:${row.id}:`) || sourceId.startsWith(`drain:${row.id}:`)),
+			];
+			for (const sourceId of open)
+				if (inbox.activities.stateOf('pool', sourceId)?.finished === false)
+					inbox.activities.update('pool', sourceId, { status: 'cancelled', message: `The pool ${row.name} was removed.` });
+			inbox.activities.track({
+				source: 'pool',
+				sourceId: `remove:${row.id}`,
+				kind: 'pool.remove',
+				title: `Remove disk pool ${row.name}`,
+				orgId: null,
+				visibility: 'platform',
+				status: 'succeeded',
+				message: `Removed. Each member keeps the pool's files at ${filesKeptAt}.`,
+				subject: { kind: 'pool', id: row.id, label: row.name },
+				actor: poolActor(principal),
+				href: '/settings/storage',
+			});
+		}
 		this.ctx.nodes.bump();
-		return { ok: true, filesKeptAt: `<disk>/yoal/pool/${row.id}/` };
+		return { ok: true, filesKeptAt };
 	}
 
 	/**
@@ -342,10 +405,11 @@ export class PoolService {
 			.where(and(eq(diskPoolBenches.poolId, row.id), inArray(diskPoolBenches.status, ['queued', 'running'])))
 			.all();
 		if (busy.length) throw new ConflictError(`A speed test is already running on pool "${row.name}".`);
+		const benchId = `dpb_${randomBytes(12).toString('hex')}`;
 		this.ctx.db
 			.insert(diskPoolBenches)
 			.values({
-				id: `dpb_${randomBytes(12).toString('hex')}`,
+				id: benchId,
 				poolId: row.id,
 				kind: raw.kind,
 				fromNodeId: from,
@@ -357,6 +421,20 @@ export class PoolService {
 			})
 			.run();
 		this.ctx.audit.record({ principal, action: 'storage.pool.bench', resource: 'disk-pool', resourceId: row.id, args: { kind: raw.kind, from, to }, result: 'ok' });
+		const nodeName = (nodeId: string) => this.ctx.db.select({ name: nodes.name }).from(nodes).where(eq(nodes.id, nodeId)).get()?.name ?? nodeId;
+		this.ctx.inbox?.activities.track({
+			source: 'pool',
+			sourceId: benchId,
+			kind: `pool.bench.${raw.kind}`,
+			title: raw.kind === 'disk' ? `Disk speed test on ${row.name}` : `Network test ${nodeName(from)} → ${nodeName(to!)} on ${row.name}`,
+			orgId: null,
+			visibility: 'platform',
+			status: 'queued',
+			message: 'Waiting for the node to start the test…',
+			subject: { kind: 'pool', id: row.id, label: row.name },
+			actor: poolActor(principal),
+			href: '/settings/storage',
+		});
 		this.ctx.nodes.bump();
 		return { queued: true };
 	}
@@ -549,6 +627,8 @@ export class PoolService {
 					})
 					.where(eq(diskPoolBenches.id, id))
 					.run();
+				if (failed) this.ctx.inbox?.activities.update('pool', id, { status: 'failed', error: `Listener: ${result.error ?? 'failed'}` });
+				else if (result.status === 'running') this.ctx.inbox?.activities.update('pool', id, { status: 'running', message: 'Listener ready; measuring…' });
 				this.ctx.nodes.bump();
 				continue;
 			}
@@ -564,6 +644,15 @@ export class PoolService {
 				})
 				.where(eq(diskPoolBenches.id, id))
 				.run();
+			this.ctx.inbox?.activities.update(
+				'pool',
+				id,
+				result.status === 'running'
+					? { status: 'running', message: 'Measuring…' }
+					: result.status === 'succeeded'
+						? { status: 'succeeded', message: benchSummary(bench.kind, result) }
+						: { status: 'failed', error: result.error ?? 'The test failed on the node.' },
+			);
 			if (final) this.ctx.nodes.bump();
 		}
 	}
@@ -571,6 +660,7 @@ export class PoolService {
 	/** Alerts for the failover controller's tick (docs/ALERTS.md): failed daemons, no primary, lag. */
 	alerts(now: number = this.ctx.now()): PoolAlert[] {
 		if (!this.enabled()) return [];
+		this.expireRollouts(now);
 		const out: PoolAlert[] = [];
 		const names = new Map(this.ctx.db.select({ id: nodes.id, name: nodes.name }).from(nodes).all().map((row) => [row.id, row.name]));
 		for (const pool of this.rows()) {
@@ -654,6 +744,8 @@ export class PoolService {
 		}
 		if (state !== pool.state || message !== pool.message)
 			this.ctx.db.update(diskPools).set({ state, message, updatedAt: now }).where(eq(diskPools.id, pool.id)).run();
+		this.mirrorRollouts(pool, reports, state, message);
+		this.mirrorDrains(pool, reports);
 		// The mounted pool becomes a disk on its primary node once the inventory shows it.
 		if (!pool.diskId && primary?.status?.mounted && primary.status.state === 'running') {
 			const disk = this.ctx.disks.registerPool({
@@ -682,6 +774,13 @@ export class PoolService {
 				return report.status.branches.some((item) => item.diskId === branch.diskId && item.drain?.done === true);
 			});
 		if (drained.length) {
+			for (const branch of drained) {
+				const disk = this.ctx.disks.byId(branch.diskId);
+				this.ctx.inbox?.activities.update('pool', `drain:${pool.id}:${branch.diskId}`, {
+					status: 'succeeded',
+					message: `${disk?.name ?? branch.diskId} is empty and has left ${pool.name}.`,
+				});
+			}
 			this.ctx.db.transaction(() => {
 				for (const branch of drained) this.ctx.db.delete(diskPoolBranches).where(eq(diskPoolBranches.diskId, branch.diskId)).run();
 				this.ctx.db.update(diskPools).set({ generation: pool.generation + 1, updatedAt: now }).where(eq(diskPools.id, pool.id)).run();
@@ -1118,11 +1217,160 @@ export class PoolService {
 	}
 
 	private expireBenches(): void {
+		const stale = and(inArray(diskPoolBenches.status, ['queued', 'running']), lt(diskPoolBenches.createdAt, this.ctx.now() - BENCH_TIMEOUT_MS));
+		const expired = this.ctx.inbox ? this.ctx.db.select({ id: diskPoolBenches.id }).from(diskPoolBenches).where(stale).all() : [];
 		this.ctx.db
 			.update(diskPoolBenches)
 			.set({ status: 'failed', error: 'The node did not finish the test in time.', finishedAt: this.ctx.now() })
-			.where(and(inArray(diskPoolBenches.status, ['queued', 'running']), lt(diskPoolBenches.createdAt, this.ctx.now() - BENCH_TIMEOUT_MS)))
+			.where(stale)
 			.run();
+		for (const bench of expired)
+			this.ctx.inbox?.activities.update('pool', bench.id, { status: 'failed', error: 'The node did not finish the test in time.' });
+	}
+
+	/** A generation-bumping update (settings, upgrade, membership) is an activity until every member runs it. */
+	private trackUpdate(principal: Principal, row: PoolRow, generation: number, why: { upgrade: boolean; members: boolean }): void {
+		const inbox = this.ctx.inbox;
+		if (!inbox) return;
+		// An older update still open is overtaken: members go straight to the newer generation.
+		for (const open of this.openRollouts(row.id))
+			if (open.sourceId.startsWith('update:'))
+				inbox.activities.update('pool', open.sourceId, { status: 'cancelled', message: `Overtaken by generation ${generation}.` });
+		const total = this.members(row.id).length;
+		inbox.activities.track({
+			source: 'pool',
+			sourceId: `update:${row.id}:${generation}`,
+			kind: why.upgrade ? 'pool.upgrade' : why.members ? 'pool.members' : 'pool.update',
+			title: why.upgrade
+				? `Upgrade disk pool ${row.name} to yoal-pool ${this.options.version}`
+				: why.members
+					? `Change the members of disk pool ${row.name}`
+					: `Apply settings to disk pool ${row.name}`,
+			orgId: null,
+			visibility: 'platform',
+			status: 'running',
+			message: `Restarting members on generation ${generation}…`,
+			progress: { done: 0, total },
+			subject: { kind: 'pool', id: row.id, label: row.name },
+			actor: poolActor(principal),
+			href: '/settings/storage',
+		});
+	}
+
+	/** A disk leaving a pool: an activity until its member's daemon reports it empty. */
+	private trackDrain(principal: Principal, row: PoolRow, node: NodeRow, disk: DiskRow): void {
+		this.ctx.inbox?.activities.track({
+			source: 'pool',
+			sourceId: `drain:${row.id}:${disk.id}`,
+			kind: 'pool.drain',
+			title: `Drain ${disk.name} out of disk pool ${row.name}`,
+			orgId: null,
+			visibility: 'platform',
+			status: 'running',
+			message: `Moving its files to the other disks on ${node.name}…`,
+			subject: { kind: 'disk', id: disk.id, label: disk.name },
+			actor: poolActor(principal),
+			href: '/settings/storage',
+		});
+	}
+
+	/** The pool's open create and update activities, with the generation each waits for. */
+	private openRollouts(poolId: string): Array<{ sourceId: string; generation: number }> {
+		const inbox = this.ctx.inbox;
+		if (!inbox) return [];
+		return inbox.activities.openFor('pool').flatMap(({ sourceId }) => {
+			if (sourceId === `create:${poolId}`) return [{ sourceId, generation: 1 }];
+			const prefix = `update:${poolId}:`;
+			if (!sourceId.startsWith(prefix)) return [];
+			const generation = Number(sourceId.slice(prefix.length));
+			return Number.isInteger(generation) ? [{ sourceId, generation }] : [];
+		});
+	}
+
+	/**
+	 * A create or update follows its members' reports: progress is members running its generation
+	 * or a newer one; done once all do (ready, or degraded only because a replica is behind), failed
+	 * when the primary fails. Later state changes are alerts, not these activities.
+	 */
+	private mirrorRollouts(
+		pool: PoolRow,
+		reports: Array<{ member: MemberRow; status: PoolStatus | null; fresh: boolean }>,
+		state: PoolState,
+		message: string | null,
+	): void {
+		const inbox = this.ctx.inbox;
+		if (!inbox) return;
+		for (const open of this.openRollouts(pool.id)) {
+			const running = reports.filter(({ status, fresh }) => fresh && status?.state === 'running' && status.generation >= open.generation).length;
+			const progress = { done: running, total: reports.length };
+			const verb = open.sourceId.startsWith('create:') ? 'start' : 'restart';
+			if (state === 'failed') {
+				inbox.activities.update('pool', open.sourceId, { status: 'failed', progress, error: message ?? `The pool failed to ${verb}.` });
+				continue;
+			}
+			if (running === reports.length && (state === 'ready' || state === 'degraded')) {
+				inbox.activities.update('pool', open.sourceId, {
+					status: 'succeeded',
+					progress,
+					message: state === 'ready' ? `${pool.name} is running on every member.` : `${pool.name} is running. ${message ?? ''}`.trim(),
+				});
+				continue;
+			}
+			inbox.activities.update('pool', open.sourceId, {
+				status: 'running',
+				progress,
+				message: state === 'degraded' && message ? message : `${running} of ${reports.length} members running`,
+			});
+		}
+	}
+
+	/** Drain progress from the member's report: what is left, and why something cannot move yet. */
+	private mirrorDrains(pool: PoolRow, reports: Array<{ member: MemberRow; status: PoolStatus | null; fresh: boolean }>): void {
+		const inbox = this.ctx.inbox;
+		if (!inbox) return;
+		for (const { sourceId } of inbox.activities.openFor('pool')) {
+			const prefix = `drain:${pool.id}:`;
+			if (!sourceId.startsWith(prefix)) continue;
+			const diskId = sourceId.slice(prefix.length);
+			const drain = reports
+				.flatMap(({ status, fresh }) => (fresh && status ? status.branches : []))
+				.find((item) => item.diskId === diskId)?.drain;
+			if (!drain || drain.done) continue;
+			const left = `${drain.remainingEntries} ${drain.remainingEntries === 1 ? 'entry' : 'entries'} (${(drain.remainingBytes / 1048576).toFixed(1)} MiB) left`;
+			inbox.activities.update('pool', sourceId, {
+				status: drain.blocked.length ? 'waiting' : 'running',
+				message: drain.blocked.length ? `${left}; waiting: ${drain.blocked[0]}` : left,
+			});
+		}
+	}
+
+	/** Fail a create or update whose members have not all started its generation in time; pool state is untouched. */
+	private expireRollouts(now: number): void {
+		const inbox = this.ctx.inbox;
+		if (!inbox) return;
+		const names = new Map(this.ctx.db.select({ id: nodes.id, name: nodes.name }).from(nodes).all().map((row) => [row.id, row.name]));
+		for (const pool of this.rows()) {
+			const opened = this.openRollouts(pool.id);
+			if (!opened.length) continue;
+			const members = this.members(pool.id);
+			for (const open of opened) {
+				// The activity's own start time: the pool row has no per-generation timestamp.
+				const started = this.ctx.sqlite
+					.query<{ created_at: number }, [string]>("SELECT created_at FROM activities WHERE source = 'pool' AND source_id = ?")
+					.get(open.sourceId)?.created_at;
+				if (started === undefined || now - started < POOL_ROLLOUT_TIMEOUT_MS) continue;
+				const behind = members.filter((member) => {
+					const status = statusOf(member);
+					return !(member.statusAt !== null && now - member.statusAt <= STALE_MS && status?.state === 'running' && status.generation >= open.generation);
+				});
+				if (!behind.length) continue;
+				inbox.activities.update('pool', open.sourceId, {
+					status: 'failed',
+					progress: { done: members.length - behind.length, total: members.length },
+					error: `Not every member started generation ${open.generation} within ${POOL_ROLLOUT_TIMEOUT_MS / 60_000} min: ${behind.map((member) => names.get(member.nodeId) ?? member.nodeId).join(', ')}.`,
+				});
+			}
+		}
 	}
 
 	private view(row: PoolRow, nodeRows?: NodeRow[], diskRows?: DiskRow[]): PoolView {
@@ -1331,6 +1579,19 @@ function parseInput<T>(schema: { safeParse(raw: unknown): { success: true; data:
 function assertWatermarks(tiering: PoolTiering): void {
 	if (tiering.fastLowWatermark >= tiering.fastHighWatermark)
 		throw new ValidationError('The fast disks\' low fill mark must be below the high one (for example 70% and 85%).');
+}
+
+/** Who an activity says started it: the person, else the system. */
+function poolActor(principal: Principal): { type: 'user' | 'system'; id?: string } {
+	return principal.userId ? { type: 'user', id: principal.userId } : { type: 'system' };
+}
+
+/** One line of a finished speed test's numbers for its activity. */
+function benchSummary(kind: string, result: PoolBenchResult): string {
+	const round = (value: number | null, digits = 0) => (value === null ? '—' : value.toFixed(digits));
+	if (kind === 'disk')
+		return `Write ${round(result.seqWriteMBps)} MB/s · read ${round(result.seqReadMBps)} MB/s · ${round(result.randReadIops)} IOPS · flush p99 ${round(result.flushP99Ms, 1)} ms`;
+	return `Up ${round(result.uploadGbps, 2)} Gbit/s · down ${round(result.downloadGbps, 2)} Gbit/s · RTT p50 ${round(result.rttP50Ms, 2)} ms`;
 }
 
 function statusOf(member: MemberRow): PoolStatus | null {

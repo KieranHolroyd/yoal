@@ -23,7 +23,7 @@
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import TrashIcon from '@lucide/svelte/icons/trash';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import { runAction } from '#lib/actions.js';
 	import { askConfirm } from '#lib/confirm.svelte.js';
 	import DetailList from '#lib/components/yoal/DetailList.svelte';

@@ -9,7 +9,7 @@
 	import ScanSearchIcon from '@lucide/svelte/icons/scan-search';
 	import TagIcon from '@lucide/svelte/icons/tag';
 	import TrashIcon from '@lucide/svelte/icons/trash';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import type { RegistryTagView } from '@yoal/contracts';
 	import { askConfirm } from '#lib/confirm.svelte.js';
 	import CopyButton from '#lib/components/yoal/CopyButton.svelte';

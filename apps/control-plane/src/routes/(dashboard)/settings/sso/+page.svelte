@@ -13,7 +13,7 @@
 	import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
 	import TrashIcon from '@lucide/svelte/icons/trash';
 	import UsersIcon from '@lucide/svelte/icons/users';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import { runAction } from '#lib/actions.js';
 	import { askConfirm } from '#lib/confirm.svelte.js';
 	import CopyButton from '#lib/components/yoal/CopyButton.svelte';

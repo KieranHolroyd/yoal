@@ -5,7 +5,7 @@
 	import FilePlusIcon from '@lucide/svelte/icons/file-plus';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
 	import type {

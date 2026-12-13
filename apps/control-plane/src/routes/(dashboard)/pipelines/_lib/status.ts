@@ -64,10 +64,6 @@ export function isActive(item: { status: string }): boolean {
 	return item.status !== 'completed';
 }
 
-export function anyActive(runs: Array<{ status: string }>): boolean {
-	return runs.some(isActive);
-}
-
 /** `refs/heads/main` → `main`, `refs/tags/v1` → `v1`, `refs/pull/7/merge` → `#7`. */
 export function shortRef(ref: string): string {
 	const pull = /^refs\/pull\/(\d+)\//.exec(ref);

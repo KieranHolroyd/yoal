@@ -118,6 +118,14 @@ describe('draining a node with database replicas', () => {
 		expect(core.nodes.drainReport(owner, beta.nodeId).items).toEqual([
 			{ kind: 'database-replica', name: 'orders', state: 'waiting', detail: expect.stringContaining('replacement replica') },
 		]);
+		// The drain is one activity for the whole run (D315).
+		const drainActivity = () =>
+			sqlite
+				.query<{ status: string; message: string | null; progress_done: number | null; progress_total: number | null }, []>(
+					"SELECT status, message, progress_done, progress_total FROM activities WHERE source = 'node-drain'",
+				)
+				.all();
+		expect(drainActivity()).toEqual([{ status: 'running', message: '1 left (1 waiting)', progress_done: 0, progress_total: 1 }]);
 
 		await tick();
 		const [old, replacement] = replicaRows(db.id);
@@ -126,6 +134,7 @@ describe('draining a node with database replicas', () => {
 		expect(core.nodes.drainReport(owner, beta.nodeId).items).toEqual([
 			{ kind: 'database-replica', name: 'orders', state: 'moving', detail: 'Copying to a new replica on gamma (pending).' },
 		]);
+		expect(drainActivity()[0]).toMatchObject({ status: 'running', message: '1 left (1 moving)' });
 
 		// Nothing more happens until the replacement streams.
 		await tick();
@@ -137,6 +146,12 @@ describe('draining a node with database replicas', () => {
 		expect(after.find((row) => row.id === first.id)!.removing_at).not.toBeNull();
 		expect(after.find((row) => row.id === replacement!.id)).toMatchObject({ status: 'streaming', removing_at: null });
 		expect(core.nodes.drainReport(owner, beta.nodeId)).toMatchObject({ draining: true, clear: true, items: [] });
+		expect(drainActivity()).toEqual([
+			{ status: 'succeeded', message: 'beta is clear. It is safe to take it offline.', progress_done: 1, progress_total: 1 },
+		]);
+		// Resuming after the drain finished does not open a new one.
+		core.nodes.setDraining(owner, beta.nodeId, false);
+		expect(drainActivity()).toHaveLength(1);
 
 		const audit = sqlite
 			.query<{ action: string; actor_id: string | null }, []>(

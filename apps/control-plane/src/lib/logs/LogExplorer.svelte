@@ -28,7 +28,8 @@
 	import SparklesIcon from '@lucide/svelte/icons/sparkles';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import WrapTextIcon from '@lucide/svelte/icons/wrap-text';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
+	import { inbox } from '#lib/inbox/store.svelte.js';
 	import {
 		parseLogQuery,
 		type LogCompareBaseline,
@@ -698,24 +699,33 @@
 		if (exporting) return;
 		exporting = true;
 		const id = toast.loading('Preparing the download…');
+		// A browser job in the notification centre too (docs/NOTIFICATIONS.md §8.4).
+		const job = inbox.startLocal({
+			title: `Download logs (${format.toUpperCase()})`,
+			message: 'Collecting lines…'
+		});
 		try {
 			const input = readBase;
 			const { records: rows, capped } = await collectForExport(
 				(cursor, limit) => searchLogs({ ...input, order: 'desc', limit, cursor }),
 				{
-					onProgress: (count) =>
-						toast.loading(`Collected ${count.toLocaleString('en-GB')} lines…`, { id })
+					onProgress: (count) => {
+						const message = `Collected ${count.toLocaleString('en-GB')} lines…`;
+						toast.loading(message, { id });
+						job.update({ message });
+					}
 				}
 			);
 			downloadText(exportBody(rows, format), exportFilename(filename, format), exportMime(format));
-			toast.success(
-				capped
-					? `Downloaded the newest ${rows.length.toLocaleString('en-GB')} lines (the cap). Use a drain for more.`
-					: `Downloaded ${rows.length.toLocaleString('en-GB')} lines.`,
-				{ id }
-			);
+			const message = capped
+				? `Downloaded the newest ${rows.length.toLocaleString('en-GB')} lines (the cap). Use a drain for more.`
+				: `Downloaded ${rows.length.toLocaleString('en-GB')} lines.`;
+			job.succeed(message);
+			toast.success(message, { id, record: false });
 		} catch (error) {
-			toast.error(errorText(error, 'The download failed.'), { id });
+			const message = errorText(error, 'The download failed.');
+			job.fail(message);
+			toast.error(message, { id, record: false });
 		} finally {
 			exporting = false;
 		}

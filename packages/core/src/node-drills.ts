@@ -39,8 +39,60 @@ const EVENT_CAP = 50;
  *
  * One drill at a time, never the last online node, and the control-plane host only when asked.
  */
+/** `createdBy` falls back to the principal kind when there was no user. */
+const PRINCIPAL_KINDS = new Set(['user', 'apiKey', 'mcp', 'system', 'serviceAccount', 'workload', 'job', 'node']);
+
 export class NodeDrillService {
 	constructor(private readonly ctx: CoreContext) {}
+
+	/** Stop for `drill` activities of node offline drills (D315). */
+	registerActivitySource(): void {
+		this.ctx.inbox?.activities.registerSource('drill', {
+			// Only node offline drills (`drl_`) stop from here; a database failover drill runs to its end.
+			cancel: (principal, sourceId) => {
+				this.cancel(principal, sourceId);
+			},
+		});
+	}
+
+	/**
+	 * Mirror a drill as a `drill` activity (D315): running while the node is dark, with the offline
+	 * mark and the return as messages; the page refreshes on its events instead of polling.
+	 */
+	#mirror(row: DrillRow, observations?: NodeDrillObservations): void {
+		const inbox = this.ctx.inbox;
+		if (!inbox) return;
+		const seconds = (ms: number | null | undefined) => (ms === null || ms === undefined ? null : `${Math.round(ms / 1000)} s`);
+		const detected = seconds(row.offlineAt === null ? null : row.offlineAt - row.startedAt);
+		const back = seconds(observations?.backOnlineAfterMs);
+		const status = row.status === 'running' ? 'running' : row.status === 'completed' ? 'succeeded' : row.status === 'cancelled' ? 'cancelled' : 'failed';
+		const message =
+			row.status === 'completed'
+				? `Marked offline after ${detected ?? '—'}; back online ${back ?? '—'} after the drill ended.`
+				: row.status === 'running'
+					? detected
+						? `${row.nodeName} is dark; marked offline after ${detected}.`
+						: `${row.nodeName} is dark; waiting for the controller to mark it offline.`
+					: row.restoredAt === null && row.status === 'cancelled'
+						? 'Cancelled; waiting for the node to come back.'
+						: (row.message ?? null);
+		inbox.activities.track({
+			source: 'drill',
+			sourceId: row.id,
+			kind: 'ha.drill.offline',
+			title: `Offline drill on ${row.nodeName}`,
+			orgId: null,
+			visibility: 'platform',
+			status,
+			message,
+			error: status === 'failed' ? (row.message ?? 'The drill failed.') : null,
+			subject: { kind: 'node', id: row.nodeId, label: row.nodeName },
+			// `createdBy` is the user id, or the principal kind when there was no user.
+			actor: PRINCIPAL_KINDS.has(row.createdBy) ? { type: 'system' } : { type: 'user', id: row.createdBy },
+			href: '/settings/high-availability',
+			cancellable: row.status === 'running',
+		});
+	}
 
 	view(principal: Principal, limit = 10): NodeDrillListView {
 		this.#assert(principal);
@@ -115,6 +167,7 @@ export class NodeDrillService {
 			args: { drillId: row.id, random: row.random, durationSeconds: row.durationSeconds },
 			result: 'ok',
 		});
+		this.#mirror(row);
 		// The agent long-polls desired state, so it goes dark within about a second.
 		this.ctx.nodes.bump();
 		return this.#view(row);
@@ -136,6 +189,7 @@ export class NodeDrillService {
 			args: { drillId: id },
 			result: 'ok',
 		});
+		this.#mirror({ ...row, ...next });
 		this.ctx.nodes.bump();
 		return this.#view({ ...row, ...next });
 	}
@@ -196,6 +250,7 @@ export class NodeDrillService {
 			// The failover controller stamps `updatedAt` when it marks the node offline.
 			const offlineAt = Math.max(row.startedAt, node.updatedAt ?? now);
 			this.ctx.db.update(nodeDrills).set({ offlineAt }).where(eq(nodeDrills.id, row.id)).run();
+			this.#mirror({ ...row, offlineAt });
 		}
 		if (now > row.endsAt + nodeDrillLimits.returnGraceMs)
 			this.#finish(row, now, {
@@ -263,6 +318,7 @@ export class NodeDrillService {
 			})
 			.where(eq(nodeDrills.id, row.id))
 			.run();
+		this.#mirror({ ...row, status: outcome.status, message: outcome.message, restoredAt, finishedAt: row.finishedAt ?? now }, observations);
 		this.ctx.audit.record({
 			action: `ha.drill.${outcome.status === 'running' ? 'update' : outcome.status}`,
 			resource: 'node',

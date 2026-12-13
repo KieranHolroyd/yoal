@@ -5,7 +5,7 @@ import {
 	type OperationItemView,
 	type OperationView
 } from '@yoal/contracts';
-import { toast } from 'svelte-sonner';
+import { toast } from '#lib/inbox/toast.js';
 import {
 	applyOperation,
 	cancelOperation,
@@ -28,6 +28,9 @@ export interface BulkRun {
 	operation: OperationView;
 	failures: OperationItemView[];
 }
+
+/** One toast per operation: progress first, then its result in the same place. */
+const toastId = (operationId: string) => `op-${operationId}`;
 
 /** Past-tense result lines for the toast once a bulk action finishes. */
 const doneText: Partial<Record<OperationActionInfo['id'], (n: number) => string>> = {
@@ -109,7 +112,11 @@ export class BulkController {
 		}
 	}
 
-	/** Show progress for a running operation until it finishes. */
+	/**
+	 * Show progress for a running operation until it finishes: one live toast (the same id is
+	 * replaced by the result), while the notification centre lists it under Activity
+	 * (docs/NOTIFICATIONS.md §8.3). The person who started it is notified if they leave.
+	 */
 	follow(info: OperationActionInfo, operation: OperationView): void {
 		this.closeStream?.();
 		this.run = { info, operation, failures: [] };
@@ -117,11 +124,14 @@ export class BulkController {
 			void this.finish(operation);
 			return;
 		}
+		this.progress(info, operation);
 		this.closeStream = streamOperation(
 			operation.id,
 			{
 				onProgress: (next) => {
-					if (this.run?.operation.id === next.id) this.run.operation = next;
+					if (this.run?.operation.id !== next.id) return;
+					this.run.operation = next;
+					this.progress(info, next);
 				},
 				onItems: (items) => {
 					if (!this.run) return;
@@ -130,13 +140,26 @@ export class BulkController {
 				},
 				onDone: (next) => void this.finish(next),
 				onError: (message) => {
-					toast.error(message);
+					toast.error(message, { id: toastId(operation.id) });
 					this.run = null;
 					void this.options.onSettled();
 				}
 			},
 			{ untilDone: true }
 		);
+	}
+
+	private progress(info: OperationActionInfo, operation: OperationView): void {
+		const failed = operation.failed ? ` · ${operation.failed} failed` : '';
+		toast.loading(operation.status === 'applying' ? info.label : `${info.label}: starting`, {
+			id: toastId(operation.id),
+			description: `${operation.done} of ${operation.total} done${failed}`,
+			action: {
+				label: 'Details',
+				onClick: () => this.options.navigate(this.options.detailHref(operation.id))
+			},
+			duration: Number.POSITIVE_INFINITY
+		});
 	}
 
 	destroy(): void {
@@ -168,18 +191,26 @@ export class BulkController {
 			onClick: () => this.options.navigate(this.options.detailHref(operation.id))
 		};
 
+		const id = toastId(operation.id);
 		if (operation.status === 'succeeded')
 			toast.success(succeeded ? text : 'Nothing needed changing.', {
+				id,
 				action: undo,
 				duration: undo ? 10_000 : undefined
 			});
 		else if (operation.status === 'partial')
-			toast.warning(text, { description: failureLine, action: undo ?? details, duration: 10_000 });
+			toast.warning(text, {
+				id,
+				description: failureLine,
+				action: undo ?? details,
+				duration: 10_000
+			});
 		else if (operation.status === 'cancelled')
 			toast.message(`Stopped. ${countLabel(succeeded)} finished before it was cancelled.`, {
+				id,
 				action: undo
 			});
-		else toast.error(`${info.label} failed.`, { description: failureLine, action: details });
+		else toast.error(`${info.label} failed.`, { id, description: failureLine, action: details });
 	}
 
 	/** Restore exactly the projects a delete operation moved to the trash. */

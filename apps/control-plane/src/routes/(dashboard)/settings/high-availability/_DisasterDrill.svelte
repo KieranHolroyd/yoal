@@ -6,6 +6,7 @@
 	import { createQuery } from '@tanstack/svelte-query';
 	import { askConfirm } from '#lib/confirm.svelte.js';
 	import { fetchJson } from '#lib/query.js';
+	import { inbox } from '#lib/inbox/store.svelte.js';
 	import StatusBadge from '#lib/components/yoal/StatusBadge.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -26,10 +27,11 @@
 		queryKey: ['ha-drills'] as const,
 		queryFn: ({ signal }) => fetchJson<NodeDrillListView>('/api/v1/ha/drills', { signal, cache: 'no-store' }),
 		initialData: initial,
-		// Fast while a drill runs (the countdown and the offline mark), slow otherwise.
-		refetchInterval: (query) => (query.state.data?.running || waitingForReturn(query.state.data) ? 3_000 : 20_000),
 		staleTime: 2_000
 	}));
+	// Drills are activities (D315): the offline mark, the return and the result arrive as activity
+	// events, so re-read then instead of polling. The countdown ticks locally.
+	$effect(() => inbox.refreshOn((activity) => activity.source === 'drill', () => live.refetch()));
 	const drills = $derived(live.data ?? initial);
 	const running = $derived(drills.running);
 
@@ -53,10 +55,6 @@
 		const timer = setInterval(() => (now = Date.now()), 1_000);
 		return () => clearInterval(timer);
 	});
-
-	function waitingForReturn(view: NodeDrillListView | undefined): boolean {
-		return (view?.recent ?? []).some((drill) => drill.restoredAt === null && drill.status !== 'running' && drill.finishedAt === null);
-	}
 
 	const statusTone: Record<NodeDrillView['status'], Tone> = {
 		running: 'warning',

@@ -2,7 +2,7 @@
 	import { resolve } from '$app/paths';
 	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import type { ProjectView, SecretView } from '@yoal/core';
 	import {
 		databasePrefixesFromEnvNames,

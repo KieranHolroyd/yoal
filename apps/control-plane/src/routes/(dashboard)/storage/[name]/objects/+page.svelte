@@ -24,7 +24,8 @@
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import UploadIcon from '@lucide/svelte/icons/upload';
 	import XIcon from '@lucide/svelte/icons/x';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
+	import { inbox, type LocalActivityHandle } from '#lib/inbox/store.svelte.js';
 	import { SvelteSet } from 'svelte/reactivity';
 	import type { StorageObject } from '@yoal/contracts';
 	import { previewOf, THUMBNAIL_MAX_BYTES } from '#lib/storage-preview.js';
@@ -228,18 +229,51 @@
 
 	// --- uploads -------------------------------------------------------------------------------
 
+	/**
+	 * The batch as a browser job in the notification centre (docs/NOTIFICATIONS.md §8.4), so the
+	 * bell's Activity tab shows it beside server work and its result stays readable after the toast.
+	 */
+	let uploadJob: LocalActivityHandle | null = null;
+
 	const queue = new UploadQueue({
 		storage: () => data.storage.name,
 		maxBytes: () => data.maxUploadBytes,
 		onProgress: () => void invalidateAll(),
 		onDrained: ({ done, failed }) => {
 			void invalidateAll();
-			if (failed > 0)
-				toast.error(`${failed} upload${failed === 1 ? '' : 's'} failed.`, {
-					description: done > 0 ? `${done} uploaded.` : undefined
+			const job = uploadJob;
+			uploadJob = null;
+			if (failed > 0) {
+				const message = `${failed} upload${failed === 1 ? '' : 's'} failed.`;
+				if (job) job.fail(done > 0 ? `${message} ${done} uploaded.` : message);
+				toast.error(message, {
+					description: done > 0 ? `${done} uploaded.` : undefined,
+					record: !job
 				});
-			else if (done > 0) toast.success(`Uploaded ${done} item${done === 1 ? '' : 's'}.`);
+			} else if (done > 0) {
+				const message = `Uploaded ${done} item${done === 1 ? '' : 's'}.`;
+				if (job) job.succeed(message);
+				toast.success(message, { record: !job });
+			} else job?.cancelled();
 		}
+	});
+
+	$effect(() => {
+		if (!queue.running) return;
+		const total =
+			queue.counts.queued + queue.counts.uploading + queue.counts.done + queue.counts.failed;
+		const progress = { done: queue.counts.done, total, failed: queue.counts.failed };
+		if (!uploadJob)
+			uploadJob = inbox.startLocal({
+				title: `Upload to ${data.storage.name}/${data.bucket ?? ''}`,
+				total,
+				cancel: () => queue.cancelAll(),
+				href: page.url.pathname + page.url.search
+			});
+		uploadJob.update({
+			progress,
+			message: `${Math.round(queue.progress * 100)}% of ${formatBytes(queue.totalBytes)}`
+		});
 	});
 
 	let fileInput = $state<HTMLInputElement | null>(null);

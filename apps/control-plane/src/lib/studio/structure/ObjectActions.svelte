@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
 	import EraserIcon from '@lucide/svelte/icons/eraser';
 	import PencilIcon from '@lucide/svelte/icons/pencil';

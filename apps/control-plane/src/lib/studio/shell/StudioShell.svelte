@@ -4,7 +4,7 @@
 	import { createQuery } from '@tanstack/svelte-query';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import type { DatabaseStudioPrincipalState } from '@yoal/contracts';
 	import type { SchemaChangeInput, StudioInfo, TreeNode } from '@yoal/studio/protocol';
 	import { Button } from '#lib/components/ui/button/index.js';

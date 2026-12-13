@@ -408,6 +408,28 @@ is not running, its node is offline, or its agent predates `node-tasks`.
 
 Nodes use `POST /api/agent/tasks/lease?wait=<s>` and `POST /api/agent/tasks/result`.
 
+## Notification centre
+
+Docs: [NOTIFICATIONS.md](./NOTIFICATIONS.md) (D307–D314). Every endpoint answers for the signed-in
+caller only: activities they can see, notifications addressed to them, their own receipts and
+preferences. Not exposed over MCP.
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/inbox` | signed in | snapshot: `{ unread, notifications, notices, activities: { active, recent } }` (the stream's first event; the polling fallback) |
+| GET | `/inbox/stream` | signed in | SSE: `snapshot`, then `activity`, `notification` (`{ notification, unread }`), `receipts`, `notices`; heartbeat every 15 s |
+| GET | `/activities` | visibility of each activity | `?status=active\|finished\|failed\|all&source&kind&subjectKind&subjectId&mine&before&limit` (≤200) → `{ activities, next }` |
+| GET | `/activities/:id` | same | `?wait=<s>` (≤25) holds until it finishes → `{ activity }` |
+| POST | `/activities/:id/cancel` | the source's own check (e.g. `operation`: creator or `project:delete`) | only while `cancellable` → `{ activity }` |
+| POST, DELETE | `/activities/:id/follow` | can see it | follow / stop following (notified when it finishes) → `{ activity }` |
+| GET | `/activities/:id/log` | can see it | `{ lines, truncated }` when the source keeps a log (the updater's) |
+| GET | `/notifications` | addressed to the caller | `?filter=inbox\|unread\|archived\|all&topic&severity&before&limit` → `{ notifications, unread, next }` |
+| POST | `/notifications/read`, `/unread`, `/archive`, `/unarchive` | same | `{ ids }` (≤500) or `{ all: true }` → `{ unread }` |
+| POST | `/notifications/snooze` | same | `{ ids (≤100), until (ISO, ≤30 days) }` → `{ unread }` |
+| GET, PUT | `/notifications/preferences` | own | `{ topics: { <topic>: { inApp?, push?, email? } }, quietHours: { enabled, start, end, timezone } \| null, desktop, followOwn }`; required topics keep `inApp` → `{ preferences }` |
+| POST | `/notices/:id` | own | `{ version }` hides a dismissible notice until its version changes → `{ ok: true }`; a non-dismissible one → 409 |
+| DELETE | `/notices/:id` | own | shows a hidden notice again → `{ ok: true }` |
+
 ## Event notifications
 
 Docs: [EVENTS.md](./EVENTS.md) (D122). A rule publishes one source's events into a queue on a

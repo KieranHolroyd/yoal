@@ -11,7 +11,7 @@
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import ZapIcon from '@lucide/svelte/icons/zap';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import CopyButton from '#lib/components/yoal/CopyButton.svelte';
 	import Notice from '#lib/components/yoal/Notice.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';

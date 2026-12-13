@@ -24,7 +24,8 @@
 	import SetupSteps from './_lib/SetupSteps.svelte';
 	import StateBadge from './_lib/StateBadge.svelte';
 	import StateIcon from './_lib/StateIcon.svelte';
-	import { anyActive, EVENT_LABEL, runDuration, shortRef } from './_lib/status.js';
+	import { EVENT_LABEL, runDuration, shortRef } from './_lib/status.js';
+	import { inbox } from '#lib/inbox/store.svelte.js';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -61,12 +62,13 @@
 	let query = $state('');
 	let matched = $state(0);
 
-	// Recent runs have no REST list across repositories, so refresh the page data while any runs.
-	$effect(() => {
-		if (!anyActive(data.recent)) return;
-		const timer = setInterval(() => void invalidate('yoal:pipelines'), 5000);
-		return () => clearInterval(timer);
-	});
+	// Runs are activities (D315): refresh the page data when one starts, moves or finishes.
+	$effect(() =>
+		inbox.refreshOn(
+			(activity) => activity.source === 'pipeline',
+			() => invalidate('yoal:pipelines')
+		)
+	);
 
 	type Row = PageProps['data']['repositories'][number];
 	const columns: DataColumn<Row>[] = [

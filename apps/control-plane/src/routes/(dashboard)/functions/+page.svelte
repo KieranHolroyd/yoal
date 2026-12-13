@@ -15,7 +15,7 @@
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import ZapIcon from '@lucide/svelte/icons/zap';
 	import { WORKERD_MAX_COMPATIBILITY_DATE, WORKERD_PINNED_VERSION } from '@yoal/contracts';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import { runAction } from '#lib/actions.js';
 	import DataTable, { type DataColumn } from '#lib/components/yoal/DataTable.svelte';
 	import Notice from '#lib/components/yoal/Notice.svelte';

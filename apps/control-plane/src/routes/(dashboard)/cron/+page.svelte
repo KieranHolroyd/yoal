@@ -11,7 +11,7 @@
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
 	import TimerIcon from '@lucide/svelte/icons/timer';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import Notice from '#lib/components/yoal/Notice.svelte';
 	import DataTable, { type DataColumn } from '#lib/components/yoal/DataTable.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';

@@ -7,7 +7,7 @@
 	import { resolve } from '$app/paths';
 	import type { SystemAlertsView } from '@yoal/contracts';
 	import { createQuery } from '@tanstack/svelte-query';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import BellRingIcon from '@lucide/svelte/icons/bell-ring';
 	import SendIcon from '@lucide/svelte/icons/send';
 	import SettingsIcon from '@lucide/svelte/icons/settings-2';

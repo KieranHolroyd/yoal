@@ -140,6 +140,7 @@ export class BuildService {
 			finishedAt: null,
 		};
 		this.ctx.db.insert(builds).values(row).run();
+		this.mirror(row.id);
 		void this.reportGit(project, source, row);
 		this.ctx.audit.record({
 			principal,
@@ -202,6 +203,7 @@ export class BuildService {
 			})
 			.where(and(eq(builds.id, row.id), eq(builds.status, 'building')))
 			.run();
+		this.mirror(row.id);
 	}
 
 	/**
@@ -238,6 +240,7 @@ export class BuildService {
 			return updated.changes === 1 ? candidate : null;
 		});
 		if (!row) return null;
+		this.mirror(row.id);
 
 		const source = this.ctx.db.select().from(gitSources).where(eq(gitSources.id, row.gitSourceId)).get();
 		if (!source) {
@@ -246,6 +249,7 @@ export class BuildService {
 				.set({ status: 'failed', error: 'Git source was removed before the build started.', finishedAt: now })
 				.where(eq(builds.id, row.id))
 				.run();
+			this.mirror(row.id);
 			return null;
 		}
 		const objectKey = `builds/${row.id}.zip`;
@@ -259,6 +263,7 @@ export class BuildService {
 				.set({ status: 'queued', nodeId: null, claimedAt: null, startedAt: null })
 				.where(eq(builds.id, row.id))
 				.run();
+			this.mirror(row.id);
 			throw error;
 		}
 		// D164/D175: a repository covered by the org's GitHub App is cloned with a one-hour, read-only
@@ -369,6 +374,7 @@ export class BuildService {
 		}
 
 		this.ctx.db.update(builds).set(patch).where(eq(builds.id, buildId)).run();
+		this.mirror(buildId);
 		const source = this.ctx.db.select().from(gitSources).where(eq(gitSources.id, row.gitSourceId)).get();
 		if (source) void this.reportGit(project, source, { ...row, ...patch } as BuildRow);
 		if (patch.status === 'failed')
@@ -415,7 +421,10 @@ export class BuildService {
 			.set({ status: 'cancelled', error: 'Project was deleted.', finishedAt: this.ctx.now() })
 			.where(and(eq(builds.projectId, projectId), inArray(builds.status, ACTIVE)))
 			.run();
-		for (const { id } of active) void this.cleanupObject(`builds/${id}.zip`);
+		for (const { id } of active) {
+			this.mirror(id);
+			void this.cleanupObject(`builds/${id}.zip`);
+		}
 		return active.length;
 	}
 
@@ -431,6 +440,7 @@ export class BuildService {
 			.set({ status, error: 'Build was cancelled.', finishedAt: now })
 			.where(and(eq(builds.id, buildId), eq(builds.status, row.status)))
 			.run();
+		this.mirror(buildId);
 		this.ctx.logs.appendSystem({
 			orgId: row.orgId,
 			projectId: row.projectId,
@@ -452,6 +462,60 @@ export class BuildService {
 		});
 		this.ctx.projects.bump(row.orgId);
 		return this.view(project, { ...row, status, error: 'Build was cancelled.', finishedAt: now });
+	}
+
+	/**
+	 * Mirror a build into the notification centre (docs/NOTIFICATIONS.md §2.5): a job the person who
+	 * started it follows, and a failure every member who can read builds hears about
+	 * (`deployment.failed`). Never throws; the build's own row stays the source of truth.
+	 */
+	mirror(buildId: string): void {
+		const activities = this.ctx.inbox?.activities;
+		if (!activities) return;
+		const row = this.ctx.db.select().from(builds).where(eq(builds.id, buildId)).get();
+		if (!row) return;
+		const project = this.ctx.db.select({ slug: projects.slug, name: projects.name }).from(projects).where(eq(projects.id, row.projectId)).get();
+		const label = project?.slug ?? row.projectId;
+		const status =
+			row.status === 'queued' ? 'queued' : row.status === 'building' ? 'running' : row.status === 'succeeded' ? 'succeeded' : row.status === 'cancelled' ? 'cancelled' : 'failed';
+		const commit = row.commitSha ? ` @ ${row.commitSha.slice(0, 7)}` : '';
+		activities.track({
+			source: 'build',
+			sourceId: row.id,
+			kind: 'build',
+			title: `Build ${label} (${row.ref}${commit})`,
+			orgId: row.orgId,
+			visibility: 'org',
+			status,
+			message:
+				row.status === 'queued'
+					? 'Waiting for a Builder node…'
+					: row.status === 'building'
+						? 'Building'
+						: row.status === 'succeeded'
+							? row.deploymentId
+								? `Deployed${row.promote ? ' and promoted' : ''}.`
+								: 'Built.'
+							: null,
+			subject: { kind: 'project', id: row.projectId, label },
+			actor: { type: 'user', id: row.createdBy },
+			href: `/projects/${encodeURIComponent(label)}/deployments`,
+			cancellable: row.status === 'queued' || row.status === 'building',
+			error: row.status === 'failed' ? row.error : null,
+			broadcast: { failure: 'deployment.failed', permission: 'build:read' },
+		});
+	}
+
+	registerActivitySource(): void {
+		this.ctx.inbox?.activities.registerSource('build', {
+			cancel: (principal, id) => {
+				const row = this.ctx.db.select().from(builds).where(eq(builds.id, id)).get();
+				const project = row ? this.ctx.db.select().from(projects).where(eq(projects.id, row.projectId)).get() : null;
+				if (!row || !project) throw new NotFoundError('Build');
+				this.cancel(principal, project as ProjectRow, id);
+			},
+			refresh: (id) => this.mirror(id),
+		});
 	}
 
 	list(principal: Principal, project: ProjectRow, options: { limit?: number; full?: boolean } = {}): BuildView[] {
@@ -566,6 +630,7 @@ export class BuildService {
 			finishedAt: null,
 		};
 		this.ctx.db.insert(builds).values(row).run();
+		this.mirror(row.id);
 		void this.reportGit(project, source, row);
 		this.ctx.audit.record({
 			action,

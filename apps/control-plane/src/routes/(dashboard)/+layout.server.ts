@@ -2,8 +2,7 @@ import { redirect } from '@sveltejs/kit';
 import { hasPermission, STEP_UP_WINDOW_MS } from '@yoal/contracts';
 import { freshUntil, isVerificationFresh, minutesLeft } from '#lib/server/step-up/policy.js';
 import { core } from '#lib/server/core.js';
-import { contentDomain, features, platformOrigin, sharedDomain } from '#lib/server/config.js';
-import { availableUpdate } from '#lib/server/self-update.js';
+import { contentDomain, features, platformOrigin } from '#lib/server/config.js';
 import { assistantStatus } from '#lib/server/assistant/config.js';
 import { listMemberships } from '#lib/server/org-membership.js';
 import { kubernetesAreaVisible } from '#lib/server/kubernetes.js';
@@ -60,8 +59,13 @@ export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 		},
 		/** Every org the caller can switch to (IAM.md I5, §8.1); the header's switcher lists these. */
 		orgs: listMemberships(principal.userId),
-		/** Suspended or scheduled for deletion: the shell shows a banner (docs/ORGANISATIONS.md O10). */
-		orgState: core.orgs.view(principal.orgId),
+		/**
+		 * Standing notices for the banner strip's first paint (docs/NOTIFICATIONS.md §4): an org
+		 * suspended or being deleted (ORGANISATIONS.md O10), storage setup, shared-domain mode, an
+		 * update. Streamed so a slow update check never holds up navigation; the bell's live stream
+		 * takes over once it connects.
+		 */
+		notices: core.inbox.notices.forPrincipal(principal).catch(() => []),
 		/** Whether the switcher offers "Create organisation" (O5). */
 		canCreateOrg: core.orgs.allowance(principal).allowed,
 		role: principal.role,
@@ -74,17 +78,6 @@ export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 			nodeAlertMinutes,
 			operationHistoryDays
 		}))(core.policies.get()),
-		/** Platform admins are nudged to Settings → Storage until it is set up or skipped (docs/STORAGE.md §4). */
-		storageOnboarding: core.ctx.platformIam.can(principal, 'platform:storage')
-			? core.disks.onboardingState()
-			: ('done' as const),
-		/**
-		 * Post-update onboarding for platform admins (docs/WHATS-NEW.md, D212). One settings read
-		 * and the catalog filter; the page itself is `/whats-new`.
-		 */
-		whatsNew: core.ctx.platformIam.canAdminister(principal)
-			? core.whatsNew.summary(principal)
-			: null,
 		/** Unresolved app errors for the sidebar badge. */
 		errorCount: (() => {
 			try {
@@ -151,15 +144,6 @@ export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 		/** Optional in-dashboard assistant; hidden until an owner configures a provider. */
 		assistant: assistantStatus(),
 		/** shadcn sidebar persists its collapsed state in this cookie. */
-		sidebarOpen: cookies.get('sidebar_state') !== 'false',
-		/** Shared-domain mode is warned about persistently (DESIGN §5, D19). */
-		sharedDomain,
-		/**
-		 * Platform admins see an "update available" marker. Streamed (not awaited) so a slow GitHub
-		 * check never holds up navigation; the check itself is cached for five minutes.
-		 */
-		updateAvailable: core.ctx.platformIam.can(principal, 'platform:updates')
-			? availableUpdate().catch(() => null)
-			: null
+		sidebarOpen: cookies.get('sidebar_state') !== 'false'
 	};
 };

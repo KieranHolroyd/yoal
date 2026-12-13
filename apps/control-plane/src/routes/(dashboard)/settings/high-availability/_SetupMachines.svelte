@@ -4,7 +4,8 @@
 	import XIcon from '@lucide/svelte/icons/x';
 	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
+	import { inbox } from '#lib/inbox/store.svelte.js';
 	import { runAction } from '#lib/actions.js';
 	import { askConfirm } from '#lib/confirm.svelte.js';
 	import CopyButton from '#lib/components/yoal/CopyButton.svelte';
@@ -136,15 +137,14 @@
 		}
 	}
 
-	// While a join command is waiting to be run, watch for the new machine's first heartbeat.
+	// While a join command is waiting to be run, refresh when a join activity moves (D315): the
+	// machine enrolling and its first heartbeat both update it.
 	$effect(() => {
 		if (!join) return;
-		const timer = setInterval(() => void invalidateAll(), 5_000);
-		const stop = setTimeout(() => clearInterval(timer), 15 * 60_000);
-		return () => {
-			clearInterval(timer);
-			clearTimeout(stop);
-		};
+		return inbox.refreshOn(
+			(activity) => activity.source === 'node-join',
+			() => invalidateAll()
+		);
 	});
 	$effect(() => {
 		if (join && machines && machines.length > join.count) {

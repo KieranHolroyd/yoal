@@ -14,6 +14,7 @@ import { isControlStandby, sqlite } from '#lib/server/db.js';
 import { needsSetup, setupUrl } from '#lib/server/setup.js';
 import { currentSetupToken } from '#lib/server/setup-token.js';
 import { core } from '#lib/server/core.js';
+import { initInbox } from '#lib/server/inbox.js';
 import { isDevContentHost, serveDevContent } from '#lib/server/dev-content.js';
 import { principalFromRequest, principalFromSession } from '#lib/server/principal.js';
 import { enforceOwnerSecondFactor, userHasSecondFactor } from '#lib/server/second-factor.js';
@@ -128,6 +129,9 @@ export const init: ServerInit = async () => {
 			reportBackgroundError('control-standby', error);
 		});
 	}
+	// The notification centre (docs/NOTIFICATIONS.md §5): delivery and notices everywhere; its host
+	// mirrors write only on a confirmed primary, like every other background writer.
+	initInbox(() => process.env.YOAL_STANDBY !== '1' && core.controlPlane.mayActAsPrimary());
 	// The updater's slot: serve requests only. Background writers are gated per tick below anyway.
 	if (process.env.YOAL_STANDBY === '1') {
 		console.info('[standby] serving requests only; background work stays with the primary');

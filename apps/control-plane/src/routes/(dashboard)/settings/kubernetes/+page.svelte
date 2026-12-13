@@ -7,6 +7,7 @@
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import type { KubernetesComponentView } from '@yoal/contracts';
 	import { askConfirm } from '#lib/confirm.svelte.js';
+	import { inbox } from '#lib/inbox/store.svelte.js';
 	import FormDialog from '#lib/components/yoal/FormDialog.svelte';
 	import Notice from '#lib/components/yoal/Notice.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -26,13 +27,15 @@
 		(form as { fieldErrors?: Record<string, string> } | null)?.fieldErrors ?? {}
 	);
 
-	// Installs take minutes: refresh while any node has a request in flight.
+	// Installs take minutes. Each request is a `kubernetes` activity (D315): refresh when one
+	// moves or finishes instead of polling.
 	const pending = $derived(data.components.some((item) => item.pending !== null));
-	$effect(() => {
-		if (!pending) return;
-		const timer = setInterval(() => void invalidateAll(), 5_000);
-		return () => clearInterval(timer);
-	});
+	$effect(() =>
+		inbox.refreshOn(
+			(activity) => activity.source === 'kubernetes',
+			() => invalidateAll()
+		)
+	);
 
 	let removeOpen = $state(false);
 	let removing = $state<KubernetesComponentView | null>(null);

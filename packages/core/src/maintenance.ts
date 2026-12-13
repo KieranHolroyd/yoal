@@ -136,6 +136,8 @@ export class MaintenanceService {
 		await this.ctx.pipelines.engine.prune().catch((error: unknown) => console.error('[maintenance] pipelines:', error));
 		// Event deliveries nobody could publish for a day fail; old history goes (D122).
 		this.ctx.events.sweep();
+		// The notification centre: fail activities whose source went quiet, apply retention (docs/NOTIFICATIONS.md §7).
+		this.ctx.inbox?.sweep();
 		// Queue and function tools: fail tasks no node ran, drop results after an hour (D124).
 		this.ctx.nodeTasks.sweep();
 		// Jobs (plan 09): fire due crons (the control plane also ticks every 10 s), then fail runs no

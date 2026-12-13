@@ -6,7 +6,7 @@
 	 */
 	import type { AlertInstanceView } from '@yoal/contracts';
 	import { useQueryClient } from '@tanstack/svelte-query';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import BellOffIcon from '@lucide/svelte/icons/bell-off';

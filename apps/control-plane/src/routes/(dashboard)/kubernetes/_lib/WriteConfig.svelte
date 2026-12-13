@@ -15,7 +15,7 @@
 		KubernetesGenerateResult,
 		KubernetesManifestFinding
 	} from '@yoal/contracts';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import CopyButton from '#lib/components/yoal/CopyButton.svelte';
 	import Notice from '#lib/components/yoal/Notice.svelte';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';

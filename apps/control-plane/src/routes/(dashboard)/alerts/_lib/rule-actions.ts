@@ -1,6 +1,6 @@
 import type { AlertRuleSummary, AlertRuleView } from '@yoal/contracts';
 import type { QueryClient } from '@tanstack/svelte-query';
-import { toast } from 'svelte-sonner';
+import { toast } from '#lib/inbox/toast.js';
 import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
 import { errorText } from '#lib/query.js';

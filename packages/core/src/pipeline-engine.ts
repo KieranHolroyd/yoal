@@ -526,6 +526,7 @@ export class PipelineEngine {
 			})
 			.run();
 		this.reportStatus(this.requireRun(id));
+		this.mirrorRun(id);
 		return id;
 	}
 
@@ -769,6 +770,84 @@ export class PipelineEngine {
 			if (!changed) break;
 		}
 		this.updateRunStatus(runId);
+		this.mirrorRun(runId);
+	}
+
+	/**
+	 * Mirror a run attempt as a `pipeline` activity (D315): jobs as steps and progress, failure
+	 * broadcast to the org as `pipeline.failed`. Never throws; the activity service swallows errors.
+	 */
+	mirrorRun(runId: string): void {
+		const inbox = this.ctx.inbox;
+		if (!inbox) return;
+		const run = this.ctx.db.select().from(pipelineRuns).where(eq(pipelineRuns.id, runId)).get();
+		if (!run) return;
+		const repository = this.ctx.db
+			.select({ id: pipelineRepositories.id, name: pipelineRepositories.name })
+			.from(pipelineRepositories)
+			.where(eq(pipelineRepositories.id, run.repositoryId))
+			.get();
+		if (!repository) return;
+		const jobs = this.ctx.db
+			.select({ key: pipelineJobs.key, name: pipelineJobs.name, status: pipelineJobs.status, conclusion: pipelineJobs.conclusion })
+			.from(pipelineJobs)
+			.where(eq(pipelineJobs.runId, runId))
+			.all();
+		const done = jobs.filter((job) => job.status === 'completed').length;
+		const failed = jobs.filter((job) => job.conclusion === 'failure' || job.conclusion === 'timed_out').length;
+		const waiting = jobs.some((job) => job.status === 'waiting');
+		const status =
+			run.status === 'completed'
+				? run.conclusion === 'success' || run.conclusion === 'skipped'
+					? 'succeeded'
+					: run.conclusion === 'cancelled'
+						? 'cancelled'
+						: 'failed'
+				: run.status === 'in_progress'
+					? waiting
+						? 'waiting'
+						: 'running'
+					: 'queued';
+		const running = jobs.find((job) => job.status === 'in_progress');
+		inbox.activities.track({
+			source: 'pipeline',
+			sourceId: `${run.id}:${run.attempt}`,
+			kind: 'pipeline.run',
+			title: `${repository.name} · ${run.workflowName} #${run.number}${run.attempt > 1 ? ` (attempt ${run.attempt})` : ''}`,
+			orgId: run.orgId,
+			visibility: 'org',
+			status,
+			message:
+				status === 'waiting'
+					? 'Waiting for approval'
+					: running
+						? `Running ${running.name || running.key}`
+						: run.status === 'completed'
+							? `${run.title || run.workflowName} · ${run.ref.replace(/^refs\/(heads|tags)\//, '')}`
+							: 'Queued',
+			progress: jobs.length ? { done, total: jobs.length, failed } : null,
+			steps: jobs.slice(0, 50).map((job, index) => ({
+				key: `${job.key}:${index}`,
+				label: job.name || job.key,
+				state:
+					job.status === 'completed'
+						? job.conclusion === 'success'
+							? 'done'
+							: job.conclusion === 'skipped' || job.conclusion === 'cancelled'
+								? 'skipped'
+								: 'failed'
+						: job.status === 'in_progress'
+							? 'running'
+							: 'pending',
+			})),
+			subject: { kind: 'pipelineRepository', id: repository.id, label: repository.name },
+			actor: run.createdBy ? { type: 'user', id: run.createdBy, name: run.actor } : { type: 'system', name: run.actor },
+			href: `/pipelines/${encodeURIComponent(repository.name)}/runs/${run.number}`,
+			cancellable: run.status !== 'completed',
+			hasLog: false,
+			error: status === 'failed' ? (run.error?.split('\n')[0] ?? 'A job failed.') : null,
+			broadcast: { failure: 'pipeline.failed', permission: 'pipeline:read' },
+		});
 	}
 
 	private blockedByConcurrency(run: PipelineRunRow): boolean {
@@ -1295,6 +1374,7 @@ export class PipelineEngine {
 				.values(spec.steps.map((step, idx) => ({ jobId: job.id, idx, name: step.name.slice(0, 500), status: 'pending' as const })))
 				.run();
 		this.updateRunStatus(run.id);
+		this.mirrorRun(run.id);
 
 		const allJobs = this.ctx.db.select().from(pipelineJobs).where(eq(pipelineJobs.runId, run.id)).all();
 		const byKey = new Map<string, PipelineJobRow[]>();

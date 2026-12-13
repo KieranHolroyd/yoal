@@ -17,7 +17,7 @@
 		VizType
 	} from '@yoal/contracts';
 	import { createQuery, useIsFetching, useQueryClient } from '@tanstack/svelte-query';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';

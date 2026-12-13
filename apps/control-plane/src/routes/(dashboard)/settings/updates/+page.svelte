@@ -15,7 +15,8 @@
 	import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import WifiOffIcon from '@lucide/svelte/icons/wifi-off';
-	import type { SelfUpdateLog, SelfUpdateStatus } from '@yoal/contracts';
+	import { isTerminalActivity, type SelfUpdateLog, type SelfUpdateStatus } from '@yoal/contracts';
+	import { inbox } from '#lib/inbox/store.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import FormFeedback from '#lib/components/yoal/FormFeedback.svelte';
 	import Notice from '#lib/components/yoal/Notice.svelte';
@@ -48,66 +49,112 @@
 
 	const queryClient = useQueryClient();
 	/**
-	 * True from the moment an update is requested until its finished state has been loaded. It
-	 * cannot rely on `data.inFlight` alone: systemd consumes the request file before the updater
-	 * writes its status, so for a moment nothing on disk says a run is under way.
+	 * The run's lifecycle comes from its activity in the notification centre (docs/NOTIFICATIONS.md
+	 * §5.1): the server mirrors the updater's files into one `self-update` activity, queued the moment
+	 * the request is written, finished (or failed, when systemd never starts the updater) on its own.
+	 * The status endpoint below is only read for the detail this page shows (phase, method, log).
 	 */
-	let following = $state(false);
+	const run = $derived(
+		inbox.active.find((a) => a.source === 'self-update' && !isTerminalActivity(a.status)) ?? null
+	);
+	/** Between the form action returning and the stream delivering the queued activity. */
+	let requested = $state(false);
+	const following = $derived(Boolean(run) || requested || data.inFlight);
 	/** The status `updatedAt` from before the request; a later one proves this run has started. */
 	let baseline = $state<string | null>(null);
-	/** The updater never picked the request up; stop waiting and point at the server. */
+	/** The updater never picked the request up (the activity failed before any progress). */
 	let startTimedOut = $state(false);
 	let checking = $state(false);
 	let confirmOpen = $state(false);
 
-	// Node versions and the running rollout, re-read on their own: quickly while nodes are
-	// updating, slowly otherwise. The page data wins again whenever it is newer (after an action).
-	const fleetBusy = (view: FleetView) => view.active !== null || view.counts.updating > 0;
-	const fleetPoll = createQuery(() => ({
+	// Node versions and the running rollout, re-read when a node update, drain or fleet rollout
+	// activity changes (D315) rather than on a timer. The page data wins again whenever it is
+	// newer (after an action).
+	const fleetQuery = createQuery(() => ({
 		queryKey: ['fleet-update-status'] as const,
 		queryFn: ({ signal }) =>
 			fetchJson<FleetView>('/settings/updates/fleet', { signal, cache: 'no-store' }),
 		enabled: browser && data.fleet.readable,
-		refetchInterval: (query) => (fleetBusy(query.state.data ?? data.fleet) ? 3_000 : 15_000),
-		staleTime: 0,
+		initialData: data.fleet,
+		staleTime: Infinity,
 		retry: false
 	}));
+	$effect(() => {
+		if (!data.fleet.readable) return;
+		return inbox.refreshOn(
+			(activity) =>
+				activity.source === 'node-update' ||
+				activity.source === 'node-drain' ||
+				activity.kind === 'node.rollout',
+			() => fleetQuery.refetch()
+		);
+	});
 	const fleet = $derived(
-		fleetPoll.data && fleetPoll.data.at > data.fleet.at ? fleetPoll.data : data.fleet
+		fleetQuery.data && fleetQuery.data.at > data.fleet.at ? fleetQuery.data : data.fleet
 	);
 
 	function beginFollowing(previousUpdatedAt: string | null) {
 		baseline = previousUpdatedAt;
 		startTimedOut = false;
-		following = true;
-	}
-
-	function stopFollowing() {
-		following = false;
-		queryClient.removeQueries({ queryKey: ['self-update-status'] });
+		requested = true;
 	}
 
 	// The page was opened (or reloaded) while a run was already queued or running.
 	$effect(() => {
-		if (following || !data.inFlight) return;
-		beginFollowing(data.status?.updatedAt ?? null);
+		if (data.inFlight && baseline === null) baseline = data.status?.updatedAt ?? null;
 	});
 
-	// The control plane restarts near the end, so failed polls are expected for a few seconds:
-	// no retries, keep the interval going, and say we are reconnecting.
+	// Once the activity shows up it carries the run; if the stream is down, stop waiting on our
+	// own flag after a while (the inbox falls back to polling and finds the activity anyway).
+	$effect(() => {
+		if (!requested) return;
+		if (run) {
+			requested = false;
+			return;
+		}
+		const timer = setTimeout(() => (requested = false), 30_000);
+		return () => clearTimeout(timer);
+	});
+
+	// Follow the run's activity to its end, then reload the page's own data once.
+	$effect(() => {
+		const id = run?.id;
+		if (!id) return;
+		return inbox.watch(id, (activity) => {
+			if (!isTerminalActivity(activity.status)) return;
+			if (activity.status === 'failed' && !runObserved) startTimedOut = true;
+			void invalidateAll().then(() =>
+				queryClient.removeQueries({ queryKey: ['self-update-status'] })
+			);
+		});
+	});
+
+	// The phase, method and log detail is re-read whenever the run's activity changes (the host
+	// mirrors the updater's status into it every 2 s while it runs), not on a timer of our own.
+	// The control plane restarts near the end: the stream reconnects and its snapshot re-sends
+	// the activity, which re-reads this too. No retries; say we are reconnecting meanwhile.
 	const poll = createQuery(() => ({
 		queryKey: ['self-update-status'] as const,
 		queryFn: ({ signal }) =>
 			fetchJson<Live>('/settings/updates/status', { signal, cache: 'no-store' }),
 		enabled: browser && following,
-		refetchInterval: 1_000,
 		staleTime: 0,
 		retry: false
 	}));
+	$effect(() => {
+		if (!following) return;
+		return inbox.refreshOn(
+			(activity) => activity.source === 'self-update',
+			() => poll.refetch(),
+			250
+		);
+	});
 
 	/** Fresh state from the status endpoint while an update runs; null = use the page data. */
 	const live = $derived(following ? (poll.data ?? null) : null);
-	const reconnecting = $derived(following && poll.isError);
+	const reconnecting = $derived(
+		following && (poll.isError || inbox.state === 'connecting' || inbox.state === 'offline')
+	);
 
 	const view = $derived<Live>(
 		live ?? {
@@ -132,29 +179,6 @@
 			? { lines: [], exists: false, truncated: false, updatedAt: null }
 			: view.log
 	);
-
-	$effect(() => {
-		const next = poll.data;
-		if (!following || !next) return;
-		const status = next.status;
-		const observed = Boolean(status && (status.running || status.updatedAt !== baseline));
-		// Keep following through the gap between the request being consumed and status being
-		// written; the previous run's finished status does not mean this run is over.
-		if (!observed && !next.inFlight) return;
-		if (next.inFlight && next.version === data.comparison.current) return;
-		void invalidateAll().then(stopFollowing);
-	});
-
-	// If nothing starts at all (for example the path unit was removed), do not sit on "Queued"
-	// forever: reload once after a minute and tell the reader where to look.
-	$effect(() => {
-		if (!following || runObserved || view.inFlight) return;
-		const timer = setTimeout(() => {
-			startTimedOut = true;
-			void invalidateAll().then(stopFollowing);
-		}, 60_000);
-		return () => clearTimeout(timer);
-	});
 
 	/** The run being shown, once the updater has reported on it. */
 	const activeRun = $derived(view.status?.running && !view.status.stale ? view.status : null);

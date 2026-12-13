@@ -13,7 +13,7 @@
 	import ZapIcon from '@lucide/svelte/icons/zap';
 	import { serverErrorSources, type ServerErrorStatus } from '@yoal/contracts';
 	import { untrack } from 'svelte';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import { notify } from '#lib/actions.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';

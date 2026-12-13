@@ -135,8 +135,8 @@ device has that UUID; it mounts with `rw,noatime,nosuid,nodev`. The agent remoun
 
 Setup's **Storage** step shows the same per-node list: use the disks you want, check their tiers,
 press **Suggest** (or pick) the defaults, then **Finish** (`storage.onboarding = done`). **Use the
-system disk for now** stores `skipped`. Until one is stored, platform admins see a banner linking
-to Settings → Storage.
+system disk for now** stores `skipped`. Until one is stored, platform admins see a `storage-onboarding` notice in the notification
+centre linking to Settings → Storage ([NOTIFICATIONS.md](./NOTIFICATIONS.md) §4).
 
 ## 5. Settings → Storage
 

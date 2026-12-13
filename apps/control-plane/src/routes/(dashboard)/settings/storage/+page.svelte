@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
+	import { inbox } from '#lib/inbox/store.svelte.js';
 	import { resolve } from '$app/paths';
 	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
@@ -63,23 +64,14 @@
 		);
 	}
 
-	// While a mount, an unmount or a benchmark is in flight, refresh so the result appears.
-	const busy = $derived(
-		overview.nodes.some((node) =>
-			node.disks.some(
-				(disk) =>
-					disk.status === 'pending' ||
-					disk.status === 'removing' ||
-					disk.profile?.status === 'queued' ||
-					disk.profile?.status === 'running'
-			)
+	// Mounts, unmounts and benchmarks are `disk` activities (D315): refresh when one changes,
+	// so the result appears without polling.
+	$effect(() =>
+		inbox.refreshOn(
+			(activity) => activity.source === 'disk',
+			() => invalidateAll()
 		)
 	);
-	$effect(() => {
-		if (!busy) return;
-		const timer = setInterval(() => void invalidateAll(), 4_000);
-		return () => clearInterval(timer);
-	});
 
 	// Dialogs
 	let addOpen = $state(false);

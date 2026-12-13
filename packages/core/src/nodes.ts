@@ -294,7 +294,35 @@ export class NodeService {
 			result: 'ok',
 		});
 		this.bump();
+		// An operator's own update is a job in the notification centre (docs/NOTIFICATIONS.md §2.5);
+		// a rollout's nodes are steps of the rollout's activity instead.
+		if (actor.principal && !actor.rolloutId)
+			this.ctx.inbox?.activities.track({
+				source: 'node-update',
+				sourceId: `${nodeId}:${generation}`,
+				kind: 'node.update',
+				title: `Update ${node.name} to v${target}`,
+				orgId: null,
+				visibility: 'platform',
+				status: 'running',
+				message: 'Waiting for the agent to pick it up…',
+				subject: { kind: 'node', id: nodeId, label: node.name },
+				actor: { type: 'user', id: actor.principal.userId },
+				href: '/nodes',
+			});
 		return generation;
+	}
+
+	/** Move an operator-requested node update's activity to its result (no-op for rollout nodes). */
+	private settleUpdateActivity(node: typeof nodesTable.$inferSelect, generation: number, error: string | null): void {
+		const sourceId = `${node.id}:${generation}`;
+		const state = this.ctx.inbox?.activities.stateOf('node-update', sourceId);
+		if (!state || state.finished) return;
+		this.ctx.inbox!.activities.update('node-update', sourceId, {
+			status: error ? 'failed' : 'succeeded',
+			message: error ? null : `${node.name} runs v${node.updateVersion}.`,
+			error,
+		});
 	}
 
 	/** The update this node should run now, or null (none requested, done, or already failed). */
@@ -326,6 +354,7 @@ export class NodeService {
 				args: { version: running.version, generation: node.updateGeneration },
 				result: 'ok',
 			});
+			this.settleUpdateActivity(node, node.updateGeneration, null);
 			return { updateVersion: null, updateError: null, updateRequestedAt: null };
 		}
 		if (
@@ -341,6 +370,7 @@ export class NodeService {
 				result: 'error',
 				error: result.error,
 			});
+			this.settleUpdateActivity(node, result.generation, result.error);
 			return { updateFailedGeneration: result.generation, updateError: result.error };
 		}
 		return {};
@@ -395,10 +425,11 @@ export class NodeService {
 		const token = randomToken(32);
 		const now = this.ctx.now();
 		const expiresAt = now + JOIN_TTL_MS;
+		const tokenId = newId('njt_');
 		this.ctx.db
 			.insert(nodeJoinTokens)
 			.values({
-				id: newId('njt_'),
+				id: tokenId,
 				tokenHash: sha256Hex(token),
 				nodeName: nodeName ?? null,
 				createdBy: principal.userId,
@@ -413,6 +444,20 @@ export class NodeService {
 			resource: 'node',
 			args: { nodeName, ...(roles.length > 0 ? { roles } : {}) },
 			result: 'ok',
+		});
+		// A join is an activity from the command to the first heartbeat (D315): pages that wait for
+		// the new machine refresh on it instead of polling.
+		this.ctx.inbox?.activities.track({
+			source: 'node-join',
+			sourceId: tokenId,
+			kind: 'node.join',
+			title: nodeName ? `Join ${nodeName}` : 'Join a machine',
+			orgId: null,
+			visibility: 'platform',
+			status: 'waiting',
+			message: 'Waiting for the machine to run the join command…',
+			actor: { type: 'user', id: principal.userId },
+			href: '/nodes',
 		});
 		return { token, expiresAt: new Date(expiresAt).toISOString(), roles };
 	}
@@ -538,6 +583,12 @@ export class NodeService {
 			resourceId: nodeId,
 			args: { name: input.name, mode, ...(zone ? { zone: zone.data } : {}), ...(roles ? { roles: roles.data } : {}) },
 			result: 'ok',
+		});
+		this.ctx.inbox?.activities.update('node-join', join.id, {
+			title: `Join ${input.name}`,
+			status: 'running',
+			message: 'Enrolled, waiting for the first heartbeat…',
+			subject: { kind: 'node', id: nodeId, label: input.name },
 		});
 		this.bump();
 		return {
@@ -752,12 +803,49 @@ export class NodeService {
 				.applySwitchoverResults(node.id, input.databaseSwitchoverResults)
 				.catch((error: unknown) => console.error(`[database-members] switchover result: ${(error as Error).message}`));
 
+		// The first heartbeat finishes the join that created this node (D315).
+		if (node.lastHeartbeatAt === null) this.settleJoinActivity(node.id, node.name);
 		return { ok: true, desiredStateVersion };
+	}
+
+	/** Mark the `node-join` activity for the token this node joined with as done. */
+	private settleJoinActivity(nodeId: string, name: string): void {
+		if (!this.ctx.inbox) return;
+		const token = this.ctx.sqlite
+			.query<{ id: string }, [string]>('SELECT id FROM node_join_tokens WHERE used_by_node_id = ?')
+			.get(nodeId);
+		if (!token) return;
+		this.ctx.inbox.activities.update('node-join', token.id, {
+			status: 'succeeded',
+			message: `${name} joined and checked in.`,
+			subject: { kind: 'node', id: nodeId, label: name },
+		});
+	}
+
+	/** Fail `node-join` activities whose token expired unused (from the maintenance sweep). */
+	private expireJoinActivities(now: number): void {
+		const inbox = this.ctx.inbox;
+		if (!inbox) return;
+		for (const open of inbox.activities.openFor('node-join')) {
+			const token = this.ctx.sqlite
+				.query<{ expiresAt: number; usedAt: number | null }, [string]>(
+					'SELECT expires_at AS expiresAt, used_at AS usedAt FROM node_join_tokens WHERE id = ?',
+				)
+				.get(open.sourceId);
+			if (!token)
+				inbox.activities.update('node-join', open.sourceId, { status: 'cancelled', message: 'The join command was withdrawn.' });
+			else if (token.usedAt === null && token.expiresAt < now)
+				inbox.activities.update('node-join', open.sourceId, {
+					status: 'failed',
+					error: 'The join command expired before a machine used it. Create a new one.',
+				});
+		}
 	}
 
 	/** Called by the maintenance sweep; returns nodes that just went offline. */
 	markStale(): Array<{ nodeId: string; offlineForMs: number }> {
 		const now = this.ctx.now();
+		this.expireJoinActivities(now);
 		const stale = this.ctx.db
 			.select()
 			.from(nodes)
@@ -807,6 +895,8 @@ export class NodeService {
 			result: 'ok',
 		});
 		this.bump();
+		if (draining) this.ctx.nodeDrain.startActivity(principal, node);
+		else this.ctx.nodeDrain.mirror();
 		return this.view({ ...node, status: draining ? 'draining' : 'online' });
 	}
 

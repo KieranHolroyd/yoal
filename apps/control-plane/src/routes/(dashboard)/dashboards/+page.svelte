@@ -11,7 +11,7 @@
 		type DashboardSummary
 	} from '@yoal/contracts';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import ChartAreaIcon from '@lucide/svelte/icons/chart-area';
 	import CompassIcon from '@lucide/svelte/icons/compass';
 	import CopyIcon from '@lucide/svelte/icons/copy';

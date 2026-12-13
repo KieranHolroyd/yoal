@@ -401,6 +401,12 @@ export function updateInFlight(status = readUpdateStatus()): boolean {
 }
 
 /**
+ * Called after every dashboard update request (the notification centre mirrors the run as an
+ * activity, docs/NOTIFICATIONS.md §5.2). Hooks, not an import, because `core` imports this module.
+ */
+export const updateRequestHooks: Array<(principal: Principal, target: string | null) => void> = [];
+
+/**
  * Ask the root updater to run. The request body stays informational (the updater never reads it);
  * the audit log is the record of who asked. The install method travels in an allowlisted sidecar
  * because the trigger unit cannot pass form data to the updater.
@@ -437,6 +443,13 @@ export function requestUpdate(
 		{ mode: 0o640 }
 	);
 	renameSync(tmp, paths.requestFile);
+	for (const hook of updateRequestHooks) {
+		try {
+			hook(principal, target);
+		} catch (error) {
+			console.error('[self-update] request hook failed:', (error as Error).message);
+		}
+	}
 }
 
 /** The dashboard's default choice; `YOAL_UPDATE_METHOD` lets operators pin it per host. */

@@ -53,6 +53,7 @@ import type { OperationService } from './operations/service.ts';
 import type { BlueprintService } from './blueprints.ts';
 import type { SchedulerService } from './scheduler.ts';
 import type { FlowService } from './flows/service.ts';
+import type { InboxService } from './inbox/index.ts';
 import type { ServiceActionsService } from './service-actions.ts';
 import type { BackupTargetService } from './backup-targets.ts';
 import type { UpgradeService } from './upgrades.ts';
@@ -216,6 +217,8 @@ export interface CoreContext {
 	scheduler: SchedulerService;
 	/** Durable step machines for multi-step changes (docs/FLOWS.md, D163). */
 	flows: FlowService;
+	/** The notification centre (docs/NOTIFICATIONS.md); sources mirror their work into `inbox.activities`. */
+	inbox: InboxService;
 	serviceActions: ServiceActionsService;
 	backupTargets: BackupTargetService;
 	upgrades: UpgradeService;

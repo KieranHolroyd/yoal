@@ -17,19 +17,27 @@
 </script>
 
 <script lang="ts">
+	import { isTerminalActivity } from '@yoal/contracts';
+	import { inbox } from '#lib/inbox/store.svelte.js';
 	import type { Tone } from '#lib/status.js';
 	import type { SectionId } from './sections.js';
 
 	/** The quiet detail at the end of a settings nav item: a count, or a status dot. */
 	let {
 		id,
-		hints,
-		update
+		hints
 	}: {
 		id: SectionId;
 		hints: Hints;
-		update: Promise<{ latest: string } | null> | null;
 	} = $props();
+
+	/** The update notice and the running updater both come from the notification centre. */
+	const updating = $derived(
+		inbox.active.some((a) => a.source === 'self-update' && !isTerminalActivity(a.status))
+	);
+	const update = $derived(
+		inbox.notices.find((n) => n.id === 'update-available' || n.id === 'update-approval') ?? null
+	);
 
 	const dot: Record<Tone, string> = {
 		success: 'bg-success',
@@ -87,15 +95,19 @@
 	{#await hints.platform.backups then status}
 		{#if status}{@render dotHint(status.tone, status.label)}{/if}
 	{/await}
+{:else if id === 'updates' && updating}
+	<span class="ml-auto flex items-center" title="Updating">
+		<span class="size-1.5 animate-pulse rounded-full bg-info" aria-hidden="true"></span>
+		<span class="sr-only">(Updating)</span>
+	</span>
 {:else if id === 'updates' && update}
-	{#await update then available}
-		{#if available}
-			<span
-				class="ml-auto rounded-full bg-brand/10 px-1.5 font-mono text-[0.7rem] font-medium text-brand"
-				title="Yoal {available.latest} is available"
-			>
-				{available.latest}
-			</span>
-		{/if}
-	{/await}
+	<span
+		class="ml-auto rounded-full px-1.5 font-mono text-[0.7rem] font-medium {update.id ===
+		'update-approval'
+			? 'bg-warning/10 text-warning'
+			: 'bg-brand/10 text-brand'}"
+		title={update.title}
+	>
+		{update.version}
+	</span>
 {/if}

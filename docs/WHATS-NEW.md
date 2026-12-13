@@ -17,7 +17,7 @@ change it would be misleading.
 | Catalog | `packages/contracts/src/whats-new.ts` | The versioned list of changes that ships with the release. |
 | Ledger + rules | `packages/core/src/whats-new.ts` | The last reviewed version, per-item decisions, consent actions and audit rows. |
 | Page | `apps/control-plane/src/routes/(dashboard)/whats-new` | Reviews items grouped by release and records decisions. |
-| Shell notice | `apps/control-plane/src/routes/(dashboard)/+layout.svelte` | A banner and a user-menu entry while items are pending. |
+| Shell notice | `packages/core/src/inbox/index.ts` (`whats-new` notice), `routes/(dashboard)/+layout.svelte` | A notice in the notification centre and a user-menu entry while items are pending. |
 | Fresh-install marker | `apps/control-plane/src/routes/setup/+page.server.ts` | Calls `markInstalled()` so a new install has no backlog. |
 
 The catalog is code, not a file fetched at runtime. A release cannot show a change its code does
@@ -98,8 +98,9 @@ Rules of thumb:
 
 ## Surfaces
 
-- The shell banner shows the number of pending items and how many need a decision. It is hidden on
-  `/whats-new` itself.
+- A `whats-new` notice in the notification centre ([NOTIFICATIONS.md](./NOTIFICATIONS.md) §4)
+  shows the number of pending items and how many need a decision; it is a warning (counted on the
+  bell) while a change needs a decision, and can be hidden only when none does.
 - The user menu gets a **What’s new** entry with the pending count.
 - `/whats-new` is readable by any platform role (`platform:read`); only a principal that can change
   the setting (`platform:settings`) sees the decision buttons.

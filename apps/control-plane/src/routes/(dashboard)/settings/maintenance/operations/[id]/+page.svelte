@@ -15,7 +15,7 @@
 		operationActions,
 		type OperationView
 	} from '@yoal/contracts';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import Notice from '#lib/components/yoal/Notice.svelte';
 	import StatusBadge from '#lib/components/yoal/StatusBadge.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';

@@ -23,7 +23,8 @@
 	import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
 	import SignpostIcon from '@lucide/svelte/icons/signpost';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
+	import { inbox } from '#lib/inbox/store.svelte.js';
 	import { runAction } from '#lib/actions.js';
 	import { askConfirm } from '#lib/confirm.svelte.js';
 	import SecretDialog from '#lib/components/yoal/SecretDialog.svelte';
@@ -204,18 +205,18 @@
 		data.recentRollouts.filter((rollout) => rollout.id !== data.activeRollout?.id)
 	);
 
-	// Follow a running update: the agent restarts on the new version within a minute or two.
-	// A drain in progress refreshes too, so its list follows the moves (D271).
-	const updating = $derived(
-		!data.denied &&
-			(data.activeRollout !== null ||
-				data.nodes.some((node) => node.update?.status === 'pending') ||
-				Object.values(data.drainReports).some((report) => !report.clear))
-	);
+	// Node updates, fleet rollouts and drains are activities (D315): refresh when one changes
+	// instead of polling, so the list follows the agent restart and the drain's moves (D271).
 	$effect(() => {
-		if (!updating) return;
-		const timer = setInterval(() => void invalidateAll(), 5_000);
-		return () => clearInterval(timer);
+		if (data.denied) return;
+		return inbox.refreshOn(
+			(activity) =>
+				activity.source === 'node-update' ||
+				activity.source === 'node-drain' ||
+				activity.source === 'node-join' ||
+				activity.kind === 'node.rollout',
+			() => invalidateAll()
+		);
 	});
 
 	function setBuilder(node: { id: string; name: string; canBuild: boolean }) {

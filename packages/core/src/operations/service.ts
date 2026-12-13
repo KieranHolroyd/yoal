@@ -1,6 +1,7 @@
 import {
 	canMaintainPlatform,
 	isTerminalOperation,
+	operationActions,
 	itemStatuses,
 	itemVerdicts,
 	operationCreateSchema,
@@ -218,6 +219,7 @@ export class OperationService {
 			result: 'ok',
 			operationId: id,
 		});
+		this.mirror(id);
 		this.kick(id);
 		return this.view(this.row(id));
 	}
@@ -250,6 +252,7 @@ export class OperationService {
 			[total, this.ctx.now(), id],
 		);
 		if (claimed.changes === 0) throw new ConflictError('The operation changed while you were reviewing it.');
+		this.mirror(id);
 		this.ctx.audit.record({
 			principal,
 			orgId: row.org_id ?? undefined,
@@ -284,6 +287,7 @@ export class OperationService {
 		} else {
 			this.ctx.sqlite.run('UPDATE operations SET cancel_requested = 1 WHERE id = ?', [id]);
 		}
+		this.mirror(id);
 		this.ctx.audit.record({
 			principal,
 			orgId: row.org_id ?? undefined,
@@ -471,6 +475,7 @@ export class OperationService {
 				[now, id],
 			);
 			this.ctx.sqlite.run("UPDATE operations SET status = 'expired', finished_at = ? WHERE id = ? AND status = 'planned'", [now, id]);
+			this.mirror(id);
 		}
 		const cutoff = now - this.ctx.policies.operationHistoryMs();
 		const old = this.ctx.sqlite
@@ -502,6 +507,7 @@ export class OperationService {
 					"UPDATE operations SET status = 'failed', phase = ?, finished_at = ? WHERE id = ? AND status IN ('queued','planning','applying')",
 					[`Error: ${(error as Error).message}`.slice(0, 500), now, id],
 				);
+				this.mirror(id);
 			})
 			.finally(() => {
 				if (this.running.get(id) === run) this.running.delete(id);
@@ -528,6 +534,7 @@ export class OperationService {
 			params,
 			phase: (label) => {
 				this.ctx.sqlite.run('UPDATE operations SET phase = ? WHERE id = ?', [label, id]);
+				this.mirror(id);
 				beat();
 			},
 			cancelled: () =>
@@ -542,6 +549,7 @@ export class OperationService {
 				this.ctx.now(),
 				id,
 			]);
+			this.mirror(id);
 			// Planning never mutates, so a resumed plan simply starts over.
 			this.ctx.sqlite.run('DELETE FROM operation_items WHERE operation_id = ?', [id]);
 			let seq = 0;
@@ -591,6 +599,7 @@ export class OperationService {
 					"UPDATE operations SET status = 'planned', phase = NULL, total = ?, plan_expires_at = ?, heartbeat_at = ? WHERE id = ? AND status = 'planning'",
 					[total, this.ctx.now() + operationLimits.planTtlMs, this.ctx.now(), id],
 				);
+				this.mirror(id);
 				return;
 			}
 			this.ctx.sqlite.run("UPDATE operations SET status = 'applying', total = ? WHERE id = ? AND status = 'planning'", [total, id]);
@@ -599,6 +608,7 @@ export class OperationService {
 
 		if (row.status !== 'applying') return;
 		this.ctx.sqlite.run('UPDATE operations SET started_at = COALESCE(started_at, ?) WHERE id = ?', [this.ctx.now(), id]);
+		this.mirror(id);
 		beat(true);
 		let currentCategory: string | null = null;
 		for (;;) {
@@ -637,6 +647,7 @@ export class OperationService {
 					[result.status === 'failed' ? 1 : 0, id],
 				);
 			})();
+			this.mirror(id);
 			beat();
 		}
 		return this.finish(id, definition, run, null);
@@ -669,6 +680,7 @@ export class OperationService {
 			'UPDATE operations SET status = ?, phase = NULL, summary_json = ?, finished_at = ?, heartbeat_at = ? WHERE id = ?',
 			[status, JSON.stringify(summary), now, now, id],
 		);
+		this.mirror(id);
 		this.ctx.audit.record({
 			principal: run.principal,
 			orgId: row.org_id ?? undefined,
@@ -800,6 +812,72 @@ export class OperationService {
 		for (const { flags_json } of flagRows)
 			for (const flag of JSON.parse(flags_json) as ItemFlag[]) flags[flag] = (flags[flag] ?? 0) + 1;
 		return { verdicts, statuses, flags, ...(Object.keys(categories).length ? { categories } : {}), freedBytes };
+	}
+
+	/**
+	 * Mirror an operation into the notification centre (docs/NOTIFICATIONS.md §2.3). Called after
+	 * each status, phase and item write; never fails the operation.
+	 */
+	private mirror(id: string): void {
+		const inbox = this.ctx.inbox;
+		if (!inbox) return;
+		try {
+			const row = this.row(id);
+			const info = operationActions[row.action];
+			const count = row.total || this.params(row).targets?.length || 0;
+			const title =
+				row.action === 'prune'
+					? row.org_id
+						? 'Prune unused resources'
+						: 'Prune unused resources across the platform'
+					: row.action === 'blueprint.apply'
+						? 'Apply a blueprint'
+						: `${info?.verb ?? 'Run'} ${count} ${count === 1 ? 'project' : 'projects'}`;
+			const status =
+				row.status === 'planning' || row.status === 'applying'
+					? 'running'
+					: row.status === 'planned'
+						? 'waiting'
+						: row.status === 'expired'
+							? 'cancelled'
+							: row.status;
+			// A plan that was looked at and dropped, or left to expire, is not news.
+			const dropped = (row.status === 'cancelled' || row.status === 'expired') && row.done === 0 && row.failed === 0;
+			const settings = row.kind === 'prune' || row.action === 'blueprint.apply';
+			inbox.activities.track({
+				source: 'operation',
+				sourceId: row.id,
+				kind: row.action,
+				title,
+				orgId: row.org_id,
+				visibility: row.org_id ? 'org' : 'platform',
+				status,
+				message:
+					row.status === 'planned'
+						? 'The plan is ready for review.'
+						: row.status === 'expired'
+							? 'The plan expired before it was applied.'
+							: (row.phase ?? (row.status === 'planning' ? 'Planning' : null)),
+				progress: row.status === 'applying' || isTerminalOperation(row.status) ? { done: row.done, total: row.total, failed: row.failed } : null,
+				actor: { type: row.actor_type === 'user' ? 'user' : row.actor_type, id: row.actor_id, name: null },
+				href: settings ? `/settings/maintenance/operations/${row.id}` : null,
+				cancellable: !isTerminalOperation(row.status),
+				error: row.status === 'failed' ? (row.phase ?? 'Every item failed.') : null,
+				notify: dropped ? 'never' : 'default',
+			});
+		} catch (error) {
+			console.error('[operations] mirror', (error as Error).message);
+		}
+	}
+
+	/** Let the notification centre cancel operations. */
+	registerActivitySource(): void {
+		this.ctx.inbox?.activities.registerSource('operation', {
+			cancel: (principal, id) => {
+				this.cancel(principal, id);
+			},
+			refresh: (id) => this.mirror(id),
+		});
 	}
 
 	private view(row: OperationRow): OperationView {

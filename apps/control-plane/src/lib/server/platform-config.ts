@@ -202,6 +202,12 @@ export function applyPlatformEnvSync(change: {
 }
 
 /** Validate (same rules as the helper) and queue a request. Returns its id. Throws on bad input. */
+/**
+ * Called after every platform-config request is written (the notification centre mirrors it as an
+ * activity, docs/NOTIFICATIONS.md §5.3). Hooks, not an import, because `core` imports this module.
+ */
+export const configRequestHooks: Array<(principal: Principal, id: string, action: string, section: string | null) => void> = [];
+
 export function submitConfigRequest(principal: Principal, body: RequestBody): string {
 	const id = `cfg_${randomUUID().replace(/-/g, '').slice(0, 24)}`;
 	const parsed = parsePlatformConfigRequest({
@@ -212,6 +218,14 @@ export function submitConfigRequest(principal: Principal, body: RequestBody): st
 	});
 	if (!parsed.ok) throw new Error(parsed.error);
 	writeRequest(parsed.request);
+	const section = (parsed.request as { section?: string }).section ?? null;
+	for (const hook of configRequestHooks) {
+		try {
+			hook(principal, id, parsed.request.action, section);
+		} catch (error) {
+			console.error('[platform-config] request hook failed:', (error as Error).message);
+		}
+	}
 	return id;
 }
 

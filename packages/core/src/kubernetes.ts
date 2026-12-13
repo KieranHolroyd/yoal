@@ -136,6 +136,19 @@ const STATUS_STALE_MS = 5 * 60_000;
  * machines only through activation; access is Yoal-issued tokens mapped to in-cluster groups (K8,
  * K9); public paths are Caddy routes to loopback listeners (K7, K11, D56).
  */
+/** A component request a node has not answered for this long fails its activity (D315). */
+export const COMPONENT_REQUEST_TIMEOUT_MS = 30 * 60_000;
+/** A restart whose machines have not all come back by then fails its activity (D315). */
+export const RESTART_ACTIVITY_TIMEOUT_MS = 20 * 60_000;
+
+/** A restart in progress: which machines fetched their new activation, and which reported running since. */
+interface RestartProgress {
+	sourceId: string;
+	requestedAt: number;
+	activated: Record<string, number>;
+	confirmed: string[];
+}
+
 export class KubernetesService {
 	constructor(private readonly ctx: CoreContext) {}
 
@@ -245,7 +258,25 @@ export class KubernetesService {
 				throw new ConflictError(`Node "${node.name}" still runs ${machines.length} Kubernetes machine(s). Delete their clusters first.`);
 		}
 		const request = { id: newId('kcr_'), action, purge, requestedAt: this.ctx.now() };
+		// A newer request replaces an unanswered one; its activity ends as cancelled.
+		const previous = this.setting<KubernetesComponentRequest & { requestedAt: number }>(`kubernetes.component.request.${nodeId}`);
+		if (previous)
+			this.ctx.inbox?.activities.update('kubernetes', previous.id, { status: 'cancelled', message: 'Replaced by a newer request.' });
 		this.putSetting(`kubernetes.component.request.${nodeId}`, request);
+		// One `kubernetes` activity per request, finished by the node's result (D315).
+		this.ctx.inbox?.activities.track({
+			source: 'kubernetes',
+			sourceId: request.id,
+			kind: `kubernetes.component.${action}`,
+			title: `${action === 'install' ? 'Install' : purge ? 'Remove and purge' : 'Remove'} Kubernetes on ${node.name}`,
+			orgId: null,
+			visibility: 'platform',
+			status: 'queued',
+			message: 'Waiting for the node to pick it up…',
+			subject: { kind: 'node', id: nodeId, label: node.name },
+			actor: { type: 'user', id: principal.userId },
+			href: '/settings/kubernetes',
+		});
 		this.ctx.audit.record({
 			principal,
 			action: `kubernetes.component.${action}`,
@@ -260,7 +291,13 @@ export class KubernetesService {
 
 	componentRequestForNode(nodeId: string): KubernetesComponentRequest | null {
 		const request = this.setting<KubernetesComponentRequest & { requestedAt: number }>(`kubernetes.component.request.${nodeId}`);
-		return request ? { id: request.id, action: request.action, purge: request.purge } : null;
+		if (!request) return null;
+		// Handed to the node on its heartbeat: the helper runs it in the background now.
+		this.ctx.inbox?.activities.update('kubernetes', request.id, {
+			status: 'running',
+			message: request.action === 'install' ? 'Installing on the node…' : 'Removing from the node…',
+		});
+		return { id: request.id, action: request.action, purge: request.purge };
 	}
 
 	/** The component report from a heartbeat (absent = not installed). */
@@ -280,6 +317,11 @@ export class KubernetesService {
 		if (!request || request.id !== result.id) return;
 		this.deleteSetting(key);
 		this.putSetting(`kubernetes.component.result.${nodeId}`, { ...result, action: request.action, at: this.ctx.now() });
+		this.ctx.inbox?.activities.update('kubernetes', request.id, {
+			status: result.ok ? 'succeeded' : 'failed',
+			message: result.ok ? (result.message ?? (request.action === 'install' ? 'Installed.' : 'Removed.')) : null,
+			error: result.ok ? null : (result.message ?? 'The node reported a failure.'),
+		});
 		this.ctx.projects.bump();
 	}
 
@@ -409,6 +451,7 @@ export class KubernetesService {
 			},
 			result: 'ok',
 		});
+		this.trackStart(principal, id, principal.orgId, input.name, `Create Kubernetes cluster ${input.name}`);
 		this.ctx.projects.bump(principal.orgId);
 		return this.toView(this.requireRow(principal, input.name));
 	}
@@ -746,6 +789,8 @@ export class KubernetesService {
 			.where(eq(k8sClusters.id, row.id))
 			.run();
 		this.systemLog(row.id, row.orgId, row.nodeId, 'Cluster deleted; machines stop. Restore it before the trash window ends to keep its data.');
+		this.finishStart(row.id, 'cancelled', 'The cluster was deleted before it started.');
+		this.finishRestart(row.id, 'cancelled', 'The cluster was deleted during the restart.');
 		this.ctx.audit.record({
 			principal,
 			action: 'kubernetes.delete',
@@ -781,6 +826,7 @@ export class KubernetesService {
 			args: { name },
 			result: 'ok',
 		});
+		this.trackStart(principal, row.id, row.orgId, name, `Restore Kubernetes cluster ${name} from the trash`);
 		this.ctx.projects.bump(principal.orgId);
 		return this.toView(this.requireRow(principal, name));
 	}
@@ -841,6 +887,7 @@ export class KubernetesService {
 			.where(eq(k8sClusters.id, row.id))
 			.run();
 		this.systemLog(row.id, row.orgId, row.nodeId, 'Restart requested; every machine restarts, and its pods with it.');
+		this.trackRestart(principal, row);
 		this.ctx.audit.record({
 			principal,
 			action: 'kubernetes.restart',
@@ -1253,6 +1300,7 @@ export class KubernetesService {
 		if (machine.nodeId !== nodeId) throw new CoreError('forbidden', 'This machine is placed on another node.', 403);
 		const cluster = this.clusterById(machine.clusterId);
 		if (!cluster || cluster.deletedAt) throw new NotFoundError('Kubernetes cluster');
+		this.noteRestartActivation(cluster, machine.id);
 		return {
 			workloadId: machine.id,
 			activationVersion: this.activationVersion(cluster, machine),
@@ -1283,6 +1331,7 @@ export class KubernetesService {
 			const machine = this.machineById(report.id);
 			if (!machine || machine.nodeId !== nodeId || machine.removedAt) continue;
 			const status: KubernetesStatus = report.status === 'running' && report.restarts >= RESTART_LIMIT ? 'failed' : report.status;
+			this.noteRestartReport(machine.clusterId, machine.id, status);
 			if (status !== machine.status || report.restarts !== machine.restarts) {
 				this.ctx.db
 					.update(k8sMachines)
@@ -1580,6 +1629,7 @@ export class KubernetesService {
 			args: { name: input.name, backup: backup.id, from: backup.clusterName },
 			result: 'ok',
 		});
+		this.trackStart(principal, id, principal.orgId, input.name, `Restore ${backup.clusterName} into Kubernetes cluster ${input.name}`);
 		this.ctx.projects.bump(principal.orgId);
 		return this.toView(this.requireRow(principal, input.name));
 	}
@@ -1766,6 +1816,137 @@ export class KubernetesService {
 			.where(eq(k8sClusters.id, cluster.id))
 			.run();
 		this.systemLog(cluster.id, cluster.orgId, cluster.nodeId, `Restore failed: ${reason}`);
+		this.finishStart(cluster.id, 'failed', `Restore failed: ${reason}`);
+	}
+
+	/** A cluster starting (create, restore): one `kubernetes` activity until it first runs (D315). */
+	private trackStart(principal: Principal, clusterId: string, orgId: string, name: string, title: string): void {
+		this.ctx.inbox?.activities.track({
+			source: 'kubernetes',
+			sourceId: `${clusterId}:start:${this.ctx.now()}`,
+			kind: 'kubernetes.start',
+			title,
+			orgId,
+			visibility: 'org',
+			status: 'running',
+			message: 'Starting machines…',
+			subject: { kind: 'kubernetes', id: clusterId, label: name },
+			actor: { type: 'user', id: principal.userId },
+			href: `/kubernetes/${encodeURIComponent(name)}`,
+		});
+	}
+
+	/** Finish a cluster's open start activity; nothing happens when none is open. */
+	private finishStart(clusterId: string, status: 'succeeded' | 'failed' | 'cancelled', message: string): void {
+		const inbox = this.ctx.inbox;
+		if (!inbox) return;
+		for (const open of inbox.activities.openFor('kubernetes')) {
+			if (!open.sourceId.startsWith(`${clusterId}:start:`)) continue;
+			inbox.activities.update('kubernetes', open.sourceId, {
+				status,
+				message: status === 'failed' ? null : message,
+				error: status === 'failed' ? message : null,
+			});
+		}
+	}
+
+	/**
+	 * A restart (D315): one `kubernetes` activity, done once every live machine fetched its new
+	 * activation (the restart generation is in its version, so the agent restarts it) and then
+	 * reported running. Progress lives in `kubernetes.restart.<clusterId>` until it finishes.
+	 */
+	private trackRestart(principal: Principal, row: KubernetesClusterRow): void {
+		const inbox = this.ctx.inbox;
+		if (!inbox) return;
+		this.finishRestart(row.id, 'cancelled', 'Replaced by a newer restart.');
+		const sourceId = `${row.id}:restart:${this.ctx.now()}`;
+		const machines = this.liveMachines(row.id).length;
+		this.putSetting(`kubernetes.restart.${row.id}`, { sourceId, requestedAt: this.ctx.now(), activated: {}, confirmed: [] } satisfies RestartProgress);
+		inbox.activities.track({
+			source: 'kubernetes',
+			sourceId,
+			kind: 'kubernetes.restart',
+			title: `Restart Kubernetes cluster ${row.name}`,
+			orgId: row.orgId,
+			visibility: 'org',
+			status: 'running',
+			message: 'Waiting for the nodes to restart the machines…',
+			progress: { done: 0, total: machines },
+			subject: { kind: 'kubernetes', id: row.id, label: row.name },
+			actor: principal.userId ? { type: 'user', id: principal.userId } : { type: 'system' },
+			href: `/kubernetes/${encodeURIComponent(row.name)}`,
+		});
+	}
+
+	private noteRestartActivation(cluster: KubernetesClusterRow, machineId: string): void {
+		const progress = this.setting<RestartProgress>(`kubernetes.restart.${cluster.id}`);
+		if (!progress || progress.activated[machineId]) return;
+		progress.activated[machineId] = this.ctx.now();
+		this.putSetting(`kubernetes.restart.${cluster.id}`, progress);
+		this.ctx.inbox?.activities.update('kubernetes', progress.sourceId, { message: 'Restarting machines…' });
+	}
+
+	private noteRestartReport(clusterId: string, machineId: string, status: KubernetesStatus): void {
+		const progress = this.setting<RestartProgress>(`kubernetes.restart.${clusterId}`);
+		// Only a report after the machine fetched its new activation counts.
+		if (!progress || !progress.activated[machineId] || progress.confirmed.includes(machineId)) return;
+		if (status === 'failed') {
+			this.finishRestart(clusterId, 'failed', 'A machine failed after the restart.');
+			return;
+		}
+		if (status !== 'running') return;
+		progress.confirmed.push(machineId);
+		const live = this.liveMachines(clusterId).map((machine) => machine.id);
+		const done = live.filter((id) => progress.confirmed.includes(id)).length;
+		if (done >= live.length) {
+			const cluster = this.clusterById(clusterId);
+			this.finishRestart(clusterId, 'succeeded', `${cluster?.name ?? 'The cluster'} restarted; every machine is running.`, live.length);
+			return;
+		}
+		this.putSetting(`kubernetes.restart.${clusterId}`, progress);
+		this.ctx.inbox?.activities.update('kubernetes', progress.sourceId, { progress: { done, total: live.length } });
+	}
+
+	private finishRestart(clusterId: string, status: 'succeeded' | 'failed' | 'cancelled', message: string, total?: number): void {
+		const key = `kubernetes.restart.${clusterId}`;
+		const progress = this.setting<RestartProgress>(key);
+		if (!progress) return;
+		this.deleteSetting(key);
+		this.ctx.inbox?.activities.update('kubernetes', progress.sourceId, {
+			status,
+			message: status === 'failed' ? null : message,
+			error: status === 'failed' ? message : null,
+			...(total !== undefined ? { progress: { done: total, total } } : {}),
+		});
+	}
+
+	/** Component requests a node never answered, and restarts that never finished (D315). */
+	private expireActivities(): void {
+		const now = this.ctx.now();
+		const rows = this.ctx.sqlite
+			.query<{ key: string; value: string }, []>(
+				"SELECT key, value FROM settings WHERE key LIKE 'kubernetes.component.request.%' OR key LIKE 'kubernetes.restart.%'",
+			)
+			.all();
+		for (const row of rows) {
+			if (row.key.startsWith('kubernetes.restart.')) {
+				const progress = parseJson<RestartProgress | null>(row.value, null);
+				if (progress && now - progress.requestedAt > RESTART_ACTIVITY_TIMEOUT_MS)
+					this.finishRestart(
+						row.key.slice('kubernetes.restart.'.length),
+						'failed',
+						`Not every machine came back within ${RESTART_ACTIVITY_TIMEOUT_MS / 60_000} min. Check the cluster's logs and its nodes.`,
+					);
+				continue;
+			}
+			const request = parseJson<(KubernetesComponentRequest & { requestedAt: number }) | null>(row.value, null);
+			if (!request || now - request.requestedAt <= COMPONENT_REQUEST_TIMEOUT_MS) continue;
+			// The request stays on the node: an agent that comes back late still runs it and reports.
+			this.ctx.inbox?.activities.update('kubernetes', request.id, {
+				status: 'failed',
+				error: `The node did not answer within ${COMPONENT_REQUEST_TIMEOUT_MS / 60_000} min. Check its agent (journalctl -u yoal-agent).`,
+			});
+		}
 	}
 
 	private backupView(backup: typeof k8sBackups.$inferSelect): KubernetesBackupView {
@@ -1801,6 +1982,7 @@ export class KubernetesService {
 	 * - HA: once the first server runs on etcd, the missing servers are added one by one.
 	 */
 	rolloutTick(): void {
+		this.expireActivities();
 		const now = this.ctx.now();
 		for (const cluster of this.ctx.db.select().from(k8sClusters).where(isNull(k8sClusters.deletedAt)).all()) {
 			if (cluster.restoreBackupId) continue;
@@ -2588,6 +2770,8 @@ export class KubernetesService {
 			.set({ status, message, updatedAt: this.ctx.now() })
 			.where(eq(k8sClusters.id, clusterId))
 			.run();
+		if (status === 'running' || status === 'degraded') this.finishStart(clusterId, 'succeeded', `${cluster.name} is running.`);
+		else if (status === 'failed') this.finishStart(clusterId, 'failed', message ?? `${cluster.name} failed to start.`);
 	}
 
 	private systemLog(clusterId: string, orgId: string, nodeId: string, message: string): void {

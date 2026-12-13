@@ -104,3 +104,42 @@ describe('node removal', () => {
 		expect(core.audit.list({ principal: admin, limit: 5, action: 'node.remove' }).map((entry) => entry.resourceId)).toContain(gone.nodeId);
 	});
 });
+
+describe('join activities (D315)', () => {
+	const activityFor = (tokenId: string) =>
+		opened.sqlite
+			.query<{ status: string; message: string | null; error: string | null; subject_id: string | null }, [string]>(
+				"SELECT status, message, error, subject_id FROM activities WHERE source = 'node-join' AND source_id = ?",
+			)
+			.get(tokenId);
+	const latestTokenId = () =>
+		opened.sqlite.query<{ id: string }, []>('SELECT id FROM node_join_tokens ORDER BY rowid DESC LIMIT 1').get()!.id;
+
+	test('a join command waits, the join runs, and the first heartbeat finishes it', () => {
+		const { token } = core.nodes.createJoinToken(admin, 'newbox');
+		const tokenId = latestTokenId();
+		expect(activityFor(tokenId)).toMatchObject({ status: 'waiting', subject_id: null });
+
+		const joined = core.nodes.join({ token, name: 'newbox' });
+		expect(activityFor(tokenId)).toMatchObject({ status: 'running', subject_id: joined.nodeId });
+
+		core.nodes.heartbeat(joined.token, {
+			nodeId: joined.nodeId,
+			agentVersion: '0.1.0',
+			actualStateVersion: 1,
+			status: 'online',
+			caddyOk: true,
+			releases: [],
+			capabilities: [],
+		});
+		expect(activityFor(tokenId)).toMatchObject({ status: 'succeeded', message: 'newbox joined and checked in.' });
+	});
+
+	test('a join command nobody runs fails when it expires', () => {
+		core.nodes.createJoinToken(admin, 'never');
+		const tokenId = latestTokenId();
+		opened.sqlite.run('UPDATE node_join_tokens SET expires_at = ? WHERE id = ?', [clock - 1, tokenId]);
+		core.nodes.markStale();
+		expect(activityFor(tokenId)).toMatchObject({ status: 'failed', error: expect.stringContaining('expired') });
+	});
+});

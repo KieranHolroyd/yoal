@@ -8,7 +8,6 @@
 	import BookOpenIcon from '@lucide/svelte/icons/book-open';
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
 	import ChartAreaIcon from '@lucide/svelte/icons/chart-area';
-	import CircleArrowUpIcon from '@lucide/svelte/icons/circle-arrow-up';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import CylinderIcon from '@lucide/svelte/icons/cylinder';
 	import DatabaseIcon from '@lucide/svelte/icons/database';
@@ -19,14 +18,12 @@
 	import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
 	import WaypointsIcon from '@lucide/svelte/icons/waypoints';
 	import PackageIcon from '@lucide/svelte/icons/package';
-	import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
 	import LogOutIcon from '@lucide/svelte/icons/log-out';
 	import LogsIcon from '@lucide/svelte/icons/logs';
 	import RocketIcon from '@lucide/svelte/icons/rocket';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
-	import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
 	import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
 	import ShipWheelIcon from '@lucide/svelte/icons/ship-wheel';
 	import SparklesIcon from '@lucide/svelte/icons/sparkles';
@@ -40,13 +37,16 @@
 	import Logo from '#lib/components/yoal/Logo.svelte';
 	import OrgSwitcher from '#lib/components/yoal/OrgSwitcher.svelte';
 	import ThemeToggle from '#lib/components/yoal/ThemeToggle.svelte';
-	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import * as Breadcrumb from '#lib/components/ui/breadcrumb/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
+	import AttentionBanner from '#lib/inbox/AttentionBanner.svelte';
+	import InboxButton from '#lib/inbox/InboxButton.svelte';
+	import NotificationCenter from '#lib/inbox/NotificationCenter.svelte';
+	import { inbox } from '#lib/inbox/store.svelte.js';
 	import { createDashboardQueryClient } from '#lib/query.js';
 	import { lockStepUp } from '#lib/verify.svelte.js';
 	import type { LayoutProps } from './$types';
@@ -75,6 +75,10 @@
 		() => queryClient
 	);
 	const firing = $derived(alertsOverview.data?.counts.firing ?? 0);
+	/** Changes to review since the last visit to What's new: the inbox notice carries it (D315). */
+	const whatsNewCount = $derived(
+		inbox.notices.find((notice) => notice.id === 'whats-new')?.count ?? 0
+	);
 
 	type NavItem = {
 		label: string;
@@ -272,6 +276,15 @@
 	type CrumbRoute = NavItem['href'] | '/(dashboard)/new';
 
 	let signingOut = $state(false);
+
+	/**
+	 * The notification centre (docs/NOTIFICATIONS.md §8): one live stream per tab for the bell,
+	 * the banner strip, live toasts and every page that follows a job.
+	 */
+	$effect(() => {
+		inbox.start();
+		return () => inbox.stop();
+	});
 
 	/**
 	 * Inside an area (Settings, a project, a database…) the sidebar swaps the main navigation for
@@ -505,16 +518,6 @@
 													{data.errorCount}<span class="sr-only"> unresolved errors</span>
 												</Sidebar.MenuBadge>
 											{/if}
-											{#if item.path === '/settings'}
-												{#await data.updateAvailable then update}
-													{#if update}
-														<Sidebar.MenuBadge title={`Yoal ${update.latest} is available`}>
-															<span class="size-2 rounded-full bg-brand"></span>
-															<span class="sr-only">Update available</span>
-														</Sidebar.MenuBadge>
-													{/if}
-												{/await}
-											{/if}
 										</Sidebar.MenuItem>
 									{/each}
 								</Sidebar.Menu>
@@ -565,15 +568,15 @@
 								<SettingsIcon />
 								Organisation
 							</DropdownMenu.Item>
-							{#if data.whatsNew}
+							{#if data.can.administerPlatform}
 								<DropdownMenu.Item onSelect={() => goto(resolve('/(dashboard)/whats-new'))}>
 									<SparklesIcon />
 									<span class="flex-1">What’s new</span>
-									{#if data.whatsNew.pending > 0}
+									{#if whatsNewCount > 0}
 										<span
 											class="rounded-full bg-primary px-1.5 text-[11px] font-semibold text-primary-foreground"
 										>
-											{data.whatsNew.pending}
+											{whatsNewCount}
 										</span>
 									{/if}
 								</DropdownMenu.Item>
@@ -642,19 +645,6 @@
 					canCreate={data.canCreateOrg}
 					platformAdmin={data.can.manageOrgs}
 				/>
-				{#await data.updateAvailable then update}
-					{#if update}
-						<Badge
-							href={resolve('/(dashboard)/settings/updates')}
-							variant="brand"
-							title={`Running ${update.current}. Open Settings › Updates to install ${update.latest}.`}
-						>
-							<CircleArrowUpIcon />
-							<span>Update available</span>
-							<span class="hidden font-mono sm:inline">{update.latest}</span>
-						</Badge>
-					{/if}
-				{/await}
 				<Badge
 					variant="outline"
 					class="hidden font-mono font-normal text-muted-foreground sm:inline-flex"
@@ -665,87 +655,15 @@
 				{#if data.features.cloudShell}
 					<CloudShellButton />
 				{/if}
+				<InboxButton />
 			</div>
 		</header>
 
-		{#if data.whatsNew && data.whatsNew.pending > 0 && !page.url.pathname.startsWith('/whats-new')}
-			<div class="px-4 pt-6 md:px-8">
-				<Alert.Root class="mx-auto max-w-[1320px]">
-					<SparklesIcon />
-					<Alert.Title>What’s new in Yoal {data.whatsNew.currentVersion}</Alert.Title>
-					<Alert.Description>
-						{data.whatsNew.pending}
-						{data.whatsNew.pending === 1 ? 'change' : 'changes'} since you last reviewed.
-						{#if data.whatsNew.attention > 0}
-							{data.whatsNew.attention === 1
-								? 'One of them needs your decision'
-								: `${data.whatsNew.attention} of them need your decision`} before it applies.
-						{/if}
-						<a
-							class="font-medium underline underline-offset-4"
-							href={resolve('/(dashboard)/whats-new')}>Review what’s new</a
-						>
-					</Alert.Description>
-				</Alert.Root>
-			</div>
-		{/if}
-
-		{#if data.storageOnboarding === 'pending' && !page.url.pathname.startsWith('/settings/storage')}
-			<div class="px-4 pt-6 md:px-8">
-				<Alert.Root class="mx-auto max-w-[1320px]">
-					<HardDriveIcon />
-					<Alert.Title>Set up storage</Alert.Title>
-					<Alert.Description>
-						Choose where databases, object storage, app volumes and builds live before you deploy:
-						pool your disks and network shares, or keep everything on each node's system disk.
-						<a
-							class="font-medium underline underline-offset-4"
-							href="{resolve('/(dashboard)/settings/storage')}?onboarding=1">Open storage setup</a
-						>
-					</Alert.Description>
-				</Alert.Root>
-			</div>
-		{/if}
-
-		{#if data.sharedDomain}
-			<div class="px-4 pt-6 md:px-8">
-				<Alert.Root variant="warning" class="mx-auto max-w-[1320px]">
-					<ShieldAlertIcon />
-					<Alert.Title>Shared-domain mode</Alert.Title>
-					<Alert.Description>
-						Deployed sites are served from <code class="font-mono">{data.contentDomain}</code>, the
-						same domain as this dashboard. Move content to a separate domain before using this with
-						untrusted sites (D19).
-					</Alert.Description>
-				</Alert.Root>
-			</div>
-		{/if}
-
-		{#if data.orgState.status === 'suspended' || data.orgState.status === 'deleting'}
-			<!-- docs/ORGANISATIONS.md O8/O10: the org is read-only, its sites and apps are stopped. -->
-			<div class="px-4 pt-6 md:px-8">
-				<Alert.Root variant="warning" class="mx-auto max-w-[1320px]">
-					<ShieldAlertIcon />
-					{#if data.orgState.status === 'deleting'}
-						<Alert.Title>{data.org.name} is scheduled for deletion</Alert.Title>
-						<Alert.Description>
-							It is read-only and its sites and apps are stopped. Everything is deleted for good
-							{#if data.orgState.purgeAt}on {new Date(data.orgState.purgeAt).toLocaleString()}{/if}.
-							An owner can cancel this in
-							<a class="underline" href={resolve('/(dashboard)/settings')}>Settings → General</a>.
-						</Alert.Description>
-					{:else}
-						<Alert.Title>{data.org.name} is suspended</Alert.Title>
-						<Alert.Description>
-							The platform operator suspended this organisation{#if data.orgState.suspendedReason}:
-								“{data.orgState.suspendedReason}”{/if}. It is read-only, and its sites and apps are
-							stopped until it is unsuspended. Your data is kept, and you can still export your
-							configuration.
-						</Alert.Description>
-					{/if}
-				</Alert.Root>
-			</div>
-		{/if}
+		<!-- Conditions that change how the whole dashboard behaves (an org suspended); everything
+		     else that used to be a banner is a notice in the bell (docs/NOTIFICATIONS.md §4). -->
+		{#await data.notices then initial}
+			<AttentionBanner {initial} class="px-4 pt-6 md:px-8" />
+		{/await}
 
 		<main class="mx-auto w-full max-w-[1320px] flex-1 px-4 py-6 md:px-8 md:py-8">
 			<QueryClientProvider client={queryClient}>
@@ -768,6 +686,8 @@
 			</QueryClientProvider>
 		{/if}
 	</Sidebar.Inset>
+
+	<NotificationCenter />
 
 	{#if data.assistant.enabled}
 		<AssistantLauncher status={data.assistant} userId={data.user.id} />

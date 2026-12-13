@@ -2,7 +2,7 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { browser } from '$app/env';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import ArrowUpRightIcon from '@lucide/svelte/icons/arrow-up-right';
 	import AlertTriangleIcon from '@lucide/svelte/icons/triangle-alert';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';

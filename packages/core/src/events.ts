@@ -11,6 +11,7 @@ import {
 	type EventRuleUpdate,
 	type EventRuleView,
 	type EventSource,
+	type NotificationInput,
 	type PlatformEventBody,
 	type StorageEventBody,
 } from '@yoal/contracts';
@@ -280,10 +281,37 @@ export class EventService {
 	/** An alert rule notified (firing or resolved). Same payload the notifiers receive. */
 	emitAlert(orgId: string, ruleId: string, status: 'firing' | 'resolved', data: Record<string, unknown>): void {
 		this.emitPlatform(orgId, 'alerts', status, data, (filter) => !filter.alertRule || filter.alertRule === ruleId);
+		const severity = String(data.severity ?? 'warning');
+		this.#notify({
+			topic: status === 'firing' ? 'alert.firing' : 'alert.resolved',
+			severity: status === 'resolved' ? 'success' : severity === 'critical' ? 'critical' : severity === 'info' ? 'info' : 'warning',
+			title: status === 'firing' ? `Firing: ${text(data.rule) ?? text(data.title) ?? 'an alert rule'}` : `Resolved: ${text(data.rule) ?? text(data.title) ?? 'an alert rule'}`,
+			body: text(data.detail),
+			audience: { type: 'org', orgId, permission: 'alert:read' },
+			orgId,
+			href: `/alerts/rules/${encodeURIComponent(ruleId)}`,
+			subject: { kind: 'alert-rule', id: ruleId, label: text(data.rule) ?? undefined },
+			// Firing then resolved for the same rule fold into one line per state.
+			groupKey: `alert:${ruleId}:${status}`,
+		});
 	}
 
 	emitDeployment(orgId: string, projectId: string, event: 'created' | 'promoted' | 'failed', data: Record<string, unknown>): void {
 		this.emitPlatform(orgId, 'deployments', event, data, (filter) => !filter.projectId || filter.projectId === projectId);
+		// Build failures reach people through the build's activity (BuildService.mirror broadcasts
+		// `deployment.failed`); a production promotion is announced here.
+		if (event === 'promoted' && data.production) {
+			const project = text(data.project) ?? projectId;
+			this.#notify({
+				topic: 'deployment.promoted',
+				severity: data.rollback ? 'warning' : 'success',
+				title: data.rollback ? `${project} rolled back to ${text(data.shortId) ?? 'an earlier deployment'}` : `${project} is live: ${text(data.shortId) ?? 'new deployment'}`,
+				audience: { type: 'org', orgId, permission: 'deployment:read' },
+				orgId,
+				href: `/projects/${encodeURIComponent(project)}`,
+				subject: { kind: 'project', id: projectId, label: project },
+			});
+		}
 	}
 
 	/** A push to the platform registry (docs/REGISTRY.md §5.3); `data` names repository, tag and digest. */
@@ -293,6 +321,19 @@ export class EventService {
 
 	emitBackup(orgId: string, databaseId: string, event: 'completed' | 'failed', data: Record<string, unknown>): void {
 		this.emitPlatform(orgId, 'database-backups', event, data, (filter) => !filter.databaseId || filter.databaseId === databaseId);
+		if (event !== 'failed') return;
+		const database = text(data.database) ?? databaseId;
+		this.#notify({
+			topic: 'backup.failed',
+			severity: 'critical',
+			title: `Backup of ${database} failed`,
+			body: text(data.error),
+			audience: { type: 'org', orgId, permission: 'database:read' },
+			orgId,
+			href: `/databases/${encodeURIComponent(database)}?tab=backups`,
+			subject: { kind: 'database', id: databaseId, label: database },
+			groupKey: `backup.failed:${databaseId}`,
+		});
 	}
 
 	/**
@@ -312,6 +353,24 @@ export class EventService {
 	/** A cron schedule's outcome (docs/CRON.md §6). `data` names the schedule and run, never bodies. */
 	emitCron(orgId: string, scheduleId: string, event: 'run-failed' | 'run-recovered' | 'schedule-paused', data: Record<string, unknown>): void {
 		this.emitPlatform(orgId, 'cron', event, data, (filter) => !filter.scheduleId || filter.scheduleId === scheduleId);
+		const schedule = text(data.schedule) ?? scheduleId;
+		const href = `/cron/${encodeURIComponent(schedule)}`;
+		const audience = { type: 'org', orgId, permission: 'cron:read' } as const;
+		const subject = { kind: 'cron', id: scheduleId, label: schedule };
+		if (event === 'run-failed')
+			this.#notify({ topic: 'cron.failed', severity: 'warning', title: `Scheduled job ${schedule} failed`, body: text(data.error), audience, orgId, href, subject, groupKey: `cron.failed:${scheduleId}` });
+		else if (event === 'schedule-paused')
+			this.#notify({ topic: 'cron.failed', severity: 'critical', title: `Scheduled job ${schedule} was paused`, body: text(data.reason), audience, orgId, href, subject });
+		else this.#notify({ topic: 'cron.failed', severity: 'success', title: `Scheduled job ${schedule} recovered`, audience, orgId, href, subject, groupKey: `cron.recovered:${scheduleId}` });
+	}
+
+	/** Hand an event to the notification centre (docs/NOTIFICATIONS.md §3.5); never throws. */
+	#notify(input: NotificationInput): void {
+		try {
+			this.ctx.inbox?.notifications.publish(input);
+		} catch (error) {
+			console.error('[events] notification failed:', (error as Error).message);
+		}
 	}
 
 	/**
@@ -685,4 +744,9 @@ export function decodeS3Key(raw: string): string {
 	} catch {
 		return raw;
 	}
+}
+
+/** A non-empty string field from an event payload, or null. */
+function text(value: unknown): string | null {
+	return typeof value === 'string' && value.trim() ? value.trim().slice(0, 500) : null;
 }

@@ -774,7 +774,7 @@ export class GovernanceService {
 				principal.orgId,
 				this.#approverIds(principal.orgId, scope, principal.userId) ?? [],
 			),
-		});
+		}, { orgId: principal.orgId, userIds: this.#approverIds(principal.orgId, scope, principal.userId) ?? [] });
 		return this.#requestView(
 			{
 				id,
@@ -862,7 +862,7 @@ export class GovernanceService {
 			severity: 'info',
 			url: this.#url(`/iam/access/${row.id}`),
 			recipients: this.#emailsFor(principal.orgId, [row.requester_id]),
-		});
+		}, { orgId: principal.orgId, userIds: [row.requester_id] });
 		return this.#requestFor(principal, row.id);
 	}
 
@@ -902,7 +902,7 @@ export class GovernanceService {
 			severity: 'warning',
 			url: this.#url(`/iam/access/${row.id}`),
 			recipients: this.#emailsFor(principal.orgId, [row.requester_id]),
-		});
+		}, { orgId: principal.orgId, userIds: [row.requester_id] });
 		return this.#requestFor(principal, row.id);
 	}
 
@@ -1124,7 +1124,7 @@ export class GovernanceService {
 					severity: review.default_decision === 'revoke' ? 'warning' : 'info',
 					url: this.#url(`/iam/reviews/${review.id}`),
 					recipients: this.#emailsFor(review.org_id, [reviewer]),
-				});
+				}, { orgId: review.org_id, userIds: [reviewer] });
 			} catch (error) {
 				console.error(`[maintenance] access review ${review.id} could not be completed:`, error);
 			}
@@ -1324,7 +1324,7 @@ export class GovernanceService {
 			severity: 'info',
 			url: this.#url(`/iam/reviews/${id}`),
 			recipients: this.#emailsFor(principal.orgId, [reviewer]),
-		});
+		}, { orgId: principal.orgId, userIds: [reviewer] });
 		return this.#reviewFor(principal, id);
 	}
 
@@ -1475,10 +1475,28 @@ export class GovernanceService {
 	 * as plain `AlertMessage`s. Nothing here is a system alert, nothing is stored in alert history,
 	 * and the payload never includes a key, token or hash.
 	 */
-	#notify(notification: IamNotification): void {
+	#notify(notification: IamNotification, people?: { orgId: string; userIds: readonly string[] }): void {
 		void notifyIam(this.ctx.notifiers, notification).catch((error: unknown) =>
 			console.error('[iam] notification failed:', error),
 		);
+		// The same message in each person's notification centre (docs/NOTIFICATIONS.md §3.5);
+		// `access.request` is a required topic, so it cannot be muted in app.
+		for (const userId of new Set(people?.userIds ?? [])) {
+			try {
+				this.ctx.inbox?.notifications.publish({
+					topic: 'access.request',
+					severity: notification.severity === 'critical' ? 'critical' : notification.severity === 'warning' ? 'warning' : 'info',
+					title: notification.title,
+					body: notification.detail,
+					audience: { type: 'user', userId },
+					orgId: people!.orgId,
+					href: '/settings/access',
+					groupKey: notification.key,
+				});
+			} catch (error) {
+				console.error('[iam] in-app notification failed:', error);
+			}
+		}
 	}
 
 	#url(path: string): string {

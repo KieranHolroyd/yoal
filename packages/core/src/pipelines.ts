@@ -130,6 +130,19 @@ export class PipelineService {
 		this.engine = new PipelineEngine(ctx);
 	}
 
+	/** Cancel and refresh for `pipeline` activities; the source id is `<runId>:<attempt>`. */
+	registerActivitySource(): void {
+		const runOf = (sourceId: string) => sourceId.slice(0, sourceId.lastIndexOf(':'));
+		this.ctx.inbox?.activities.registerSource('pipeline', {
+			cancel: async (principal, sourceId) => {
+				const run = this.engine.requireRun(runOf(sourceId));
+				const repository = this.engine.requireRepository(run.repositoryId);
+				await this.cancelRun(principal, repository.name, run.id);
+			},
+			refresh: (sourceId) => this.engine.mirrorRun(runOf(sourceId)),
+		});
+	}
+
 	// --- repositories -------------------------------------------------------------------
 
 	listRepositories(principal: Principal): PipelineRepositoryView[] {

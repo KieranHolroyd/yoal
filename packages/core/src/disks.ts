@@ -272,6 +272,21 @@ export class DiskService {
 			},
 			result: 'ok',
 		});
+		// A disk Yoal mounts is node-side work until the node reports it mounted (D315).
+		if (row.status === 'pending')
+			this.ctx.inbox?.activities.track({
+				source: 'disk',
+				sourceId: `add:${row.id}`,
+				kind: 'disk.add',
+				title: `Mount ${name} on ${node.name}`,
+				orgId: null,
+				visibility: 'platform',
+				status: 'running',
+				message: `Waiting for ${node.name} to mount ${candidate.device} at ${row.mountPath}…`,
+				subject: { kind: 'disk', id: row.id, label: name },
+				actor: { type: 'user', id: principal.userId },
+				href: '/settings/storage',
+			});
 		this.ctx.nodes.bump();
 		return this.view(row);
 	}
@@ -384,6 +399,22 @@ export class DiskService {
 			args: { name: row.name, nodeId: row.nodeId, sourceKey: row.sourceKey, unmount: unmounting },
 			result: 'ok',
 		});
+		if (unmounting) {
+			const node = this.ctx.db.select({ name: nodes.name }).from(nodes).where(eq(nodes.id, row.nodeId)).get();
+			this.ctx.inbox?.activities.track({
+				source: 'disk',
+				sourceId: `remove:${row.id}`,
+				kind: 'disk.remove',
+				title: `Unmount ${row.name}${node ? ` from ${node.name}` : ''}`,
+				orgId: null,
+				visibility: 'platform',
+				status: 'running',
+				message: `Waiting for the node to unmount ${row.mountPath}…`,
+				subject: { kind: 'disk', id: row.id, label: row.name },
+				actor: { type: 'user', id: principal.userId },
+				href: share ? '/settings/shares' : '/settings/storage',
+			});
+		}
 		this.ctx.nodes.bump();
 		return { ok: true, unmounting };
 	}
@@ -614,10 +645,11 @@ export class DiskService {
 		const busy = this.latestProfile(row.id);
 		if (busy && (busy.status === 'queued' || busy.status === 'running'))
 			throw new ConflictError(`Disk "${row.name}" is already being profiled.`);
+		const profileId = newId('vpr_');
 		this.ctx.db
 			.insert(diskProfiles)
 			.values({
-				id: newId('vpr_'),
+				id: profileId,
 				diskId: row.id,
 				nodeId: row.nodeId,
 				status: 'queued',
@@ -628,6 +660,19 @@ export class DiskService {
 			})
 			.run();
 		this.ctx.audit.record({ principal, action: 'storage.profile', resource: 'disk', resourceId: row.id, args: { name: row.name }, result: 'ok' });
+		this.ctx.inbox?.activities.track({
+			source: 'disk',
+			sourceId: profileId,
+			kind: 'disk.profile',
+			title: `Speed test ${row.name} on ${node.name}`,
+			orgId: null,
+			visibility: 'platform',
+			status: 'queued',
+			message: `Waiting for ${node.name} to start the benchmark…`,
+			subject: { kind: 'disk', id: row.id, label: row.name },
+			actor: { type: 'user', id: principal.userId },
+			href: this.shareOf(row.id) ? '/settings/shares' : '/settings/storage',
+		});
 		this.ctx.nodes.bump();
 		return { queued: true };
 	}
@@ -711,6 +756,8 @@ export class DiskService {
 					this.setStatus(row.id, 'missing', `Mounted at ${mount.mountPath}, but this disk is registered at ${row.mountPath}.`, now);
 					continue;
 				}
+				if (row.status === 'pending' || row.status === 'failed')
+					this.#finish(`add:${row.id}`, { status: 'succeeded', message: `${row.name} is mounted at ${row.mountPath}.` });
 				this.ctx.db
 					.update(disks)
 					.set({
@@ -800,6 +847,7 @@ export class DiskService {
 			const message = report.error.slice(0, 1_000);
 			if (row.status === 'failed' && row.message === message) continue;
 			this.setStatus(row.id, 'failed', message, now);
+			this.#finish(`add:${row.id}`, { status: 'failed', error: message });
 			this.ctx.audit.record({
 				action: 'storage.disk.mount.fail',
 				resource: 'disk',
@@ -811,7 +859,10 @@ export class DiskService {
 		}
 		for (const id of unmounted ?? []) {
 			const row = rows.get(id);
-			if (row?.status === 'removing') this.deleteRow(row.id);
+			if (row?.status === 'removing') {
+				this.#finish(`remove:${row.id}`, { status: 'succeeded', message: `${row.name} is unmounted; its files stay on the device.` });
+				this.deleteRow(row.id);
+			}
 		}
 	}
 
@@ -822,7 +873,10 @@ export class DiskService {
 			const row = this.ctx.db.select().from(diskProfiles).where(eq(diskProfiles.id, result.taskId)).get();
 			if (!row || row.nodeId !== nodeId || row.status === 'succeeded' || row.status === 'failed') continue;
 			if (result.status === 'running') {
-				if (row.status === 'queued') this.ctx.db.update(diskProfiles).set({ status: 'running' }).where(eq(diskProfiles.id, row.id)).run();
+				if (row.status === 'queued') {
+					this.ctx.db.update(diskProfiles).set({ status: 'running' }).where(eq(diskProfiles.id, row.id)).run();
+					this.ctx.inbox?.activities.update('disk', row.id, { status: 'running', message: 'Benchmarking…' });
+				}
 				continue;
 			}
 			const intOrNull = (value: number | null) => (value === null ? null : Math.round(value));
@@ -844,6 +898,11 @@ export class DiskService {
 				})
 				.where(eq(diskProfiles.id, row.id))
 				.run();
+			this.#finish(row.id, {
+				status: result.status === 'succeeded' ? 'succeeded' : 'failed',
+				message: result.status === 'succeeded' ? profileSummary(result.seqReadMBps, result.seqWriteMBps, result.randReadIops) : null,
+				error: result.status === 'succeeded' ? null : (result.error ?? 'The benchmark failed on the node.'),
+			});
 		}
 	}
 
@@ -982,8 +1041,24 @@ export class DiskService {
 	}
 
 	private deleteRow(id: string): void {
+		// Work on a disk that is gone ends with it (a removed node, a forgotten pool disk).
+		for (const sourceId of [`add:${id}`, `remove:${id}`])
+			this.#finish(sourceId, { status: 'cancelled', message: 'The disk was removed.' });
+		for (const profile of this.ctx.db
+			.select({ id: diskProfiles.id })
+			.from(diskProfiles)
+			.where(and(eq(diskProfiles.diskId, id), isNull(diskProfiles.finishedAt)))
+			.all())
+			this.#finish(profile.id, { status: 'cancelled', message: 'The disk was removed.' });
 		this.ctx.db.delete(disks).where(eq(disks.id, id)).run();
 		this.ctx.db.delete(diskProfiles).where(eq(diskProfiles.diskId, id)).run();
+	}
+
+	/** Finish a disk activity once; a missing or finished one is left alone (D315). */
+	#finish(sourceId: string, patch: { status: 'succeeded' | 'failed' | 'cancelled'; message?: string | null; error?: string | null }): void {
+		const state = this.ctx.inbox?.activities.stateOf('disk', sourceId);
+		if (!state || state.finished) return;
+		this.ctx.inbox!.activities.update('disk', sourceId, patch);
 	}
 
 	private setStatus(id: string, status: DiskRow['status'], message: string | null, now: number): void {
@@ -1030,6 +1105,9 @@ export class DiskService {
 	/** Fail benchmarks no node finished in time, so a lost task never blocks the next one. */
 	private expireProfiles(): void {
 		const cutoff = this.ctx.now() - volumeProfileLimits.timeoutMs;
+		const expiring = and(inArray(diskProfiles.status, ['queued', 'running']), lt(diskProfiles.createdAt, cutoff), isNull(diskProfiles.finishedAt));
+		for (const row of this.ctx.db.select({ id: diskProfiles.id }).from(diskProfiles).where(expiring).all())
+			this.#finish(row.id, { status: 'failed', error: 'The node did not finish the profile in time.' });
 		this.ctx.db
 			.update(diskProfiles)
 			.set({ status: 'failed', error: 'The node did not finish the profile in time.', finishedAt: this.ctx.now() })
@@ -1248,3 +1326,12 @@ export function diskCandidates(input: {
 	);
 }
 
+/** "Read 512 MB/s · write 410 MB/s · 9,800 random read IOPS", from what the benchmark measured. */
+function profileSummary(read: number | null, write: number | null, iops: number | null): string {
+	const parts = [
+		read === null ? null : `read ${Math.round(read).toLocaleString('en-GB')} MB/s`,
+		write === null ? null : `write ${Math.round(write).toLocaleString('en-GB')} MB/s`,
+		iops === null ? null : `${Math.round(iops).toLocaleString('en-GB')} random read IOPS`,
+	].filter((part): part is string => part !== null);
+	return parts.length ? `Measured ${parts.join(' · ')}.` : 'The benchmark finished.';
+}

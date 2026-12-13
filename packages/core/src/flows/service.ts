@@ -817,6 +817,82 @@ export class FlowService {
 		};
 	}
 
+	/**
+	 * Mirror a run into the notification centre (docs/NOTIFICATIONS.md §2.3). Every transition calls
+	 * `notify`, so the activity follows the run step by step; the mirror never fails the flow.
+	 */
+	private mirror(id: string): void {
+		const inbox = this.ctx.inbox;
+		if (!inbox) return;
+		try {
+			const row = this.getRow(id);
+			if (!row) return;
+			const definition = this.definitions.get(row.kind);
+			const title = definition?.title ?? row.kind;
+			const keys = definition ? Object.keys(definition.steps) : [];
+			const at = keys.indexOf(row.step);
+			const terminal = isTerminalFlow(row.status);
+			const steps =
+				keys.length > 1 && keys.length <= 12 && at >= 0
+					? keys.map((key, index) => ({
+							key,
+							label: key.replace(/[-_.]/g, ' ').replace(/^\w/, (c) => c.toUpperCase()),
+							state:
+								index < at || (terminal && row.status === 'succeeded')
+									? ('done' as const)
+									: index === at
+										? row.status === 'failed'
+											? ('failed' as const)
+											: terminal
+												? ('skipped' as const)
+												: ('running' as const)
+										: ('pending' as const),
+						}))
+					: null;
+			const subjectLabel = this.subjectLabel(row.subject_kind, row.subject_id) ?? undefined;
+			inbox.activities.track({
+				source: 'flow',
+				sourceId: row.id,
+				kind: row.kind,
+				title: subjectLabel ? `${title} · ${subjectLabel}` : title,
+				orgId: row.org_id,
+				visibility: row.org_id ? 'org' : 'platform',
+				status: row.status,
+				message: row.status === 'waiting' && row.waiting_for ? `Waiting for ${row.waiting_for.replace(/[-_]/g, ' ')}` : (row.detail ?? null),
+				steps,
+				subject: row.subject_kind && row.subject_id ? { kind: row.subject_kind, id: row.subject_id, ...(subjectLabel ? { label: subjectLabel } : {}) } : null,
+				actor: row.created_by ? { type: 'user', id: row.created_by, name: null } : { type: 'system', id: null, name: null },
+				href: flowHref(row.kind, row.subject_kind, subjectLabel ?? null),
+				cancellable: Boolean(definition?.cancel) && !terminal && row.cancel_requested !== 1,
+				error: row.error,
+			});
+		} catch (error) {
+			console.error('[flows] mirror', (error as Error).message);
+		}
+	}
+
+	/** A readable name for a run's subject (database and storage ids → their names). */
+	private subjectLabel(kind: string | null, id: string | null): string | null {
+		if (!kind || !id) return null;
+		const table = kind === 'database' ? 'databases' : kind === 'storage' ? 'storage_instances' : null;
+		if (!table) return id;
+		try {
+			return this.ctx.sqlite.query<{ name: string }, [string]>(`SELECT name FROM ${table} WHERE id = ?`).get(id)?.name ?? id;
+		} catch {
+			return id;
+		}
+	}
+
+	/** Let the notification centre cancel runs and refresh their mirror. */
+	registerActivitySource(): void {
+		this.ctx.inbox?.activities.registerSource('flow', {
+			cancel: (principal, id) => {
+				this.cancel(principal, id);
+			},
+			refresh: (id) => this.mirror(id),
+		});
+	}
+
 	private steps(runId: string): FlowStepLogEntry[] {
 		return this.ctx.sqlite
 			.query<{ seq: number; step: string; attempt: number; event: FlowStepEvent; detail: string | null; at: number }, [string]>(
@@ -827,6 +903,7 @@ export class FlowService {
 	}
 
 	private notify(id: string): void {
+		this.mirror(id);
 		const set = this.listeners.get(id);
 		if (!set) return;
 		for (const listener of [...set]) listener();
@@ -888,4 +965,12 @@ function mergeState(current: string, patch: Record<string, unknown> | undefined)
 
 function iso(ms: number): string {
 	return new Date(ms).toISOString();
+}
+
+/** Where a run's subject is shown in full, when the flow kind has a page. */
+function flowHref(kind: string, subjectKind: string | null, subjectId: string | null): string | null {
+	if (kind === 'node.rollout') return '/nodes';
+	if (subjectKind === 'database' && subjectId) return `/databases/${encodeURIComponent(subjectId)}`;
+	if (subjectKind === 'storage' && subjectId) return `/storage/${encodeURIComponent(subjectId)}`;
+	return null;
 }

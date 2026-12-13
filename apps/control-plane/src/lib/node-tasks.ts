@@ -1,5 +1,5 @@
 import { invalidateAll } from '$app/navigation';
-import { toast } from 'svelte-sonner';
+import { toast } from '#lib/inbox/toast.js';
 import { nodeTaskDone, type NodeTaskKind, type NodeTaskView } from '@yoal/contracts';
 import { fetchJson } from '#lib/query.js';
 import { runAction } from '#lib/actions.js';

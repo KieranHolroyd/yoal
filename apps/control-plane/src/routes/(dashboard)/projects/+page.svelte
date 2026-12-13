@@ -15,7 +15,7 @@
 	import TrashIcon from '@lucide/svelte/icons/trash';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import { operationActions, operationLimits, type OperationActionInfo } from '@yoal/contracts';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import FormDialog from '#lib/components/yoal/FormDialog.svelte';
 	import ForgeMark from '#lib/components/yoal/ForgeMark.svelte';
 	import StatusBadge from '#lib/components/yoal/StatusBadge.svelte';
@@ -40,7 +40,6 @@
 	import { runtimeIcon } from '../_lib/runtime.js';
 	import BulkBar from '../_lib/operations/BulkBar.svelte';
 	import BulkConfirmDialog from '../_lib/operations/BulkConfirmDialog.svelte';
-	import BulkProgress from '../_lib/operations/BulkProgress.svelte';
 	import { BulkController } from '../_lib/operations/bulk.svelte.js';
 	import { purgeCountdown } from '../_lib/operations/copy.js';
 	import type { PageProps } from './$types';
@@ -427,9 +426,7 @@
 		</div>
 	{/if}
 
-	{#if bulk.run}
-		<BulkProgress run={bulk.run} href={detailHref(bulk.run.operation.id)} />
-	{:else if selectedRows.length > 0}
+	{#if selectedRows.length > 0 && !bulk.run}
 		<div class="sticky bottom-4 z-20 space-y-1.5">
 			<BulkBar
 				count={selectedRows.length}

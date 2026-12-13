@@ -2,7 +2,7 @@
 	/** Active, upcoming and (optionally) recently expired silences, with create and end-now. */
 	import type { AlertSilenceView } from '@yoal/contracts';
 	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
-	import { toast } from 'svelte-sonner';
+	import { toast } from '#lib/inbox/toast.js';
 	import { resolve } from '$app/paths';
 	import BellOffIcon from '@lucide/svelte/icons/bell-off';
 	import PlusIcon from '@lucide/svelte/icons/plus';

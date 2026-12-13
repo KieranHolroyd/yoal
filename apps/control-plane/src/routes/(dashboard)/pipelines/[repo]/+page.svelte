@@ -27,7 +27,8 @@
 	import RepoTabs from '../_lib/RepoTabs.svelte';
 	import SetupSteps from '../_lib/SetupSteps.svelte';
 	import StateBadge from '../_lib/StateBadge.svelte';
-	import { anyActive, EVENT_LABEL, runDuration, shortRef } from '../_lib/status.js';
+	import { EVENT_LABEL, runDuration, shortRef } from '../_lib/status.js';
+	import { inbox } from '#lib/inbox/store.svelte.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -43,16 +44,21 @@
 		refetchInterval: (query) =>
 			(query.state.data ?? []).some((trigger) => trigger.status === 'resolving') ? 3_000 : false
 	}));
-	const resolving = $derived((triggers.data ?? []).some((trigger) => trigger.status === 'resolving'));
 
 	const runs = createQuery(() => ({
 		queryKey: pipelineKeys.runs(repo, data.filter.status, data.filter.workflow),
 		queryFn: ({ signal }) => listRuns(repo, data.filter, signal),
 		initialData: data.runs,
-		enabled: browser,
-		// Poll while a run is going (or a dispatch is still being read), stop once all are done.
-		refetchInterval: (query) => (anyActive(query.state.data ?? []) || resolving ? 5_000 : false)
+		enabled: browser
 	}));
+	// Runs are activities (D315): re-read the list when one of this repository's runs changes.
+	$effect(() => {
+		const id = data.repository.id;
+		return inbox.refreshOn(
+			(activity) => activity.source === 'pipeline' && activity.subject?.id === id,
+			() => runs.refetch()
+		);
+	});
 	const rows = $derived(runs.data ?? []);
 	const problems = $derived((triggers.data ?? []).filter((trigger) => trigger.status !== 'resolved'));
 	const filtered = $derived(Boolean(data.filter.status || data.filter.workflow));
