@@ -225,6 +225,15 @@ try {
 	check('artifact listed on the run', run.artifacts.map((a) => a.name).join() === 'dist');
 	const caches = opened.sqlite.query("SELECT key, status FROM pipeline_caches").all() as Array<{ key: string; status: string }>;
 	check('cache saved after success', caches.some((c) => c.status === 'ready' && c.key.startsWith('deps-')), JSON.stringify(caches));
+	// The run is mirrored into the notification centre as a `pipeline` activity (D315).
+	const activity = opened.sqlite
+		.query("SELECT status, progress_done AS done, progress_total AS total, steps_json AS steps FROM activities WHERE source = 'pipeline' AND source_id LIKE ?")
+		.get(`${run.id}:%`) as { status: string; done: number; total: number; steps: string } | null;
+	check(
+		'run mirrored as a finished pipeline activity',
+		activity?.status === 'succeeded' && activity.done === 2 && activity.total === 2 && (JSON.parse(activity.steps) as Array<{ state: string }>).every((step) => step.state === 'done'),
+		JSON.stringify(activity),
+	);
 
 	// A second run restores the cache (exact key hit).
 	core.pipelines.dispatch(owner, 'demo', { workflowText: workflow, ref: 'main', inputs: {} });
