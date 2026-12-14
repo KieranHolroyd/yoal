@@ -61,6 +61,7 @@ export function storageSubnav(
 		title: st.name,
 		mono: true,
 		icon: CylinderIcon,
+		pin: { id: storageSubnavKey(st.name), label: st.name, href: base },
 		back: { href: resolve('/(dashboard)/storage'), label: 'Storage' },
 		active: route ?? readTab(url.searchParams.get('tab'), STORAGE_TABS, STORAGE_DEFAULT_TAB),
 		target: 'service.tab',

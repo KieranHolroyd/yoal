@@ -8,6 +8,8 @@
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
+	import Logo from './Logo.svelte';
 
 	interface Org {
 		id: string;
@@ -20,10 +22,16 @@
 		current,
 		orgs,
 		canCreate = false,
-		platformAdmin = false
+		platformAdmin = false,
+		variant = 'header',
+		role
 	}: {
 		current: { id: string; name: string };
 		orgs: Org[];
+		/** `sidebar` is the dashboard sidebar's first row: the logo, the organisation and your role. */
+		variant?: 'header' | 'sidebar';
+		/** Your role in the current organisation, shown in the sidebar row. */
+		role?: string;
 		/** Offer "Create organisation" (docs/ORGANISATIONS.md O5); the server checks again. */
 		canCreate?: boolean;
 		platformAdmin?: boolean;
@@ -62,21 +70,41 @@
 <DropdownMenu.Root>
 	<DropdownMenu.Trigger>
 		{#snippet child({ props })}
-			<Button
-				variant="ghost"
-				size="sm"
-				class="h-8 max-w-52 gap-1.5 px-2 font-normal"
-				disabled={switching !== null}
-				title="Switch organisation"
-				{...props}
-			>
-				<Building2Icon class="size-4 shrink-0 text-muted-foreground" />
-				<span class="truncate">{current.name}</span>
-				<ChevronsUpDownIcon class="size-3.5 shrink-0 text-muted-foreground" />
-			</Button>
+			{#if variant === 'sidebar'}
+				<Sidebar.MenuButton
+					size="lg"
+					tooltipContent={current.name}
+					class="data-open:bg-sidebar-accent data-open:text-sidebar-accent-foreground"
+					title="Switch organisation"
+					data-yoal-target="nav.organisation"
+					{...props}
+				>
+					<Logo wordmark={false} class="shrink-0" />
+					<span class="grid flex-1 text-left text-sm leading-tight">
+						<span class="truncate font-semibold">{current.name}</span>
+						<span class="truncate text-xs text-muted-foreground capitalize"
+							>{role ?? 'Organisation'}</span
+						>
+					</span>
+					<ChevronsUpDownIcon class="ml-auto size-4 text-muted-foreground" />
+				</Sidebar.MenuButton>
+			{:else}
+				<Button
+					variant="ghost"
+					size="sm"
+					class="h-8 max-w-52 gap-1.5 px-2 font-normal"
+					disabled={switching !== null}
+					title="Switch organisation"
+					{...props}
+				>
+					<Building2Icon class="size-4 shrink-0 text-muted-foreground" />
+					<span class="truncate">{current.name}</span>
+					<ChevronsUpDownIcon class="size-3.5 shrink-0 text-muted-foreground" />
+				</Button>
+			{/if}
 		{/snippet}
 	</DropdownMenu.Trigger>
-	<DropdownMenu.Content align="end" class="w-60">
+	<DropdownMenu.Content align={variant === 'sidebar' ? 'start' : 'end'} class="w-60">
 		<DropdownMenu.Label class="text-xs text-muted-foreground">Organisations</DropdownMenu.Label>
 		{#each orgs as org (org.id)}
 			<DropdownMenu.Item

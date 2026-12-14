@@ -22,7 +22,7 @@ for a platform target) and never returned after create or rotation. `writeOnly` 
 
 ### 1.1 Targets on network shares (D291–D293)
 
-A `share` target is a folder on a share from **Settings → Network shares** (D143): a NAS, or a
+A `share` target is a folder on a share from **Platform → Network shares** (D143): a NAS, or a
 Hetzner Storage Box over SMB. It is stored as a `local` row with `share_id` set (0150): `path` is
 the share's mount point, `/mnt/yoal-shares/<share>`, and `path_prefix` is the folder in it
 (default `yoal/backups`). A control plane from before 0150 reads it as an ordinary local directory
@@ -129,7 +129,7 @@ cluster's `backup.target` and PITR status `target`.
 ## 7. Not covered
 
 - Managed object storage has no backups yet (D70); bucket replication is its redundancy path.
-- The control plane's SQLite (Litestream) is configured in Settings → Backups and `yoal.env`. It
+- The control plane's SQLite (Litestream) is configured in Platform → Platform backups and `yoal.env`. It
   replicates to an S3-compatible bucket only: the standby control plane restores and follows that
   bucket, which a share cannot serve. A share as a second Litestream replica is not built.
 - PITR on a share does not follow a replica promotion (`PITR_REWIND`): a replica unit gets no

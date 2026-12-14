@@ -404,7 +404,7 @@ export class ScalingService {
 		if (metric === 'requests') {
 			const telemetry = this.ctx.telemetry;
 			if (!telemetry || !(await telemetry.ready()))
-				return { value: null, reason: 'Request rate needs telemetry (Settings → Telemetry). Use CPU or memory, or install it.' };
+				return { value: null, reason: 'Request rate needs telemetry (Platform → Telemetry & metrics). Use CPU or memory, or install it.' };
 			// The last two whole minutes: one minute alone is too jumpy to scale on.
 			const to = Math.floor(now / 60_000) * 60_000;
 			const report = await telemetry.report({ projectId: workload.projectId, from: to - 120_000, to, interval: '1m' });

@@ -21,7 +21,7 @@
 	import ConfigProgress from '../ConfigProgress.svelte';
 
 	/**
-	 * Settings → High availability → Store and steering. The platform object store lives in
+	 * Platform → High availability → Store and steering. The platform object store lives in
 	 * yoal.env and is switched through the root helper (test, optional copy, restart, revert); the
 	 * steering drivers' settings live in the database, so they reach every control plane with it.
 	 */
@@ -153,7 +153,7 @@
 						</NativeSelect.Root>
 					</Field.Field>
 				</div>
-				<p class="text-xs text-muted-foreground">These are the same keys as Settings → Backups.</p>
+				<p class="text-xs text-muted-foreground">These are the same keys as Platform → Platform backups.</p>
 			{:else if kind === 'azure'}
 				<div class="grid gap-4 md:grid-cols-2">
 					<Field.Field>

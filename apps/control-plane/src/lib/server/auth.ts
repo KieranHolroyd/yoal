@@ -223,7 +223,7 @@ export const auth = betterAuth({
 	// Passwords work everywhere, including plain-HTTP or IP-only installs where passkeys can't (D103).
 	// Public password sign-up stays off outside open-signup dev servers: an invitee could otherwise
 	// be beaten to their invitation by anyone who knows their address. Passwords are set by the setup
-	// wizard or from Settings → Account by a signed-in user.
+	// wizard or from Settings → Profile & sign-in by a signed-in user.
 	emailAndPassword: {
 		enabled: true,
 		disableSignUp: !openSignup,

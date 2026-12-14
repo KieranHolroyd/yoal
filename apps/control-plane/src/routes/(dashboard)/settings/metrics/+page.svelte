@@ -10,22 +10,70 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import Panel from '../../_lib/Panel.svelte';
-	import SettingsHeader from '../_lib/SettingsHeader.svelte';
+	import TelemetryHeader from '../telemetry/_TelemetryHeader.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
-	const SECTIONS: Array<{ id: MetricsSection; label: string; description: string; path: string }> = [
-		{ id: 'usage', label: 'Usage and quotas', description: 'Used and limit per quota metric for the org.', path: '/metrics/usage' },
-		{ id: 'apps', label: 'Apps', description: 'Deployments, builds, workloads, domains and release bytes per app.', path: '/metrics/apps[/<slug>]' },
-		{ id: 'traffic', label: 'App traffic', description: 'Last-hour requests, egress and latency per app. Reads ClickHouse, the costliest section.', path: '/metrics/traffic[/<slug>]' },
-		{ id: 'databases', label: 'Databases', description: 'Size, connections, pooler and last-hour activity per database.', path: '/metrics/databases[/<name>]' },
-		{ id: 'storage', label: 'Object storage', description: 'Bytes, objects and buckets per storage instance.', path: '/metrics/storage[/<name>]' },
-		{ id: 'brokers', label: 'Queue brokers', description: 'Connections, store, backlog and last-hour message rates per broker, plus one series per stream.', path: '/metrics/brokers[/<name>]' },
-		{ id: 'volumes', label: 'App volumes', description: 'Size and usage per app volume.', path: '/metrics/volumes[/<slug>]' },
-		{ id: 'cron', label: 'Cron schedules', description: 'Runs, failures, last duration and next run per cron schedule.', path: '/metrics/cron[/<name>]' },
-		{ id: 'platform', label: 'Nodes and disks', description: 'Fleet health: node CPU, memory, disk, certificates and disk capacity.', path: '/metrics/platform' }
-	];
+	const SECTIONS: Array<{ id: MetricsSection; label: string; description: string; path: string }> =
+		[
+			{
+				id: 'usage',
+				label: 'Usage and quotas',
+				description: 'Used and limit per quota metric for the org.',
+				path: '/metrics/usage'
+			},
+			{
+				id: 'apps',
+				label: 'Apps',
+				description: 'Deployments, builds, workloads, domains and release bytes per app.',
+				path: '/metrics/apps[/<slug>]'
+			},
+			{
+				id: 'traffic',
+				label: 'App traffic',
+				description:
+					'Last-hour requests, egress and latency per app. Reads ClickHouse, the costliest section.',
+				path: '/metrics/traffic[/<slug>]'
+			},
+			{
+				id: 'databases',
+				label: 'Databases',
+				description: 'Size, connections, pooler and last-hour activity per database.',
+				path: '/metrics/databases[/<name>]'
+			},
+			{
+				id: 'storage',
+				label: 'Object storage',
+				description: 'Bytes, objects and buckets per storage instance.',
+				path: '/metrics/storage[/<name>]'
+			},
+			{
+				id: 'brokers',
+				label: 'Queue brokers',
+				description:
+					'Connections, store, backlog and last-hour message rates per broker, plus one series per stream.',
+				path: '/metrics/brokers[/<name>]'
+			},
+			{
+				id: 'volumes',
+				label: 'App volumes',
+				description: 'Size and usage per app volume.',
+				path: '/metrics/volumes[/<slug>]'
+			},
+			{
+				id: 'cron',
+				label: 'Cron schedules',
+				description: 'Runs, failures, last duration and next run per cron schedule.',
+				path: '/metrics/cron[/<name>]'
+			},
+			{
+				id: 'platform',
+				label: 'Nodes and disks',
+				description: 'Fleet health: node CPU, memory, disk, certificates and disk capacity.',
+				path: '/metrics/platform'
+			}
+		];
 
 	// Form state, seeded from the saved settings (and re-seeded after a save).
 	let publicPlatform = $state(false);
@@ -63,9 +111,9 @@
       - targets: ['${origin.replace(/^https?:\/\//, '')}']`);
 </script>
 
-<svelte:head><title>Metrics · Settings · Yoal</title></svelte:head>
+<svelte:head><title>Metrics export · Telemetry & metrics · Platform · Yoal</title></svelte:head>
 
-<SettingsHeader id="metrics" />
+<TelemetryHeader tab="export" />
 
 <form
 	method="POST"
@@ -78,7 +126,9 @@
 			saving = false;
 			if (result.type === 'success') toast.success('Metrics settings saved');
 			else if (result.type === 'failure')
-				toast.error(String((result.data as { message?: unknown } | undefined)?.message ?? 'Could not save'));
+				toast.error(
+					String((result.data as { message?: unknown } | undefined)?.message ?? 'Could not save')
+				);
 		};
 	}}
 >
@@ -94,8 +144,8 @@
 				<Field.Content>
 					<Field.Label for="metrics-public" class="font-normal">Public fleet summary</Field.Label>
 					<Field.Description>
-						Answer an unauthenticated <code class="font-mono text-xs">GET /metrics</code> with node, volume and
-						platform-wide traffic counts. Turn off to require an API key everywhere.
+						Answer an unauthenticated <code class="font-mono text-xs">GET /metrics</code> with node, volume
+						and platform-wide traffic counts. Turn off to require an API key everywhere.
 					</Field.Description>
 				</Field.Content>
 			</Field.Field>
@@ -110,7 +160,11 @@
 		<Field.Group>
 			{#each SECTIONS as section (section.id)}
 				<Field.Field orientation="horizontal" class="gap-2">
-					<input type="hidden" name={`section.${section.id}`} value={sections[section.id] ? 'true' : ''} />
+					<input
+						type="hidden"
+						name={`section.${section.id}`}
+						value={sections[section.id] ? 'true' : ''}
+					/>
 					<Switch id={`metrics-section-${section.id}`} bind:checked={sections[section.id]} />
 					<Field.Content>
 						<Field.Label for={`metrics-section-${section.id}`} class="font-normal">
@@ -120,7 +174,7 @@
 						<Field.Description>
 							{section.description}
 							{#if section.id === 'traffic' && !data.telemetryInstalled}
-								Needs the telemetry store (Settings → Telemetry); empty until it is installed.
+								Needs the telemetry store (the Telemetry store tab); empty until it is installed.
 							{/if}
 						</Field.Description>
 					</Field.Content>
@@ -137,23 +191,45 @@
 		<div class="grid gap-4 sm:grid-cols-2">
 			<Field.Field>
 				<Field.Label for="metrics-cache">Cache (seconds)</Field.Label>
-				<Input id="metrics-cache" name="cacheSeconds" type="number" min={0} max={300} required bind:value={cacheSeconds} />
+				<Input
+					id="metrics-cache"
+					name="cacheSeconds"
+					type="number"
+					min={0}
+					max={300}
+					required
+					bind:value={cacheSeconds}
+				/>
 				<Field.Description>
-					Reuse a rendered scrape for this long. Several Prometheus replicas then cost one render. 0 turns it off.
+					Reuse a rendered scrape for this long. Several Prometheus replicas then cost one render. 0
+					turns it off.
 				</Field.Description>
 			</Field.Field>
 			<Field.Field>
 				<Field.Label for="metrics-max-apps">Max apps per scrape</Field.Label>
-				<Input id="metrics-max-apps" name="maxApps" type="number" min={1} max={10000} required bind:value={maxApps} />
+				<Input
+					id="metrics-max-apps"
+					name="maxApps"
+					type="number"
+					min={1}
+					max={10000}
+					required
+					bind:value={maxApps}
+				/>
 				<Field.Description>
-					Caps <code class="font-mono text-xs">/metrics</code> and <code class="font-mono text-xs">/metrics/apps</code>
-					(alphabetical); <code class="font-mono text-xs">yoal_scrape_truncated</code> reports a cut. Per-app paths are never capped.
+					Caps <code class="font-mono text-xs">/metrics</code> and
+					<code class="font-mono text-xs">/metrics/apps</code>
+					(alphabetical); <code class="font-mono text-xs">yoal_scrape_truncated</code> reports a cut.
+					Per-app paths are never capped.
 				</Field.Description>
 			</Field.Field>
 		</div>
 	</Panel>
 
-	<Panel title="Prometheus scrape config" description="Paste into prometheus.yml, then add Prometheus as a Grafana data source.">
+	<Panel
+		title="Prometheus scrape config"
+		description="Paste into prometheus.yml, then add Prometheus as a Grafana data source."
+	>
 		<pre class="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs">{scrapeConfig}</pre>
 	</Panel>
 

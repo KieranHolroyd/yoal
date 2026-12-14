@@ -259,7 +259,7 @@ export const blueprintDatabaseSchema = z
 		pitr: z.boolean().optional(),
 		backups: z
 			.strictObject({
-				/** A backup target's name (Settings → Backups). */
+				/** A backup target's name (Settings → Backup targets). */
 				target: z.string().trim().min(1).max(64).optional(),
 				/** Object lock or an immutable container on the target, so a backup cannot be altered. */
 				immutable: z.boolean().optional(),

@@ -344,7 +344,7 @@ function registerHostNotices(): void {
 			id: 'update-approval',
 			severity: 'warning',
 			title: `v${approval.version} needs your approval`,
-			body: 'It changes or removes existing data in the control database, so the updater stopped before installing it. Review the SQL and approve it in Settings → Updates.',
+			body: 'It changes or removes existing data in the control database, so the updater stopped before installing it. Review the SQL and approve it in Platform → Updates.',
 			href: '/settings/updates',
 			actionLabel: 'Review migrations',
 			presentation: 'inbox',

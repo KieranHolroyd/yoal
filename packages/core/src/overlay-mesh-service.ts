@@ -104,7 +104,7 @@ export class OverlayMeshService {
 		return changed;
 	}
 
-	/** `GET /api/v1/cluster/mesh` and Settings → Clustering: platform admins only, as the config is. */
+	/** `GET /api/v1/cluster/mesh` and Platform → Clustering: platform admins only, as the config is. */
 	view(principal: Principal): MeshSummary {
 		if (!this.ctx.platformIam.canView(principal))
 			throw new CoreError('forbidden', 'Only a platform admin role can read the overlay mesh.', 403);

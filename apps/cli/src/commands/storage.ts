@@ -65,7 +65,7 @@ Create options:
       --memory <size>            Memory limit, e.g. 512M or 1G (default 512M)
       --cpus <n>                 CPU limit (default 1)
       --storage <size>           Storage budget for alerts and the gauge (default 10G)
-      --disk <where>             system, fast, bulk or a disk name (default: Settings → Storage)
+      --disk <where>             system, fast, bulk or a disk name (default: Platform → Disks)
 
 Update options:
       --memory <size>  --cpus <n>  --storage <size>  --version <v>  --public | --no-public

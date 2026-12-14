@@ -8,7 +8,7 @@ declare global {
 
 	namespace App {
 		interface Error {
-			/** Settings → Server errors issue id, on unexpected (5xx) errors. */
+			/** Errors → Server errors issue id, on unexpected (5xx) errors. */
 			errorId?: string;
 		}
 		interface Locals {

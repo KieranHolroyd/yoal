@@ -41,10 +41,116 @@ control. A new catalog entry needs no dashboard change.
   back on a failed submit, and the **Same thing over the API** snippet leaves them out.
 - `⌘↵` / `Ctrl ↵` submits. Old `/projects?template=<id>` links redirect to `/new/<id>`.
 
+## Dashboard navigation
+
+The sidebar, the breadcrumbs, the command palette and pins all read two registries (D317):
+`routes/(dashboard)/_lib/nav/main-nav.ts` for the main navigation and
+`routes/(dashboard)/settings/_lib/sections.ts` for every Settings and Platform section. Each entry
+has a stable id, so a pin or an assistant tour target (`nav.<id>`) survives a rename.
+
+### Main sidebar
+
+Top to bottom: the organisation switcher (moved here from the page header), the **Jump to…**
+button, then the groups.
+
+| Group           | Entries                                                            |
+| --------------- | ------------------------------------------------------------------ |
+| (unlabelled)    | Overview                                                           |
+| Pinned          | The person's own pinned sections and resources; hidden while empty |
+| Apps            | Projects, Functions, Cron, Kubernetes                              |
+| Data & services | Databases, Storage, Queues, User pools, Email, AI                  |
+| Delivery        | Deployments, Pipelines, Registry                                   |
+| Observe         | Logs, Alerts, Errors, Dashboards, Activity (tabs: Jobs, Audit log) |
+| Platform        | Nodes, Updates, High availability, Platform overview               |
+| (bottom)        | Settings, Docs                                                     |
+
+No group holds more than six entries. An entry appears only when its feature is on and the viewer
+holds its permission or platform capability; a group with nothing left is hidden. Settings and Docs
+are pinned to the bottom because they are visited least. The Platform group holds the operator's
+most-used pages, and each one opens the Platform pane.
+
+### Settings and Platform
+
+The old Settings area (39 sections in 8 groups) is split by scope into two panes. Each takes over
+the sidebar the way a project does.
+
+**Settings** is about you and the organisation you are signed in to.
+
+| Group             | Sections                                                              |
+| ----------------- | --------------------------------------------------------------------- |
+| Account           | Profile & sign-in, API keys, Connected apps, Notification preferences |
+| Organisation      | General, Members, Usage & limits, Config export                       |
+| Access & security | Roles & access, SSO, Yoal Access                                      |
+| Integrations      | GitHub, Git providers, Registry logins, Log drains                    |
+| Data              | Backup targets, Log retention & rules, Maintenance                    |
+
+**Platform** is about this install, for the people who run it.
+
+| Group             | Sections                                                                                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| (unlabelled)      | Overview                                                                                                                                                |
+| Fleet             | Nodes (tabs: Machines, Capacity & links, Topology), Updates, High availability, Kubernetes component                                                    |
+| Storage & backups | Disks, Network shares, Platform backups, Retention & defaults                                                                                           |
+| Services          | Domains & HTTPS, Notification channels, Mail server (opens Email → Mail server), Assistant, Telemetry & metrics (tabs: Telemetry store, Metrics export) |
+| Tenants           | Organisations, Platform roles                                                                                                                           |
+| Advanced          | Clustering, Environment (tabs: Values, Switches), Usage reporting                                                                                       |
+
+The section a URL belongs to chooses the pane, not its path: most Platform sections keep their
+`/settings/<name>` URLs, and `/nodes`, `/fleet` and `/topology` open the Platform pane too.
+Visibility is per section, so a member who does not run the platform sees no Platform sections.
+
+Several sections were renamed in the move so that no name means two things: Account → Profile &
+sign-in, Access → Roles & access, Container registries → Registry logins, Logs → Log retention &
+rules, Storage → Disks, Backups → Platform backups, Domains → Domains & HTTPS, Notifications →
+Notification channels, Email → Mail server, Platform access → Platform roles, Usage analytics →
+Usage reporting and Kubernetes → Kubernetes component. Telemetry and Metrics became the two tabs of
+Telemetry & metrics, and Server and System became the Values and Switches tabs of Environment.
+
+### Where a new page goes
+
+1. A page you watch or act on repeatedly is a destination in the main navigation or in an area,
+   not a setting.
+2. A page that configures one area lives in that area's pane, in a **Platform** group there when
+   it is operator-only (Alerts and Email already do this).
+3. Anything else goes by scope: Account (you), Settings (the organisation) or Platform (the
+   install).
+
+### Jump to and pins
+
+**Jump to…** (`⌘K` / `Ctrl+K`) opens a command palette over every page, section and resource, and
+keeps a list of recent destinations. Two tools had the key first and keep it while they are in
+use: the Logs Explorer (its saved queries, [LOGS.md](./LOGS.md) §7.3) and the database Studio (its
+tree filter). They register in `lib/nav/shortcut-owners.ts` and the palette stands aside while one
+of them claims the key; the sidebar button opens it there. An open palette always closes on the
+key.
+
+A person pins sections and resources to the **Pinned** group. Pins are kept in a cookie
+(`yoal_nav_pins`, at most 12), so they belong to the browser, not the account, and the server
+draws them on first paint. A section pin is the registry id only. A resource pin records its
+organisation and is drawn only there, because the same address in another organisation is a
+different resource. A section that is already a main-navigation entry (Nodes, Updates, High
+availability, Platform overview) offers no pin.
+
+The panes and the palette read who is looking from the dashboard layout's data, never from the
+page's: a page may return a `can` of its own (a project and Platform roles do), which says nothing
+about which sections the viewer may open.
+
+### Moved URLs
+
+| Page                                | URL                                  | Old URL (redirects, query kept)       |
+| ----------------------------------- | ------------------------------------ | ------------------------------------- |
+| Platform → Overview                 | `/platform`                          | new                                   |
+| User pools                          | `/user-pools`                        | `/settings/identity`                  |
+| Settings → Notification preferences | `/settings/notification-preferences` | `/notifications/preferences`          |
+| Alerts → SLOs                       | `/alerts/slo`                        | `/settings/slo`                       |
+| Errors → Server errors              | `/errors/platform`                   | `/settings/errors` (and issue pages)  |
+
+The audit log keeps `/audit` and is now a tab of Activity (`/activity`).
+
 ## Project navigation
 
 Header shows runtime and placement badges. Opening a project swaps the dashboard sidebar for the
-project's own sections, sliding the main navigation out (the same takeover Settings, Alerts, and
+project's own sections, sliding the main navigation out (the same takeover Settings, Platform, Alerts, and
 every database, storage, queue, function and deployment page use; **Back** at its top slides the
 main navigation back): **Monitor** (Traffic, Logs), **Ship** (Deployments, Environments, Builds,
 Source) and **Configure** (Domains, Data, Variables, Runtime, Share links, Settings). A container

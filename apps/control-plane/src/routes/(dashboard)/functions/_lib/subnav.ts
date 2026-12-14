@@ -53,6 +53,7 @@ export function functionSubnav(
 		title: slug,
 		mono: true,
 		icon: ZapIcon,
+		pin: { id: functionSubnavKey(slug), label: slug, href: base },
 		back: { href: resolve('/(dashboard)/functions'), label: 'Functions' },
 		active: readTab(url.searchParams.get('tab'), FUNCTION_TABS, FUNCTION_DEFAULT_TAB),
 		target: 'service.tab',

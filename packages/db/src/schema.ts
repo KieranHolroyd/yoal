@@ -72,7 +72,7 @@ export const nodes = sqliteTable(
 		storageBuildDir: text('storage_build_dir'),
 		/** Last report from the node's yoal-storage.service (`NodeStorageStatus`). */
 		storageStatusJson: text('storage_status_json'),
-		/** Latest raw volume inventory (`VolumeInventory`), from which Settings → Storage lists disk candidates. */
+		/** Latest raw volume inventory (`VolumeInventory`), from which Platform → Disks lists disk candidates. */
 		diskInventoryJson: text('volume_inventory_json'),
 		/** Capabilities from the last heartbeat (JSON array); `[]` for agents that predate them. */
 		capabilitiesJson: text('capabilities_json'),

@@ -22,7 +22,7 @@ export const BACKUP_TARGET_ID_PREFIX = 'bt_';
  * `kind = 's3'` (an object store; the 0019 CHECK allows only `local`/`s3`) and `store_kind` set
  * (0120), so no table rebuild was needed. Each is refused while its `OBJECT_STORE_*` flag is off.
  *
- * `share` (D291) is a folder on a network share (Settings → Network shares). It is a `local` row
+ * `share` (D291) is a folder on a network share (Platform → Network shares). It is a `local` row
  * with `share_id` set (0150): the control plane writes it through the share's mount at
  * `/mnt/yoal-shares/<share>`, and a pre-0150 control plane sees an ordinary local directory.
  */
@@ -116,7 +116,7 @@ const localTargetCreateSchema = z
 	})
 	.describe('A directory on the control-plane host.');
 
-/** A share name (Settings → Network shares) or its `shr_` id. */
+/** A share name (Platform → Network shares) or its `shr_` id. */
 const backupTargetShareRefSchema = z.string().trim().min(1).max(100);
 
 const shareTargetCreateSchema = z
@@ -322,7 +322,7 @@ export type BackupTargetSource = (typeof backupTargetSources)[number];
  * The services whose backups go to a backup target (D255). `databases`: logical dumps (and the final
  * dump of a move). `pitr`: pgBackRest repositories, object stores and network shares (D291). `app-volumes`: volume
  * snapshots (and relocation copies). `kubernetes`: cluster datastore snapshots. The control plane's
- * own database is replicated by Litestream to the bucket in Settings → Backups, not to a target.
+ * own database is replicated by Litestream to the bucket in Platform → Platform backups, not to a target.
  */
 export const backupServices = ['databases', 'pitr', 'app-volumes', 'kubernetes'] as const;
 export type BackupService = (typeof backupServices)[number];

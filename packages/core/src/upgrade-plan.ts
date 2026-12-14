@@ -226,7 +226,7 @@ export function destructiveRefusal(migrations: PendingMigration[]): string {
 		.join('; ');
 	return [
 		`Destructive migration${one ? '' : 's'} ${details}: ${one ? 'it changes or removes' : 'they change or remove'} existing data, so Yoal will not apply ${one ? 'it' : 'them'} unattended.`,
-		`Review the SQL, then approve: in the dashboard, Settings → Updates → Review and approve; or on the server, sudo yoal-update-self --allow-destructive.`,
+		`Review the SQL, then approve: in the dashboard, Platform → Updates → Review and approve; or on the server, sudo yoal-update-self --allow-destructive.`,
 		'The control database is snapshotted first and restored if the update rolls back.'
 	].join(' ');
 }
@@ -301,7 +301,7 @@ export function evaluateUpgradePreflight(input: UpgradePreflightInput): UpgradeP
 		check(
 			'backup-target',
 			'error',
-			`The backup target (${input.backupTarget.kind}) is unreachable${input.backupTarget.error ? `: ${input.backupTarget.error}` : ''}. Fix it in Settings → Backups or check YOAL_OBJECT_STORE / R2_* before upgrading.`
+			`The backup target (${input.backupTarget.kind}) is unreachable${input.backupTarget.error ? `: ${input.backupTarget.error}` : ''}. Fix it in Platform → Platform backups or check YOAL_OBJECT_STORE / R2_* before upgrading.`
 		);
 	} else {
 		check('backup-target', 'ok', `The ${input.backupTarget.kind} backup target is reachable.`);

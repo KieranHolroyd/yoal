@@ -6,7 +6,7 @@
  * if the new settings do not come up. On an HA install the primary records what it applied and each
  * standby applies the same values on its own host (platform-env-sync).
  *
- * Booleans are Settings → System toggles (system-settings.ts); the platform object store has its own
+ * Booleans are Platform → Environment → Switches toggles (system-settings.ts); the platform object store has its own
  * action because switching it can copy data (platform-config.ts `object-store`).
  */
 
@@ -245,7 +245,7 @@ export const PLATFORM_SETTINGS: readonly PlatformSettingSpec[] = [
 		key: 'YOAL_RELEASE_CHANNEL',
 		section: 'platform',
 		label: 'Upgrade channel',
-		description: 'Which releases `yoal-upgrade` and the setup checks compare against. Settings → Updates picks the updater’s own channel.',
+		description: 'Which releases `yoal-upgrade` and the setup checks compare against. Platform → Updates picks the updater’s own channel.',
 		input: 'select',
 		options: [
 			{ value: 'stable', label: 'Stable' },

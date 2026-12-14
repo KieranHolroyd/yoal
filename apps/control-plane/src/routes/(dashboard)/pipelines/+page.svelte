@@ -106,7 +106,7 @@
 <div class="space-y-6">
 	<PageHeader
 		target="page.pipelines"
-		eyebrow="Workloads"
+		eyebrow="Delivery"
 		title="Pipelines"
 		description="GitHub Actions–style workflows from .yoal/workflows, run on your build nodes on push, pull request or by hand."
 	>

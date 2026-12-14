@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ControlFollowController, parseTxidHex, type ReplicaStatusFile } from './control-follow.ts';
 import { CONTROL_FOLLOW_UNIT, controlFollowUnit } from './systemd/control-follow.ts';
+import { DEFAULT_CONTROL_PLANE_PATHS } from './systemd/control-plane.ts';
+import { controlFollowLitestream } from './release/litestream-lineage.ts';
 
 describe('yoal-control-follow watchdog & status writer (CONTROL-STANDBY-BUILD P2)', () => {
 	const dirs: string[] = [];
@@ -97,5 +99,61 @@ describe('yoal-control-follow watchdog & status writer (CONTROL-STANDBY-BUILD P2
 		expect(unit).toContain('Before=yoal-control-plane.service');
 		expect(unit).toContain('ExecStart=/opt/yoal/current/runtime/bun /opt/yoal/current/repo/scripts/control-follow.ts');
 		expect(unit).toContain('User=yoal');
+	});
+
+	test('the unit no longer pins the 0.3 config; it tells the follower where the release and configs live (D304)', () => {
+		const unit = controlFollowUnit();
+		expect(unit).not.toContain('YOAL_LITESTREAM_CONFIG');
+		expect(unit).not.toContain('/etc/yoal/litestream.yml');
+		expect(unit).toContain('Environment=YOAL_OPT_DIR=/opt/yoal');
+		expect(unit).toContain('Environment=YOAL_ETC_DIR=/etc/yoal');
+		// Sandboxing is unchanged: read-only system, writes only under the data directory.
+		expect(unit).toContain('ProtectSystem=strict');
+		expect(unit).toContain('ReadWritePaths=/var/lib/yoal');
+		expect(unit).toContain('CapabilityBoundingSet=\n');
+		const custom = controlFollowUnit({ ...DEFAULT_CONTROL_PLANE_PATHS, optDir: '/srv/yoal', envFile: '/srv/etc/yoal.env' });
+		expect(custom).toContain('Environment=YOAL_OPT_DIR=/srv/yoal');
+		expect(custom).toContain('Environment=YOAL_ETC_DIR=/srv/etc');
+	});
+});
+
+describe('the follower picks the Litestream lineage (H41, D304)', () => {
+	const files = (...paths: string[]) => {
+		const present = new Set(paths);
+		return (path: string) => present.has(path);
+	};
+
+	test('0.5: the release binary and litestream-v5.yml when both exist', () => {
+		expect(
+			controlFollowLitestream({
+				exists: files('/opt/yoal/current/litestream/litestream', '/etc/yoal/litestream-v5.yml', '/usr/local/bin/litestream', '/etc/yoal/litestream.yml'),
+			}),
+		).toEqual({ bin: '/opt/yoal/current/litestream/litestream', config: '/etc/yoal/litestream-v5.yml', lineage: '0.5' });
+	});
+
+	test('0.3 only when a 0.5 file is absent, never a mix of the two', () => {
+		// The binary without its config (or the reverse) is not the 0.5 lineage.
+		expect(controlFollowLitestream({ exists: files('/opt/yoal/current/litestream/litestream', '/etc/yoal/litestream.yml') })).toEqual({
+			bin: '/usr/local/bin/litestream',
+			config: '/etc/yoal/litestream.yml',
+			lineage: '0.3',
+		});
+		expect(controlFollowLitestream({ exists: files('/etc/yoal/litestream-v5.yml', '/opt/yoal/current/bin/litestream') })).toEqual({
+			bin: '/opt/yoal/current/bin/litestream',
+			config: '/etc/yoal/litestream.yml',
+			lineage: '0.3',
+		});
+	});
+
+	test('custom directories and explicit overrides', () => {
+		expect(
+			controlFollowLitestream({ optDir: '/srv/yoal/', etcDir: '/srv/etc', exists: files('/srv/yoal/current/litestream/litestream', '/srv/etc/litestream-v5.yml') }),
+		).toEqual({ bin: '/srv/yoal/current/litestream/litestream', config: '/srv/etc/litestream-v5.yml', lineage: '0.5' });
+		expect(
+			controlFollowLitestream({
+				env: { YOAL_LITESTREAM_BIN: '/x/litestream', YOAL_LITESTREAM_CONFIG: '/x/l.yml' },
+				exists: files('/opt/yoal/current/litestream/litestream', '/etc/yoal/litestream-v5.yml'),
+			}),
+		).toEqual({ bin: '/x/litestream', config: '/x/l.yml', lineage: '0.5' });
 	});
 });

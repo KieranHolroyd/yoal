@@ -19,7 +19,7 @@ import { confirmOrRefuse } from './run-operation.ts';
 
 /**
  * Disk pools (docs/POOLFS.md §7): disks on one or more nodes joined into one `yoal-pool`
- * filesystem. Platform operators only, and only while "Disk pools" is on in Settings → System.
+ * filesystem. Platform operators only, and only while "Disk pools" is on in Platform → Environment → Switches.
  * A thin client: every rule is checked by the server.
  */
 
@@ -119,7 +119,7 @@ async function overview(): Promise<{ client: Awaited<ReturnType<typeof authentic
 	const client = await authenticatedClient();
 	const { overview } = await client.diskPools();
 	if (!overview.enabled)
-		throw new UsageError('Disk pools are off on this install. A platform owner can turn on "Disk pools" in Settings → System.');
+		throw new UsageError('Disk pools are off on this install. A platform owner can turn on "Disk pools" in Platform → Environment → Switches.');
 	return { client, overview };
 }
 
@@ -130,7 +130,7 @@ async function listPools(argv: string[]): Promise<void> {
 	const { overview, raw } = await client.diskPools();
 	if (args.boolean('json')) return printJson(raw);
 	if (!overview.enabled) {
-		console.log('Disk pools are off on this install (Settings → System → "Disk pools").');
+		console.log('Disk pools are off on this install (Platform → Environment → Switches → "Disk pools").');
 		return;
 	}
 	if (overview.pools.length === 0) {
@@ -290,7 +290,7 @@ async function benchPool(argv: string[]): Promise<void> {
 		rejectExtraPositionals(args, 1, line);
 		await client.benchDiskPool(pool.id, { kind: 'disk' });
 	}
-	console.log(`Queued. Results appear in \`yoal disk-pool show ${pool.name}\` and Settings → Storage within a minute or two.`);
+	console.log(`Queued. Results appear in \`yoal disk-pool show ${pool.name}\` and Platform → Disks within a minute or two.`);
 }
 
 async function followPool(argv: string[]): Promise<void> {

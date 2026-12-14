@@ -6,7 +6,7 @@ import { FEATURE_FLAGS } from './features.ts';
  *
  * A self-hosted Yoal install sends one small ping a day to a collector the operator can see the
  * source of: this repo. Nothing is sent until the platform owner ticks "Send anonymous usage data"
- * during setup or in Settings, and turning it off stops the sender immediately.
+ * during setup or in Platform → Usage reporting, and turning it off stops the sender immediately.
  *
  * The wire format is deliberately narrow and fixed. There is no free-form field, no hostname, no
  * address, no organisation, user or project name, and no ids except a random `installId` this
@@ -74,7 +74,7 @@ export const usageFeatureNames = Object.keys(FEATURE_FLAGS) as Array<keyof typeo
  * parts do people turn on" is answerable without inferring it from counts.
  */
 export const usageCapabilityKeys = [
-	/** The optional ClickHouse telemetry store (Settings → Telemetry). */
+	/** The optional ClickHouse telemetry store (Platform → Telemetry & metrics). */
 	'telemetryStore',
 	/** Outbound email through Yoal's own MTA. */
 	'email',
@@ -170,7 +170,7 @@ export function usageEndpointProblem(endpoint: string): string | null {
 	return null;
 }
 
-/** What Settings → Usage analytics and the setup wizard show. */
+/** What Platform → Usage reporting and the setup wizard show. */
 export interface UsageAnalyticsView {
 	/** Off until the platform owner turns it on. */
 	enabled: boolean;

@@ -73,7 +73,7 @@ Create options:
       --memory <size>          Memory limit, e.g. 256M or 1G (default 256M)
       --cpus <n>               CPU limit (default 0.5)
       --storage <size>         Persistent message store cap (default 2G)
-      --disk <where>           system, fast, bulk or a disk name (default: Settings → Storage)
+      --disk <where>           system, fast, bulk or a disk name (default: Platform → Disks)
 
 Options:
   -y, --yes                    Don't ask for confirmation (required when stdin isn't a terminal)

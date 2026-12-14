@@ -32,7 +32,7 @@ Probe the plain port. It needs no TLS, no SNI and no PROXY header. A probe on 44
 
 `trustedProxies` lists the addresses that **send** the header, not the probe sources. Keep it as narrow as the balancers themselves: a header from any other source is read and ignored.
 
-**Set them** in **Settings → Clustering**, or over the REST API with a platform admin key:
+**Set them** in **Platform → Clustering**, or over the REST API with a platform admin key:
 
 ```sh
 curl -X PATCH https://control.example.com/api/v1/cluster/config \

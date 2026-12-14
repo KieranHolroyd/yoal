@@ -85,7 +85,7 @@ export interface OrgPurgeReport {
 /** A started purge finishes on its own this long after it started, even if nodes never report. */
 export const ORG_PURGE_ABANDON_DAYS = 3;
 
-/** One row of Settings → Platform → Organisations (O11). */
+/** One row of Platform → Organisations (O11). */
 export interface PlatformOrgView {
 	id: string;
 	name: string;

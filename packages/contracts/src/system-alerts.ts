@@ -180,7 +180,7 @@ export const systemAlertCatalog: SystemAlertInfo[] = [
 	{
 		kind: 'link',
 		label: 'Link between nodes down',
-		description: 'Two nodes on the managed overlay have not reached each other for several minutes, or reach each other again (Fleet → Links).',
+		description: 'Two nodes on the managed overlay have not reached each other for several minutes, or reach each other again (Platform → Nodes → Capacity & links).',
 		severity: 'warning',
 		thresholds: [],
 	},
@@ -204,7 +204,7 @@ export const systemAlertCatalog: SystemAlertInfo[] = [
 		kind: 'server_error',
 		label: 'New server error',
 		description:
-			'The control plane hits an error it has not seen before, or one marked resolved happens again (Settings → Server errors). At most 10 an hour.',
+			'The control plane hits an error it has not seen before, or one marked resolved happens again (Errors → Server errors). At most 10 an hour.',
 		severity: 'warning',
 		thresholds: [],
 	},
@@ -265,7 +265,7 @@ export interface SystemAlertView extends SystemAlertInfo {
 	recentCount: number;
 }
 
-/** Every notifier Yoal can configure (Settings → Notifications), by its `Notifier.name`. */
+/** Every notifier Yoal can configure (Platform → Notification channels), by its `Notifier.name`. */
 export const knownAlertChannels = [
 	{ name: 'email', label: 'Email', description: 'Through the platform’s SMTP settings to the alert address.' },
 	{ name: 'webhook', label: 'Webhook', description: 'A JSON POST to any URL (Home Assistant, a custom receiver).' },

@@ -256,7 +256,7 @@ async function showStatus(argv: string[]): Promise<void> {
 		return;
 	}
 	if (!registry.enabled) {
-		console.log('The platform registry is off. A platform admin turns it on in Settings → Container registries.');
+		console.log('The platform registry is off. A platform admin turns it on in Settings → Registry logins.');
 		return;
 	}
 	console.log(`${registry.host}  ${registry.status}  (${registry.engine} ${registry.version} on ${registry.node?.name ?? '?'}, keeps ${registry.keepTags} tags per repository)`);
@@ -272,7 +272,7 @@ async function login(argv: string[]): Promise<void> {
 	rejectExtraPositionals(args, 0, 'Usage: yoal registry login [--engine docker|podman] [--print]');
 	const { client, config } = await authenticatedContext();
 	const { registry } = await client.getRegistry();
-	if (!registry.enabled) throw new UsageError('The platform registry is off; a platform admin turns it on in Settings → Container registries.');
+	if (!registry.enabled) throw new UsageError('The platform registry is off; a platform admin turns it on in Settings → Registry logins.');
 	const engine = args.string('engine') ?? 'docker';
 	if (engine !== 'docker' && engine !== 'podman') throw new UsageError('--engine must be docker or podman.');
 	if (args.boolean('print')) {

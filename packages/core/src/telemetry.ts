@@ -752,7 +752,7 @@ export interface TelemetryStats {
 
 /** Shown wherever telemetry would appear on a host without the optional store. */
 export const TELEMETRY_NOT_INSTALLED =
-	'The telemetry store (ClickHouse) is not installed. A platform owner can install it from Settings → Telemetry.';
+	'The telemetry store (ClickHouse) is not installed. A platform owner can install it from Platform → Telemetry & metrics.';
 
 export interface AdHocQueryOptions {
 	params?: ClickHouseParams;
@@ -1642,7 +1642,7 @@ export class TelemetryStore {
 		});
 	}
 
-	/** Server version, telemetry size on disk and memory, for Settings → Telemetry. Null when down. */
+	/** Server version, telemetry size on disk and memory, for Platform → Telemetry & metrics. Null when down. */
 	async stats(): Promise<TelemetryStats | null> {
 		if (!this.#client || !(await this.ready())) return null;
 		try {

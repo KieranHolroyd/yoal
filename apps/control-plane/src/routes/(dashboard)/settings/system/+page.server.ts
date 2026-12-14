@@ -4,7 +4,7 @@ import { configState, queueConfig, requireOwnerPage } from '../_platform.server.
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Settings → System (docs/OPS.md §4.3): every on/off setting in yoal.env as a toggle. Values are
+ * Platform → Environment → Switches (docs/OPS.md §4.3): every on/off setting in yoal.env as a toggle. Values are
  * read from this process's environment, which is the env file as of the last (re)start; saving
  * queues a `configure` request for the root helper, which restarts the control plane.
  */

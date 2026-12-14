@@ -2,6 +2,8 @@ import { error, fail } from '@sveltejs/kit';
 import {
 	HA_DRILL_CATALOGUE,
 	HA_INIT_FLAGS,
+	INGRESS_HEALTH_PATH,
+	INGRESS_HEALTH_PORT,
 	PLATFORM_OBJECT_STORE_ENV,
 	PLATFORM_OBJECT_STORE_KINDS,
 	PLATFORM_OBJECT_STORE_SECRET_KEYS,
@@ -10,13 +12,11 @@ import {
 	validatePlatformConfigValue,
 	type PlatformConfigKey,
 	type PlatformObjectStoreKind,
-	featureEnvKey,
 	haInitAnswersSchema,
 	haInitSteeringDrivers,
 	haPlanesUpdateSchema,
 	haProfiles,
 	projectHaTargetInputSchema,
-	systemToggleChanges,
 	type FeatureName,
 	type HaPlanesUpdate,
 	type HaProfile,
@@ -31,7 +31,8 @@ import { failStatus, formBoolean, formRawString, formString, toFormFailure } fro
 import { createJoinCommand, parseRoles } from '../../nodes/_join.server.js';
 import { configState, queueConfig } from '../_platform.server.js';
 import { policyState, savePolicies } from '../_lib/policies.server.js';
-import { HA_MEMBER_ROLES, HA_WORKLOAD_ROLES, turnOnGate, type SetupMachine } from './_lib/ha-setup.js';
+import { HA_MEMBER_ROLES, HA_WORKLOAD_ROLES, type BalancerTargets, type SetupMachine } from './_lib/ha-setup.js';
+import { planHaFeatureChange } from '#lib/server/ha-turn-on.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /** The flags the guided setup and the drill catalogue read: every flag a profile sets or a drill needs. */
@@ -46,11 +47,14 @@ export const load: PageServerLoad = ({ locals }) => {
 	const durability = new Map(
 		core.databases.list(principal).map((database) => [database.id, { configured: database.durability.configured, effective: database.durability.effective, standbyRegion: database.standbyRegion }])
 	);
+	const machines = setupMachines(principal);
 	return {
 		...policyState(),
 		/** The setup's own facts: machines, which drivers this build runs, and the settings helper. */
 		setup: {
-			machines: setupMachines(principal),
+			machines,
+			/** The origins and probe for `external-lb`; null without `platform:read`, like the machines. */
+			balancer: machines ? balancerTargets() : null,
 			/** A driver in the contract that this build cannot run yet is offered as unavailable. */
 			steeringAvailable: Object.fromEntries(
 				haInitSteeringDrivers.map((kind) => {
@@ -62,7 +66,7 @@ export const load: PageServerLoad = ({ locals }) => {
 					}
 				})
 			) as Record<string, boolean>,
-			/** Turning features on from here uses the same helper as Settings → System. */
+			/** Turning features on from here uses the same helper as Platform → Environment → Switches. */
 			canTurnOn: canConfigurePlatform(principal),
 			config: configState(),
 			/** Changing machines and issuing join commands is `platform:nodes` work, as `NodeService` checks it. */
@@ -143,6 +147,34 @@ function setupMachines(principal: Principal): SetupMachine[] | null {
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * What an operator types into their balancer for `external-lb`: every machine steering offers
+ * traffic to, at the address the other machines reach it on (the one `dns-failover` publishes),
+ * and the health probe the agents serve. Yoal records no separate internet address, so a private
+ * address here means the balancer must sit on that network or be given the public IP by hand.
+ */
+function balancerTargets(): BalancerTargets {
+	const settings = core.cluster.get().ingress;
+	return {
+		nodes: core.ctx.steering
+			.driverContext()
+			.nodes()
+			.filter((node) => node.ingress)
+			.map((node) => ({
+				id: node.id,
+				name: node.name,
+				zone: node.zone,
+				status: node.status,
+				address: node.address ?? null,
+				capable: node.capable
+			}))
+			.sort((a, b) => a.name.localeCompare(b.name)),
+		healthPath: INGRESS_HEALTH_PATH,
+		healthPort: settings.healthPort ?? INGRESS_HEALTH_PORT,
+		proxyProtocol: settings.proxyProtocol
+	};
 }
 
 /** The planes/profile and answers a setup form carries; answers arrive as the JSON the plan was made with. */
@@ -282,8 +314,9 @@ export const actions: Actions = {
 	},
 	/**
 	 * The setup's Turn on step: set the feature flags the chosen profile still needs in `yoal.env`
-	 * and restart the control plane. It is the same `configure` request Settings → System queues
-	 * for the same keys (docs/OPS.md §4.3); `ha init` itself still never writes a flag. A second
+	 * and restart the control plane. It is the same `configure` request Platform → Environment → Switches queues
+	 * for the same keys (docs/OPS.md §4.3); `HaInitService` itself never writes a flag, and
+	 * `yoal ha init` reaches this same request through `POST /api/v1/ha/apply-flags` (D301). A second
 	 * control-plane host keeps its own `yoal.env`, and the `flags-consistent` check names it.
 	 * Refused while the arbiter check does not pass and the plan turns `CONTROL_STANDBY` on.
 	 */
@@ -291,35 +324,18 @@ export const actions: Actions = {
 		const principal = locals.principal!;
 		const input = setupRequest(await request.formData());
 		if (!input) return fail(400, { message: 'Choose a profile first.' });
-		let flags;
+		let change;
 		try {
-			core.haInit.plan(principal, input); // permission first, before the probe writes
-			await core.haDoctor.probeArbiter();
-			const view = core.haInit.plan(principal, input);
-			// Never turn the control-plane standby on before the arbiter works: it would refuse
-			// every change, this dashboard's included (`turnOnGate`).
-			const gate = turnOnGate(view);
-			if (!gate.enabled) return fail(409, { message: gate.reason ?? 'Finish Shared storage first.' });
-			flags = view.flagsToChange;
+			// Shared with `POST /api/v1/ha/apply-flags`, which `yoal ha init` calls (D301).
+			change = await planHaFeatureChange(principal, input);
 		} catch (cause) {
 			return failure(cause);
 		}
-		if (flags.length === 0)
-			return fail(400, { message: 'The running control plane already has these features.' });
-		const { set, unset } = systemToggleChanges(
-			Object.fromEntries(flags.map((flag) => [featureEnvKey(flag.name as FeatureName), flag.value])),
-			process.env
-		);
-		if (Object.keys(set).length + unset.length === 0)
-			return fail(409, {
-				message:
-					'yoal.env already holds these lines, but the running control plane has not read them. Restart it: systemctl restart yoal-control-plane.'
-			});
-		const on = flags.every((flag) => flag.value);
+		if (!change.ok) return fail(change.status, { message: change.message });
 		return queueConfig(
 			locals,
-			{ action: 'configure', section: 'system', set: set as Record<string, string>, unset },
-			`Turning ${flags.length} ${flags.length === 1 ? 'feature' : 'features'} ${on ? 'on' : 'off'}. The dashboard restarts for a few seconds.`
+			{ action: 'configure', section: 'system', set: change.set, unset: change.unset },
+			change.message
 		);
 	},
 	/** The setup's Machines step: make a node a full HA member, or move it to another zone. */

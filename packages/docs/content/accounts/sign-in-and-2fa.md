@@ -3,7 +3,7 @@ title: Sign-in and two-factor
 description: How people sign into your cloud, how owners must verify a second factor, how to reset a forgotten password, and how to recover access.
 ---
 
-This page covers how you sign into your cloud, how the first owner is created, how owners verify a second factor in every session, and how the CLI gets access through your browser. Account management lives under **Settings → Account**, which is described below.
+This page covers how you sign into your cloud, how the first owner is created, how owners verify a second factor in every session, and how the CLI gets access through your browser. Account management lives under **Settings → Profile & sign-in**, which is described below.
 
 ## Sign-in methods
 
@@ -90,15 +90,15 @@ The check is on by default. The operator can turn it off with `YOAL_OWNER_2FA=0`
 
 ## Authenticator app and backup codes
 
-To set up an authenticator app, open **Settings → Account → Two-factor authentication** or follow the prompt during setup. Scan the setup link on your phone, or enter the setup key by hand in an app such as 1Password, Bitwarden or Google Authenticator, then enter the 6-digit code it shows to confirm.
+To set up an authenticator app, open **Settings → Profile & sign-in → Two-factor authentication** or follow the prompt during setup. Scan the setup link on your phone, or enter the setup key by hand in an app such as 1Password, Bitwarden or Google Authenticator, then enter the 6-digit code it shows to confirm.
 
 Setup also gives you a set of one-time **backup codes**. They are shown only once, so save them somewhere safe. Each code works once. Backup codes are accepted on the verification page under **Lost your device? Use a backup code**.
 
 Accounts that already have a password must enter it to add or remove an authenticator app. Accounts without a password do not.
 
-## Settings → Account
+## Settings → Profile & sign-in
 
-**Settings → Account** shows your profile and the following sections.
+**Settings → Profile & sign-in** shows your profile and the following sections.
 
 - **Profile.** Change your display name.
 - **Password.** Set a password if you signed in another way, or change it by entering your current password. Changing the password signs out every other session.
@@ -126,7 +126,7 @@ Use `--no-browser` to print the URL instead of opening a browser, for example on
 Use one of these routes, in order:
 
 1. **Reset your password** with **Forgot password?** on the sign-in page, if the server sends email. See [reset a forgotten password](#reset-a-forgotten-password).
-2. **Sign in another way.** If you have a passkey, GitHub, or an email link that still reaches you, use it. Changing an existing password from **Settings → Account** asks for the current one, so use a reset if you have forgotten it.
+2. **Sign in another way.** If you have a passkey, GitHub, or an email link that still reaches you, use it. Changing an existing password from **Settings → Profile & sign-in** asks for the current one, so use a reset if you have forgotten it.
 3. **Use a backup code** if you lost your authenticator app, or verify with a passkey.
 4. **Ask an owner or admin** of your organisation to check your membership and role. Owners can also manage roles; see [organisations and roles](/accounts/organizations-and-roles).
 
@@ -144,7 +144,7 @@ The script asks for the new password twice without showing it, or reads the firs
 If an owner has lost every way to verify a second factor and cannot reach any of the sign-in methods above, an operator with access to the control plane can temporarily turn the owner second factor off:
 
 1. Set `YOAL_OWNER_2FA=0` in the control plane's environment, and restart it.
-2. Sign in, then add a new passkey or authenticator app in **Settings → Account**.
+2. Sign in, then add a new passkey or authenticator app in **Settings → Profile & sign-in**.
 3. Remove `YOAL_OWNER_2FA=0`, or set it to `1`, and restart the control plane again.
 
 > [!WARNING]

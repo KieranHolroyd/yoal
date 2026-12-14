@@ -7,7 +7,7 @@ import * as z from "zod";
  * layer, one permission model, one audit trail. On top of the MCP tools it gets a small UI channel,
  * so it can navigate the dashboard and spotlight the element it is talking about.
  *
- * Nothing here is enabled until an owner configures a model provider in Settings → Assistant.
+ * Nothing here is enabled until an owner configures a model provider in Platform → Assistant.
  */
 
 // --- page context ---------------------------------------------------------
@@ -145,7 +145,7 @@ export interface AssistantStatus {
 }
 
 /**
- * Owner-editable details of the assistant (Settings → Assistant → Instructions and tools). There
+ * Owner-editable details of the assistant (Platform → Assistant → Instructions and tools). There
  * is one agent: it sees every MCP tool the caller may use unless the owner narrows the list.
  */
 export interface AssistantAgentDetail {
@@ -167,7 +167,7 @@ export interface AssistantToolInfo {
   destructive: boolean;
 }
 
-/** A model the owner can pick in Settings → Assistant (currently OpenRouter's catalogue). */
+/** A model the owner can pick in Platform → Assistant (currently OpenRouter's catalogue). */
 export interface AssistantModelInfo {
   id: string;
   name: string;
@@ -188,7 +188,7 @@ export interface AssistantConfirmation {
   args: Record<string, unknown>;
 }
 
-/** Settings → Assistant, and the test button. */
+/** Platform → Assistant, and the test button. */
 export type AssistantTestResult =
   | { ok: true; model: string; models: string[] }
   | { ok: false; message: string };

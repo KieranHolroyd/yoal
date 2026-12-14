@@ -68,7 +68,7 @@ During a new install, pass the R2 options to the installer:
 --r2-secret-access-key <secret-access-key>
 ```
 
-On a running server, open **Settings → Backups** and choose **Set up R2 backups**. Yoal tests the credentials before it saves them. It installs the pinned Litestream release if Litestream is missing, enables the replication and drill units, and turns backups on.
+On a running server, open **Platform → Platform backups** and choose **Set up R2 backups**. Yoal tests the credentials before it saves them. It installs the pinned Litestream release if Litestream is missing, enables the replication and drill units, and turns backups on.
 
 If the installer cannot find a `litestream` binary, it writes the configuration but leaves the units disabled. Install Litestream, then run:
 
@@ -76,7 +76,7 @@ If the installer cannot find a `litestream` binary, it writes the configuration 
 sudo systemctl enable --now yoal-litestream.service yoal-restore-drill.timer
 ```
 
-To check replication, look at **Latest backup** on **Settings → Backups**, or read the log:
+To check replication, look at **Latest backup** on **Platform → Platform backups**, or read the log:
 
 ```sh
 sudo journalctl -u yoal-litestream -n 50 --no-pager
@@ -118,7 +118,7 @@ systemctl status yoal-control-plane yoal-litestream --no-pager
 journalctl -u yoal-control-plane -n 100 --no-pager
 ```
 
-A restore never deletes anything in R2. The pre-restore copy stays in `/var/lib/yoal/backups` and is listed under **Local snapshots** on **Settings → Backups**.
+A restore never deletes anything in R2. The pre-restore copy stays in `/var/lib/yoal/backups` and is listed under **Local snapshots** on **Platform → Platform backups**.
 
 ## Recovery kit
 
@@ -156,9 +156,9 @@ The drill:
 
 The drill never modifies the live database.
 
-Results appear on **Settings → Backups**: the last drill passed or failed, when it ran, and when the next one is due. A failed drill also shows the reason. The same result is written to `/var/lib/yoal/drill/status.json`. The drill keeps the three most recent successful run directories, and keeps failed ones so you can inspect them. A failed drill also raises a system alert; see [alerts](/observe/alerts).
+Results appear on **Platform → Platform backups**: the last drill passed or failed, when it ran, and when the next one is due. A failed drill also shows the reason. The same result is written to `/var/lib/yoal/drill/status.json`. The drill keeps the three most recent successful run directories, and keeps failed ones so you can inspect them. A failed drill also raises a system alert; see [alerts](/observe/alerts).
 
-To run the drill now, choose **Run restore drill** on **Settings → Backups**, or run this on the server:
+To run the drill now, choose **Run restore drill** on **Platform → Platform backups**, or run this on the server:
 
 ```sh
 sudo yoal-restore-drill
@@ -168,7 +168,7 @@ If the drill fails, do not assume the backup is good. Read `status.json` and the
 
 ## Rotating secrets
 
-**R2 keys.** Create a new token in Cloudflare with the same permissions. Then open **Settings → Backups → Edit R2 settings** and enter the new details. Yoal tests the new credentials before saving them, and the dashboard restarts. Revoke the old token in Cloudflare afterwards. You cannot move backups to another bucket while release artifacts are stored in the current one.
+**R2 keys.** Create a new token in Cloudflare with the same permissions. Then open **Platform → Platform backups → Edit R2 settings** and enter the new details. Yoal tests the new credentials before saving them, and the dashboard restarts. Revoke the old token in Cloudflare afterwards. You cannot move backups to another bucket while release artifacts are stored in the current one.
 
 **Session secret.** `BETTER_AUTH_SECRET` signs sessions, so changing it signs every user out. Edit the value in `/etc/yoal/yoal.env`, then restart the control plane:
 

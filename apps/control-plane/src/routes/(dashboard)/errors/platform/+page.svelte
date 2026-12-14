@@ -25,11 +25,11 @@
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { askConfirm } from '#lib/confirm.svelte.js';
 	import EmptyState from '../../_lib/EmptyState.svelte';
+	import PageHeader from '../../_lib/PageHeader.svelte';
 	import Panel from '../../_lib/Panel.svelte';
 	import StatStrip from '../../_lib/service/StatStrip.svelte';
 	import type { Stat } from '../../_lib/service/sections.js';
 	import { formatDateTime, formatRelative } from '../../_lib/format.js';
-	import SettingsHeader from '../_lib/SettingsHeader.svelte';
 	import Bars from './_lib/Bars.svelte';
 	import { sourceLabel, statusLabel, statusTone } from './_lib/copy.js';
 	import type { PageProps } from './$types';
@@ -147,11 +147,15 @@
 	}
 </script>
 
-<svelte:head><title>Server errors · Settings · Yoal</title></svelte:head>
-
-<SettingsHeader id="errors" />
+<svelte:head><title>Server errors · Errors · Yoal</title></svelte:head>
 
 <div class="space-y-6">
+	<PageHeader
+		title="Server errors"
+		eyebrow="Errors · Platform"
+		description="Exceptions and 5xx answers from the control plane itself, grouped into issues, with optional forwarding to Sentry."
+	/>
+
 	<div class="space-y-3">
 		<StatStrip label="Server error summary" {stats} />
 		<div class="rounded-xl border bg-card px-4 py-3 shadow-xs">
@@ -309,7 +313,7 @@
 				</Table.Header>
 				<Table.Body>
 					{#each data.issues as issue (issue.id)}
-						{@const detail = resolve('/(dashboard)/settings/errors/[id]', { id: issue.id })}
+						{@const detail = resolve('/(dashboard)/errors/platform/[id]', { id: issue.id })}
 						<Table.Row data-state={selected.includes(issue.id) ? 'selected' : undefined}>
 							{#if data.canChange}
 								<Table.Cell class="align-top">
@@ -417,8 +421,8 @@
 								Send errors to Sentry
 							</Field.Label>
 							<Field.Description>
-								The local issue list above is always kept. If Sentry is unreachable, errors are still
-								recorded and alerts still fire.
+								The local issue list above is always kept. If Sentry is unreachable, errors are
+								still recorded and alerts still fire.
 							</Field.Description>
 						</Field.Content>
 					</Field.Field>
@@ -518,8 +522,8 @@
 							Stored encrypted and never shown again. Needs <code class="font-mono text-xs"
 								>project:releases</code
 							>
-							(or <code class="font-mono text-xs">project:write</code>) to create the release; events
-							themselves only need the DSN.
+							(or <code class="font-mono text-xs">project:write</code>) to create the release;
+							events themselves only need the DSN.
 						</Field.Description>
 					</Field.Field>
 				</div>
@@ -533,8 +537,8 @@
 								Include request metadata
 							</Field.Label>
 							<Field.Description>
-								Adds the client IP and request headers Sentry normally drops. Request bodies, cookies
-								and authorisation headers are never sent, whatever this is set to.
+								Adds the client IP and request headers Sentry normally drops. Request bodies,
+								cookies and authorisation headers are never sent, whatever this is set to.
 							</Field.Description>
 						</Field.Content>
 					</Field.Field>
@@ -582,9 +586,7 @@
 						>
 							<SendIcon />Send test event
 						</Button>
-						<Button type="submit" size="sm" disabled={!data.canChange}>
-							Save Sentry settings
-						</Button>
+						<Button type="submit" size="sm" disabled={!data.canChange}>Save Sentry settings</Button>
 					</div>
 				</div>
 			</div>

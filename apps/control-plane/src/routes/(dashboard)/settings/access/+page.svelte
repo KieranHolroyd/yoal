@@ -462,7 +462,7 @@
 	}
 </script>
 
-<svelte:head><title>Access · Settings · Yoal</title></svelte:head>
+<svelte:head><title>Roles & access · Settings · Yoal</title></svelte:head>
 
 <SettingsHeader id="access" />
 

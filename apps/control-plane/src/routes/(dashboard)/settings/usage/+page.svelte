@@ -269,7 +269,7 @@
 	<Panel
 		title="Logs, last 7 days"
 		icon={LogsIcon}
-		description="Log volume kept per project (and per database, bucket, broker or cluster), for showback. Limits and rules are in Settings → Logs."
+		description="Log volume kept per project (and per database, bucket, broker or cluster), for showback. Limits and rules are in Settings → Log retention & rules."
 		count={data.logs?.rows.length ?? 0}
 		flush
 	>

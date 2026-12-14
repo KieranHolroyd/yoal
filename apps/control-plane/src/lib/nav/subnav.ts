@@ -23,6 +23,27 @@ export function slot<P extends Record<string, unknown>>(
 	return { component: component as unknown as SubnavSlot['component'], props };
 }
 
+/**
+ * Something a person can keep at the top of the main sidebar (D317): a section of a pane, or the
+ * area itself (this project, this database). `id` is `section:<id>` for a registry section and
+ * `<kind>:<name>` for a resource; whoever keeps the pins decides which it accepts.
+ */
+export interface SubnavPin {
+	id: string;
+	label: string;
+	/** Already resolved, like every href a builder returns. */
+	href: string;
+}
+
+/**
+ * The pin state a pane reads and changes. The dashboard layout provides it through context
+ * (`provideSubnavPins` in `SubnavPane.svelte`); without one, panes show no pin toggles.
+ */
+export interface SubnavPins {
+	isPinned(pin: SubnavPin): boolean;
+	toggle(pin: SubnavPin): void;
+}
+
 export interface SubnavItem {
 	id: string;
 	label: string;
@@ -36,6 +57,8 @@ export interface SubnavItem {
 	hint?: SubnavSlot;
 	/** `data-yoal-target` for the assistant tour. */
 	target?: string;
+	/** Set when the section can be pinned: a toggle appears at the end of its row. */
+	pin?: SubnavPin;
 }
 
 export interface SubnavGroup {
@@ -68,6 +91,8 @@ export interface Subnav {
 	active: string | null;
 	/** `data-yoal-target` prefix for items without their own target. */
 	target?: string;
+	/** Set when the area is one resource that can be pinned: a toggle appears beside the title. */
+	pin?: SubnavPin;
 	footer?: SubnavSlot;
 }
 

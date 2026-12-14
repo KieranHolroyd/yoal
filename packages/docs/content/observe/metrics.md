@@ -11,7 +11,7 @@ Yoal exposes its state as Prometheus text, so you can chart apps, databases, que
 
 | Request | Result |
 |---|---|
-| `GET /metrics` with no credentials | The fleet summary: node, disk and platform-wide counts. Returns `401` when **Settings → Metrics → Public fleet summary** is off. |
+| `GET /metrics` with no credentials | The fleet summary: node, disk and platform-wide counts. Returns `401` when **Platform → Telemetry & metrics → Metrics export → Public fleet summary** is off. |
 | `GET /metrics` with `Authorization: Bearer yoal_…` | Every enabled section for the key's organisation, limited to the resources the key can read. Needs `metrics:read`. |
 | `GET /metrics/<section>` or `GET /metrics/<section>/<name>` | One section, or one app, database, storage instance or broker. Always needs a key or a dashboard session. |
 | A bearer header that does not resolve | `401`. Yoal never falls back to the public view. |
@@ -163,9 +163,9 @@ The agent exposes these series. The `_total` ones are counters; the rest are gau
 | `yoal_agent_telemetry_batches_sent_total` | counter | Telemetry batches delivered to the control plane. |
 | `yoal_agent_telemetry_flush_failures_total` | counter | Telemetry batches that could not be delivered. |
 
-## Settings → Metrics
+## Platform → Telemetry & metrics → Metrics export
 
-**Settings → Metrics** is owner-only. Changes are stored in the database and apply to the next scrape, with no restart.
+**Platform → Telemetry & metrics → Metrics export** is owner-only. Changes are stored in the database and apply to the next scrape, with no restart.
 
 | Setting | Default | Effect |
 |---|---|---|
@@ -174,7 +174,7 @@ The agent exposes these series. The `_total` ones are counters; the rest are gau
 | Cache (seconds) | 15 | Reuses a rendered scrape per organisation, path and permission set. Accepts 0 to 300. `0` turns caching off. |
 | Max apps per scrape | 500 | Caps `/metrics` and `/metrics/apps`, taken alphabetically by slug. Accepts 1 to 10,000. Per-app paths are never capped. |
 
-The app traffic section and the database, storage and broker series read from the telemetry store. If it is not installed, those series are absent and `yoal_telemetry_up` is 0. Install it under **Settings → Telemetry**.
+The app traffic section and the database, storage and broker series read from the telemetry store. If it is not installed, those series are absent and `yoal_telemetry_up` is 0. Install it under **Platform → Telemetry & metrics**.
 
 ## Node stats in the dashboard
 

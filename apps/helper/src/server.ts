@@ -184,7 +184,7 @@ export interface HelperRuntime {
 			password?: unknown;
 		},
 	): Promise<{ replicaId: string; rewound: boolean; fallback: 'rebuild' | null; reason: string | null }>;
-	/** Mounts and block devices, from which Settings → Storage lists disk candidates (D72). */
+	/** Mounts and block devices, from which Platform → Disks lists disk candidates (D72). */
 	volumesInventory(): Promise<HelperInventory>;
 	/** Replace the disk registry from desired state (D76). */
 	syncVolumes(volumes: unknown): Promise<number>;

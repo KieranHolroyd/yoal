@@ -1,4 +1,5 @@
 import { CRON_DB_CAPABILITY, WORKLOAD_INVOKE_CAPABILITY } from './cron-schedule.ts';
+import { DB_DRILL_PROBE_CAPABILITY } from './node-task.ts';
 import { registryMirrorDesiredSchema } from './registry.ts';
 import {
 	PUBLIC_ACCESS_EVENTS_PER_HEARTBEAT,
@@ -644,6 +645,8 @@ export const nodeCapabilities = [
 	// Cron (D286–D288): runs `database.call` and `workload.invoke` node tasks, side by side.
 	CRON_DB_CAPABILITY,
 	WORKLOAD_INVOKE_CAPABILITY,
+	// Failover drills (H43, D306): runs `database.drillProbe` to measure acknowledged-commit loss.
+	DB_DRILL_PROBE_CAPABILITY,
 	// PITR repositories on network shares (D292): share activations and `database.pitr.repoShare`.
 	PITR_SHARE_REPOS_CAPABILITY,
 	// AI model servers (docs/AI.md): downloads verified model weights and renders `ais_*` units.
@@ -736,7 +739,7 @@ export const heartbeatSchema = z.object({
 	upstreamCounters: z.array(upstreamCounterSchema).max(2_000).optional(),
 	/** What the node's storage service last applied (D48). */
 	storage: nodeStorageStatusSchema.optional(),
-	/** Mounts and block devices the node reports, from which Settings → Storage lists disk candidates (D72, D80). */
+	/** Mounts and block devices the node reports, from which Platform → Disks lists disk candidates (D72, D80). */
 	volumes: volumeInventorySchema.optional(),
 	/** The node's view of every desired share mount, each heartbeat. */
 	shareMounts: z.array(shareMountReportSchema).max(200).optional(),

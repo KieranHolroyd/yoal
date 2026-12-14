@@ -247,7 +247,7 @@
 <div class="space-y-6">
 	<PageHeader
 		target="page.nodes"
-		eyebrow="Infrastructure"
+		eyebrow="Platform"
 		title="Nodes"
 		description="The machines that run your sites, apps and databases. Each one checks in for its work, so it needs no inbound ports."
 		bordered={false}
@@ -568,7 +568,7 @@
 									<div class="flex items-center justify-between gap-2">
 										<span class="text-xs font-medium">Disks</span>
 										<a class="text-xs text-muted-foreground underline-offset-2 hover:underline" href={resolve('/(dashboard)/settings/storage')}>
-											Manage in Settings → Storage
+											Manage in Platform → Disks
 										</a>
 									</div>
 									{#each nodeDisks as disk (disk.id)}

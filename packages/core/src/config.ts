@@ -126,6 +126,13 @@ export interface CoreConfig {
 	*/
 	platformEnvApply?: (change: import('./platform-env-sync.ts').PlatformEnvChange) => void;
 	/**
+	 * H40 (D303): a `controlRole: 'standby'` process (read-only `yoal.db`) that won the lease hands
+	 * its own promotion to this host's root helper here: stop the follower, rewrite
+	 * `YOAL_CONTROL_ROLE=primary`, restart into read-write mode. Return false (or throw) when the
+	 * request could not be queued, so the next lease tick asks again.
+	 */
+	controlPromote?: (request: { nodeId: string; epoch: number }) => boolean | void;
+	/**
 	 * Direct control endpoints an agent may try, bound to a node id (`YOAL_CONTROL_ADDRESSES`,
 	 * comma separated, each `nodeId=url`). A node without a declared address falls back to the
 	 * platform origin. Position is never used to pair an address with a node.

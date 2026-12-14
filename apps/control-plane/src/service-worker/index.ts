@@ -68,7 +68,7 @@ self.addEventListener('notificationclick', (event) => {
 });
 
 // The browser rotated the subscription (expired keys, push service migration): re-register it so
-// alerts keep arriving without the owner opening Settings.
+// alerts keep arriving without the owner opening Platform → Notification channels.
 self.addEventListener('pushsubscriptionchange', (event) => {
 	const change = event as Event & {
 		oldSubscription?: PushSubscription | null;

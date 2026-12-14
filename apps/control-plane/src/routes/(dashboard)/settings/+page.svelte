@@ -4,20 +4,10 @@
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import { toast } from '#lib/inbox/toast.js';
 	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
-	import BellRingIcon from '@lucide/svelte/icons/bell-ring';
 	import CheckIcon from '@lucide/svelte/icons/check';
-	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
-	import CircleArrowUpIcon from '@lucide/svelte/icons/circle-arrow-up';
-	import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
-	import CircleDashedIcon from '@lucide/svelte/icons/circle-dashed';
-	import CircleXIcon from '@lucide/svelte/icons/circle-x';
-	import DatabaseBackupIcon from '@lucide/svelte/icons/database-backup';
-	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
-	import MailIcon from '@lucide/svelte/icons/mail';
 	import MinusIcon from '@lucide/svelte/icons/minus';
 	import ServerCogIcon from '@lucide/svelte/icons/server-cog';
 	import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
-	import SparklesIcon from '@lucide/svelte/icons/sparkles';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import UsersIcon from '@lucide/svelte/icons/users';
 	import CopyButton from '#lib/components/yoal/CopyButton.svelte';
@@ -32,22 +22,14 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
-	import { Progress } from '#lib/components/ui/progress/index.js';
-	import type { Tone } from '#lib/status.js';
-	import { inbox } from '#lib/inbox/store.svelte.js';
 	import Panel from '../_lib/Panel.svelte';
 	import { formatDate, plural, shortId } from '../_lib/format.js';
 	import SettingsHeader from './_lib/SettingsHeader.svelte';
 	import { ROLE_DESCRIPTIONS, ROLE_ORDER, initials, roleBadge } from './_lib/roles.js';
-	import type { SectionHref } from './_lib/sections.js';
+	import { section } from './_lib/sections.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
-
-	/** The update notice from the notification centre (one source for every "update available" hint). */
-	const updateNotice = $derived(
-		inbox.notices.find((n) => n.id === 'update-available' || n.id === 'update-approval') ?? null
-	);
 
 	const AVATARS = 6;
 	const shownMembers = $derived(data.members.slice(0, AVATARS));
@@ -115,79 +97,6 @@
 		slugDraft = data.org.slug ?? '';
 		renaming = true;
 	}
-
-	// --- platform setup (owners) ----------------------------------------------------------------
-
-	type Check = {
-		id: string;
-		label: string;
-		icon: typeof MailIcon;
-		href: SectionHref;
-		optional?: boolean;
-		state: 'done' | 'todo' | 'problem' | 'loading' | 'optional';
-		detail: string;
-	};
-
-	const platform = $derived(data.hints.platform);
-	const local = $derived(platform?.availability === 'local');
-
-	function baseChecks(): Check[] {
-		if (!platform) return [];
-		return [
-			{
-				id: 'email',
-				label: 'Outbound email',
-				icon: MailIcon,
-				href: '/(dashboard)/settings/notifications',
-				state: platform.email ? 'done' : 'todo',
-				detail: platform.email
-					? 'Sign-in links and invitations are delivered.'
-					: 'Sign-in links and invitations only reach the server log.'
-			},
-			{
-				id: 'alerts',
-				label: 'Alert channel',
-				icon: BellRingIcon,
-				href: '/(dashboard)/settings/notifications',
-				state: platform.alerts ? 'done' : 'todo',
-				detail: platform.alerts
-					? 'Offline nodes, full disks and failed backups reach you.'
-					: 'Nobody hears about an offline node or a failed backup.'
-			},
-			{
-				id: 'assistant',
-				label: 'Dashboard assistant',
-				icon: SparklesIcon,
-				href: '/(dashboard)/settings/assistant',
-				optional: true,
-				state: platform.assistant ? 'done' : 'optional',
-				detail: platform.assistant
-					? 'Members can ask the assistant and take guided tours.'
-					: 'Optional. Bring any OpenAI-compatible provider.'
-			}
-		];
-	}
-
-	const backupTone: Record<Tone, Check['state']> = {
-		success: 'done',
-		neutral: 'todo',
-		warning: 'todo',
-		info: 'todo',
-		brand: 'todo',
-		danger: 'problem'
-	};
-
-	const stateLook = {
-		done: { icon: CircleCheckIcon, class: 'text-success', label: 'Done' },
-		todo: { icon: CircleDashedIcon, class: 'text-warning', label: 'To do' },
-		problem: { icon: CircleXIcon, class: 'text-destructive', label: 'Problem' },
-		loading: {
-			icon: LoaderCircleIcon,
-			class: 'animate-spin text-muted-foreground',
-			label: 'Checking'
-		},
-		optional: { icon: CircleDashedIcon, class: 'text-muted-foreground/60', label: 'Optional' }
-	} as const;
 </script>
 
 <svelte:head>
@@ -373,127 +282,20 @@
 	</section>
 </div>
 
-<!-- Platform setup: owners only -->
-{#if platform}
-	{#await platform.backups}
-		{@render setup([
-			{
-				id: 'backups',
-				label: 'Off-site backups',
-				icon: DatabaseBackupIcon,
-				href: '/(dashboard)/settings/backups',
-				state: 'loading',
-				detail: 'Checking Litestream and the last restore drill…'
-			},
-			...baseChecks()
-		])}
-	{:then status}
-		{@render setup([
-			{
-				id: 'backups',
-				label: 'Off-site backups',
-				icon: DatabaseBackupIcon,
-				href: '/(dashboard)/settings/backups',
-				state: status ? backupTone[status.tone] : 'todo',
-				detail: status?.detail ?? 'Backup status is unavailable right now.'
-			},
-			...baseChecks()
-		])}
-	{/await}
+<!-- The install's own health and setup moved to Platform → Overview (D317). -->
+{#if data.can.viewPlatform}
+	<p class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-muted-foreground">
+		<ServerCogIcon class="size-4 shrink-0" />
+		The health and setup of this install are under
+		<a
+			href={resolve(section('platform-overview').href)}
+			class="group inline-flex items-center gap-1 font-medium text-foreground"
+		>
+			Platform → Overview
+			<ArrowRightIcon class="size-3.5 transition-transform group-hover:translate-x-0.5" />
+		</a>
+	</p>
 {/if}
-
-{#snippet setup(checks: Check[])}
-	{@const essentials = checks.filter((check) => !check.optional)}
-	{@const done = essentials.filter((check) => check.state === 'done').length}
-	{@const complete = done === essentials.length}
-	<Panel
-		title="Platform setup"
-		icon={complete ? CircleCheckIcon : TriangleAlertIcon}
-		description={complete
-			? 'Everything an install needs is in place.'
-			: 'What this install needs before you can rely on it. Each row opens where it is fixed.'}
-		flush
-	>
-		{#snippet actions()}
-			<div class="flex items-center gap-3">
-				<span class="text-sm text-muted-foreground tabular-nums">
-					<span class="font-medium text-foreground">{done}</span> of {essentials.length}
-				</span>
-				<Progress
-					value={(done / Math.max(essentials.length, 1)) * 100}
-					class="hidden h-1.5 w-24 sm:block {complete
-						? '[&_[data-slot=progress-indicator]]:bg-success'
-						: '[&_[data-slot=progress-indicator]]:bg-warning'}"
-					aria-label="Setup progress"
-				/>
-			</div>
-		{/snippet}
-		<ul class="divide-y">
-			{#each checks as check (check.id)}
-				{@const look = stateLook[check.state]}
-				<li>
-					<a
-						href={resolve(check.href)}
-						class="group flex items-center gap-3.5 px-4 py-3 transition-colors hover:bg-muted/40"
-					>
-						<look.icon class="size-[1.125rem] shrink-0 {look.class}" aria-label={look.label} />
-						<span
-							class="hidden size-8 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground sm:flex"
-						>
-							<check.icon class="size-4" />
-						</span>
-						<span class="min-w-0 flex-1">
-							<span class="flex flex-wrap items-center gap-2 text-sm font-medium">
-								{check.label}
-								{#if check.optional}<span class="text-xs font-normal text-muted-foreground"
-										>optional</span
-									>{/if}
-							</span>
-							<span class="block text-sm text-pretty text-muted-foreground">{check.detail}</span>
-						</span>
-						<ChevronRightIcon
-							class="size-4 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
-						/>
-					</a>
-				</li>
-			{/each}
-			{#if updateNotice}
-				<li>
-					<a
-						href={resolve('/(dashboard)/settings/updates')}
-						class="group flex items-center gap-3.5 bg-brand/5 px-4 py-3 transition-colors hover:bg-brand/10"
-					>
-						<CircleArrowUpIcon class="size-[1.125rem] shrink-0 text-brand" />
-						<span
-							class="hidden size-8 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground sm:flex"
-						>
-							<ServerCogIcon class="size-4" />
-						</span>
-						<span class="min-w-0 flex-1">
-							<span class="text-sm font-medium">{updateNotice.title}</span>
-							<span class="block text-sm text-muted-foreground">
-								{updateNotice.body}
-							</span>
-						</span>
-						<ChevronRightIcon
-							class="size-4 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
-						/>
-					</a>
-				</li>
-			{/if}
-		</ul>
-		{#snippet footer()}
-			<p>
-				{#if local}
-					Local dev server: settings are saved to <code>.data/platform-settings.json</code> and apply
-					after a restart.
-				{:else}
-					Platform settings are owner-only and every change is recorded in the audit log.
-				{/if}
-			</p>
-		{/snippet}
-	</Panel>
-{/snippet}
 
 <!-- What the viewer's role can do -->
 <section id="access" class="scroll-mt-24">

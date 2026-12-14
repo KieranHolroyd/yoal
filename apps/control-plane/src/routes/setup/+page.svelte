@@ -163,7 +163,7 @@
 				detail:
 					instance.email === 'smtp'
 						? 'SMTP is configured for sign-in links and invitations.'
-						: 'Not configured. Invitations and sign-in links are written to the server log until you add SMTP (Settings → Notifications). You sign in with your password or a passkey, so you don’t need email for that.'
+						: 'Not configured. Invitations and sign-in links are written to the server log until you add SMTP (Platform → Notification channels). You sign in with your password or a passkey, so you don’t need email for that.'
 			},
 			{
 				status: 'info',
@@ -171,7 +171,7 @@
 				detail:
 					instance.objectStore === 'r2'
 						? 'Cloudflare R2.'
-						: 'Local disk. Add R2 later for off-site backups (Settings → Backups).'
+						: 'Local disk. Add R2 later for off-site backups (Platform → Platform backups).'
 			},
 			{
 				status: instance.nodes > 0 ? 'ok' : 'warn',
@@ -310,7 +310,7 @@
 				{/each}
 			</ul>
 			<p class="text-xs text-muted-foreground">
-				Warnings don’t block setup; everything here can be changed later in Settings.
+				Warnings don’t block setup; everything here can be changed later in Settings and Platform.
 			</p>
 			<Button size="lg" class="h-10 w-full" onclick={() => (accountStep = 'account')}>
 				Continue
@@ -415,7 +415,7 @@
 				<p class="text-muted-foreground">
 					{data.storage.nodes} node{data.storage.nodes === 1 ? '' : 's'} enrolled ·
 					{data.storage.mounts} extra filesystem{data.storage.mounts === 1 ? '' : 's'} detected. You can change this any time under
-					Settings → Storage.
+					Platform → Disks.
 				</p>
 			</div>
 			<Button size="lg" class="h-10 w-full" href="/settings/storage?onboarding=1">
@@ -590,7 +590,7 @@
 						Optional: send one small ping a day so we can see how Yoal is used and where to add
 						features. It contains counts only — no hostname, address, user, organisation, project or
 						domain name. Off unless you tick it, and changeable later under
-						<a class="underline underline-offset-4" href="/settings/usage-analytics">Settings → Usage analytics</a>.
+						<a class="underline underline-offset-4" href="/settings/usage-analytics">Platform → Usage reporting</a>.
 					</p>
 					<form
 						method="POST"

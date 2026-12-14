@@ -7,7 +7,7 @@ The dashboard assistant is an optional chat panel in the Yoal dashboard. You can
 
 ## Enable the assistant
 
-Only an owner can configure the assistant. Open **Settings → Assistant** and fill in:
+Only an owner can configure the assistant. Open **Platform → Assistant** and fill in:
 
 - **Provider**: the kind of endpoint, see the table below.
 - **Base URL**: the `/v1` URL of an OpenAI-compatible server.
@@ -29,7 +29,7 @@ The API key is write-only. The form shows only whether a key is saved, and a bla
 
 Any server that speaks OpenAI-compatible chat completions can be used. Pick a model that supports tool calling. The assistant checks your account through tools, so a model without that support answers without looking anything up.
 
-With **OpenRouter** selected, the model field lists the models in OpenRouter's public catalogue that can call tools, with their context length and prices. The list is only loaded on the Settings → Assistant page, for owners.
+With **OpenRouter** selected, the model field lists the models in OpenRouter's public catalogue that can call tools, with their context length and prices. The list is only loaded on the Platform → Assistant page, for owners.
 
 ### Configure with environment variables
 
@@ -43,7 +43,7 @@ YOAL_ASSISTANT_API_KEY=sk-...
 YOAL_ASSISTANT_DISABLED=1               # switches the assistant off
 ```
 
-If `YOAL_ASSISTANT_PROVIDER` is unset, the provider is `openai-compatible`. If `YOAL_ASSISTANT_BASE_URL` is unset, the provider's address from the table above is used. The assistant is on when `YOAL_ASSISTANT_MODEL` is set and `YOAL_ASSISTANT_DISABLED` is not `1`. On a development server, the Settings page saves the same values to `platform-settings.json` in the data directory. See [configuration](/self-hosting/configuration) for how the other settings are managed.
+If `YOAL_ASSISTANT_PROVIDER` is unset, the provider is `openai-compatible`. If `YOAL_ASSISTANT_BASE_URL` is unset, the provider's address from the table above is used. The assistant is on when `YOAL_ASSISTANT_MODEL` is set and `YOAL_ASSISTANT_DISABLED` is not `1`. On a development server, **Platform → Assistant** saves the same values to `platform-settings.json` in the data directory. See [configuration](/self-hosting/configuration) for how the other settings are managed.
 
 ### Instructions and tools
 
@@ -117,7 +117,7 @@ Every command needs your click. The card shows the whole command and the assista
 
 The command, the reason, the exit code and how long it took are recorded in the audit log as `cloud_shell.assistant.run`. MCP clients never get this tool.
 
-Each turn runs at most 12 model rounds and 24 tool calls by default. Both limits are set in **Settings → Assistant → Turn limits**.
+Each turn runs at most 12 model rounds and 24 tool calls by default. Both limits are set in **Platform → Assistant → Turn limits**.
 
 ## Confirmations
 
@@ -136,7 +136,7 @@ The assistant reads logs, page content and database rows, and any of them can co
 
 - Opening the chat needs project read access. Without it, the endpoint returns `403`.
 - The assistant acts as you. It cannot do anything you cannot do in the dashboard or through the [MCP server](/clients/mcp).
-- Settings → Assistant, including the instructions and tool list, is for owners only.
+- Platform → Assistant, including the instructions and tool list, is for owners only.
 
 For roles and what each one may do, see [organisations and roles](/accounts/organizations-and-roles).
 
@@ -166,11 +166,11 @@ The provider sees all of this, so choose one you trust. A model that runs on the
 | Message length | 8,000 characters |
 | History sent per turn | Up to 30 messages, 12,000 characters each |
 | Page elements sent to the model | 50 |
-| Model rounds per turn | 12 by default (1 to 50, Settings → Assistant) |
-| Tool calls per turn | 24 by default (1 to 200, Settings → Assistant) |
+| Model rounds per turn | 12 by default (1 to 50, Platform → Assistant) |
+| Tool calls per turn | 24 by default (1 to 200, Platform → Assistant) |
 | Tool result given to the model | 40,000 characters |
 | Result excerpt in a tool step | 4,000 characters |
-| Chat turns per user per minute | 12 by default (1 to 120, Settings → Assistant) |
+| Chat turns per user per minute | 12 by default (1 to 120, Platform → Assistant) |
 | Provider request timeout | 120 seconds |
 | Confirmation lifetime | 10 minutes |
 | Saved conversations per browser | 40 |
@@ -182,7 +182,7 @@ The turn limit is counted in memory by each control-plane process.
 | Symptom | Cause |
 |---|---|
 | No launcher. The API returns `503` with `assistant_not_configured` | No model is set, or `YOAL_ASSISTANT_DISABLED=1` |
-| "The model provider answered 401" or 404 | Wrong key, wrong base URL, or the model is not served there. The message points to Settings → Assistant |
+| "The model provider answered 401" or 404 | Wrong key, wrong base URL, or the model is not served there. The message points to Platform → Assistant |
 | "The model provider timed out" | No answer within 120 seconds |
 | `429` with `rate_limited` | More than the turn limit in one minute. Wait for the retry time shown |
 | "This confirmation has expired" | Approvals last 10 minutes. Ask the assistant again |

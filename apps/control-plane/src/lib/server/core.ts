@@ -46,7 +46,7 @@ import { platformVersion } from './version';
 import { pushNotifier } from './push';
 import { platformMail } from './platform-mail';
 import { updateSource } from './self-update';
-import { applyPlatformEnvSync } from './platform-config';
+import { applyPlatformEnvSync, requestControlPromote } from './platform-config';
 
 /**
  * The platform object store: local by default, R2/S3 as before, Azure Blob or GCS for W3 installs.
@@ -86,12 +86,12 @@ const emailTransport = platformMail;
 const notifiers: Notifier[] = [];
 if (alertEmail) notifiers.push(new EmailNotifier(emailTransport, alertEmail));
 if (webhookUrl) notifiers.push(webhookNotifierFor(webhookUrl, { secret: webhookSecret }));
-// Discord, Slack, Telegram, ntfy (Settings → Notifications).
+// Discord, Slack, Telegram, ntfy (Platform → Notification channels).
 notifiers.push(...chatNotifiersFromEnv(process.env));
 if (twilio && alertSms.length)
 	notifiers.push(new SmsNotifier(new TwilioSmsTransport(twilio), alertSms));
 
-// Web Push to the installed dashboard app (Settings → Notifications, D108).
+// Web Push to the installed dashboard app (Platform → Notification channels, D108).
 if (pushNotifier) notifiers.push(pushNotifier);
 
 /** The single service layer shared by the dashboard, REST API, MCP server and CLI (DESIGN §3.2). */
@@ -105,6 +105,8 @@ export const core = createCore({
 	config: coreConfigFromEnv({
 		// A standby takes the primary's dashboard settings through this host's root helper.
 		platformEnvApply: applyPlatformEnvSync,
+		// A read-only standby that won the control lease is restarted as primary by its root helper (D303).
+		controlPromote: requestControlPromote,
 		dataDir,
 		platformOrigin,
 		contentDomain,

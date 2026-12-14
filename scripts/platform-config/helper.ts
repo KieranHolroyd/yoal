@@ -32,6 +32,7 @@ import { VAPID_PRIVATE_KEY_ENV, VAPID_PUBLIC_KEY_ENV, ensureVapidKeys } from '..
 import { readEnvFile, writeEnvFile } from '../install/env-file.ts';
 import { bundledLitestream, ensureLitestreamV5Configs, renderLitestreamUnit } from '../release/litestream-lineage.ts';
 import { CLICKHOUSE_PATHS, clickhouseInstalled, ensureClickHouse, restartClickHouse, uninstallClickHouse } from '../systemd/clickhouse.ts';
+import { CONTROL_FOLLOW_UNIT } from '../systemd/control-follow.ts';
 
 export const CONTROL_PLANE = 'yoal-control-plane.service';
 export const AGENT = 'yoal-agent.service';
@@ -107,6 +108,22 @@ export interface Host {
 }
 
 export class RequestError extends Error {}
+
+/**
+ * H40 (D303): yoal.env for a standby that won the control lease, with `YOAL_CONTROL_ROLE=primary`.
+ * Every other line is kept. `changed` is false when the file already says primary.
+ */
+export function promotedControlEnv(env: ReadonlyMap<string, string>): { env: Map<string, string>; changed: boolean } {
+	const next = new Map(env);
+	const changed = (env.get('YOAL_CONTROL_ROLE') ?? '').trim().toLowerCase() !== 'primary';
+	next.set('YOAL_CONTROL_ROLE', 'primary');
+	return { env: next, changed };
+}
+
+/** `yoal.env.pre-promote-20261211T101500Z`: the copy kept before a promotion rewrites the file. */
+export function prePromoteBackupPath(envFile: string, now: Date = new Date()): string {
+	return `${envFile}.pre-promote-${now.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')}`;
+}
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 
@@ -251,6 +268,8 @@ export class PlatformConfigHelper {
 					return await this.objectStore(request);
 				case 'sync':
 					return await this.sync(request);
+				case 'control-promote':
+					return await this.controlPromote(request);
 			}
 		} catch (error) {
 			return this.finish('error', (error as Error).message);
@@ -460,6 +479,59 @@ export class PlatformConfigHelper {
 				: `This control plane did not start with either settings. Check journalctl -u ${CONTROL_PLANE}.`,
 			changed,
 		);
+	}
+
+	/**
+	* H40 (D303): this host's standby control plane won the control lease. Finish the promotion it
+	* cannot do itself (its `yoal.db` is read-only and the follower still writes it):
+	*
+	* 1. stop and disable `yoal-control-follow` — and refuse to go on while it still runs, because a
+	*    restore writing under a read-write primary corrupts the database;
+	* 2. set `YOAL_CONTROL_ROLE=primary` in yoal.env (atomic; the old file kept as `.pre-promote-<ts>`);
+	* 3. restart the control plane. The restarted process opens `yoal.db` read-write, migrates, and
+	*    resumes the unexpired lease it holds at the same epoch (ControlLease.tick, role `unknown`);
+	* 4. turn on this host's Litestream replication when its unit is installed, so the new primary's
+	*    writes reach the replica the next standby follows.
+	*
+	* There is no revert: the lease is this node's now, and going back to the follower would restore
+	* over writes the primary may already have made. A control plane that does not come up stops
+	* renewing, and another standby takes over after the 40 s quiet window.
+	*/
+	private async controlPromote(request: Extract<PlatformConfigRequest, { action: 'control-promote' }>): Promise<PlatformConfigStatus> {
+		const { envFile, systemdDir } = this.layout;
+		const before = readEnvFile(envFile);
+		const configuredNode = before.get('YOAL_NODE_ID')?.trim();
+		if (configuredNode && configuredNode !== request.nodeId)
+			return this.finish('rejected', `The promotion names ${request.nodeId}, but this host is ${configuredNode}.`);
+
+		this.progress({ phase: 'applying', message: `Stopping ${CONTROL_FOLLOW_UNIT} (won the control lease at epoch ${request.epoch})` });
+		this.host.run(['systemctl', 'disable', '--now', CONTROL_FOLLOW_UNIT], { allowFailure: true });
+		const follower = this.host.run(['systemctl', 'is-active', CONTROL_FOLLOW_UNIT], { allowFailure: true }).stdout.trim();
+		if (follower === 'active' || follower === 'activating' || follower === 'deactivating' || follower === 'reloading')
+			return this.finish('error', `${CONTROL_FOLLOW_UNIT} is still ${follower}, so this control plane was not restarted as primary.`);
+
+		const { env, changed } = promotedControlEnv(before);
+		const changedKeys = changed ? ['YOAL_CONTROL_ROLE'] : [];
+		if (changed) {
+			const backup = prePromoteBackupPath(envFile);
+			copyFileSync(envFile, backup);
+			this.host.chownRootYoal(backup);
+			writeEnvFile(envFile, env);
+			this.host.chownRootYoal(envFile);
+			this.host.log(`set YOAL_CONTROL_ROLE=primary in ${envFile} (previous file: ${backup})`);
+		}
+
+		this.progress({ phase: 'restarting', message: 'Restarting this control plane as primary', changed: changedKeys });
+		const healthy = await this.restartControlPlane();
+
+		let replication = '';
+		if (existsSync(join(systemdDir, LITESTREAM_UNIT))) {
+			const enabled = this.host.run(['systemctl', 'enable', '--now', LITESTREAM_UNIT], { allowFailure: true });
+			replication = enabled.code === 0 ? ` ${LITESTREAM_UNIT} is replicating this host's database.` : ` ${LITESTREAM_UNIT} did not start; check journalctl -u ${LITESTREAM_UNIT}.`;
+		}
+		if (!healthy)
+			return this.finish('error', `The control plane did not answer after the restart as primary. Check journalctl -u ${CONTROL_PLANE}.${replication}`, changedKeys);
+		return this.finish('applied', `This control plane is the primary at epoch ${request.epoch}.${replication}`, changedKeys);
 	}
 
 	/** Run object-store-switch.ts as root on a root-only job file. */

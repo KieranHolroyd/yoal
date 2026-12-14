@@ -77,7 +77,7 @@
 <div class="space-y-6">
 	<PageHeader
 		target="page.email"
-		eyebrow="Workloads"
+		eyebrow="Data & services"
 		title="Email"
 		description="Send mail from your own verified domains through Yoal's MTA, over the REST API, SMTP or a function binding."
 	>

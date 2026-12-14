@@ -324,7 +324,7 @@
 									size="xs"
 									aria-label="Remove {disk.name}"
 									title={disk.share
-										? 'Unmount it under Settings → Network shares'
+										? 'Unmount it under Platform → Network shares'
 										: disk.holds.length
 											? `Holds ${disk.holds.join(', ')}`
 											: 'Stop using this disk'}

@@ -86,7 +86,7 @@ yoal scale shop --resume  # try the failed copy again, then carry on
 
 Deploying a fix also works. It starts with the copy that is already broken, so a healthy copy is never taken down while a broken one is waiting.
 
-To have a failed rollout always pause instead, turn off `scheduling.autoRollback` in **Settings → Clustering**.
+To have a failed rollout always pause instead, turn off `scheduling.autoRollback` in **Platform → Clustering**.
 
 ## Right-sizing
 
@@ -124,12 +124,12 @@ Both nodes need a current agent, and the move needs a backup target with room fo
 | Setting | Default | Where |
 |---|---|---|
 | Copies | 1 | **Scaling**, `yoal scale <project> <n>`, `POST /api/v1/projects/:slug/scale` |
-| Most copies per app | 20 | **Settings → Clustering**, `replicas.max` |
+| Most copies per app | 20 | **Platform → Clustering**, `replicas.max` |
 | Autoscaling bounds | 1 to 3 | **Scaling → Autoscaling**, `PUT /api/v1/projects/:slug/scaling` |
 | Scale-down window | 5 minutes | Same |
-| Rolling deploys | on | **Settings → Clustering**, `scheduling.rollingDeploys` |
-| No-gap deploys for one copy | on | **Settings → Clustering**, `scheduling.surgeDeploys` |
-| Automatic rollback | on | **Settings → Clustering**, `scheduling.autoRollback` |
-| Rollout timeout per copy | 300 seconds | **Settings → Clustering**, `scheduling.rolloutTimeoutSeconds` |
+| Rolling deploys | on | **Platform → Clustering**, `scheduling.rollingDeploys` |
+| No-gap deploys for one copy | on | **Platform → Clustering**, `scheduling.surgeDeploys` |
+| Automatic rollback | on | **Platform → Clustering**, `scheduling.autoRollback` |
+| Rollout timeout per copy | 300 seconds | **Platform → Clustering**, `scheduling.rolloutTimeoutSeconds` |
 
 Over MCP, an agent can read scaling with `get_scaling` and change it with `scale_project` and `set_autoscaling`.

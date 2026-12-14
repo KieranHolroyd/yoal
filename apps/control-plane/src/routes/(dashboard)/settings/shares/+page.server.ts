@@ -121,7 +121,7 @@ export const actions: Actions = {
 		return {
 			success: readOnly
 				? `Mounting “${name}” on the node.`
-				: `Mounting “${name}”. It becomes a disk under Settings → Storage as soon as the node reports the mount.`,
+				: `Mounting “${name}”. It becomes a disk under Platform → Disks as soon as the node reports the mount.`,
 		};
 	},
 

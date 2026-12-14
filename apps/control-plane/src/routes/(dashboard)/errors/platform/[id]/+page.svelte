@@ -105,7 +105,7 @@
 
 <div class="space-y-6">
 	<div class="space-y-4 border-b pb-5">
-		<Button variant="ghost" size="sm" class="-ml-2" href={resolve('/(dashboard)/settings/errors')}>
+		<Button variant="ghost" size="sm" class="-ml-2" href={resolve('/(dashboard)/errors/platform')}>
 			<ArrowLeftIcon />Server errors
 		</Button>
 		<div class="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">

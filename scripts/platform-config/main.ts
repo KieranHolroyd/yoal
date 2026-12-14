@@ -187,7 +187,7 @@ async function main(): Promise<number> {
 			run: (cmd) => void run(cmd, { allowFailure: true }),
 			log: host.log,
 		});
-		host.log('ready: Settings → Backups, Notifications and Domains can now change this host');
+		host.log('ready: Platform → Platform backups, Notification channels and Domains & HTTPS can now change this host');
 		return 0;
 	}
 

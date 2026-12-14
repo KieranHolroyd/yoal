@@ -17,7 +17,7 @@ Every node has a mode (`edge` or `worker`) and a set of roles that say what it m
 | `data` | Runs managed databases and storage instances. Every node has it by default. |
 | `build` | Claims git builds. Off by default; see [Builders](#builders). |
 
-Roles are set per node on the **Nodes** page (**Edit node**). The dashboard shows each role in plain words beside its id: **Serves traffic** (`ingress`), **Control plane** (`control`), **Runs apps** (`compute`), **Holds data** (`data`) and **Builds** (`build`). You cannot remove a role that is still in use: removing `compute` is refused while the node runs app workloads, and removing `data` is refused while it holds databases or storage instances.
+Roles are set per node on the **Platform → Nodes** page (**Edit node**). The dashboard shows each role in plain words beside its id: **Serves traffic** (`ingress`), **Control plane** (`control`), **Runs apps** (`compute`), **Holds data** (`data`) and **Builds** (`build`). You cannot remove a role that is still in use: removing `compute` is refused while the node runs app workloads, and removing `data` is refused while it holds databases or storage instances.
 
 ## Adding a node
 
@@ -212,11 +212,11 @@ Each disk is **fast** or **bulk**:
 | Fast | Databases, queues and app volumes | SSD and NVMe drives |
 | Bulk | Object storage, builds and other large data | Spinning disks, network shares, and anything it cannot identify |
 
-Setup ends with a **Storage** step that shows the same page as **Settings → Storage**, and you can change it at any time. If you skip it with **Use the system disk for now**, everything stays on each node's system disk, as before.
+Setup ends with a **Storage** step that shows the same page as **Platform → Disks**, and you can change it at any time. If you skip it with **Use the system disk for now**, everything stays on each node's system disk, as before.
 
 ### Add a disk
 
-1. Go to **Settings → Storage**. Under **Disks**, each node lists its system disk, the disks already added, and an **Add a disk** list of filesystems Yoal can use.
+1. Go to **Platform → Disks**. Under **Disks**, each node lists its system disk, the disks already added, and an **Add a disk** list of filesystems Yoal can use.
 2. Select **Use this disk** on one. Give it a name and check the tier. Both are filled in for you.
 3. A filesystem that is already mounted is added at once. An unmounted ext4, ext3, ext2, xfs, btrfs or f2fs filesystem is mounted by the node at `/mnt/yoal-disks/<name>` and shows **Mounting…** until the node reports it. The node mounts it again after a reboot. A node with an older agent lists such a filesystem under **Not usable** until you update it, or until you mount it yourself under `/mnt`.
 
@@ -251,11 +251,11 @@ To see how fast a disk really is, select **Benchmark** on it. Yoal measures sequ
 
 ## Disk pools
 
-With **Disk pools** turned on in **Settings → System**, **Settings → Storage** can join disks into a **disk pool**. A pool is one filesystem at `/mnt/yoal-pools/<name>`. It shows up as a disk you can store services on. Nothing is formatted: every file stays whole, as a plain file, on one of the pool's disks, so a disk taken out still reads on its own. Hot files move to fast disks.
+With **Disk pools** turned on in **Platform → Environment → Switches**, **Platform → Disks** can join disks into a **disk pool**. A pool is one filesystem at `/mnt/yoal-pools/<name>`. It shows up as a disk you can store services on. Nothing is formatted: every file stays whole, as a plain file, on one of the pool's disks, so a disk taken out still reads on its own. Hot files move to fast disks.
 
 - **One node, or several.** A pool has a **primary** node, the one that writes. It may also have **replicas** on other nodes, each keeping a full copy on its own disks. A sync replica must share a [private network](#private-networking) with the primary; there, every `fsync` waits for it. An async replica works across the internet: its lag is what a lost primary would lose, and the pool's card shows it.
 - **A witness.** Two storage nodes need a third vote to fail over safely. That can be a Yoal node, or a small machine outside Yoal such as a Raspberry Pi: add an **external witness** with its IP address, then run the **Install script** from its card as root on that machine. The card shows when the primary last heard from it.
-- **Failover.** If the primary is lost, a replica takes over the pool. With automatic failover on (Settings → High availability), what is stored on the pool moves to that node by itself: databases, object storage, queues, app volumes and the apps that use them. Otherwise the card shows **Move apps to <node>**. Nothing is copied, because the replica already has the files.
+- **Failover.** If the primary is lost, a replica takes over the pool. With automatic failover on (Platform → High availability), what is stored on the pool moves to that node by itself: databases, object storage, queues, app volumes and the apps that use them. Otherwise the card shows **Move apps to <node>**. Nothing is copied, because the replica already has the files.
 - **Removing a disk.** Untick it in **Edit**. The pool first moves the disk's files to the node's other disks. The card shows what is left, and the disk leaves the pool once it is empty.
 - **Speed tests.** **Test pool speed** measures through the pool's mount. **Test network** measures between two members over the pool's own addresses.
 
@@ -266,14 +266,14 @@ The same is in the CLI as [`yoal disk-pool`](/cli/platform#disk-pool).
 A NAS or file server can give a node more storage. Yoal mounts an NFS export or SMB share on the nodes you choose. A read-write share then becomes a **bulk** disk on that node, marked *network*, and databases, storage instances and app volumes can be stored on it like any other disk. A read-only share is mounted for reading only and does not become a disk.
 
 1. Install the mount tools on each node that will mount the share: `nfs-common` (Debian and Ubuntu) or `nfs-utils` for NFS, and `cifs-utils` for SMB.
-2. Go to **Settings → Network shares → Add network share**. Enter the server and the export path. For SMB, enter the share name with a leading slash, such as `/media`, and a username and password. Leave **Mount read-only** off if Yoal should keep data on the share.
+2. Go to **Platform → Network shares → Add network share**. Enter the server and the export path. For SMB, enter the share name with a leading slash, such as `/media`, and a username and password. Leave **Mount read-only** off if Yoal should keep data on the share.
 3. Select **Mount on node** and pick the node. The **Disk name** defaults to the share's name.
 
-The node mounts the share at `/mnt/yoal-shares/<share name>`. About a minute later the disk appears under that node in **Settings → Storage**. To keep a share mounted without storing services on it, select **Stop using as disk** on the mount. **Use as disk** turns it back into a disk.
+The node mounts the share at `/mnt/yoal-shares/<share name>`. About a minute later the disk appears under that node in **Platform → Disks**. To keep a share mounted without storing services on it, select **Stop using as disk** on the mount. **Use as disk** turns it back into a disk.
 
 - **Credentials.** SMB passwords are encrypted. The node fetches them only to mount and they are never shown again. To change them, select **Credentials**. A mount that failed retries straight away with the new ones.
 - **Failures.** A mount that fails shows the error on the mount, for example missing mount tools, a refused login, or a server the node cannot reach. Yoal retries after 5 s, 15 s and 45 s, then every 5 minutes. After a reboot the agent mounts the share again. Apps and databases on the share do not start until it is mounted, so they never write to the node's own disk instead.
-- **Unmount.** Select **Unmount** on the mount. Yoal removes the disk first, and refuses while anything is still stored on it. It never forces an unmount and never deletes files on the share. A share's disk cannot be removed from **Settings → Storage**; unmount the share instead.
+- **Unmount.** Select **Unmount** on the mount. Yoal removes the disk first, and refuses while anything is still stored on it. It never forces an unmount and never deletes files on the share. A share's disk cannot be removed from **Platform → Disks**; unmount the share instead.
 - **Changes.** You cannot change a share's server, export or read-only setting, or delete it, while it is mounted on any node.
 
 > [!WARNING]
@@ -295,7 +295,7 @@ Any node can be a Builder, which gives it the `build` role. Its `yoal-builder.se
 
 ## Topology
 
-The **Nodes** page has three tabs: **Machines** (the nodes themselves), **Capacity & links** and **Topology**.
+The **Platform → Nodes** page has three tabs: **Machines** (the nodes themselves), **Capacity & links** and **Topology**.
 
 **Topology** shows the fleet as a platform-level view. It is for platform admins only, because it names every node, zone and workload.
 
@@ -307,7 +307,7 @@ Topology is read-only. To change roles, zones or labels, use **Edit node** on th
 
 ## Fleet: capacity, rebalancing and links
 
-**Nodes → Capacity & links** (the Fleet page, at `/fleet`) shows how the nodes are used and how well they are connected. It is for platform admins.
+**Platform → Nodes → Capacity & links** (at `/fleet`) shows how the nodes are used and how well they are connected. It is for platform admins.
 
 ### Capacity and rebalancing
 
@@ -326,7 +326,7 @@ Two strategies decide where new work goes and what a rebalance aims for:
 
 An HTTP app with nothing attached moves without downtime. An app whose data lives on its node is not moved by a rebalance; `yoal fleet status --pinned` lists those and why. To move one with its volumes, see [scaling](/compute/scaling#move-an-app-to-another-node).
 
-**Settings → Clustering** has the rest under `scheduling`: `autoRebalance` moves one copy at a time on its own when the fleet drifts, and `memoryOvercommitPercent` lets a node admit more reservations than its budget.
+**Platform → Clustering** has the rest under `scheduling`: `autoRebalance` moves one copy at a time on its own when the fleet drifts, and `memoryOvercommitPercent` lets a node admit more reservations than its budget.
 
 > [!WARNING]
 > Memory overcommit above 100 is a bet that apps do not all reach their limit at once. The limit on the host itself does not change, so if they do, the kernel kills something.

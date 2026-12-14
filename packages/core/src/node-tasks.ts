@@ -2,11 +2,13 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { brokers, databases, nodes, workloadReplicas, workloads } from '@yoal/db';
 import {
 	CRON_DB_CAPABILITY,
+	DB_DRILL_PROBE_CAPABILITY,
 	NODE_TASKS_CAPABILITY,
 	WORKLOAD_INVOKE_CAPABILITY,
 	cronLimits,
 	databaseCallEngines,
 	databaseCallInputSchema,
+	databaseDrillProbeInputSchema,
 	brokerQueueCreateInputSchema,
 	brokerQueueRedriveInputSchema,
 	brokerQueueSendInputSchema,
@@ -78,8 +80,8 @@ interface TaskRow {
 	origin: string | null;
 }
 
-/** Who queued a task: a person at a surface (null) or the cron dispatcher (D288). */
-export type NodeTaskOrigin = 'cron';
+/** Who queued a task: a person at a surface (null), the cron dispatcher (D288) or a failover drill (D306). */
+export type NodeTaskOrigin = 'cron' | 'drill';
 
 export interface NodeTaskQueueOptions {
 	/** Counts against this origin's own open-task budget instead of the interactive one. */
@@ -105,6 +107,8 @@ const KIND_PERMISSION: Record<NodeTaskKind, Permission> = {
 	'function.scheduled': 'deployment:create',
 	// Calling the owner's own function (D286): what changing the database already allows.
 	'database.call': 'database:update',
+	// Internal to a failover drill (D306); no surface queues it.
+	'database.drillProbe': 'database:update',
 	// A request to the app's own endpoint (D287), like a function test request.
 	'workload.invoke': 'deployment:create',
 };
@@ -131,6 +135,7 @@ const PARSERS: { [K in NodeTaskKind]: (raw: unknown) => Extract<NodeTaskSpec, { 
 	},
 	'function.scheduled': (raw) => functionScheduledInputSchema.parse(raw),
 	'database.call': (raw) => databaseCallInputSchema.parse(raw),
+	'database.drillProbe': (raw) => databaseDrillProbeInputSchema.parse(raw),
 	'workload.invoke': (raw) => {
 		const input = workloadInvokeInputSchema.parse(raw);
 		const headers = Object.fromEntries(Object.entries(input.headers).filter(([name]) => name.toLowerCase() !== 'x-yoal-internal'));
@@ -227,6 +232,36 @@ export class NodeTaskService {
 		const view = this.insert(principal, { kind: 'database.call', input } as NodeTaskSpec, { type: 'database', id: row.id, name: row.name, nodeId: row.nodeId }, options);
 		this.audit(principal, 'database.call', 'database', row.id, { database: name, ...auditArgs('database.call', input) });
 		return view as NodeTaskView<'database.call'>;
+	}
+
+	/**
+	 * A failover drill's commit probe or count (H43, D306). Internal: the drill service already
+	 * required `database:update` and chose the disposable target, so there is no permission check
+	 * here and no surface reaches it. `nodeId` is the node that must run it (the primary at the time),
+	 * and it must advertise `db-drill-probe`, since an older agent cannot parse the lease.
+	 */
+	drillProbeTask(
+		principal: Principal,
+		database: { id: string; name: string; engine: string; nodeId: string },
+		nodeId: string,
+		raw: unknown,
+	): NodeTaskView<'database.drillProbe'> {
+		if (database.engine !== 'postgres') throw new ValidationError('Failover drill probes are PostgreSQL only.');
+		const input = PARSERS['database.drillProbe'](raw);
+		this.requireTaskNode(nodeId, { capability: DB_DRILL_PROBE_CAPABILITY, feature: 'failover drill probes' });
+		const view = this.insert(principal, { kind: 'database.drillProbe', input } as NodeTaskSpec, { type: 'database', id: database.id, name: database.name, nodeId }, { origin: 'drill' });
+		this.audit(principal, 'database.drillProbe', 'database', database.id, { database: database.name, ...auditArgs('database.drillProbe', input) });
+		return view as NodeTaskView<'database.drillProbe'>;
+	}
+
+	/** Whether this node's agent can run drill probes (D306); the drill records why when it cannot. */
+	drillProbeReady(nodeId: string): string | null {
+		try {
+			this.requireTaskNode(nodeId, { capability: DB_DRILL_PROBE_CAPABILITY, feature: 'failover drill probes' });
+			return null;
+		} catch (error) {
+			return error instanceof Error ? error.message : String(error);
+		}
 	}
 
 	/**

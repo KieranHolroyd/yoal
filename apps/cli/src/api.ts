@@ -7,7 +7,7 @@
  * the same check. Presigned object-store PUTs are sent with the returned headers
  * only (they are authenticated by the signature in the URL).
  */
-import type { HaChecksReport, HaDrillAllView, HaDrillRunView, HaDrillScenarioView, HaInitApplyView, HaInitPlanView } from './ha-checks.ts';
+import type { HaApplyFlagsView, HaChecksReport, HaDrillAllView, HaDrillRunView, HaDrillScenarioView, HaInitApplyView, HaInitPlanView } from './ha-checks.ts';
 import { platformOrigin } from './config.ts';
 import { ApiError, CliError } from './errors.ts';
 import type {
@@ -696,6 +696,30 @@ export class ApiClient {
 		return { view: raw as HaInitApplyView, raw };
 	}
 
+	/**
+	 * D301: have the control plane set the `YOAL_FEATURE_*` lines an `ha init` plan still needs (the
+	 * dashboard's Turn on step). 202 once queued; the control plane then restarts on its own.
+	 * Refusals throw an `ApiError` whose `code` is the reason (`not-owner`, `helper-unavailable`, …).
+	 */
+	async applyHaFlags(input: {
+		profile?: string;
+		planes?: { workloads?: string; agent?: string; controlPlane?: string };
+		answers: Record<string, string>;
+	}): Promise<{ view: HaApplyFlagsView; raw: unknown }> {
+		const raw = await this.request('POST', '/api/v1/ha/apply-flags', { body: input });
+		return { view: raw as HaApplyFlagsView, raw };
+	}
+
+	/** `GET /readyz`: true while the control plane serves (200); false on 503 or no answer. */
+	async readyz(timeoutMs = 5_000): Promise<boolean> {
+		try {
+			const { response } = await this.exchange('GET', '/readyz', { timeoutMs });
+			return response.ok;
+		} catch {
+			return false;
+		}
+	}
+
 	async getDrillCatalogue(): Promise<{ scenarios: HaDrillScenarioView[]; raw: unknown }> {
 		const raw = await this.request('GET', '/api/v1/ha/drills/catalogue');
 		return { scenarios: (raw as { scenarios: HaDrillScenarioView[] }).scenarios, raw };
@@ -816,9 +840,17 @@ export class ApiClient {
 
 	/** Enrolled nodes (platform admin): id, name, agent version and status. */
 	/** A single-use join token; `roles` are the roles a join with it may request (HA Wave 5). */
-	async createJoinToken(input: { name?: string; roles?: string[] }): Promise<{ token: string; expiresAt: string; roles: string[] }> {
-		const raw = (await this.request('POST', '/api/v1/nodes/join-token', { body: input })) as { token: string; expiresAt: string; roles?: string[] };
-		return { token: raw.token, expiresAt: raw.expiresAt, roles: raw.roles ?? [] };
+	/** `fleetHa` (D302): the fleet is HA, so a roles-less token allows ingress,compute,data. */
+	async createJoinToken(
+		input: { name?: string; roles?: string[] },
+	): Promise<{ token: string; expiresAt: string; roles: string[]; fleetHa: boolean }> {
+		const raw = (await this.request('POST', '/api/v1/nodes/join-token', { body: input })) as {
+			token: string;
+			expiresAt: string;
+			roles?: string[];
+			fleetHa?: boolean;
+		};
+		return { token: raw.token, expiresAt: raw.expiresAt, roles: raw.roles ?? [], fleetHa: raw.fleetHa === true };
 	}
 
 	async listNodes(): Promise<{ nodes: NodeSummary[]; raw: unknown }> {

@@ -221,7 +221,7 @@ export const kubernetesCreateSchema = z.object({
 	cpus: z.number().positive().max(32).default(KUBERNETES_DEFAULT_CPUS),
 	/** Extra agent machines on the same node (K2.5). Zero is a single combined machine. */
 	agents: z.number().int().min(0).max(KUBERNETES_MAX_AGENTS).default(0),
-	/** `system`, `fast`, `bulk` or a disk name; omitted uses the default from Settings → Storage. */
+	/** `system`, `fast`, `bulk` or a disk name; omitted uses the default from Platform → Disks. */
 	storage: storageTargetSchema.optional(),
 	apiAccess: z.enum(kubernetesApiAccessModes).default('public'),
 	/** Optional CIDR allowlist for the public API route. Empty allows any address. */

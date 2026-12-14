@@ -20,7 +20,7 @@ import { core } from './core';
  * 4. Repair: errors go back to the model, at most twice.
  * 5. Emit: YAML from Yoal's own emitter, then an optional server-side dry run as the caller.
  *
- * It uses the dashboard assistant's model provider (Settings → Assistant) and its turn limit.
+ * It uses the dashboard assistant's model provider (Platform → Assistant) and its turn limit.
  */
 
 export interface GenerateOptions {
@@ -54,7 +54,7 @@ export async function prepareKubernetesGeneration(
 	if (!config)
 		throw new CoreError(
 			'unavailable',
-			'Writing configs from text needs a model provider. An owner can set one in Settings → Assistant.',
+			'Writing configs from text needs a model provider. An owner can set one in Platform → Assistant.',
 			503
 		);
 	const limit = allowAssistantTurn(

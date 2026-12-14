@@ -818,7 +818,7 @@ export class PoolService {
 				out.push({
 					key,
 					title: `Disk pool ${pool.name} failed over to ${to}`,
-					detail: `${to} holds the pool's lease and writes now, but what is stored on the pool still runs on ${from}, which sees it read-only. Press "Move apps to ${to}" in Settings → Storage, or turn on automatic failover.`,
+					detail: `${to} holds the pool's lease and writes now, but what is stored on the pool still runs on ${from}, which sees it read-only. Press "Move apps to ${to}" in Platform → Disks, or turn on automatic failover.`,
 					severity: 'critical',
 				});
 				continue;
@@ -1479,7 +1479,7 @@ export class PoolService {
 
 	private assertEnabled(): void {
 		if (!this.enabled())
-			throw new ConflictError('Disk pools are off on this install. A platform owner can turn on "Disk pools" in Settings → System.');
+			throw new ConflictError('Disk pools are off on this install. A platform owner can turn on "Disk pools" in Platform → Environment → Switches.');
 	}
 
 	private assertRead(principal: Principal): void {

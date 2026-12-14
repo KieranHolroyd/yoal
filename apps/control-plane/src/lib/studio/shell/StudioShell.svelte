@@ -5,6 +5,7 @@
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
 	import { toast } from '#lib/inbox/toast.js';
+	import { claimPaletteShortcut } from '#lib/nav/shortcut-owners.js';
 	import type { DatabaseStudioPrincipalState } from '@yoal/contracts';
 	import type { SchemaChangeInput, StudioInfo, TreeNode } from '@yoal/studio/protocol';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -177,9 +178,14 @@
 
 	const modifier = (event: KeyboardEvent) => (event.metaKey || event.ctrlKey) && !event.altKey;
 
+	// While the tree is on screen the key is its filter's, not the dashboard's "Jump to…" (D317).
+	$effect(() => claimPaletteShortcut(() => filterInput !== null));
+
 	/** ⌘/Ctrl+K focuses the tree filter. Bubble phase, so an editor's own ⌘K chords win. */
 	function focusFilter(event: KeyboardEvent) {
 		if (!modifier(event) || event.shiftKey || event.key.toLowerCase() !== 'k' || !filterInput) return;
+		// Not behind an open dialog: the key is the dialog's (it closes "Jump to…").
+		if (document.querySelector('[role="dialog"][data-state="open"]')) return;
 		event.preventDefault();
 		filterInput.focus();
 		filterInput.select();

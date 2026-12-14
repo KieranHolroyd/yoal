@@ -3,7 +3,7 @@ import { z } from 'zod';
 /**
  * Prometheus export settings (docs/METRICS.md). Platform-wide performance knobs for `/metrics` and
  * its scoped sub-paths, stored in the `settings` table under `metrics_export` and changed by the
- * owner in Settings → Metrics. Every field has a default, so a missing or stale row still parses.
+ * owner in Platform → Telemetry & metrics → Metrics export. Every field has a default, so a missing or stale row still parses.
  */
 
 /** The sections a scrape can ask for: `/metrics/<section>[/<name>]`. */

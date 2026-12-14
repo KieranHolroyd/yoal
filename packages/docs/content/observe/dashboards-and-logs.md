@@ -53,7 +53,7 @@ The telemetry store is a small ClickHouse server on the control-plane host. It i
 - Agents keep working. While the control plane is unreachable, an agent holds up to 5,000 one-minute buckets in memory and then drops the oldest.
 - Deploys, logs, the audit log and every other page are unaffected.
 
-Installing or removing ClickHouse is done by a platform owner in **Settings → Telemetry**. The page shows whether the store is installed, whether it is answering and what it holds. You can choose:
+Installing or removing ClickHouse is done by a platform owner in **Platform → Telemetry & metrics**. The page shows whether the store is installed, whether it is answering and what it holds. You can choose:
 
 - **Install ClickHouse**, which downloads and starts it, then restarts the dashboard for a few seconds.
 - **Remove**, which stops and uninstalls ClickHouse but keeps its data, so a reinstall picks up where it left off.
@@ -112,7 +112,7 @@ In short:
 
 ### Retention
 
-Recent lines are kept in the control plane's own database. Without the ClickHouse telemetry store they are kept for the number of days set in **Settings → Policies → Log retention** (default 7, range 1 to 90). With it, recent lines are kept for 3 days and a search index holds 14 days. Organisation owners and admins can change both, add an archive, and set ingest quotas and rules in **Settings → Logs**. Each project or service keeps at most 100,000 recent lines per log store, so one noisy app cannot push out another's history. See [retention, quotas and rules](/observe/logs#retention-quotas-and-rules).
+Recent lines are kept in the control plane's own database. Without the ClickHouse telemetry store they are kept for the number of days set in **Platform → Retention & defaults → Log retention** (default 7, range 1 to 90). With it, recent lines are kept for 3 days and a search index holds 14 days. Organisation owners and admins can change both, add an archive, and set ingest quotas and rules in **Settings → Log retention & rules**. Each project or service keeps at most 100,000 recent lines per log store, so one noisy app cannot push out another's history. See [retention, quotas and rules](/observe/logs#retention-quotas-and-rules).
 
 Log drains (below) keep their own copy elsewhere if you need logs for longer.
 
@@ -163,7 +163,7 @@ Drains only reach public addresses: a URL that resolves to a private, loopback o
 
 ## Audit log
 
-**Audit** is the organisation's record of changes. Each entry shows when it happened, who or what did it, the action, the resource and its id, the result, and the arguments. Open an entry to see its arguments as JSON.
+**Activity → Audit log** is the organisation's record of changes. Each entry shows when it happened, who or what did it, the action, the resource and its id, the result, and the arguments. Open an entry to see its arguments as JSON.
 
 ### What is recorded
 
@@ -177,7 +177,7 @@ Arguments are stored with secrets removed. Any key whose name contains `secret`,
 
 ### Filtering
 
-The audit page lists the newest entries first. Use the **Action** field for an exact action name such as `deployment.promote`, the **Resource** field for a resource type such as `project`, **From** and **To** for a range of whole days in UTC, and **Show** to pick 25, 50, 100 or 200 entries a page (the default is 50). **Older** moves to the next page and **Newest** goes back to the start. Paging stays stable while new entries arrive.
+The **Audit log** tab lists the newest entries first. Use the **Action** field for an exact action name such as `deployment.promote`, the **Resource** field for a resource type such as `project`, **From** and **To** for a range of whole days in UTC, and **Show** to pick 25, 50, 100 or 200 entries a page (the default is 50). **Older** moves to the next page and **Newest** goes back to the start. Paging stays stable while new entries arrive.
 
 The REST API takes the same filters. `from` and `to` accept a date (`2026-11-07`), an ISO timestamp or epoch milliseconds, and a date as `to` covers that whole day. The response has `entries` and `nextCursor`; pass `nextCursor` as `cursor` to get the next, older page. It is `null` on the last page.
 
@@ -203,9 +203,9 @@ Yoal does not delete audit entries automatically, and there is no setting that s
 
 | Setting | Where | Who can change it |
 | --- | --- | --- |
-| Install or remove ClickHouse | **Settings → Telemetry** | Platform owners |
-| Log retention without ClickHouse, 1 to 90 days | **Settings → Policies** | Platform owners |
-| Log retention, archive, ingest quotas and rules | **Settings → Logs** | Organisation owners and admins; platform admins set the defaults |
+| Install or remove ClickHouse | **Platform → Telemetry & metrics** | Platform owners |
+| Log retention without ClickHouse, 1 to 90 days | **Platform → Retention & defaults** | Platform owners |
+| Log retention, archive, ingest quotas and rules | **Settings → Log retention & rules** | Organisation owners and admins; platform admins set the defaults |
 | Dashboard access | `metrics:read` on the role | Organisation owners and admins |
 | Log drains | **Settings → Log drains** | Organisation owners and admins; private-network drains need a platform admin |
 

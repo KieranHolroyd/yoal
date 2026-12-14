@@ -804,7 +804,7 @@ export class IamService {
 	/**
 	 * Re-mirror a member's built-in role after `member.role` changed (members page, ownership
 	 * transfer; docs/ORGANISATIONS.md O7). Only the binding `system:member-sync` wrote is replaced:
-	 * bindings a person made in Settings → Access are theirs and stay.
+	 * bindings a person made in Settings → Roles & access are theirs and stay.
 	 */
 	syncMemberRole(orgId: string, userId: string): void {
 		this.#sqlite.transaction(() => {

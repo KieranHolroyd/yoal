@@ -17,13 +17,13 @@ import { canonicalJson } from './control-enrolment.ts';
 import { ForbiddenError, NotFoundError, ValidationError } from './errors.ts';
 
 /**
- * Settings → Server → Nodes (node-settings.ts in contracts): the dashboard's values for each node's
+ * Platform → Environment → Values → Nodes (node-settings.ts in contracts): the dashboard's values for each node's
  * `agent.env`, as a fleet default plus per-node overrides, in the `settings` table (sealed: a git
  * token or SSH key is among them). A node gets a digest in desired state and fetches its merged
  * values from `/api/agent/node-env`; its root helper writes them and restarts the agent.
  *
  * The agent-read feature flags are added for every node from the control plane's own values, so
- * Settings → System reaches the agents too, not only the control host.
+ * Platform → Environment → Switches reaches the agents too, not only the control host.
  */
 
 const KEY_ORG = 'platform';
@@ -132,7 +132,7 @@ export class NodeEnvService {
 			if (spec.input === 'file') files[spec.key] = value;
 			else values[spec.key] = value;
 		}
-		// Settings → System reaches the agents: the control plane's value of each agent-read flag
+		// Platform → Environment → Switches reaches the agents: the control plane's value of each agent-read flag
 		// (only when it differs from the default, so an untouched fleet sends nothing).
 		for (const name of NODE_FLAG_FEATURES) {
 			const on = featureEnabled(this.ctx.config, name);

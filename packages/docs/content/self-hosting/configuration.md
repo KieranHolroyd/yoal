@@ -83,7 +83,7 @@ The control plane is the dashboard, API, MCP endpoint and sign-in service. It re
 
 | Variable | Default | Description |
 |---|---|---|
-| `YOAL_USAGE_ANALYTICS_ENDPOINT` | unset | Pins the collector endpoint and overrides the dashboard field. Must be an absolute `http(s)` URL with no credentials. The built-in default is `https://yoal-analytics-engine.kierancloud.dev/api/v1/ping`; nothing is sent unless an owner opts in under **Settings → Usage analytics**. |
+| `YOAL_USAGE_ANALYTICS_ENDPOINT` | unset | Pins the collector endpoint and overrides the dashboard field. Must be an absolute `http(s)` URL with no credentials. The built-in default is `https://yoal-analytics-engine.kierancloud.dev/api/v1/ping`; nothing is sent unless an owner opts in under **Platform → Usage reporting**. |
 
 The opt-in itself, the install id and the endpoint chosen in the dashboard live in the platform
 database under the `usage.analytics` key, not in this file. See
@@ -97,7 +97,7 @@ collector yourself.
 | `YOAL_PLATFORM_ORIGIN` | `http://localhost:5173` in development | The public address of the dashboard, API, MCP endpoint and sign-in, for example `https://control.example.com`. A trailing slash is removed. Required in production. |
 | `YOAL_CONTENT_DOMAIN` | `localhost` in development | The domain that deployed sites are served from, for example `example.com`. Required in production. |
 
-Setting these by hand is rarely needed. Settings → Domains changes the dashboard host, the content domain and HTTPS together, and then restarts the affected services. See [domains and environments](/deploying/domains-and-environments) for how sites use the content domain.
+Setting these by hand is rarely needed. Platform → Domains & HTTPS changes the dashboard host, the content domain and HTTPS together, and then restarts the affected services. See [domains and environments](/deploying/domains-and-environments) for how sites use the content domain.
 
 ### Object store
 
@@ -112,7 +112,7 @@ Setting these by hand is rarely needed. Settings → Domains changes the dashboa
 | `R2_SECRET_ACCESS_KEY` | unset | R2 secret access key. Required when `YOAL_OBJECT_STORE=r2`. |
 | `R2_ENDPOINT` | `https://<account>.r2.cloudflarestorage.com` | Override for the R2 endpoint. The installer writes it. |
 
-The same `R2_*` values are used for database backups when they are set in **Settings → Backups**. See [platform backups](/self-hosting/platform-backups).
+The same `R2_*` values are used for database backups when they are set in **Platform → Platform backups**. See [platform backups](/self-hosting/platform-backups).
 
 ### Point-in-time recovery repository
 
@@ -145,7 +145,7 @@ These settings let the platform send email through an SMTP server you already ru
 
 ### Alerts and notifications
 
-Alerts go to every destination that is set. None are required. Settings → Notifications sets the same keys.
+Alerts go to every destination that is set. None are required. Platform → Notification channels sets the same keys.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -181,7 +181,7 @@ Sign-in and two-factor behaviour is described in [sign in and 2FA](/accounts/sig
 
 ### Telemetry (ClickHouse)
 
-Telemetry needs an optional ClickHouse server. Without `YOAL_CLICKHOUSE_URL`, the dashboard reports telemetry as not installed. Settings → Telemetry installs or removes the server and writes these values.
+Telemetry needs an optional ClickHouse server. Without `YOAL_CLICKHOUSE_URL`, the dashboard reports telemetry as not installed. Platform → Telemetry & metrics installs or removes the server and writes these values.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -194,7 +194,7 @@ Telemetry needs an optional ClickHouse server. Without `YOAL_CLICKHOUSE_URL`, th
 
 ### Assistant
 
-The assistant is on when `YOAL_ASSISTANT_MODEL` is set and `YOAL_ASSISTANT_DISABLED` is not `1`. Settings → Assistant sets the same keys.
+The assistant is on when `YOAL_ASSISTANT_MODEL` is set and `YOAL_ASSISTANT_DISABLED` is not `1`. Platform → Assistant sets the same keys.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -206,7 +206,7 @@ The assistant is on when `YOAL_ASSISTANT_MODEL` is set and `YOAL_ASSISTANT_DISAB
 
 ### Feature flags
 
-Each flag is set with `YOAL_FEATURE_<NAME>`. Accepted values are `1`, `true`, `on` or `yes` to enable, and `0`, `false`, `off` or `no` to disable. Any other value is ignored and the default applies. Flags are read at start-up, so restart the control plane after a change. **Settings → System** shows every flag as a toggle, writes `0` or `1` and restarts the control plane for you. Most flags default on; set one to `0` to turn that feature off. The table says which default off. `YOAL_FEATURE_DB_CONSOLE` was removed; the control plane logs a warning and ignores it.
+Each flag is set with `YOAL_FEATURE_<NAME>`. Accepted values are `1`, `true`, `on` or `yes` to enable, and `0`, `false`, `off` or `no` to disable. Any other value is ignored and the default applies. Flags are read at start-up, so restart the control plane after a change. **Platform → Environment → Switches** shows every flag as a toggle, writes `0` or `1` and restarts the control plane for you. Most flags default on; set one to `0` to turn that feature off. The table says which default off. `YOAL_FEATURE_DB_CONSOLE` was removed; the control plane logs a warning and ignores it.
 
 | Flag | Default | What it controls |
 |---|---|---|
@@ -360,17 +360,17 @@ The builder builds Git-based deployments. It runs as `yoal-builder.service` on a
 
 ## Dashboard-managed settings
 
-Some settings can be changed in the dashboard, under **Settings**, instead of by editing a file. The dashboard validates the change, then asks a root-owned helper, `yoal-platform-config`, to write the values into `yoal.env` or `agent.env`. That helper restarts the services it changed, and it reports the outcome on the settings page. You do not need to run `systemctl` yourself.
+Some settings can be changed in the dashboard, under **Platform**, instead of by editing a file. The dashboard validates the change, then asks a root-owned helper, `yoal-platform-config`, to write the values into `yoal.env` or `agent.env`. That helper restarts the services it changed, and it reports the outcome on that page. You do not need to run `systemctl` yourself.
 
-| Settings page | Keys it writes |
+| Platform page | Keys it writes |
 |---|---|
-| **Settings → Backups** | `R2_*` (the backup bucket and credentials), and enables or disables Litestream replication and the restore drill. |
-| **Settings → Notifications** | `YOAL_SMTP_*`, the Twilio keys, the `YOAL_ALERT_*` channels, and the Web Push keys. |
-| **Settings → Assistant** | `YOAL_ASSISTANT_*`. |
-| **Settings → System** | Every on/off setting: each `YOAL_FEATURE_*` flag, plus `YOAL_OWNER_2FA`, `YOAL_OPEN_SIGNUP` and `YOAL_MCP_ALLOW_DCR`. Values are `0` or `1`; a toggle moved back to its default is removed from the file. |
-| **Settings → Telemetry** | Installs or removes ClickHouse and writes the `YOAL_CLICKHOUSE_*` values. |
-| **Settings → Domains** | The dashboard host, content domain and HTTPS settings, and the Cloudflare token. |
-| **Settings → Usage analytics** | Nothing in a file: the opt-in, install id and optional endpoint are database settings. `YOAL_USAGE_ANALYTICS_ENDPOINT` still overrides the endpoint. |
+| **Platform → Platform backups** | `R2_*` (the backup bucket and credentials), and enables or disables Litestream replication and the restore drill. |
+| **Platform → Notification channels** | `YOAL_SMTP_*`, the Twilio keys, the `YOAL_ALERT_*` channels, and the Web Push keys. |
+| **Platform → Assistant** | `YOAL_ASSISTANT_*`. |
+| **Platform → Environment → Switches** | Every on/off setting: each `YOAL_FEATURE_*` flag, plus `YOAL_OWNER_2FA`, `YOAL_OPEN_SIGNUP` and `YOAL_MCP_ALLOW_DCR`. Values are `0` or `1`; a toggle moved back to its default is removed from the file. |
+| **Platform → Telemetry & metrics** | Installs or removes ClickHouse and writes the `YOAL_CLICKHOUSE_*` values. |
+| **Platform → Domains & HTTPS** | The dashboard host, content domain and HTTPS settings, and the Cloudflare token. |
+| **Platform → Usage reporting** | Nothing in a file: the opt-in, install id and optional endpoint are database settings. `YOAL_USAGE_ANALYTICS_ENDPOINT` still overrides the endpoint. |
 
 The rules that apply to these pages are:
 

@@ -6,7 +6,7 @@ import type { PlatformPolicyKey } from '@yoal/contracts';
 
 /**
  * Platform policies are one stored row (packages/contracts/src/platform-policies.ts), but each group
- * is edited on the Settings page it belongs to: retention and new-database defaults on Policies,
+ * is edited on the Platform page it belongs to: retention and new-database defaults on Retention & defaults,
  * ingress on High availability, turn caps on Assistant. Alert thresholds are on Alerts → System
  * alerts. `PolicyPanel` renders a group; `savePolicies` (policies.server.ts) saves whichever keys a
  * form posts.
@@ -89,7 +89,7 @@ export const POLICY_GROUPS: Record<PolicyGroupId, PolicyGroup> = {
 				min: 1,
 				max: 3650,
 				description:
-					'Registry tags older than this can be pruned. The newest tags per repository (Settings → Container registries), deployment pins and images still used by a workload are always kept.'
+					'Registry tags older than this can be pruned. The newest tags per repository (Settings → Registry logins), deployment pins and images still used by a workload are always kept.'
 			},
 			{
 				key: 'runnerRegistrationRetentionDays',

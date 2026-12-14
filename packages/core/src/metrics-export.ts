@@ -232,7 +232,7 @@ export class MetricsExporter {
 		const truncated = rows.length > settings.maxApps;
 		out.gauge(
 			'yoal_scrape_truncated',
-			'1 when this scrape left apps out (Settings → Metrics → max apps); scrape /metrics/apps/<slug> for the rest.',
+			'1 when this scrape left apps out (Platform → Telemetry & metrics → Metrics export → max apps); scrape /metrics/apps/<slug> for the rest.',
 			{ section: 'apps' },
 			truncated ? 1 : 0,
 		);

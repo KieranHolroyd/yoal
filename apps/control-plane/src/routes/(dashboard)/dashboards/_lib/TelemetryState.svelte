@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * The telemetry store's state for the dashboards pages (D101). ClickHouse is optional: not
-	 * installed is a calm, normal state with a pointer to Settings → Telemetry; installed but not
+	 * installed is a calm, normal state with a pointer to Platform → Telemetry & metrics; installed but not
 	 * answering is a warning with the server's reason. Nothing renders when it is available.
 	 */
 	import type { ObservabilitySchema } from '@yoal/contracts';
@@ -32,11 +32,11 @@
 {#snippet action()}
 	{#if owner}
 		<Button href={resolve('/(dashboard)/settings/telemetry')} variant="outline" size="sm">
-			Install in Settings → Telemetry
+			Install in Platform → Telemetry &amp; metrics
 		</Button>
 	{:else}
 		<span class="text-sm text-muted-foreground"
-			>A platform owner can install it in Settings → Telemetry.</span
+			>A platform owner can install it in Platform → Telemetry &amp; metrics.</span
 		>
 	{/if}
 {/snippet}

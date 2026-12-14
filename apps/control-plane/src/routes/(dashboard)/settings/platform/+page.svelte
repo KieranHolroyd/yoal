@@ -13,8 +13,8 @@
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import Panel from '../../_lib/Panel.svelte';
 	import ConfigProgress from '../ConfigProgress.svelte';
+	import EnvironmentHeader from './_EnvironmentHeader.svelte';
 	import NodeEnvCard from './_NodeEnvCard.svelte';
-	import SettingsHeader from '../_lib/SettingsHeader.svelte';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -40,21 +40,22 @@
 		},
 		platform: {
 			title: 'Platform',
-			description: 'The edge node, upload limits, the cloud shell image and where releases come from.',
+			description:
+				'The edge node, upload limits, the cloud shell image and where releases come from.',
 			icon: ServerIcon
 		},
 		ha: {
 			title: 'Control-plane addresses',
 			description:
-				'Where agents reach each control plane in a high-availability install. The rest of HA is on Settings → High availability.',
+				'Where agents reach each control plane in a high-availability install. The rest of HA is on Platform → High availability.',
 			icon: ShieldIcon
 		}
 	};
 </script>
 
-<svelte:head><title>Server · Settings · Yoal</title></svelte:head>
+<svelte:head><title>Values · Environment · Platform · Yoal</title></svelte:head>
 
-<SettingsHeader id="platform-settings" />
+<EnvironmentHeader tab="values" />
 
 <div class="space-y-6">
 	<ConfigProgress
@@ -97,8 +98,15 @@
 								{/if}
 							</Field.Label>
 							{#if setting.input === 'select' && setting.options}
-								<NativeSelect.Root id={setting.key} name={setting.key} class="w-full" value={value} disabled={!canEdit}>
-									<NativeSelect.Option value="">Default — {setting.defaultText}</NativeSelect.Option>
+								<NativeSelect.Root
+									id={setting.key}
+									name={setting.key}
+									class="w-full"
+									{value}
+									disabled={!canEdit}
+								>
+									<NativeSelect.Option value="">Default — {setting.defaultText}</NativeSelect.Option
+									>
 									{#each setting.options as option (option.value)}
 										<NativeSelect.Option value={option.value}>{option.label}</NativeSelect.Option>
 									{/each}
@@ -124,14 +132,15 @@
 								{setting.description}
 								<span class="text-muted-foreground"> Unset: {setting.defaultText}.</span>
 							</Field.Description>
-							{#if fieldErrors[setting.key]}<Field.Error>{fieldErrors[setting.key]}</Field.Error>{/if}
+							{#if fieldErrors[setting.key]}<Field.Error>{fieldErrors[setting.key]}</Field.Error
+								>{/if}
 						</Field.Field>
 					{/each}
 				</div>
 				<div class="flex items-center justify-between gap-3">
 					<p class="text-xs text-muted-foreground">
-						Saving writes /etc/yoal/yoal.env and restarts the control plane; if it does not come back,
-						the previous settings are restored. An empty field goes back to the default.
+						Saving writes /etc/yoal/yoal.env and restarts the control plane; if it does not come
+						back, the previous settings are restored. An empty field goes back to the default.
 					</p>
 					<Button type="submit" disabled={!canEdit || data.inFlight || saving !== null}>
 						{saving === group.section ? 'Saving…' : 'Save'}
@@ -141,5 +150,10 @@
 		</Panel>
 	{/each}
 
-	<NodeEnvCard scope={data.nodeEnv.scope} nodes={data.nodeEnv.nodes} view={data.nodeEnv.view} settings={data.nodeEnv.settings} />
+	<NodeEnvCard
+		scope={data.nodeEnv.scope}
+		nodes={data.nodeEnv.nodes}
+		view={data.nodeEnv.view}
+		settings={data.nodeEnv.settings}
+	/>
 </div>

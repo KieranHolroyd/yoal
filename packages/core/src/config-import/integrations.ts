@@ -330,5 +330,5 @@ export function planIntegrations(ctx: ImportContext): void {
 			plan.manualStep('forgeConnections', String(forge.name ?? forge.baseUrl), `Connect ${String(forge.kind)} at ${String(forge.baseUrl)} again with a token (Settings → Git providers)`);
 
 	if (ctx.wants('shares') && live(ctx.items('shares')).length)
-		plan.manualStep('shares', `${live(ctx.items('shares')).length} share(s)`, 'Network shares are platform settings: a platform admin adds them again (Settings → Shares)');
+		plan.manualStep('shares', `${live(ctx.items('shares')).length} share(s)`, 'Network shares are platform settings: a platform admin adds them again (Platform → Network shares)');
 }

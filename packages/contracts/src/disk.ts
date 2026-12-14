@@ -8,7 +8,7 @@ import { volumeNameSchema, type VolumeKind } from './volume.ts';
  * partition, a device the OS already assembled (LVM, mdadm, ZFS, LUKS), or a mounted network
  * share. Each disk is `fast` or `bulk`. Every node also has its **system disk**, which is never a
  * row. A new service goes on a **storage target** — `system`, `fast`, `bulk` or one disk by name —
- * preselected from the kind's default in Settings → Storage. Yoal never picks another tier on its
+ * preselected from the kind's default in Platform → Disks. Yoal never picks another tier on its
  * own, and nothing already placed moves.
  */
 
@@ -210,7 +210,7 @@ export interface StorageOverview {
 /** What a create form may offer for one kind (no nodes, paths or capacity). */
 export interface StorageChoices {
 	kind: StorageKind;
-	/** The default from Settings → Storage (`system` when none is saved). */
+	/** The default from Platform → Disks (`system` when none is saved). */
 	defaultTarget: StorageDefaultTarget;
 	/** Targets that can hold something right now: `system`, plus each tier with a ready disk. */
 	targets: Array<{ value: StorageDefaultTarget; label: string; description: string; available: boolean }>;

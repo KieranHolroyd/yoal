@@ -15,9 +15,9 @@ import { collect, configState, fieldFailure, queueConfig, requireOwnerPage } fro
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Settings → Server (docs/OPS.md §2): every valued `yoal.env` setting that has no page of its own,
- * one card per section of `PLATFORM_SETTINGS`. Booleans are on Settings → System; the platform
- * object store is on Settings → High availability. Saving goes through the root helper, which
+ * Platform → Environment → Values (docs/OPS.md §2): every valued `yoal.env` setting that has no page of its own,
+ * one card per section of `PLATFORM_SETTINGS`. Booleans are on Platform → Environment → Switches; the platform
+ * object store is on Platform → High availability. Saving goes through the root helper, which
  * restarts the control plane and puts the old file back if it does not come up.
  */
 

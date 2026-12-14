@@ -25,6 +25,7 @@ import {
 	formatInitPlan,
 	type HaDrillScenarioView,
 } from '../ha-checks.ts';
+import { blockersAfterFlags, flagFallbackReason, isFlagFallback, waitForFeatures } from '../ha-init-flags.ts';
 import { promptText } from '../prompt.ts';
 import { confirmOrRefuse } from './run-operation.ts';
 import { printJson } from '../output.ts';
@@ -61,6 +62,7 @@ const flags: FlagSpec = {
 	certificates: { type: 'string' },
 	'standby-region': { type: 'string' },
 	yes: { type: 'boolean', short: 'y' },
+	'print-only': { type: 'boolean' },
 	resource: { type: 'string' },
 	confirm: { type: 'string' },
 	'drill-database': { type: 'string' },
@@ -79,11 +81,15 @@ HA and the control plane (platform admin).
 Actions:
   init [--workloads <ha|ha-dr|single>] [--agent <ha|standard>] [--control-plane <single|ha>]
        [--profile <ha|ha-dr|single>] [--steering <driver>] [--certificates <shared|per-node>]
-       [--standby-region <region>] [--yes] [--json]
+       [--standby-region <region>] [--yes] [--print-only] [--json]
       Configure HA across three independent planes: Workloads (apps, ingress, databases), Agent
       (node runtime & failover) and Control Plane (single by default, optional warm standby).
       With no plane/profile flags, enables Workloads HA + Agent HA while keeping Control Plane in
-      its current mode (single on new installs). Refuses with every blocker until ready.
+      its current mode (single on new installs). Refuses with every blocker until ready. When
+      only the YOAL_FEATURE_* lines are missing it has the control plane set them in yoal.env and
+      restart (as the dashboard's Turn on step), waits for it, then applies in the same run (owner,
+      installed release, one control-plane host; otherwise it prints the lines to set by hand).
+      --print-only always prints them instead.
   preflight [--plane <workloads|agent|control-plane>] [--workloads <m>] [--agent <m>]
             [--control-plane <m>] [--profile <ha|ha-dr|single>] [--steering <driver>]
             [--certificates <source>] [--json]
@@ -439,7 +445,7 @@ async function nodeOfflineDrill(args: ReturnType<typeof parseArgs>, json: boolea
 		if (json) printJson(drill);
 		else
 			console.log(
-				`Drill ${drill.id}: ${drill.nodeName}${drill.random ? ' (picked at random)' : ''} is offline until ${new Date(drill.endsAt).toISOString()}.\nFollow it with \`yoal ha drill show ${drill.id}\` or Settings → High availability; end it early with \`yoal ha drill cancel ${drill.id}\`.`,
+				`Drill ${drill.id}: ${drill.nodeName}${drill.random ? ' (picked at random)' : ''} is offline until ${new Date(drill.endsAt).toISOString()}.\nFollow it with \`yoal ha drill show ${drill.id}\` or Platform → High availability; end it early with \`yoal ha drill cancel ${drill.id}\`.`,
 			);
 		return;
 	}
@@ -543,7 +549,13 @@ function initAnswers(args: ReturnType<typeof parseArgs>): Record<string, string>
 	return answers;
 }
 
-/** Three-plane `yoal ha init` (HA-PLAN H27; HA-PLANES H35). */
+/**
+ * Three-plane `yoal ha init` (HA-PLAN H27; HA-PLANES H35). One pass (D301): when the only
+ * blockers are the `YOAL_FEATURE_*` lines, it has the control plane set them (the dashboard's Turn
+ * on step), waits for it to come back with them, then applies the cluster settings. It prints the
+ * lines to set by hand instead under `--print-only`, for a caller who is not the owner, on a build
+ * that is not an installed release, and with more than one control-plane host.
+ */
 async function initCommand(args: ReturnType<typeof parseArgs>): Promise<void> {
 	if (args.positionals.length > 1) throw new UsageError(usage);
 	const profile = args.string('profile');
@@ -553,6 +565,7 @@ async function initCommand(args: ReturnType<typeof parseArgs>): Promise<void> {
 	const target = planes ? { planes } : { profile: profile ?? 'ha' };
 	const json = args.boolean('json');
 	const yes = args.boolean('yes');
+	const printOnly = args.boolean('print-only');
 	const client = await authenticatedClient();
 	const answers = initAnswers(args);
 	let { view, raw } = await client.planHaInit({ ...target, answers });
@@ -568,29 +581,90 @@ async function initCommand(args: ReturnType<typeof parseArgs>): Promise<void> {
 		}
 		if (asked) ({ view, raw } = await client.planHaInit({ ...target, answers }));
 	}
+	const targetLabel = view.plan.planes
+		? `workloads=${view.plan.planes.workloads}, agent=${view.plan.planes.agent}, control-plane=${view.plan.planes.controlPlane}`
+		: `${view.plan.profile} profile`;
+	let confirmed = false;
+	// D301: the flags are all that is missing, and someone said yes (or is here to say it).
+	const setsFlags =
+		!printOnly &&
+		view.flagsToChange.length > 0 &&
+		blockersAfterFlags(view).length === 0 &&
+		(yes || (!json && Boolean(process.stdin.isTTY)));
+	if (setsFlags) {
+		if (!json) console.log(formatInitPlan(view, { setsFlags: true }));
+		const count = view.flagsToChange.length;
+		const onOff = view.flagsToChange.every((flag) => flag.value) ? 'on' : 'off';
+		confirmed = await confirmOrRefuse(
+			`\nTurn ${count} ${count === 1 ? 'feature' : 'features'} ${onOff} (the control plane restarts) and apply HA (${targetLabel}) now? [y/N] `,
+			{ yes, refusal: `Not confirmed: stdin is not a terminal, so there's no one to ask before applying HA (${targetLabel}).` },
+		);
+		if (!confirmed) {
+			console.error('Cancelled. Nothing was changed.');
+			process.exitCode = 1;
+			return;
+		}
+		let queued;
+		try {
+			queued = await client.applyHaFlags({ ...target, answers });
+		} catch (error) {
+			if (!isFlagFallback(error)) throw error;
+			// Today's behaviour: the lines to set by hand, and nothing changed.
+			if (json) printJson(raw);
+			else
+				console.log(
+					`\nha init did not set the flags: ${flagFallbackReason(error)}.\n\n${formatInitPlan(view)}\n\nSet the lines above in /etc/yoal/yoal.env, restart the control plane, then run yoal ha init again.`,
+				);
+			console.error('\nNothing was changed.');
+			process.exitCode = 1;
+			return;
+		}
+		if (!json) console.error(`\n${queued.view.message} Waiting for it to come back with them…`);
+		const waited = await waitForFeatures({
+			readyz: () => client.readyz(),
+			plan: () => client.planHaInit({ ...target, answers }),
+		});
+		if (!waited.ok) {
+			const still = waited.lastView?.flagsToChange.map((flag) => flag.env).join(', ');
+			console.error(
+				[
+					'\nThe control plane did not come back with the new features in time.',
+					still ? `Still not running: ${still}. The settings helper puts yoal.env back when the restarted control plane does not start.` : null,
+					waited.lastError ? `Last error: ${waited.lastError}` : null,
+					'Check `journalctl -u yoal-control-plane` on the server, then run yoal ha init again. No cluster setting was changed.',
+				]
+					.filter(Boolean)
+					.join('\n'),
+			);
+			process.exitCode = 1;
+			return;
+		}
+		({ view, raw } = waited);
+		if (!json) console.error('The control plane is back with the new features.');
+	}
 	if (json && (view.blockers.length > 0 || view.settingsToChange.length === 0 || !yes)) {
 		printJson(raw);
 		if (view.blockers.length > 0) process.exitCode = 1;
 		return;
 	}
-	if (!json) console.log(formatInitPlan(view));
+	// After the flags, the plan is shown again only when something new blocks it.
+	if (!json && (!setsFlags || view.blockers.length > 0)) console.log(`${setsFlags ? '\n' : ''}${formatInitPlan(view)}`);
 	if (view.blockers.length > 0) {
-		console.error('\nNothing was changed.');
+		console.error(setsFlags ? '\nThe features changed; no cluster setting was changed.' : '\nNothing was changed.');
 		process.exitCode = 1;
 		return;
 	}
 	if (view.settingsToChange.length === 0) return;
-	const targetLabel = view.plan.planes
-		? `workloads=${view.plan.planes.workloads}, agent=${view.plan.planes.agent}, control-plane=${view.plan.planes.controlPlane}`
-		: `${view.plan.profile} profile`;
-	const confirmed = await confirmOrRefuse(`\nApply HA (${targetLabel}) now? [y/N] `, {
-		yes,
-		refusal: `Not confirmed: stdin is not a terminal, so there's no one to ask before applying HA (${targetLabel}).`,
-	});
 	if (!confirmed) {
-		console.error('Cancelled. Nothing was changed.');
-		process.exitCode = 1;
-		return;
+		confirmed = await confirmOrRefuse(`\nApply HA (${targetLabel}) now? [y/N] `, {
+			yes,
+			refusal: `Not confirmed: stdin is not a terminal, so there's no one to ask before applying HA (${targetLabel}).`,
+		});
+		if (!confirmed) {
+			console.error('Cancelled. Nothing was changed.');
+			process.exitCode = 1;
+			return;
+		}
 	}
 	const applied = await client.applyHaInit({ ...target, answers });
 	if (json) printJson(applied.raw);

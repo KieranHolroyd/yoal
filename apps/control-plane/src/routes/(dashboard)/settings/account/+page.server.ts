@@ -258,7 +258,7 @@ export const actions: Actions = {
 		return { success: 'Passkey removed.' };
 	},
 
-	/** "Lock now" from Settings → Account: clear this session's window without signing out. */
+	/** "Lock now" from Settings → Profile & sign-in: clear this session's window without signing out. */
 	lockStepUp: async ({ locals }) => {
 		if (locals.session?.id) clearSessionStepUp(locals.session.id);
 		return { success: 'Locked. Sensitive actions will ask you to verify again.' };

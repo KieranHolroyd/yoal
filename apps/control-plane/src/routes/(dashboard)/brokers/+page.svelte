@@ -186,7 +186,7 @@
 <div class="space-y-6">
 	<PageHeader
 		target="page.brokers"
-		eyebrow="Workloads"
+		eyebrow="Data & services"
 		title="Queues"
 		description="Managed message brokers (NATS with JetStream). Attach one to a process or container project and it receives NATS_URL and credentials at start-up."
 	>

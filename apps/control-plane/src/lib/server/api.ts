@@ -61,7 +61,7 @@ export function errorResponse(error: unknown): Response {
 		);
 	if (error instanceof Response) return error;
 	console.error('[api]', error);
-	// Settings → Server errors; the id lets a caller quote the failure to an admin.
+	// Errors → Server errors; the id lets a caller quote the failure to an admin.
 	const errorId = reportRequestError(error, { source: 'api' });
 	return json({ error: 'internal', message: 'Internal server error', ...(errorId ? { errorId } : {}) }, 500);
 }

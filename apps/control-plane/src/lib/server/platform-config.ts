@@ -201,6 +201,35 @@ export function applyPlatformEnvSync(change: {
 	}
 }
 
+/**
+ * H40 (D303): this read-only standby won the control lease. Queue `control-promote` for this host's
+ * root helper, which stops the follower, sets YOAL_CONTROL_ROLE=primary and restarts this unit.
+ * The helper runs in its own oneshot unit, so this returns as soon as the request is written.
+ * Returns false when it could not be queued (core asks again on the next lease tick).
+ */
+export function requestControlPromote(input: { nodeId: string; epoch: number }): boolean {
+	if (configAvailability() !== 'ready') {
+		console.error('[ha] cannot ask the root helper to promote this control plane: yoal-platform-config is not installed');
+		return false;
+	}
+	const parsed = parsePlatformConfigRequest({
+		id: `cfg_${randomUUID().replace(/-/g, '').slice(0, 24)}`,
+		requestedAt: new Date().toISOString(),
+		by: 'system',
+		action: 'control-promote',
+		nodeId: input.nodeId,
+		epoch: input.epoch
+	});
+	if (!parsed.ok) {
+		console.error(`[ha] invalid promotion request: ${parsed.error}`);
+		return false;
+	}
+	// A pending settings request is replaced: the promotion restart takes precedence, and a
+	// standby's sync is re-derived from the record once it serves.
+	writeRequest(parsed.request);
+	return true;
+}
+
 /** Validate (same rules as the helper) and queue a request. Returns its id. Throws on bad input. */
 /**
  * Called after every platform-config request is written (the notification centre mirrors it as an

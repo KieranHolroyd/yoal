@@ -53,7 +53,7 @@ import { TRIGGER_PATH_UNIT, triggerUnits, updateCommandScript } from '../update-
 import { controlPlaneUnits, DEFAULT_CONTROL_PLANE_PATHS, ensureMasterKeyDropIns, GUARD_UNIT, MASTER_KEY_DROP_IN, PRIMARY_UNIT, STANDBY_UNIT } from '../systemd/control-plane.ts';
 import { CONFIG_COMMAND, CONFIG_PATH_UNIT, CONFIG_SERVICE_UNIT, ensurePlatformConfigUnits } from '../platform-config/units.ts';
 import { readEnvFile, writeEnvFile } from './env-file.ts';
-import { applyProfileBlock, controlStandbyEnvLines, objectStoreEnv, parseObjectStore, parseProfile, parseRoles, parseZone, profileFlagLines, type InstallProfile } from './ha-flags.ts';
+import { applyProfileBlock, controlPlaneStartOrder, controlStandbyEnvLines, isControlStandbyEnv, objectStoreEnv, parseObjectStore, parseProfile, parseRoles, parseZone, profileFlagLines, type InstallProfile } from './ha-flags.ts';
 import { ensureVapidKeys } from '../../packages/contracts/src/vapid.ts';
 import { ensureWorkerd, pinnedWorkerdVersion, workerdArch } from './workerd.ts';
 import { ensureFrankenphp, frankenphpArch, FRANKENPHP_LINK, FRANKENPHP_PINNED_VERSION } from './frankenphp.ts';
@@ -375,6 +375,10 @@ try {
 		options.roles = parseRoles(value('--roles'));
 	}
 	if (has('--control-standby')) {
+		// A standby is a full control-plane install (release tree, follower, control plane); the
+		// --join worker layout has none of them, so the flag would silently do nothing there.
+		if (options.join)
+			throw new Error('--control-standby is a control-plane install; run install.sh --control-standby on the standby host, not --join (docs/HA-CONTROL-STANDBY.md).');
 		options.controlStandby = true;
 	}
 } catch (error) {
@@ -638,7 +642,7 @@ async function promptOptions(): Promise<void> {
 	if (!interactive) return;
 	step('Configuration');
 	const address = serverAddress();
-	log(color.dim('Domains are optional: leave them blank to start on the IP address and add them later in Settings → Domains.'));
+	log(color.dim('Domains are optional: leave them blank to start on the IP address and add them later in Platform → Domains & HTTPS.'));
 	options.platformHost = await ask(
 		`Dashboard domain ${color.dim(`(blank: http://${address ?? '<server-ip>'})`)}`,
 		options.platformHost,
@@ -656,7 +660,7 @@ async function promptOptions(): Promise<void> {
 			color.dim(
 				'Traffic charts and custom dashboards need the optional ClickHouse telemetry store: a ~240 MB\n' +
 					'download and ~300–800 MB of RAM. Skip it to keep the install light; you can add it any time\n' +
-					'from Settings → Telemetry.',
+					'from Platform → Telemetry & metrics.',
 			),
 		);
 		options.clickhouse = await askYesNo('Install the ClickHouse telemetry store now?', false);
@@ -822,7 +826,7 @@ function serverAddress(): string | null {
 /**
  * Fill in what was left blank (D105): no dashboard domain → the server's IP; no content domain →
  * `<ip>.sslip.io`. HTTPS only with an ACME email and real domains for both; everything else is
- * plain HTTP until Settings → Domains changes it.
+ * plain HTTP until Platform → Domains & HTTPS changes it.
  */
 function resolveDomains(): void {
 	options.platformHost = options.platformHost.trim().toLowerCase();
@@ -858,7 +862,7 @@ function resolveDomains(): void {
 		log(color.yellow('warning: ignoring the ACME email: HTTPS needs real domains for the dashboard and sites (not an IP or sslip.io)'));
 		options.acmeEmail = '';
 	} else if (realDomains && !options.tls) {
-		log(color.yellow('warning: no ACME email, so this install serves plain HTTP. Add HTTPS later in Settings → Domains.'));
+		log(color.yellow('warning: no ACME email, so this install serves plain HTTP. Add HTTPS later in Platform → Domains & HTTPS.'));
 	}
 }
 
@@ -1780,7 +1784,7 @@ function writeUnits(release: string, firstInstall: boolean): void {
 	}
 	for (const [name, body] of Object.entries(triggerUnits())) writeFileSync(join(SYSTEMD_DIR, name), body);
 	unitsRunner.exec(['systemctl', 'daemon-reload']);
-	// Settings → Backups / Notifications in the dashboard (docs/OPS.md §4.3).
+	// Platform → Platform backups / Notification channels in the dashboard (docs/OPS.md §4.3).
 	ensurePlatformConfigUnits({
 		systemdDir: SYSTEMD_DIR,
 		optDir: OPT_DIR,
@@ -1971,6 +1975,14 @@ function installBackups(env: Map<string, string>): void {
 		);
 		return;
 	}
+	// A warm control standby (D304) must never replicate: its yoal.db is a restored copy, and its
+	// Litestream would write into the primary's replica. The root helper's `control-promote` turns
+	// replication on when this host becomes the primary (D303).
+	if (isControlStandbyEnv(env)) {
+		run('systemctl', ['disable', '--now', 'yoal-litestream.service'], { allowFailure: true });
+		log(`Litestream installed but off: this control plane is a standby following ${env.get('R2_BUCKET')}/${bundled ? 'yoal/sqlite-v5' : 'yoal/sqlite'}`);
+		return;
+	}
 	run('systemctl', ['enable', 'yoal-litestream.service', 'yoal-restore-drill.timer']);
 	run('systemctl', ['restart', 'yoal-litestream.service'], { allowFailure: true });
 	run('systemctl', ['start', 'yoal-restore-drill.timer'], { allowFailure: true });
@@ -1990,8 +2002,8 @@ async function installClickHouse(): Promise<void> {
 		log(
 			color.dim(
 				installed
-					? 'telemetry store: left as is (--no-clickhouse); remove it from Settings → Telemetry'
-					: 'telemetry store: skipped (optional). Install it later from Settings → Telemetry, or re-run with --upgrade --clickhouse',
+					? 'telemetry store: left as is (--no-clickhouse); remove it from Platform → Telemetry & metrics'
+					: 'telemetry store: skipped (optional). Install it later from Platform → Telemetry & metrics, or re-run with --upgrade --clickhouse',
 			),
 		);
 		return;
@@ -2028,8 +2040,29 @@ async function startServices(): Promise<void> {
 		log(`would enable and restart yoal-control-plane, yoal-agent, ${HELPER_UNIT}, ${BUILDER_UNIT}, ${STORAGE_PATH_UNIT}`);
 		return;
 	}
-	run('systemctl', ['enable', HELPER_UNIT, 'yoal-control-plane.service', GUARD_UNIT]);
+	const order = controlPlaneStartOrder({
+		standby: isControlStandbyEnv(readEnvFile(ENV_FILE)),
+		followUnit: CONTROL_FOLLOW_UNIT,
+		controlUnit: 'yoal-control-plane.service',
+	});
+	run('systemctl', ['enable', HELPER_UNIT, ...order, GUARD_UNIT]);
 	run('systemctl', ['enable', '--now', TRIGGER_PATH_UNIT], { allowFailure: true });
+	if (order[0] === CONTROL_FOLLOW_UNIT) {
+		// H41 (D304): the follower restores yoal.db before the standby control plane opens it.
+		run('systemctl', ['restart', CONTROL_FOLLOW_UNIT]);
+		const replicaStatus = join(VAR_DIR, 'data', 'ha-control-replica.json');
+		await waitFor(
+			`${CONTROL_FOLLOW_UNIT} to restore the control database (journalctl -u ${CONTROL_FOLLOW_UNIT})`,
+			() => {
+				try {
+					return (JSON.parse(readFileSync(replicaStatus, 'utf8')) as { restored?: unknown }).restored === true;
+				} catch {
+					return false;
+				}
+			},
+			15 * 60_000,
+		);
+	}
 	// Start the helper and control plane concurrently.
 	await Promise.all([
 		runAsync('systemctl', ['restart', HELPER_UNIT]),

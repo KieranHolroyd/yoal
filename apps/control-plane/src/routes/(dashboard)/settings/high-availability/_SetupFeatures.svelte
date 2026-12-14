@@ -19,7 +19,7 @@
 
 	/**
 	 * The setup's Turn on step. High availability is built from features that ship off; this turns
-	 * on the ones the profile needs with one button, through the same helper as Settings → System
+	 * on the ones the profile needs with one button, through the same helper as Platform → Environment → Switches
 	 * (it writes `yoal.env` and restarts the control plane). Where that helper cannot be used (not
 	 * the owner, not an installed release, a second control-plane host) the exact lines are shown
 	 * instead, as `yoal ha init` prints them.
@@ -187,7 +187,7 @@
 						<p class="mt-2 text-xs text-muted-foreground">
 							The same switches are on
 							<a class="underline underline-offset-4" href={resolve('/(dashboard)/settings/system')}
-								>Settings → System</a
+								>Platform → Environment → Switches</a
 							>, one by one.
 						</p>
 					{/if}

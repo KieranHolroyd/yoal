@@ -156,7 +156,7 @@ export async function runHelper(options: RunHelperOptions = {}): Promise<void> {
 			verify: (input) => driver.verifyVolume(input),
 			log: (level, message) => log(level, `pools: ${message}`),
 		}),
-		// The dashboard's agent.env settings (Settings → Server → Nodes).
+		// The dashboard's agent.env settings (Platform → Environment → Values → Nodes).
 		agentEnv: new AgentEnvManager({
 			systemctl: async (args) => (await spawnPoolRunner([config.systemctlPath, ...args])).code,
 			log: (message) => log('info', message),

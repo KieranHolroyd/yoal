@@ -163,7 +163,7 @@
 </script>
 
 <svelte:head>
-	<title>Account settings · Yoal</title>
+	<title>Profile & sign-in · Settings · Yoal</title>
 </svelte:head>
 
 <SettingsHeader id="account" />

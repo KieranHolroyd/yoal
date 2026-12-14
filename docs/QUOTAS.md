@@ -84,7 +84,7 @@ org's values, on every append path:
 | `ingestBurst` | 20,000 lines | the bucket's size |
 | `ingestMbPerDay` | 5,120 MB (10^6 bytes) per UTC day | running total, seeded from `log_ingest_daily` so a restart does not reset it |
 
-The platform row holds the ceiling; an org or project may only lower it (Settings → Logs, `/api/v1/logs/settings`).
+The platform row holds the ceiling; an org or project may only lower it (Settings → Log retention & rules, `/api/v1/logs/settings`).
 A batch keeps its earliest lines and drops the rest once a limit is hit. Dropped lines are counted in
 `log_drop_counts` (reason `quota`, also `exclude` and `sample` for ingest rules) per scope per minute, and at most
 one `system` line a minute per scope says how many were dropped and why. Nothing is refused with a 409: an app's

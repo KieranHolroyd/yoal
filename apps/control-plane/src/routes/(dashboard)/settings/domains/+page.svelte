@@ -73,7 +73,7 @@
 </script>
 
 <svelte:head>
-	<title>Domains · Settings · Yoal</title>
+	<title>Domains & HTTPS · Platform · Yoal</title>
 </svelte:head>
 
 <SettingsHeader id="domains" />
@@ -324,7 +324,7 @@
 							<CircleAlertIcon />
 							<Alert.Description>
 								Set up an authenticator app in <a class="underline" href="/settings/account">Settings →
-									Account</a
+									Profile &amp; sign-in</a
 								> first, so you still have a second factor at the new address.
 							</Alert.Description>
 						</Alert.Root>

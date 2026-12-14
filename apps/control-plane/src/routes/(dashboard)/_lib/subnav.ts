@@ -9,7 +9,8 @@ import { errorsSubnav } from '../errors/_lib/subnav.js';
 import { functionDeploymentSubnav, functionSubnav } from '../functions/_lib/subnav.js';
 import { clusterSubnav } from '../kubernetes/_lib/subnav.js';
 import { deploymentSubnav, projectSubnav } from '../projects/[slug]/_components/project-subnav.js';
-import { settingsSubnav } from '../settings/_lib/subnav.js';
+import { areaForPath } from '../settings/_lib/sections.js';
+import { platformSubnav, settingsSubnav } from '../settings/_lib/subnav.js';
 import { storageSubnav } from '../storage/_lib/subnav.js';
 
 /**
@@ -20,19 +21,46 @@ import { storageSubnav } from '../storage/_lib/subnav.js';
 export function subnavFor(
 	routeId: string | null,
 	data: Record<string, unknown>,
-	url: RouteUrl
+	url: RouteUrl,
+	/**
+	 * The dashboard layout's own data: who is looking. `data` is the page's merged data, where a
+	 * page may return a `can` of its own (Platform roles does, and so does a project), which says
+	 * nothing about which sections of an area the viewer may open.
+	 */
+	layout: Record<string, unknown> = data
 ): Subnav | null {
 	if (!routeId) return null;
 	const has = (...keys: string[]) => keys.every((key) => data[key] != null);
 	// Each builder declares the slice of route data it reads; `has` checked it is there.
 	const d = data as never;
 
-	if (routeId === '/(dashboard)/settings' || routeId.startsWith('/(dashboard)/settings/'))
-		return has('hints') ? settingsSubnav(d, url.pathname) : null;
+	// Settings and Platform (D317): the section a URL belongs to decides the pane, not its path,
+	// so Platform sections that still live under `/settings/…` open the Platform pane, and so do
+	// Nodes and its tabs.
+	const area = areaForPath(url.pathname);
+	if (area && ['can', 'permissions', 'org', 'role'].every((key) => layout[key] != null)) {
+		// The page's hints, the layout's facts.
+		const facts = {
+			...data,
+			can: layout.can,
+			permissions: layout.permissions,
+			org: layout.org,
+			role: layout.role
+		} as never;
+		return area === 'platform'
+			? platformSubnav(facts, url.pathname)
+			: settingsSubnav(facts, url.pathname);
+	}
 
 	if (routeId === '/(dashboard)/alerts' || routeId.startsWith('/(dashboard)/alerts/')) {
-		const can = data.can as { manageNodes?: boolean } | undefined;
-		return alertsSubnav(can?.manageNodes === true, url, routeId !== '/(dashboard)/alerts');
+		const can = layout.can as { manageNodes?: boolean; configurePlatform?: boolean } | undefined;
+		const viewer = {
+			platformAdmin: can?.manageNodes === true,
+			slos: can?.configurePlatform === true
+		};
+		if (routeId === '/(dashboard)/alerts') return alertsSubnav(viewer, url, null);
+		// SLOs is a page of its own (D317); every other page below Alerts belongs to a rule.
+		return alertsSubnav(viewer, url, routeId === '/(dashboard)/alerts/slo' ? 'slo' : 'rule');
 	}
 
 	if (routeId === '/(dashboard)/ai' || routeId.startsWith('/(dashboard)/ai/'))
@@ -43,7 +71,15 @@ export function subnavFor(
 
 	if (routeId.startsWith('/(dashboard)/docs/')) return has('docsNav') ? docsSubnav(d, url) : null;
 
-	if (routeId === '/(dashboard)/errors') return has('tab') ? errorsSubnav(d) : null;
+	if (routeId === '/(dashboard)/errors' || routeId.startsWith('/(dashboard)/errors/')) {
+		const can = layout.can as { viewPlatform?: boolean } | undefined;
+		const viewPlatform = can?.viewPlatform === true;
+		if (routeId === '/(dashboard)/errors') return has('tab') ? errorsSubnav(d, viewPlatform) : null;
+		// Server errors (`/errors/platform/…`, D317) load none of the Errors page's data, so the pane
+		// is built from the layout's `can` alone. Anyone else gets the page's 403 and the main
+		// navigation.
+		return viewPlatform ? errorsSubnav(null, true) : null;
+	}
 
 	switch (routeId) {
 		case '/(dashboard)/projects/[slug]':

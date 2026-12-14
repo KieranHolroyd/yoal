@@ -247,8 +247,8 @@
 			</label>
 			{#if lite}
 				<p class="text-xs text-warning">
-					New-pattern alerts need ClickHouse (Settings → Telemetry). Until it is installed the rule
-					reports an error and never fires.
+					New-pattern alerts need ClickHouse (Platform → Telemetry &amp; metrics). Until it is
+					installed the rule reports an error and never fires.
 				</p>
 			{/if}
 		</div>

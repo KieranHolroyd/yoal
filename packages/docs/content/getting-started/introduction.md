@@ -64,7 +64,7 @@ flowchart LR
 | Surface | Use it for |
 |---|---|
 | Dashboard | Browsing the fleet, projects, deployments, traffic, logs and the audit log, and making changes by hand |
-| Assistant | An optional chat panel inside the dashboard. An owner turns it on in **Settings → Assistant** by pointing Yoal at an OpenAI-compatible model endpoint |
+| Assistant | An optional chat panel inside the dashboard. An owner turns it on in **Platform → Assistant** by pointing Yoal at an OpenAI-compatible model endpoint |
 | REST API | Scripts and integrations, under `/api/v1` on the control plane. See [REST API](/clients/rest-api) |
 | MCP server | AI agents, at `/mcp` on the control plane, with OAuth 2.1 sign-in and a consent screen. See [MCP](/clients/mcp) |
 | `yoal` CLI | Deploys, status, rollbacks and logs from a terminal or CI. `yoal` is an alias. See [CLI](/clients/cli) |
@@ -72,6 +72,64 @@ flowchart LR
 A token has the permissions of its scopes and of your current role, whichever is smaller. If you
 demote someone, every token they issued narrows straight away. Destructive actions, such as deleting
 a project, need a human to confirm them.
+
+## Finding your way around the dashboard
+
+The sidebar is the dashboard's navigation. At the top are the organisation switcher, which shows
+the organisation you are working in, and **Jump to…**. Below them the pages are grouped by what
+they are for:
+
+| Group | Pages |
+|---|---|
+| (no heading) | Overview |
+| **Pinned** | The sections and resources you pinned. Hidden until you pin something |
+| **Apps** | Projects, Functions, Cron, Kubernetes |
+| **Data & services** | Databases, Storage, Queues, User pools, Email, AI |
+| **Delivery** | Deployments, Pipelines, Registry |
+| **Observe** | Logs, Alerts, Errors, Dashboards, and Activity with the tabs **Jobs** and **Audit log** |
+| **Platform** | Nodes, Updates, High availability, Platform overview |
+
+**Settings** and **Docs** are at the bottom. You see only the pages your role and the install's
+features allow, so your sidebar may be shorter. Opening an area such as a project, a database,
+Settings or Platform replaces the sidebar with that area's own sections; the link at the top goes
+back.
+
+### Settings and Platform
+
+Configuration is split by what a change affects.
+
+- **Settings** is about you and the organisation you are signed in to. Its groups are **Account**
+  (Profile & sign-in, API keys, Connected apps, Notification preferences), **Organisation**
+  (General, Members, Usage & limits, Config export), **Access & security** (Roles & access, SSO,
+  Yoal Access), **Integrations** (GitHub, Git providers, Registry logins, Log drains) and **Data**
+  (Backup targets, Log retention & rules, Maintenance).
+- **Platform** is about this Yoal install, for the people who run it. It starts with **Overview**,
+  then **Fleet** (Nodes, Updates, High availability, Kubernetes component), **Storage & backups**
+  (Disks, Network shares, Platform backups, Retention & defaults), **Services** (Domains & HTTPS,
+  Notification channels, Mail server, Assistant, Telemetry & metrics), **Tenants** (Organisations,
+  Platform roles) and **Advanced** (Clustering, Environment, Usage reporting). Any page in the
+  sidebar's **Platform** group opens it.
+
+A section is listed only if you may open it. Most Platform sections need a platform role, and some
+are for the platform owner only. These docs name a section by its path, such as
+**Platform → Updates** or **Settings → Members**.
+
+### Jump to and pinning
+
+**Jump to…** searches every page, every Settings and Platform section, and your resources by name:
+projects, functions, databases, storage instances and buckets, queues, Kubernetes clusters and
+nodes. Open it from the top of the sidebar, or press **⌘K** on macOS and **Ctrl+K** elsewhere.
+Before you type, it lists what you opened recently. A section's earlier name still finds it, so
+`usage analytics` finds **Usage reporting**. Two tools keep the shortcut for themselves while you
+are using them: in the Logs Explorer it opens saved queries, and in the database Studio it focuses
+the tree filter. Use the **Jump to…** button there.
+
+To keep a page one click away, pin it. Use the pin button on a section's row in the Settings or
+Platform pane, or beside a resource's name at the top of its sidebar. Pinned pages appear in the
+**Pinned** group under Overview. You can pin up to 12, and they are kept in the browser you pinned
+them in. A pinned resource shows only in its own organisation; a pinned section shows in every
+organisation where you may open it. Pages that are already in the sidebar, such as Nodes and
+Updates, have no pin button.
 
 ## How it fits together
 

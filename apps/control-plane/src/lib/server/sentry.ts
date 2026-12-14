@@ -18,7 +18,7 @@ async function loadSentry(): Promise<typeof SentryModule> {
 /**
  * Optional Sentry forwarding (docs/SERVER-ERRORS.md §6).
  *
- * Everything is configured from Settings → Server errors and stored in the platform database, so
+ * Everything is configured from Errors → Server errors and stored in the platform database, so
  * turning it on never needs an environment variable, a restart or the root helper. When no DSN is
  * saved this module is inert; the built-in tracker keeps working either way.
  *
@@ -155,7 +155,7 @@ async function apply(): Promise<SentryRuntimeStatus> {
 	return { ...runtime };
 }
 
-/** Initialise from the saved config (boot, and after Settings saves it). Safe to call often. */
+/** Initialise from the saved config (boot, and after Errors → Server errors saves it). Safe to call often. */
 export function reconfigureSentry(): Promise<SentryRuntimeStatus> {
 	if (!reconfiguring) {
 		reconfiguring = apply().finally(() => {
@@ -216,7 +216,7 @@ export function forwardServerError(capture: ServerErrorCapture): void {
 	})();
 }
 
-/** Settings → "Send a test event". Uses the saved config; the caller checks permission. */
+/** Errors → Server errors → "Send a test event". Uses the saved config; the caller checks permission. */
 export async function sendSentryTest(): Promise<
 	{ ok: true; eventId: string | null; release: string } | { ok: false; error: string }
 > {

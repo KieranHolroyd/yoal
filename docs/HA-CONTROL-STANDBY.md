@@ -96,12 +96,18 @@ and writes `<dataDir>/ha-control-enrolment.json` (0600). The record is promotion
 without it never wins a term, automatically or by operator command. Use `--data-dir`,
 `--master-key` and `--env` for non-default paths. Then:
 
-1. Set `YOAL_CONTROL_ROLE=standby`, `YOAL_FEATURE_CONTROL_STANDBY=1`, `YOAL_NODE_ID=nod_b`, and the
-   same `BETTER_AUTH_SECRET` as the primary (dashboard sessions survive a promotion only when it is
+1. Install the host with `install.sh --control-standby` (a full control-plane install, not
+   `--join`/`node.sh`). It writes `YOAL_CONTROL_ROLE=standby`, `YOAL_FEATURE_CONTROL_STANDBY=1` and
+   `YOAL_NODE_ID` (the host name unless already set) into `yoal.env`. Set the same
+   `BETTER_AUTH_SECRET` as the primary (dashboard sessions survive a promotion only when it is
    identical).
-2. Restore the control DB replica into its own data directory, start `yoal-control-plane`, and keep
-   `ha-control-replica.json` current from the Litestream follow. Re-running the `--open` command
-   after the restore refreshes the record's replica fallback.
+2. The installer enables and starts `yoal-control-follow` **before** `yoal-control-plane`, waits for
+   it to restore `yoal.db`, then starts the control plane read-only. The follower restores with the
+   Litestream the primary replicates with: the release's `litestream/litestream` and
+   `/etc/yoal/litestream-v5.yml` (the 0.5 lineage) when both exist, otherwise the 0.3 binary and
+   `/etc/yoal/litestream.yml` (D304). It keeps `ha-control-replica.json` current. A standby never
+   runs `yoal-litestream` (the installer leaves it disabled), so it cannot write into the primary's
+   replica. Re-running the `--open` command after the restore refreshes the record's replica fallback.
 3. Check `curl -fsS http://localhost/readyz` → `role: standby`, `epoch` equal to the primary's,
    `canPromote: true`, `replication.lagSeconds < 1`. The co-located agent reports the same document
    in its heartbeat (`YOAL_CONTROL_LOCAL_URL`, or the control socket), so `yoal ha control status`
@@ -127,6 +133,23 @@ The ordinary operator path applies the same gate as an automatic takeover: the l
 released, or expired by the arbiter's clock and unchanged for 40 s. `--break-glass` skips only that
 wait, for §18.5 recovery after the old primary's units are stopped; it is still a CAS, so it cannot
 create two holders.
+
+**A standby finishes its own promotion (D303).** The standby process opened `yoal.db` read-only, so
+when it wins the lease (automatically or by `promote`) it serves nothing as primary yet: agent
+requests and writes get `503` with `x-yoal-role: promoting`. It queues a `control-promote` request
+for its root helper (`yoal-platform-config`), which:
+
+1. stops and disables `yoal-control-follow` (and stops there if the follower is still running);
+2. sets `YOAL_CONTROL_ROLE=primary` in `/etc/yoal/yoal.env`, keeping the previous file as
+   `yoal.env.pre-promote-<timestamp>`;
+3. restarts `yoal-control-plane`, which opens `yoal.db` read-write, runs migrations and starts its
+   loops. It resumes the lease it already holds at the **same epoch** — the arbiter object still
+   names it and has not expired — so there is no second 40 s wait;
+4. enables `yoal-litestream` when its unit is installed, so the new primary replicates.
+
+There is no automatic revert. If the restarted process does not come up within the 30 s TTL, it
+stops renewing, and the lease goes to the next standby (or back to this node at a higher epoch). The
+helper's result is in `yoal-platform-config status` and `journalctl -u yoal-platform-config`.
 
 Planned switchover: stop writes on the old primary, wait for its lease to be released or to expire,
 then promote the standby. An unplanned promotion waits out the 40 s quiet window; the old primary

@@ -323,7 +323,7 @@
 	);
 </script>
 
-<svelte:head><title>Updates · Settings · Yoal</title></svelte:head>
+<svelte:head><title>Updates · Platform · Yoal</title></svelte:head>
 
 <SettingsHeader id="updates">
 	{#snippet actions()}

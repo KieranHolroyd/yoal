@@ -72,7 +72,7 @@ You can put the dashboard under the content domain, for example `control.example
 
 ### No domains
 
-Leave both domain settings blank. The dashboard is served at `http://<server-ip>` and sites at `*.<server-ip with dashes>.sslip.io`, over plain HTTP. The public `sslip.io` DNS service resolves those names to your server, so you create no records. Add domains and HTTPS later in **Settings → Domains**. Use `--public-address` if the detected address is wrong, for example behind NAT.
+Leave both domain settings blank. The dashboard is served at `http://<server-ip>` and sites at `*.<server-ip with dashes>.sslip.io`, over plain HTTP. The public `sslip.io` DNS service resolves those names to your server, so you create no records. Add domains and HTTPS later in **Platform → Domains & HTTPS**. Use `--public-address` if the detected address is wrong, for example behind NAT.
 
 ### HTTPS and the Cloudflare token
 
@@ -88,12 +88,12 @@ Sites use a wildcard certificate for `*.<content domain>`. Let's Encrypt issues 
 - **Zone → Zone → Read**, so Yoal can look the zone up by name.
 - **Zone → DNS → Edit**, for the DNS-01 challenge and the records Yoal creates.
 
-[This link](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=*&zoneId=all&name=Yoal+DNS) opens Cloudflare's token form with both permissions filled in. Set **Zone Resources** to your content domain's zone before you create the token. **Settings → Domains** shows the same link next to the token field.
+[This link](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=*&zoneId=all&name=Yoal+DNS) opens Cloudflare's token form with both permissions filled in. Set **Zone Resources** to your content domain's zone before you create the token. **Platform → Domains & HTTPS** shows the same link next to the token field.
 
 Give the token to Yoal in one of two ways:
 
 - **Before installing:** save it to a file, by default `/etc/caddy/cloudflare.token`, or set another path with `--cloudflare-token-file`. The installer never prompts for the token. It uses the file only when HTTPS is on. Keep the file private, for example mode `0640`.
-- **After installing:** paste it into **Settings → Domains**, where you can also switch HTTPS on.
+- **After installing:** paste it into **Platform → Domains & HTTPS**, where you can also switch HTTPS on.
 
 Without a token, the wildcard certificate for sites cannot be issued.
 

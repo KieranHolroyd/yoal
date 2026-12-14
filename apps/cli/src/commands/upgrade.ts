@@ -116,7 +116,7 @@ async function apply(args: ReturnType<typeof parseArgs>): Promise<void> {
 	if (!confirmed) throw new UsageError('Cancelled.');
 	if (!onHost())
 		throw new CliError(
-			'Applying an upgrade requires root on the Yoal host. Run `sudo yoal-update-self update` there, or use Settings → Updates in the dashboard.',
+			'Applying an upgrade requires root on the Yoal host. Run `sudo yoal-update-self update` there, or use Platform → Updates in the dashboard.',
 			{ code: 'local_required', suggestions: ['sudo yoal-update-self update'] }
 		);
 	const localArgs = ['update'];

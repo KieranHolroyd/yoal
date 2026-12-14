@@ -9,7 +9,7 @@ import { WEBHOOK_SETTINGS_KEY, readWebhookSettings, setWebhookSettings } from '.
 import { webhookConfigFromEnv, webhookSecretFromEnv } from './webhook/index.ts';
 
 /**
- * Settings → High availability → Steering (HA-PLAN H18, W8): the `vip`, `webhook` and
+ * Platform → High availability → Steering (HA-PLAN H18, W8): the `vip`, `webhook` and
  * `dns-failover` drivers' operator settings, kept in the `settings` table so they replicate to every
  * control plane with the database and need no restart. The VRRP password and the webhook secret are
  * sealed with the platform key; a view only says whether one is set. The `YOAL_VIP_*`,

@@ -15,7 +15,7 @@
 	import Panel from '../../_lib/Panel.svelte';
 
 	/**
-	 * Settings → Server → Nodes: each node's agent.env (agent, builder, pipeline runner), as a fleet
+	 * Platform → Environment → Values → Nodes: each node's agent.env (agent, builder, pipeline runner), as a fleet
 	 * default and per-node overrides. A node's agent fetches its values and restarts itself to apply
 	 * them; if it does not come back, its helper puts the previous file back.
 	 */
@@ -66,7 +66,7 @@
 <Panel
 	title="Nodes"
 	icon={ServerCogIcon}
-	description="What each node's agent, builder and pipeline runner read from its agent.env. Set a fleet default, then override it for one node. A node applies its settings within a minute and restarts its agent; Settings → System's agent flags (platform logs, request logs, OTLP, PITR) follow automatically."
+	description="What each node's agent, builder and pipeline runner read from its agent.env. Set a fleet default, then override it for one node. A node applies its settings within a minute and restarts its agent; the agent flags in Platform → Environment → Switches (platform logs, request logs, OTLP, PITR) follow automatically."
 >
 	{#snippet actions()}
 		<NativeSelect.Root class="w-56" value={scope} onchange={(event) => pick(event.currentTarget.value)} aria-label="Which settings">

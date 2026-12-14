@@ -14,7 +14,7 @@ import { sqlite } from './db';
 
 /**
  * Web Push alerts (D108). The VAPID key pair comes from `/etc/yoal/yoal.env`, written by the
- * installer and by `yoal-update-self` (or by Settings → Notifications → Set up push, through the
+ * installer and by `yoal-update-self` (or by Platform → Notification channels → Set up push, through the
  * root helper, on a host updated by an older updater). A dev server makes its own pair in
  * `<YOAL_DATA_DIR>/vapid.json` so push works without an install.
  */

@@ -32,7 +32,7 @@ Before a line is stored, Yoal masks secrets it recognises: your organisation's s
 
 ## Lite mode and the search index
 
-The Explorer works on every install. With the optional telemetry store (ClickHouse, installed in **Settings → Telemetry**), Yoal also builds a search index of your logs and the Explorer can do more. Without it, the Explorer runs in **lite mode** over the recent log store and shows a banner saying so.
+The Explorer works on every install. With the optional telemetry store (ClickHouse, installed in **Platform → Telemetry & metrics**), Yoal also builds a search index of your logs and the Explorer can do more. Without it, the Explorer runs in **lite mode** over the recent log store and shows a banner saying so.
 
 | | Lite mode | With ClickHouse |
 | --- | --- | --- |
@@ -189,18 +189,18 @@ The endpoint only accepts records for the app it was issued to, and Yoal decides
 
 ## Retention, quotas and rules
 
-Organisation owners and admins set these in **Settings → Logs**, for the organisation or for one project. Platform admins set the defaults.
+Organisation owners and admins set these in **Settings → Log retention & rules**, for the organisation or for one project. Platform admins set the defaults.
 
 | Setting | Default | Range |
 | --- | --- | --- |
-| Recent log store | 3 days with ClickHouse; without it, **Settings → Policies → Log retention** (7 days) | 1 to 14 days |
+| Recent log store | 3 days with ClickHouse; without it, **Platform → Retention & defaults → Log retention** (7 days) | 1 to 14 days |
 | Search index | 14 days | 1 to 90 days, per organisation and per project |
 | Archive | Off | 30 to 400 days |
 | Ingest rate per project | 1,000 lines/s, bursts of 20,000 | Lower only |
 | Ingest per project per day | 5,120 MB | Lower only |
 | Edge request sample (2xx and 3xx) | 10% | 0 to 100%; errors are always kept |
 
-Each project or service also keeps at most 100,000 recent lines per log store, so one noisy app cannot push out another's history. Lines over a quota are dropped and counted, and a system line in the affected scope says how many were dropped and why. **Settings → Usage** shows log volume per project per day.
+Each project or service also keeps at most 100,000 recent lines per log store, so one noisy app cannot push out another's history. Lines over a quota are dropped and counted, and a system line in the affected scope says how many were dropped and why. **Settings → Usage & limits** shows log volume per project per day.
 
 With the **archive** on, each day of indexed logs is also kept as compressed files in the platform's object storage. A search that reaches past the search window first shows how much archived data it would read and how long that might take, and reads it only when you confirm.
 

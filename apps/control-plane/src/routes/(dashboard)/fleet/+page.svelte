@@ -96,7 +96,7 @@
 </svelte:head>
 
 <PageHeader
-	eyebrow="Infrastructure"
+	eyebrow="Platform"
 	title="Capacity & links"
 	description="How full each machine is, what could move to even it out, and how well the machines are connected."
 	bordered={false}

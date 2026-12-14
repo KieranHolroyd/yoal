@@ -4,7 +4,7 @@ import { networkInterfaces } from 'node:os';
 import { isIpv4 } from '@yoal/contracts';
 
 /**
- * Settings → Domains checks names against public DNS before moving the platform (D105): the root
+ * Platform → Domains & HTTPS checks names against public DNS before moving the platform (D105): the root
  * helper only proves Caddy on this host answers for the new name, not that the world can reach it.
  * "This server" is every address we know it by: its interfaces, the IP the dashboard is served on
  * today, and whatever the current platform host resolves to (its public IP behind NAT).

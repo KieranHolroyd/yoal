@@ -45,11 +45,11 @@
 			</p>
 			{#if owner}
 				<Button href={resolve('/(dashboard)/settings/telemetry')} variant="outline" size="sm">
-					Install in Settings → Telemetry
+					Install in Platform → Telemetry &amp; metrics
 				</Button>
 			{:else}
 				<span class="text-sm text-muted-foreground"
-					>A platform owner can install it in Settings → Telemetry.</span
+					>A platform owner can install it in Platform → Telemetry &amp; metrics.</span
 				>
 			{/if}
 		</div>

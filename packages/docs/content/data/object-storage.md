@@ -22,7 +22,7 @@ yoal storage create media --bucket uploads --project api
 yoal storage create assets --bucket img,css --public --storage 50G
 ```
 
-Defaults are 512 MB of memory, 1 CPU and a 10 GB storage budget. The budget drives the usage gauge and the alert at 85%; it does not cap what the instance can hold. The memory limit must be at least 256 MB. Use `--placement auto` (the default), `edge`, or a node id to choose where the instance runs. `--disk` chooses where its data is stored: `system`, `fast`, `bulk`, or a [disk](/self-hosting/nodes-and-fleet#disks) by name. It defaults to the **Object storage** default in **Settings → Storage**. `--project` needs at least one `--bucket`, because the project is granted read-write on the buckets you create.
+Defaults are 512 MB of memory, 1 CPU and a 10 GB storage budget. The budget drives the usage gauge and the alert at 85%; it does not cap what the instance can hold. The memory limit must be at least 256 MB. Use `--placement auto` (the default), `edge`, or a node id to choose where the instance runs. `--disk` chooses where its data is stored: `system`, `fast`, `bulk`, or a [disk](/self-hosting/nodes-and-fleet#disks) by name. It defaults to the **Object storage** default in **Platform → Disks**. `--project` needs at least one `--bucket`, because the project is granted read-write on the buckets you create.
 
 Check on it with `yoal storage info media`, which shows its status, node, endpoints, buckets and attached projects.
 
@@ -205,7 +205,7 @@ curl -X POST https://control.example.com/api/v1/storage/media/replicas \
   -d '{"target": "media-copy"}'
 ```
 
-The target must be a private instance on a different node, and it cannot replicate anywhere itself. Yoal creates the target's copy of every source bucket, then copies every object to it. After that, every 15 minutes by default (`storage.syncIntervalMinutes` in **Settings → Clustering**), it copies new and changed objects and deletes objects that were deleted on the source. A bucket you add to the source later is included from the next pass. An instance can replicate to at most `storage.maxTargets` targets (2 by default) and covers at most 20 buckets.
+The target must be a private instance on a different node, and it cannot replicate anywhere itself. Yoal creates the target's copy of every source bucket, then copies every object to it. After that, every 15 minutes by default (`storage.syncIntervalMinutes` in **Platform → Clustering**), it copies new and changed objects and deletes objects that were deleted on the source. A bucket you add to the source later is included from the next pass. An instance can replicate to at most `storage.maxTargets` targets (2 by default) and covers at most 20 buckets.
 
 The **Replication** panel shows each rule's status:
 

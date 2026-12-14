@@ -15,7 +15,7 @@ mount.
 | `app_volume_snapshots` | Snapshot metadata: recorded target (`target_id`, `target_name`, `location_json`), object key, size, sha256, status, error, label, method, quiesce, pinned, creator, created/finished, restore-verified time. |
 
 A volume pins its project to one node. Create takes `storage` like every other service
-(`system`, `fast`, `bulk` or a disk name; default from Settings → Storage). On a disk the row
+(`system`, `fast`, `bulk` or a disk name; default from Platform → Disks). On a disk the row
 stores `backing: node_volume` (the stored and wire value) with the disk id, and the helper
 resolves `<disk mount>/yoal/apps/<projectId>/<volumeId>`.
 With `backing: state_dir` it uses `<helper state dir>/apps/<projectId>/<volumeId>`. Only that
@@ -137,6 +137,6 @@ Deleting a single snapshot deletes the archive first and is refused while it run
 is restored from it, or on a write-only target.
 
 On demand, `yoal volume prune` (or `yoal prune --only volume_snapshots`) removes unpinned finished
-snapshots older than `volumeSnapshotRetentionDays` (default 30, Settings → Retention & defaults)
+snapshots older than `volumeSnapshotRetentionDays` (default 30, Platform → Retention & defaults)
 and snapshots whose volume is gone. Pinned snapshots and one a restore is reading are always
 kept. It uses the same plan-then-apply flow as every prune, so nothing is deleted unseen.

@@ -9,7 +9,7 @@ import { loadLocalSettings } from './local-settings';
 
 // Runtime config comes from the process environment (systemd EnvironmentFile / credentials in production).
 const env = process.env;
-// Dev servers only: settings saved from Settings → Backups / Notifications (.data/platform-settings.json).
+// Dev servers only: settings saved from Platform → Platform backups / Notification channels (.data/platform-settings.json).
 loadLocalSettings(env);
 
 function required(name: string, devDefault?: string): string {
@@ -134,7 +134,7 @@ export const webhookUrl = env.YOAL_ALERT_WEBHOOK;
 export const webhookSecret = env.YOAL_ALERT_WEBHOOK_SECRET || undefined;
 export const alertEmail = env.YOAL_ALERT_EMAIL;
 
-/** Twilio (Settings → Notifications → SMS); SMS alerts need both this and `alertSms`. */
+/** Twilio (Platform → Notification channels → SMS); SMS alerts need both this and `alertSms`. */
 export const twilio =
 	env.YOAL_TWILIO_ACCOUNT_SID && env.YOAL_TWILIO_AUTH_TOKEN && env.YOAL_TWILIO_FROM
 		? {
@@ -214,7 +214,7 @@ export const gcsStore =
 
 /**
  * The optional ClickHouse telemetry store (D101, docs/OPS.md §3.6). Installing it (installer
- * prompt, or Settings → Telemetry) writes these to yoal.env; without them telemetry reports "not
+ * prompt, or Platform → Telemetry & metrics) writes these to yoal.env; without them telemetry reports "not
  * installed". A dev server uses `bun run dev:clickhouse` (127.0.0.1:18123, fixed dev passwords)
  * once that has created `.data/clickhouse`, so a plain dev server stays as light as a default host.
  */

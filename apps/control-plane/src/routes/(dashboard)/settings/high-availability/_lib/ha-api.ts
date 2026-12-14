@@ -16,7 +16,7 @@ import { HttpError, fetchJson } from '#lib/query.js';
 import type { AttachmentMigrationResponse, CaStatusResponse } from './ha-types.js';
 
 /**
- * Every request Settings → High availability makes for the guided setup, the drills and the admin
+ * Every request Platform → High availability makes for the guided setup, the drills and the admin
  * actions. Nothing else on the page calls these routes. Calls use the dashboard session cookie; a
  * platform admin's session passes the admin checks that refuse API keys.
  *

@@ -408,7 +408,7 @@ function steeringStep(
 		if (!ctx.platformIam.canAdminister(principal))
 			problems.push({
 				path: [key],
-				message: 'Only a platform admin role signed in to the dashboard can change the cluster configuration, so the CLI and API keys cannot set cluster.steering. Change it in Settings → High availability, or remove it from the file.',
+				message: 'Only a platform admin role signed in to the dashboard can change the cluster configuration, so the CLI and API keys cannot set cluster.steering. Change it in Platform → High availability, or remove it from the file.',
 			});
 		// The same rules `ClusterConfigService.update` enforces on the merged value.
 		const driver = steering.driver;
@@ -783,7 +783,7 @@ function databaseStep(
 		if (database.backups.immutable === true && !resolved.target.objectLock)
 			refuse(
 				'backups.immutable',
-				`Backups of "${name}" go to "${resolved.target.name}", which is not immutable. Turn on object lock (S3) or an immutability policy (Azure, GCS) for that target in Settings → Backups.`,
+				`Backups of "${name}" go to "${resolved.target.name}", which is not immutable. Turn on object lock (S3) or an immutability policy (Azure, GCS) for that target in Settings → Backup targets.`,
 			);
 	}
 

@@ -31,6 +31,7 @@ export function clusterSubnav(
 		title: cluster.name,
 		mono: true,
 		icon: ShipWheelIcon,
+		pin: { id: clusterSubnavKey(cluster.name), label: cluster.name, href: base },
 		back: { href: resolve('/(dashboard)/kubernetes'), label: 'Kubernetes' },
 		active: route ?? readTab(url.searchParams.get('tab'), KUBERNETES_TABS, KUBERNETES_DEFAULT_TAB),
 		target: 'service.tab',

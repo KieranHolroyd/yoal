@@ -7,7 +7,7 @@ import { canConfigurePlatform } from '#lib/server/platform-config.js';
 import type { RequestHandler } from './$types';
 
 /**
- * Owner-only model picker for Settings → Assistant:
+ * Owner-only model picker for Platform → Assistant:
  *  - `provider=openrouter`: fetches OpenRouter's public tool-capable catalogue
  *  - `provider=yoal`: lists chat-capable Yoal-hosted AI servers, shared chat models and aliases
  *  - `provider=local` | `provider=ollama`: probes a loopback/LAN/overlay endpoint's `/models` (or Ollama `/api/tags`)

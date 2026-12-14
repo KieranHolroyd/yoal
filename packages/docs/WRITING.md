@@ -86,7 +86,7 @@ Opening paragraph: what this page covers and when you'd use it (2–4 sentences)
   heading text lower-cased with spaces turned into `-` and punctuation removed.
 - External links use full `https://` URLs. Do **not** link to files in the repository or to
   `docs/*.md` design documents.
-- Refer to dashboard locations in bold with arrows: **Settings → Backups**, **Projects → my-site →
+- Refer to dashboard locations in bold with arrows: **Platform → Updates**, **Projects → my-site →
   Deployments**. Don't link to dashboard URLs.
 - No raw HTML, no images, no emoji.
 

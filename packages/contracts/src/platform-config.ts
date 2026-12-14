@@ -1,5 +1,5 @@
 /**
- * The contract between the dashboard's platform settings (Settings → Backups / Notifications) and
+ * The contract between the dashboard's platform settings (Platform → Platform backups / Notification channels) and
  * the root-owned `yoal-platform-config` helper (docs/OPS.md §4.3).
  *
  * The control plane is unprivileged and `/etc/yoal` is read-only to it, so it cannot change its
@@ -116,7 +116,7 @@ export const PLATFORM_CONFIG_SECTIONS = {
 		'YOAL_ASSISTANT_MODEL',
 		'YOAL_ASSISTANT_API_KEY',
 	],
-	/** Settings → System: every on/off setting in yoal.env (system-settings.ts). Values are `0` or `1`. */
+	/** Platform → Environment → Switches: every on/off setting in yoal.env (system-settings.ts). Values are `0` or `1`. */
 	system: SYSTEM_TOGGLE_KEYS,
 	/** The valued settings of platform-settings.ts, one section per dashboard card. */
 	signin: platformSettingKeys('signin'),
@@ -431,6 +431,13 @@ export type PlatformConfigRequest = RequestBase &
 		* record, so the status says which one this host now runs.
 		*/
 		| { action: 'sync'; set: Record<string, string>; unset: string[]; gcsCredentials?: string; digest: string }
+		/**
+		* H40 (D303): a read-only standby control plane won the control lease at `epoch`. The helper
+		* stops and disables `yoal-control-follow.service`, sets `YOAL_CONTROL_ROLE=primary` in
+		* yoal.env (keeping a timestamped copy), restarts the control plane into read-write mode and
+		* turns on this host's Litestream replication. Refused when `nodeId` is not this host's.
+		*/
+		| { action: 'control-promote'; nodeId: string; epoch: number }
 		| {
 				action: 'object-store';
 				kind: PlatformObjectStoreKind;
@@ -445,6 +452,9 @@ export type PlatformConfigRequest = RequestBase &
 export type PlatformConfigAction = PlatformConfigRequest['action'];
 
 const SECTIONS = Object.keys(PLATFORM_CONFIG_SECTIONS) as PlatformConfigSection[];
+
+/** A control node's lease identity (`YOAL_NODE_ID`, else the hostname; at most 64 characters). */
+const CONTROL_NODE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 /** Strict parser used by the dashboard before writing and by the root helper before acting. */
 export function parsePlatformConfigRequest(
@@ -466,6 +476,13 @@ export function parsePlatformConfigRequest(
 			return { ok: true, request: { ...base, action: 'restore-drill' } };
 		case 'push-keys':
 			return { ok: true, request: { ...base, action: 'push-keys' } };
+		case 'control-promote': {
+			const nodeId = input.nodeId;
+			const epoch = input.epoch;
+			if (typeof nodeId !== 'string' || !CONTROL_NODE_ID.test(nodeId)) return { ok: false, error: 'invalid nodeId' };
+			if (typeof epoch !== 'number' || !Number.isSafeInteger(epoch) || epoch < 1) return { ok: false, error: 'epoch must be a positive integer' };
+			return { ok: true, request: { ...base, action: 'control-promote', nodeId, epoch } };
+		}
 		case 'backups':
 			if (typeof input.enabled !== 'boolean') return { ok: false, error: 'enabled must be a boolean' };
 			return { ok: true, request: { ...base, action: 'backups', enabled: input.enabled } };

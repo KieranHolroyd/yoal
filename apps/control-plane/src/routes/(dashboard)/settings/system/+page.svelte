@@ -19,7 +19,7 @@
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
 	import EmptyState from '../../_lib/EmptyState.svelte';
 	import ConfigProgress from '../ConfigProgress.svelte';
-	import SettingsHeader from '../_lib/SettingsHeader.svelte';
+	import EnvironmentHeader from '../platform/_EnvironmentHeader.svelte';
 	import ReviewDialog from './ReviewDialog.svelte';
 	import ToggleRow from './ToggleRow.svelte';
 	import { AREAS } from './_lib/areas.js';
@@ -137,7 +137,7 @@
 		const element = target as HTMLElement | null;
 		return Boolean(
 			element &&
-				(element.tagName === 'INPUT' || element.tagName === 'TEXTAREA' || element.isContentEditable)
+			(element.tagName === 'INPUT' || element.tagName === 'TEXTAREA' || element.isContentEditable)
 		);
 	}
 
@@ -145,7 +145,11 @@
 		if (event.key === '/' && !typing(event.target) && !reviewing) {
 			event.preventDefault();
 			search?.focus();
-		} else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' && changes.length) {
+		} else if (
+			(event.metaKey || event.ctrlKey) &&
+			event.key.toLowerCase() === 's' &&
+			changes.length
+		) {
 			event.preventDefault();
 			review();
 		}
@@ -154,7 +158,11 @@
 	// Unsaved switches are easy to lose: ask before leaving the page.
 	beforeNavigate((navigation) => {
 		if (!changes.length || navigation.type === 'leave') return;
-		if (!confirm(`Leave without saving ${changes.length} ${changes.length === 1 ? 'change' : 'changes'}?`))
+		if (
+			!confirm(
+				`Leave without saving ${changes.length} ${changes.length === 1 ? 'change' : 'changes'}?`
+			)
+		)
 			navigation.cancel();
 	});
 
@@ -163,15 +171,16 @@
 	}
 </script>
 
-<svelte:head><title>System · Settings · Yoal</title></svelte:head>
+<svelte:head><title>Switches · Environment · Platform · Yoal</title></svelte:head>
 <svelte:window {onkeydown} {onbeforeunload} />
 
-<SettingsHeader id="system">
+<EnvironmentHeader tab="switches">
 	<p class="text-xs text-muted-foreground">
-		Writes <code class="font-mono">{local ? '.data/platform-settings.json' : '/etc/yoal/yoal.env'}</code>.
-		Each node's own <code class="font-mono">agent.env</code> is not changed here.
+		Writes <code class="font-mono"
+			>{local ? '.data/platform-settings.json' : '/etc/yoal/yoal.env'}</code
+		>. Each node's own <code class="font-mono">agent.env</code> is not changed here.
 	</p>
-</SettingsHeader>
+</EnvironmentHeader>
 
 <div class="space-y-6">
 	<ConfigProgress
@@ -205,7 +214,9 @@
 				<ToggleRightIcon class="size-3.5" />Enabled
 			</div>
 			<p class="text-2xl font-semibold tabular-nums">
-				{enabled}<span class="text-base font-normal text-muted-foreground"> / {toggles.length}</span>
+				{enabled}<span class="text-base font-normal text-muted-foreground">
+					/ {toggles.length}</span
+				>
 			</p>
 			<div class="flex h-1.5 gap-px overflow-hidden rounded-full bg-muted" aria-hidden="true">
 				{#each toggles as toggle (toggle.key)}
@@ -236,7 +247,9 @@
 					? 'bg-muted'
 					: 'bg-card hover:bg-muted/50'}"
 			>
-				<div class="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+				<div
+					class="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground"
+				>
 					<span class="flex items-center gap-2"><Icon class="size-3.5 {tone}" />{label}</span>
 					<ArrowRightIcon
 						class="size-3.5 -translate-x-1 opacity-0 transition-all group-hover:translate-x-0 group-hover:opacity-100"
@@ -342,7 +355,8 @@
 					<group.icon class="size-3.5 text-muted-foreground" />
 					{group.title}
 					<span class="text-muted-foreground tabular-nums">{group.on}/{group.all.length}</span>
-					{#if group.unsaved}<span class="size-1.5 rounded-full bg-primary" aria-label="Unsaved"></span>{/if}
+					{#if group.unsaved}<span class="size-1.5 rounded-full bg-primary" aria-label="Unsaved"
+						></span>{/if}
 				</button>
 			{/each}
 		</nav>
@@ -351,8 +365,10 @@
 	{#if filtering}
 		<p class="-mt-2 text-xs text-muted-foreground">
 			Showing {shownCount} of {toggles.length}.
-			<button type="button" class="font-medium underline-offset-4 hover:text-foreground hover:underline" onclick={clearFilters}
-				>Show all</button
+			<button
+				type="button"
+				class="font-medium underline-offset-4 hover:text-foreground hover:underline"
+				onclick={clearFilters}>Show all</button
 			>
 		</p>
 	{/if}
@@ -375,8 +391,13 @@
 					<p class="truncate text-xs text-muted-foreground">{group.blurb}</p>
 				</div>
 				<div class="hidden shrink-0 items-center gap-2.5 sm:flex">
-					<span class="text-xs text-muted-foreground tabular-nums">{group.on} of {group.all.length} on</span>
-					<span class="flex h-1.5 w-16 gap-px overflow-hidden rounded-full bg-muted" aria-hidden="true">
+					<span class="text-xs text-muted-foreground tabular-nums"
+						>{group.on} of {group.all.length} on</span
+					>
+					<span
+						class="flex h-1.5 w-16 gap-px overflow-hidden rounded-full bg-muted"
+						aria-hidden="true"
+					>
 						{#each group.all as toggle (toggle.key)}
 							<span class="flex-1 transition-colors {valueOf(toggle) ? 'bg-primary' : ''}"></span>
 						{/each}
@@ -399,7 +420,9 @@
 		<EmptyState
 			icon={SearchXIcon}
 			title="No setting matches"
-			description={query ? `Nothing matches “${query.trim()}” with this filter.` : 'Nothing matches this filter.'}
+			description={query
+				? `Nothing matches “${query.trim()}” with this filter.`
+				: 'Nothing matches this filter.'}
 		>
 			<Button variant="outline" size="sm" onclick={clearFilters}>Show all settings</Button>
 		</EmptyState>

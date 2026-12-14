@@ -57,7 +57,7 @@ Creates a database. With `--project`, it is attached to that project at once and
 | `--memory <size>` | Memory limit. A plain number is megabytes; `M` and `G` suffixes are accepted, such as `512M` or `1G`. 128 MB to 16 GB. The default depends on the engine. |
 | `--cpus <n>` | CPU limit, a positive number up to 8, such as `0.5` or `2`. Default `1`. |
 | `--storage <size>` | Storage budget used for alerts and the size gauge, in the same format as `--memory`. 256 MB to 1 TB. Default `10G`. |
-| `--disk <where>` | Where the data lives: `system`, `fast`, `bulk` or a disk name. Default: the setting in **Settings → Storage**. |
+| `--disk <where>` | Where the data lives: `system`, `fast`, `bulk` or a disk name. Default: the setting in **Platform → Disks**. |
 | `--pooler`, `--no-pooler` | Run a PgBouncer sidecar and inject `<PREFIX>_POOL_URL`. PostgreSQL only. On by default. |
 | `--extension <name>` | Enable an allowlisted extension, such as `pg_trgm` or `uuid-ossp`. Repeat the flag for more. PostgreSQL only. See [extensions](/data/databases#extensions). |
 | `--standby-region <name>` | Keep an async replica in this region that is never promoted automatically. PostgreSQL only; needs regions. See [regions](/self-hosting/regions#keep-a-database-standby-in-another-region). |
@@ -639,7 +639,7 @@ Adds a target. The name uses 3 to 40 lowercase letters, digits and single hyphen
 | Flag | Description |
 | --- | --- |
 | `--kind <kind>` | `local`, `share` or `s3`. Default `s3`. |
-| `--share <name>` | Share only, and required for it: a read-write share from **Settings → Network shares**. It must be mounted on the control plane's node. |
+| `--share <name>` | Share only, and required for it: a read-write share from **Platform → Network shares**. It must be mounted on the control plane's node. |
 | `--path <dir>` | Local only, and required for it. An absolute directory without a trailing slash, using only letters, digits, `.`, `_`, `-` and `/`, such as `/var/lib/yoal/backups`. |
 | `--endpoint <url>` | S3 endpoint for R2, MinIO, RustFS, Garage and other compatible services. Omit it for AWS S3. |
 | `--bucket <name>` | S3 bucket. Required for S3. |

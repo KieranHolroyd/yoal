@@ -155,6 +155,39 @@ export const databaseCallInputSchema = z.object({
 });
 export type DatabaseCallInput = z.input<typeof databaseCallInputSchema>;
 
+/** Agents that run `database.drillProbe` (H43, D306). Older agents would refuse the whole lease. */
+export const DB_DRILL_PROBE_CAPABILITY = 'db-drill-probe';
+
+/** The table a failover drill writes its probe series to, in the disposable drill database only. */
+export const DRILL_PROBE_TABLE = 'yoal_drill_commits';
+
+export const drillProbeLimits = {
+	/** Rows one probe writes, each its own autocommit statement. */
+	rows: 20,
+	maxRows: 100,
+	/** What the node allows the whole probe or count. */
+	timeoutSeconds: 30,
+	/** A probe or count the control plane has no answer for after this long fails the drill. */
+	answerMs: 120_000,
+} as const;
+
+/**
+ * The measured-loss probe of a failover drill (H43, D306; docs/HA-DB-FAILOVER.md). The node runs
+ * fixed SQL against the drill's disposable PostgreSQL database as its owner: `write` creates
+ * `yoal_drill_commits` if absent and inserts `rows` rows as separate autocommit statements, stopping
+ * at the first that is not acknowledged; `count` counts this drill's rows up to `throughSeq` on the
+ * (new) primary. Nothing here becomes SQL text except the fixed statements.
+ */
+export const databaseDrillProbeInputSchema = z.object({
+	engine: z.literal('postgres'),
+	action: z.enum(['write', 'count']),
+	drillId: z.string().regex(/^drl_[A-Za-z0-9_-]{1,80}$/),
+	rows: z.number().int().min(1).max(drillProbeLimits.maxRows).default(drillProbeLimits.rows),
+	throughSeq: z.number().int().min(0).max(drillProbeLimits.maxRows).default(0),
+	timeoutSeconds: z.number().int().min(1).max(120).default(drillProbeLimits.timeoutSeconds),
+});
+export type DatabaseDrillProbeInput = z.input<typeof databaseDrillProbeInputSchema>;
+
 /**
  * One request to a process or container app's loopback upstream on its node (D287), the way Caddy
  * would send it. Paths under `/__yoal/` are refused; Yoal's internal header is stripped.
@@ -185,6 +218,7 @@ export const nodeTaskKinds = [
 	'function.invoke',
 	'function.scheduled',
 	'database.call',
+	'database.drillProbe',
 	'workload.invoke',
 ] as const;
 export type NodeTaskKind = (typeof nodeTaskKinds)[number];
@@ -257,6 +291,7 @@ export const nodeTaskSpecSchema = z.discriminatedUnion('kind', [
 	}),
 	z.object({ kind: z.literal('function.scheduled'), input: functionScheduledInputSchema }),
 	z.object({ kind: z.literal('database.call'), input: databaseCallInputSchema }),
+	z.object({ kind: z.literal('database.drillProbe'), input: databaseDrillProbeInputSchema }),
 	z.object({ kind: z.literal('workload.invoke'), input: workloadInvokeInputSchema }),
 ]);
 export type NodeTaskSpec = z.infer<typeof nodeTaskSpecSchema>;
@@ -360,6 +395,22 @@ export const databaseCallResultSchema = z.object({
 });
 export type DatabaseCallResult = z.infer<typeof databaseCallResultSchema>;
 
+/**
+ * What a drill probe saw. `acknowledged` counts inserts whose commit the server confirmed to the
+ * client; an insert still waiting (for a sync standby, say) when the probe stops is not counted.
+ * `counted` is the `count` action's answer; `error` says why a write series stopped early.
+ */
+export const databaseDrillProbeResultSchema = z.object({
+	action: z.enum(['write', 'count']),
+	attempted: z.number().int().nonnegative(),
+	acknowledged: z.number().int().nonnegative(),
+	highestAcknowledgedSeq: z.number().int().nonnegative().nullable(),
+	counted: z.number().int().nonnegative().nullable(),
+	error: z.string().max(2000).nullable(),
+	durationMs: z.number().nonnegative(),
+});
+export type DatabaseDrillProbeResult = z.infer<typeof databaseDrillProbeResultSchema>;
+
 export type BrokerQueueCreateResult = z.infer<typeof brokerQueueCreateResultSchema>;
 export type BrokerQueueSendResult = z.infer<typeof brokerQueueSendResultSchema>;
 export type BrokerQueueRedriveResult = z.infer<typeof brokerQueueRedriveResultSchema>;
@@ -381,6 +432,7 @@ export const nodeTaskResultSchemas = {
 	'function.invoke': functionInvokeResultSchema,
 	'function.scheduled': functionScheduledResultSchema,
 	'database.call': databaseCallResultSchema,
+	'database.drillProbe': databaseDrillProbeResultSchema,
 	'workload.invoke': functionInvokeResultSchema,
 } as const satisfies Record<NodeTaskKind, z.ZodType>;
 
@@ -395,6 +447,7 @@ export interface NodeTaskResultMap {
 	'function.invoke': FunctionInvokeResult;
 	'function.scheduled': FunctionScheduledResult;
 	'database.call': DatabaseCallResult;
+	'database.drillProbe': DatabaseDrillProbeResult;
 	'workload.invoke': FunctionInvokeResult;
 }
 

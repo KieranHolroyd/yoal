@@ -655,7 +655,7 @@ export class RegistryService {
 	async vulnerabilities(principal: Principal, repository: string, reference: string) {
 		const row = this.requireRepository(principal, repository);
 		this.ctx.iam.require(principal, 'image:pull', { type: 'repository', id: row.id });
-		if (!this.config().cveScanning) throw new ValidationError('CVE scanning is off; a platform admin turns it on in Settings → Container registries.');
+		if (!this.config().cveScanning) throw new ValidationError('CVE scanning is off; a platform admin turns it on in Settings → Registry logins.');
 		if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$|^sha256:[a-f0-9]{64}$/.test(reference)) throw new ValidationError('Name a tag or a sha256 digest.');
 		const image = reference.startsWith('sha256:') ? `${repository}@${reference}` : `${repository}:${reference}`;
 		const data = await this.graphql<{

@@ -131,7 +131,7 @@ export interface ActivityView {
 	steps: ActivityStep[] | null;
 	subject: ActivitySubject | null;
 	actor: ActivityActor;
-	/** Where the source shows this work in full (a deployment page, Settings → Updates). */
+	/** Where the source shows this work in full (a deployment page, Platform → Updates). */
 	href: string | null;
 	/** The source can stop it now. */
 	cancellable: boolean;

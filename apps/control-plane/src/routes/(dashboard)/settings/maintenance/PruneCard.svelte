@@ -63,7 +63,7 @@
 	const chosen = new SvelteSet<PruneCategory>(
 		pruneCategoryInfo.filter((info) => info.scope === 'org').map((info) => info.id)
 	);
-	/** Blank means each category uses its retention policy (Settings → Retention & defaults). */
+	/** Blank means each category uses its retention policy (Platform → Retention & defaults). */
 	let olderThanInput = $state<string | number>('');
 	let keepTagsInput = $state<string | number>('');
 
@@ -338,7 +338,7 @@
 				{/if}
 			</div>
 			<p class="-mt-2 text-xs text-muted-foreground">
-				Leave both blank to use the retention windows in Settings → Retention &amp; defaults. Pinned
+				Leave both blank to use the retention windows in Platform → Retention &amp; defaults. Pinned
 				images and snapshots are never pruned.
 			</p>
 			<fieldset class="space-y-2">

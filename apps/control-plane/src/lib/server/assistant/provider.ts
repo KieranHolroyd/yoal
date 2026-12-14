@@ -119,7 +119,7 @@ export async function streamChat(
 		if (!response.ok) {
 			const body = (await response.text()).slice(0, 600);
 			throw new Error(
-				`The model provider answered ${response.status}: ${body || response.statusText}. Check the base URL, model and API key in Settings → Assistant.`
+				`The model provider answered ${response.status}: ${body || response.statusText}. Check the base URL, model and API key in Platform → Assistant.`
 			);
 		}
 		if (!response.body) throw new Error('The model provider returned an empty response.');

@@ -425,7 +425,7 @@ Housekeeping for [GitHub Actions runners](/deploying/git-builds#github-actions-r
 yoal runners prune [--older-than <days>] [--apply] [--plan <op_id>] [-y] [--json]
 ```
 
-Finds and deletes stale runner registrations: ones whose project or workload is gone, whose workload no longer runs a runner pool, or whose replica number is above the current pool size. Registrations newer than the retention window (**Settings → Retention & defaults**) are always kept. It is a shortcut for `yoal prune --only runner_registrations` and accepts the same flags; see [prune](/cli/operations-and-config#prune).
+Finds and deletes stale runner registrations: ones whose project or workload is gone, whose workload no longer runs a runner pool, or whose replica number is above the current pool size. Registrations newer than the retention window (**Platform → Retention & defaults**) are always kept. It is a shortcut for `yoal prune --only runner_registrations` and accepts the same flags; see [prune](/cli/operations-and-config#prune).
 
 Without `--apply` it is a dry run that prints the plan and the command that applies exactly that plan within an hour. `--apply` without `--plan` scans again and asks before deleting. Off a terminal without `--yes` it refuses, exits `1` and keeps the scan as a dry run you can apply by its id. It exits `0` when everything was deleted, `3` when some deletions failed, and `1` when the run failed or was cancelled. Ctrl-C detaches and the run carries on; pick it up with `yoal operations watch <id>`.
 

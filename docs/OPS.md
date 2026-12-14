@@ -19,7 +19,7 @@ D107 (clustering and HA, [CLUSTERING.md](./CLUSTERING.md)), D25 (object store), 
 | `/var/lib/yoal/update/` | `yoal:yoal 0750` | Dashboard update requests (the control plane writes `request`). |
 | `/var/lib/yoal-update/status.json` | `root:yoal 0640` | Updater progress/outcome, read by the dashboard. |
 | `/var/lib/yoal-update/update.log` | `root:yoal 0640` | JSON Lines update log (phases, commands, build output), tailed by the dashboard. |
-| `/var/lib/yoal/platform-config/` | `yoal:yoal 0750` | Dashboard settings requests (Settings → Backups / Notifications, §4.3). |
+| `/var/lib/yoal/platform-config/` | `yoal:yoal 0750` | Dashboard settings requests (Platform → Platform backups / Notification channels, §4.3). |
 | `/var/lib/yoal-config/status.json` | `root:yoal 0640` | `yoal-platform-config` progress/outcome, read by the dashboard. |
 | `/etc/yoal/yoal.env.previous` | `root:yoal 0640` | The env file before the last dashboard change (automatic revert). |
 | `/opt/yoal/update-state.json` | `root:root 0600` | Self-updater state: last switch + its DB snapshot, in-flight switch, commits that failed. |
@@ -39,7 +39,7 @@ D107 (clustering and HA, [CLUSTERING.md](./CLUSTERING.md)), D25 (object store), 
 | `/etc/yoal/litestream.yml` | `root:yoal 0640` | R2 replication config. |
 | `/etc/caddy/Caddyfile` | `root:caddy 0640` | Caddy bootstrap/wizard-managed config. |
 | `/etc/caddy/cloudflare.token` | `root:caddy 0640` | DNS-01 token, read with `{file./etc/caddy/cloudflare.token}`. |
-| `/etc/yoal/cloudflare.token` | `root:yoal 0640` | DNS-01 token saved from **Settings → Domains** (read by the edge agent). |
+| `/etc/yoal/cloudflare.token` | `root:yoal 0640` | DNS-01 token saved from **Platform → Domains & HTTPS** (read by the edge agent). |
 | `/var/lib/yoal` | `yoal:yoal 0751` | Data root; other-traverse lets Caddy reach its own subdirectory without listing Yoal data. |
 | `/var/lib/yoal/data/yoal.db` | `yoal:yoal 0640` | SQLite (platform state). |
 | `/var/lib/yoal/clickhouse` | `yoal-clickhouse:yoal-clickhouse 0750` | Hot telemetry (ClickHouse data). Not backed up; see §3.6. |
@@ -77,18 +77,18 @@ root:yoal`.
 | Variable | Default | Secret | Meaning |
 |---|---|---|---|
 | `NODE_ENV` | `production` | no | Must be `production` on a real install. |
-| `YOAL_PLATFORM_ORIGIN` | `http://<server-ip>` without a domain | no | Canonical platform origin, e.g. `https://control.example.com` or `http://203.0.113.7`. Used for auth, MCP audience, CSRF, cookies and passkeys. Change it in **Settings → Domains** (§3.7), never by hand alone: the edge agent's `agent.env` must change with it. |
-| `YOAL_CONTENT_DOMAIN` | `<ip-with-dashes>.sslip.io` without a domain | no | Wildcard content zone, e.g. `examplecloud.com`; sites are `<slug>.<domain>`. Changed with the platform origin in **Settings → Domains**; stored preview/storage hosts follow on the next boot (D105). |
+| `YOAL_PLATFORM_ORIGIN` | `http://<server-ip>` without a domain | no | Canonical platform origin, e.g. `https://control.example.com` or `http://203.0.113.7`. Used for auth, MCP audience, CSRF, cookies and passkeys. Change it in **Platform → Domains & HTTPS** (§3.7), never by hand alone: the edge agent's `agent.env` must change with it. |
+| `YOAL_CONTENT_DOMAIN` | `<ip-with-dashes>.sslip.io` without a domain | no | Wildcard content zone, e.g. `examplecloud.com`; sites are `<slug>.<domain>`. Changed with the platform origin in **Platform → Domains & HTTPS**; stored preview/storage hosts follow on the next boot (D105). |
 | `YOAL_DATA_DIR` | `/var/lib/yoal/data` | no | SQLite database and local object store. |
 | `YOAL_SETUP_TOKEN_FILE` | `/etc/yoal/setup-token` (production) | no | File containing the one-time setup token for `/setup` (D102). Must be readable by `yoal`; when it is missing or unreadable the control plane generates `$YOAL_DATA_DIR/setup-token` instead and logs the link on every boot until an owner exists. |
 | `YOAL_AGENT_SOCKET` | `/run/yoal/agent.sock` | no | Agent unix socket (`forward_auth` and local control-plane calls). |
 | `YOAL_CADDY_ADMIN_SOCKET` | `/var/lib/caddy/admin.sock` | no | Caddy admin unix socket. |
 | `YOAL_AGENT_VERSION` | empty | no | Optional desired agent version; normally set by the control plane. |
 | `YOAL_RELEASE_CHANNEL` | `stable` | no | `stable` or `edge`. Edge is reported as a preflight warning (shorter support window). |
-| `YOAL_UPDATE_METHOD` | `auto` | no | Initial choice on Settings → Updates: `auto`, `download` or `build`. Security-sensitive hosts can default it to `build`; the CLI still accepts `--source`. |
+| `YOAL_UPDATE_METHOD` | `auto` | no | Initial choice on Platform → Updates: `auto`, `download` or `build`. Security-sensitive hosts can default it to `build`; the CLI still accepts `--source`. |
 | `YOAL_EDGE_NODE_ID` | empty | no | Node identity for single-node mode. |
 | `YOAL_CONTROL_URL` | — | no | Agent only (`/etc/yoal/agent.env`): control-plane origin, `http(s)://…`. |
-| `YOAL_CONTROL_SOCKET` | `/run/yoal/control.sock` on the control-plane host | no | Agent only: send control-plane requests to this unix socket instead of through Caddy (D105). Set for the edge agent by the installer and by Settings → Domains; leave unset on worker nodes. |
+| `YOAL_CONTROL_SOCKET` | `/run/yoal/control.sock` on the control-plane host | no | Agent only: send control-plane requests to this unix socket instead of through Caddy (D105). Set for the edge agent by the installer and by Platform → Domains & HTTPS; leave unset on worker nodes. |
 | `YOAL_CONTROL_LOCAL_URL` | derived from `YOAL_CONTROL_URL` when `YOAL_CONTROL_SOCKET` is set | no | Agent on a control-plane host only: this host's own `/readyz`, read each heartbeat and reported as `control` for `yoal ha control status`. Leave unset on worker nodes so they never report another node's role. |
 | `YOAL_NODE_ID` | — | no | Agent only: node id from `yoal-agent join`. |
 | `YOAL_NODE_TOKEN` | — | **yes** | Agent only: bearer token from the single-use join token. |
@@ -169,8 +169,8 @@ account-wide key. Presigned uploads use the same credentials through the control
 | `YOAL_ALERT_TELEGRAM_BOT_TOKEN` / `YOAL_ALERT_TELEGRAM_CHAT_ID` | unset | Telegram bot token (from @BotFather; secret) and the chat, group (`-100…`) or `@channel` it posts to. Both are needed. |
 | `YOAL_ALERT_NTFY_URL` / `YOAL_ALERT_NTFY_TOKEN` | unset | ntfy topic URL (ntfy.sh or self-hosted), published as JSON with priority 3–5 by severity. The token is optional (`tk_…`, secret) and is for protected topics. |
 | `YOAL_ALERT_SMS` | unset | Comma-separated E.164 numbers (at most 5) that get alerts by SMS through Twilio. Sent only when `YOAL_TWILIO_*` is set too. Each new number is sent a test SMS before it is saved. |
-| `YOAL_TWILIO_ACCOUNT_SID` / `YOAL_TWILIO_AUTH_TOKEN` / `YOAL_TWILIO_FROM` | unset | Twilio credentials for SMS alerts (Settings → Notifications → SMS), checked against Twilio's account endpoint before they are saved (no message is sent). `FROM` takes a Twilio number, a Messaging Service SID (`MG…`) or an alphanumeric sender ID. Each text is folded to GSM-7 and capped at 2 segments. |
-| `YOAL_VAPID_PUBLIC_KEY` / `YOAL_VAPID_PRIVATE_KEY` | generated | Web Push (VAPID, P-256, base64url) key pair for push alerts to the dashboard installed as an app (Settings → Notifications → Push notifications, D108). The installer generates it, and any `yoal-update-self` run adds it to hosts that lack it; `sudo yoal-platform-config push-keys` (or **Set up push** on that page) does the same and restarts the control plane. Never rotated automatically: a new pair orphans every subscribed device. Private key is a secret. |
+| `YOAL_TWILIO_ACCOUNT_SID` / `YOAL_TWILIO_AUTH_TOKEN` / `YOAL_TWILIO_FROM` | unset | Twilio credentials for SMS alerts (Platform → Notification channels → SMS), checked against Twilio's account endpoint before they are saved (no message is sent). `FROM` takes a Twilio number, a Messaging Service SID (`MG…`) or an alphanumeric sender ID. Each text is folded to GSM-7 and capped at 2 segments. |
+| `YOAL_VAPID_PUBLIC_KEY` / `YOAL_VAPID_PRIVATE_KEY` | generated | Web Push (VAPID, P-256, base64url) key pair for push alerts to the dashboard installed as an app (Platform → Notification channels → Push notifications, D108). The installer generates it, and any `yoal-update-self` run adds it to hosts that lack it; `sudo yoal-platform-config push-keys` (or **Set up push** on that page) does the same and restarts the control plane. Never rotated automatically: a new pair orphans every subscribed device. Private key is a secret. |
 | `YOAL_VAPID_SUBJECT` | platform origin | Optional `mailto:` or `https:` contact sent to push services in the VAPID token. Defaults to the dashboard origin over HTTPS, else `mailto:yoal@<content domain>`. |
 | `YOAL_FORCE_OS` | `0` | Installer: override the Debian 13 check. |
 | `YOAL_SYSTEMD_CREDS` | `systemd-creds` | Installer, `yoal-recovery-kit`, `yoal-rotate-master-key`: the `systemd-creds` binary used to seal and read the master key (tests point it at a fake). |
@@ -192,7 +192,7 @@ Every feature ships on and its flag is a kill switch. Each flag is read once at 
 `GET /api/setup/status` under `features` (never the raw environment). Accepted values are
 `1/true/on/yes` and `0/false/off/no`, case-insensitive. An unset **or malformed** value keeps
 the default below (on). Set `0` to turn a feature off, then restart
-`yoal-control-plane`, or flip it in **Settings → System** (§4.3), which writes `0`/`1` to
+`yoal-control-plane`, or flip it in **Platform → Environment → Switches** (§4.3), which writes `0`/`1` to
 `yoal.env` and restarts the control plane for you (D242).
 
 | Variable | Default | Area | Meaning |
@@ -266,7 +266,7 @@ something is missing:
 - **`<control-plane data dir>/log-patterns.json`.** The Drain pattern miner's snapshot, written every 10 minutes and on
   graceful shutdown and restored at boot so pattern ids stay stable. It is disposable: deleting it only means new
   templates are learned again (ids are hashes of the template, so they come back the same).
-- **Retention and quotas** are per org and project in **Settings → Logs** (platform defaults for platform admins):
+- **Retention and quotas** are per org and project in **Settings → Log retention & rules** (platform defaults for platform admins):
   hot tail 3 days with ClickHouse and 7 without, search 14 days, archive off, 1,000 lines/s with a 20,000-line burst
   and 5,120 MB a day per project, edge sample 10%. Dropped lines are counted, never silent.
 
@@ -373,7 +373,7 @@ password by editing it and running `sudo yoal-update-self`, which regenerates
 | `YOAL_CLICKHOUSE_PASSWORD` | generated | yes | Writer password (stored in `users.xml` as SHA-256 only). |
 | `YOAL_CLICKHOUSE_READER_USER` | `yoal_reader` | no | Read-only user for ad-hoc SQL from the dashboard. |
 | `YOAL_CLICKHOUSE_READER_PASSWORD` | generated | yes | Reader password. |
-| `YOAL_CLICKHOUSE_MEMORY_MB` | unset (768) | no | Memory ceiling in MiB (`max_server_memory_usage`), 256–65536. Per-query limits, the merge budget and the unit's `MemoryMax` (4/3 of it) scale with it. Set it in Settings → Telemetry → Memory, which restarts ClickHouse and reverts if it does not come back. Never written by the installer. |
+| `YOAL_CLICKHOUSE_MEMORY_MB` | unset (768) | no | Memory ceiling in MiB (`max_server_memory_usage`), 256–65536. Per-query limits, the merge budget and the unit's `MemoryMax` (4/3 of it) scale with it. Set it in Platform → Telemetry & metrics → Memory, which restarts ClickHouse and reverts if it does not come back. Never written by the installer. |
 
 ### 2.8 Email (`yoal-mail`, docs/EMAIL.md)
 
@@ -458,7 +458,7 @@ curl -fsSL https://raw.githubusercontent.com/KieranHolroyd/yoal/main/install.sh 
 ```
 
 Without domains (dashboard at `http://<server-ip>`, sites at `*.<ip-with-dashes>.sslip.io`, plain
-HTTP; add domains and HTTPS later in **Settings → Domains**, §3.7):
+HTTP; add domains and HTTPS later in **Platform → Domains & HTTPS**, §3.7):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/KieranHolroyd/yoal/main/install.sh | sudo env YOAL_YES=1 sh
@@ -636,7 +636,7 @@ link to the right address. Once an owner exists the token is dead: `/setup` send
 login page asks for the code straight after the password when an app is set up). A passkey alone
 also works on HTTPS. "Email me a sign-in link" sends a magic link; with no SMTP configured it is
 written to the control-plane log (`journalctl -u yoal-control-plane | grep magic-link`). Anyone
-can add or change a password under **Settings → Account**; changing it signs out every other
+can add or change a password under **Settings → Profile & sign-in**; changing it signs out every other
 device. There is no public password sign-up: invitees accept with a magic link (or GitHub), then
 set a password.
 
@@ -685,7 +685,7 @@ in a small ClickHouse server on the control-plane host. Daily Parquet partitions
 charts, the database/storage stats tabs and Dashboards say the store is not installed. Ways to
 add or remove it:
 
-- **Settings → Telemetry** (platform owner): *Install ClickHouse*, *Remove* (keeps the data for a
+- **Platform → Telemetry & metrics** (platform owner): *Install ClickHouse*, *Remove* (keeps the data for a
   reinstall) or *Remove and delete data*. The control plane drops a request for the root helper
   (§4.3, action `telemetry`), which installs or removes it and restarts the control plane.
 - **CLI on the server:** `sudo yoal-platform-config telemetry on`, `… telemetry off`, or
@@ -703,7 +703,7 @@ control-plane units `Wants=` it but do not require it.
 | Listens | HTTP on `127.0.0.1:18123` only. No native TCP (`9000` belongs to object storage), MySQL, PostgreSQL, interserver or gRPC ports |
 | Files | binary `/opt/yoal/clickhouse/<version>/clickhouse`, config `/etc/yoal/clickhouse/config.xml` + `users.xml`, data `/var/lib/yoal/clickhouse` |
 | Logs | stderr at `warning` level, so `journalctl -u yoal-clickhouse`. System log tables (`query_log`, `part_log`, `trace_log`, `metric_log`, `text_log`, …) are disabled |
-| Memory | `max_server_memory_usage` 768 MiB by default (`YOAL_CLICKHOUSE_MEMORY_MB`) under the unit's `MemoryMax` at 4/3 of it (`1G`); writer queries 2/3 (512 MiB), reader queries and merges 1/3 (256 MiB); mark cache 64 MiB, no uncompressed cache. Past the ceiling every query and insert fails with `MEMORY_LIMIT_EXCEEDED` and the dashboard shows telemetry unavailable: raise it, or press Restart, in Settings → Telemetry |
+| Memory | `max_server_memory_usage` 768 MiB by default (`YOAL_CLICKHOUSE_MEMORY_MB`) under the unit's `MemoryMax` at 4/3 of it (`1G`); writer queries 2/3 (512 MiB), reader queries and merges 1/3 (256 MiB); mark cache 64 MiB, no uncompressed cache. Past the ceiling every query and insert fails with `MEMORY_LIMIT_EXCEEDED` and the dashboard shows telemetry unavailable: raise it, or press Restart, in Platform → Telemetry & metrics |
 | CPU | 2 threads per query, 20 concurrent queries, 2 merge threads; `CPUWeight=50`/`IOWeight=50` so workloads win under contention |
 | Disk | The binary is about 750 MB. An upgrade needs about 1.3 GB free under `/opt/yoal` while it downloads (218 MB archive) and extracts |
 
@@ -793,7 +793,7 @@ on `PATH` (`brew install --cask clickhouse`, or `curl https://clickhouse.com/ | 
 `--background` detaches (log and pid in that directory), `--stop` stops it and `--reset` deletes
 the dev data.
 
-### 3.7 Domains (Settings → Domains)
+### 3.7 Domains (Platform → Domains & HTTPS)
 
 Domains are optional at install time (D105). Without them:
 
@@ -805,7 +805,7 @@ Domains are optional at install time (D105). Without them:
 - everything is plain HTTP. Owners sign in with a password and an authenticator app (passkeys need
   HTTPS). Password-protected sites and share links need HTTPS and do not work yet.
 
-**Settings → Domains** (owner-only, like §4.3) changes the dashboard address, the sites domain and
+**Platform → Domains & HTTPS** (owner-only, like §4.3) changes the dashboard address, the sites domain and
 HTTPS later:
 
 1. Create the records first: an A record for the dashboard host and a wildcard `*.<domain>` A
@@ -868,16 +868,16 @@ in Email → Mail server.
 
 The `ha` profile is an assertion that nothing the request path or a failover needs lives on one
 node (HA-PLAN H28). It is off by default, and turning it on is refusal-first. The same data is on
-**Settings → High availability** and `GET /api/v1/ha/profile`. `yoal ha init|preflight` (W14,
+**Platform → High availability** and `GET /api/v1/ha/profile`. `yoal ha init|preflight` (W14,
 §3.11) are the guided path on top of these.
 
 1. **External platform object store.** `YOAL_OBJECT_STORE` must not be `local`. Choose R2/S3,
-   Azure Blob or GCS in **Settings → High availability → Store and steering** (D270, §4.3.1). The
+   Azure Blob or GCS in **Platform → High availability → Store and steering** (D270, §4.3.1). The
    helper tests the new store before it writes anything, can copy every existing object across
    (on by default; nothing is deleted from the old store), and restarts the control plane. The
    store holds releases, uploads, Litestream replicas and backups; a local store loses all of
    them with the control host.
-2. **Registry blobs off the node.** Settings → Registry → Storage → **The platform object store**
+2. **Registry blobs off the node.** Settings → Registry logins → Storage → **The platform object store**
    (or an external S3 endpoint). Blobs then live under `/zot` in the platform bucket, and the
    registry can move to another node without copying data. Azure/GCS platform stores cannot back
    zot directly; use an external S3 endpoint for the registry in that case. A managed Yoal storage
@@ -887,13 +887,13 @@ node (HA-PLAN H28). It is off by default, and turning it on is refusal-first. Th
    old digest afterwards.
 3. **Agents spool telemetry to disk.** Every agent keeps buckets in a bounded spool under
    `<YOAL_DATA_DIR>/telemetry-spool` when the control plane is unreachable. The defaults are 5,000
-   buckets and 32 MiB; raise them in **Settings → Server → Nodes** (spool buckets / spool bytes,
+   buckets and 32 MiB; raise them in **Platform → Environment → Values → Nodes** (spool buckets / spool bytes,
    §4.3.1) on nodes that must ride out long outages. Past the bound
    the oldest minutes are dropped and shaded on the traffic chart as a gap; the spool counters are
    on `/metrics` (`yoal_agent_telemetry_spool_*`). Update every agent to this release: an older
    agent has only the in-memory buffer.
 4. **Identity and mail are movable.** Both stay on one node by design, but the node is a setting,
-   never a hostname. Settings → High availability → **Identity** and **Mail** list capable nodes;
+   never a hostname. Platform → High availability → **Identity** and **Mail** list capable nodes;
    the API is `PATCH /api/v1/ha/placement` with `{ "identityNode": "nod_…" }` or
    `{ "mailNode": "nod_…" }` (`null` clears the pin).
 
@@ -905,14 +905,14 @@ Moving identity, in order:
 3. The identity process owns one SQLite file, currently **not** replicated. Copy it (or restore its
    Litestream backup) to the target's identity data directory; the per-pool signing keys live in the
    control-plane ring, so tokens stay valid on the new node.
-4. Move the pin in Settings → High availability (or the API above). Desired state removes
+4. Move the pin in Platform → High availability (or the API above). Desired state removes
    `identity` from the old node and renders it on the new one; `auth.<content domain>` follows
    through the edge with no DNS change.
 5. Confirm hosted sign-in and `/.well-known/openid-configuration` on the new node before deleting
    the old copy. This is a move with a short outage, not a live migration; per-pool replicas remain
    deferred (IAM.md §11.2).
 
-Moving mail: choose the target in Settings → High availability or Settings → Email → Mail server.
+Moving mail: choose the target in Platform → High availability or Platform → Mail server.
 The target must advertise `mail` and have a public IPv4 for the PTR (OPS §3.8). The outbox is only
 deleted after the mail node has spooled a message, so queued mail stays on the control plane and is
 claimed by the new node; messages already in `/var/lib/yoal/mail` on the old node are not moved and
@@ -945,7 +945,7 @@ yoal ha migrate attachments --apply               # move them now; each restarts
 REST: `GET /api/v1/ha/attachments/migrate` (dry run), `POST /api/v1/ha/attachments/migrate` with
 `{ "apply": true, "projects": ["shop"] }`. A platform operator can run the dry run; `--apply` needs
 a platform admin (the admin-only check other platform writes use, so by default a dashboard session:
-an API key gets `403`). In the dashboard that is **Settings → High availability → Move apps to their
+an API key gets `403`). In the dashboard that is **Platform → High availability → Move apps to their
 endpoints**: the dry run first, then type `move` to apply. An app the upgrade put on the gateway keeps exactly the variables it had,
 and gains its read URL on its own next deploy. A `blocked` app names the node whose agent lacks the
 gateway: update that agent (§4.1.2) and run it again. Each move is audited as
@@ -984,7 +984,7 @@ before it expires (`yoal ha ca` shows the date; it is valid for 10 years). `yoal
 `yoal ha status` show the CA only while the gateway flag is on.
 
 1. `yoal ha ca`: note the active fingerprint, and that every node holds a live leaf.
-2. **Settings → High availability → Install CA**, type `rotate` (or `yoal ha ca rotate`,
+2. **Platform → High availability → Install CA**, type `rotate` (or `yoal ha ca rotate`,
    `POST /api/v1/ha/ca/rotate`; a platform admin, by default from a dashboard session: an API key
    gets `403`). The dashboard keeps the button off while any node is on the previous CA. A new CA signs from now. The old one becomes `previous` and stays
    in every node's trust bundle, so no endpoint loses mTLS. Audited as `ha.ca.rotate`.
@@ -1131,7 +1131,7 @@ before promoting, or straight after if they cannot be reached first.**
    (`region_promotions`, `region_promotion_steps`) is written under the new epoch; each database is
    promoted through the W10 path at its planned generation, standby-region databases first, one at
    a time; then steering moves the active region. The 5 s control-plane tick advances it as each
-   database finishes. Follow it with `yoal ha region` or Settings → High availability → Regions.
+   database finishes. Follow it with `yoal ha region` or Platform → High availability → Regions.
 6. A promoted database's `standby_region` becomes A, so a promotion back plans it first and the
    `regions` preflight asks for a replica in A.
 7. A failed step stops the run (`stage: failed`, `error: <step>: <reason>`); nothing is rolled
@@ -1191,8 +1191,8 @@ The installer does not prune release directories; the self-updater does, keeping
 in `/var/lib/yoal/backups`; a failed upgrade's bundle stays there for inspection.
 
 Policy: nothing updates on its own. The dashboard flags a newer version to platform admins (the
-shell badge and Settings → Updates, which says whether it is a patch, minor or major bump), and an
-admin applies it from Settings → Updates or with `yoal-update-self`. There is no scheduled or
+shell badge and Platform → Updates, which says whether it is a patch, minor or major bump), and an
+admin applies it from Platform → Updates or with `yoal-update-self`. There is no scheduled or
 automatic install, for patch releases either. Never upgrade across a database backup window
 without confirming Litestream is current.
 
@@ -1213,7 +1213,7 @@ sudo yoal-update-self rollback            # back to previous; run again to undo 
 sudo yoal-update-self recover             # resolve an interrupted update now (also automatic)
 ```
 
-Or use **Settings → Updates** in the dashboard (platform owners and admins only).
+Or use **Platform → Updates** in the dashboard (platform owners and admins only).
 
 After the new version is serving, platform admins get a **What’s new** notice listing every tracked
 change between the version they last reviewed and the release now running. Changes that need a
@@ -1299,7 +1299,7 @@ hosts take it, delete the release or turn it into a draft; promotion never sees 
 
 A host's channel lives in `/var/lib/yoal-update/channel` (`root:yoal 0640`), written only by the
 updater. `--channel <name>` on `update`, `yoal-update-self channel <name>`, or the choice on
-**Settings → Updates** changes it, and the choice is remembered. Until a host chooses,
+**Platform → Updates** changes it, and the choice is remembered. Until a host chooses,
 `YOAL_UPDATE_CHANNEL` (in `yoal.env`; the installer writes `stable`, or `canary` with
 `--canary`) is the default, and without that, `canary`. `check`,
 `plan` and `status` show the channel. Two rules keep a switch safe:
@@ -1320,7 +1320,7 @@ update to it, their stage-0 becomes channel-aware, and from then on they follow 
 told otherwise. Worker nodes (D99) need nothing: they install the control plane's own version by
 tag, prerelease or not.
 
-**Choose how to install.** The dashboard (Settings → Updates) and the CLI expose the same choice,
+**Choose how to install.** The dashboard (Platform → Updates) and the CLI expose the same choice,
 so a host can avoid running prebuilt binaries if that matters to it:
 
 | Method | CLI | What it trusts | Trade-off |
@@ -1604,7 +1604,7 @@ symlinks to it, and `control.sock` is a symlink to `control-primary.sock` or
 
 **Recording the incident.** `update.log` (JSON Lines) and `status.json` are the primary record;
 the updater's identity (`yoal-update-self version`) matters because verdicts are stamped with
-it, so a fixed updater retries releases an older one blamed. The dashboard's **Settings →
+it, so a fixed updater retries releases an older one blamed. The dashboard's **Platform →
 Updates** page shows the same status and live log, and each request is in the audit log as
 `platform.update`.
 
@@ -1644,7 +1644,7 @@ replica set down together), **Rolling** (one node, or `--batch N`, at a time) or
 updates; **Soak** (default 60 s) is how long a wave must stay healthy before the next; **Max
 failures** (default 0) is how many nodes may fail before the rollout pauses. A paused rollout shows
 the failing node's reason; **Retry failed** runs them again, **Skip failed** continues without
-them, **Cancel** stops. To keep the fleet in step without clicking, turn on **Settings → Clustering →
+them, **Cancel** stops. To keep the fleet in step without clicking, turn on **Platform → Clustering →
 Node updates → Update nodes after the control plane updates**.
 
 ```sh
@@ -1862,7 +1862,7 @@ hand-run restore, take the same three things:
 | Config + keys | `/etc/yoal/yoal.env` (`BETTER_AUTH_SECRET`, `YOAL_*`) and `/etc/yoal/master.key` (the APP_KEY used to seal org secrets), offline encrypted | A restored DB is unreadable without the same master key; sessions/tokens need the same auth secret. |
 | Managed data | R2 object versioning/Litestream, managed database backups, volume snapshots | The control DB does **not** contain user database rows, bucket objects, volumes or release artifacts. |
 
-The app-level backup/restore surfaces (Settings → Backups, `yoal-restore`) cover the control
+The app-level backup/restore surfaces (Platform → Platform backups, `yoal-restore`) cover the control
 DB. They do not replace an infrastructure snapshot of managed data, and they never touch R2.
 
 **Rollback a bad migration**
@@ -1914,12 +1914,12 @@ curl -fsS --unix-socket /run/yoal/control.sock http://localhost/readyz | jq
 
 ### 4.2.4 Upgrade preflight and sealed snapshots
 
-`UpgradeService.preflight()` (and `sudo yoal-update-self plan`, or **Settings → Updates**) refuses
+`UpgradeService.preflight()` (and `sudo yoal-update-self plan`, or **Platform → Updates**) refuses
 an upgrade when it cannot be undone:
 
 | Check | Refusal |
 |---|---|
-| Backup target | unreachable: fix Settings → Backups / `YOAL_OBJECT_STORE` / `R2_*` first |
+| Backup target | unreachable: fix Platform → Platform backups / `YOAL_OBJECT_STORE` / `R2_*` first |
 | Disk | less than **2×** the control DB size free for the snapshot |
 | Data dirs | `data`, `objects` or `backups` missing or not writable |
 | Migrations | a destructive `DROP TABLE` / `DROP COLUMN` / `ALTER COLUMN TYPE` without explicit approval, or an applied migration the target does not ship (a downgrade) |
@@ -1993,17 +1993,17 @@ a data directory written by an older major, and never let an image tag change pe
 
 ### 4.3 Platform settings from the dashboard
 
-**Settings → Backups** (R2 credentials, turning Litestream and the monthly restore drill on and off,
-running a drill, downloading a database snapshot), **Settings → Notifications** (SMTP for
+**Platform → Platform backups** (R2 credentials, turning Litestream and the monthly restore drill on and off,
+running a drill, downloading a database snapshot), **Platform → Notification channels** (SMTP for
 sign-in links, invites and email alerts, plus the alert webhook and alert email address) and
-**Settings → Assistant** (the optional in-dashboard chat's OpenAI-compatible endpoint) and
-**Settings → System** (every on/off setting in `yoal.env` as a toggle: each `YOAL_FEATURE_*` flag
+**Platform → Assistant** (the optional in-dashboard chat's OpenAI-compatible endpoint) and
+**Platform → Environment → Switches** (every on/off setting in `yoal.env` as a toggle: each `YOAL_FEATURE_*` flag
 from §2.5 plus `YOAL_OWNER_2FA`, `YOAL_OPEN_SIGNUP` and `YOAL_MCP_ALLOW_DCR`, D242) change
-`/etc/yoal/yoal.env` without SSH. **Settings → Domains** (§3.7) also rewrites the edge agent's
-`/etc/yoal/agent.env` and restarts the agent, and verifies the new address before keeping it. **Settings → Telemetry** installs or removes the optional
+`/etc/yoal/yoal.env` without SSH. **Platform → Domains & HTTPS** (§3.7) also rewrites the edge agent's
+`/etc/yoal/agent.env` and restarts the agent, and verifies the new address before keeping it. **Platform → Telemetry & metrics** installs or removes the optional
 ClickHouse store (§3.6) the same way; installing takes a few minutes (a ~240 MB download).
-**Settings → High availability → Turn on** (D257) queues the same `system` request as Settings →
-System, for the `YOAL_FEATURE_*` flags the chosen HA profile still needs, and is refused while
+**Platform → High availability → Turn on** (D257) queues the same `system` request as Platform →
+Environment → Switches, for the `YOAL_FEATURE_*` flags the chosen HA profile still needs, and is refused while
 that would turn `CONTROL_STANDBY` on before the arbiter works.
 
 These tabs are **owner-only**: you must be a platform admin (§6.2 of DESIGN, the admin-plugin role)
@@ -2027,15 +2027,15 @@ It works like the update button. The control plane can't write `/etc/yoal`, so:
    `YOAL_SMTP_HOST/PORT/USER/PASSWORD/FROM/SECURE`, `YOAL_TWILIO_ACCOUNT_SID/AUTH_TOKEN/FROM`,
    `YOAL_ALERT_WEBHOOK YOAL_ALERT_EMAIL YOAL_ALERT_SMS`,
    `YOAL_ALERT_DISCORD_WEBHOOK YOAL_ALERT_SLACK_WEBHOOK YOAL_ALERT_TELEGRAM_BOT_TOKEN/CHAT_ID YOAL_ALERT_NTFY_URL/TOKEN`, and
-   (Settings → Assistant, optional) `YOAL_ASSISTANT_PROVIDER/BASE_URL/MODEL/API_KEY`, and
-   (Settings → System) the toggle list in `packages/contracts/src/system-settings.ts`, whose values
-   must be exactly `0` or `1`, and the Settings → Server and object-store keys of §4.3.1. A toggle moved back to its default is removed from the file rather
+   (Platform → Assistant, optional) `YOAL_ASSISTANT_PROVIDER/BASE_URL/MODEL/API_KEY`, and
+   (Platform → Environment → Switches) the toggle list in `packages/contracts/src/system-settings.ts`, whose values
+   must be exactly `0` or `1`, and the Platform → Environment → Values and object-store keys of §4.3.1. A toggle moved back to its default is removed from the file rather
    than pinned. Values are pattern-checked (single line; nothing that could change the meaning of
    `litestream.yml`, which expands `${VAR}` before parsing).
 4. It saves the old file as `yoal.env.previous`, writes the new one (`root:yoal 0640`), and
    restarts the control plane. If the control plane is not healthy within 60 s, it restores
    `yoal.env.previous`, restarts again and reports `reverted`.
-   A `push-keys` request (Settings → Notifications → **Set up push**, D108) writes nothing but a
+   A `push-keys` request (Platform → Notification channels → **Set up push**, D108) writes nothing but a
    missing `YOAL_VAPID_PUBLIC_KEY`/`YOAL_VAPID_PRIVATE_KEY` pair, generated by the helper itself;
    an existing valid pair is never replaced.
 5. Saving R2 credentials also turns backups on. If `/usr/local/bin/litestream` is missing, the helper
@@ -2048,7 +2048,7 @@ It works like the update button. The control plane can't write `/etc/yoal`, so:
    dashboard refuses to remove the credentials or change the bucket.
 
 Progress is in `/var/lib/yoal-config/status.json` (`root:yoal 0640`). The page polls it through the
-restart. The Backups page reads the replica state from the Litestream that `yoal-litestream.service`
+restart. The Platform backups page reads the replica state from the Litestream that `yoal-litestream.service`
 runs (its `ExecStart`, as `restore.sh` does): on the 0.5 lineage `litestream ltx -json` (level 0,
 else the level-9 snapshots) against `litestream status -json`, so an idle database whose replica
 holds its last transaction is current; on 0.3 `litestream generations`. A running process with
@@ -2082,10 +2082,10 @@ are bootstrap or plumbing values that only the installer writes (listed at the e
 
 | Where | What it writes |
 |---|---|
-| **Settings → Server** | `yoal.env`, through the same helper and revert as §4.3. **Sign-in:** `GITHUB_CLIENT_ID/SECRET`, `GITLAB_CLIENT_ID/SECRET/ISSUER` (each id and secret pair is saved together or not at all), `YOAL_SSO_DEFAULT_ROLE`. **Certificates:** `YOAL_ACME_CA`, `YOAL_CLOUDFLARE_ZONE_ID/NAME`. **Platform:** `YOAL_EDGE_NODE_ID`, `YOAL_STORAGE_OBJECT_MAX_BYTES`, `YOAL_CLOUD_SHELL_IMAGE`, `YOAL_VAPID_SUBJECT`, `YOAL_REPO`, `YOAL_RELEASE_CHANNEL`. **High availability:** `YOAL_CONTROL_ADDRESSES` (`nodeId=url`, comma-separated). Registry: `packages/contracts/src/platform-settings.ts`. |
-| **Settings → System** | The 0/1 toggles (§4.3), now also `YOAL_STEP_UP`, `YOAL_ASSISTANT_DISABLED` and `YOAL_DB_MEMBER_SELF_FENCING`. |
-| **Settings → High availability → Store and steering** | The platform object store: `YOAL_OBJECT_STORE` with `R2_*` (plus `R2_REGION`, `R2_PATH_STYLE`), `YOAL_AZURE_*` or `YOAL_GCS_*`. A GCS key is uploaded as a file; the helper writes it to `/etc/yoal/gcs-credentials.json` (`root:yoal 0640`) and sets `YOAL_GCS_CREDENTIALS_FILE`. The VIP, webhook and DNS-failover steering settings are kept in the database (`ha:steering_*`, secrets sealed), so a change takes effect without a restart. The `YOAL_VIP_*`, `YOAL_STEERING_WEBHOOK_*` and `YOAL_DNS_FAILOVER_*` env values still work. They are shown as "from the environment" until the first save from the dashboard. |
-| **Settings → Server → Nodes** | Each node's `agent.env` (below). |
+| **Platform → Environment → Values** | `yoal.env`, through the same helper and revert as §4.3. **Sign-in:** `GITHUB_CLIENT_ID/SECRET`, `GITLAB_CLIENT_ID/SECRET/ISSUER` (each id and secret pair is saved together or not at all), `YOAL_SSO_DEFAULT_ROLE`. **Certificates:** `YOAL_ACME_CA`, `YOAL_CLOUDFLARE_ZONE_ID/NAME`. **Platform:** `YOAL_EDGE_NODE_ID`, `YOAL_STORAGE_OBJECT_MAX_BYTES`, `YOAL_CLOUD_SHELL_IMAGE`, `YOAL_VAPID_SUBJECT`, `YOAL_REPO`, `YOAL_RELEASE_CHANNEL`. **High availability:** `YOAL_CONTROL_ADDRESSES` (`nodeId=url`, comma-separated). Registry: `packages/contracts/src/platform-settings.ts`. |
+| **Platform → Environment → Switches** | The 0/1 toggles (§4.3), now also `YOAL_STEP_UP`, `YOAL_ASSISTANT_DISABLED` and `YOAL_DB_MEMBER_SELF_FENCING`. |
+| **Platform → High availability → Store and steering** | The platform object store: `YOAL_OBJECT_STORE` with `R2_*` (plus `R2_REGION`, `R2_PATH_STYLE`), `YOAL_AZURE_*` or `YOAL_GCS_*`. A GCS key is uploaded as a file; the helper writes it to `/etc/yoal/gcs-credentials.json` (`root:yoal 0640`) and sets `YOAL_GCS_CREDENTIALS_FILE`. The VIP, webhook and DNS-failover steering settings are kept in the database (`ha:steering_*`, secrets sealed), so a change takes effect without a restart. The `YOAL_VIP_*`, `YOAL_STEERING_WEBHOOK_*` and `YOAL_DNS_FAILOVER_*` env values still work. They are shown as "from the environment" until the first save from the dashboard. |
+| **Platform → Environment → Values → Nodes** | Each node's `agent.env` (below). |
 
 **Switching the object store** (`object-store` request): the helper first opens the new store in a
 child process and writes, reads and deletes a probe object. With **Copy existing objects** (the
@@ -2103,7 +2103,7 @@ each digest it tries in `<YOAL_DATA_DIR>/platform-env-sync.json`, so a failed re
 retried in a restart loop. The next change on the primary is tried again. Promotion evidence
 compares the recorded digest, so after a dashboard change a standby is not reported as drifted.
 
-**Node settings (`agent.env`).** Settings → Server → Nodes holds a fleet default and per-node
+**Node settings (`agent.env`).** Platform → Environment → Values → Nodes holds a fleet default and per-node
 overrides, sealed in the settings table (`node-env:fleet`, `node-env:node:<id>`):
 
 - Agent: `YOAL_CADDY_LISTEN`, `YOAL_CERT_PROBE_ADDR`, `YOAL_LOG_DRAIN(_INTERVAL_MS)`,
@@ -2113,7 +2113,7 @@ overrides, sealed in the settings table (`node-env:fleet`, `node-env:node:<id>`)
   written as files: `/etc/yoal/git-ssh-key` and `/etc/yoal/git-known-hosts`.
 - Pipelines: `YOAL_PIPELINES`, `YOAL_PIPELINE_MAX_JOBS/POLL_MS/LABELS/ISOLATION/RUNNER_NAME/CONTROL_URL`.
 
-The agent-read flags from Settings → System (`YOAL_FEATURE_PLATFORM_LOGS`, `EDGE_REQUEST_LOGS`,
+The agent-read flags from Platform → Environment → Switches (`YOAL_FEATURE_PLATFORM_LOGS`, `EDGE_REQUEST_LOGS`,
 `OTLP_LOGS`, `PITR`) are copied to every node automatically.
 
 Desired state carries only a digest (`nodeEnv`). It is sent only to agents that declare the
@@ -2134,8 +2134,8 @@ release ignores the digest, so its `agent.env` stays as it is.
 - Identity and plumbing: `YOAL_DATA_DIR`, sockets and loopback ports (`SOCKET_PATH`,
   `YOAL_*_SOCKET`, `YOAL_*_PORT`), `YOAL_NODE_ID/TOKEN`, `YOAL_CONTROL_URL`, and the
   `CONTROL_STANDBY` role, which `yoal ha` sets.
-- Values with their own flows: the platform origin and content domain (Settings → Domains, §3.7),
-  the ACME email and Cloudflare token (Settings → Domains), and R2 backups (Settings → Backups).
+- Values with their own flows: the platform origin and content domain (Platform → Domains & HTTPS, §3.7),
+  the ACME email and Cloudflare token (Platform → Domains & HTTPS), and R2 backups (Platform → Platform backups).
 - Development-only switches: `YOAL_DEV_*`, `YOAL_STORAGE_GATEWAY_URL`.
 
 ---
@@ -2265,7 +2265,7 @@ With R2 configured, the installer always writes `/etc/yoal/litestream.yml`, the 
 and restore-drill units, `yoal-alert@.service`, and the `yoal-restore` /
 `yoal-restore-drill` / `yoal-alert` commands. It enables the units only when `litestream`
 is on `PATH`; otherwise it warns and leaves them disabled, so nothing crash-loops at boot.
-Only the binary has to be installed by hand, or let **Settings → Backups** (§4.3) install the
+Only the binary has to be installed by hand, or let **Platform → Platform backups** (§4.3) install the
 pinned Litestream release and enable everything when you save the R2 credentials.
 
 ### 6.2 Recovery kit
@@ -2324,13 +2324,13 @@ sudo yoal-recovery-kit import <file> [--restore-env] [--force]
 | Litestream restart loop | warn | Check R2 credentials/endpoint and bucket permissions. |
 
 Wire email (SES SMTP), a generic webhook (Home Assistant, anything that takes JSON) and/or the chat
-channels (Discord, Slack, Telegram, ntfy; Settings → Notifications → Chat & push channels) through the
+channels (Discord, Slack, Telegram, ntfy; Platform → Notification channels → Chat & push channels) through the
 `Notifier` interface (`packages/core/src/notify.ts`, `notify-chat.ts`). Each chat channel is sent a test
 alert before it is saved, and every request times out after 10 s so a dead endpoint cannot stall the
 maintenance loop. `yoal-restore-drill.service` and `yoal-litestream.service` ship with
 `OnFailure=yoal-alert@%n.service`, which sends the alert through `YOAL_ALERT_WEBHOOK`, the chat channels and/or
 SMTP directly (it works with the control plane down) and includes the drill's
-`status.json` reason. Settings → Backups shows the latest drill result and unit states.
+`status.json` reason. Platform → Platform backups shows the latest drill result and unit states.
 
 Each built-in alert can be turned off, routed to particular channels and given its own threshold
 on Alerts → System alerts (thresholds above are the defaults). Beyond these built-in alerts, org owners can define **metric alert rules** over the ClickHouse
@@ -2594,7 +2594,7 @@ the control plane.
 | Caddy can't reach the control plane | `ls -l /run/yoal`, `namei -l /run/yoal/control.sock` | `/run/yoal` must be `2770 root:caddy`; control plane needs `SupplementaryGroups=caddy`. |
 | Agent can't use Caddy admin | `ls -l /var/lib/caddy/admin.sock` | Socket must be `0660` and group `caddy`; agent needs that supplementary group. Never expose `:2019` as a workaround. |
 | Litestream exits immediately | `journalctl -u yoal-litestream` | Missing/incorrect `R2_*` in `yoal.env` (an old `litestream.yml` may still use `YOAL_R2_*`); `R2_ENDPOINT` must be the R2 S3 URL, region `auto`. |
-| Telemetry unavailable | `systemctl status yoal-clickhouse`, `curl -s 127.0.0.1:18123/ping`, `journalctl -u yoal-clickhouse -n 100`, and on a renamed host `systemctl status skiff-clickhouse` | Re-run `sudo yoal-platform-config telemetry on` (it repairs and restarts ClickHouse and prints why it could not). Not installed at all is normal: install it from Settings → Telemetry. `Authentication failed` in the control-plane log means `users.xml` and `yoal.env` disagree, or a pre-rename `skiff-clickhouse.service` still owns port 18123; the same command regenerates `users.xml` and retires the old unit. `Read-only file system` or `Permission denied` in the unit log means a hand-converted host still points the config at, or leaves the store owned by, the old names — the same command fixes both (§3.6). |
+| Telemetry unavailable | `systemctl status yoal-clickhouse`, `curl -s 127.0.0.1:18123/ping`, `journalctl -u yoal-clickhouse -n 100`, and on a renamed host `systemctl status skiff-clickhouse` | Re-run `sudo yoal-platform-config telemetry on` (it repairs and restarts ClickHouse and prints why it could not). Not installed at all is normal: install it from Platform → Telemetry & metrics. `Authentication failed` in the control-plane log means `users.xml` and `yoal.env` disagree, or a pre-rename `skiff-clickhouse.service` still owns port 18123; the same command regenerates `users.xml` and retires the old unit. `Read-only file system` or `Permission denied` in the unit log means a hand-converted host still points the config at, or leaves the store owned by, the old names — the same command fixes both (§3.6). |
 | Restore says "no snapshots" | R2 prefix/lifecycle, credentials | The replica path is `yoal/sqlite` in `/etc/yoal/litestream.yml`; confirm objects exist there; run a drill. |
 | Update stuck at **Test boot** / canary | `yoal-update-self status`, `journalctl -u yoal-update-self -n 200` | Stop the unit, `yoal-update-self recover`, retry. Installs older than 0.6.7 need one `update --no-canary` bootstrap: [§4.1.1](#411-recovering-a-stuck-or-failed-update). |
 | `yoal-recover.sh` download returns 404 | `gh release list --repo KieranHolroyd/yoal` | `/releases/latest` can resolve to a CLI release; pin the platform tag instead: [§4.1.1](#411-recovering-a-stuck-or-failed-update). |

@@ -24,9 +24,9 @@ Deploys from git, pipeline runs, mass actions (such as deleting several projects
 
 - **Notify me when done** (the bell icon on a running job) sends you a notification when it finishes, even if you have closed the tab. Jobs you start are followed automatically; turn that off in preferences if you prefer to choose.
 - **Stop** appears when the job can be stopped safely. Stopping a machine join that is still waiting withdraws its join command, so it no longer works.
-- **Activity** in the panel, or `/activity`, lists every job you can see, filtered by status, kind or "started by me". Open one for its steps, details and log.
+- **Activity** in the panel, or **Observe → Activity** in the sidebar, lists every job you can see, filtered by status, kind or "started by me". Open one for its steps, details and log.
 
-Finished jobs are kept for the operation history period set in Settings → Retention & defaults.
+Finished jobs are kept for the operation history period set in Platform → Retention & defaults.
 
 ## Notifications
 
@@ -51,15 +51,15 @@ A notice stays in **Needs attention** until its condition clears: an update is a
 
 ## Choosing what reaches you
 
-Open **Notification preferences** from the sliders icon in the panel, or go to `/notifications/preferences`. For each topic choose:
+Open **Settings → Notification preferences**, or use the sliders icon in the panel. For each topic choose:
 
 - **In app**: the bell (access and organisation topics always stay on).
-- **Push**: Web Push to devices you registered in Settings → Notifications (shown only when the server has push set up).
+- **Push**: Web Push to devices you registered in Platform → Notification channels (shown only when the server has push set up).
 - **Email**: to your account's email address (shown only when the server can send email).
 
 **Quiet hours** hold push and email between two times in your time zone; they still land in the bell, and critical messages always go through. **Desktop notifications** show a system notification when the dashboard is open in a background tab. Your browser asks for permission the first time.
 
-Changes save as you make them. These settings are yours alone; the organisation's alert channels are configured in Settings → Notifications and on the [Alerts](/observe/alerts) page.
+Changes save as you make them. These settings are yours alone; the organisation's alert channels are configured in Platform → Notification channels and on the [Alerts](/observe/alerts) page.
 
 ## From the API
 

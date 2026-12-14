@@ -21,7 +21,7 @@ Commands:
 Add options:
       --kind <local|share|s3>  Target kind (default s3)
       --path <dir>             Local directory, e.g. /var/lib/yoal/backups
-      --share <name>           Network share (Settings → Network shares); it must be read-write and
+      --share <name>           Network share (Platform → Network shares); it must be read-write and
                                mounted on the control plane's node
       --endpoint <url>         S3 endpoint (R2, MinIO, RustFS, Garage); omit for AWS
       --bucket <name>          S3 bucket

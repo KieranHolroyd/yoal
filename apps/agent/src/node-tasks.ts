@@ -15,6 +15,7 @@ import {
 	type BrokerStreamPurgeResult,
 	type DatabaseCallEngine,
 	type DatabaseCallResult,
+	type DatabaseDrillProbeResult,
 	type DesiredState,
 	type FunctionInvokeResult,
 	type FunctionScheduledResult,
@@ -36,6 +37,7 @@ import {
 import { connectTcp } from './tcp-stream.ts';
 import type { BrokerConnector } from './function-queues.ts';
 import { runDatabaseCall, type CallConnector } from './database-call.ts';
+import { runDrillProbe } from './database-drill-probe.ts';
 
 /**
  * Node tasks (D124): the agent's half of the queue and function tools.
@@ -51,6 +53,8 @@ import { runDatabaseCall, type CallConnector } from './database-call.ts';
  * - `function.scheduled`: the cron route the function scheduler uses, for one cron, now.
  * - `database.call` (D286): one function or procedure call on a database's primary, as its owner
  *   over loopback (`database-call.ts`).
+ * - `database.drillProbe` (H43, D306): a failover drill's fixed commit probe or count on its
+ *   disposable database (`database-drill-probe.ts`).
  * - `workload.invoke` (D287): one HTTP request to a process or container app's loopback upstream.
  *
  * The lease long-polls, so a dashboard click runs within about a second. Leased tasks run side by
@@ -156,6 +160,7 @@ export class NodeTaskRunner {
 			'function.invoke': (task, target, signal) => this.functionInvoke(task, target, signal),
 			'function.scheduled': (task, target, signal) => this.functionScheduled(task, target, signal),
 			'database.call': (task, target, signal) => this.databaseCall(task, target, signal),
+			'database.drillProbe': (task, target, signal) => this.databaseDrillProbe(task, target, signal),
 			'workload.invoke': (task, target, signal) => this.workloadInvoke(task, target, signal),
 		};
 	}
@@ -540,6 +545,28 @@ export class NodeTaskRunner {
 				...(task.input.role ? { role: task.input.role } : {}),
 				timeoutSeconds: task.input.timeoutSeconds,
 				resultBytes: task.input.resultBytes ?? 16 * 1024,
+			},
+			{ port: database.port, activation, ...(this.connectDatabase ? { connect: this.connectDatabase } : {}), signal },
+		);
+	}
+
+	/** A failover drill's commit probe or count on this node's PostgreSQL primary (H43, D306). */
+	private async databaseDrillProbe(
+		task: Extract<AgentNodeTask, { kind: 'database.drillProbe' }>,
+		database: WorkloadDesired,
+		signal: AbortSignal,
+	): Promise<DatabaseDrillProbeResult> {
+		if (!database.database) throw new Error('The target is not a managed database.');
+		if (database.database.engine !== 'postgres') throw new Error(`The database on this node is ${database.database.engine}, not postgres.`);
+		const activation = await this.fetchActivation(database.id, signal);
+		return runDrillProbe(
+			{
+				engine: 'postgres',
+				action: task.input.action,
+				drillId: task.input.drillId,
+				rows: task.input.rows ?? 20,
+				throughSeq: task.input.throughSeq ?? 0,
+				timeoutSeconds: task.input.timeoutSeconds ?? 30,
 			},
 			{ port: database.port, activation, ...(this.connectDatabase ? { connect: this.connectDatabase } : {}), signal },
 		);

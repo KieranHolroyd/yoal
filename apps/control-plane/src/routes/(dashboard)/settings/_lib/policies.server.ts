@@ -11,7 +11,7 @@ import { requireOwnerPage } from '../_platform.server.js';
 
 /**
  * Platform policies (packages/contracts/src/platform-policies.ts) are stored in the database, so
- * the maintenance loop and the next request use a change without a restart. Each Settings page
+ * the maintenance loop and the next request use a change without a restart. Each Platform page
  * that hosts a `PolicyPanel` loads `policyState()` and exposes `savePolicies` as its
  * `savePolicies` action; only the keys the form posts are changed.
  */

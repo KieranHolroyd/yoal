@@ -817,7 +817,7 @@
 	function sourceHref(kind: string | null | undefined, source: string): string {
 		if (kind === 'database') return resolve('/(dashboard)/databases/[name]', { name: source });
 		if (kind === 'storage') return resolve('/(dashboard)/storage/[name]', { name: source });
-		return resolve('/(dashboard)/settings/identity');
+		return resolve('/(dashboard)/user-pools');
 	}
 </script>
 

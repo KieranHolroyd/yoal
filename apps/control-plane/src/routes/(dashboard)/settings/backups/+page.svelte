@@ -93,7 +93,7 @@
 	};
 </script>
 
-<svelte:head><title>Backups · Settings · Yoal</title></svelte:head>
+<svelte:head><title>Platform backups · Platform · Yoal</title></svelte:head>
 
 <SettingsHeader id="backups" />
 

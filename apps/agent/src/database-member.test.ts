@@ -289,3 +289,45 @@ describe('the fencing primary', () => {
 		expect(arbiter.renewals).toBeGreaterThanOrEqual(1);
 	});
 });
+
+describe('member pass concurrency (HA-FAST H42)', () => {
+	test('a hung probe on one database does not delay another database on the same node', async () => {
+		const calls: Calls = { promoted: 0, fenced: [], cleared: 0 };
+		const base = ops({ inRecovery: false, streaming: false, readOnly: false }, calls);
+		const observed: string[] = [];
+		let release!: () => void;
+		const hung = new Promise<void>((resolve) => (release = resolve));
+		const helper: MemberOperations = {
+			...base,
+			async status(workloadId) {
+				observed.push(workloadId);
+				if (workloadId === 'db_slow') await hung;
+				return base.status(workloadId);
+			},
+		};
+		const runner = new DatabaseMemberRunner({
+			nodeId: P,
+			helper,
+			arbiter: new FakeArbiter(lease({ expiresAt: iso(T0 + 15_000) })),
+			peer: new FakePeers(),
+			now: () => T0,
+			wallNow: () => T0,
+		});
+		const slow = desired({
+			databaseId: 'db_slow',
+			members: [
+				{ nodeId: P, address: '10.0.0.1', role: 'primary', slot: null, workloadId: 'db_slow' },
+				{ nodeId: A, address: '10.0.0.2', role: 'replica', slot: 'slot_a', workloadId: 'db_dbr_s' },
+			],
+		});
+		const pass = runner.runOnce(state([slow, desired()]), new AbortController().signal);
+		// Let the fast database's pass run while the slow probe is still hanging.
+		for (let i = 0; i < 20 && !observed.includes(DB); i++) await Promise.resolve();
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		expect(observed).toContain(DB);
+		expect(runner.reports().some((report) => report.databaseId === DB)).toBe(true);
+		release();
+		await pass;
+		expect(runner.reports().map((report) => report.databaseId).sort()).toEqual([DB, 'db_slow'].sort());
+	});
+});

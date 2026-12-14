@@ -14,6 +14,14 @@ export const nodeRoles = ['ingress', 'control', 'compute', 'data', 'build'] as c
 export type NodeRole = (typeof nodeRoles)[number];
 export const nodeRoleSchema = z.enum(nodeRoles);
 
+/**
+ * D302: a worker's roles when neither its join token nor `node.sh --roles` names any, once the
+ * fleet is HA (Workloads plane `ha`/`ha-dr`, or the multi-ingress flag `install.sh --profile ha`
+ * turns on). Other fleets keep `compute,data`. A new worker also serves ingress, so a fresh
+ * three-machine fleet passes the ingress-count check without a role edit per node.
+ */
+export const HA_WORKER_ROLES = ['ingress', 'compute', 'data'] as const satisfies readonly NodeRole[];
+
 /** A failure domain: nodes in one zone share power, uplink and provider fate. */
 export const nodeZoneSchema = z
 	.string()

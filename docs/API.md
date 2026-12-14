@@ -74,7 +74,7 @@ project's public DSN key (`X-Sentry-Auth` or `?sentry_key=`), never a session co
 | GET | `/databases/:name/move` | `database:read` | `{ move: DatabaseMoveView \| null }`: phase (`quiescing`, `dumping`, `restoring`, `purging`, `done`, `failed`), outcome (`moved`, `rolled_back`), source/target, attached projects, error, `operationId` (its flow run) |
 | GET | `/nodes` | platform admin | any surface (session, API key, MCP) of a platform-admin user |
 | GET | `/nodes/capacity` | platform admin | workload-slice budget per node (`sliceMemoryMb`, reserved, free) |
-| PATCH | `/nodes/:id` | platform admin **session** | any of `{ name, publicAddress (host[:port] or null), sliceMemoryMb (32–65536, ≥ reserved), sliceCpuWeight (1–10000), canBuild, dataDir, buildDir, zone, roles, labels, lanEndpoint, cpuBudgetMillis }`; agents apply it on their next pull. `zone` is the failure domain; `roles` is the set the node may run (removing a role in use is 409); `labels` are operator `key=value` pairs (`yoal.io/*` reserved); `cpuBudgetMillis` is the CPU admission ceiling (null = uncapped). `dataDir`/`buildDir` (absolute paths, `null` = default) move node storage (D48); progress is in `storage.status` on the node. Where new services go is set per kind in Settings → Storage, not per node (docs/STORAGE.md) |
+| PATCH | `/nodes/:id` | platform admin **session** | any of `{ name, publicAddress (host[:port] or null), sliceMemoryMb (32–65536, ≥ reserved), sliceCpuWeight (1–10000), canBuild, dataDir, buildDir, zone, roles, labels, lanEndpoint, cpuBudgetMillis }`; agents apply it on their next pull. `zone` is the failure domain; `roles` is the set the node may run (removing a role in use is 409); `labels` are operator `key=value` pairs (`yoal.io/*` reserved); `cpuBudgetMillis` is the CPU admission ceiling (null = uncapped). `dataDir`/`buildDir` (absolute paths, `null` = default) move node storage (D48); progress is in `storage.status` on the node. Where new services go is set per kind in Platform → Disks, not per node (docs/STORAGE.md) |
 | DELETE | `/nodes/:id` | platform admin **session** | removes a worker node: its token is revoked, its disk registrations and studio sessions are dropped, and builds it claimed are requeued (`{ ok, requeuedBuilds }`). History keeps the node id. 409 for the edge node, or while projects are placed on it or workloads, databases, storage instances or app volumes still live there. Nothing on the machine changes; uninstall the agent there |
 | POST | `/nodes/:id/builder` | platform admin **session** | `{ builder: boolean }`; lets the node claim git builds |
 | POST | `/nodes/join-token` | platform admin **session** | `{ name?, roles? }`; single-use, 1 h; 403 for API keys / OAuth tokens. `roles` (0135) are the roles a join with it may request: the join may ask for a subset and gets 403 for more; none allows none (the node joins with its default roles). Returns `{ token, expiresAt, roles }` |
@@ -131,6 +131,7 @@ project's public DSN key (`X-Sentry-Auth` or `?sentry_key=`), never a session co
 | GET | `/ha/doctor` | `platform:ha` | `HaPreflightReport` with `mode: doctor`: the running install against its own profile, plus per node `nodes` (heartbeat, Caddy applied, drift), `node-capabilities` (agent version) and `headroom` (data disk). `ok` only when nothing fails |
 | GET | `/ha/init?profile=&steering=&certificates=&standbyRegion=` | `platform:ha` | `HaInitPlanView`: the plan (`flags` with exact `env` lines, `cluster` patch, `questions`, `notes`), `flagsToChange`, `settingsToChange`, `preflight`, `ready`, `blockers`. Default profile `ha`. MCP `get_ha_init_plan` |
 | POST | `/ha/init` | plan: `platform:ha`; `apply: true`: platform admin **session** | `HaInitRequest` `{ profile, answers?, apply? }`. Without `apply` the same `HaInitPlanView`. With it, one `ClusterConfigService.update` (`ha.profile`, `ha.applied` and the profile's settings), audited `ha.init` → `HaInitApplyView` `{ profile, applied, auditId }`; `409` with every blocker (and the `yoal.env` lines) while a flag differs, a question is open or a required check fails. Flags are never written |
+| POST | `/ha/apply-flags` | `platform:ha`, then the owner gate of every platform settings change (platform admin **session** under D129, owner of the current org) | D301. `{ profile?, planes?, answers? }` as `/ha/init`. Queues the Platform → Environment → Switches `configure` request for the plan's `flagsToChange` (the dashboard's HA Turn on step, same planner): the root helper writes `yoal.env`, restarts the control plane and reverts when it does not start → `202` `HaApplyFlagsView` `{ requestId, flags, set, unset, message }`. Refusals carry `error`: `not-owner` (403), `helper-unavailable` (not an installed release), `multiple-control-hosts`, `arbiter` (`CONTROL_STANDBY` before `arbiter-conditional-writes` passes), `restart-needed`, `in-flight` (409), `nothing-to-change` (400). `yoal ha init` calls it, then waits for `/readyz` and a re-plan with no `flagsToChange`. Not an MCP tool |
 | GET | `/ha/profile` | `platform:ha` | the W12 platform view (formerly `GET /ha/preflight`): the HA profile, its findings with a fix each, and the platform dependencies: store kind/bucket, registry storage mode and node, identity/mail node and movability, and each node's telemetry spool counters |
 | PUT | `/ha/profile` | platform admin **session** | `{ profile: single \| ha \| ha-dr }`; a non-single profile is refused while the platform store is local, the registry's blobs are on one node, or another blocker remains (W12) |
 | GET | `/ha/attachments` | `platform:ha` | every database attachment and, per node holding a copy, how it reaches the database: `mode` (`gateway`, `endpoint`, `direct`, `none`), host, port, `poolPort`, `readPort`, `upstreamNode`, `version`. No credentials. MCP `get_attachment_endpoints` |
@@ -205,7 +206,7 @@ project's public DSN key (`X-Sentry-Auth` or `?sentry_key=`), never a session co
 | GET | `/templates` | `project:read` | first-party app templates and their form fields (plan 21) |
 | GET | `/templates/:id` | `project:read` | one template |
 | POST | `/templates/:id` | `project:create` + `project:update` + `deployment:create` (+ `secret:create` when a credential is pasted) | `{ values }`; creates the project, its secrets, the workload spec and the first deployment in one step. Returns `{ project, deployment, secrets }` where `secrets` lists names only. A failure purges the half-made project |
-| GET/POST | `/projects/:slug/volumes` | `project:read` / `project:update` | app volumes (plan 07); create takes `{ name, sizeMb?, storage?, singleWriter? }` (`storage`: `system`, `fast`, `bulk` or a disk name; default: Settings → Storage) and returns `AppVolumeView` with `disk` and no host path |
+| GET/POST | `/projects/:slug/volumes` | `project:read` / `project:update` | app volumes (plan 07); create takes `{ name, sizeMb?, storage?, singleWriter? }` (`storage`: `system`, `fast`, `bulk` or a disk name; default: Platform → Disks) and returns `AppVolumeView` with `disk` and no host path |
 | GET/PATCH/DELETE | `/projects/:slug/volumes/:name` | `project:read` / `project:update` | get, grow/rename, or soft-delete (refused while attached; data kept 7 days) |
 | POST/DELETE | `/projects/:slug/volumes/:name/attach` | `project:update` | `{ workload, environment?, mountPath, readOnly? }` / `{ workload, environment? }`; a second read-write mount on a single-writer volume is a 409 |
 | GET/PUT/DELETE | `/projects/:slug/git` | `build:read` / `build:create` | git source, branch, build/output dirs, webhook secret |
@@ -232,7 +233,7 @@ wire protocol is versioned in `packages/studio/src/protocol.ts` and may change b
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | GET | `/databases` | `database:read` | `?includeDeleted=1` adds the trash → `{ databases }` |
-| POST | `/databases` | `database:create` (+ `project:update` with `project`) | `{ name, engine?, version? (16\|17), placement? (auto\|edge\|node id), memoryMb?, cpus?, storageMb?, storage? (`system`, `fast`, `bulk` or a disk name; default: the kind's default from Settings → Storage, docs/STORAGE.md §2.2), project?, envPrefix?, extensions?, pooler? }` → `201 { database }`. Placement is resolved once; with `project` it follows the project's node and the attachment is created in the same call |
+| POST | `/databases` | `database:create` (+ `project:update` with `project`) | `{ name, engine?, version? (16\|17), placement? (auto\|edge\|node id), memoryMb?, cpus?, storageMb?, storage? (`system`, `fast`, `bulk` or a disk name; default: the kind's default from Platform → Disks, docs/STORAGE.md §2.2), project?, envPrefix?, extensions?, pooler? }` → `201 { database }`. Placement is resolved once; with `project` it follows the project's node and the attachment is created in the same call |
 | GET | `/databases/:name` | `database:read` | `?includeDeleted=1` to read a trashed one → `{ database }` |
 | PATCH | `/databases/:name` | `database:update` | any of `{ memoryMb, cpus, storageMb, version, extensions, pooler }`; more memory re-checks admission; `version` moves forward in place for engines that allow it (409 on a downgrade, a PostgreSQL major or MongoDB) → `{ database }` |
 | DELETE | `/databases/:name` | `database:delete` | soft delete, restorable 7 days; 409 while projects are attached → `{ database }` |
@@ -297,7 +298,7 @@ secret keys, except `/credentials`.
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | GET | `/storage` | `storage:read` | `?includeDeleted=1` adds the trash → `{ storage: StorageView[] }` |
-| POST | `/storage` | `storage:create` (+ `project:update` with `project`) | `{ name, engine? (rustfs), version?, placement? (auto\|edge\|node id), memoryMb?, cpus?, storageMb?, storage? (`system`, `fast`, `bulk` or a disk name; default: the kind's default from Settings → Storage, docs/STORAGE.md §2.2), public?, buckets? (names, created private), project?, envPrefix? }` → `201 { storage }`. `project` needs at least one bucket and is granted read-write on all of them; a private instance with `project` follows the project's node |
+| POST | `/storage` | `storage:create` (+ `project:update` with `project`) | `{ name, engine? (rustfs), version?, placement? (auto\|edge\|node id), memoryMb?, cpus?, storageMb?, storage? (`system`, `fast`, `bulk` or a disk name; default: the kind's default from Platform → Disks, docs/STORAGE.md §2.2), public?, buckets? (names, created private), project?, envPrefix? }` → `201 { storage }`. `project` needs at least one bucket and is granted read-write on all of them; a private instance with `project` follows the project's node |
 | GET | `/storage/:name` | `storage:read` | `?includeDeleted=1` to read a trashed one → `{ storage }`, including `sts` (`{ enabled, endpoint, issuer, audience, claim, rolePolicy }`) and `capabilities.sts` for the pinned RustFS build |
 | PATCH | `/storage/:name` | `storage:update` | any of `{ memoryMb, cpus, storageMb, public, version }`; more memory re-checks admission; going private is refused (409) while apps on other nodes use it → `{ storage }` |
 | DELETE | `/storage/:name` | `storage:delete` | soft delete, restorable 7 days; the container and public route stop; 409 while projects are attached → `{ storage }` |
@@ -374,7 +375,7 @@ server (JetStream on) per broker, placed once and reachable only on its node.
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | GET | `/brokers` | `broker:read` | `?includeDeleted=1` adds the trash → `{ brokers: BrokerView[] }` |
-| POST | `/brokers` | `broker:create` (+ `project:update` with `project`) | `{ name, engine? (nats), version? (2.12\|2.11), placement? (auto\|edge\|node id), memoryMb? (≥64, default 256), cpus? (default 0.5), storageMb? (message-store cap, default 2048), storage? (`system`, `fast`, `bulk` or a disk name; default: the kind's default from Settings → Storage, docs/STORAGE.md §2.2), project?, envPrefix? (default NATS) }` → `201 { broker }`. Only nodes whose agent advertises the `brokers` capability are candidates; `project` places it on that project's node. 422 when `YOAL_FEATURE_BROKERS=0` |
+| POST | `/brokers` | `broker:create` (+ `project:update` with `project`) | `{ name, engine? (nats), version? (2.12\|2.11), placement? (auto\|edge\|node id), memoryMb? (≥64, default 256), cpus? (default 0.5), storageMb? (message-store cap, default 2048), storage? (`system`, `fast`, `bulk` or a disk name; default: the kind's default from Platform → Disks, docs/STORAGE.md §2.2), project?, envPrefix? (default NATS) }` → `201 { broker }`. Only nodes whose agent advertises the `brokers` capability are candidates; `project` places it on that project's node. 422 when `YOAL_FEATURE_BROKERS=0` |
 | GET | `/brokers/:name` | `broker:read` | `?includeDeleted=1` to read a trashed one → `{ broker }` |
 | PATCH | `/brokers/:name` | `broker:update` | any of `{ memoryMb, cpus, storageMb, version }`; more memory re-checks admission and the memory quota; `version` only moves forward (409 on a downgrade) → `{ broker }` |
 | DELETE | `/brokers/:name` | `broker:delete` | soft delete, restorable for the trash period; 409 while projects are attached → `{ broker }` |
@@ -939,11 +940,11 @@ pool assigned to the separate identity process is served from that process's own
 platform users and a platform session cannot sign anybody into a pool. The control-plane hosted
 pages are `/pool/<id>/{login,signup,reset,magic,logout,verify,otp}`. Passkeys, TOTP MFA,
 pool-local groups, social login (Google, GitHub, Microsoft, Apple), email OTP, breach checks,
-lockout and import/export are built. Social providers are configured in Settings → Identity
+lockout and import/export are built. Social providers are configured in User pools
 (`userPool:credentials`) with a sealed per-pool client secret; there is no REST provider-admin
 route. The hosted login shows enabled providers and starts the flow through a form action; the
 provider callback below exchanges the code and links only a verified email. Groups, the
-`mfaRequired` and `breachCheckEnabled` switches and imports are managed in Settings → Identity
+`mfaRequired` and `breachCheckEnabled` switches and imports are managed in User pools
 (there are no REST group routes); pool users enrol TOTP and manage passkeys/groups from the hosted
 `/pool/<id>` account page. Attaching a pool to a project is a
 dashboard action (there is no REST attachment route): it injects `<P>_ISSUER`, `<P>_CLIENT_ID` and
@@ -1078,7 +1079,7 @@ carries the session expiry (`sexp`).
 
 ## Dashboard assistant (optional)
 
-Enabled only when an owner has configured a model provider (Settings → Assistant,
+Enabled only when an owner has configured a model provider (Platform → Assistant,
 [ASSISTANT.md](./ASSISTANT.md)). The session cookie is the intended credential; an API key works
 too, with the user's normal permissions. One message is at most 8,000 characters, and a user gets
 12 turns a minute.
@@ -1086,6 +1087,6 @@ too, with the user's normal permissions. One message is at most 8,000 characters
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | GET | `/assistant/status` | signed in | `{ enabled, configured, provider, model }`; never the API key |
-| GET | `/assistant/models?provider=openrouter` | owner | OpenRouter's catalogue, filtered to models that support tools; `?refresh=1` bypasses the 10-minute cache. Owner-only, like Settings → Assistant |
+| GET | `/assistant/models?provider=openrouter` | owner | OpenRouter's catalogue, filtered to models that support tools; `?refresh=1` bypasses the 10-minute cache. Owner-only, like Platform → Assistant |
 | POST | `/assistant/chat` | `project:read` | `{ message, history?, context: { path, title?, project?, targets? } }` → SSE of `run.started`, `text.delta`, `tool.started`, `tool.finished`, `ui.guide`, `confirmation.required`, `run.finished`, `error` |
 | POST | `/assistant/confirm` | `project:read` | `{ token }` from a `confirmation.required` event; runs exactly the approved destructive tool, bound to the user, org, tool and arguments (10 min) |

@@ -125,7 +125,7 @@ export const load: PageServerLoad = ({ url, locals, cookies }) => {
 			instance: instanceFacts(),
 			/** Storage is the last onboarding step (docs/STORAGE.md §4). */
 			storage: storageStep(),
-			/** Off unless the owner ticks it; shown again under Settings → Usage analytics. */
+			/** Off unless the owner ticks it; shown again under Platform → Usage reporting. */
 			usageAnalytics: core.ctx.platformIam.canAdminister(locals.principal!)
 				? core.usageAnalytics.view(locals.principal!)
 				: null
@@ -235,7 +235,7 @@ export const actions: Actions = {
 		return { enrolment: started.value };
 	},
 
-	/** Keep everything on each node's system disk for now; Settings → Storage changes it later. */
+	/** Keep everything on each node's system disk for now; Platform → Disks changes it later. */
 	skipStorage: async (event) => {
 		if (!owner(event) || !event.locals.principal)
 			return fail(401, { storageError: 'Sign in first.' });

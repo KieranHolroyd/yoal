@@ -5,7 +5,7 @@ import { failStatus, formString, toFormFailure } from '../../_lib/errors.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Settings → Organisations (docs/ORGANISATIONS.md O11): every org on the install for a platform
+ * Platform → Organisations (docs/ORGANISATIONS.md O11): every org on the install for a platform
  * admin, with suspend, cancel-deletion and purge, the org-creation policy, and the quota template
  * new orgs start on. `?org=<id>` opens one org's members and quotas.
  */

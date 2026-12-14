@@ -583,7 +583,7 @@ The following are **not** built, and docs that describe them as working are ahea
 
 - **Automatic cloud setup.** Nothing creates an AWS OIDC provider, a GCP pool/provider, an Azure
   federated credential or an IAM role. Everything in §4–§6 is manual, one cloud at a time.
-- **A federation-trust dashboard beyond Settings → Access.** Trusts are managed at
+- **A federation-trust dashboard beyond Settings → Roles & access.** Trusts are managed at
   `/api/v1/federation-trusts` and `yoal federation` (D190); there is no separate page.
 - **Token revocation.** There is no `jti` denylist; keep TTLs short, as the defaults do.
 

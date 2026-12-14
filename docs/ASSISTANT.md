@@ -2,7 +2,7 @@
 
 An optional chat panel inside the Yoal dashboard. It answers questions about the current page and
 the whole platform, drives the same MCP tools your agents use, and can move the user around the UI
-with a spotlight tour. It is **off until an owner configures a model provider** in Settings →
+with a spotlight tour. It is **off until an owner configures a model provider** in Platform →
 Assistant.
 
 The design goal is narrow: one more surface over `packages/core`, never a second execution path.
@@ -89,7 +89,7 @@ narrows the page instead of covering it.
 
 ## Setup
 
-Settings → Assistant is owner-only, like Settings → Backups and Notifications. It accepts any
+Platform → Assistant is owner-only, like Platform → Platform backups and Notification channels. It accepts any
 OpenAI-compatible chat-completions endpoint:
 
 | Provider | Base URL | Notes |
@@ -149,7 +149,7 @@ browser ── POST /api/v1/assistant/chat ──► assistant (system prompt + 
 1. The assistant sees its system prompt, the history, the page outline and the user message, with
    every tool it may call (or the owner's allowlist).
 2. It runs one tool loop: at most 12 model rounds and 24 tool calls by default, set in
-   Settings → Assistant → Turn limits (`assistantMaxRounds`, 1–50; `assistantMaxToolCalls`, 1–200). A
+   Platform → Assistant → Turn limits (`assistantMaxRounds`, 1–50; `assistantMaxToolCalls`, 1–200). A
    `search_tools` call spends one round. Tool results are truncated
    before they go back into context; logs and site content are treated as data. The reply streams
    as it is written.

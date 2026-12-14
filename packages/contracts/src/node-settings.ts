@@ -3,13 +3,13 @@ import { featureEnvKey, type FeatureName } from './features.ts';
 /**
  * Settings each node's agent, builder and pipeline runner read from `/etc/yoal/agent.env`
  * (docs/OPS.md §2.2), set from the dashboard: a fleet-wide default and per-node overrides
- * (Settings → Server → Nodes). Desired state carries only a digest (`nodeEnv`); the agent fetches
+ * (Platform → Environment → Values → Nodes). Desired state carries only a digest (`nodeEnv`); the agent fetches
  * the values, secrets included, from `/api/agent/node-env` and hands them to its root helper, which
  * rewrites exactly these keys in `agent.env`, restarts the agent and builder, and puts the old file
  * back if the agent does not come up. The helper validates every key again with its own copy of
  * these rules (apps/helper/src/node-env.ts).
  *
- * The feature flags the agent reads itself (`NODE_FLAG_FEATURES`) follow Settings → System: each
+ * The feature flags the agent reads itself (`NODE_FLAG_FEATURES`) follow Platform → Environment → Switches: each
  * node gets the control plane's value, so a node's agent never disagrees with the platform.
  */
 
@@ -294,7 +294,7 @@ export const NODE_SETTINGS: readonly NodeSettingSpec[] = [
 	},
 ];
 
-/** Agent-read feature flags: every node gets the control plane's value (Settings → System). */
+/** Agent-read feature flags: every node gets the control plane's value (Platform → Environment → Switches). */
 export const NODE_FLAG_FEATURES: readonly FeatureName[] = ['PLATFORM_LOGS', 'EDGE_REQUEST_LOGS', 'OTLP_LOGS', 'PITR'];
 
 /** Every key the helper may write into agent.env for the dashboard (flags included). */

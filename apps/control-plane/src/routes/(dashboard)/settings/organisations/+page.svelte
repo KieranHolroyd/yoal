@@ -96,7 +96,7 @@
 </script>
 
 <svelte:head>
-	<title>Organisations · Settings · Yoal</title>
+	<title>Organisations · Platform · Yoal</title>
 </svelte:head>
 
 <SettingsHeader id="organisations">

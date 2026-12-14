@@ -155,7 +155,7 @@ async function createPool(argv: string[]): Promise<void> {
 		});
 	console.log(`Created user pool "${pool.name}" (${pool.id}).`);
 	console.log(`Issuer ${pool.issuer}`);
-	console.log(`Add an OIDC client in Settings → Identity, or read them with \`yoal pool clients ${pool.name}\`.`);
+	console.log(`Add an OIDC client on the User pools page, or read them with \`yoal pool clients ${pool.name}\`.`);
 }
 
 async function disablePool(argv: string[]): Promise<void> {
@@ -205,7 +205,7 @@ async function listClients(argv: string[]): Promise<void> {
 		return;
 	}
 	if (clients.length === 0) {
-		console.log(`No OIDC clients in ${pool.name}. Add one in Settings → Identity.`);
+		console.log(`No OIDC clients in ${pool.name}. Add one on the User pools page.`);
 		return;
 	}
 	console.log(clientTable(clients));

@@ -46,7 +46,7 @@
 			<EmptyState
 				icon={ActivityIcon}
 				title="Telemetry is unavailable"
-				description="Invocations are recorded in the ClickHouse telemetry store. Install or start it under Settings → Telemetry to see them."
+				description="Invocations are recorded in the ClickHouse telemetry store. Install or start it under Platform → Telemetry & metrics to see them."
 			/>
 		{:else if result.rows.length === 0}
 			<EmptyState

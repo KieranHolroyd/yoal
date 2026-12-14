@@ -29,6 +29,41 @@ export const LITESTREAM_CONFIGS = [
 	{ unit: 'yoal-litestream-identity.service', legacy: 'litestream-identity.yml', v5: 'litestream-identity-v5.yml' },
 ] as const;
 
+/** Where releases before P1 could ship a 0.3 binary; the follower's last-resort fallback. */
+export const RELEASE_BIN_LITESTREAM = join('bin', 'litestream');
+
+/**
+ * The Litestream `yoal-control-follow` restores with (H41, D304): the 0.5 lineage — the release's
+ * binary through `current` and `<etcDir>/litestream-v5.yml` — when both exist, because that is
+ * where a 0.5 primary replicates. Only when either is absent, the 0.3 pair: `<optDir>/current/bin/
+ * litestream` (else `/usr/local/bin/litestream`) with `<etcDir>/litestream.yml`. The two are
+ * never mixed: 0.5 cannot read a 0.3 replica. `YOAL_LITESTREAM_BIN` / `YOAL_LITESTREAM_CONFIG`
+ * still override each path when set.
+ */
+export function controlFollowLitestream(input: {
+	optDir?: string;
+	etcDir?: string;
+	env?: Record<string, string | undefined>;
+	exists?: (path: string) => boolean;
+}): { bin: string; config: string; lineage: '0.5' | '0.3' } {
+	const optDir = (input.optDir ?? '/opt/yoal').replace(/\/+$/, '');
+	const etcDir = (input.etcDir ?? '/etc/yoal').replace(/\/+$/, '');
+	const exists = input.exists ?? existsSync;
+	const env = input.env ?? {};
+	const main = LITESTREAM_CONFIGS[0];
+	const v5Bin = join(optDir, 'current', BUNDLED_LITESTREAM);
+	const v5Config = join(etcDir, main.v5);
+	const lineage: '0.5' | '0.3' = exists(v5Bin) && exists(v5Config) ? '0.5' : '0.3';
+	const releaseBin = join(optDir, 'current', RELEASE_BIN_LITESTREAM);
+	const bin = lineage === '0.5' ? v5Bin : exists(releaseBin) ? releaseBin : LEGACY_LITESTREAM_BIN;
+	const config = lineage === '0.5' ? v5Config : join(etcDir, main.legacy);
+	return {
+		bin: env.YOAL_LITESTREAM_BIN?.trim() || bin,
+		config: env.YOAL_LITESTREAM_CONFIG?.trim() || config,
+		lineage,
+	};
+}
+
 /** The release's own Litestream, or null for a source build or a release from before P1. */
 export function bundledLitestream(releaseDir: string): string | null {
 	const path = join(releaseDir, BUNDLED_LITESTREAM);

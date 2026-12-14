@@ -17,7 +17,7 @@ import { configState, queueConfig, requireOwnerPage } from '../_platform.server.
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Settings → Domains (D105): the dashboard host, the content domain and HTTPS. The values come
+ * Platform → Domains & HTTPS (D105): the dashboard host, the content domain and HTTPS. The values come
  * from this process's environment (yoal.env as of the last restart); a change goes to the root
  * helper, which rewrites yoal.env and the edge agent's agent.env, restarts both and reverts if the
  * new address does not answer.
@@ -123,7 +123,7 @@ export const actions: Actions = {
 			return fail(400, {
 				values: echo(values),
 				message:
-					'Set up an authenticator app first (Settings → Account). Passkeys only work on the address they were created on, so after the dashboard moves you would have no second factor to sign in with.'
+					'Set up an authenticator app first (Settings → Profile & sign-in). Passkeys only work on the address they were created on, so after the dashboard moves you would have no second factor to sign in with.'
 			});
 
 		const unchanged =

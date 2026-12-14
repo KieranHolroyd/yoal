@@ -243,7 +243,7 @@
 				</NativeSelect.Root>
 				<Field.Description>
 					Every member of the group gets the role. Add or remove people from the group in
-					Settings → Access.
+					Settings → Roles &amp; access.
 				</Field.Description>
 			</Field.Field>
 		{:else}

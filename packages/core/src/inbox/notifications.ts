@@ -468,7 +468,7 @@ export class NotificationService {
 			email && mailTo.length
 				? email(mailTo, {
 						subject: `Yoal: ${row.title}`,
-						text: `${text}\n\n${url.startsWith('/') ? `${this.ctx.config.platformOrigin}${url}` : url}\n\nChange what you receive in Notifications → Preferences.`,
+						text: `${text}\n\n${url.startsWith('/') ? `${this.ctx.config.platformOrigin}${url}` : url}\n\nChange what you receive in Settings → Notification preferences.`,
 					})
 				: Promise.resolve(),
 		]);

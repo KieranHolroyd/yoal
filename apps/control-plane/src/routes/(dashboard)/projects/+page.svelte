@@ -320,7 +320,7 @@
 <div class="space-y-6">
 	<PageHeader
 		target="page.projects"
-		eyebrow="Workloads"
+		eyebrow="Apps"
 		title="Projects"
 		description="A project owns one global slug, its deployments, environments and production pointer. Projects can serve static files, run a process app, run a container, or run a background worker such as a CI runner pool."
 	>

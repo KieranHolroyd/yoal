@@ -35,7 +35,7 @@ export function haFindings(ctx: CoreContext, profile: HaProfile): HaFinding[] {
 			title: 'The platform object store is on one node',
 			detail:
 				'YOAL_OBJECT_STORE is unset or `local`, so releases, uploads, Litestream and backups live on the control host. Losing that host loses the artifacts a failover needs.',
-			fix: 'Pick an external store in Settings → High availability → Store and steering (it is tested and the objects are copied before the switch), then re-run the preflight.',
+			fix: 'Pick an external store in Platform → High availability → Store and steering (it is tested and the objects are copied before the switch), then re-run the preflight.',
 		});
 	} else if (!store.s3 && store.kind !== 'azure' && store.kind !== 'gcs') {
 		findings.push({
@@ -43,7 +43,7 @@ export function haFindings(ctx: CoreContext, profile: HaProfile): HaFinding[] {
 			severity: 'warning',
 			title: 'The platform store kind is unknown',
 			detail: `The store reports kind "${store.kind}" but no S3 coordinates, so the registry cannot use it directly.`,
-			fix: 'Check the store in Settings → High availability → Store and steering.',
+			fix: 'Check the store in Platform → High availability → Store and steering.',
 		});
 	}
 
@@ -58,7 +58,7 @@ export function haFindings(ctx: CoreContext, profile: HaProfile): HaFinding[] {
 					placement.mode === 'local'
 						? 'The registry stores blobs in its node’s data directory, so losing that node loses every image.'
 						: `The registry stores blobs on the RustFS instance${placement.nodeName ? ` on ${placement.nodeName}` : ''}, so losing that node loses every image.`,
-				fix: 'Settings → Registry → Storage: choose the platform store (an external S3 store). Existing blobs are not copied: re-push old images (or copy the bucket) before moving the registry, then confirm an old digest pulls.',
+				fix: 'Settings → Registry logins → Storage: choose the platform store (an external S3 store). Existing blobs are not copied: re-push old images (or copy the bucket) before moving the registry, then confirm an old digest pulls.',
 			});
 		}
 	}
@@ -72,7 +72,7 @@ export function haFindings(ctx: CoreContext, profile: HaProfile): HaFinding[] {
 			severity: 'warning',
 			title: 'Identity has no node',
 			detail: `${identity.pools} user pool${identity.pools === 1 ? '' : 's'} need a node that advertises the identity capability.`,
-			fix: 'Update a node’s agent so it declares `identity`, then choose it in Settings → High availability → Identity and mail.',
+			fix: 'Update a node’s agent so it declares `identity`, then choose it in Platform → High availability → Identity and mail.',
 		});
 	} else if (identity.nodeId && !identity.online) {
 		findings.push({
@@ -80,7 +80,7 @@ export function haFindings(ctx: CoreContext, profile: HaProfile): HaFinding[] {
 			severity: 'warning',
 			title: 'The identity node is not online',
 			detail: `Identity is pinned to ${identity.nodeName ?? identity.nodeId}, which is not reporting. Hosted sign-in is down until it returns or you move it.`,
-			fix: 'Bring the node back, or move identity to another capable node from Settings → High availability → Identity and mail.',
+			fix: 'Bring the node back, or move identity to another capable node from Platform → High availability → Identity and mail.',
 		});
 	} else if (identity.nodeId) {
 		findings.push({
@@ -99,7 +99,7 @@ export function haFindings(ctx: CoreContext, profile: HaProfile): HaFinding[] {
 			severity: 'warning',
 			title: 'The mail node is not online',
 			detail: `Email is pinned to ${mail.nodeName ?? mail.nodeId}, which is not reporting. Queued mail waits until it returns or you move it.`,
-			fix: 'Bring the node back, or choose another mail-capable node in Settings → Email → Mail server.',
+			fix: 'Bring the node back, or choose another mail-capable node in Email → Mail server.',
 		});
 	} else if (mail.nodeId) {
 		findings.push({
@@ -324,7 +324,7 @@ export function regionChecks(ctx: CoreContext, profile: HaProfile): HaCheck[] {
 			title: 'Ingress spans regions without a cross-region driver',
 			status: 'warn',
 			evidence: [`Ingress nodes are in ${[...ingressRegions].sort().join(', ')}; steering is ${drivers.join(' + ')}.`],
-			fix: { kind: 'setting', value: 'Settings → High availability → Steering: driver dns-failover, stacked external-lb (a balancer in each region, DNS across regions).' },
+			fix: { kind: 'setting', value: 'Platform → High availability → Steering: driver dns-failover, stacked external-lb (a balancer in each region, DNS across regions).' },
 			subject: null,
 		});
 

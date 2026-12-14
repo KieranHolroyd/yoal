@@ -142,7 +142,7 @@
 			<CheckCheckIcon />
 			Mark all read
 		</Button>
-		<Button variant="outline" size="sm" href="/notifications/preferences">
+		<Button variant="outline" size="sm" href="/settings/notification-preferences">
 			<SlidersHorizontalIcon />
 			Preferences
 		</Button>

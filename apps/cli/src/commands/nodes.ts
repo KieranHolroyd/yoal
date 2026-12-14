@@ -42,40 +42,71 @@ const flags: FlagSpec = {
 
 const NODE_ROLES = ['ingress', 'control', 'compute', 'data', 'build'];
 
-const enrolUsage = `Usage: yoal nodes enrol [--name <name>] [--roles <role,...>] [--json]
+const enrolUsage = `Usage: yoal nodes enrol [--name <name>] [--zone <zone>] [--roles <role,...>] [--json]
 
 Create a single-use join token (one hour) and print the node.sh line for the new machine (platform
-admin). --roles lists the roles a join with this token may take: ingress, control, compute, data,
-build. node.sh --roles may ask for a subset, never more. Without --roles the token allows none and
-the node joins with the default roles (compute, data).`;
+admin), with its --zone and --roles. --roles lists the roles a join with this token may take:
+ingress, control, compute, data, build. node.sh --roles may ask for a subset, never more. Without
+--roles the token allows none and the node joins with the default roles (compute, data); once the
+fleet is HA (Workloads plane ha/ha-dr, or YOAL_FEATURE_INGRESS_SET on) the default is ingress,
+compute, data. --zone is the new machine's failure domain; without it the node lands in zone
+"default", which an HA fleet warns about (HA needs members in two zones).`;
+
+/** A zone, as the control plane accepts it (`nodeZoneSchema`). */
+const ZONE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 
 /** The node.sh line a token is for; the token goes in a file, never on the command line. */
-export function enrolCommandLine(origin: string, name: string | null, roles: string[]): string {
-	return `curl -fsSL ${origin.replace(/\/+$/, '')}/install/node.sh -o node.sh && sudo sh node.sh --token-file <file> --name ${name ?? '<name>'}${roles.length > 0 ? ` --roles ${roles.join(',')}` : ''}`;
+export function enrolCommandLine(origin: string, name: string | null, roles: string[], zone: string | null = null): string {
+	return `curl -fsSL ${origin.replace(/\/+$/, '')}/install/node.sh -o node.sh && sudo sh node.sh --token-file <file> --name ${name ?? '<name>'}${zone ? ` --zone ${zone}` : ''}${roles.length > 0 ? ` --roles ${roles.join(',')}` : ''}`;
 }
 
-/** `yoal nodes enrol` (HA Wave 5): a join token that carries the roles it allows. */
+/** The `yoal nodes enrol` text: the token, its roles and the one line to run, plus the zone warning (D302). */
+export function formatEnrol(
+	origin: string,
+	result: { token: string; expiresAt: string; roles: string[]; fleetHa: boolean },
+	name: string | null,
+	zone: string | null,
+): { out: string; warning: string | null } {
+	const out = [
+		`Join token (single use, until ${result.expiresAt}): ${result.token}`,
+		`Allowed roles: ${result.roles.length > 0 ? result.roles.join(', ') : 'none (the node joins as compute, data)'}`,
+		'Save the token to a file on the new machine, then run:',
+		`  ${enrolCommandLine(origin, name, result.roles, zone)}`,
+	].join('\n');
+	const warning =
+		result.fleetHa && !zone
+			? 'Warning: no --zone, so this node lands in zone "default". HA needs members in at least two zones: pass --zone <zone>, or move it later with yoal nodes set <node> --zone <zone>.'
+			: null;
+	return { out, warning };
+}
+
+/** `--zone`, checked as the control plane checks it; null when absent or blank. */
+export function parseEnrolZone(raw: string | undefined): string | null {
+	const zone = raw?.trim() || null;
+	if (zone !== null && (zone.length > 32 || !ZONE.test(zone)))
+		throw new UsageError('--zone is 1–32 lowercase letters, digits and single hyphens.');
+	return zone;
+}
+
+/** `yoal nodes enrol` (HA Wave 5; D302): a join token that carries the roles it allows. */
 async function enrolCommand(args: ParsedArgs): Promise<void> {
 	if (args.positionals.length > 1) throw new UsageError(enrolUsage);
 	const raw = args.string('roles');
 	const roles = raw === undefined ? [] : [...new Set(raw.split(',').map((role) => role.trim()).filter(Boolean))];
 	if (raw !== undefined && (roles.length === 0 || roles.some((role) => !NODE_ROLES.includes(role))))
 		throw new UsageError(`--roles must be a comma-separated list of ${NODE_ROLES.join(', ')}.`);
+	const zone = parseEnrolZone(args.string('zone'));
 	const name = args.string('name') ?? null;
 	const client = await authenticatedClient();
 	const result = await client.createJoinToken({ ...(name ? { name } : {}), ...(roles.length > 0 ? { roles } : {}) });
+	const { out, warning } = formatEnrol(client.baseUrl, result, name, zone);
 	if (args.boolean('json')) {
-		printJson(result);
+		printJson({ ...result, zone, command: enrolCommandLine(client.baseUrl, name, result.roles, zone) });
+		if (warning) console.error(warning);
 		return;
 	}
-	console.log(
-		[
-			`Join token (single use, until ${result.expiresAt}): ${result.token}`,
-			`Allowed roles: ${result.roles.length > 0 ? result.roles.join(', ') : 'none (the node joins as compute, data)'}`,
-			'Save the token to a file on the new machine, then run:',
-			`  ${enrolCommandLine(client.baseUrl, name, roles)}`,
-		].join('\n'),
-	);
+	console.log(out);
+	if (warning) console.error(`\n${warning}`);
 }
 
 const usage = `Usage: yoal nodes <action> [options]
@@ -92,8 +123,9 @@ Actions:
                                      A region change is refused while the node holds database
                                      members or spread: region copies, or a region promotion is
                                      open; --force overrides that (platform admin, audited)
-  enrol [--name <name>] [--roles <role,...>]
+  enrol [--name <name>] [--zone <zone>] [--roles <role,...>]
                                      A single-use join token, and the node.sh line to run with it
+                                     (with --zone and --roles; HA fleets default to ingress,compute,data)
   update <node>                      Install the control plane's release on one node (id or name)
   rollout plan [options]             Show the waves a fleet update would run now
   rollout start [options] [--yes] [--wait]
@@ -104,7 +136,7 @@ Actions:
                                      Continue a paused rollout: retry its failed nodes, or leave them
   rollout cancel <id>                Stop further waves; nodes already installing finish on their own
 
-Rollout options (unset ones come from Settings → Clustering → Node updates):
+Rollout options (unset ones come from Platform → Clustering → Node updates):
   --strategy <s>       availability (default: canary, then waves that keep every redundant group up),
                        rolling (--batch nodes at a time) or parallel (every node at once)
   --batch <n>          Nodes per wave for rolling (1-${ROLLOUT_LIMITS.maxBatchSize})

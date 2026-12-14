@@ -17,6 +17,7 @@ import {
 	type nodes as nodesTable,
 } from '@yoal/db';
 import {
+	HA_WORKER_ROLES,
 	compareSemver,
 	parseSemver,
 	nodeHardwareSchema,
@@ -85,7 +86,7 @@ const JOIN_TTL_MS = 60 * 60 * 1000;
 
 /**
  * An agent is offline after 30 s without a heartbeat (DESIGN §9). The alert delay is a platform
- * policy (`nodeAlertMinutes`, Settings → Policies).
+ * policy (`nodeAlertMinutes`, Alerts → System alerts).
  */
 export const OFFLINE_AFTER_MS = 30_000;
 
@@ -415,13 +416,23 @@ export class NodeService {
 	/**
 	 * `roles` are the roles a join with this token may ask for (HA Wave 5): `node.sh --roles` may
 	 * request a subset and is refused for more. Without them the token allows none and the node joins
-	 * with the defaults its mode implies, so a leaked token cannot make a node an ingress.
+	 * with the defaults its mode implies, so a leaked token cannot make a node an ingress. Once the
+	 * fleet is HA (`fleetHa`, D302) a token without roles allows `ingress,compute,data` instead and a
+	 * worker joining with no `--roles` takes them; explicit roles always win. `fleetHa` comes back so
+	 * a caller can warn about a join line without `--zone`.
 	 */
-	createJoinToken(principal: Principal, nodeName?: string, options: { roles?: NodeRole[] } = {}): { token: string; expiresAt: string; roles: NodeRole[] } {
+	createJoinToken(
+		principal: Principal,
+		nodeName?: string,
+		options: { roles?: NodeRole[] } = {},
+	): { token: string; expiresAt: string; roles: NodeRole[]; fleetHa: boolean } {
 		this.assertPlatformAdmin(principal);
-		const roles = options.roles === undefined ? [] : [...new Set(options.roles)];
-		if (roles.some((role) => !nodeRoleSchema.safeParse(role).success))
+		const fleetHa = this.fleetHa();
+		const explicit = options.roles === undefined ? [] : [...new Set(options.roles)];
+		if (explicit.some((role) => !nodeRoleSchema.safeParse(role).success))
 			throw new ValidationError('Invalid roles: use ingress, control, compute, data or build.');
+		// The first machine becomes the edge with every role; the HA default is for later workers.
+		const roles: NodeRole[] = explicit.length === 0 && fleetHa && this.#hasEdge() ? [...HA_WORKER_ROLES] : explicit;
 		const token = randomToken(32);
 		const now = this.ctx.now();
 		const expiresAt = now + JOIN_TTL_MS;
@@ -460,7 +471,7 @@ export class NodeService {
 			href: '/nodes',
 			cancellable: true,
 		});
-		return { token, expiresAt: new Date(expiresAt).toISOString(), roles };
+		return { token, expiresAt: new Date(expiresAt).toISOString(), roles, fleetHa };
 	}
 
 	/** Cancel on a `node-join` activity withdraws its join command (D315). */
@@ -489,6 +500,20 @@ export class NodeService {
 			result: 'ok',
 		});
 		this.ctx.inbox?.activities.update('node-join', tokenId, { status: 'cancelled', message: 'The join command was withdrawn.' });
+	}
+
+	/**
+	 * D302: whether new workers default to `ingress,compute,data`. True once the Workloads plane is
+	 * `ha`/`ha-dr`, or while `YOAL_FEATURE_INGRESS_SET` is on (an `install.sh --profile ha` control
+	 * plane before its first `ha init`: the joins come first, and preflight counts ingress nodes).
+	 */
+	fleetHa(): boolean {
+		const workloads = this.ctx.cluster.get().ha.planes.workloads;
+		return workloads === 'ha' || workloads === 'ha-dr' || featureEnabled(this.ctx.config, 'INGRESS_SET');
+	}
+
+	#hasEdge(): boolean {
+		return (this.ctx.sqlite.query<{ n: number }, []>("SELECT count(*) AS n FROM nodes WHERE mode = 'edge'").get()?.n ?? 0) > 0;
 	}
 
 	/**
@@ -523,9 +548,9 @@ export class NodeService {
 			.get(tokenHash);
 		if (!join || join.usedAt || join.expiresAt < this.ctx.now())
 			throw new UnauthorizedError('Invalid or expired join token.');
+		const allowed = parseJson<string[]>(join.rolesJson, []);
 		// The token says which roles a join may take; asking for more is refused before anything is spent.
 		if (input.roles !== undefined && input.roles.every((role) => nodeRoleSchema.safeParse(role).success)) {
-			const allowed = parseJson<string[]>(join.rolesJson, []);
 			const extra = [...new Set(input.roles)].filter((role) => !allowed.includes(role));
 			if (extra.length > 0)
 				throw new CoreError(
@@ -563,6 +588,14 @@ export class NodeService {
 					? { success: true as const, data: input.roles }
 					: null;
 		if (input.roles !== undefined && !roles) throw new ValidationError('Invalid roles: use ingress, control, compute, data or build.');
+		// D302: in an HA fleet a worker joining without `--roles` takes the token's roles, or
+		// `ingress,compute,data` when the token names none. Other fleets keep the mode's defaults.
+		const tokenRoles = allowed.filter((role): role is NodeRole => nodeRoleSchema.safeParse(role).success);
+		const haDefault =
+			input.roles === undefined && mode === 'worker' && this.fleetHa()
+				? { success: true as const, data: tokenRoles.length > 0 ? tokenRoles : [...HA_WORKER_ROLES] }
+				: null;
+		const storedRoles = roles ?? haDefault;
 		// A zone belongs to one region: a new node in a zone other nodes use joins their region.
 		const zoneRegion = zone
 			? (this.ctx.sqlite
@@ -603,14 +636,14 @@ export class NodeService {
 				],
 			);
 			if (zone) this.ctx.sqlite.run('UPDATE nodes SET zone = ?, region = ? WHERE id = ?', [zone.data, zoneRegion, nodeId]);
-			if (roles) this.ctx.sqlite.run('UPDATE nodes SET roles_json = ? WHERE id = ?', [JSON.stringify([...new Set(roles.data)]), nodeId]);
+			if (storedRoles) this.ctx.sqlite.run('UPDATE nodes SET roles_json = ? WHERE id = ?', [JSON.stringify([...new Set(storedRoles.data)]), nodeId]);
 			this.ctx.sqlite.run('UPDATE node_join_tokens SET used_at = ?, used_by_node_id = ? WHERE id = ?', [now, nodeId, join.id]);
 		})();
 		this.ctx.audit.record({
 			action: 'node.join',
 			resource: 'node',
 			resourceId: nodeId,
-			args: { name: input.name, mode, ...(zone ? { zone: zone.data } : {}), ...(roles ? { roles: roles.data } : {}) },
+			args: { name: input.name, mode, ...(zone ? { zone: zone.data } : {}), ...(storedRoles ? { roles: storedRoles.data } : {}) },
 			result: 'ok',
 		});
 		this.ctx.inbox?.activities.update('node-join', join.id, {
@@ -970,7 +1003,7 @@ export class NodeService {
 		this.assertPlatformAdmin(principal);
 		if (this.ctx.config.edgeNodeId)
 			throw new ConflictError(
-				'The edge is pinned to a node in Settings → Server → Platform (YOAL_EDGE_NODE_ID). Clear it there first.',
+				'The edge is pinned to a node in Platform → Environment → Values → Platform (YOAL_EDGE_NODE_ID). Clear it there first.',
 			);
 		const target = this.ctx.db.select().from(nodes).where(eq(nodes.id, nodeId)).get();
 		if (!target) throw new NotFoundError('Node');

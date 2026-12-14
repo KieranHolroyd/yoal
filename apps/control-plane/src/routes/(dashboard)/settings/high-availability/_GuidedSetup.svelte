@@ -415,6 +415,7 @@
 										value={steering?.value ?? null}
 										recommended={steering?.default ?? null}
 										available={setup.steeringAvailable}
+										balancer={setup.balancer}
 										rows={rows.traffic}
 										disabled={stale}
 										onselect={(id) => answer('steering', id)}

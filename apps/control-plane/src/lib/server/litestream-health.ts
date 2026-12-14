@@ -1,5 +1,5 @@
 /**
- * Reading the platform database's Litestream replica for Settings → Backups.
+ * Reading the platform database's Litestream replica for Platform → Platform backups.
  *
  * A host replicates with one of two lineages (scripts/release/litestream-lineage.ts): the 0.3
  * binary with `/etc/yoal/litestream.yml`, or the release's own 0.5 binary with

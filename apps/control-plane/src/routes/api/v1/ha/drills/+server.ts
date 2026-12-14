@@ -8,7 +8,7 @@ import { requirePrincipal } from '#lib/server/principal.js';
 /**
  * Node offline drills (D235, docs/CLUSTERING.md §12.7). `GET` lists the running drill, recent ones
  * and which nodes may be drilled; `POST` starts one, on a random eligible node unless `node` names
- * one. `yoal ha drill node-offline` and Settings → High availability both call these.
+ * one. `yoal ha drill node-offline` and Platform → High availability both call these.
  */
 export const GET: RequestHandler = (event) =>
 	route(() => {

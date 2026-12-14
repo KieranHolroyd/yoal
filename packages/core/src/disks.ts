@@ -88,7 +88,7 @@ export interface StoragePlan {
 /**
  * Disks and default storage (docs/STORAGE.md, D169).
  *
- * A disk is a mounted filesystem on one node; each is `fast` or `bulk`. Settings → Storage holds
+ * A disk is a mounted filesystem on one node; each is `fast` or `bulk`. Platform → Disks holds
  * one default target per kind of service (`system`, `fast` or `bulk`), and every create path asks
  * `prepare()` → placement → `pick()`. A tier that cannot hold the resource is a refusal; Yoal
  * never swaps in another tier or the system disk, and nothing already placed moves.
@@ -372,7 +372,7 @@ export class DiskService {
 		if (row.status === 'removing') return { ok: true, unmounting: true };
 		const share = this.shareOf(row.id);
 		if (share && !opts.viaShare)
-			throw new ConflictError(`"${row.name}" is the network share "${share}". Unmount it under Settings → Network shares.`);
+			throw new ConflictError(`"${row.name}" is the network share "${share}". Unmount it under Platform → Network shares.`);
 		const holds = this.holds(row);
 		if (holds.length > 0)
 			throw new ConflictError(`"${row.name}" still holds ${holds.join(', ')}. Move or delete them first.`);
@@ -557,12 +557,12 @@ export class DiskService {
 		if (pinnedNode && !kept.some((candidate) => candidate.id === pinnedNode)) {
 			const name = input.candidates.find((candidate) => candidate.id === pinnedNode)?.name ?? pinnedNode;
 			throw new ConflictError(
-				`${name} cannot hold this on ${how}: ${this.tierProblem(tier, pinnedNode, input.storageMb) ?? 'not available'}. Add a ${tier} disk on that node under Settings → Storage, or pick other storage.`,
+				`${name} cannot hold this on ${how}: ${this.tierProblem(tier, pinnedNode, input.storageMb) ?? 'not available'}. Add a ${tier} disk on that node under Platform → Disks, or pick other storage.`,
 			);
 		}
 		if (kept.length === 0)
 			throw new ConflictError(
-				`No node can hold this on ${how} (${reasons.join('; ') || `there are no ${tier} disks`}). Add a ${tier} disk under Settings → Storage, or pick other storage.`,
+				`No node can hold this on ${how} (${reasons.join('; ') || `there are no ${tier} disks`}). Add a ${tier} disk under Platform → Disks, or pick other storage.`,
 			);
 		return { plan, requested: input.requested, candidates: kept };
 	}
@@ -1234,7 +1234,7 @@ export function diskCandidates(input: {
 	// Mounted filesystems at usable paths (local disks, assembled arrays, ZFS datasets).
 	for (const mount of inventory.mounts) {
 		if (takenSources.has(mount.sourceKey) || takenPaths.has(mount.mountPath)) continue;
-		// Share mounts belong to Settings → Network shares, which turns them into disks itself.
+		// Share mounts belong to Platform → Network shares, which turns them into disks itself.
 		if (mount.mountPath.startsWith(`${SHARE_MOUNT_ROOT}/`)) continue;
 		const device = mount.device ? byName.get(mount.device.replace(/^\/dev\//, '')) : undefined;
 		const fs = mount.fsType.toLowerCase();

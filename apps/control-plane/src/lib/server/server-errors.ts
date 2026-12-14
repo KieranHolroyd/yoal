@@ -4,7 +4,7 @@ import type { ServerErrorSource } from '@yoal/contracts';
 import type { ServerErrorCapture } from '@yoal/core';
 
 /**
- * The control plane's side of Settings → Server errors (docs/SERVER-ERRORS.md, D171).
+ * The control plane's side of Errors → Server errors (docs/SERVER-ERRORS.md, D171).
  *
  * `hooks.server.ts` runs every request inside `withErrorContext`, so code that has no `event`
  * (the REST API's `errorResponse`) can still attribute an error to its request. A request that

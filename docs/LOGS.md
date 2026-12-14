@@ -48,7 +48,7 @@ Five ideas carry the design:
 
 Without ClickHouse, the Explorer still runs, in a smaller "lite" mode over SQLite: scope, time range, built-in
 filters, text search, histogram, `| stats count() by bin()`, live tail and context. Facets on parsed fields, regex,
-patterns, most stats, Compare and Why? need ClickHouse, and the UI says so with a link to Settings → Telemetry. This keeps D101's "optional and fail-open" promise.
+patterns, most stats, Compare and Why? need ClickHouse, and the UI says so with a link to Platform → Telemetry & metrics. This keeps D101's "optional and fail-open" promise.
 
 ---
 
@@ -525,7 +525,7 @@ with the query, scopes and window filled in, and the Explorer toolbar has **Crea
 ### 10.1 Retention tiers (D251)
 
 Settings live in `log_settings` (`packages/core/src/log-settings.ts`) with platform → org → project inheritance, and
-are edited in **Settings → Logs** or `/api/v1/logs/settings`.
+are edited in **Settings → Log retention & rules** or `/api/v1/logs/settings`.
 
 | Tier | Store | Default | Configurable |
 |---|---|---|---|
@@ -700,7 +700,7 @@ The old LP numbers are kept here because code comments cite them.
 - **Two capability tiers.** Lite mode versus ClickHouse mode doubles the test matrix. Mitigation: one AST with typed
   `needs_clickhouse` errors, and contract tests that run the same query suite against both compilers.
 - **ClickHouse memory.** Merges on wide `Map` columns under 768 MiB (S1). Mitigation: promote hot keys, and lower
-  `max_bytes_to_merge_at_max_space_in_pool` if needed. Settings → Telemetry already lets the owner raise the cap.
+  `max_bytes_to_merge_at_max_space_in_pool` if needed. Platform → Telemetry & metrics already lets the owner raise the cap.
 - **State DB load** from log volume (S2, not yet run). Mitigation: a `logs.db` split.
 - **Redaction misses.** No detector is complete. Document it as defence in depth, never as a guarantee, and keep
   "Purge lines matching…" as an admin action across both stores.
@@ -711,7 +711,7 @@ The old LP numbers are kept here because code comments cite them.
 **Decided (Kieran, 2026-11-25)**
 
 1. **ClickHouse stays optional.** Without it the Explorer runs in lite mode over SQLite, and `/logs` shows a banner
-   linking to Settings → Telemetry. No install is nudged by node count.
+   linking to Platform → Telemetry & metrics. No install is nudged by node count.
 2. **Platform logs are for platform admins only** (D247). Org owners do not see them, even for nodes that run only
    their org's workloads.
 3. **Edge 2xx sampling defaults to 10%** (D248). Every non-2xx response is always shipped, and 100% per site is a

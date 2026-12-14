@@ -9,7 +9,7 @@ import {
 } from './features.ts';
 
 /**
- * Settings → System (docs/OPS.md §4.3): every on/off setting in the control plane's
+ * Platform → Environment → Switches (docs/OPS.md §4.3): every on/off setting in the control plane's
  * `/etc/yoal/yoal.env`, shown as a toggle. That is each `YOAL_FEATURE_<NAME>` flag (§2.5) plus the
  * boolean core settings below. Saving goes through the same root helper as every other platform
  * setting (`configure`, section `system`), which writes `0`/`1`, restarts the control plane and
@@ -95,7 +95,7 @@ const CORE_TOGGLES: readonly (SystemToggle & { key: SystemCoreKey })[] = [
 		key: 'YOAL_ASSISTANT_DISABLED',
 		label: 'Turn the assistant off',
 		area: 'agents',
-		description: 'Hides the dashboard assistant for everyone, even when a model is configured under Settings → Assistant.',
+		description: 'Hides the dashboard assistant for everyone, even when a model is configured under Platform → Assistant.',
 		default: false,
 		optIn: false,
 		risky: null,

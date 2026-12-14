@@ -66,6 +66,7 @@ export function projectSubnav(data: ProjectSubnavData, url: RouteUrl): Subnav {
 		depth: 1,
 		title: data.project.name,
 		icon: FolderKanbanIcon,
+		pin: { id: projectSubnavKey(data.project.slug), label: data.project.name, href: base },
 		back: { href: resolve('/(dashboard)/projects'), label: 'Projects' },
 		active: readProjectTab(url.searchParams.get('tab')),
 		groups: [

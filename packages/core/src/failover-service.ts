@@ -1441,7 +1441,7 @@ export interface FailoverLoopOptions {
 }
 
 /**
- * Run the controller: tick, then wait `intervalMs()` (re-read every time, so a Settings →
+ * Run the controller: tick, then wait `intervalMs()` (re-read every time, so a Platform →
  * Clustering change applies on the next tick) and tick again. Ticks never overlap. Returns a stop
  * function that also releases the lease, so a clean shutdown hands over without waiting a TTL.
  */

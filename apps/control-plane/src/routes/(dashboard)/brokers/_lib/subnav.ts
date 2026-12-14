@@ -26,6 +26,7 @@ export function brokerSubnav(
 		title: broker.name,
 		mono: true,
 		icon: InboxIcon,
+		pin: { id: brokerSubnavKey(broker.name), label: broker.name, href: base },
 		back: { href: resolve('/(dashboard)/brokers'), label: 'Queues' },
 		active: route ?? readTab(url.searchParams.get('tab'), BROKER_TABS, BROKER_DEFAULT_TAB),
 		target: 'service.tab',

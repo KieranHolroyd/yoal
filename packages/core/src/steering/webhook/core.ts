@@ -22,7 +22,7 @@ export interface SealedWebhookSettings {
 	secretSealed: string;
 }
 
-/** Store a sealed webhook configuration. For the future Settings → High availability surface. */
+/** Store a sealed webhook configuration. For the future Platform → High availability surface. */
 export function setWebhookSettings(
 	ctx: Pick<CoreContext, 'secrets' | 'sqlite' | 'now'>,
 	input: { url: string; secret: string; allowHosts?: string[]; allowPrivateNetwork?: boolean },

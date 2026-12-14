@@ -242,7 +242,7 @@
 <div class="space-y-6">
 	<PageHeader
 		target="page.databases"
-		eyebrow="Workloads"
+		eyebrow="Data & services"
 		title="Databases"
 		description="Managed PostgreSQL, MySQL, MariaDB, MongoDB, Valkey and Redis that run next to your apps. Attach a database to a process or container project and it receives a connection URL at start-up."
 	>

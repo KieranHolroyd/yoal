@@ -19,7 +19,7 @@ There are two ways to opt in, and both write the same setting:
 
 1. **The setup wizard**, on the last step. A checkbox labelled "Send anonymous usage data", with a
    link to Settings, is unticked. Saving the step records the choice.
-2. **Settings → Usage analytics**, for anyone who skipped it or wants to change their mind.
+2. **Platform → Usage reporting**, for anyone who skipped it or wants to change their mind.
 
 Either way the page shows the exact JSON body of the next ping before it is sent, built from the
 install's current state. Turning the setting off stops sending immediately; the next maintenance
@@ -122,7 +122,7 @@ The default is `https://yoal-analytics-engine.kierancloud.dev/api/v1/ping`.
 
 - `YOAL_USAGE_ANALYTICS_ENDPOINT` on the control plane pins another endpoint and wins over the
   dashboard field. Use it when a host should never talk to the default collector.
-- Settings → Usage analytics can set a different endpoint for one install without editing files.
+- Platform → Usage reporting can set a different endpoint for one install without editing files.
 - An endpoint must be an absolute `http(s)` URL with no credentials. `http://` is accepted so a
   collector on a private network works; the page warns that it is unencrypted.
 
@@ -190,7 +190,7 @@ every variable and the deployment shape on Yoal.
 
 ## Verifying it
 
-- **Settings → Usage analytics → Send one ping now** sends a single ping and reports the result.
+- **Platform → Usage reporting → Send one ping now** sends a single ping and reports the result.
 - The raw JSON panel on the same page is the body that would be sent; it is built live from the
   database.
 - The audit log records each send, and the collector's dashboard (or `GET /api/v1/stats` with the

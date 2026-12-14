@@ -34,7 +34,7 @@ A region change is refused while the node holds a database primary or replica, o
 
 ## Spread copies across regions
 
-`spread: region` never puts two copies of an app in one region, and so never two in one zone. Set it in the same places as the zone spread: `replicas.spread` in **Settings → Clustering** for every app, or a project's `placementSpec` (see [multi-node replicas](/self-hosting/clustering#multi-node-replicas)). An app with more copies than regions is refused, and the refusal names the region that already holds a copy.
+`spread: region` never puts two copies of an app in one region, and so never two in one zone. Set it in the same places as the zone spread: `replicas.spread` in **Platform → Clustering** for every app, or a project's `placementSpec` (see [multi-node replicas](/self-hosting/clustering#multi-node-replicas)). An app with more copies than regions is refused, and the refusal names the region that already holds a copy.
 
 ## Keep a database standby in another region
 
@@ -112,7 +112,7 @@ Each database is checked again when its turn comes, whichever control plane runs
 
 When a database's promotion finishes, the region it left becomes its standby region, so a promotion back plans it first. The HA preflight then asks for a replica in that region: rebuild one once the region is back with `yoal db replicas add`.
 
-The command returns once the control plane is promoted and the first database has started. The rest continues on its own as each database finishes; follow it with `yoal ha region` or on **Settings → High availability**. A step that fails stops the promotion and names the step and the reason; nothing is rolled back. Fix the cause and run `yoal ha region promote ukwest` again for a new plan: finished steps are not repeated, because each database is already in the region.
+The command returns once the control plane is promoted and the first database has started. The rest continues on its own as each database finishes; follow it with `yoal ha region` or on **Platform → High availability**. A step that fails stops the promotion and names the step and the reason; nothing is rolled back. Fix the cause and run `yoal ha region promote ukwest` again for a new plan: finished steps are not repeated, because each database is already in the region.
 
 If the control plane running the promotion dies, another control plane in the region resumes it about a minute later, and no step runs twice. You can also resume it yourself by running the confirm command again with the same hash.
 
@@ -125,7 +125,7 @@ yoal ha region        # each region's zones, nodes and databases, and the last p
 yoal ha status        # the same, under the failover controller
 ```
 
-**Settings → High availability** shows a **Regions** card with the same table and the steps of the open or last promotion; `GET /api/v1/ha/regions` returns the same data. The HA preflight includes a `regions` check. It fails when a zone names two regions or when a database's standby region holds no replica, and warns when a standby replica lags more than 30 seconds or ingress spans regions without `dns-failover` or `webhook` steering. For the `ha-dr` profile it also fails when no online data node is outside the active region, and warns when no control-plane standby is outside it or no database has a standby region.
+**Platform → High availability** shows a **Regions** card with the same table and the steps of the open or last promotion; `GET /api/v1/ha/regions` returns the same data. The HA preflight includes a `regions` check. It fails when a zone names two regions or when a database's standby region holds no replica, and warns when a standby replica lags more than 30 seconds or ingress spans regions without `dns-failover` or `webhook` steering. For the `ha-dr` profile it also fails when no online data node is outside the active region, and warns when no control-plane standby is outside it or no database has a standby region.
 
 > [!NOTE]
 > Not available yet: setting a node's region when it joins. Set it with `yoal nodes set` or in **Nodes** after the node joins.

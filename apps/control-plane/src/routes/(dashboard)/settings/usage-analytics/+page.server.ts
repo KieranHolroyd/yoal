@@ -5,7 +5,7 @@ import { requireOwnerPage } from '../_platform.server.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Settings → Usage analytics (docs/USAGE-ANALYTICS.md, D211).
+ * Platform → Usage reporting (docs/USAGE-ANALYTICS.md, D211).
  *
  * Off by default. The page shows the exact ping before it is sent, because the collector and the
  * wire format are open source: an operator should never have to trust a description of what leaves

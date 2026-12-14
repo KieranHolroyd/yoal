@@ -10,7 +10,7 @@
 	import { inbox } from '#lib/inbox/store.svelte.js';
 
 	/**
-	 * Settings → Storage → Disk pools (docs/POOLFS.md §7, D268). Only rendered while the
+	 * Platform → Disks → Disk pools (docs/POOLFS.md §7, D268). Only rendered while the
 	 * `DISK_POOLS` flag is on; the page passes `null` otherwise and shows nothing.
 	 */
 	let { overview, disks }: { overview: PoolOverview; disks: DiskView[] } = $props();

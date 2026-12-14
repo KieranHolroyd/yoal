@@ -107,7 +107,7 @@
 	}
 </script>
 
-<svelte:head><title>Logs · Settings · Yoal</title></svelte:head>
+<svelte:head><title>Log retention & rules · Settings · Yoal</title></svelte:head>
 
 <SettingsHeader id="logs" />
 

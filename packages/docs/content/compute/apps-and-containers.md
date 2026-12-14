@@ -79,7 +79,7 @@ To change only the image and deploy it, run `yoal registry deploy <project> <ima
 
 ### Private images
 
-Add a login for the image's registry under **Settings → Container registries**, or with the CLI:
+Add a login for the image's registry under **Settings → Registry logins**, or with the CLI:
 
 ```sh
 echo "$GHCR_TOKEN" | yoal registry credentials add ghcr ghcr.io -u my-org --password-stdin
@@ -89,7 +89,7 @@ There is one credential per registry host per organisation; use `docker.io` for 
 
 ### The platform registry
 
-A platform admin can run a registry for the whole install (Settings → Container registries → **Turn on**). Its host is `registry.<your content domain>` by default. Push to it with your Yoal API key:
+A platform admin can run a registry for the whole install (Settings → Registry logins → **Turn on**). Its host is `registry.<your content domain>` by default. Push to it with your Yoal API key:
 
 ```sh
 yoal registry login                      # docker login with this profile's API key
@@ -146,7 +146,7 @@ steps:
 
 #### Mirrors, signatures and scans
 
-A platform admin can also turn on, under Settings → Container registries:
+A platform admin can also turn on, under Settings → Registry logins:
 
 - **Mirrors** for Docker Hub, GHCR and Quay. Nodes then pull those images through the registry (and straight from upstream if it is down), which avoids Docker Hub's pull limits.
 - **Signatures.** Add your cosign public key. With `enforce`, a deploy of an image from the platform registry is refused unless its digest is signed by a trusted key; `warn` only logs.
@@ -472,7 +472,7 @@ databases:
 | Key | What it does | Needs |
 | --- | --- | --- |
 | `cluster.requires` | Fails the plan unless the **online** nodes span at least `zones` zones, and at least `ingressNodes` have the ingress role and `dataNodes` the data role. Nothing is provisioned: the plan names the shortfall and the nodes it did not count | A platform admin role |
-| `cluster.steering` | Sets the cluster's steering `driver`, `stacked` drivers and the ingress `drainSeconds`, the same settings as **Settings → High availability** and `yoal ha init`. Whichever writes last wins, and the plan shows the change from the current value | A platform admin signed in to the dashboard, so the CLI and API keys cannot change it. A driver other than `direct` does nothing until `YOAL_FEATURE_STEERING` is on, and the plan warns about that |
+| `cluster.steering` | Sets the cluster's steering `driver`, `stacked` drivers and the ingress `drainSeconds`, the same settings as **Platform → High availability** and `yoal ha init`. Whichever writes last wins, and the plan shows the change from the current value | A platform admin signed in to the dashboard, so the CLI and API keys cannot change it. A driver other than `direct` does nothing until `YOAL_FEATURE_STEERING` is on, and the plan warns about that |
 | `readinessPath` | The path that gates traffic to a copy; `healthPath` stays the liveness check | `YOAL_FEATURE_RELEASE_PHASE` |
 | `release` | A command run once per release, before the first copy rolls; a failure stops the deploy | `YOAL_FEATURE_RELEASE_PHASE` |
 | `rollout` | `canary` copies roll first and are judged for `soakSeconds`; `maxUnavailable` limits how many copies are down at once | `YOAL_FEATURE_RELEASE_PHASE` |

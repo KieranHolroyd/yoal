@@ -61,7 +61,7 @@ Creates a storage instance. With `--project`, the project is attached right away
 | `--memory <size>` | Memory limit in MB, or with a unit: `512M`, `1G`. Default `512M`. |
 | `--cpus <n>` | CPU limit, for example `1` or `0.5`. Default `1`. |
 | `--storage <size>` | Storage budget for alerts and the usage gauge, in MB or with a unit. Default `10G`. |
-| `--disk <where>` | `system`, `fast`, `bulk` or a disk name. Default: the setting in **Settings → Storage**. |
+| `--disk <where>` | `system`, `fast`, `bulk` or a disk name. Default: the setting in **Platform → Disks**. |
 | `--version <version>` | RustFS version. The server checks it. |
 
 ```sh
@@ -658,7 +658,7 @@ Creates a broker. With `--project`, it is placed on the project's node and attac
 | `--memory <size>` | Memory limit, for example `256M` or `1G`. Default `256M`. |
 | `--cpus <n>` | CPU limit. Default `0.5`. |
 | `--storage <size>` | Cap on the persistent message store. Default `2G`. |
-| `--disk <where>` | `system`, `fast`, `bulk` or a disk name. Default: the setting in **Settings → Storage**. `--volume` is an older name for this flag. |
+| `--disk <where>` | `system`, `fast`, `bulk` or a disk name. Default: the setting in **Platform → Disks**. `--volume` is an older name for this flag. |
 
 ```sh
 yoal broker create jobs --project api

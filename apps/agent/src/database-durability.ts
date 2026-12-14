@@ -36,6 +36,11 @@ export interface DatabaseDurabilityRunnerOptions {
 	/** How long the target gets to replay the barrier before the result is a failure. */
 	barrierWaitMs?: number;
 	pollMs?: number;
+	/**
+	 * The heartbeat's member probe. The agent passes a cache that reuses the member machine's
+	 * probe when it is recent (HA-FAST H42, D305); the default probes through the helper.
+	 */
+	memberStatus?: HelperApi['memberStatus'];
 }
 
 export class DatabaseDurabilityRunner {
@@ -49,6 +54,7 @@ export class DatabaseDurabilityRunner {
 	private readonly sleep: (ms: number) => Promise<void>;
 	private readonly barrierWaitMs: number;
 	private readonly pollMs: number;
+	private readonly memberStatus: HelperApi['memberStatus'];
 	private readonly syncResults = new Map<string, DatabaseSyncResult>();
 	private readonly switchoverResults = new Map<string, DatabaseSwitchoverResult>();
 	private readonly appliedSync = new Set<string>();
@@ -67,6 +73,7 @@ export class DatabaseDurabilityRunner {
 		this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
 		this.barrierWaitMs = options.barrierWaitMs ?? 5_000;
 		this.pollMs = options.pollMs ?? 100;
+		this.memberStatus = options.memberStatus ?? ((id) => this.helper.memberStatus(id));
 	}
 
 	async runOnce(state: DesiredState, signal: AbortSignal): Promise<void> {
@@ -93,7 +100,7 @@ export class DatabaseDurabilityRunner {
 			const workload = workloadForMember(state, desired.databaseId);
 			if (!workload) continue;
 			try {
-				const status = await this.helper.memberStatus(workload);
+				const status = await this.memberStatus(workload);
 				// Never synthesise a role: a member still in recovery is a replica; a primary that
 				// carries the leaky read-only flag is fenced for writes (W10 review major 14).
 				const role = status.inRecovery

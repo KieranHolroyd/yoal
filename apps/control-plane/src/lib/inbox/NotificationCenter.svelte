@@ -109,7 +109,7 @@
 						<Button
 							variant="ghost"
 							size="icon-xs"
-							href="/notifications/preferences"
+							href="/settings/notification-preferences"
 							onclick={close}
 							title="Notification settings"
 						>

@@ -1,7 +1,7 @@
 import type { AssistantStatus } from '@yoal/contracts';
 
 /**
- * Settings → Assistant (docs/ASSISTANT.md). The assistant is optional and off until an owner
+ * Platform → Assistant (docs/ASSISTANT.md). The assistant is optional and off until an owner
  * configures an OpenAI-compatible or local LLM provider. Values come from the process environment,
  * which in production is `/etc/yoal/yoal.env` (written by `yoal-platform-config`) and in
  * development is `.data/platform-settings.json`.
@@ -199,7 +199,7 @@ export async function probeLocalModels(
 }
 
 /**
- * Validate a provider by listing its models. This is the Settings → Assistant "Test" button and
+ * Validate a provider by listing its models. This is the Platform → Assistant "Test" button and
  * the pre-save check, so a typo in the base URL or key fails before the control plane restarts.
  */
 export async function testProvider(

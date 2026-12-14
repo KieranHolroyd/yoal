@@ -240,7 +240,7 @@ export function memberChangeError(actorRole: Role, change: MemberChange, ownerCo
 			// would turn `member.role` into an org grant without anyone choosing a scope.
 			if (change.targetRole === 'guest')
 				return change.role === 'owner'
-					? 'Promoting a guest to owner needs an explicit org binding. Grant it from Settings → Access.'
+					? 'Promoting a guest to owner needs an explicit org binding. Grant it from Settings → Roles & access.'
 					: 'A guest has project-only access. Manage their projects from the project’s Access tab.';
 			if (change.role === 'guest')
 				return 'A guest role is created by a project invitation, not by changing an org member.';

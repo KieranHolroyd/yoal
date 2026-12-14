@@ -19,7 +19,7 @@
 	import Panel from '../../_lib/Panel.svelte';
 	import { formatBytes, formatDuration } from '../../_lib/format.js';
 	import ConfigProgress from '../ConfigProgress.svelte';
-	import SettingsHeader from '../_lib/SettingsHeader.svelte';
+	import TelemetryHeader from './_TelemetryHeader.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -108,9 +108,9 @@
 	}
 </script>
 
-<svelte:head><title>Telemetry · Settings · Yoal</title></svelte:head>
+<svelte:head><title>Telemetry store · Telemetry & metrics · Platform · Yoal</title></svelte:head>
 
-<SettingsHeader id="telemetry" />
+<TelemetryHeader tab="store" />
 
 <div class="space-y-6">
 	<ConfigProgress

@@ -127,12 +127,12 @@ Pages that show state a job changes refresh on that job's activity events instea
 `inbox.refreshOn(match, refresh)` calls `refresh` (debounced) whenever a matching activity changes,
 and returns an unsubscribe for an `$effect` (D315):
 
-- the nodes page and Settings → Updates' fleet section: `node-update`, `node-drain`, `node-join`
+- the nodes page and Platform → Updates' fleet section: `node-update`, `node-drain`, `node-join`
   and `node.rollout`;
-- Settings → Storage and Shares: `disk` and `pool`; Settings → Kubernetes: `kubernetes`;
+- Platform → Disks and Network shares: `disk` and `pool`; Platform → Kubernetes component: `kubernetes`;
 - the HA page's drill panels: `drill`; its machine setup: `node-join`;
 - the pipelines list and a repository's runs: `pipeline`;
-- Settings → Updates' run detail (phase, log): `self-update`. The host mirrors the updater's status
+- Platform → Updates' run detail (phase, log): `self-update`. The host mirrors the updater's status
   file into the activity every 2 s while it runs; when the control plane restarts mid-update, the
   stream's reconnect snapshot re-sends the activity, which re-reads the detail.
 
@@ -190,7 +190,7 @@ Adding a topic needs no migration; an unknown stored topic is shown with the `sy
 
 Channels are `inApp`, `push` (Web Push to the person's registered devices) and `email` (the
 platform mail transport, D238). Each topic has channel defaults; a person overrides them per topic
-at `/notifications/preferences`. Required topics keep `inApp` on whatever is sent. Quiet hours hold
+at Settings → Notification preferences (`/settings/notification-preferences`). Required topics keep `inApp` on whatever is sent. Quiet hours hold
 push and email (they still land in the bell); critical severity always goes through. "Desktop
 notifications" shows a system notification from an open dashboard tab when it is in the
 background. Channels the install cannot deliver (no VAPID keys, no mail route, no email on the
@@ -259,7 +259,7 @@ cannot call core directly. The host mirrors them:
 - A run started outside the dashboard (the CLI, an automatic update) gets its own activity.
 - When the activity finishes, `update.finished` goes to holders of `platform:updates` (except the
   actor, who gets their follower notification), and the update notices are recomputed.
-- Settings → Updates follows the activity for the run's lifecycle (start, end, "never started")
+- Platform → Updates follows the activity for the run's lifecycle (start, end, "never started")
   and reads `/settings/updates/status` only for the detail it draws (phase, method, log), every
   2 s while a run is in flight. The stream survives the control plane restarting (EventSource
   reconnects), and the page says it is reconnecting meanwhile.
@@ -287,7 +287,7 @@ the page's data once it ends; the person who asked is notified even if they left
 
 ## 7. Retention
 
-- Finished activities: `operationHistoryDays` (Settings → Retention & defaults); stale running
+- Finished activities: `operationHistoryDays` (Platform → Retention & defaults); stale running
   activities fail after 6 hours.
 - Notifications and their receipts: 30 days.
 - Notice dismissals: until the notice's version changes.

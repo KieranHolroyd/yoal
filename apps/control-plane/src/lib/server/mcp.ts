@@ -1119,7 +1119,7 @@ function buildServer(
 			title: 'Bind a role',
 			description:
 				'Grant a role to a user, group or service account at a scope, optionally expiring and with a reason. ' +
-				'Refuses platform bindings: those are a platform-admin grant written from Settings → Platform access. ' +
+				'Refuses platform bindings: those are a platform-admin grant written from Platform → Platform roles. ' +
 				'Use explain_access first when the caller needs to see the decision a binding would produce.',
 			inputSchema: z.object({
 				principalType: z.enum(['user', 'group', 'serviceAccount']).describe('What is being bound'),
@@ -1192,7 +1192,7 @@ function buildServer(
 			title: 'Unbind a role',
 			description:
 				'Remove a binding by id. The access it grants (and every permission it contributes) stops immediately. ' +
-				'Platform bindings are refused: a platform admin removes those from Settings → Platform access. Requires confirmation.',
+				'Platform bindings are refused: a platform admin removes those from Platform → Platform roles. Requires confirmation.',
 			inputSchema: z.object({
 				bindingId: z.string().min(1).describe('Binding id (bind_…) from who_can or the binding list'),
 			}),
@@ -1212,7 +1212,7 @@ function buildServer(
 					isError: true,
 					...text(
 						`Removing binding ${bindingId} needs your confirmation, which this MCP client can't show. ` +
-							`Ask the user to remove it in the Yoal dashboard (Settings → Access → Bindings).`,
+							`Ask the user to remove it in the Yoal dashboard (Settings → Roles & access → Bindings).`,
 					),
 				};
 			const key = `confirm_unbind_role:${bindingId}`;
@@ -2968,7 +2968,7 @@ function buildServer(
 		{
 			title: 'Create app volume',
 			description:
-				'Create a project-owned persistent volume with a size quota. `storage` picks where it lives: `system` (the node\'s system disk), `fast` or `bulk` disks, or one disk by name; omitted uses the app-volumes default from Settings → Storage. Disk admission reserves at most 90% of free space. Attach it with attach_volume.',
+				'Create a project-owned persistent volume with a size quota. `storage` picks where it lives: `system` (the node\'s system disk), `fast` or `bulk` disks, or one disk by name; omitted uses the app-volumes default from Platform → Disks. Disk admission reserves at most 90% of free space. Attach it with attach_volume.',
 			inputSchema: z.object({
 				project: z.string().describe('Project slug'),
 				name: z.string().min(3).max(40).describe('Volume name (slug rules)'),
@@ -3276,7 +3276,7 @@ function buildServer(
 		{
 			title: 'Create backup target',
 			description:
-				'Create a local directory, network share (a folder on a read-write SMB/NFS share from Settings → Network shares, kind "share") ' +
+				'Create a local directory, network share (a folder on a read-write SMB/NFS share from Platform → Network shares, kind "share") ' +
 				'or S3-compatible backup target (R2, RustFS, MinIO, Garage, Backblaze, Wasabi). ' +
 				'Credentials are sealed and never returned here; use the dashboard or API for the one-time reveal. ' +
 				'Test it with test_backup_target before relying on it.',
@@ -4647,7 +4647,7 @@ function buildServer(
 				'claimed route hosts, attachment Secrets and their keys, storage, memory), lints and repairs the result, and returns ' +
 				'`summary`, `yaml`, `objects`, `findings` (with `fixed` for automatic repairs), `assumptions`, `questions` and `ok`. ' +
 				'Pass existing YAML as `yaml` to change it instead of starting over. `dryRun: true` also validates it on the cluster ' +
-				'as the caller. Nothing is applied: use apply_k8s_config. Needs a model provider in Settings → Assistant; takes tens of seconds.',
+				'as the caller. Nothing is applied: use apply_k8s_config. Needs a model provider in Platform → Assistant; takes tens of seconds.',
 			inputSchema: kubernetesGenerateSchema.extend({ cluster: z.string().describe('Cluster name') }),
 			annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true },
 			scopeChallenge: requires('kubernetes:read'),
@@ -5801,7 +5801,7 @@ function buildServer(
 					...(schema.error ? { error: schema.error } : {}),
 					...(schema.installed
 						? {}
-						: { note: 'The telemetry store is not installed. Dashboards can still be created and edited; panels show data once a platform owner installs it in Settings → Telemetry.' }),
+						: { note: 'The telemetry store is not installed. Dashboards can still be created and edited; panels show data once a platform owner installs it in Platform → Telemetry & metrics.' }),
 					canUseSql: schema.canUseSql,
 					retention: schema.retention,
 					aggregations: { counter: ['sum', 'rate', 'avg', 'max', 'min', 'count'], gauge: ['avg', 'max', 'min', 'last'], derived: ['value'] },
@@ -6446,7 +6446,7 @@ function buildServer(
 					isError: true,
 					...text(
 						`Deleting SLO ${id} needs your confirmation, which this MCP client can't show. ` +
-							`Ask the user to delete it from the Yoal dashboard: ${core.ctx.config.platformOrigin}/settings/slo`,
+							`Ask the user to delete it from the Yoal dashboard: ${core.ctx.config.platformOrigin}/alerts/slo`,
 					),
 				};
 			const target = `${project}/${id}`;

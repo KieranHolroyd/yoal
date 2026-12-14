@@ -14,7 +14,7 @@ import { core } from '#lib/server/core.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Settings → Logs (docs/LOGS.md §10): retention, archive, ingest quotas and edge sampling for the
+ * Settings → Log retention & rules (docs/LOGS.md §10): retention, archive, ingest quotas and edge sampling for the
  * org (and per project), the platform defaults for platform admins, ingest/index/redaction rules
  * with a preview, and log volume per project. Every check lives in core (`logSettings`,
  * `logRules`, `logQuotas`).

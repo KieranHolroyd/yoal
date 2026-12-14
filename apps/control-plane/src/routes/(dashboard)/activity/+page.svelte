@@ -12,6 +12,8 @@
 	import { inbox } from '#lib/inbox/store.svelte.js';
 	import EmptyState from '../_lib/EmptyState.svelte';
 	import PageHeader from '../_lib/PageHeader.svelte';
+	import PageTabs from '../_lib/PageTabs.svelte';
+	import { activityTabs } from './_tabs.js';
 	import type { PageProps } from './$types';
 
 	/**
@@ -20,6 +22,7 @@
 	 */
 	let { data }: PageProps = $props();
 	const now = useNow(1000);
+	const tabs = $derived(activityTabs(data.permissions));
 
 	const matches = (activity: ActivityView): boolean => {
 		const { status, source, mine } = data.filters;
@@ -69,11 +72,16 @@
 </svelte:head>
 
 <div class="space-y-6">
-	<PageHeader
-		title="Activity"
-		description="Everything Yoal is doing or did for you: deploys, backups, updates, mass actions and workflows. Follow a job to hear when it ends. Finished jobs are kept for {data.historyDays} days."
-		target="activity.header"
-	/>
+	<div>
+		<PageHeader
+			eyebrow="Observe"
+			title="Activity"
+			description="Everything Yoal is doing or did for you: deploys, backups, updates, mass actions and workflows. Follow a job to hear when it ends. Finished jobs are kept for {data.historyDays} days."
+			target="activity.header"
+			bordered={tabs.length < 2}
+		/>
+		<PageTabs label="Activity" {tabs} />
+	</div>
 
 	<div class="flex flex-wrap items-center gap-3">
 		<ToggleGroup.Root

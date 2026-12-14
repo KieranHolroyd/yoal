@@ -6,7 +6,7 @@ D-number when its spike (§15) passes and it is built; phases are **C0–C10** (
 the target design in the present tense; the phase named in each section says when it lands. "Today"
 means verified here, "the plan" means unbuilt.
 
-**Implemented so far (2026-11-06):** C0's backend — migration 0040, the `hardware` heartbeat block, node zone/roles/labels/CPU budget, derived volume classes (disk tiers since D169), constraint-aware placement and the `GET /topology` + `GET /topology/blast-radius` API with its read-only dashboard page. C1's control-plane model and helper/agent apply path are in too (migration 0041, address allocation, peer graph, managed join fields, the desired-state `wireguard` block, root `wireguard/keygen|apply|status` verbs and peer health on the heartbeat); the served installer still requires the signed agent bundle, and real-host verification has not run. C2's data model, forwarding path, pinned self-signed mTLS and cross-node attachments for process apps are in as well (migration 0043, `node_certificates`, `service_endpoints`, the endpoint planner, desired-state endpoints/providers, the agent's Bun TCP/TLS forwarder with fingerprint pinning, and the `SERVICE_ENDPOINTS` flag covering database and private-storage attachments); the per-install CA, Caddy L4 proxy and cross-node container attachments are not. C3's share registry and dashboard page (migration 0044, CRUD, org grants), the helper's fixed NFS/SMB mount/unmount/status verbs and desired-state mounting are in (migration 0067, D143): a share mounts on chosen nodes at `/mnt/yoal-shares/<share>` with sealed SMB credentials and a read-write mount becomes a `bulk`, network disk ([STORAGE.md](./STORAGE.md) §3, D169); `backing: share` attachments, transport probes and blast-radius inheritance are not. C4's replica table, spread planner, deploy-time row population, per-node desired state and route fan-out are in behind `MULTI_NODE_REPLICAS` (migration 0045, `workload_replicas`, `planReplicas`, `RouteSpec.upstreams`); Caddy active health checks (interval `replicas.healthIntervalSeconds`) and least-conn balancing are in, and so (as of 2026-11-14, D222–D224) are rolling deploys, surge, drain and run leases for lone workers. C8's failover controller is in as of 2026-11-07 (migration 0060 `failover_events`, `packages/core/src/failover-service.ts`): a controller lease in the control plane's own SQLite with the epoch checked inside every write, replica re-placement off a lost (`failover.enabled`) or draining node under the §8.3 rate limits, flap protection and queue expiry, ingress record-set tracking for the DNS drivers as `manual` events, and the database `decide` stage with a pluggable promotion handler; `GET /api/v1/ha/status`, `get_ha_status`, `yoal ha status` and the Settings → High availability panels read it. Three-signal detection, the object-store lease, DNS writes and drills are not. C7's Postgres streaming read replicas are in as of 2026-11-07 (migration 0069): `pg_basebackup` bootstrap and streaming through an agent-served unix-socket link (local port or the primary node's pinned-mTLS provider listener), helper-managed `yoal_repl` role, `pg_hba` block and `yoal_*` slots, 30-second slot sampling for status/lag, `<P>_READ_*` env, removal with two-sided confirmation, and fenced manual promotion (`database_failovers`) that the C8 controller will drive behind `YOAL_FEATURE_DB_AUTO_PROMOTE` once database self-fencing exists (until then the flag is refused, HA-PLAN F1); see [DATABASES.md](./DATABASES.md) §18. As of 2026-11-14 fleet scheduling is in (§3.10, D214): every copy's node serves it and is charged for it, single-copy workloads move on drain, failover and rebalance (HTTP apps with a surge), with `spread`/`pack`, overcommit and an opt-in automatic rebalance; so are named private networks (D215) and measured links with on-demand throughput tests (§4.6, D216). Fleet node updates are in too (§3.11, D217): rollouts in `availability`/`rolling`/`parallel` waves with drain, soak, failure budget, pause/resume and an opt-in automatic rollout after a control-plane update, plus an on-node guard that restores the previous agent and helper when the new ones never confirm a healthy heartbeat. Mesh mode is in as of 2026-11-24 (§4.7, D240): an opt-in `overlay.mode` that connects node pairs directly through NAT on the endpoints the hubs observe, with the hubs kept as the relay and `<node>.yoal.internal` names in each node's hosts file. The rest of this document remains the plan.
+**Implemented so far (2026-11-06):** C0's backend — migration 0040, the `hardware` heartbeat block, node zone/roles/labels/CPU budget, derived volume classes (disk tiers since D169), constraint-aware placement and the `GET /topology` + `GET /topology/blast-radius` API with its read-only dashboard page. C1's control-plane model and helper/agent apply path are in too (migration 0041, address allocation, peer graph, managed join fields, the desired-state `wireguard` block, root `wireguard/keygen|apply|status` verbs and peer health on the heartbeat); the served installer still requires the signed agent bundle, and real-host verification has not run. C2's data model, forwarding path, pinned self-signed mTLS and cross-node attachments for process apps are in as well (migration 0043, `node_certificates`, `service_endpoints`, the endpoint planner, desired-state endpoints/providers, the agent's Bun TCP/TLS forwarder with fingerprint pinning, and the `SERVICE_ENDPOINTS` flag covering database and private-storage attachments); the per-install CA, Caddy L4 proxy and cross-node container attachments are not. C3's share registry and dashboard page (migration 0044, CRUD, org grants), the helper's fixed NFS/SMB mount/unmount/status verbs and desired-state mounting are in (migration 0067, D143): a share mounts on chosen nodes at `/mnt/yoal-shares/<share>` with sealed SMB credentials and a read-write mount becomes a `bulk`, network disk ([STORAGE.md](./STORAGE.md) §3, D169); `backing: share` attachments, transport probes and blast-radius inheritance are not. C4's replica table, spread planner, deploy-time row population, per-node desired state and route fan-out are in behind `MULTI_NODE_REPLICAS` (migration 0045, `workload_replicas`, `planReplicas`, `RouteSpec.upstreams`); Caddy active health checks (interval `replicas.healthIntervalSeconds`) and least-conn balancing are in, and so (as of 2026-11-14, D222–D224) are rolling deploys, surge, drain and run leases for lone workers. C8's failover controller is in as of 2026-11-07 (migration 0060 `failover_events`, `packages/core/src/failover-service.ts`): a controller lease in the control plane's own SQLite with the epoch checked inside every write, replica re-placement off a lost (`failover.enabled`) or draining node under the §8.3 rate limits, flap protection and queue expiry, ingress record-set tracking for the DNS drivers as `manual` events, and the database `decide` stage with a pluggable promotion handler; `GET /api/v1/ha/status`, `get_ha_status`, `yoal ha status` and the Platform → High availability panels read it. Three-signal detection, the object-store lease, DNS writes and drills are not. C7's Postgres streaming read replicas are in as of 2026-11-07 (migration 0069): `pg_basebackup` bootstrap and streaming through an agent-served unix-socket link (local port or the primary node's pinned-mTLS provider listener), helper-managed `yoal_repl` role, `pg_hba` block and `yoal_*` slots, 30-second slot sampling for status/lag, `<P>_READ_*` env, removal with two-sided confirmation, and fenced manual promotion (`database_failovers`) that the C8 controller will drive behind `YOAL_FEATURE_DB_AUTO_PROMOTE` once database self-fencing exists (until then the flag is refused, HA-PLAN F1); see [DATABASES.md](./DATABASES.md) §18. As of 2026-11-14 fleet scheduling is in (§3.10, D214): every copy's node serves it and is charged for it, single-copy workloads move on drain, failover and rebalance (HTTP apps with a surge), with `spread`/`pack`, overcommit and an opt-in automatic rebalance; so are named private networks (D215) and measured links with on-demand throughput tests (§4.6, D216). Fleet node updates are in too (§3.11, D217): rollouts in `availability`/`rolling`/`parallel` waves with drain, soak, failure budget, pause/resume and an opt-in automatic rollout after a control-plane update, plus an on-node guard that restores the previous agent and helper when the new ones never confirm a healthy heartbeat. Mesh mode is in as of 2026-11-24 (§4.7, D240): an opt-in `overlay.mode` that connects node pairs directly through NAT on the endpoints the hubs observe, with the hubs kept as the relay and `<node>.yoal.internal` names in each node's hosts file. The rest of this document remains the plan.
 
 Related: [DESIGN.md](./DESIGN.md) §3 and §9, [VOLUMES.md](./VOLUMES.md),
 [DATABASES.md](./DATABASES.md), [OBJECT-STORAGE.md](./OBJECT-STORAGE.md), [OPS.md](./OPS.md),
@@ -108,7 +108,7 @@ or federation (D5): distant users keep zone latency, and one install has one con
 | **Zone** | A failure domain: everything in it shares power, uplink and provider fate. A node belongs to exactly one. |
 | **Role** | What a node may run: `ingress`, `control`, `compute`, `data`, `build`. Placement filters on the set. |
 | **Label** | A `key=value` attribute placement matches. `yoal.io/*` is derived and read-only; operator labels are free-form. |
-| **Disk tier** | `fast` or `bulk`, derived from the hardware and editable in Settings → Storage (§3.3, D169). Placement constraints also accept `remote` for a network disk. |
+| **Disk tier** | `fast` or `bulk`, derived from the hardware and editable in Platform → Disks (§3.3, D169). Placement constraints also accept `remote` for a network disk. |
 | **HA level** | Per-resource redundancy: `L0` single, `L1` recoverable, `L2` failover, `L3` active (§8.1). Default `L0`. |
 | **Service endpoint** | A consumer-side loopback port forwarded over the overlay to a provider node (§4.3). |
 | **Lease** | A time-bound object-store claim to be the control-plane primary: `{epoch, holderNodeId, expiresAt}`. |
@@ -193,7 +193,7 @@ across zones requires zones that pass that check, or an explicit override.
 ### 3.3 Disk tiers (H3)
 
 Every disk is `fast` or `bulk` ([STORAGE.md](./STORAGE.md) §1, D169). The tier is derived from the
-hardware until an operator sets it, and Settings → Storage shows it on every disk.
+hardware until an operator sets it, and Platform → Disks shows it on every disk.
 
 | Detected | Tier | Why |
 |---|---|---|
@@ -202,7 +202,7 @@ hardware until an operator sets it, and Settings → Storage shows it on every d
 | NFS or SMB share | `bulk`, marked *network* (`remote`) | Locking, latency and a server that can vanish |
 | No rotation report (older helpers): NVMe / anything else | `fast` / `bulk` | Conservative guess |
 
-**Changing a tier.** An operator edits a disk's tier in Settings → Storage
+**Changing a tier.** An operator edits a disk's tier in Platform → Disks
 (`PATCH /platform/storage/disks/:id`); the choice sticks across inventory changes and affects new
 services only. That is how an Unraid cache-pool vdisk, which reports itself as rotational, becomes
 `fast`.
@@ -404,7 +404,7 @@ agent declares `ha-epoch` and `l4-endpoints`. Failure leaves the node `online` b
 **placement-ineligible** and names the check; a wrong clock cannot hold a lease.
 
 **Label and admit.** `PATCH /nodes/:id` sets `zone`, `roles`, `labels` and `lanEndpoint` (§3.2);
-every edit is audited as `node.update`. Disk tiers are edited in Settings → Storage (§3.3). A node
+every edit is audited as `node.update`. Disk tiers are edited in Platform → Disks (§3.3). A node
 is eligible when it is `online`, verified, has no `hardware_error` and passes admission for the
 resource; the dashboard shows **eligible** or the first blocking reason.
 
@@ -461,7 +461,7 @@ the others looking empty; and logs from a copy on any other node were refused. A
 charged for its own running copy, so an app using more than half a node could not be redeployed.
 All four are fixed, and `workload-moves.test.ts` holds them.
 
-**Settings** (`scheduling` in the cluster configuration, Settings → Clustering):
+**Settings** (`scheduling` in the cluster configuration, Platform → Clustering):
 
 | Key | Default | Effect |
 |---|---|---|
@@ -492,7 +492,7 @@ the gap between the fullest and emptiest node, never a move that only swaps whic
 `pack` empties the lightest node onto the fullest that fit, whole or not at all. Sibling copies stay
 apart, capacity and CPU ceilings hold, and a copy that is already moving is not planned again.
 
-**Surfaces.** Dashboard → Nodes → Capacity & links (the Fleet page, `/fleet`); `GET /scheduling`, `POST /scheduling/rebalance`,
+**Surfaces.** Platform → Nodes → Capacity & links (the Fleet page, `/fleet`); `GET /scheduling`, `POST /scheduling/rebalance`,
 `POST /projects/:slug/reschedule`; `yoal fleet status|rebalance|move`. `WORKLOAD_MOVES` (on by
 default) gates single-copy moves.
 
@@ -511,7 +511,7 @@ keeps the fleet serving while it does. Code: `packages/core/src/node-rollouts.ts
 `node.rollout` flow), `node-rollout-plan.ts` (pure wave planner), `apps/helper/src/node-update.ts`
 (the rollback guard); migration 0113 adds `node_rollouts`.
 
-**Order.** Update the control plane first (Settings → Updates); the rollout's target is always the
+**Order.** Update the control plane first (Platform → Updates); the rollout's target is always the
 control plane's own version, so it is the newest thing in the fleet and agents only ever talk to a
 control plane at least as new as themselves. With `updates.autoRollout` on, the maintenance sweep
 starts one rollout per control-plane version by itself, with the defaults in `updates`.
@@ -576,8 +576,8 @@ without it, which is every node until it has been updated once to a release that
 | The control plane restarts mid-rollout | Nothing: the flow resumes at its step | Nodes keep converging on their desired state |
 | The control plane is unreachable for 10 minutes after a wave updates | Those nodes roll back and report it | Retry once the control plane is back |
 
-**Surfaces.** Dashboard → Nodes (**Update fleet**, plan preview, live progress, resume/cancel) and
-Settings → Clustering → Node updates (`updates`: defaults and `autoRollout`); REST
+**Surfaces.** Platform → Nodes (**Update fleet**, plan preview, live progress, resume/cancel) and
+Platform → Clustering → Node updates (`updates`: defaults and `autoRollout`); REST
 `/nodes/rollouts` (API.md); `yoal nodes rollout plan|start|status|list|resume|cancel` and
 `yoal nodes update <node>`; the run is also `/operations/flw_…` with its step log. Every start,
 resume, cancel and finish is audited (`node.rollout.*`), and each node request as
@@ -821,7 +821,7 @@ measures the links rather than the tests competing; a test nobody finishes fails
 and frees the queue. Throughput is measured by the agents in userspace, so on a very fast link it
 reports what a Bun process can move, which is also what an app would get.
 
-**Surfaces.** Dashboard → Nodes → Capacity & links (the Fleet page) draws the map (line weight and dash are the path, colour is only
+**Surfaces.** Platform → Nodes → Capacity & links (the Fleet page) draws the map (line weight and dash are the path, colour is only
 loss or unreachable) with a table of the same links; `GET /links`, `POST /links/test`;
 `yoal fleet links|link-test`.
 
@@ -832,7 +832,7 @@ probe, and an unencrypted mode for a trusted private network.
 ### 4.7 Mesh mode: direct paths through NAT (D240)
 
 Built 2026-11-24 (`overlay-mesh.ts`, `overlay-mesh-service.ts`, migration 0140). Off by default;
-a platform admin turns it on in Settings → Clustering → Overlay network, or with
+a platform admin turns it on in Platform → Clustering → Overlay network, or with
 `PATCH /cluster/config { "overlay": { "mode": "mesh" } }`. It is what Tailscale does for a fleet,
 built from the parts §4.1 already has: kernel WireGuard, the hubs and the control plane.
 
@@ -883,7 +883,7 @@ block of `/etc/hosts`, which the helper replaces atomically and removes when mes
 names of that shape and IPv4 addresses are accepted, so the block can never shadow a real host.
 There is no resolver: containers and other hosts do not see these names.
 
-**Surfaces.** Settings → Clustering → Overlay network (the switch, counts and each pair's state);
+**Surfaces.** Platform → Clustering → Overlay network (the switch, counts and each pair's state);
 `GET /cluster/mesh` (platform admins); the Fleet map's `direct`/`relayed` labels read the same graph.
 **Not built:** IPv6 endpoints beyond passing them through, port-mapping protocols (UPnP, NAT-PMP,
 PCP), a relay other than the hubs, and per-node opt-out.
@@ -991,7 +991,7 @@ inherits the share's zone ("down if `home` is down", even with cloud replicas), 
 read-write copies there. That caps a share-backed app at `L2`: a share's zone is always its server
 node's, so the app can never meet §8.1's `L3` requirement of "no share confined to one zone".
 
-**Surfaces and audit.** A **Network shares** section at Settings → Network shares (`/settings/shares`, was `/shares`), named so it is not confused with share links (create wizard with probe-before-save, mount status,
+**Surfaces and audit.** A **Network shares** section at Platform → Network shares (`/settings/shares`, was `/shares`), named so it is not confused with share links (create wizard with probe-before-save, mount status,
 grants, rotation) and a `backing: share` option on the project Volumes attach form. Audited:
 `share.create`, `share.update`, `share.delete`, `share.grant`, `share.attach`, `share.detach`,
 `share.mount`, `share.unmount`, `share.mount.fail`, `share.credential.rotate`. Share CRUD is
@@ -2362,7 +2362,7 @@ admin's own dashboard session, never an API key, an OAuth token or MCP (`canAdmi
 | **Topology** (`/topology`) | platform admin, read | zones → nodes (hardware, roles, labels) → disks and shares → services; overlay links with RTT and handshake age; level and effective level per resource; the blast-radius simulator | Plan (C0) |
 | **Node detail** (`/nodes`) | platform admin | today: status, stats, update, drain/resume, token rotation, storage, edge hand-off. Plan: Hardware tab, zone/roles/labels editing, endpoint and peer list | Today, extended in C0/C1 |
 | **Resource HA card** (project, database, storage) | org reader | level, replicas with node and zone, lag, effective level, **Promote**/**Switchover**, and why a higher level is unavailable | Plan (C6–C7) |
-| **Settings → High availability** | platform admin, session | ingress driver, standby enrolment and state, failover modes, headroom reserve, drill schedule and last result | Today: ingress driver and nodes, the failover controller (switch, lease, policy), node silence, ingress rotation, database candidates and failover history (C8). Standby, modes, headroom and drills: plan (C6) |
+| **Platform → High availability** | platform admin, session | ingress driver, standby enrolment and state, failover modes, headroom reserve, drill schedule and last result | Today: ingress driver and nodes, the failover controller (switch, lease, policy), node silence, ingress rotation, database candidates and failover history (C8). Standby, modes, headroom and drills: plan (C6) |
 | **Audit**, **Backups**, **Metrics**, **Updates** | org `project:read`; fleet rows platform admin | today's log filtered by `ha.*`, `node.*`, `database.*`; restore-drill result; metric sections; node update state | Today, HA actions added in C4 |
 
 ### 12.2 REST
@@ -2493,7 +2493,7 @@ shows measured against target, because a drill without contention, an epoch bump
 proves nothing.
 
 **Built: the node offline drill (D235).** The first drill in the catalogue that runs on demand.
-Settings → High availability → Disaster drill, `yoal ha drill node-offline` or `POST
+Platform → High availability → Disaster drill, `yoal ha drill node-offline` or `POST
 /api/v1/ha/drills` picks a random eligible node (or a named one) and puts `offlineDrill { id, endsAt }`
 in its desired state. Its agent (capability `offline-drill`) then goes dark until `endsAt`: no
 heartbeats, no desired-state pulls (it serves the copy it has), and its health endpoint answers `503
@@ -3433,7 +3433,7 @@ cannot complete everywhere it might place it), degrade (the node is ineligible f
 
 **HA is a property of the fleet, not of a release.** L0 keeps today's promise; L2, L3, singletons, the
 control standby and `auto` are refused while any node that could host the resource is below the floor.
-The floor is `settings.ha.minAgentVersion`, defaulting to the C6 release, shown on Settings → High
+The floor is `settings.ha.minAgentVersion`, defaulting to the C6 release, shown on Platform → High
 availability with every node below it. A node below it stays usable for L0, ingress and builds —
 ineligible, not degraded — and a control node below it blocks standby enrolment for the whole install.
 §13.7 is the canonical capability table; §3.9 and §4.2 name `ha-epoch` and `l4-endpoints` in their checks.
@@ -3565,7 +3565,7 @@ Steps 2, 5 and 7 change the failure modes; steps 3, 4 and 8 change what happens 
 
 Adoption is measured, not claimed: `yoal_ha_mode`, `yoal_ha_level{kind,level}`,
 `yoal_ha_effective_below_target`, `yoal_agent_capability{capability,version}` and
-`yoal_ha_drill_age_seconds{kind}`, beside §6.6's lease series and §9.2's replicas. Settings → High
+`yoal_ha_drill_age_seconds{kind}`, beside §6.6's lease series and §9.2's replicas. Platform → High
 availability shows five numbers: agents at the floor, resources at L2 or above, control nodes with
 `canPromote`, drills green in 30 days, and resources whose effective level equals the configured one.
 

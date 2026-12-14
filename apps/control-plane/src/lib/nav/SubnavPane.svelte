@@ -1,7 +1,23 @@
+<script lang="ts" module>
+	import { getContext, setContext } from 'svelte';
+	import type { SubnavPin, SubnavPins } from './subnav.js';
+
+	const PINS = Symbol('yoal.subnav-pins');
+
+	/**
+	 * Called once by whoever keeps the pins (the dashboard layout). Context, not a prop, because the
+	 * state outlives any one pane and is per request on the server.
+	 */
+	export function provideSubnavPins<T extends SubnavPins>(pins: T): T {
+		return setContext(PINS, pins);
+	}
+</script>
+
 <script lang="ts">
 	/* Hrefs come from subnav builders, which resolve every route they link to. */
 	/* eslint svelte/no-navigation-without-resolve: ['error', { ignoreLinks: true }] */
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
+	import PinIcon from '@lucide/svelte/icons/pin';
 	import { mergeProps } from 'bits-ui';
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
 	import { useSidebar } from '#lib/components/ui/sidebar/context.svelte.js';
@@ -25,6 +41,14 @@
 	} = $props();
 
 	const sidebar = useSidebar();
+
+	/** Absent outside the dashboard: the pane then offers nothing to pin. */
+	const pins = getContext<SubnavPins | undefined>(PINS);
+
+	/** The name says what a press will do; `aria-pressed` says which state it is in. */
+	function pinLabel(pin: SubnavPin, pinned: boolean): string {
+		return pinned ? `Unpin ${pin.label}` : `Pin ${pin.label} to the sidebar`;
+	}
 
 	function onclick(event: MouseEvent, id: string) {
 		if (event.defaultPrevented || event.button !== 0) return;
@@ -64,6 +88,21 @@
 		>
 			{nav.title}
 		</p>
+		{#if pins && nav.pin}
+			{@const pin = nav.pin}
+			{@const pinned = pins.isPinned(pin)}
+			<!-- Keeps this resource one click away from anywhere, in the main sidebar's Pinned group. -->
+			<button
+				type="button"
+				class="ml-auto flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground ring-sidebar-ring outline-hidden hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 aria-pressed:text-foreground"
+				aria-pressed={pinned}
+				aria-label={pinLabel(pin, pinned)}
+				title={pinLabel(pin, pinned)}
+				onclick={() => pins.toggle(pin)}
+			>
+				<PinIcon class="size-3.5 {pinned ? 'fill-current' : ''}" aria-hidden="true" />
+			</button>
+		{/if}
 	</div>
 </Sidebar.Group>
 
@@ -124,6 +163,23 @@
 							</a>
 						{/snippet}
 					</Sidebar.MenuButton>
+					{#if pins && item.pin}
+						{@const pin = item.pin}
+						{@const pinned = pins.isPinned(pin)}
+						<!-- Its slot at the end of the row is always reserved, so the count or status hint
+						     beside it never moves or hides. Shown on hover and focus; a pinned row keeps it. -->
+						<Sidebar.MenuAction
+							type="button"
+							showOnHover={!pinned}
+							class="text-muted-foreground [&>svg]:size-3.5"
+							aria-pressed={pinned}
+							aria-label={pinLabel(pin, pinned)}
+							title={pinLabel(pin, pinned)}
+							onclick={() => pins.toggle(pin)}
+						>
+							<PinIcon class={pinned ? 'fill-current' : ''} aria-hidden="true" />
+						</Sidebar.MenuAction>
+					{/if}
 				</Sidebar.MenuItem>
 			{/each}
 		</Sidebar.Menu>

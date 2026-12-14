@@ -202,7 +202,7 @@ export function claimInstance(
 				'owner',
 				at,
 			]);
-			// How the org came to be, for Settings → Platform → Organisations (docs/ORGANISATIONS.md O4).
+			// How the org came to be, for Platform → Organisations (docs/ORGANISATIONS.md O4).
 			try {
 				sqlite.run(
 					`INSERT OR IGNORE INTO org_state (org_id, status, name, slug, created_by, created_via, updated_at)

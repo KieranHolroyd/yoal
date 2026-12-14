@@ -2,16 +2,19 @@ import { fail } from '@sveltejs/kit';
 import { packingStrategies } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
 import { failStatus, formBoolean, formString, toFormFailure } from '../_lib/errors.js';
+import { navHints } from '../settings/_lib/hints.server.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /** Fleet capacity and links (docs/CLUSTERING.md §3.10, §4.6). Platform admins only. */
 export const load: PageServerLoad = ({ locals, depends }) => {
 	depends('yoal:fleet');
 	const principal = locals.principal!;
+	// Counts and status dots for the Platform pane, which this page opens (D317).
+	const hints = navHints(principal);
 	try {
-		return { scheduling: core.scheduling.view(principal), links: core.links.view(principal), denied: false };
+		return { hints, scheduling: core.scheduling.view(principal), links: core.links.view(principal), denied: false };
 	} catch {
-		return { scheduling: null, links: null, denied: true };
+		return { hints, scheduling: null, links: null, denied: true };
 	}
 };
 

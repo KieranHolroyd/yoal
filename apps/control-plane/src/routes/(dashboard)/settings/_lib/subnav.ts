@@ -1,11 +1,22 @@
 import { resolve } from '$app/paths';
+import ServerCogIcon from '@lucide/svelte/icons/server-cog';
 import SettingsIcon from '@lucide/svelte/icons/settings';
 import { slot, type Subnav } from '#lib/nav/subnav.js';
-import NavHint, { type Hints } from './NavHint.svelte';
+import { inMainNav } from '../../_lib/nav/main-nav.js';
+import NavHint, { HINTED_SECTIONS, type Hints } from './NavHint.svelte';
 import RoleAccessCard from './RoleAccessCard.svelte';
-import { GROUP_LABELS, GROUP_ORDER, sectionForPath, visibleSections } from './sections.js';
+import {
+	AREA_GROUPS,
+	AREA_LABELS,
+	GROUP_LABELS,
+	areaOf,
+	sectionForPath,
+	visibleSections,
+	type Section,
+	type SectionArea
+} from './sections.js';
 
-/** The facts the settings sidebar reads: the dashboard layout's, plus the settings layout's hints. */
+/** The facts both panes read: the dashboard layout's, plus the navigation hints where loaded. */
 export interface SettingsSubnavData {
 	role: string;
 	permissions: readonly string[];
@@ -19,11 +30,13 @@ export interface SettingsSubnavData {
 		manageUpdates: boolean;
 	};
 	org: { name: string };
-	hints: Hints;
+	/** Counts and status dots; absent on a page whose load does not provide them. */
+	hints?: Hints | null;
 }
 
-export function settingsSubnav(data: SettingsSubnavData, pathname: string): Subnav {
-	const sections = visibleSections({
+/** The sections of one area this person may open, in navigation order. */
+export function areaSections(area: SectionArea, data: SettingsSubnavData): Section[] {
+	return visibleSections({
 		owner: data.can.configurePlatform,
 		permissions: data.permissions,
 		platform: {
@@ -33,29 +46,57 @@ export function settingsSubnav(data: SettingsSubnavData, pathname: string): Subn
 			ha: data.can.manageHa,
 			updates: data.can.manageUpdates
 		}
-	});
+	}).filter((entry) => areaOf(entry) === area);
+}
+
+function areaSubnav(area: SectionArea, data: SettingsSubnavData, pathname: string): Subnav {
+	const sections = areaSections(area, data);
 	return {
-		key: 'settings',
+		key: area,
 		depth: 1,
-		title: 'Settings',
-		icon: SettingsIcon,
+		title: AREA_LABELS[area],
+		icon: area === 'platform' ? ServerCogIcon : SettingsIcon,
 		back: { href: resolve('/(dashboard)/overview'), label: 'Overview' },
 		active: sectionForPath(pathname, sections)?.id ?? null,
-		target: 'settings.tab',
-		groups: GROUP_ORDER.map((group) => ({
-			id: group,
-			label: GROUP_LABELS[group],
-			note: group === 'organisation' ? data.org.name : undefined,
-			items: sections
-				.filter((entry) => entry.group === group)
-				.map((entry) => ({
-					id: entry.id,
-					label: entry.label,
-					icon: entry.icon,
-					href: resolve(entry.href),
-					hint: slot(NavHint, { id: entry.id, hints: data.hints })
-				}))
-		})).filter((group) => group.items.length > 0),
-		footer: slot(RoleAccessCard, { role: data.role })
+		target: `${area}.tab`,
+		groups: AREA_GROUPS[area]
+			.map((group) => ({
+				id: group,
+				label: GROUP_LABELS[group] || undefined,
+				note: group === 'organisation' ? data.org.name : undefined,
+				items: sections
+					.filter((entry) => entry.group === group)
+					.map((entry) => ({
+						id: entry.id,
+						label: entry.label,
+						icon: entry.icon,
+						href: resolve(entry.href),
+						// A section can be kept in the main sidebar, unless it is an entry there already
+						// (Nodes, Updates); pins store the registry id only.
+						pin: inMainNav(entry.href)
+							? undefined
+							: { id: `section:${entry.id}`, label: entry.label, href: resolve(entry.href) },
+						hint:
+							HINTED_SECTIONS.has(entry.id) || entry.linkOut === true
+								? slot(NavHint, {
+										id: entry.id,
+										hints: data.hints ?? null,
+										linkOut: entry.linkOut === true
+									})
+								: undefined
+					}))
+			}))
+			.filter((group) => group.items.length > 0),
+		footer: area === 'settings' ? slot(RoleAccessCard, { role: data.role }) : undefined
 	};
+}
+
+/** Settings: you, and the organisation you are signed in to. */
+export function settingsSubnav(data: SettingsSubnavData, pathname: string): Subnav {
+	return areaSubnav('settings', data, pathname);
+}
+
+/** Platform: this Yoal install, for the people who run it. */
+export function platformSubnav(data: SettingsSubnavData, pathname: string): Subnav {
+	return areaSubnav('platform', data, pathname);
 }

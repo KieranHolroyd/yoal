@@ -1,5 +1,5 @@
 /**
- * OpenRouter's public model catalogue, used by Settings → Assistant so an owner picks a real,
+ * OpenRouter's public model catalogue, used by Platform → Assistant so an owner picks a real,
  * tool-capable model instead of typing an id from memory. The chat itself still goes through the
  * OpenAI-compatible client; this is only a discovery convenience.
  */

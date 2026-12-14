@@ -186,7 +186,7 @@ as `mcp.<tool>`, including calls denied for missing scope.
 ### In-dashboard assistant (optional)
 
 If you want help *inside* the dashboard, an owner can point Yoal at an OpenAI-compatible endpoint
-(OpenAI, OpenRouter, vLLM, LM Studio or a local Ollama; OpenRouter gets a searchable, tool-capable model picker) in **Settings → Assistant**. The chat panel
+(OpenAI, OpenRouter, vLLM, LM Studio or a local Ollama; OpenRouter gets a searchable, tool-capable model picker) in **Platform → Assistant**. The chat panel
 uses the same MCP tool catalog, so it can answer questions about the current page and the whole
 platform in one pass. Its `guide_user` tool
 can move you to the right page and spotlight the element it is talking about.
@@ -271,7 +271,7 @@ YOAL_DATA_DIR=/var/lib/yoal/data
 YOAL_MASTER_KEY=<base64 32 bytes, or YOAL_MASTER_KEY_FILE>
 YOAL_OBJECT_STORE=local|r2          # R2_* credentials when r2
 
-# Optional: the in-dashboard assistant (Settings → Assistant does the same thing)
+# Optional: the in-dashboard assistant (Platform → Assistant does the same thing)
 YOAL_ASSISTANT_BASE_URL=https://api.openai.com/v1
 YOAL_ASSISTANT_MODEL=gpt-4.1-mini
 YOAL_ASSISTANT_API_KEY=sk-...

@@ -56,7 +56,7 @@
 	const queryClient = useQueryClient();
 	let busy = $state<string | null>(null);
 
-	/** The assistant is optional (Settings → Assistant); the action only exists when it is on. */
+	/** The assistant is optional (Platform → Assistant); the action only exists when it is on. */
 	const assistantEnabled = $derived(page.data.assistant?.enabled === true);
 
 	const alerting = (row: AlertInstanceView) => row.state === 'firing' || row.state === 'nodata';

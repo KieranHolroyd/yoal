@@ -276,8 +276,17 @@ export class DataplaneRuntime {
 
 	private startDiscoveryLoop(): void {
 		if (!this.options.pollDiscovery) return;
+		// HA-FAST H42 (D305): a tick never overlaps the last one. Each probe has a 1.5 s timeout,
+		// so on a slow peer ticks used to stack TLS handshakes.
+		let busy = false;
 		this.discoveryTimer = setInterval(() => {
-			void this.tickDiscovery();
+			if (busy) return;
+			busy = true;
+			void this.tickDiscovery()
+				.catch(() => undefined)
+				.finally(() => {
+					busy = false;
+				});
 		}, 1_500);
 		this.discoveryTimer.unref();
 	}

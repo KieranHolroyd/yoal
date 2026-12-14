@@ -67,7 +67,7 @@ describe('preflight rules', () => {
 		expect(plan.ok).toBe(false);
 		expect(plan.migrations.destructive).toBe(true);
 		expect(plan.errors.join(' ')).toMatch(/Destructive migration 0003_drop_old\.sql \(DROP TABLE on line 1\)/);
-		expect(plan.errors.join(' ')).toMatch(/Settings → Updates → Review and approve.*yoal-update-self --allow-destructive/);
+		expect(plan.errors.join(' ')).toMatch(/Platform → Updates → Review and approve.*yoal-update-self --allow-destructive/);
 
 		// Approving by id covers exactly the named migrations.
 		const byId = (approved: string[]) =>

@@ -21,7 +21,7 @@ import { RESOURCE_LABELS } from '../_lib/resources.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Settings → Access (IAM.md §12): the org's roles, bindings and groups, plus an explain panel.
+ * Settings → Roles & access (IAM.md §12): the org's roles, bindings and groups, plus an explain panel.
  * Every write goes through `core.iam`, which checks `iam:manage-*` and audits the change.
  */
 

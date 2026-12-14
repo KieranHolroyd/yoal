@@ -426,7 +426,7 @@
 					</ToggleGroup.Root>
 					{#if data.shares.length === 0}
 						<Field.Description>
-							To back up to a NAS or a storage box, add it as a read-write share in Settings →
+							To back up to a NAS or a storage box, add it as a read-write share in Platform →
 							Network shares first.
 						</Field.Description>
 					{/if}

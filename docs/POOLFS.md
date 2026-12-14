@@ -424,7 +424,7 @@ over the addresses the pool replicates on.
 
 ## 7. P4: Yoal integration (D268)
 
-Built 2026-11-28, behind the opt-in **`DISK_POOLS`** flag (Settings → System, Storage; off by
+Built 2026-11-28, behind the opt-in **`DISK_POOLS`** flag (Platform → Environment → Switches, Storage; off by
 default). With the flag off nothing about pools reaches a node, the Pool card is hidden and every
 pool write is refused; a pool that already runs is left alone, because apps may keep data on it.
 
@@ -490,7 +490,7 @@ row follows the member that holds the lease (§7.6).
 
 ### 7.4 Dashboard and speed test (D264)
 
-Settings → Storage shows a **Disk pools** card while the flag is on: each pool's state, members
+Platform → Disks shows a **Disk pools** card while the flag is on: each pool's state, members
 with role, mode, network and address, disks with fill, the daemon's report (role, epoch, replica
 lag, last heard, errors), mover counters, **Test pool speed** (sequential, random-read and flush
 through the pool's own mount on the primary) and **Test network** between two members over the

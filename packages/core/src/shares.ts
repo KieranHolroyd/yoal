@@ -684,7 +684,7 @@ export function shareGrantCovers(grantPrefix: string, folder: string): boolean {
 	return grant === '' || path === grant || path.startsWith(`${grant}/`);
 }
 
-/** ISO for a stored timestamp; a malformed row must not take Settings → Storage down. */
+/** ISO for a stored timestamp; a malformed row must not take Platform → Disks down. */
 function isoOrEpoch(value: unknown): string {
 	if (value === null || value === undefined || value === '') return new Date(0).toISOString();
 	const date = new Date(value as string | number | Date);

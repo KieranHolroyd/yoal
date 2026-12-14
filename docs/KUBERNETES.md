@@ -181,7 +181,7 @@ building generically (one allowlist of component names).
 | Machine memory | 2048 MB | 1024 MB | The server alone idles at several hundred MB. S2 measures it. |
 | Machine CPU | 1 vCPU | 0.5 | `CPUQuota`. |
 | Datastore | SQLite (L0) | | etcd once HA lands. |
-| Storage target | `kubernetes` storage kind | | New kind in Settings → Storage, default `fast`. |
+| Storage target | `kubernetes` storage kind | | New kind in Platform → Disks, default `fast`. |
 
 Machines count toward node admission (D42) through a `reservedByNode()` on the new service, added
 next to databases, storage and brokers in `workloads.ts`. They also count toward the org memory
@@ -255,7 +255,7 @@ The agent probes `GET /readyz` on the loopback API port with the admin certifica
   setup (EDGE.md), covers every cluster. D14's one-label rule is kept by giving clusters their own
   sub-zone, not nesting under app names.
 - **DNS.** `*.k8s.<contentDomain>` is an A record to the edge, **DNS-only (grey cloud)**, created
-  explicitly by the installer and Settings → Domains. Cloudflare's free certificate does not cover
+  explicitly by the installer and Platform → Domains & HTTPS. Cloudflare's free certificate does not cover
   a second label, and its proxy cuts connections idle for 100 s. This publishes the edge IP, which
   mail already exposes. With multi-ingress it becomes a set of A records. EDGE.md gets a row
   saying why this one record is grey.
@@ -601,7 +601,7 @@ signals, and Traefik on a hostPort.
 - **K1 node component**: `apps/helper/src/kubernetes-component.ts` (prerequisites, modules,
   sysctls, image pulls, digest-checked airgap bundles, tier probe with the entrypoint, marker),
   `--with-kubernetes`, `scripts/install/kubernetes.ts`, convergence, the helper's background
-  `/v1/components/kubernetes` verb, and Settings → Kubernetes.
+  `/v1/components/kubernetes` verb, and Platform → Kubernetes component.
 - **K2/K2.5 clusters**: migration 0116, `KubernetesService`, the helper `kubernetes` profile,
   admission, quotas, health, purges, agents 0–8.
 - **K3 access**: tokens and the exec plugin, RBAC manifests, access keys, the bearer-only public
@@ -675,9 +675,9 @@ also requires `kubernetes:edit` for a real apply (`kubernetes:view` for a dry ru
 first, refuses private or not-running clusters, and audits `kubernetes.apply`. Generation is
 audited as `kubernetes.generate` (prompt length, model, object count, rounds, never the prompt).
 
-**Model and limits**: it uses the dashboard assistant's provider (Settings → Assistant, any
+**Model and limits**: it uses the dashboard assistant's provider (Platform → Assistant, any
 OpenAI-compatible endpoint with tool calling) and its per-user turn limit. Without a provider the
-endpoint answers 503 and the surfaces point an owner at Settings → Assistant.
+endpoint answers 503 and the surfaces point an owner at Platform → Assistant.
 
 **Surfaces**:
 

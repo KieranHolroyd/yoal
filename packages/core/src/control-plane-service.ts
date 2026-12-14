@@ -71,9 +71,26 @@ export class ControlPlaneService {
 	#lastSnapshot: ControlStandbySnapshot | null = null;
 	#enrolment: ControlEnrolmentRecord | null = null;
 	#lastEnvSync = 0;
+	/** A lease tick is in flight; the next interval skips instead of overlapping it. */
+	#ticking: Promise<void> | null = null;
+	/**
+	 * H40 (D303): this process opened `yoal.db` read-only (`YOAL_CONTROL_ROLE=standby`). It may win
+	 * the lease, but it cannot serve or write as primary until the root helper restarts it into
+	 * read-write mode, so it never acts as primary and hands the restart to `controlPromote`.
+	 */
+	readonly #readOnlyProcess: boolean;
+	/** The epoch whose promotion restart was queued with the root helper; asked once per term. */
+	#promotionRequestedEpoch: number | null = null;
+	/**
+	 * This read-write process continued a term it already held at start (the arbiter object named it
+	 * at an epoch it had persisted, unexpired) — e.g. the restart after a standby's promotion. Its
+	 * own database is then the newest copy, so the follower's last replica status is not evidence.
+	 */
+	#resumedTerm = false;
 
 	constructor(private readonly ctx: CoreContext) {
 		this.#nodeId = (ctx.config.controlNodeId ?? process.env.YOAL_NODE_ID ?? hostname()).slice(0, 64);
+		this.#readOnlyProcess = ctx.config.controlRole === 'standby';
 	}
 
 	enabled(): boolean {
@@ -90,14 +107,18 @@ export class ControlPlaneService {
 	 * cannot be used, every HA surface fails closed instead of serving as if leases worked.
 	 */
 	async start(): Promise<void> {
-		// Even a single control plane records its settings, so a standby enrolled later finds them.
-		this.#platformEnv(true);
-		if (!this.enabled() || this.#started) return;
+		if (!this.enabled()) {
+			// Even a single control plane records its settings, so a standby enrolled later finds them.
+			this.#platformEnv(true);
+			return;
+		}
+		if (this.#started) return;
 		this.#started = true;
 		let store;
 		try {
 			store = arbiterStore(this.ctx.objectStore);
 		} catch (error) {
+			// No lease means no known role: neither record nor apply settings (D304).
 			this.#failure = error instanceof ArbiterUnavailableError ? error.message : String(error);
 			console.error(`[ha] control standby is unavailable: ${this.#failure}`);
 			return;
@@ -121,7 +142,11 @@ export class ControlPlaneService {
 		// creates the lease (W9-SPEC §4.1).
 		if (roleHint === 'primary') {
 			try {
-				await this.#lease.bootstrap(Math.max(baseline + 1, 1));
+				const status = await this.#lease.bootstrap(Math.max(baseline + 1, 1));
+				// A new lease is created above `baseline`; holding one at or below it means this node
+				// resumed the term it persisted before the restart (ControlLease.tick, role `unknown`).
+				this.#resumedTerm = !this.#readOnlyProcess && status.role === 'primary' && status.epoch <= baseline;
+				if (this.#resumedTerm) console.info(`[ha] resumed the control lease at epoch ${status.epoch}`);
 			} catch {
 				// Existing lease held by another node, or a transient store error: follow it.
 			}
@@ -140,8 +165,13 @@ export class ControlPlaneService {
 		});
 		await this.#runtime.start();
 		await this.#record();
+		await this.#afterRoleChange();
+		// D304: the settings sync runs only once the lease has decided this node's role. Before
+		// that, `mayActAsPrimary()` is false on every node, so a primary would take the standby
+		// branch and apply a record another node wrote, reverting a change made here.
+		this.#platformEnv(true);
 		this.#timer = setInterval(() => {
-			void this.#tick();
+			void this.tick();
 		}, CONTROL_STANDBY_TIMERS.renewMs);
 		this.#timer.unref?.();
 	}
@@ -152,18 +182,82 @@ export class ControlPlaneService {
 		this.#started = false;
 	}
 
-	async #tick(): Promise<void> {
+	/**
+	 * One lease step (the 10 s timer calls it). A tick still in flight (a slow arbiter or evidence
+	 * read) is never overlapped: a concurrent call joins it instead of starting a second CAS round.
+	 */
+	tick(): Promise<void> {
+		if (!this.#runtime) return Promise.resolve();
+		if (this.#ticking) return this.#ticking;
+		this.#ticking = this.#runTick().finally(() => {
+			this.#ticking = null;
+		});
+		return this.#ticking;
+	}
+
+	async #runTick(): Promise<void> {
 		if (!this.#runtime) return;
 		try {
 			await this.#runtime.tick();
 			this.#lastSnapshot = this.#runtime.snapshot();
 			await this.#record();
+			await this.#afterRoleChange();
 			this.#platformEnv(false);
 		} catch (error) {
 			// A tick failure is transient (SQLITE_BUSY, a disk write, a provider read). The lease
 			// still decides; the gates read the runtime's own role, so do not wedge the process.
 			console.error('[ha] control standby tick failed:', error instanceof Error ? error.message : error);
 		}
+	}
+
+	/**
+	 * H40 (D303): a read-only standby process that reached `primary` (lease won, evidence checked,
+	 * epoch persisted) asks this host's root helper to finish the promotion: stop
+	 * `yoal-control-follow`, set `YOAL_CONTROL_ROLE=primary`, restart. Asked once per epoch; a
+	 * request that could not be queued is asked again on the next tick. The restarted process
+	 * resumes the unexpired lease it holds at the same epoch (`ControlLease.tick`, role `unknown`).
+	 */
+	async #afterRoleChange(): Promise<void> {
+		if (!this.#readOnlyProcess || !this.#runtime) return;
+		const snapshot = this.#runtime.snapshot();
+		if (snapshot.role !== 'primary' || this.#promotionRequestedEpoch === snapshot.epoch) return;
+		const promote = this.ctx.config.controlPromote;
+		if (!promote) {
+			console.warn('[ha] this standby won the lease, but this process cannot ask the root helper to restart it as primary');
+			return;
+		}
+		this.#promotionRequestedEpoch = snapshot.epoch;
+		let queued: boolean | void;
+		try {
+			queued = promote({ nodeId: this.#nodeId, epoch: snapshot.epoch });
+		} catch (error) {
+			console.error('[ha] could not ask the root helper to promote this control plane:', error instanceof Error ? error.message : error);
+			queued = false;
+		}
+		if (queued === false) {
+			this.#promotionRequestedEpoch = null;
+			return;
+		}
+		console.info(`[ha] won the lease at epoch ${snapshot.epoch}; the root helper restarts this control plane as primary`);
+	}
+
+	/** True while a read-only standby process holds the lease and waits for its restart. */
+	#awaitingRestart(): boolean {
+		return this.#readOnlyProcess && this.#runtime?.snapshot().role === 'primary';
+	}
+
+	#restartGate(): ControlGate {
+		const epoch = this.#runtime?.snapshot().epoch ?? 0;
+		return {
+			status: 503,
+			headers: {
+				'x-yoal-role': 'promoting',
+				'x-yoal-epoch': String(epoch),
+				'cache-control': 'no-store',
+				'retry-after': '5',
+			},
+			reason: `won the lease at epoch ${epoch}; restarting into read-write mode`,
+		};
 	}
 
 	/** `/readyz`: null when the feature is off, so the existing report is byte-identical. */
@@ -185,13 +279,16 @@ export class ControlPlaneService {
 				},
 			};
 		}
-		return this.#runtime.readyz();
+		const readyz = this.#runtime.readyz();
+		if (!this.#awaitingRestart()) return readyz;
+		return { status: 200, body: { ...readyz.body, ok: true, role: 'promoting', reason: this.#restartGate().reason } };
 	}
 
 	/** `/api/agent/*` gate: only a confirmed primary serves agents (I11: everyone else 503). */
 	agentGate(): ControlGate | null {
 		if (!this.enabled()) return null;
 		if (this.#failure) return this.#failedGate();
+		if (this.#awaitingRestart()) return this.#restartGate();
 		return this.#runtime ? this.#runtime.agentGate() : this.#notStartedGate();
 	}
 
@@ -199,6 +296,11 @@ export class ControlPlaneService {
 	writeGate(method: string, path: string): ControlGate | null {
 		if (!this.enabled()) return null;
 		if (this.#failure) return this.#failedGate();
+		if (this.#awaitingRestart()) {
+			// Reads stay; nothing can be written into a read-only database before the restart.
+			if (!path.startsWith('/api/agent/') && (method === 'GET' || method === 'HEAD' || method === 'OPTIONS')) return null;
+			return this.#restartGate();
+		}
 		return this.#runtime ? this.#runtime.writeGate(method, path) : this.#notStartedGate();
 	}
 
@@ -215,13 +317,17 @@ export class ControlPlaneService {
 	/** A run lease may be renewed only while this node is a confirmed primary (W9-SPEC §4.6). */
 	mayRenewRunLease(): boolean {
 		if (!this.enabled()) return true;
-		if (this.#failure || !this.#runtime) return false;
+		if (this.#failure || !this.#runtime || this.#readOnlyProcess) return false;
 		return this.#runtime.mayRenewRunLease();
 	}
 
-	/** True only while this node is a confirmed primary (the flag off keeps today's behaviour). */
+	/**
+	 * True only while this node is a confirmed primary (the flag off keeps today's behaviour). A
+	 * read-only standby process is never one, even holding the lease: it restarts first (D303).
+	 */
 	mayActAsPrimary(): boolean {
 		if (!this.enabled()) return true;
+		if (this.#readOnlyProcess) return false;
 		return this.#runtime?.snapshot().role === 'primary';
 	}
 
@@ -335,15 +441,21 @@ export class ControlPlaneService {
 		// A refusal while already primary (a stale --expect-epoch) must be a 409, not a 200.
 		if (result.reason?.startsWith('promotion refused') || result.role !== 'primary')
 			throw new CoreError('conflict', `Promotion refused: ${result.reason}`, 409);
-		this.ctx.audit.record({
-			principal,
-			action: 'ha.control.promote',
-			resource: 'control-plane',
-			resourceId: this.#nodeId,
-			result: 'ok',
-			args: { epoch: result.epoch, expectedEpoch: expectedEpoch ?? null, breakGlass: options.breakGlass === true },
-		});
+		const args = { epoch: result.epoch, expectedEpoch: expectedEpoch ?? null, breakGlass: options.breakGlass === true };
+		// A read-only standby process cannot write the audit row; the journal keeps the record, and
+		// the restarted primary serves from here on.
+		if (this.#readOnlyProcess) console.info(`[ha] ha.control.promote by ${principal.userId}: ${JSON.stringify(args)}`);
+		else
+			this.ctx.audit.record({
+				principal,
+				action: 'ha.control.promote',
+				resource: 'control-plane',
+				resourceId: this.#nodeId,
+				result: 'ok',
+				args,
+			});
 		await this.#record();
+		await this.#afterRoleChange();
 		return this.status();
 	}
 
@@ -395,11 +507,12 @@ export class ControlPlaneService {
 	async #evidence(roleHint: 'primary' | 'standby'): Promise<PromotionEvidence> {
 		const enrolment = this.#enrolment ?? (await readControlEnrolment(this.#enrolmentPath()));
 		this.#enrolment = enrolment;
-		// Only the original unenrolled owner may treat its live database as a current replica. Every
-		// other host (an enrolled standby, or an ex-primary that is following) reads the restore
-		// status, whatever its static hint says.
+		// Only the original unenrolled owner, or a process that resumed the term it holds (D303: the
+		// restart after a promotion; the follower is stopped), may treat its live database as a
+		// current replica. Every other host (an enrolled standby, or an ex-primary that is following)
+		// reads the restore status, whatever its static hint says.
 		const replica =
-			!enrolment && roleHint === 'primary'
+			(!enrolment && roleHint === 'primary') || (this.#resumedTerm && this.#lease?.holds() === true)
 				? ({ restored: true, lagSeconds: 0, position: 'primary' } satisfies ControlReplicaState)
 				: await readControlReplicaStatus(
 						this.ctx.config.controlReplicaStatusPath ?? join(this.ctx.config.dataDir, REPLICA_FILE),
@@ -431,6 +544,10 @@ export class ControlPlaneService {
 				if (recordPlatformEnv(this.ctx, process.env, this.#nodeId)) console.info('[ha] recorded this control plane\'s dashboard settings');
 				return;
 			}
+			// D304: only a node whose role the lease has decided applies a record. Before the lease
+			// runtime exists (or while the arbiter is unusable) the role is unknown, and a primary must
+			// never undo a change made on itself; a promoted node waiting for its restart neither.
+			if (!this.#runtime || this.#failure || this.#awaitingRestart()) return;
 			const record = readPlatformEnv(this.ctx);
 			if (!record) return;
 			// This host wrote the record: it is a primary that restarted with new settings and has not
@@ -480,7 +597,7 @@ export class ControlPlaneService {
 			mode: 0o600,
 		});
 		await rename(temporary, path);
-		if (this.#runtime?.snapshot().role === 'primary') {
+		if (!this.#readOnlyProcess && this.#runtime?.snapshot().role === 'primary') {
 			this.ctx.db.update(nodes).set({ haEpoch: durable, updatedAt: this.ctx.now() }).where(eq(nodes.id, this.#nodeId)).run();
 		}
 	}
@@ -514,8 +631,9 @@ export class ControlPlaneService {
 		if (!snapshot) return;
 		this.#lastSnapshot = snapshot;
 		// A standby must not write its followed database. Its live status is served from memory and
-		// the primary's row is the one readers use.
-		if (snapshot.role !== 'primary') return;
+		// the primary's row is the one readers use. A read-only process holding the lease restarts
+		// before it writes (D303).
+		if (snapshot.role !== 'primary' || this.#readOnlyProcess) return;
 		const now = this.ctx.now();
 		this.ctx.db.update(nodes).set({ haEpoch: snapshot.epoch, updatedAt: now }).where(eq(nodes.id, this.#nodeId)).run();
 		this.ctx.db

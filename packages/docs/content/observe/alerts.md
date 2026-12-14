@@ -170,7 +170,7 @@ The **History** tab lists events newest first, with filters for a rule and for e
 
 ## Notification channels
 
-Alerts are sent to any of these channels. Channel settings are set up in **Settings → Notifications**, and the **Channels** tab shows which are configured and lets platform owners send a test to one channel or to all of them.
+Alerts are sent to any of these channels. Channel settings are set up in **Platform → Notification channels**, and the **Channels** tab shows which are configured and lets platform owners send a test to one channel or to all of them.
 
 | Channel | Delivers to | Set up with |
 |---|---|---|
@@ -181,7 +181,7 @@ Alerts are sent to any of these channels. Channel settings are set up in **Setti
 | Discord | A Discord channel webhook | `YOAL_ALERT_DISCORD_WEBHOOK` |
 | Telegram | A bot message to a chat | `YOAL_ALERT_TELEGRAM_BOT_TOKEN` and `YOAL_ALERT_TELEGRAM_CHAT_ID` |
 | ntfy | A topic on ntfy.sh or your own server | `YOAL_ALERT_NTFY_URL` and optional `YOAL_ALERT_NTFY_TOKEN` |
-| Push | Browsers that have installed the dashboard as an app | Settings → Notifications → Push |
+| Push | Browsers that have installed the dashboard as an app | Platform → Notification channels → Push |
 
 The `YOAL_*` values are stored in the host's environment file, `/etc/yoal/yoal.env`, which the systemd alert service also reads.
 
@@ -215,7 +215,7 @@ A failure returns an error to the channel's history, and other channels still ge
 
 ### Verify the webhook signature
 
-Set a signing secret under **Settings → Notifications → Webhook** (it is stored as `YOAL_ALERT_WEBHOOK_SECRET`) and every webhook request carries a signature header:
+Set a signing secret under **Platform → Notification channels → Webhook** (it is stored as `YOAL_ALERT_WEBHOOK_SECRET`) and every webhook request carries a signature header:
 
 ```http
 X-Yoal-Signature: t=1794045600,v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd
@@ -241,7 +241,7 @@ If the URL is a Discord or Slack webhook, Yoal detects it from the host and send
 
 ### Web Push
 
-Web Push delivers alerts as browser notifications to devices where the dashboard is installed or enabled. Only the platform owner can subscribe a device, from **Settings → Notifications → Push**. Alerts then go to the subscribed devices of every platform owner. Push needs a VAPID key pair on the host. The installer creates it, and **Set up push** creates it on hosts that predate that.
+Web Push delivers alerts as browser notifications to devices where the dashboard is installed or enabled. Only the platform owner can subscribe a device, from **Platform → Notification channels → Push**. Alerts then go to the subscribed devices of every platform owner. Push needs a VAPID key pair on the host. The installer creates it, and **Set up push** creates it on hosts that predate that.
 
 ## Systemd failure alerts
 

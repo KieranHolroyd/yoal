@@ -30,6 +30,12 @@ export const systemPrincipals = {
 		// the database and workload resources it inspects.
 		permissions: ['database:read', 'deployment:read'],
 	},
+	'system:failover-drill': {
+		name: 'system:failover-drill',
+		description: "Runs the later steps of a failover drill on its disposable database: the promotion after the commit probe answers (H43, D306).",
+		// `DatabaseReplicaService.promote` checks `database:update` on the disposable drill target.
+		permissions: ['database:read', 'database:update'],
+	},
 	'system:drain': {
 		name: 'system:drain',
 		description: 'Moves database replicas and primaries off a draining node: adds a replica elsewhere, removes the old one, switches a primary over.',

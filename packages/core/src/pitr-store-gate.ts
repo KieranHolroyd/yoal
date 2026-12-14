@@ -49,7 +49,7 @@ export function pitrStoreProblem(ctx: Pick<CoreContext, 'config' | 'db'>, repo: 
 
 /**
  * D292: a repository on a network share needs a node whose agent declares `pitr-share-repos` and on
- * which the share is mounted (Settings → Network shares). Checked when PITR is turned on and on
+ * which the share is mounted (Platform → Network shares). Checked when PITR is turned on and on
  * every activation, like the object-store kinds.
  */
 function pitrShareProblem(ctx: Pick<CoreContext, 'db'>, shareName: string, nodeId: string | null): string | null {
@@ -67,7 +67,7 @@ function pitrShareProblem(ctx: Pick<CoreContext, 'db'>, shareName: string, nodeI
 		.where(and(eq(shares.name, shareName), eq(shareMounts.nodeId, nodeId!)))
 		.get();
 	if (mount?.status !== 'mounted')
-		return `Point-in-time recovery keeps its repository on network share "${shareName}", which is not mounted on ${node.name}. Mount it there in Settings → Network shares first.`;
+		return `Point-in-time recovery keeps its repository on network share "${shareName}", which is not mounted on ${node.name}. Mount it there in Platform → Network shares first.`;
 	return null;
 }
 

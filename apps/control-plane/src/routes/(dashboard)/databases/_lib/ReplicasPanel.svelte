@@ -265,7 +265,7 @@
 	{#if canUpdate && !deleted}
 		{#if atLimit}
 			<p class="mt-3 text-xs text-muted-foreground">
-				At this install's limit of {maxReplicas} replica{maxReplicas === 1 ? '' : 's'} per database (Settings
+				At this install's limit of {maxReplicas} replica{maxReplicas === 1 ? '' : 's'} per database (Platform
 				→ Clustering, <span class="font-mono">database.maxReplicas</span>).
 			</p>
 		{:else}

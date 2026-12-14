@@ -39,7 +39,7 @@ Commands:
 Create options:
   -p, --project <slug>         Project that owns the volume (required)
       --size <size>            Quota, e.g. 1G or 512M (default 1G)
-      --disk <where>           system, fast, bulk or a disk name (default: Settings → Storage)
+      --disk <where>           system, fast, bulk or a disk name (default: Platform → Disks)
       --[no-]single-writer     Refuse a second read-write attachment (default on)
 
 Attach/detach options:

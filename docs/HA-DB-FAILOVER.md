@@ -1,23 +1,26 @@
 # Automatic database failover (W11) — operator notes
 
-Status: **not enabled in this build.** The policy, drills and the node member machine are
-implemented, but two prerequisites are not wired, so `auto` is refused and no automatic promotion
-path is installed.
+Status: **built, off by default (2026-12-11).** The node member machine, the per-node arbiter
+transport, the mTLS member RPC and dataplane consumer discovery are wired (D297). Nothing promotes
+automatically until every gate below is on and a drill has passed; the default per-database policy
+is `manual`. Lab evidence for the ≤ 30 s bound is still outstanding (the 2026-12-10 lab drills ran
+in manual mode).
 
 Spec: [`docs/build-plan/W11-SPEC.md`](./build-plan/W11-SPEC.md) Revision 4. The model is
-[`docs/build-plan/W11-MODEL.md`](./build-plan/W11-MODEL.md).
+[`docs/build-plan/W11-MODEL.md`](./build-plan/W11-MODEL.md). Timing work: [HA-FAST.md](./HA-FAST.md).
 
-## Why it stays off
+## What is wired
 
-1. **No per-node arbiter transport or peer channel.** The control plane's object store is the
-   arbiter, but an agent has no conditional-write credentials for it and no mTLS member RPC. The W11
-   member machine (`apps/agent/src/database-member.ts`) therefore runs **report-only**: it reports
-   role/generation and never fences or promotes. An agent advertises
-   `db-member-self-fencing` only when it actually holds that transport; this build does not.
-2. **Consumer discovery is not in the forwarder yet.** `DatabaseMemberService.consumerTarget()` is
-   the §6 selection over the control-plane cache (highest-generation primary, fail closed on none or
-   a same-generation tie), but `ServiceForwarder` still uses one desired-state upstream and is
-   re-pointed without a restart. Do not read the presence of `consumerTarget` as §6 being met.
+1. **Arbiter transport and peer channel.** Data nodes fetch scoped arbiter credentials
+   (`GET /api/agent/ha/arbiter`, `apps/agent/src/arbiter-transport.ts`) and serve mTLS member RPCs
+   on overlay port 25100 (`apps/agent/src/member-rpc.ts`). An agent advertises
+   `db-member-self-fencing` only once its arbiter transport is ready; until then the member machine
+   stays report-only.
+2. **Consumer discovery.** Under `DB_AUTO_PROMOTE`, `yoal-dataplane` asks member agents for
+   `{role, generation}` every 1.5 s and swaps `ServiceForwarder` upstreams in place
+   (`apps/agent/src/dataplane.ts`), so consumers follow a promotion with the control plane down.
+3. **Reporting.** A promotion or fence wakes the agent's heartbeat (D300), so the control plane
+   records it within about a second when it is up.
 
 ## Enabling checklist (after the lab)
 
@@ -45,8 +48,16 @@ yoal db failover <database> --drill --target <disposable-database>
 A drill **never promotes the production database**: it must name a disposable target with a
 cross-node replica. The drill records the measured time to writable; `arbiterTested` is set only
 when the drill's acquired generation is actually held by its target in the arbiter. `lostCommits`
-is `null` until a promotion path measures it, so a `sync` drill currently refuses `auto`
-(`drill-lost-commits`) rather than claiming RPO 0.
+is measured (D306): before the promotion the target's primary writes 20 rows to
+`yoal_drill_commits` in the disposable database, each its own autocommit, and records how many it
+acknowledged (`probing`); the promotion starts only once all 20 were, and the time-to-writable clock
+is read then, so the probe never counts (`promoting`); after it completes the new primary counts the
+rows up to the highest acknowledged one (`counting`), and `lostCommits = acknowledged − counted`.
+Both run as the internal `database.drillProbe` node task, on agents that advertise
+`db-drill-probe`. A probe or count with no answer within 2 minutes ends the drill; a failed or
+missing count, or an older agent, leaves `lostCommits` `null`, and a `sync` drill only passes with a
+measured 0, so `auto` stays refused (`drill-lost-commits`) rather than claiming RPO 0. An async drill
+records the measured loss as evidence; arming it still needs `acceptDataLoss`.
 
 Every arm, disarm, drill start/completion, reconciled promotion, invalid promotion and two-primary
 observation is audited (`database.failover.*`). Member events (`fence-failed`,

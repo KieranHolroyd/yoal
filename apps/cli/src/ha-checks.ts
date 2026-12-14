@@ -85,6 +85,15 @@ export interface HaInitPlanView {
 	blockers: string[];
 }
 
+/** `POST /api/v1/ha/apply-flags` (D301): the queued Platform → Environment → Switches request. */
+export interface HaApplyFlagsView {
+	requestId: string;
+	flags: HaInitFlagView[];
+	set: string[];
+	unset: string[];
+	message: string;
+}
+
 export interface HaInitApplyView {
 	profile: string;
 	planes?: HaPlanesView;
@@ -185,8 +194,12 @@ export function formatChecks(report: HaChecksReport, options: { plane?: HaPlaneN
 
 const show = (value: unknown) => (typeof value === 'string' ? value : JSON.stringify(value));
 
-/** The `ha init` plan: target planes, questions, yoal.env lines, settings, preflight and blockers. */
-export function formatInitPlan(view: HaInitPlanView): string {
+/**
+ * The `ha init` plan: target planes, questions, yoal.env lines, settings, preflight and blockers.
+ * `setsFlags` (D301): this run will have the control plane set the flag lines itself, so they read
+ * as part of the change rather than as lines to copy.
+ */
+export function formatInitPlan(view: HaInitPlanView, options: { setsFlags?: boolean } = {}): string {
 	const { plan } = view;
 	const lines = plan.planes
 		? [`HA planes: ${formatPlanesLine(plan.planes)}`]
@@ -205,8 +218,13 @@ export function formatInitPlan(view: HaInitPlanView): string {
 	}
 	if (plan.flags.length > 0) {
 		const changing = new Set(view.flagsToChange.map((flag) => flag.name));
-		lines.push('', 'Flags (yoal.env on every control-plane host; ha init never writes them):');
-		for (const flag of plan.flags) lines.push(`  ${flag.env}${changing.has(flag.name) ? '   ← change this, then restart' : '   (running)'}`);
+		if (options.setsFlags) {
+			lines.push('', 'Flags (yoal.env; ha init has the control plane set them and restart):');
+			for (const flag of plan.flags) lines.push(`  ${flag.env}${changing.has(flag.name) ? '   ← sets this' : '   (running)'}`);
+		} else {
+			lines.push('', 'Flags (yoal.env on every control-plane host; ha init never writes them):');
+			for (const flag of plan.flags) lines.push(`  ${flag.env}${changing.has(flag.name) ? '   ← change this, then restart' : '   (running)'}`);
+		}
 	}
 	if (plan.settings.length > 0) {
 		const changing = new Set(view.settingsToChange.map((setting) => setting.path));
@@ -216,7 +234,9 @@ export function formatInitPlan(view: HaInitPlanView): string {
 	for (const note of plan.notes) lines.push('', `Note: ${note}`);
 	const { counts } = view.preflight;
 	lines.push('', `Preflight: ${counts.pass} ok, ${counts.warn} warn, ${counts.fail} fail, ${counts.skip} skip (yoal ha preflight shows each plane).`);
-	if (view.blockers.length > 0) {
+	if (options.setsFlags && view.blockers.length > 0) {
+		lines.push('', 'Ready to apply once the flags are on.');
+	} else if (view.blockers.length > 0) {
 		lines.push('', 'Refused until:');
 		for (const blocker of view.blockers) lines.push(`  - ${blocker}`);
 	} else if (view.settingsToChange.length === 0) lines.push('', `Nothing to change: these HA settings are already applied.`);

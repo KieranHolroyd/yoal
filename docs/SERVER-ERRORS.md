@@ -2,7 +2,7 @@
 
 A very small, built-in error tracker for the control plane itself (D171). It answers "what broke,
 where, how often, and is it still happening?" without running Sentry, a log stack or anything
-outside the platform database. Platform admins find it under **Settings → Server errors**.
+outside the platform database. Platform admins find it under **Errors → Server errors**.
 
 It covers Yoal's own code. Errors inside deployed apps are the apps' business: their logs,
 drains and the `promote_5xx` alert cover those.
@@ -77,7 +77,7 @@ platform maintenance. The dashboard and the REST API call the same `core.serverE
 
 ## 6. Sentry (optional)
 
-Errors can be forwarded to Sentry as well as kept here. **Settings → Server errors → Sentry** holds
+Errors can be forwarded to Sentry as well as kept here. **Errors → Server errors → Sentry** holds
 the whole configuration, so enabling it needs no environment variable, restart or root access,
 and an install with no DSN never contacts Sentry.
 

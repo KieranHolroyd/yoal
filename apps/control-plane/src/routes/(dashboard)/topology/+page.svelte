@@ -38,7 +38,7 @@
 </svelte:head>
 
 <PageHeader
-	eyebrow="Infrastructure"
+	eyebrow="Platform"
 	title="Topology"
 	description="Which machines fail together, what each one may run, and what losing each would take down."
 	bordered={false}

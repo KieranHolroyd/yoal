@@ -758,7 +758,7 @@ export const databaseCreateSchema = z
 		cpus: z.number().positive().max(8).default(1),
 		/** Storage budget used for alerts and the dashboard gauge, in MB. */
 		storageMb: z.number().int().min(256).max(1_048_576).default(10_240),
-		/** `system`, `fast`, `bulk` or a disk name; omitted uses the default from Settings → Storage (docs/STORAGE.md). */
+		/** `system`, `fast`, `bulk` or a disk name; omitted uses the default from Platform → Disks (docs/STORAGE.md). */
 		storage: storageTargetSchema.optional(),
 		/** Attach to this project right away (placement then follows the project's workload node). */
 		project: z.string().min(1).max(64).optional(),

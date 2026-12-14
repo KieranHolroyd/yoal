@@ -6,7 +6,7 @@ import { formString } from '../../_lib/errors.js';
 import { queueConfig, requireOwnerPage } from '../_platform.server.js';
 
 /**
- * Settings → Notifications → Push (D108): Web Push alerts to the owners' devices, usually the
+ * Platform → Notification channels → Push (D108): Web Push alerts to the owners' devices, usually the
  * dashboard installed as an app. Each browser subscribes itself through `./push/+server.ts`; this
  * module lists the owner's devices, sends tests and removes devices.
  */

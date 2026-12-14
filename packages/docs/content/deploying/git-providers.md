@@ -72,7 +72,7 @@ Yoal checks the token's signature against the instance's published keys, then it
 
 ## Sign in
 
-GitLab, Gitea and Forgejo are OpenID Connect providers, so an organisation can require sign-in through any of them under **Settings → Single sign-on**. Presets fill in the issuer for you.
+GitLab, Gitea and Forgejo are OpenID Connect providers, so an organisation can require sign-in through any of them under **Settings → SSO**. Presets fill in the issuer for you.
 
 A platform-wide **Continue with GitLab** button appears on the sign-in page when the control plane has `GITLAB_CLIENT_ID` and `GITLAB_CLIENT_SECRET`. For a self-managed instance, also set `GITLAB_ISSUER`. The application's redirect URI is `https://<your control plane>/api/auth/callback/gitlab`, with the `read_user` scope.
 

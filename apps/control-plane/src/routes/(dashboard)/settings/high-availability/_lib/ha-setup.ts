@@ -27,7 +27,7 @@ import {
 import { nodeRoleCopy } from '../../../_lib/node-roles.js';
 
 /**
- * The guided setup on Settings → High availability, as pure functions: what the machines still
+ * The guided setup on Platform → High availability, as pure functions: what the machines still
  * lack, which step is current, whether apply may be pressed, how each check and its fix read, the
  * drill gates and the honest database failover state. The Svelte components only render what these
  * return, so the tests here cover the rules the page enforces.
@@ -116,7 +116,7 @@ export const profileChoices: ReadonlyArray<{ id: HaProfile; label: string; summa
 export const undoFacts: readonly string[] = [
 	'It sets the profile to single and puts back each cluster setting an earlier HA apply recorded changing, at its earlier value. A setting nothing recorded is left as it is.',
 	'It is refused while anything still depends on an HA feature, such as a synchronous or armed database, an enrolled standby or a node in a named region. Each refusal names its own way back.',
-	'Once nothing depends on them, the Turn off step turns off each feature the earlier apply recorded and restarts the control plane. A feature you had on before HA goes off with the rest: turn it back on in Settings → System. With more than one control-plane host, set the same YOAL_FEATURE_…=0 lines in yoal.env on each.',
+	'Once nothing depends on them, the Turn off step turns off each feature the earlier apply recorded and restarts the control plane. A feature you had on before HA goes off with the rest: turn it back on in Platform → Environment → Switches. With more than one control-plane host, set the same YOAL_FEATURE_…=0 lines in yoal.env on each.',
 	'Steering goes back to the driver it had before, usually direct, in the same change. After a driver that writes at a provider (a floating IP, DNS records, a webhook target), set steering to direct and withdraw what it wrote by hand first: the way back is refused until then.'
 ];
 
@@ -186,7 +186,7 @@ export const areaLabel: Readonly<Record<HaCheckArea, string>> = {
 export const fixKindLabel: Readonly<Record<HaCheckFix['kind'], string>> = {
 	command: 'Run',
 	setting: 'Change the setting',
-	env: 'Set in Settings (the control plane restarts)',
+	env: 'Set in Platform → Environment (the control plane restarts)',
 	manual: 'Do by hand'
 };
 
@@ -501,7 +501,7 @@ export const steeringChoices: readonly SteeringChoice[] = [
 		title: 'DNS failover',
 		summary:
 			'Yoal keeps one DNS record per healthy machine and removes a machine’s record when it stops answering. Nothing extra to run; slower than a balancer.',
-		youDo: 'Yoal needs a Cloudflare API token for your DNS zone (Settings → Domains).',
+		youDo: 'Yoal needs a Cloudflare API token for your DNS zone (Platform → Domains & HTTPS).',
 		common: true
 	},
 	{
@@ -546,6 +546,56 @@ export function steeringChoice(id: string): SteeringChoice {
 			common: false
 		}
 	);
+}
+
+/** An ingress machine as an `external-lb` balancer needs it. */
+export interface BalancerTarget {
+	id: string;
+	name: string;
+	zone: string;
+	status: string;
+	/**
+	 * The address the other machines reach it on (its overlay endpoint, else its public address):
+	 * the same one `dns-failover` publishes. Null when Yoal knows no IP for it.
+	 */
+	address: string | null;
+	/** Its agent serves the health endpoint (the `ingress-set` capability). */
+	capable: boolean;
+}
+
+/** What to type into the balancer for `external-lb`: the origins and the probe. */
+export interface BalancerTargets {
+	nodes: BalancerTarget[];
+	healthPath: string;
+	healthPort: number;
+	proxyProtocol: 'off' | 'v1' | 'v2';
+}
+
+/**
+ * Whether a balancer on the internet can reach `address`. Private, shared (CGNAT), loopback and
+ * link-local ranges only work for a balancer on the same network, such as HAProxy on the host.
+ */
+export function addressScope(address: string | null): 'public' | 'private' | 'none' {
+	if (!address) return 'none';
+	const value = address.trim().toLowerCase();
+	const v4 = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(value);
+	if (v4) {
+		const [a, b] = [Number(v4[1]), Number(v4[2])];
+		const isPrivate =
+			a === 10 ||
+			a === 127 ||
+			(a === 172 && b >= 16 && b <= 31) ||
+			(a === 192 && b === 168) ||
+			(a === 100 && b >= 64 && b <= 127) ||
+			(a === 169 && b === 254);
+		return isPrivate ? 'private' : 'public';
+	}
+	if (value.includes(':')) {
+		const isPrivate =
+			value === '::1' || /^f[cd][0-9a-f]{0,2}:/.test(value) || /^fe[89ab][0-9a-f]?:/.test(value);
+		return isPrivate ? 'private' : 'public';
+	}
+	return 'none';
 }
 
 // ------------------------------------------------------------------ steps

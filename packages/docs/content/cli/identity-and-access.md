@@ -693,7 +693,7 @@ yoal key revoke ak_abc123 --yes
 yoal pool <command> [options]
 ```
 
-Managed user pools: a hosted OIDC provider for the end users of one of your deployed apps. This command manages the pool and reads its OIDC clients; creating clients, managing users and the hosted sign-in pages live in the dashboard under **Settings → Identity**. A pool's discovery document is public at `/api/v1/user-pools/<id>/.well-known/openid-configuration` and its keys at `/api/v1/user-pools/<id>/.well-known/jwks.json`. `yoal pool` on its own prints the help; `yoal pool --json` lists pools.
+Managed user pools: a hosted OIDC provider for the end users of one of your deployed apps. This command manages the pool and reads its OIDC clients; creating clients, managing users and the hosted sign-in pages live in the dashboard under **User pools**. A pool's discovery document is public at `/api/v1/user-pools/<id>/.well-known/openid-configuration` and its keys at `/api/v1/user-pools/<id>/.well-known/jwks.json`. `yoal pool` on its own prints the help; `yoal pool --json` lists pools.
 
 Aliases: `pools`, `user-pool`, `user-pools`. Subcommand aliases: `list` is also `ls`, `create` is also `add`, `disable` is also `off`, and `clients` is also `client`.
 

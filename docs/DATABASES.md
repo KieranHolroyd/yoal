@@ -183,8 +183,8 @@ connections above 90% of `max_connections`, pool saturation above 90%).
   data. The dashboard asks for a confirmation for either.
 
 **Data location.** A database goes on the storage target its create request names (`storage`:
-`system`, `fast`, `bulk` or a disk name; CLI `--disk`), else the `databases` default in Settings →
-Storage, else the system disk, where the data dir lives under the helper's state root. On a disk
+`system`, `fast`, `bulk` or a disk name; CLI `--disk`), else the `databases` default in Platform →
+Disks, else the system disk, where the data dir lives under the helper's state root. On a disk
 its data lives at `<mount>/yoal/<id>` (D169, D78), and the node refuses to start it when the mount
 is missing (D76). Replicas, moves and restores keep the database's tier unless they name another
 target. See [STORAGE.md](./STORAGE.md).
@@ -660,7 +660,7 @@ image (first start, rotation reload).
 
 ## 18. Read replicas (C7, [CLUSTERING.md §9.2–9.3](./CLUSTERING.md), D256)
 
-Postgres only, at most `database.maxReplicas` per database (default 2, at most 5; Settings →
+Postgres only, at most `database.maxReplicas` per database (default 2, at most 5; Platform →
 Clustering). Replicas are `async` unless `SYNC_REPLICA` is on and the database's durability is
 `sync` (HA-PLAN H23); a PITR database needs `YOAL_FEATURE_PITR_REWIND` for replicas.
 
@@ -762,7 +762,7 @@ client ──TLS──▶ <name>-<org8>.db.<contentDomain>:<port>      (DNS-only
   node listens on it. The range is a platform range (`PLATFORM_HOST_PORTS`); apps may not use it.
 - **Host.** `<name>-<org8>.db.<contentDomain>`, like Kubernetes API hosts (`.k8s.`, D228). The
   record `*.db.<contentDomain>` is an A record to the ingress nodes, **DNS-only**: Cloudflare's
-  proxy does not carry database protocols. Settings → Domains lists it.
+  proxy does not carry database protocols. Platform → Domains & HTTPS lists it.
 - **Certificate.** `*.db.<contentDomain>` over DNS-01 when Cloudflare is configured, else one
   certificate per host over HTTP-01 (the record already points at the ingress). Caddy issues and
   renews it; the helper copies it out of Caddy's storage into `/run/yoal/public-db-tls/` for the

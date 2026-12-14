@@ -24,7 +24,7 @@ function userOptions(): UserOption[] {
 }
 
 /**
- * Settings → Platform access (IAM.md I24, §10). Platform roles are bound at platform scope and
+ * Platform → Platform roles (IAM.md I24, §10). Platform roles are bound at platform scope and
  * never grant org access; the three built-in roles and fleet-wide deny guardrails live here.
  * Reading needs a platform read; bindings need a platform administrator (D129), and guardrail
  * writes also need `iam:manage-guardrails` in the caller's own org.

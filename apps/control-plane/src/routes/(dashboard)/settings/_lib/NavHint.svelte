@@ -1,6 +1,21 @@
 <script lang="ts" module>
 	import type { BackupStatus } from './backup-status.js';
 
+	/**
+	 * The sections that can show a count or a dot. Only these get a hint slot in the pane: an empty
+	 * slot still takes 12px of the row, which is what a long label ("Kubernetes component") needs.
+	 * Keep in step with the branches at the bottom of this file.
+	 */
+	export const HINTED_SECTIONS: ReadonlySet<string> = new Set([
+		'members',
+		'api-keys',
+		'connected-apps',
+		'notifications',
+		'assistant',
+		'backups',
+		'updates'
+	]);
+
 	export interface Hints {
 		members: number | null;
 		invitations: number | null;
@@ -17,6 +32,7 @@
 </script>
 
 <script lang="ts">
+	import ArrowUpRightIcon from '@lucide/svelte/icons/arrow-up-right';
 	import { isTerminalActivity } from '@yoal/contracts';
 	import { inbox } from '#lib/inbox/store.svelte.js';
 	import type { Tone } from '#lib/status.js';
@@ -25,10 +41,14 @@
 	/** The quiet detail at the end of a settings nav item: a count, or a status dot. */
 	let {
 		id,
-		hints
+		hints,
+		linkOut = false
 	}: {
 		id: SectionId;
-		hints: Hints;
+		/** Null on a page whose load does not provide them: the item then shows no count or dot. */
+		hints: Hints | null;
+		/** The section lives in another area, so opening it leaves this pane. */
+		linkOut?: boolean;
 	} = $props();
 
 	/** The update notice and the running updater both come from the notification centre. */
@@ -48,8 +68,34 @@
 		neutral: 'bg-muted-foreground/50'
 	};
 
+	/**
+	 * The backup status is streamed, and pages that poll (Nodes) hand over a new promise each time.
+	 * The dot keeps the last answer until the next one arrives, so it does not blink on every poll.
+	 */
+	let backup = $state<BackupStatus | null>(null);
+	$effect(() => {
+		const pending = hints?.platform?.backups;
+		if (!pending) {
+			backup = null;
+			return;
+		}
+		let current = true;
+		pending.then(
+			(status) => {
+				if (current) backup = status;
+			},
+			() => {
+				// A failed status check shows no dot; the Platform backups page reports the error.
+				if (current) backup = null;
+			}
+		);
+		return () => {
+			current = false;
+		};
+	});
+
 	const notifications = $derived.by((): { tone: Tone; label: string } | null => {
-		const platform = hints.platform;
+		const platform = hints?.platform;
 		if (!platform) return null;
 		if (!platform.email && !platform.alerts)
 			return { tone: 'warning', label: 'Email and alerts not set up' };
@@ -72,7 +118,11 @@
 	</span>
 {/snippet}
 
-{#if id === 'members'}
+{#if linkOut}
+	<ArrowUpRightIcon class="ml-auto size-3.5! text-muted-foreground" aria-hidden="true" />
+{:else if !hints}
+	<!-- No hints were loaded for this page. -->
+{:else if id === 'members'}
 	{#if hints.invitations}
 		<span
 			class="ml-auto rounded-full bg-info/10 px-1.5 text-[0.7rem] font-medium text-info tabular-nums"
@@ -91,10 +141,8 @@
 	{@render dotHint(notifications.tone, notifications.label)}
 {:else if id === 'assistant' && hints.platform?.assistant}
 	{@render dotHint('success', 'On')}
-{:else if id === 'backups' && hints.platform}
-	{#await hints.platform.backups then status}
-		{#if status}{@render dotHint(status.tone, status.label)}{/if}
-	{/await}
+{:else if id === 'backups' && backup}
+	{@render dotHint(backup.tone, backup.label)}
 {:else if id === 'updates' && updating}
 	<span class="ml-auto flex items-center" title="Updating">
 		<span class="size-1.5 animate-pulse rounded-full bg-info" aria-hidden="true"></span>

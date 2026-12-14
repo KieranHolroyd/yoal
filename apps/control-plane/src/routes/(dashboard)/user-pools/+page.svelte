@@ -27,10 +27,10 @@
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
-	import EmptyState from '../../_lib/EmptyState.svelte';
-	import Panel from '../../_lib/Panel.svelte';
-	import { formatDateTime } from '../../_lib/format.js';
-	import SettingsHeader from '../_lib/SettingsHeader.svelte';
+	import EmptyState from '../_lib/EmptyState.svelte';
+	import PageHeader from '../_lib/PageHeader.svelte';
+	import Panel from '../_lib/Panel.svelte';
+	import { formatDateTime } from '../_lib/format.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -39,21 +39,19 @@
 	let addingClientFor = $state<string | null>(null);
 	/** `poolId:provider` for the provider form currently expanded. */
 	let socialFor = $state<string | null>(null);
-	let createdClient = $state<
-		| null
-		| { poolId: string; client: UserPoolClientView; clientSecret: string | null }
-	>(null);
-	let createdImpersonation = $state<
-		| null
-		| {
-				poolId: string;
-				userId: string;
-				email: string;
-				token: string;
-				expiresAt: number;
-				impersonatedBy: string;
-		  }
-	>(null);
+	let createdClient = $state<null | {
+		poolId: string;
+		client: UserPoolClientView;
+		clientSecret: string | null;
+	}>(null);
+	let createdImpersonation = $state<null | {
+		poolId: string;
+		userId: string;
+		email: string;
+		token: string;
+		expiresAt: number;
+		impersonatedBy: string;
+	}>(null);
 	let importOpen = $state(false);
 	let importTarget = $state<UserPoolView | null>(null);
 	let importText = $state('');
@@ -218,11 +216,16 @@
 	}
 </script>
 
-<svelte:head><title>Identity · Settings · Yoal</title></svelte:head>
-
-<SettingsHeader id="identity" />
+<svelte:head><title>User pools · Yoal</title></svelte:head>
 
 <div class="space-y-6">
+	<PageHeader
+		target="page.user-pools"
+		eyebrow="Data & services"
+		title="User pools"
+		description="Managed user pools: the OIDC issuer, clients and signing keys for your apps’ own end users."
+	/>
+
 	<Panel
 		title="User pools"
 		icon={FingerprintIcon}
@@ -265,7 +268,9 @@
 									<Badge variant={pool.disabled ? 'neutral' : 'success'}>
 										{pool.disabled ? 'Disabled' : 'Enabled'}
 									</Badge>
-									<Badge variant="outline">{pool.signupMode === 'open' ? 'Open sign-up' : 'Invite only'}</Badge>
+									<Badge variant="outline"
+										>{pool.signupMode === 'open' ? 'Open sign-up' : 'Invite only'}</Badge
+									>
 									<Badge variant={pool.mfaRequired ? 'success' : 'neutral'}>
 										{pool.mfaRequired ? 'MFA required' : 'MFA optional'}
 									</Badge>
@@ -301,14 +306,18 @@
 							<div class="min-w-0 space-y-1">
 								<p class="text-xs font-medium text-muted-foreground">Issuer</p>
 								<div class="flex items-center gap-1">
-									<code class="min-w-0 truncate font-mono text-xs" title={pool.issuer}>{pool.issuer}</code>
+									<code class="min-w-0 truncate font-mono text-xs" title={pool.issuer}
+										>{pool.issuer}</code
+									>
 									<CopyButton iconOnly value={pool.issuer} label="Copy issuer" />
 								</div>
 							</div>
 							<div class="min-w-0 space-y-1">
 								<p class="text-xs font-medium text-muted-foreground">Discovery document</p>
 								<div class="flex items-center gap-1">
-									<code class="min-w-0 truncate font-mono text-xs" title={discovery}>{discovery}</code>
+									<code class="min-w-0 truncate font-mono text-xs" title={discovery}
+										>{discovery}</code
+									>
 									<CopyButton iconOnly value={discovery} label="Copy discovery URL" />
 								</div>
 							</div>
@@ -321,10 +330,13 @@
 									Copy the secret for {created.client.name} now
 								</p>
 								<p class="text-xs text-muted-foreground">
-									This is the only time Yoal shows it. A public client has no secret and must use PKCE.
+									This is the only time Yoal shows it. A public client has no secret and must use
+									PKCE.
 								</p>
 								<div class="flex flex-wrap items-center gap-2">
-									<code class="max-w-full break-all rounded bg-background px-2 py-1 font-mono text-xs">
+									<code
+										class="max-w-full rounded bg-background px-2 py-1 font-mono text-xs break-all"
+									>
 										{created.clientSecret ?? 'No secret (public client)'}
 									</code>
 									{#if created.clientSecret}
@@ -348,8 +360,7 @@
 									<Button
 										size="sm"
 										variant="outline"
-										onclick={() =>
-											(addingClientFor = addingClientFor === pool.id ? null : pool.id)}
+										onclick={() => (addingClientFor = addingClientFor === pool.id ? null : pool.id)}
 									>
 										<PlusIcon />Add client
 									</Button>
@@ -358,7 +369,8 @@
 
 							{#if clients.length === 0}
 								<p class="text-xs text-muted-foreground">
-									No clients yet. A confidential client gets a secret once; a public client uses PKCE.
+									No clients yet. A confidential client gets a secret once; a public client uses
+									PKCE.
 								</p>
 							{:else}
 								<ul class="space-y-2">
@@ -377,11 +389,7 @@
 													<code class="truncate font-mono text-xs text-muted-foreground"
 														>{client.clientId}</code
 													>
-													<CopyButton
-														iconOnly
-														value={client.clientId}
-														label="Copy client id"
-													/>
+													<CopyButton iconOnly value={client.clientId} label="Copy client id" />
 												</div>
 												<p class="text-xs text-muted-foreground">
 													Redirect: {client.redirectUris.join(', ')}
@@ -495,7 +503,8 @@
 												</Button>
 											</div>
 											<div class="flex items-center gap-1">
-												<code class="min-w-0 truncate font-mono text-xs text-muted-foreground"
+												<code
+													class="min-w-0 truncate font-mono text-xs text-muted-foreground"
 													title={provider.callbackUrl}>{provider.callbackUrl}</code
 												>
 												<CopyButton
@@ -624,7 +633,11 @@
 											{(data.groups[pool.id] ?? []).length}
 										</Badge>
 									</p>
-									<form method="POST" action="?/createGroup" class="flex flex-wrap items-center gap-2">
+									<form
+										method="POST"
+										action="?/createGroup"
+										class="flex flex-wrap items-center gap-2"
+									>
 										<input type="hidden" name="poolId" value={pool.id} />
 										<Input
 											name="name"
@@ -640,8 +653,8 @@
 									</form>
 								</div>
 								<p class="text-xs text-muted-foreground">
-									Group names travel as the <code class="font-mono">groups</code> claim in access
-									tokens and userinfo, and Yoal Access can match them.
+									Group names travel as the <code class="font-mono">groups</code> claim in access tokens
+									and userinfo, and Yoal Access can match them.
 								</p>
 
 								{#if (data.groups[pool.id] ?? []).length === 0}
@@ -676,9 +689,7 @@
 																	<input type="hidden" name="poolId" value={pool.id} />
 																	<input type="hidden" name="groupId" value={group.id} />
 																	<input type="hidden" name="userId" value={member.userId} />
-																	<Button type="submit" size="sm" variant="ghost">
-																		Remove
-																	</Button>
+																	<Button type="submit" size="sm" variant="ghost">Remove</Button>
 																</form>
 															</li>
 														{/each}
@@ -723,8 +734,8 @@
 									</p>
 								</div>
 								<p class="text-xs text-muted-foreground">
-									Support impersonation opens a short-lived pool session (at most one hour) as
-									the user. It is audited, carries <code class="font-mono">impersonated_by</code>
+									Support impersonation opens a short-lived pool session (at most one hour) as the
+									user. It is audited, carries <code class="font-mono">impersonated_by</code>
 									, and ends on its own or with Stop impersonation.
 								</p>
 
@@ -740,11 +751,17 @@
 											{formatDateTime(impersonation.expiresAt)}.
 										</p>
 										<div class="flex flex-wrap items-center gap-2">
-											<code class="max-w-full break-all rounded bg-background px-2 py-1 font-mono text-xs">
+											<code
+												class="max-w-full rounded bg-background px-2 py-1 font-mono text-xs break-all"
+											>
 												{impersonation.token}
 											</code>
 											<CopyButton value={impersonation.token} label="Copy session token" />
-											<Button size="sm" variant="ghost" onclick={() => (createdImpersonation = null)}>
+											<Button
+												size="sm"
+												variant="ghost"
+												onclick={() => (createdImpersonation = null)}
+											>
 												Dismiss
 											</Button>
 										</div>
@@ -840,8 +857,8 @@
 		<Dialog.Header>
 			<Dialog.Title>Import users into {importTarget?.name ?? 'pool'}</Dialog.Title>
 			<Dialog.Description>
-				Auth0, Cognito, Firebase or a Yoal pool export. Run a dry run first; nothing is
-				written until you apply.
+				Auth0, Cognito, Firebase or a Yoal pool export. Run a dry run first; nothing is written
+				until you apply.
 			</Dialog.Description>
 		</Dialog.Header>
 		<div class="grid gap-4">
@@ -889,9 +906,9 @@
 						{importReport.users.mustResetPassword} must reset.
 					</p>
 					<p>
-						Groups: {importReport.groups.create} new · Clients: {importReport.clients.create} new
-						· Providers: {importReport.oauthProviders.create} new
-						({importReport.oauthProviders.needsSecret} need a secret)
+						Groups: {importReport.groups.create} new · Clients: {importReport.clients.create} new · Providers:
+						{importReport.oauthProviders.create} new ({importReport.oauthProviders.needsSecret} need a
+						secret)
 					</p>
 					{#if importReport.users.unsupportedHashes.length > 0}
 						<div class="max-h-32 overflow-y-auto rounded bg-background p-2">
@@ -909,7 +926,7 @@
 							{#each importReport.clientSecrets as client (client.clientId)}
 								<div class="flex flex-wrap items-center gap-2">
 									<span class="font-mono">{client.name}:</span>
-									<code class="break-all font-mono">{client.clientSecret}</code>
+									<code class="font-mono break-all">{client.clientSecret}</code>
 									<CopyButton value={client.clientSecret} label="Copy client secret" />
 								</div>
 							{/each}

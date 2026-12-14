@@ -71,12 +71,14 @@ export function createJoinCommand(principal: Principal, input: JoinCommandInput)
 	const token = core.nodes.createJoinToken(principal, hasEdge ? undefined : 'edge', {
 		roles: input.roles
 	});
-	const flags = `${zone ? ` --zone ${zone}` : ''}${input.roles.length > 0 ? ` --roles ${input.roles.join(',')}` : ''}`;
+	// The token's roles, not the form's: in an HA fleet a token asked for none allows
+	// ingress,compute,data (D302), and the line says so.
+	const flags = `${zone ? ` --zone ${zone}` : ''}${token.roles.length > 0 ? ` --roles ${token.roles.join(',')}` : ''}`;
 	const nameArg = name ?? '<name>';
 	const command = !hasEdge
 		? `sudo yoal-agent join ${origin} --token ${token.token} --name edge`
 		: input.networkMode === 'yoal'
 			? `curl -fsSL ${origin}/install/node.sh | sudo sh -s -- --token ${token.token} --name ${nameArg}${flags}`
 			: `sudo yoal-agent join ${origin} --token ${token.token} --name ${nameArg} --public-address <tunnel-ip>:<port>${flags}`;
-	return { token: token.token, command, expiresAt: token.expiresAt, roles: input.roles, zone };
+	return { token: token.token, command, expiresAt: token.expiresAt, roles: token.roles, zone };
 }

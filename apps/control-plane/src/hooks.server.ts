@@ -32,7 +32,7 @@ import {
 import { forwardServerError, reconfigureSentry } from '#lib/server/sentry.js';
 import { platformVersion } from '#lib/server/version.js';
 
-// Settings → Server errors records into the core's store from here on (docs/SERVER-ERRORS.md).
+// Errors → Server errors records into the core's store from here on (docs/SERVER-ERRORS.md).
 setServerErrorSink(core.serverErrors);
 // Optional Sentry forwarding reads its destination from the same settings (docs/SERVER-ERRORS.md §6).
 setServerErrorForwarder(forwardServerError);
@@ -62,6 +62,8 @@ export const init: ServerInit = async () => {
 	// CONTROL-STANDBY-BUILD P2: a warm standby opened `yoal.db` read-only while `yoal-control-follow`
 	// streams frames from Litestream. Skip all schema migrations, settings writes and background
 	// loops — start only the W9 lease/readiness loop so `/readyz` reports live standby status.
+	// When that loop wins the lease (D303) it asks the root helper to stop the follower, set
+	// YOAL_CONTROL_ROLE=primary and restart this unit; the restarted process takes the path below.
 	if (isControlStandby) {
 		if (featureEnabled(core.ctx.config, 'CONTROL_STANDBY')) {
 			void core.controlPlane.start().catch((error) => {
@@ -106,7 +108,7 @@ export const init: ServerInit = async () => {
 		console.info(`[setup] No owner account yet. Finish setup at ${setupUrl(platformOrigin, token)} (token: ${file})`);
 	}
 
-	// Settings → Domains restarts us with new domains: move stored hosts and re-push routes (D105).
+	// Platform → Domains & HTTPS restarts us with new domains: move stored hosts and re-push routes (D105).
 	try {
 		const domains = reconcilePlatformDomains(sqlite, { platformOrigin, contentDomain });
 		if (domains.changed)
@@ -140,14 +142,24 @@ export const init: ServerInit = async () => {
 
 	// One maintenance loop per process (HMR can call init more than once).
 	// Every writer below runs only while this node is a confirmed primary. The role is re-read on
-	// each tick: an ex-primary that lost the lease must stop, and a promoted standby must start,
-	// without a restart. With CONTROL_STANDBY off this is always true (today's behaviour).
+	// each tick, so an ex-primary that lost the lease stops without a restart. A standby process
+	// (read-only, returned above) never reaches this: once it wins the lease the root helper
+	// restarts it as primary (D303), and the restarted process resumes the lease it holds and
+	// starts these loops. With CONTROL_STANDBY off this is always true (today's behaviour).
 	const mayAct = () => core.controlPlane.mayActAsPrimary();
 	const global = globalThis as typeof globalThis & { __yoalMaintenance?: ReturnType<typeof setInterval> };
 	if (!global.__yoalMaintenance) {
+		// HA-FAST H42 (D305): a slow sweep is never started twice.
+		let maintenanceBusy = false;
 		global.__yoalMaintenance = setInterval(() => {
-			if (!mayAct()) return;
-			void core.maintenance.run().catch((error) => reportBackgroundError('maintenance', error));
+			if (!mayAct() || maintenanceBusy) return;
+			maintenanceBusy = true;
+			void core.maintenance
+				.run()
+				.catch((error) => reportBackgroundError('maintenance', error))
+				.finally(() => {
+					maintenanceBusy = false;
+				});
 		}, 60_000);
 		global.__yoalMaintenance.unref?.();
 		// The failover controller (docs/CLUSTERING.md §8.3): ticks every `controlPlane.renewSeconds`
@@ -242,11 +254,31 @@ export const init: ServerInit = async () => {
 		setInterval(() => {
 			if (membersBusy) return;
 			membersBusy = true;
+			// HA-FAST H36 (D299): a pending promotion whose old node went silent advances here,
+			// not on the 60 s sweep. Same decision as maintenance; only checked more often.
+			try {
+				core.databaseReplicas.tick();
+			} catch (error) {
+				reportBackgroundError('database-replicas', error);
+			}
 			void core.databaseMembers
 				.tick()
 				.catch((error) => reportBackgroundError('database-members', error))
 				.finally(() => {
 					membersBusy = false;
+				});
+		}, 5_000).unref?.();
+		// Failover drills (H43, D306): start the promotion once the commit probe answered, finish the
+		// drill once the count answered, and end one whose probe or count never answered.
+		let drillsBusy = false;
+		setInterval(() => {
+			if (drillsBusy || !mayAct()) return;
+			drillsBusy = true;
+			void core.failoverPolicies
+				.tickDrills()
+				.catch((error) => reportBackgroundError('failover-drills', error))
+				.finally(() => {
+					drillsBusy = false;
 				});
 		}, 5_000).unref?.();
 		// Region promotion (HA-PLAN H26, W13): advance an open promotion as its database steps finish,
@@ -276,7 +308,7 @@ export const init: ServerInit = async () => {
 };
 
 /**
- * Every request runs inside an error context (Settings → Server errors, docs/SERVER-ERRORS.md):
+ * Every request runs inside an error context (Errors → Server errors, docs/SERVER-ERRORS.md):
  * exceptions are recorded by `handleError` and the REST API's `errorResponse`, and a 5xx answered
  * without one is recorded here as a bare response.
  */
@@ -296,7 +328,7 @@ export const handle: Handle = ({ event, resolve }) =>
 /**
  * Unexpected errors in loads, actions and endpoints, recorded with their request. App errors
  * (`error(…)`), framework errors (404s) and validation errors are expected and left alone. The
- * issue id becomes the error page's reference so an admin can find it in Settings.
+ * issue id becomes the error page's reference so an admin can find it in Errors → Server errors.
  */
 export const handleError: HandleServerError = (caught) => {
 	if (caught.kind !== 'unknown') return;

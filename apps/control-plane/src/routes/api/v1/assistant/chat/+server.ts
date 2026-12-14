@@ -31,7 +31,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 			{
 				error: 'assistant_not_configured',
 				message:
-					'The assistant is not set up yet. An owner can configure it in Settings → Assistant.'
+					'The assistant is not set up yet. An owner can configure it in Platform → Assistant.'
 			},
 			503
 		);

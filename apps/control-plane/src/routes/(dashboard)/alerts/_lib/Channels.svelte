@@ -2,7 +2,7 @@
 	/**
 	 * Where alerts can go (docs/ALERTS.md §3): every channel Yoal knows, whether it is set up,
 	 * and a per-channel test. Setting a channel up (SMTP, Twilio, chat webhooks, push keys) stays
-	 * in Settings → Notifications, which writes the host's environment.
+	 * in Platform → Notification channels, which writes the host's environment.
 	 */
 	import { resolve } from '$app/paths';
 	import type { SystemAlertsView } from '@yoal/contracts';
@@ -68,7 +68,7 @@
 			<Notice tone="warning" title="No alert channels are set up">
 				Alerts are only written to the server log and shown here until a channel is configured.
 				{#if view.canEdit}<a class="underline" href={resolve('/(dashboard)/settings/notifications')}
-						>Set one up in Settings → Notifications</a
+						>Set one up in Platform → Notification channels</a
 					>.{/if}
 			</Notice>
 		{/if}

@@ -3,7 +3,7 @@
 	import { section, type SectionId } from './sections.js';
 
 	/**
-	 * The heading of one Settings section. Title, icon and summary come from the section registry;
+	 * The heading of one Settings or Platform section. Title, icon and summary come from the section registry;
 	 * pages add actions (right-aligned) and, when the summary depends on data, their own description.
 	 */
 	let {

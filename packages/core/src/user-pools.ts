@@ -209,7 +209,7 @@ export class UserPoolService {
 			.map((row) => this.#view(row));
 	}
 
-	/** Whether any pool is readable, for the settings page's 403 rather than a misleading empty list. */
+	/** Whether any pool is readable, for the User pools page's 403 rather than a misleading empty list. */
 	canReadAny(principal: Principal): boolean {
 		if (this.ctx.iam.can(principal, 'userPool:read', { type: 'org' })) return true;
 		return this.#rows(principal.orgId).some((row) =>

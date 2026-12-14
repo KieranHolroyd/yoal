@@ -166,7 +166,7 @@ steps:
 <div class="space-y-6">
 	<PageHeader
 		target="page.registry"
-		eyebrow="Workloads"
+		eyebrow="Delivery"
 		title="Registry"
 		description="Container images pushed to this install's own registry. Workflows push with their job login, deploys pin the digest, and a push can deploy a project."
 	>
@@ -204,7 +204,7 @@ steps:
 			title="The registry is off"
 			description={data.canAdminister
 				? 'Turn it on in Settings and choose the node that stores images; prefer one with a large disk, or use an S3 bucket.'
-				: 'A platform admin can turn it on in Settings → Container registries. Until then, containers pull public images or use registry credentials.'}
+				: 'A platform admin can turn it on in Settings → Registry logins. Until then, containers pull public images or use registry credentials.'}
 		>
 			{#if data.canAdminister}
 				<Button href={resolve('/(dashboard)/settings/registry')}

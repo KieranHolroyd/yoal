@@ -18,8 +18,8 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { inbox } from '#lib/inbox/store.svelte.js';
 	import { toast } from '#lib/inbox/toast.js';
-	import PageHeader from '../../_lib/PageHeader.svelte';
 	import Panel from '../../_lib/Panel.svelte';
+	import SettingsHeader from '../_lib/SettingsHeader.svelte';
 	import type { PageProps } from './$types';
 
 	/** Per-person notification preferences (docs/NOTIFICATIONS.md §3.4). Saved as you change them. */
@@ -128,19 +128,18 @@
 </script>
 
 <svelte:head>
-	<title>Notification preferences · Yoal</title>
+	<title>Notification preferences · Settings · Yoal</title>
 </svelte:head>
 
 <div class="space-y-6">
-	<PageHeader
-		title="Notification preferences"
-		description="Choose which events reach you and how. These are yours alone; organisation alert channels live in Settings → Notifications."
-	>
-		<span class="text-xs text-muted-foreground" aria-live="polite"
-			>{saving ? 'Saving…' : (saved ?? '')}</span
-		>
-		<Button variant="outline" size="sm" onclick={reset}>Reset to defaults</Button>
-	</PageHeader>
+	<SettingsHeader id="notification-preferences">
+		{#snippet actions()}
+			<span class="text-xs text-muted-foreground" aria-live="polite"
+				>{saving ? 'Saving…' : (saved ?? '')}</span
+			>
+			<Button variant="outline" size="sm" onclick={reset}>Reset to defaults</Button>
+		{/snippet}
+	</SettingsHeader>
 
 	<Panel title="Topics" flush>
 		<div class="overflow-x-auto">

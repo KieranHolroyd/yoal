@@ -7,6 +7,8 @@ import { assistantStatus } from '#lib/server/assistant/config.js';
 import { listMemberships } from '#lib/server/org-membership.js';
 import { kubernetesAreaVisible } from '#lib/server/kubernetes.js';
 import type { LayoutServerLoad } from './$types';
+import { PINS_COOKIE, parsePins } from './_lib/nav/pins.js';
+import { SECTIONS } from './settings/_lib/sections.js';
 
 /**
  * The dashboard auth guard. Every page below this layout can assume a principal exists;
@@ -57,7 +59,7 @@ export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 			name: org?.name ?? 'Personal',
 			slug: org?.slug ?? null
 		},
-		/** Every org the caller can switch to (IAM.md I5, §8.1); the header's switcher lists these. */
+		/** Every org the caller can switch to (IAM.md I5, §8.1); the sidebar's switcher lists these. */
 		orgs: listMemberships(principal.userId),
 		/**
 		 * Standing notices for the banner strip's first paint (docs/NOTIFICATIONS.md §4): an org
@@ -71,7 +73,7 @@ export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 		role: principal.role,
 		/** The session's step-up window, for the user-menu chip (STEP-UP.md §6). */
 		stepUp,
-		/** Platform policies the UI quotes in copy (Settings → Retention & defaults, Alerts → System alerts). */
+		/** Platform policies the UI quotes in copy (Platform → Retention & defaults, Alerts → System alerts). */
 		policies: (({ trashDays, logRetentionDays, nodeAlertMinutes, operationHistoryDays }) => ({
 			trashDays,
 			logRetentionDays,
@@ -117,7 +119,7 @@ export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 			manageHa: core.ctx.platformIam.can(principal, 'platform:ha'),
 			manageUpdates: core.ctx.platformIam.can(principal, 'platform:updates'),
 			manageQuotas: core.ctx.platformIam.can(principal, 'platform:quotas'),
-			/** Settings → Organisations and creating an org for someone else (docs/ORGANISATIONS.md O11). */
+			/** Platform → Organisations and creating an org for someone else (docs/ORGANISATIONS.md O11). */
 			manageOrgs: core.ctx.platformIam.allows(principal, 'platform:orgs'),
 			manageAi: core.ctx.platformIam.allows(principal, 'platform:ai'),
 			manageApiKeys: hasPermission(principal, 'apiKey:create'),
@@ -144,6 +146,14 @@ export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 		/** Optional in-dashboard assistant; hidden until an owner configures a provider. */
 		assistant: assistantStatus(),
 		/** shadcn sidebar persists its collapsed state in this cookie. */
-		sidebarOpen: cookies.get('sidebar_state') !== 'false'
+		sidebarOpen: cookies.get('sidebar_state') !== 'false',
+		/**
+		 * Pinned sidebar entries (D317), read here so the first paint draws them. The cookie is
+		 * untrusted: only known section ids and same-origin paths survive (`_lib/nav/pins.ts`).
+		 */
+		navPins: parsePins(
+			cookies.get(PINS_COOKIE),
+			SECTIONS.map((entry) => entry.id)
+		)
 	};
 };

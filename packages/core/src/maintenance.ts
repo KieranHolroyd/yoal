@@ -99,6 +99,8 @@ export class MaintenanceService {
 		this.ctx.databaseReplicas.tick();
 		// W10: a sync-set change that timed out, and a sync database whose standby went away.
 		await this.ctx.databaseMembers.tick().catch((error: unknown) => console.error('[maintenance] database durability:', error));
+		// Failover drills (D306): the 5 s tick advances probes and counts; this is the backstop.
+		await this.ctx.failoverPolicies.tickDrills().catch((error: unknown) => console.error('[maintenance] failover drills:', error));
 		this.ctx.databaseStudio.tick();
 		// Public database access (D241): record expiries the agents already enforced, free purged ports.
 		try {
@@ -196,7 +198,7 @@ export class MaintenanceService {
 			const key = `node_offline:${node.nodeId}`;
 			alertsFired.push(key);
 			// A drill pages like the real thing (the alert path is part of what it tests), but says so.
-			const drill = this.ctx.nodeDrills?.isRunningOn(node.nodeId) ? ' This is a disaster drill (Settings → High availability); it comes back by itself.' : '';
+			const drill = this.ctx.nodeDrills?.isRunningOn(node.nodeId) ? ' This is a disaster drill (Platform → High availability); it comes back by itself.' : '';
 			await this.notify({
 				key,
 				title: 'Node offline',

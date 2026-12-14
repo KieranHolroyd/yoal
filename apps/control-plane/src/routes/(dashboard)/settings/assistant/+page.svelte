@@ -259,7 +259,7 @@
 	}
 </script>
 
-<svelte:head><title>Assistant · Settings · Yoal</title></svelte:head>
+<svelte:head><title>Assistant · Platform · Yoal</title></svelte:head>
 
 <SettingsHeader id="assistant" />
 

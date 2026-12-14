@@ -66,7 +66,7 @@ GitHub ◀── generate-jitconfig ── control plane ── activation (JIT 
   previous registration. Deleting or purging the project deregisters whatever is left. GitHub also
   removes offline ephemeral runners on its own. `yoal runners prune` (or
   `yoal prune --only runner_registrations`) removes registrations a crash or a shrunk pool left
-  behind after `runnerRegistrationRetentionDays` (default 7, Settings → Retention & defaults);
+  behind after `runnerRegistrationRetentionDays` (default 7, Platform → Retention & defaults);
   registrations a live workload still expects are never touched.
 - **Failures back off.** A clean exit (job done) is replaced immediately. A failed start (bad
   credential, broken image) takes the agent's normal 60 s retry. The project's Runtime tab shows the

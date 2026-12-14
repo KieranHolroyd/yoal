@@ -458,7 +458,7 @@ export class DatabaseService {
 		const total = input.replicas + (primary.standbyNodeId ? 1 : 0);
 		if (total > max)
 			throw new ValidationError(
-				`This install allows at most ${max} replica(s) per database${primary.standbyNodeId ? ' (the standby region holds one)' : ''}; raise database.maxReplicas in Settings → Clustering or ask for fewer.`,
+				`This install allows at most ${max} replica(s) per database${primary.standbyNodeId ? ' (the standby region holds one)' : ''}; raise database.maxReplicas in Platform → Clustering or ask for fewer.`,
 			);
 		const picked = pickReplicaNodes(this.ctx, {
 			row: { nodeId: primary.nodeId, diskId: primary.diskId, storageMb: input.storageMb, name: input.name },

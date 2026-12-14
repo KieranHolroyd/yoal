@@ -91,6 +91,7 @@ export function databaseSubnav(
 		title: db.name,
 		mono: true,
 		icon: DatabaseIcon,
+		pin: { id: databaseSubnavKey(db.name), label: db.name, href: base },
 		back: { href: resolve('/(dashboard)/databases'), label: 'Databases' },
 		active:
 			route ??

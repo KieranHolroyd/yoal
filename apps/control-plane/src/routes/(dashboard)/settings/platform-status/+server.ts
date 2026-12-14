@@ -6,7 +6,7 @@ import {
 } from '#lib/server/platform-config.js';
 import type { RequestHandler } from './$types';
 
-/** Polled by Settings → Backups / Notifications while a change is applied (the control plane restarts). */
+/** Polled by Platform → Platform backups / Notification channels while a change is applied (the control plane restarts). */
 export const GET: RequestHandler = ({ locals }) => {
 	if (!canConfigurePlatform(locals.principal))
 		return Response.json({ message: 'Forbidden' }, { status: 403 });

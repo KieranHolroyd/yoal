@@ -10,7 +10,7 @@ import {
 /**
  * The preflight and doctor check contract (HA-PLAN H27, W14; Wave 5 foundation). One shape for
  * every surface: `yoal ha preflight`, `yoal doctor`, `yoal ha init`, the REST and MCP read tools and
- * Settings → High availability all show `HaCheck`s, so a check means the same thing everywhere.
+ * Platform → High availability all show `HaCheck`s, so a check means the same thing everywhere.
  *
  * - `id` is stable and comes from `haCheckIds`; a check that looks at several subjects (one node's
  *   clock, one zone) appears once per subject, with `subject` set.
@@ -224,7 +224,7 @@ export const HA_PROFILE_REQUIRED_CHECKS: Readonly<Record<HaProfile, readonly HaC
 export const haCheckFixKinds = [
 	/** A command to run as written, e.g. `yoal nodes update node-b --zone uksouth-2`. */
 	'command',
-	/** A dashboard or cluster setting, e.g. `Settings → Registry → Storage: platform store`. */
+	/** A dashboard or cluster setting, e.g. `Settings → Registry logins → Storage: platform store`. */
 	'setting',
 	/** An exact line for `yoal.env`, followed by a control-plane restart. */
 	'env',
@@ -443,7 +443,7 @@ export function haDependentFix(dependent: HaDependent): HaCheckFix {
 		case 'region':
 			return { kind: 'setting', value: `PATCH /api/v1/nodes/${dependent.id} {"region": "default"} (node ${dependent.name})` };
 		case 'steering':
-			return { kind: 'setting', value: 'cluster_config steering.driver = direct (Settings → High availability → Steering)' };
+			return { kind: 'setting', value: 'cluster_config steering.driver = direct (Platform → High availability → Steering)' };
 	}
 }
 

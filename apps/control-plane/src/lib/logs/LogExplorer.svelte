@@ -13,6 +13,7 @@
 	import { browser } from '$app/env';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { claimPaletteShortcut } from '#lib/nav/shortcut-owners.js';
 	import { createQuery, keepPreviousData } from '@tanstack/svelte-query';
 	import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
 	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
@@ -750,6 +751,9 @@
 		if (!root) return false;
 		return root.contains(document.activeElement) || root.matches(':hover');
 	}
+
+	// ⌘K is this Explorer's saved queries while it is in use; elsewhere it is "Jump to…" (D317).
+	$effect(() => claimPaletteShortcut(() => canRead && explorerActive()));
 
 	function onkey(event: KeyboardEvent) {
 		// The query editor already handled its own Enter / ⌘↵.

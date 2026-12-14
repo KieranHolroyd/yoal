@@ -1,6 +1,6 @@
 ---
 title: Upgrades and maintenance
-description: Check the running Yoal version, update the platform from Settings → Updates or the command line, update worker nodes, and roll back.
+description: Check the running Yoal version, update Yoal from Platform → Updates or the command line, update worker nodes, and roll back.
 ---
 
 This page covers keeping a self-hosted Yoal current: how versions are numbered, the two ways to update the platform, how worker nodes and managed databases are handled, and how to go back when an update goes wrong. For a first install, see [installation](/self-hosting/installation).
@@ -11,7 +11,7 @@ Yoal's version is the single line in the repository's `VERSION` file, written as
 
 To see the version that is running:
 
-- In the dashboard, open **Settings → Updates**. It shows the running version and the newest one available.
+- In the dashboard, open **Platform → Updates**. It shows the running version and the newest one available.
 - On the server, run `sudo yoal-update-self check`. It prints the running and latest versions and changes nothing.
 - Read the `version` field from the readiness document on the server:
 
@@ -50,7 +50,7 @@ curl -fsSL https://raw.githubusercontent.com/KieranHolroyd/yoal/main/install.sh 
 
 The converter stops the old services and leaves them stopped; the installer starts the new release. It keeps a copy and a rollback manifest under `/var/backups/yoal-skiff-<timestamp>`. If a failed upgrade left both `skiff.db` and `yoal.db` populated, it stops unless you pass `--prefer legacy` or `--prefer current`.
 
-## Update from Settings → Updates
+## Update from Platform → Updates
 
 Only platform owners and admins can use this page.
 
@@ -145,7 +145,7 @@ Destructive migration 0074_pipelines_phase2.sql (DROP TABLE on line 33): it chan
 
 Approve it in either of two ways:
 
-- **Dashboard:** Settings → Updates shows the migration with its SQL. Choose **Review and approve**, confirm you've read it, and the update starts. The approval covers exactly that SQL: if the release changes the migration, or adds another destructive one, you are asked again.
+- **Dashboard:** Platform → Updates shows the migration with its SQL. Choose **Review and approve**, confirm you've read it, and the update starts. The approval covers exactly that SQL: if the release changes the migration, or adds another destructive one, you are asked again.
 - **Server:** `sudo yoal-update-self --allow-destructive` approves every destructive migration in that run.
 
 Either way the control database is snapshotted first and restored if the update rolls back. The dashboard approval needs an updater that knows about it; on older releases use the command line.

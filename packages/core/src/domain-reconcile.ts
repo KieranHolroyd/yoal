@@ -5,7 +5,7 @@ import type { Database } from 'bun:sqlite';
  *
  * Most hosts are computed from `contentDomain` on every request, but two are stored with it baked
  * in: `deployments.preview_host` (`<slug>--<id>.<contentDomain>`) and
- * `storage_instances.public_host` (`<name>--s3.<contentDomain>`). When Settings → Domains changes
+ * `storage_instances.public_host` (`<name>--s3.<contentDomain>`). When Platform → Domains & HTTPS changes
  * the content domain, the control plane restarts and this runs on boot: it rewrites those
  * suffixes and bumps the desired-state watermark so every agent pulls routes for the new names.
  * A platform-origin change also bumps the watermark (desired state carries login and object URLs).

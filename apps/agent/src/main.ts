@@ -109,12 +109,16 @@ import { loadLogsSecret, NodeLogBatcher, postNodeLogBatch } from './log-records.
 import { OtlpLogsReceiver, otlpWorkloadEnv } from './otlp-logs.ts';
 import { handleSiteRequest, normalizeHost, UsedTokenCache } from './verify.ts';
 import { IngressSecretsStore, ingressListeners } from './ingress.ts';
+import { MemberStatusCache } from './member-status-cache.ts';
 import { AccessDecisionCache } from './yoal-access.ts';
 import type { StudioFront } from './studio/front.ts';
 import { ConsoleFront, controlPlaneConsoleActivationFetcher } from './console-front.ts';
 import { WorkloadIdentityBroker, parseIdentityResponse } from './workload-identity.ts';
 
 const HEARTBEAT_INTERVAL_MS = 10_000;
+const HEARTBEAT_WAKE_FLOOR_MS = 1_000;
+/** Member events the control plane is waiting on; each wakes the heartbeat (HA-FAST H37). */
+const MEMBER_WAKE_EVENTS: ReadonlySet<string> = new Set(['promoted', 'fenced', 'fence-failed', 'promotion-failed']);
 /** Refresh the ingress activation every six hours; retry a failed first fetch after a minute. */
 const INGRESS_SECRETS_REFRESH_MS = 6 * 60 * 60 * 1000;
 const INGRESS_SECRETS_RETRY_MS = 60_000;
@@ -217,7 +221,7 @@ class AgentRuntime {
 	/** Disk benchmarks (docs/STORAGE.md §5.1). */
 	private readonly volumeProfiles: VolumeProfileRunner;
 	private readonly pools: PoolRunner;
-	/** The dashboard's agent.env settings (Settings → Server → Nodes). */
+	/** The dashboard's agent.env settings (Platform → Environment → Values → Nodes). */
 	private readonly nodeEnv: NodeEnvRunner;
 	private readonly linkTests: LinkTestRunner;
 	private readonly runLease: RunLeaseClock;
@@ -231,6 +235,7 @@ class AgentRuntime {
 	private readonly databasePoolerRestarts: DatabasePoolerRestartRunner;
 	/** Primary-side configure/sample and replica promotion (C7). */
 	private readonly databaseReplication: DatabaseReplicationRunner;
+	private readonly memberStatusCache: MemberStatusCache;
 	/** W10: sync set, switchover drain/resume, rewind and member probes. */
 	private readonly databaseDurability: DatabaseDurabilityRunner;
 	/**
@@ -269,6 +274,10 @@ class AgentRuntime {
 	private actualStateVersion = 0;
 	/** Aborted to wake `heartbeatLoop()` early when a cloud shell or workload converges/boots. */
 	private heartbeatWake: AbortController | null = null;
+	/** A wake that arrived while a heartbeat was in flight; the next sleep is skipped (HA-FAST H37). */
+	private heartbeatWakePending = false;
+	private replicationWake: AbortController | null = null;
+	private replicationWakePending = false;
 	private cloudShellWatchRunning = false;
 	private projectByHost = new Map<string, string>();
 	/**
@@ -543,13 +552,18 @@ class AgentRuntime {
 			helper: this.helper,
 			runtime: this.workloads,
 			log,
+			// HA-FAST H37 (D300): a promotion or rewind result is reported at once.
+			onResult: () => this.wakeHeartbeat(),
 		});
+		// HA-FAST H42 (D305): the member machine probes fresh every pass; the heartbeat reuses it.
+		this.memberStatusCache = new MemberStatusCache((id) => this.helper.memberStatus(id));
 		this.databaseDurability = new DatabaseDurabilityRunner({
 			controlUrl: config.controlUrl,
 			nodeToken: config.nodeToken,
 			nodeId: config.nodeId,
 			helper: this.helper,
 			log,
+			memberStatus: (id) => this.memberStatusCache.recent(id),
 		});
 		this.memberPeer = new MtlsMemberPeerTransport(config.nodeId);
 		this.memberArbiter = new DynamicMemberLeaseArbiter({
@@ -559,10 +573,19 @@ class AgentRuntime {
 		});
 		this.databaseMember = new DatabaseMemberRunner({
 			nodeId: config.nodeId,
-			helper: memberOperations(this.helper),
+			helper: memberOperations({
+				memberStatus: (id) => this.memberStatusCache.fresh(id),
+				fenceWorkload: (id, mode) => this.helper.fenceWorkload(id, mode),
+				replicaPromote: (id, databaseId, options) => this.helper.replicaPromote(id, databaseId, options),
+				syncConfigure: (id, names) => this.helper.syncConfigure(id, names),
+			}),
 			arbiter: this.memberArbiter,
 			peer: this.memberPeer,
 			log: (level, message) => log(level, message),
+			// HA-FAST H37 (D300): the control plane learns of a promotion or fence at once.
+			onEvent: (event) => {
+				if (MEMBER_WAKE_EVENTS.has(event.kind)) this.wakeHeartbeat();
+			},
 		});
 		this.memberRpc = new MemberRpcServer(
 			config.nodeId,
@@ -1096,6 +1119,9 @@ class AgentRuntime {
 		this.desired = state;
 		this.desiredEtag = etagHeader;
 		this.desiredPulledThisRun = true;
+		// HA-FAST H37 (D300): a promotion or rewind starts now, not after the loop's 5 s sleep.
+		if ((state.databaseReplicaPromotions?.length ?? 0) > 0 || (state.databaseReplicaRewinds?.length ?? 0) > 0)
+			this.wakeReplication();
 		// Armed only from a fresh pull, never the cache, so restarting the agent ends a drill.
 		if (this.offlineDrill.arm(state.offlineDrill, Date.now()))
 			log(
@@ -1495,6 +1521,7 @@ class AgentRuntime {
 	private wakeHeartbeat(): void {
 		const wake = this.heartbeatWake;
 		if (wake && !wake.signal.aborted) wake.abort();
+		else this.heartbeatWakePending = true;
 	}
 
 	/**
@@ -1926,9 +1953,26 @@ class AgentRuntime {
 		}
 	}
 
+	/** Interrupt `databaseReplicationLoop()`'s 5 s sleep (HA-FAST H37). */
+	private wakeReplication(): void {
+		this.replicationWakePending = true;
+		const wake = this.replicationWake;
+		if (wake && !wake.signal.aborted) wake.abort();
+	}
+
 	private async databaseReplicationLoop(): Promise<void> {
 		while (this.running) {
-			await sleep(5_000, this.shutdownController.signal).catch(() => undefined);
+			// A wake that arrived while the last pass ran is not lost: skip the sleep once.
+			if (!this.replicationWakePending) {
+				const wake = new AbortController();
+				this.replicationWake = wake;
+				try {
+					await sleep(5_000, AbortSignal.any([this.shutdownController.signal, wake.signal])).catch(() => undefined);
+				} finally {
+					if (this.replicationWake === wake) this.replicationWake = null;
+				}
+			}
+			this.replicationWakePending = false;
 			if (!this.running) break;
 			const state = this.desired;
 			if (!state) continue;
@@ -2073,6 +2117,14 @@ class AgentRuntime {
 				if (this.heartbeatWasFailing) log('info', 'Heartbeat restored');
 				this.heartbeatWasFailing = false;
 				this.heartbeatBackoff.reset();
+				// A wake during the beat just sent (a promotion finished mid-flight) sends the next
+				// one at once rather than after the full interval.
+				if (this.heartbeatWakePending) {
+					this.heartbeatWakePending = false;
+					// At most one extra beat a second, however often something wakes it.
+					await sleep(HEARTBEAT_WAKE_FLOOR_MS, this.shutdownController.signal).catch(() => undefined);
+					continue;
+				}
 				const wake = new AbortController();
 				this.heartbeatWake = wake;
 				try {

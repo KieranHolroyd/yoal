@@ -9,7 +9,7 @@ Everything in Yoal belongs to an **organisation**, and what you can do inside it
 
 An organisation is the tenant boundary. Projects, managed services, API keys, secrets and share links all belong to exactly one organisation, and quotas are set per organisation. Members see only what their role allows inside it.
 
-You normally belong to one organisation. The dashboard has no organisation switcher: if a user has more than one membership, Yoal uses the earliest one.
+You normally belong to one organisation. If you belong to more than one, the organisation switcher at the top of the sidebar shows which one you are working in and switches to another.
 
 You cannot create an organisation from the dashboard. Organisations come from two places:
 

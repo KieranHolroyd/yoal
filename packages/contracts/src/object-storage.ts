@@ -225,7 +225,7 @@ export const storageCreateSchema = z
 		public: z.boolean().default(false),
 		/** Buckets to create right away (all `private`). */
 		buckets: z.array(bucketNameSchema).max(20).default([]),
-		/** `system`, `fast`, `bulk` or a disk name; omitted uses the default from Settings → Storage (docs/STORAGE.md). */
+		/** `system`, `fast`, `bulk` or a disk name; omitted uses the default from Platform → Disks (docs/STORAGE.md). */
 		storage: storageTargetSchema.optional(),
 		/** Attach to this project right away, read-write on every bucket created here. */
 		project: z.string().min(1).max(64).optional(),

@@ -3,7 +3,7 @@ import { requireOwnerPage } from '../_platform.server.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Settings → Retention & defaults: retention windows and new-database defaults. The other platform policies
+ * Platform → Retention & defaults: retention windows and new-database defaults. The other platform policies
  * are edited where they apply (see settings/_lib/policy-groups.ts).
  */
 

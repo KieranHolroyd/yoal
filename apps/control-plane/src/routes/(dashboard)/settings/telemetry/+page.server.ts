@@ -12,7 +12,7 @@ import { configState, queueConfig, requireOwnerPage } from '../_platform.server.
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Settings → Telemetry (D101): install or remove the optional ClickHouse store. The root helper
+ * Platform → Telemetry & metrics (D101): install or remove the optional ClickHouse store. The root helper
  * (`yoal-platform-config`, action `telemetry`) does the work and restarts the control plane.
  */
 

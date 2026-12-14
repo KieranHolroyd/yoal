@@ -110,7 +110,7 @@ export const databasePitrStoreRepoSchema = z
 export type DatabasePitrStoreRepo = z.infer<typeof databasePitrStoreRepoSchema>;
 
 /**
- * D292: a repository in a folder on a network share (Settings → Network shares). It has no
+ * D292: a repository in a folder on a network share (Platform → Network shares). It has no
  * credentials: the share is mounted on the database's node, and the helper bind-mounts
  * `<mount>/<pathPrefix>/<stanza>` into the Postgres container, so a database only ever sees its own
  * stanza. pgBackRest writes it as `repo-type=cifs` (SMB) or `posix` (NFS).

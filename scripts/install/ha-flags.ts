@@ -43,6 +43,20 @@ export function controlStandbyEnvLines(input: {
 	];
 }
 
+/** This host's yoal.env makes its control plane a warm standby (`YOAL_CONTROL_ROLE=standby`). */
+export function isControlStandbyEnv(env: ReadonlyMap<string, string>): boolean {
+	return (env.get('YOAL_CONTROL_ROLE') ?? '').trim().toLowerCase() === 'standby';
+}
+
+/**
+ * H41 (D304): what `install.sh` starts, in order. On a standby, `yoal-control-follow` is enabled and
+ * started before `yoal-control-plane` so the follower restores `yoal.db` (the control plane waits for
+ * the restored database before it opens it read-only). A primary never runs the follower.
+ */
+export function controlPlaneStartOrder(input: { standby: boolean; followUnit: string; controlUnit: string }): string[] {
+	return input.standby ? [input.followUnit, input.controlUnit] : [input.controlUnit];
+}
+
 /** The `yoal.env` flag lines for a profile, exactly as `yoal ha init --profile <p>` prints them. */
 export function profileFlagLines(profile: InstallProfile): Array<[string, string]> {
 	if (profile === 'single') return [];

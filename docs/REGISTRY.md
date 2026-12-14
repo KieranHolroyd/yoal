@@ -235,7 +235,7 @@ insecure = true                  # plain HTTP on loopback only
 | CLI | `yoal registry login` (calls `podman`/`docker login` with a freshly minted push-scoped key, or prints the command); `yoal image ls [repo]`; `yoal image rm`; `yoal deploy --image <ref>` sets the workload image and deploys; `yoal image push <local-ref> [--deploy]` tags into the org namespace and pushes |
 | REST | `GET /registry` (host, usage); `GET/DELETE /registry/repositories[/:name]`; `GET /registry/repositories/:name/tags`; `DELETE …/tags/:tag`; `PATCH …` (project link, description); `GET/POST/DELETE /registry/credentials` |
 | MCP | Read-only `list_images` / `image_tags`. Deploying an image goes through the existing workload tools. No push or delete (D29/D53). |
-| Dashboard | **Registry** (sidebar, `/registry`; built): repositories with size, pushes and deploy on push, GitHub OIDC trusts, push snippet; `/registry/<org>/<name>`: tags with digest and the projects running them, pinning deployments, deploy a tag, deploy on push, CVE scan, delete tag. **Project → Runtime**: image picker from linked and org repos with tag dropdown and resolved digest. **Settings → Container registries**: platform setup (host, node, mirrors, retention, signatures, CVE, S3) and the org's external registry credentials. |
+| Dashboard | **Registry** (sidebar, `/registry`; built): repositories with size, pushes and deploy on push, GitHub OIDC trusts, push snippet; `/registry/<org>/<name>`: tags with digest and the projects running them, pinning deployments, deploy a tag, deploy on push, CVE scan, delete tag. **Project → Runtime**: image picker from linked and org repos with tag dropdown and resolved digest. **Settings → Registry logins**: platform setup (host, node, mirrors, retention, signatures, CVE, S3) and the org's external registry credentials. |
 | Events | `registry.push` joins EVENTS.md sources. An optional **deploy on push** per project and tag (like the GitHub webhook path) triggers a deployment of the new digest. zot event sink if the spike confirms one, otherwise the control plane learns of pushes from the token flow plus a tag poll. |
 
 ---
@@ -247,7 +247,7 @@ insecure = true                  # plain HTTP on loopback only
   `ReadOnly=true`, `Tmpfs=/tmp`, `PublishPort=127.0.0.1:<port>:5000`, `MemoryMax` default 256 MB.
   The helper renders `config.json` itself: storage root, bearer realm and cert, GC and retention,
   sync upstreams. Nothing comes from the wire except the triple and the settings it validates.
-- **Placement:** the operator picks the node in Settings → Registry, or `auto` picks a node with a
+- **Placement:** the operator picks the node in Settings → Registry logins, or `auto` picks a node with a
   ready disk of the `registry` kind's default tier. It is not movable on its own. A move uses the
   D97 pattern (stop → copy → verify → start).
 - **Storage kind `registry`** (not built) joins STORAGE.md §2.1, with no default (the system disk)
@@ -278,9 +278,9 @@ insecure = true                  # plain HTTP on loopback only
 
 - zot: `gcDelay 1h`, `deleteUntagged: true` after 24 h, and `keepTags: [{patterns: ["^yoal-d-"]}]`
   plus per-repo defaults (keep the newest `keepTags` tags, default 20). The count is editable in
-  Settings → Container registries.
+  Settings → Registry logins.
 - On demand, `yoal prune --only registry_images` (or `yoal registry prune`) plans then deletes
-  user tags older than `registryRetentionDays` (default 90, Settings → Retention & defaults) that
+  user tags older than `registryRetentionDays` (default 90, Platform → Retention & defaults) that
   are beyond the newest `keepTags` per repository. `latest`, deployment pins, and tags a live
   workload still names are always kept. zot's GC then frees the blobs no manifest references.
 - Yoal: when a deployment is created on a registry image it writes `yoal-d-<deploymentId>` →
@@ -382,8 +382,8 @@ L1, after CLUSTERING C9:
 
 | Phase | Scope |
 |---|---|
-| **G0** | **Done:** R1 digest pinning (`imageDigest` on the deployment spec, D145); R2 org registry credentials + per-workload `--authfile` via activation (D146; REST, `yoal registry credentials`, Settings → Container registries); R3 hourly node image prune (D147); `POST /projects/:slug/deploy-image` and `yoal registry deploy`. Moves Cairn off `docker save \| ssh`. Not yet: one-off jobs (`podman run --pull=missing`) reuse the app's already-pulled image but carry no auth file. |
-| **G1** | **Done:** spikes S1–S3 on zot 2.1.23 under Docker (ES256 tokens from Yoal's realm, scoped push/pull, `docker2s2`, the events extension, ~48 MiB idle, locked-down run as uid 65532); `registry` helper profile (D154); Settings → Container registries (enable, node, host, retention; repositories); token realm + `image:*` + per-workload node logins (D155); repositories table and push events (D156); Caddy route via the public-S3 route type; deploy-time pinning against the own registry; `yoal registry status|login|repos|tags|untag|deploy`. **Not yet:** the loopback mirror (R9; nodes pull through the public host), a `registry` storage kind (the data dir is the node's helper state dir, so choose a node with disk), S5/S6 (Podman node pull and the OCI conformance suite on a Linux node). |
+| **G0** | **Done:** R1 digest pinning (`imageDigest` on the deployment spec, D145); R2 org registry credentials + per-workload `--authfile` via activation (D146; REST, `yoal registry credentials`, Settings → Registry logins); R3 hourly node image prune (D147); `POST /projects/:slug/deploy-image` and `yoal registry deploy`. Moves Cairn off `docker save \| ssh`. Not yet: one-off jobs (`podman run --pull=missing`) reuse the app's already-pulled image but carry no auth file. |
+| **G1** | **Done:** spikes S1–S3 on zot 2.1.23 under Docker (ES256 tokens from Yoal's realm, scoped push/pull, `docker2s2`, the events extension, ~48 MiB idle, locked-down run as uid 65532); `registry` helper profile (D154); Settings → Registry logins (enable, node, host, retention; repositories); token realm + `image:*` + per-workload node logins (D155); repositories table and push events (D156); Caddy route via the public-S3 route type; deploy-time pinning against the own registry; `yoal registry status|login|repos|tags|untag|deploy`. **Not yet:** the loopback mirror (R9; nodes pull through the public host), a `registry` storage kind (the data dir is the node's helper state dir, so choose a node with disk), S5/S6 (Podman node pull and the OCI conformance suite on a Linux node). |
 | **G2** | **Done (D157):** `yoal-d-<deployment>` pins on every own-registry deployment (`registry_pins`, swept when the deployment row goes); deploy on push (`registry_repositories.deploy_project_id/deploy_tag`, `PATCH /registry/repositories`, `yoal registry autodeploy`); `registry.push` events; hourly size sampling and the `registryBytes` quota (push refused at the realm); project image picker; MCP `list_images` / `image_tags`. |
 | **G3** | **Done (D158):** images build in Pipelines (`yoal/build-image`, docs/PIPELINES.md; BuildKit/buildah/podman/docker backends) and push with the job's own login (`job.<jobId>`); `registry/<name>` tags; GitHub Actions OIDC trusts (`/registry/trusts`, `yoal registry trust`); GitLab CI `id_tokens` trusts since D178 ([FORGES.md](./FORGES.md) §8). |
 | **G4** | **Done (D159):** zot `sync` on demand for docker.io/ghcr.io/quay.io under `<upstream>/…`; nodes get `registryMirror` in desired state and the helper writes `registries.conf.d/50-yoal-mirror.conf` plus a `node.<id>` login in `/run/containers/0/auth.json`; workload logins cover the mirrors. |

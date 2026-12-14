@@ -6,6 +6,7 @@ import HistoryIcon from '@lucide/svelte/icons/history';
 import ListChecksIcon from '@lucide/svelte/icons/list-checks';
 import SendIcon from '@lucide/svelte/icons/send';
 import ServerCogIcon from '@lucide/svelte/icons/server-cog';
+import TargetIcon from '@lucide/svelte/icons/target';
 import type { Subnav, RouteUrl } from '#lib/nav/subnav.js';
 
 export const ALERT_TABS = ['active', 'rules', 'silences', 'history', 'system', 'channels'] as const;
@@ -20,20 +21,56 @@ export function readAlertTab(value: string | null, platformAdmin: boolean): Aler
 	return ADMIN_ALERT_TABS.has(tab) && !platformAdmin ? 'active' : tab;
 }
 
+/** Who is looking at the pane: each flag adds entries to its Platform group. */
+export interface AlertsViewer {
+	/** May manage nodes: sees System alerts and Channels. */
+	platformAdmin: boolean;
+	/** A platform admin who also owns the organisation (`can.configurePlatform`): sees SLOs. */
+	slos: boolean;
+}
+
+/** A page of the area that is not one of the tabs of `/alerts`. */
+export type AlertsPage = 'rule' | 'slo';
+
 /**
- * Alerts' sections. Rule pages (`/alerts/rules/…`) keep Rules lit. Counts come from the page's
- * own queries, through `useSubnavLocal`.
+ * Alerts' sections. Rule pages (`/alerts/rules/…`) keep Rules lit, and SLOs (`/alerts/slo`, a page
+ * of its own since D317) its own entry. Counts come from the page's own queries, through
+ * `useSubnavLocal`.
  */
-export function alertsSubnav(platformAdmin: boolean, url: RouteUrl, onRule: boolean): Subnav {
+export function alertsSubnav(viewer: AlertsViewer, url: RouteUrl, on: AlertsPage | null): Subnav {
+	const { platformAdmin } = viewer;
 	const base = resolve('/(dashboard)/alerts');
 	const href = (tab: AlertTab) => (tab === 'active' ? base : `${base}?tab=${tab}`);
+	const platform = [
+		...(platformAdmin
+			? [
+					{ id: 'system', label: 'System alerts', icon: ServerCogIcon, href: href('system') },
+					{ id: 'channels', label: 'Channels', icon: SendIcon, href: href('channels') }
+				]
+			: []),
+		...(viewer.slos
+			? [
+					{
+						id: 'slo',
+						label: 'SLOs',
+						icon: TargetIcon,
+						href: resolve('/(dashboard)/alerts/slo')
+					}
+				]
+			: [])
+	];
 	return {
 		key: ALERTS_SUBNAV_KEY,
 		depth: 1,
 		title: 'Alerts',
 		icon: BellIcon,
 		back: { href: resolve('/(dashboard)/overview'), label: 'Overview' },
-		active: onRule ? 'rules' : readAlertTab(url.searchParams.get('tab'), platformAdmin),
+		active:
+			on === 'slo'
+				? 'slo'
+				: on === 'rule'
+					? 'rules'
+					: readAlertTab(url.searchParams.get('tab'), platformAdmin),
 		target: 'alerts.tab',
 		groups: [
 			{
@@ -45,18 +82,7 @@ export function alertsSubnav(platformAdmin: boolean, url: RouteUrl, onRule: bool
 					{ id: 'history', label: 'History', icon: HistoryIcon, href: href('history') }
 				]
 			},
-			...(platformAdmin
-				? [
-						{
-							id: 'platform',
-							label: 'Platform',
-							items: [
-								{ id: 'system', label: 'System alerts', icon: ServerCogIcon, href: href('system') },
-								{ id: 'channels', label: 'Channels', icon: SendIcon, href: href('channels') }
-							]
-						}
-					]
-				: [])
+			...(platform.length > 0 ? [{ id: 'platform', label: 'Platform', items: platform }] : [])
 		]
 	};
 }

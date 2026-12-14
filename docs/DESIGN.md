@@ -457,7 +457,7 @@ domains; `yoal logout --all` removes the file and every profile. `YOAL_URL`, `YO
 
 - **Stores:** SQLite holds platform state. A small local **ClickHouse** server (`yoal-clickhouse.service`,
   HTTP on 127.0.0.1:18123, ~768 MiB cap, D101) holds telemetry. It is **optional and off by default** to
-  keep the base install light; an owner adds it from Settings → Telemetry or at the installer's prompt. The control plane reaches it with `fetch`,
+  keep the base install light; an owner adds it from Platform → Telemetry & metrics or at the installer's prompt. The control plane reaches it with `fetch`,
   so no native addon can fail to load, and the zero-downtime standby shares it with the primary.
 - **OTel-conformant.** Agents emit OTLP with semantic conventions (`service.name` = project slug,
   `deployment.id`, `host.name`, `http.*`). Each agent runs an **OTLP/HTTP logs receiver** on loopback for its
@@ -577,7 +577,7 @@ domains; `yoal logout --all` removes the file and every profile. `YOAL_URL`, `YO
   The installer collects domains, R2 and SMTP, checks the domains resolve (re-checkable while
   records propagate) and offers the recovery kit; it never asks for a DNS token. Domains are
   optional: without them the dashboard is at `http://<ip>` and sites at `<ip>.sslip.io`, and
-  Settings → Domains adds or changes them (and HTTPS) later (D105).
+  Platform → Domains & HTTPS adds or changes them (and HTTPS) later (D105).
   The wizard (`/setup`, token-gated) then:
   1. Checks the instance: HTTPS, passkey support on this origin, email mode, storage, nodes,
      shared-domain mode.
@@ -593,7 +593,7 @@ domains; `yoal logout --all` removes the file and every profile. `YOAL_URL`, `YO
   3. Run forward-only Drizzle migrations.
   4. Atomic symlink swap and restart.
   5. Health check, with automatic rollback on failure.
-- Update policy: nothing updates on its own, patch releases included. Settings → Updates shows platform
+- Update policy: nothing updates on its own, patch releases included. Platform → Updates shows platform
   admins when a newer signed release exists, and an update runs only when someone starts it there or with
   `yoal-update-self` on the host.
 

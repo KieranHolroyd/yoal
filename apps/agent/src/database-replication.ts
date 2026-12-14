@@ -40,6 +40,11 @@ export interface DatabaseReplicationRunnerOptions {
 	promotionRetryMs?: number;
 	sampleIntervalMs?: number;
 	fetch?: typeof fetch;
+	/**
+	 * Called when a promotion or rewind result is ready to report (HA-FAST H37, D300). The agent
+	 * wakes its heartbeat so the control plane hears about it at once, not on the next 10 s beat.
+	 */
+	onResult?: () => void;
 }
 
 interface DatabaseState {
@@ -62,6 +67,7 @@ export class DatabaseReplicationRunner {
 	private readonly promotionRetryMs: number;
 	private readonly sampleIntervalMs: number;
 	private readonly fetcher: typeof fetch;
+	private readonly onResult: () => void;
 	private readonly databases = new Map<string, DatabaseState>();
 	private lastSampleAt = Number.NEGATIVE_INFINITY;
 	private readonly results = new Map<string, DatabaseReplicaPromotionResult>();
@@ -84,6 +90,7 @@ export class DatabaseReplicationRunner {
 		this.promotionRetryMs = options.promotionRetryMs ?? 10_000;
 		this.sampleIntervalMs = options.sampleIntervalMs ?? DATABASE_REPLICATION_SAMPLE_SECONDS * 1000;
 		this.fetcher = options.fetch ?? fetch;
+		this.onResult = options.onResult ?? (() => undefined);
 	}
 
 	/** The latest configure outcome and slot sample per primary on this node, for the heartbeat. */
@@ -276,10 +283,12 @@ export class DatabaseReplicationRunner {
 			this.log('error', `Could not rewind ${task.databaseId} onto ${task.replicaWorkloadId}: ${errorText(error)}`);
 		} finally {
 			this.inFlight.delete(`rewind:${task.replicaId}`);
+			this.notifyResult();
 		}
 	}
 
-	private async execute(task: DatabaseReplicaPromotionTask): Promise<void> {		this.inFlight.add(task.failoverId);
+	private async execute(task: DatabaseReplicaPromotionTask): Promise<void> {
+		this.inFlight.add(task.failoverId);
 		this.runtime.hold(task.replicaWorkloadId);
 		this.held.set(task.failoverId, task.replicaWorkloadId);
 		try {
@@ -329,6 +338,15 @@ export class DatabaseReplicationRunner {
 			this.log('error', `Could not promote ${task.replicaWorkloadId}: ${errorText(error)}`);
 		} finally {
 			this.inFlight.delete(task.failoverId);
+			this.notifyResult();
+		}
+	}
+
+	private notifyResult(): void {
+		try {
+			this.onResult();
+		} catch {
+			// A wake hook never fails a promotion or rewind.
 		}
 	}
 }

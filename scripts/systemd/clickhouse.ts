@@ -1006,7 +1006,7 @@ export function removeClickHouseUnit(options: { systemdDir?: string; run: (cmd: 
 
 /**
  * ClickHouse is optional (D101): it is installed only when asked for (installer prompt or
- * Settings → Telemetry). Its unit file is the marker the updater and the dashboard check.
+ * Platform → Telemetry & metrics). Its unit file is the marker the updater and the dashboard check.
  */
 export function clickhouseInstalled(systemdDir: string = CLICKHOUSE_PATHS.systemdDir): boolean {
 	return existsSync(join(systemdDir, CLICKHOUSE_UNIT));

@@ -7,7 +7,7 @@ import { formBoolean, formRawString, formString } from '../../_lib/errors.js';
 import { collect, fieldFailure, queueConfig, requireOwnerPage } from '../_platform.server.js';
 
 /**
- * Settings → Notifications → Chat & push channels: Discord, Slack, Telegram and ntfy. Each channel
+ * Platform → Notification channels → Chat & push channels: Discord, Slack, Telegram and ntfy. Each channel
  * is saved on its own (its keys in the `alerts` section) and is sent a test alert before saving.
  */
 

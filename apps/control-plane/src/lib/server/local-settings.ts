@@ -7,7 +7,7 @@ import {
 } from '@yoal/contracts';
 
 /**
- * Settings → Backups / Notifications on a local dev server (no installed release, no root helper).
+ * Platform → Platform backups / Notification channels on a local dev server (no installed release, no root helper).
  * Saved values go to `<YOAL_DATA_DIR>/platform-settings.json` (gitignored `.data/`), which
  * `config.ts` loads into the environment at startup, so a dev-server restart applies them. Never
  * used in production, where `/etc/yoal/yoal.env` and `yoal-platform-config` are the only path.

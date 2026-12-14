@@ -30,7 +30,7 @@ import { newId, parseJson } from './util.ts';
 /**
  * Opt-in anonymous usage analytics (docs/USAGE-ANALYTICS.md, D211).
  *
- * Off until a platform owner ticks "Send anonymous usage data" in the setup wizard or in Settings.
+ * Off until a platform owner ticks "Send anonymous usage data" in the setup wizard or in Platform → Usage reporting.
  * When on, one ping a day reports counts (projects, deployments, nodes, databases, …), the release,
  * the OS/arch, the feature flags that are on and the optional services that are configured. It
  * never reports a hostname, address, id, name or free-form string: see the wire schema in
@@ -40,7 +40,7 @@ import { newId, parseJson } from './util.ts';
  * only to count one install once; it is not derived from anything, and turning the setting off
  * stops all sending (the id is kept so a later opt-in does not look like a new install).
  *
- * Failures are recorded on the settings page and never retried in a loop: the next ping is a day
+ * Failures are recorded on that page and never retried in a loop: the next ping is a day
  * away, so a collector outage costs one day, not a request storm.
  */
 

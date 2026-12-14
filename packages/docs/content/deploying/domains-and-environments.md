@@ -17,7 +17,7 @@ Yoal serves every project under the content domain (for example `sites.example.c
 
 The `--` separator is reserved for these hosts, so an environment can never take the name of a preview. Environment slugs are 1 to 30 lowercase letters, digits and hyphens, cannot contain `--`, and `production` is reserved for the built-in environment.
 
-The content domain needs a wildcard DNS record (`*.sites.example.com`) that points at your Yoal server. Your operator sets this up; see [configuration](/self-hosting/configuration) and the **Settings → Domains** section below.
+The content domain needs a wildcard DNS record (`*.sites.example.com`) that points at your Yoal server. Your operator sets this up; see [configuration](/self-hosting/configuration) and the **Platform → Domains & HTTPS** section below.
 
 The diagram shows where each kind of hostname ends up. Every environment and preview host points at one deployment, and a custom domain serves the production deployment.
 
@@ -109,7 +109,7 @@ stateDiagram-v2
 
 You do not upload certificates. After a domain verifies, the first HTTPS request for it makes Yoal's proxy obtain a certificate from Let's Encrypt. This usually takes about a minute. Only verified and active hostnames are eligible, so a pending or failed name never triggers issuance. Each edge node checks a newly verified domain's certificate every 2 minutes for its first half hour, so the status shows **active** soon after the certificate is issued.
 
-Yoal's records are DNS only. If you proxy the name through Cloudflare yourself, the certificate needs your operator's Cloudflare DNS token, which is set in **Settings → Domains**.
+Yoal's records are DNS only. If you proxy the name through Cloudflare yourself, the certificate needs your operator's Cloudflare DNS token, which is set in **Platform → Domains & HTTPS**.
 
 ### Remove a domain
 
@@ -117,7 +117,7 @@ Select **Remove** on the domain, or send `DELETE /api/v1/domains/{id}`. The host
 
 ## Platform domains
 
-**Settings → Domains** controls the server's own addresses. Only owners can open it. It has three settings:
+**Platform → Domains & HTTPS** controls the server's own addresses. Only owners can open it. It has three settings:
 
 - **Dashboard address**: the hostname you use to reach the dashboard and API. It can be a domain (with an A record to the server) or the server's IP address.
 - **Content domain**: the domain under which projects are served. Projects become `<project>.<content-domain>`.

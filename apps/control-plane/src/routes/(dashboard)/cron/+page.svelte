@@ -140,7 +140,7 @@
 <div class="space-y-6">
 	<PageHeader
 		target="page.cron"
-		eyebrow="Workloads"
+		eyebrow="Apps"
 		title="Cron"
 		description="Call a URL, a database function, a queue, a function, an app endpoint or a job on a timetable. Every call is a run you can inspect, with retries and alerts."
 	>

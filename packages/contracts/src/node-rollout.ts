@@ -13,7 +13,7 @@ import * as z from 'zod';
  *   (every ingress node, every control node, every node holding a copy of one multi-copy workload,
  *   or a database's primary and all its replicas), capped at half the fleet.
  *
- * The control-plane host itself is updated by `yoal-update-self` (Settings → Updates), which is
+ * The control-plane host itself is updated by `yoal-update-self` (Platform → Updates), which is
  * why the target is always the control plane's version: update the control plane first, then roll
  * the fleet, or turn on `updates.autoRollout` so the fleet follows on its own.
  */

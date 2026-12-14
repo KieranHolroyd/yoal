@@ -221,7 +221,7 @@ Mirrors databases (D59):
 
 **Data location.** An instance goes on the storage target its create request names (`storage`:
 `system`, `fast`, `bulk` or a disk name; CLI `--disk`), else the `object-storage` default in
-Settings → Storage, else the system disk, where the data dir lives under the helper's state root.
+Platform → Disks, else the system disk, where the data dir lives under the helper's state root.
 On a disk its data lives at `<mount>/yoal/<id>` (D169, D78). The node verifies the mount before
 every start and refuses to run if it is gone (D76). See [STORAGE.md](./STORAGE.md).
 

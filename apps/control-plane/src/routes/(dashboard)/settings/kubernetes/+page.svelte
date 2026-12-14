@@ -71,7 +71,7 @@
 </script>
 
 <svelte:head>
-	<title>Kubernetes · Settings · Yoal</title>
+	<title>Kubernetes component · Platform · Yoal</title>
 </svelte:head>
 
 <SettingsHeader id="kubernetes" />

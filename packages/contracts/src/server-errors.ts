@@ -2,7 +2,7 @@ import * as z from 'zod';
 
 /**
  * Server errors (docs/SERVER-ERRORS.md, D171): the control plane's own built-in error tracker.
- * Platform admins see it under Settings → Server errors; `/api/v1/platform/errors` serves the same
+ * Platform admins see it under Errors → Server errors; `/api/v1/platform/errors` serves the same
  * views.
  */
 

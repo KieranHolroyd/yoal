@@ -20,7 +20,7 @@
 	/** Sections are in the sidebar (`./subnav.ts`); this is identity, facts and actions. */
 	let { cluster, can }: { cluster: KubernetesClusterView; can: Can } = $props();
 
-	/** Settings → Retention & defaults trash period; the layout loads it. */
+	/** Platform → Retention & defaults trash period; the layout loads it. */
 	const trashDays = $derived<number>(page.data.policies?.trashDays ?? 7);
 
 	const base = $derived(resolve('/(dashboard)/kubernetes/[name]', { name: cluster.name }));

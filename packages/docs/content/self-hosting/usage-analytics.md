@@ -12,7 +12,7 @@ anonymous usage data**.
 There are two places, and both save the same setting:
 
 - On the last step of the setup wizard, tick or leave unticked **Send anonymous usage data**.
-- Later, open **Settings → Usage analytics** and use the switch.
+- Later, open **Platform → Usage reporting** and use the switch.
 
 Only a platform administrator can change it. Turning it off stops sending immediately; the next
 background sweep only reads the setting.
@@ -40,7 +40,7 @@ The default collector is `https://yoal-analytics-engine.kierancloud.dev/api/v1/p
 
 1. Deploy [`apps/usage`](https://github.com/KieranHolroyd/yoal/tree/main/apps/usage) — a single Bun process
    with one SQLite file — as a normal Yoal project with a volume.
-2. Set **Collector endpoint** under **Settings → Usage analytics**, or set
+2. Set **Collector endpoint** under **Platform → Usage reporting**, or set
    `YOAL_USAGE_ANALYTICS_ENDPOINT` in `/etc/yoal/yoal.env` and restart the control plane.
 
 The environment variable wins over the dashboard field, so a host can be pinned to a private

@@ -244,5 +244,36 @@ describe('join with --zone and --roles (node.sh, HA-PLAN §8 step 2)', () => {
 		expect(rolesOf(core.nodes.join({ token: worker.token, name: 'c2', roles: ['data'] }).nodeId)).toBe('["data"]');
 		expect(() => core.nodes.createJoinToken(admin, 'c3', { roles: ['router' as never] })).toThrow(/Invalid roles/);
 		expect(sqlite.query<{ roles_json: string | null }, []>("SELECT roles_json FROM node_join_tokens WHERE node_name = 'c2'").get()?.roles_json).toBe('["compute","data"]');
+		expect(bare.fleetHa).toBe(false);
+	});
+
+	test('D302: once the Workloads plane is HA a token without roles allows ingress,compute,data and a bare join takes them; explicit roles win', async () => {
+		const { core, sqlite } = await fleet('ha');
+		const rolesOf = (id: string) => sqlite.query<{ roles_json: string | null }, [string]>('SELECT roles_json FROM nodes WHERE id = ?').get(id)?.roles_json;
+		core.ctx.cluster.update(admin, { ha: { planes: { workloads: 'ha' } } });
+		const bare = core.nodes.createJoinToken(admin, 'h1');
+		expect(bare.fleetHa).toBe(true);
+		expect(bare.roles).toEqual(['ingress', 'compute', 'data']);
+		expect(rolesOf(core.nodes.join({ token: bare.token, name: 'h1' }).nodeId)).toBe('["ingress","compute","data"]');
+		// The printed line passes --roles; asking for them (or a subset) is allowed by the HA default.
+		const printed = core.nodes.createJoinToken(admin, 'h2');
+		expect(rolesOf(core.nodes.join({ token: printed.token, name: 'h2', roles: ['ingress', 'compute', 'data'] }).nodeId)).toBe('["ingress","compute","data"]');
+		// Explicit token roles win, with or without node.sh --roles.
+		const explicit = core.nodes.createJoinToken(admin, 'h3', { roles: ['compute'] });
+		expect(explicit.roles).toEqual(['compute']);
+		expect(rolesOf(core.nodes.join({ token: explicit.token, name: 'h3' }).nodeId)).toBe('["compute"]');
+		const subset = core.nodes.createJoinToken(admin, 'h4');
+		expect(rolesOf(core.nodes.join({ token: subset.token, name: 'h4', roles: ['data'] }).nodeId)).toBe('["data"]');
+	});
+
+	test('D302: an install.sh --profile ha control plane (INGRESS_SET on, planes still single) already joins workers as ingress', async () => {
+		const { core, sqlite, setFlags } = await fleet('ha');
+		setFlags(['INGRESS_SET'], true);
+		expect(core.ctx.cluster.get().ha.planes.workloads).toBe('single');
+		const bare = core.nodes.createJoinToken(admin, 'f1');
+		expect(bare.fleetHa).toBe(true);
+		const id = core.nodes.join({ token: bare.token, name: 'f1' }).nodeId;
+		expect(sqlite.query<{ roles_json: string | null }, [string]>('SELECT roles_json FROM nodes WHERE id = ?').get(id)?.roles_json).toBe('["ingress","compute","data"]');
+		setFlags(['INGRESS_SET'], false);
 	});
 });

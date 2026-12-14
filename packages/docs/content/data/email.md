@@ -310,7 +310,7 @@ The **Email** section has these pages:
 - **Suppressions**: add and remove addresses.
 - **SMTP credentials**: create and revoke credentials.
 
-Platform admins also get **Access requests**, to approve or deny production access, and **Mail server** for the mail node, the mail domain, the Delivery switch, a live reverse DNS check, the platform DNS records, sending limits and how Yoal's own mail (sign-in links, alerts) goes out. Mail server used to be **Settings → Email**; old links redirect.
+Platform admins also get **Access requests**, to approve or deny production access, and **Mail server** for the mail node, the mail domain, the Delivery switch, a live reverse DNS check, the platform DNS records, sending limits and how Yoal's own mail (sign-in links, alerts) goes out. **Platform → Mail server** opens the same page.
 
 ## CLI reference
 

@@ -20,10 +20,15 @@
 	import * as Table from '#lib/components/ui/table/index.js';
 	import EmptyState from '../_lib/EmptyState.svelte';
 	import PageHeader from '../_lib/PageHeader.svelte';
+	import PageTabs from '../_lib/PageTabs.svelte';
+	import { activityTabs } from '../activity/_tabs.js';
 	import { formatDateTime, shortId } from '../_lib/format.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
+
+	/** The audit log is the second tab of Activity (D317). */
+	const tabs = $derived(activityTabs(data.permissions));
 
 	type Entry = (typeof data.entries)[number];
 
@@ -76,12 +81,16 @@
 </svelte:head>
 
 <div class="space-y-6">
-	<PageHeader
-		target="page.audit"
-		eyebrow="Admin"
-		title="Audit log"
-		description="Every mutating surface writes here: the dashboard, REST API, CLI and MCP. Tokens and secrets are redacted in args."
-	/>
+	<div>
+		<PageHeader
+			target="page.audit"
+			eyebrow="Observe"
+			title="Audit log"
+			description="Every mutating surface writes here: the dashboard, REST API, CLI and MCP. Tokens and secrets are redacted in args."
+			bordered={tabs.length < 2}
+		/>
+		<PageTabs label="Activity" {tabs} />
+	</div>
 
 	<form method="GET" class="flex flex-wrap items-end gap-3" aria-label="Filter audit entries">
 		<Field.Field class="w-60">
@@ -159,7 +168,9 @@
 	</form>
 
 	{#if data.problem}
-		<p class="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+		<p
+			class="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+		>
 			{data.problem}
 		</p>
 	{/if}
@@ -267,9 +278,7 @@
 							>Older<ChevronRightIcon /></Button
 						>
 					{:else}
-						<Button variant="outline" size="sm" disabled
-							>No older entries</Button
-						>
+						<Button variant="outline" size="sm" disabled>No older entries</Button>
 					{/if}
 				</div>
 			</nav>

@@ -184,7 +184,7 @@
 <div class="space-y-6">
 	<PageHeader
 		target="page.kubernetes"
-		eyebrow="Workloads"
+		eyebrow="Apps"
 		title="Kubernetes"
 		description="Managed k3s clusters. Yoal runs, patches and routes them; you use kubectl, Helm or Argo CD with access that follows your Yoal role."
 	>
@@ -203,8 +203,8 @@
 		</Notice>
 	{:else if data.nodes.length === 0}
 		<Notice tone="info" title="No node runs Kubernetes yet">
-			A platform admin installs the optional component from Settings → Kubernetes. Clusters are only
-			placed on nodes that have it.
+			A platform admin installs the optional component from Platform → Kubernetes component.
+			Clusters are only placed on nodes that have it.
 		</Notice>
 	{/if}
 

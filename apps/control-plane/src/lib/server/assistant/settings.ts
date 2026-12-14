@@ -4,7 +4,7 @@ import { sqlite } from '../db';
 import { ASSISTANT_SYSTEM } from './agents';
 
 /**
- * Owner-editable assistant details (Settings → Assistant → Instructions and tools). Provider
+ * Owner-editable assistant details (Platform → Assistant → Instructions and tools). Provider
  * credentials stay in the environment (write-only, managed by `yoal-platform-config`); the prompt,
  * model override and tool allowlist are ordinary settings in the `settings` table under one key.
  *

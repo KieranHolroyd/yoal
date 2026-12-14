@@ -24,7 +24,7 @@ export interface HaDependencyView {
 	nodeId?: string | null;
 	nodeName?: string | null;
 	online?: boolean;
-	/** False: the platform store is switched in Settings → High availability, not moved like a service. */
+	/** False: the platform store is switched in Platform → High availability, not moved like a service. */
 	movable: boolean;
 }
 
@@ -211,8 +211,8 @@ export class HaService {
 					movable: false,
 					detail:
 						store && store.kind !== 'local'
-							? `External ${store.kind} store${store.s3 ? ` (bucket ${store.s3.bucket})` : ''}; switched in Settings → High availability → Store and steering.`
-							: 'Local disk on the control host. Switch to an external store in Settings → High availability → Store and steering.',
+							? `External ${store.kind} store${store.s3 ? ` (bucket ${store.s3.bucket})` : ''}; switched in Platform → High availability → Store and steering.`
+							: 'Local disk on the control host. Switch to an external store in Platform → High availability → Store and steering.',
 				},
 				registry: {
 					enabled: this.ctx.registry.enabled(),

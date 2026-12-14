@@ -584,7 +584,7 @@ promotes B; the checker reports RPO equal to the measured lag and no divergent w
 ### W14 — Setup
 
 H27. `yoal ha init|preflight|drill`, `yoal doctor`, blueprint keys with `plan` showing an HA diff,
-the dashboard's **Settings → High availability** becoming a guided setup with the same checks,
+the dashboard's **Platform → High availability** becoming a guided setup with the same checks,
 cloud-init templates, Terraform modules for Azure first (the reference), then Hetzner and AWS, and
 a recipe page per balancer. Exit: section 8's walkthrough, timed, from four empty machines to a
 passing `yoal ha drill --all` in under 30 minutes by someone who has not done it before.
@@ -817,8 +817,9 @@ curl -fsSL https://<yoal>/install.sh | sudo sh -s -- \
 curl -fsSL https://control.example.org/install/node.sh | sudo sh -s -- \
   --token <one-use> --zone uksouth-2 --roles ingress,compute,data,control
 
-# 3. Turn HA on. Refuses with a list if anything is missing.
-yoal ha init --profile ha --steering external-lb
+# 3. Turn HA on. Refuses with a list if anything is missing. When only the YOAL_FEATURE_*
+#    lines are, it has the control plane set them and restart, then applies (D301).
+yoal ha init --profile ha --steering external-lb --yes
 yoal ha preflight
 
 # 4. The whole stack from one file
@@ -830,18 +831,24 @@ yoal ha drill --all
 
 `yoal ha init` asks at most four questions (steering, arbiter, certificate source, standby region),
 each with a default that preflight has already checked. Everything it sets is visible in
-**Settings → High availability** and reversible with `yoal ha init --profile single`.
+**Platform → High availability** and reversible with `yoal ha init --profile single`.
 
-**The dashboard's form of step 3 (built, D257).** Settings → High availability opens on the same
+**The dashboard's form of step 3 (built, D257).** Platform → High availability opens on the same
 plan as six steps, one open at a time: Machines (two online holders of each of `ingress`,
 `compute`, `data` and `control`, in two zones; one click makes a node a full member, and a join
 command for a new one carries `--roles` and `--zone`), Shared storage (the object store and the
 arbiter), Traffic (the steering question), Turn on (the profile's flags), Checks (only what still
 blocks) and Finish (apply). The steps add no rule of their own: each preflight entry is shown in
 the step that fixes it, and `HaInitService.apply` refuses what it always did. Turn on queues the
-Settings → System `configure` request for the plan's `YOAL_FEATURE_*` keys instead of asking the
+Platform → Environment → Switches `configure` request for the plan's `YOAL_FEATURE_*` keys instead of asking the
 operator to edit `yoal.env`, on the host where the root helper runs; any other control-plane host
-still gets the lines by hand. Shared storage comes before Turn on because `CONTROL_STANDBY`
+still gets the lines by hand. `yoal ha init --yes` makes the same request (`POST
+/api/v1/ha/apply-flags`, D301), waits for `/readyz` and a re-plan with the features running, and
+applies in the same run; it prints the lines instead for a caller who is not the owner, a build
+that is not an installed release, more than one control-plane host, or `--print-only`. Once the
+fleet is HA, a join token without roles gives the worker `ingress,compute,data`, and `yoal nodes
+enrol --zone` prints one line with `--zone` and `--roles` (warning when an HA fleet's line has no
+zone) (D302). Shared storage comes before Turn on because `CONTROL_STANDBY`
 without an arbiter makes the control plane refuse every write (W9 fails closed), so the button and
 its action stay off until `arbiter-conditional-writes` passes. The object store is still chosen in
 `yoal.env`.

@@ -17,10 +17,10 @@ Most of these commands need a **platform admin**, an install-wide role separate 
 | `upgrade apply`, `upgrade rollback` | Root on the Yoal host. No API credential can do this. |
 
 > [!NOTE]
-> With the default bindings the CLI's API key gets `403` when `ha init` applies. Apply it from **Settings → High availability** instead, signed in as a platform admin. The plan and the preflight work with the API key.
+> With the default bindings the CLI's API key gets `403` when `ha init` applies. Apply it from **Platform → High availability** instead, signed in as a platform admin. The plan and the preflight work with the API key.
 
 > [!NOTE]
-> With the default bindings, the CLI's API key gets `403` for `ha migrate attachments --apply` and `ha ca rotate`. Take them from **Settings → High availability** instead, signed in as a platform admin: **Move apps to their endpoints** and **Install CA**. Apps also move on their own next deploy.
+> With the default bindings, the CLI's API key gets `403` for `ha migrate attachments --apply` and `ha ca rotate`. Take them from **Platform → High availability** instead, signed in as a platform admin: **Move apps to their endpoints** and **Install CA**. Apps also move on their own next deploy.
 
 ## ha
 
@@ -307,7 +307,7 @@ yoal fleet link-test --from edge --to edge-b --seconds 10
 yoal disk-pool <list|show|create|add-disk|remove-disk|witness|bench|follow|upgrade|delete> [options]
 ```
 
-Disk pools join disks on one or more nodes into one filesystem, with hot files kept on fast disks and optional copies on other nodes. They need **Disk pools** turned on in **Settings → System**. See [disk pools](/self-hosting/nodes-and-fleet#disk-pools). Nodes and disks are named by name or id. (`yoal pool` is a different command, for user pools.)
+Disk pools join disks on one or more nodes into one filesystem, with hot files kept on fast disks and optional copies on other nodes. They need **Disk pools** turned on in **Platform → Environment → Switches**. See [disk pools](/self-hosting/nodes-and-fleet#disk-pools). Nodes and disks are named by name or id. (`yoal pool` is a different command, for user pools.)
 
 | Command | What it does |
 | --- | --- |
@@ -391,7 +391,7 @@ yoal nodes rollout plan [rollout options] [--json]
 
 Shows the waves a fleet update would run now, changing nothing: the target version and options, then each wave with why it's grouped that way and each node's zone, roles, redundancy groups, current version and notes (`no rollback guard`, or how many single-copy workloads it runs). Lists nodes that won't be updated and why, and any warnings.
 
-Rollout options, shared with `start`. Any you leave out come from the node update defaults in **Settings → Clustering**, so the CLI plans what the dashboard would:
+Rollout options, shared with `start`. Any you leave out come from the node update defaults in **Platform → Clustering**, so the CLI plans what the dashboard would:
 
 | Flag | Description |
 | --- | --- |
@@ -496,7 +496,7 @@ yoal nodes rollout cancel nro_01J9Z3K4M5N6P7Q8R9S0T1V2W3
 yoal upgrade [plan|apply|rollback] [options]
 ```
 
-Checks, installs and rolls back the Yoal platform on a self-hosted installation. With no subcommand, `plan` runs. `apply` and `rollback` change the host, so they work only as root on the Yoal host, where the CLI hands them to the host's `yoal-update-self` command and exits with its exit code. Elsewhere they fail with `local_required` and name the command to run on the host; you can also use **Settings → Updates** in the dashboard. See [upgrades](/self-hosting/upgrades).
+Checks, installs and rolls back the Yoal platform on a self-hosted installation. With no subcommand, `plan` runs. `apply` and `rollback` change the host, so they work only as root on the Yoal host, where the CLI hands them to the host's `yoal-update-self` command and exits with its exit code. Elsewhere they fail with `local_required` and name the command to run on the host; you can also use **Platform → Updates** in the dashboard. See [upgrades](/self-hosting/upgrades).
 
 The CLI counts as being on the host when it runs as root and `/usr/local/sbin/yoal-update-self` exists. `YOAL_UPDATE_SELF` points it at the updater somewhere else.
 

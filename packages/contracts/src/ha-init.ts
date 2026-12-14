@@ -35,8 +35,9 @@ import { REGIONS_DOWNGRADE_NOTE, nodeRegionSchema } from './region.ts';
  *
  * `haInitPlanesPlan` (and its legacy wrapper `haInitPlan`) are pure and deterministic: equal inputs
  * always give the same plan, byte for byte. Feature flags remain env-only (`YOAL_FEATURE_*` in
- * `yoal.env`); `ha init` never writes a flag directly, while Settings → High availability can queue
- * them through the Settings → System helper (D257).
+ * `yoal.env`); `ha init` never writes a flag directly, while Platform → High availability (D257)
+ * and `yoal ha init --yes` (`POST /api/v1/ha/apply-flags`, D301) queue them through the
+ * Platform → Environment → Switches helper.
  */
 
 // ------------------------------------------------------------------ questions
@@ -506,6 +507,50 @@ export const haInitRequestSchema = z
 		message: 'Provide a profile or at least one plane mode.',
 	});
 export type HaInitRequest = z.input<typeof haInitRequestSchema>;
+
+/**
+ * `POST /api/v1/ha/apply-flags` (D301): the same plan input as `ha init`, to turn on (or off) the
+ * `YOAL_FEATURE_*` lines that plan still needs. The control plane queues the Platform → Environment → Switches
+ * `configure` request the dashboard's Turn on step uses; the root helper writes `yoal.env` and
+ * restarts the control plane, reverting when it does not come back.
+ */
+export const haApplyFlagsRequestSchema = z
+	.object({
+		profile: z.enum(haProfiles).optional(),
+		planes: haPlanesUpdateSchema.optional(),
+		answers: haInitAnswersSchema.default({}),
+	})
+	.strict()
+	.refine((data) => data.profile !== undefined || (data.planes !== undefined && Object.keys(data.planes).length > 0), {
+		message: 'Provide a profile or at least one plane mode.',
+	});
+export type HaApplyFlagsRequest = z.input<typeof haApplyFlagsRequestSchema>;
+
+/**
+ * Why `apply-flags` refused, as the `error` field of its 4xx body. `yoal ha init` prints the
+ * `yoal.env` lines by hand on `not-owner`, `helper-unavailable` and `multiple-control-hosts`.
+ */
+export const haApplyFlagsRefusals = [
+	'not-owner',
+	'helper-unavailable',
+	'multiple-control-hosts',
+	'arbiter',
+	'nothing-to-change',
+	'restart-needed',
+	'in-flight',
+] as const;
+export type HaApplyFlagsRefusal = (typeof haApplyFlagsRefusals)[number];
+
+/** `apply-flags` accepted: the request is queued and the control plane restarts on its own. */
+export interface HaApplyFlagsView {
+	requestId: string;
+	/** The flags the request changes, as `ha init` lists them. */
+	flags: HaInitFlagChange[];
+	/** `yoal.env` keys set and removed (never values beyond 0/1). */
+	set: string[];
+	unset: string[];
+	message: string;
+}
 
 /** `HaInitService.plan`: the plan, what differs from the running install, and the preflight. */
 export interface HaInitPlanView {

@@ -3,7 +3,13 @@
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import CheckIssues from './_CheckIssues.svelte';
-	import { steeringChoice, steeringChoices, type CheckRow } from './_lib/ha-setup.js';
+	import SetupBalancer from './_SetupBalancer.svelte';
+	import {
+		steeringChoice,
+		steeringChoices,
+		type BalancerTargets,
+		type CheckRow
+	} from './_lib/ha-setup.js';
 
 	/**
 	 * The setup's Traffic step: how visitors reach a healthy machine when another is down. One
@@ -16,6 +22,7 @@
 		recommended,
 		available,
 		rows,
+		balancer = null,
 		disabled = false,
 		onselect
 	}: {
@@ -25,6 +32,8 @@
 		recommended: string | null;
 		available: Readonly<Record<string, boolean>>;
 		rows: readonly CheckRow[];
+		/** The origins and probe for `external-lb`; null when the operator may not list machines. */
+		balancer?: BalancerTargets | null;
 		disabled?: boolean;
 		onselect: (id: string) => void;
 	} = $props();
@@ -111,6 +120,10 @@
 			<span class="font-medium">Your part:</span>
 			{chosen.youDo}
 		</p>
+	{/if}
+
+	{#if value === 'external-lb' && balancer}
+		<SetupBalancer {balancer} />
 	{/if}
 
 	{#if failing.length > 0}

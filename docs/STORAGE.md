@@ -5,7 +5,7 @@ table (D72–D75, D144). App volumes, the project-owned directories mounted into
 separate resource: [VOLUMES.md](./VOLUMES.md).
 
 An operator should be able to answer "where does my data go?" in one screen. Yoal stores data on
-**disks**, each disk is **fast** or **bulk**, and Settings says which of the two (or the system
+**disks**, each disk is **fast** or **bulk**, and Platform → Disks says which of the two (or the system
 disk) each kind of service uses by default. Nothing more to set up.
 
 ---
@@ -58,7 +58,7 @@ explicit move. Disk data lives at `<mount>/yoal/<id>`; Yoal owns only that subtr
 | `site-data` | Agent state and the static release cache (D48 `dataDir`) | `<disk>/yoal/node/<node>/agent` | system |
 
 A kind with no saved default uses the system disk, so an install that never adds a disk behaves
-exactly as before. The "suggested" column is what Settings fills in when an operator presses
+exactly as before. The "suggested" column is what Platform → Disks fills in when an operator presses
 **Suggest**; nothing is applied on its own.
 
 ### 2.2 Resolution
@@ -90,7 +90,7 @@ target, one on the system disk to the target's system disk, unless the move name
 
 ## 3. Adding a disk
 
-Settings → Storage lists each node with its system disk, its disks, and a **Add a disk** list of
+Platform → Disks lists each node with its system disk, its disks, and a **Add a disk** list of
 what the node reports that Yoal could use. Each candidate is one row with one button:
 
 | Candidate | What **Use this disk** does |
@@ -109,7 +109,7 @@ goes `removing`, the node unmounts it (never forced; the mount point is removed 
 the row is deleted when the node confirms. Its files stay on the disk. **Rename** and **tier**
 are edited in place; changing a tier affects new services only.
 
-Network shares are defined under **Settings → Network shares** (D143). Mounting a share on a node
+Network shares are defined under **Platform → Network shares** (D143). Mounting a share on a node
 makes it a disk on that node (tier `bulk`, marked *network*), named after the share unless
 renamed; unmounting removes the disk first. SMB shares are mounted as the agent's `yoal` user
 (`uid=`/`gid=`, mode 0770) so the control plane and agent can write them; an SMB share can be marked
@@ -136,9 +136,9 @@ device has that UUID; it mounts with `rw,noatime,nosuid,nodev`. The agent remoun
 Setup's **Storage** step shows the same per-node list: use the disks you want, check their tiers,
 press **Suggest** (or pick) the defaults, then **Finish** (`storage.onboarding = done`). **Use the
 system disk for now** stores `skipped`. Until one is stored, platform admins see a `storage-onboarding` notice in the notification
-centre linking to Settings → Storage ([NOTIFICATIONS.md](./NOTIFICATIONS.md) §4).
+centre linking to Platform → Disks ([NOTIFICATIONS.md](./NOTIFICATIONS.md) §4).
 
-## 5. Settings → Storage
+## 5. Platform → Disks
 
 One page, platform admin:
 

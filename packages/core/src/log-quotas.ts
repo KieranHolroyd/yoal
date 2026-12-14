@@ -299,6 +299,6 @@ function quotaNoticeText(pending: PendingNotice, settings: { ingestLinesPerSecon
 	return (
 		`Dropped ${lines} (quota): this scope is over its log ingest limit of ` +
 		`${settings.ingestLinesPerSecond.toLocaleString('en-US')} lines/s (burst ${settings.ingestBurst.toLocaleString('en-US')}) ` +
-		`or ${settings.ingestMbPerDay.toLocaleString('en-US')} MB/day. A platform admin can raise it in Settings → Logs; an exclusion or sample rule lowers the volume.`
+		`or ${settings.ingestMbPerDay.toLocaleString('en-US')} MB/day. A platform admin can raise it in Settings → Log retention & rules; an exclusion or sample rule lowers the volume.`
 	);
 }

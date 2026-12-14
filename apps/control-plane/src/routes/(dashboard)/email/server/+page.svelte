@@ -277,7 +277,7 @@
 	<Panel
 		title="Platform mail"
 		icon={MailIcon}
-		description="Mail Yoal sends for itself, apart from what organisations send. Sign-in links and alerts go through this mail node from the sender chosen in Settings → Notifications, and through the SMTP relay whenever the node can't take them (D238)."
+		description="Mail Yoal sends for itself, apart from what organisations send. Sign-in links and alerts go through this mail node from the sender chosen in Platform → Notification channels, and through the SMTP relay whenever the node can't take them (D238)."
 	>
 		{#snippet actions()}
 			<StatusBadge
@@ -330,7 +330,8 @@
 					</Button>
 				{:else}
 					<span
-						>An organisation owner who is a platform admin sets it in Settings → Notifications.</span
+						>An organisation owner who is a platform admin sets it in Platform → Notification
+						channels.</span
 					>
 				{/if}
 			</div>

@@ -67,7 +67,7 @@
 	}
 
 	const createHref = $derived(
-		`${resolve('/(dashboard)/settings/identity')}`
+		`${resolve('/(dashboard)/user-pools')}`
 	);
 
 	function openAttach() {
@@ -152,7 +152,7 @@
 						</div>
 						<RowMenu label="Actions for {item.poolName}">
 							<DropdownMenu.Item onSelect={() => goto(createHref)}>
-								<ArrowUpRightIcon />Open Identity settings
+								<ArrowUpRightIcon />Open User pools
 							</DropdownMenu.Item>
 							{#if can.attachUserPool}
 								<DropdownMenu.Separator />

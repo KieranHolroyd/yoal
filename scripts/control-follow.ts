@@ -14,6 +14,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { controlFollowLitestream } from './release/litestream-lineage.ts';
 
 export const DEFAULT_STALL_TIMEOUT_MS = 10_000;
 export const DEFAULT_POLL_INTERVAL_MS = 1_000;
@@ -238,10 +239,15 @@ async function main(): Promise<void> {
 	const dataDir = process.env.YOAL_DATA_DIR?.trim() || '/var/lib/yoal';
 	const dbPath = process.env.YOAL_CONTROL_DB_PATH?.trim() || join(dataDir, 'yoal.db');
 	const statusPath = process.env.YOAL_CONTROL_REPLICA_STATUS_PATH?.trim() || join(dataDir, 'ha-control-replica.json');
-	const configPath = process.env.YOAL_LITESTREAM_CONFIG?.trim() || '/etc/yoal/litestream.yml';
-	const litestreamBin =
-		process.env.YOAL_LITESTREAM_BIN?.trim() ||
-		(existsSync('/opt/yoal/current/bin/litestream') ? '/opt/yoal/current/bin/litestream' : '/usr/local/bin/litestream');
+	// H41 (D304): the 0.5 lineage the primary replicates on, else the 0.3 pair (litestream-lineage.ts).
+	const litestream = controlFollowLitestream({
+		optDir: process.env.YOAL_OPT_DIR?.trim() || '/opt/yoal',
+		etcDir: process.env.YOAL_ETC_DIR?.trim() || '/etc/yoal',
+		env: process.env,
+	});
+	const configPath = litestream.config;
+	const litestreamBin = litestream.bin;
+	console.log(`[yoal-control-follow] info: Litestream ${litestream.lineage} lineage: ${litestreamBin} -config ${configPath}`);
 	const pollIntervalMs = Number(process.env.YOAL_FOLLOW_POLL_MS || DEFAULT_POLL_INTERVAL_MS);
 	const stallTimeoutMs = Number(process.env.YOAL_FOLLOW_STALL_MS || DEFAULT_STALL_TIMEOUT_MS);
 

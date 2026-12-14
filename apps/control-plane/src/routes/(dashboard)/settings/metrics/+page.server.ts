@@ -7,7 +7,7 @@ import { requireOwnerPage } from '../_platform.server.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Settings → Metrics (docs/METRICS.md): what `/metrics` exports and how hard a scrape may work.
+ * Platform → Telemetry & metrics → Metrics export (docs/METRICS.md): what `/metrics` exports and how hard a scrape may work.
  * Stored in the database, so a change applies to the next scrape without a restart.
  */
 

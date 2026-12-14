@@ -1,3 +1,4 @@
+import type { DatabaseFailoverDrill } from '../databases.ts';
 import { parseArgs, rejectExtraPositionals, requirePositional, type FlagSpec } from '../args.ts';
 import { UsageError } from '../errors.ts';
 import { printJson, renderTable } from '../output.ts';
@@ -9,7 +10,8 @@ import { confirmOrRefuse } from './run-operation.ts';
  *
  * `arm` is a destructive policy change: it makes a replica able to promote itself. Every gate is
  * the server's, and the CLI shows each refusal verbatim. `disarm` is immediate and never fences a
- * healthy primary. `drill` is the same promotion path with a measured time to writable.
+ * healthy primary. `drill` is the same promotion path with a measured time to writable, and it
+ * measures acknowledged-commit loss with a probe series on the disposable database (D306).
  */
 
 export const failoverUsage = `Usage:
@@ -28,7 +30,29 @@ export const failoverUsage = `Usage:
 \`auto\` needs DB_AUTO_PROMOTE with at least three data nodes in two zones, a db-member agent on
 every member, a replica on another online node, no open switchover or sync change, and a passed
 drill within 30 days that measured a time to writable within 30 s and proved the arbiter. A sync
-drill must also record no lost commits; an async database needs --accept-data-loss.`;
+drill must also measure 0 lost commits: the drill writes a probe series to the disposable database
+before the promotion and counts it on the new primary. An async database needs --accept-data-loss.`;
+
+/** Where a drill is and what its commit probe measured (D306), from its evidence. */
+export function drillCommitSummary(drill: Pick<DatabaseFailoverDrill, 'status' | 'lostCommits' | 'evidence'>): string {
+	const evidence = drill.evidence as {
+		phase?: string;
+		acknowledgedCommits?: number | null;
+		countedCommits?: number | null;
+		probe?: { skipped?: string };
+	};
+	const acknowledged = typeof evidence.acknowledgedCommits === 'number' ? evidence.acknowledgedCommits : null;
+	const counted = typeof evidence.countedCommits === 'number' ? evidence.countedCommits : null;
+	if (evidence.probe?.skipped) return 'not measured (an agent predates drill probes)';
+	if (drill.status === 'running') {
+		if (evidence.phase === 'probing') return 'probing the primary…';
+		if (evidence.phase === 'promoting') return `${acknowledged ?? '?'} acknowledged; promoting…`;
+		if (evidence.phase === 'counting') return `${acknowledged ?? '?'} acknowledged; counting on the new primary…`;
+	}
+	if (acknowledged === null) return 'not measured';
+	if (counted === null || drill.lostCommits === null) return `${acknowledged} acknowledged, not counted (unmeasured)`;
+	return `${acknowledged} acknowledged, ${counted} counted, ${drill.lostCommits} lost`;
+}
 
 const flags: FlagSpec = {
 	json: { type: 'boolean' },
@@ -67,7 +91,10 @@ export async function failoverCommand(argv: string[]): Promise<void> {
 		const { drill } = await client.drillDatabaseFailover(name, target, note);
 		if (args.boolean('json')) return printJson(drill);
 		console.log(`Drill ${drill.id} started: generation ${drill.generation}, ${drill.fromNodeId ?? '?'} → ${drill.toNodeId ?? '?'}.`);
-		console.log('It records the measured time to writable when the promotion completes; check `yoal db failover` for the result.');
+		console.log(`Commits: ${drillCommitSummary(drill)}`);
+		console.log(
+			'It writes a probe series to the disposable database, promotes, then counts the probe on the new primary; check `yoal db failover` for the time to writable and lost commits.',
+		);
 		return;
 	}
 	if (!args.boolean('arm')) {
@@ -82,6 +109,7 @@ export async function failoverCommand(argv: string[]): Promise<void> {
 			['accept data loss', failover.acceptDataLoss ? 'yes' : 'no'],
 			['armed at', failover.autoArmedAt ?? '—'],
 			['last drill', failover.lastDrill ? `${failover.lastDrill.status} (${failover.lastDrill.timeToWritableMs ?? '?'} ms)` : '—'],
+			['last drill commits', failover.lastDrill ? drillCommitSummary(failover.lastDrill) : '—'],
 			['last passed drill', failover.lastFailoverDrillAt ?? '—'],
 		];
 		console.log(renderTable(['FIELD', 'VALUE'], rows));

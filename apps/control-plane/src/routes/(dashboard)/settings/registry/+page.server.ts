@@ -9,7 +9,7 @@ import { core } from '#lib/server/core.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Settings → Container registries: the platform registry's setup (admins) and logins for external
+ * Settings → Registry logins: the platform registry's setup (admins) and logins for external
  * registries (docs/REGISTRY.md R2). Repositories, tags and CI trusts are on /registry.
  */
 export const load: PageServerLoad = ({ locals }) => {

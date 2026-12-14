@@ -280,6 +280,9 @@ export const COMMAND_KILL_GRACE_MS = 5_000;
 /** How long a database status probe may take before the helper gives up on it. */
 export const DATABASE_PROBE_TIMEOUT_MS = 15_000;
 
+/** The exec around `pg_ctl promote -w -t 60`: its own 60 s plus slack for podman (HA-FAST H42). */
+export const PROMOTE_TIMEOUT_MS = 90_000;
+
 export interface CommandRunner {
 	run(argv: string[], options?: CommandRunOptions): Promise<RunResult>;
 }
@@ -1647,7 +1650,11 @@ export class SystemdDriver {
 			throw new ValidationError(`${target} already exists; refusing to promote ${id} over another copy of ${databaseId}.`);
 		const env = await this.readPostgresEnv(id);
 		const query = async (sql: string) => {
-			const result = await this.runner.run(this.psqlArgs(id, env, ['-tA', '-c', sql]), { env: { PGPASSWORD: env.password } });
+			// HA-FAST H42 (D305): bounded, so a wedged exec cannot hold podman's lock indefinitely.
+			const result = await this.runner.run(this.psqlArgs(id, env, ['-tA', '-c', sql]), {
+				env: { PGPASSWORD: env.password },
+				timeoutMs: DATABASE_PROBE_TIMEOUT_MS,
+			});
 			return result.code === 0 ? result.stdout.trim() : null;
 		};
 		let recovering = await query('SELECT pg_is_in_recovery()');
@@ -1656,7 +1663,9 @@ export class SystemdDriver {
 		// replica is already a primary and the old one must never resume (review, main/C7).
 		let promoted = false;
 		if (recovering === 't') {
-			const result = await this.runner.run(renderPromoteArgs(this.podmanPath, id));
+			// `pg_ctl promote -w -t 60` bounds itself; this bounds the exec around it (HA-FAST H42).
+			// A timeout is ambiguous, and the agent resolves it by probing the member (never resumes).
+			const result = await this.runner.run(renderPromoteArgs(this.podmanPath, id), { timeoutMs: PROMOTE_TIMEOUT_MS });
 			if (result.code !== 0)
 				throw new Error(`pg_ctl promote failed (${result.code}): ${result.stderr.trim().slice(0, 500) || 'no detail'}`);
 			promoted = true;

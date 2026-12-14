@@ -78,7 +78,7 @@ Commands:
                                  Static kubeconfigs for Argo CD, Lens, …; shown once on create
   logs <name>                    Cluster machine and system logs (--follow to stream)
   pod-logs <name>                Pod logs the shipper sent (-n <namespace>, --pod, -q <text>, -f)
-  write <name> "<what to run>"   Write a config from plain language for this cluster (needs Settings →
+  write <name> "<what to run>"   Write a config from plain language for this cluster (needs Platform →
                                  Assistant): -n <namespace>, --from <file.yaml> to change existing YAML,
                                  -o <out.yaml>, --dry-run to check it on the cluster, --apply to apply it
                                  (asks first unless --yes), -v for info findings
@@ -94,7 +94,7 @@ Create options:
       --tier <tier>              userns (default) or trusted (granted orgs, dedicated nodes)
       --api <access>             public (default) or private
       --allow <cidr>             Only these addresses may reach the public API (repeatable)
-      --disk <where>             system, fast, bulk or a disk name (default: Settings → Storage)
+      --disk <where>             system, fast, bulk or a disk name (default: Platform → Disks)
       --servers <1|3>            One server on SQLite (default) or three on embedded etcd (HA)
       --nodes <a,b,c>            Spread machines across these nodes (multi-node)
       --production               Production purpose: hourly snapshots and the log shipper by default

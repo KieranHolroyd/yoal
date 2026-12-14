@@ -223,7 +223,7 @@ export function planIdentityEarly(ctx: ImportContext): void {
 						public: client.public === true,
 					});
 				});
-				plan.manualStep('userPools', `${name}/${clientName}`, 'Gets a new client id (and secret, shown in Settings → User pools): update the app that uses it');
+				plan.manualStep('userPools', `${name}/${clientName}`, 'Gets a new client id (and secret, shown on the User pools page): update the app that uses it');
 			}
 			const groups = existing ? (ctx.maybe(() => core.userPools.listGroups(principal, existing)) ?? []) : [];
 			for (const group of arr(pool.groups)) {

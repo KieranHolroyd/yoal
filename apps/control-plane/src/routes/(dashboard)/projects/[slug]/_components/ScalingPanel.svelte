@@ -322,7 +322,7 @@
 								<NativeSelect.Option value="requests">Request rate</NativeSelect.Option>
 							</NativeSelect.Root>
 							<Field.Description>
-								{metric === 'requests' ? 'Needs telemetry (Settings → Telemetry).' : 'Averaged over the copies that are up.'}
+								{metric === 'requests' ? 'Needs telemetry (Platform → Telemetry & metrics).' : 'Averaged over the copies that are up.'}
 							</Field.Description>
 						</Field.Field>
 						<Field.Field>

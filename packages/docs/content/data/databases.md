@@ -56,7 +56,7 @@ This creates a PostgreSQL 17 database called `main` and attaches it to the `api`
 | `--memory <size>` | For example `512M` or `1G`. Defaults to the engine's default. |
 | `--cpus <n>` | CPU limit, for example `1` or `0.5`. Default `1`. |
 | `--storage <size>` | Storage budget for alerts and the dashboard gauge. Default `10G`. |
-| `--disk <where>` | Where the data is stored: `system`, `fast`, `bulk`, or a [disk](/self-hosting/nodes-and-fleet#disks) by name. Defaults to the **Databases** default in **Settings → Storage**. |
+| `--disk <where>` | Where the data is stored: `system`, `fast`, `bulk`, or a [disk](/self-hosting/nodes-and-fleet#disks) by name. Defaults to the **Databases** default in **Platform → Disks**. |
 | `--[no-]pooler` | PgBouncer sidecar. On by default; PostgreSQL only. |
 | `--extension <name>` | Enable an allowlisted extension. Repeatable; PostgreSQL only. |
 | `-y, --yes` | Skip confirmation. Required when stdin is not a terminal. |
@@ -396,7 +396,7 @@ yoal db replica remove main dbr_…
 
 The same actions are in the **Replicas** section of the database's **Overview**, the `list_database_replicas`, `create_database_replica` and `delete_database_replica` MCP tools, and `GET`, `POST /api/v1/databases/main/replicas` and `DELETE /api/v1/databases/main/replicas/{id}`.
 
-- A replica reserves the database's memory on its node. Its data goes on a disk of the same tier as the primary's, or on the node's system disk if the primary is on one. Pass `--disk <where>` (`system`, `fast`, `bulk` or a disk on that node) to choose another. Each database can have up to 2 replicas by default (`database.maxReplicas` in **Settings → Clustering**).
+- A replica reserves the database's memory on its node. Its data goes on a disk of the same tier as the primary's, or on the node's system disk if the primary is on one. Pass `--disk <where>` (`system`, `fast`, `bulk` or a disk on that node) to choose another. Each database can have up to 2 replicas by default (`database.maxReplicas` in **Platform → Clustering**).
 - On first start the replica copies the primary with `pg_basebackup`, then streams changes. Its status is `pending` until it first connects, then `streaming`, or `lagging` when it is more than 30 seconds or 256 MB behind. `stopped` means it is not connected; `lost` means the primary removed WAL it still needed, so remove it and add a new one.
 - A replica on another node needs both nodes on the managed overlay. The replication traffic goes through the same mTLS listener as a cross-node attachment, and no port is published.
 - Removing a replica deletes its copy from its node. The primary and its data are untouched.

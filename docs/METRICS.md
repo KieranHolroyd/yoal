@@ -8,7 +8,7 @@ control plane.
 
 | Request | Result |
 |---|---|
-| `GET /metrics`, no credentials | Fleet summary: nodes, disks, certificate expiry and platform-wide traffic series. It is **not** tenant-free. Off when Settings → Metrics → *Public fleet summary* is off (then 401). |
+| `GET /metrics`, no credentials | Fleet summary: nodes, disks, certificate expiry and platform-wide traffic series. It is **not** tenant-free. Off when Platform → Telemetry & metrics → Metrics export → *Public fleet summary* is off (then 401). |
 | `GET /metrics` with `Authorization: Bearer yoal_…` (or a dashboard session) | Every enabled section for **the key's organisation only**. Needs `metrics:read`; sections the key cannot read (`project:read`, `database:read`, `storage:read`, `broker:read`) are left out. |
 | `GET /metrics/<section>[/<name>]` | One section, or one app / database / storage instance / broker. Always needs a key. |
 | An `Authorization` header that does not resolve | 401, never the public view. |
@@ -152,7 +152,7 @@ Brokers are not in the public fleet summary.
 installed or not reachable; traffic and live samples are then absent),
 `yoal_scrape_truncated{section="apps"}`.
 
-## Settings → Metrics (owner)
+## Platform → Telemetry & metrics → Metrics export (owner)
 
 Stored in the `settings` table (`metrics_export`). A change applies to the next scrape, with no
 restart.

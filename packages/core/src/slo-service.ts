@@ -157,7 +157,7 @@ export class SloService {
 		return out;
 	}
 
-	/** Platform-wide read view for Settings → SLOs; empty while the flag is off. */
+	/** Platform-wide read view for Alerts → SLOs; empty while the flag is off. */
 	async overview(principal: Principal): Promise<SloOverview> {
 		if (!this.ctx.platformIam.canView(principal))
 			throw new CoreError('forbidden', 'SLOs are platform-wide here; only platform admins can see every project.', 403);

@@ -383,6 +383,7 @@
 		>{/if}
 
 	{#snippet footer()}
-		Signed-in sessions can be reviewed and revoked at any time under Settings → Account.
+		Signed-in sessions can be reviewed and revoked at any time under Settings → Profile &amp;
+		sign-in.
 	{/snippet}
 </AuthSplitShell>

@@ -149,6 +149,6 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://<ingress>:8099/.well-known/yoal
 # 2. Preflight names every refusal per node.
 curl -sS -H "Authorization: Bearer $YOAL_TOKEN" https://<control>/api/v1/cluster/config
 
-# 3. Settings → High availability shows the driver, probe path and intended serving set.
+# 3. Platform → High availability shows the driver, probe path and intended serving set.
 # 4. The lab lane runs the kill/drain timing; this page does not replace it.
 ```

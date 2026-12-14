@@ -4,8 +4,10 @@ import { dataDir } from './config';
 /**
  * True when this process runs as an enrolled warm control-plane standby (`YOAL_CONTROL_ROLE=standby`,
  * CONTROL-STANDBY-BUILD P2). A standby opens `yoal.db` read-only once Litestream's follower has
- * written a rollback-mode header (byte 18 = 1) and skips all migrations/writes; promotion restarts
- * into primary read-write mode after stopping `yoal-control-follow.service`.
+ * written a rollback-mode header (byte 18 = 1) and skips all migrations/writes. When it wins the
+ * lease, the root helper (`yoal-platform-config`, action `control-promote`, D303) stops
+ * `yoal-control-follow.service`, sets `YOAL_CONTROL_ROLE=primary` and restarts this unit into
+ * primary read-write mode.
  */
 export const isControlStandby = process.env.YOAL_CONTROL_ROLE?.trim().toLowerCase() === 'standby';
 

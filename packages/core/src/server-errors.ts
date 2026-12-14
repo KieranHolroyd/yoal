@@ -418,7 +418,7 @@ export class ServerErrorService {
 				title: kind === 'new' ? 'New server error' : 'Server error is back',
 				detail: `${name}: ${message.slice(0, 300)}${culprit ? `\nIn ${culprit}` : ''}${kind === 'regressed' ? '\nIt was marked resolved and happened again.' : ''}`,
 				severity: 'warning',
-				url: origin ? `${origin}/settings/errors/${issueId}` : undefined,
+				url: origin ? `${origin}/errors/platform/${issueId}` : undefined,
 			})
 			.catch(() => undefined);
 	}

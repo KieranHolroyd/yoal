@@ -193,7 +193,7 @@ export class LogIndexer {
 		return { indexed };
 	}
 
-	/** Cursors, heads and errors per table (Settings → Telemetry, the Explorer's lag banner). */
+	/** Cursors, heads and errors per table (Platform → Telemetry & metrics, the Explorer's lag banner). */
 	status(): LogIndexStatus {
 		const tables = this.#sources.map((source) => {
 			const row = this.#ctx.sqlite

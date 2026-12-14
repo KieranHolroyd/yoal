@@ -18,7 +18,7 @@ import { assertRegionWrites } from './region-gate.ts';
 import { haBlockers } from './ha-preflight.ts';
 
 /**
- * Cluster configuration (Settings → Clustering). One settings row, cached and re-read on save.
+ * Cluster configuration (Platform → Clustering). One settings row, cached and re-read on save.
  * Platform-wide: platform admins read it (`view`), and only a platform admin's own dashboard
  * session changes it (`update`; API keys and OAuth tokens never carry platform scope, D107).
  * `get()` is the unchecked internal read the scheduler, nodes and replicas use.

@@ -28,7 +28,7 @@ The app only sees the mount path. Host paths and device names are never shown in
 yoal volume create app-data --project api --size 2G
 ```
 
-`--disk` picks where it is stored: `system` for the node's system disk, `fast` or `bulk` for a disk of that tier, or a disk by name. Without it, the volume uses the **App volumes** default from **Settings → Storage**, which is the system disk unless an operator set another. The dashboard's **Storage** field offers the same choice.
+`--disk` picks where it is stored: `system` for the node's system disk, `fast` or `bulk` for a disk of that tier, or a disk by name. Without it, the volume uses the **App volumes** default from **Platform → Disks**, which is the system disk unless an operator set another. The dashboard's **Storage** field offers the same choice.
 
 Create a volume after the project has been deployed at least once if you want it on the same node as the app. See [node placement](#node-placement).
 
@@ -201,7 +201,7 @@ yoal volume <command> [options]
 | `--size <size>` | create, update | Quota, such as `512M` or `2G`. Default 1 GB. Update can only grow it. |
 | `--name <name>` | update | New name for the volume. |
 | `--backup-target <t>` | update | Backup target (id or name) for this volume's snapshots; `default` follows the organisation's defaults again. |
-| `--disk <where>` | create | `system`, `fast`, `bulk` or a disk name. Defaults to the **App volumes** default in **Settings → Storage**. |
+| `--disk <where>` | create | `system`, `fast`, `bulk` or a disk name. Defaults to the **App volumes** default in **Platform → Disks**. |
 | `--[no-]single-writer` | create | Refuse a second read-write attachment. On by default. |
 | `-m`, `--mount <path>` | attach | Absolute path inside the app, such as `/var/lib/app`. Required. |
 | `--workload <id\|slug>` | attach, detach | Workload id or project slug. Defaults to the project's workload. |

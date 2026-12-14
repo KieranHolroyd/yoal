@@ -323,7 +323,7 @@ export class HaDoctorService {
 						...check,
 						fix: {
 							kind: 'manual' as const,
-							value: `Set steering to direct, then withdraw what ${writers} put at the provider by hand (keepalived VIP, DNS records, webhook target): Settings → High availability → Steering, or cluster_config steering.driver = direct.`,
+							value: `Set steering to direct, then withdraw what ${writers} put at the provider by hand (keepalived VIP, DNS records, webhook target): Platform → High availability → Steering, or cluster_config steering.driver = direct.`,
 						},
 					}
 				: check,
@@ -645,7 +645,7 @@ export class HaDoctorService {
 				evidence: [
 					'Control plane runs in single mode without an external platform store, so losing the control host requires a manual backup to restore yoal.db.',
 				],
-				fix: { kind: 'setting', value: 'Settings → High availability → Store and steering: configure an external S3, Azure or GCS store for Litestream backups.' },
+				fix: { kind: 'setting', value: 'Platform → High availability → Store and steering: configure an external S3, Azure or GCS store for Litestream backups.' },
 				subject: null,
 			};
 		return pass('control-backup', title, [
@@ -844,7 +844,7 @@ export class HaDoctorService {
 			fix: {
 				kind: 'setting',
 				value:
-					'In Settings → High availability → Store and steering, switch to an external S3, Azure or GCS store that honours If-None-Match and If-Match (the switch tests it and reports whether it does).',
+					'In Platform → High availability → Store and steering, switch to an external S3, Azure or GCS store that honours If-None-Match and If-Match (the switch tests it and reports whether it does).',
 			},
 			subject: null,
 		});
@@ -944,7 +944,7 @@ export class HaDoctorService {
 					title: `The ${kind} driver cannot run`,
 					status: 'fail',
 					evidence: [(error as Error).message],
-					fix: { kind: 'setting', value: 'Choose another driver: yoal ha init --steering <driver> (Settings → High availability → Steering).' },
+					fix: { kind: 'setting', value: 'Choose another driver: yoal ha init --steering <driver> (Platform → High availability → Steering).' },
 					subject: null,
 				},
 			];
@@ -1023,7 +1023,7 @@ export class HaDoctorService {
 					evidence: [line, !verified ? 'No restore of the last backup has been verified.' : 'The target has neither object lock nor immutable retention.'],
 					fix: !verified
 						? { kind: 'command', value: `yoal db restore-backup ${database.name} <backup-id> --as ${database.name}-verify (yoal db backups ${database.name} lists the ids)` }
-						: { kind: 'setting', value: `Settings → Backups → ${backup!.target} → Immutable retention` },
+						: { kind: 'setting', value: `Settings → Backup targets → ${backup!.target} → Immutable retention` },
 					subject: about,
 				});
 				continue;
@@ -1196,7 +1196,7 @@ export class HaDoctorService {
 				),
 				fix: {
 					kind: 'setting',
-					value: `A standby takes the primary's settings by itself within a minute of starting; if ${drift.differences.map((item) => featureEnvKey(item.flag as never)).join(', ')} still differ, the standby could not start with them — check its control-plane journal, then save Settings → System on the primary again.`,
+					value: `A standby takes the primary's settings by itself within a minute of starting; if ${drift.differences.map((item) => featureEnvKey(item.flag as never)).join(', ')} still differ, the standby could not start with them — check its control-plane journal, then save Platform → Environment → Switches on the primary again.`,
 				},
 				subject: null,
 			};

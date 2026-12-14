@@ -21,7 +21,7 @@ admins only.
 
 | What | Where |
 |---|---|
-| Delivery channels: SMTP, Twilio, chat webhooks, push keys, alert recipients | Settings → Notifications. These write the host environment through the root helper. |
+| Delivery channels: SMTP, Twilio, chat webhooks, push keys, alert recipients | Platform → Notification channels. These write the host environment through the root helper. |
 | Channel status and per-channel tests | Alerts → Channels (platform admins) |
 | Built-in alerts: on/off, channels, thresholds and repeat interval per kind | Alerts → System alerts (platform admins read, the platform owner edits) |
 | Metric rules, silences, acknowledgements, history | Alerts → Rules, Silences, Active and History (org members, §1–§5) |
@@ -147,7 +147,7 @@ as down. A normal series that has been missing for 24 hours is forgotten.
   `message` is the detail, and `title`/`message`/`severity`/`key` are the original fields, so
   receivers written for them keep working. `url` is null only where no dashboard page exists.
   A Discord or Slack URL there gets that service's own payload instead.
-- **Signature.** With `YOAL_ALERT_WEBHOOK_SECRET` set (Settings → Notifications), each generic
+- **Signature.** With `YOAL_ALERT_WEBHOOK_SECRET` set (Platform → Notification channels), each generic
   webhook request carries `X-Yoal-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret,
   "<t>.<raw body>")>` (Stripe's scheme, `packages/core/src/webhook-signature.ts`). The timestamp
   is inside the MAC, so a receiver that rejects a `t` older than five minutes also rejects replays.

@@ -425,7 +425,7 @@ A cluster is a k3s control plane with up to 8 agent machines, on a node that has
 | `update_k8s_cluster` | Upgrade one minor at a time, scale agents, resize machines, change API access, the maintenance window, backups or the log shipper, or move a single server to 3 servers | `kubernetes:update` |
 | `add_k8s_route` | Claim `<name>.<content domain>` for a cluster and route it to the cluster's bundled Traefik ingress | `kubernetes:update` |
 | `attach_to_k8s_cluster` | Write a database's or broker's connection values into the cluster as a Secret. The database or broker must run on the cluster's node | `kubernetes:update`, plus `database:read` or `broker:read` |
-| `generate_k8s_config` | Write Kubernetes YAML from a plain-language request, using the cluster's real facts, then lint and repair it. Applies nothing. Needs a model provider in **Settings → Assistant** | `kubernetes:read` |
+| `generate_k8s_config` | Write Kubernetes YAML from a plain-language request, using the cluster's real facts, then lint and repair it. Applies nothing. Needs a model provider in **Platform → Assistant** | `kubernetes:read` |
 | `apply_k8s_config` | Server-side apply YAML as you. `dryRun: true` validates without changing anything; a real apply asks to confirm | `kubernetes:edit` |
 | `k8s_pod_logs` | Read pod log lines the cluster's log shipper sent to Yoal, filtered by namespace, pod or text | `kubernetes:view` |
 | `backup_k8s_cluster` | Take a datastore snapshot now | `kubernetes:update` |

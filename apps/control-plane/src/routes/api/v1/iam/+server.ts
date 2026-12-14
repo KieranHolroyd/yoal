@@ -4,7 +4,7 @@ import { core } from '#lib/server/core.js';
 import { route } from '#lib/server/api.js';
 import { requirePrincipal } from '#lib/server/principal.js';
 
-/** Settings → Access: roles, bindings and groups for the caller's org (IAM.md §12). */
+/** Settings → Roles & access: roles, bindings and groups for the caller's org (IAM.md §12). */
 export const GET: RequestHandler = (event) =>
 	route(() => {
 		const principal = requirePrincipal(event);

@@ -120,7 +120,7 @@ export const appVolumeMountPathSchema = z
 /**
  * Create a project volume. `sizeMb` is both the quota and the disk-admission input. `storage` is
  * `system`, `fast`, `bulk` or a disk name, like every other service (docs/STORAGE.md); omitted
- * uses the `app-volumes` default from Settings → Storage.
+ * uses the `app-volumes` default from Platform → Disks.
  */
 export const appVolumeCreateSchema = z.strictObject({
 	name: appVolumeNameSchema,

@@ -32,7 +32,7 @@ export function rolloutInput(
 }
 
 /**
- * The form actions that start, resume and cancel a rollout. Nodes and Settings → Updates both show
+ * The form actions that start, resume and cancel a rollout. Nodes and Platform → Updates both show
  * the rollout, so both pages spread these into their `actions`.
  */
 export const rolloutActions = {

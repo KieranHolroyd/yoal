@@ -5,7 +5,7 @@ import { failStatus, formBoolean, formString, toFormFailure } from '../../_lib/e
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Settings → Kubernetes (docs/KUBERNETES.md §3, K2, K4): the optional node component on each node,
+ * Platform → Kubernetes component (docs/KUBERNETES.md §3, K2, K4): the optional node component on each node,
  * and which orgs may use the `trusted` tier. Platform admins only; core re-checks every call and
  * only accepts install/remove from a dashboard session.
  */

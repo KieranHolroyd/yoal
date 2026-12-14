@@ -2,7 +2,7 @@ import { error } from '@sveltejs/kit';
 import { serverErrorStatuses, type Principal, type ServerErrorStatus } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
 
-/** Settings → Server errors is platform-wide: platform admins (platform:read) only. */
+/** Errors → Server errors is platform-wide: platform admins (platform:read) only. */
 export function requireErrorViewer(locals: App.Locals): Principal {
 	const principal = locals.principal;
 	if (!principal || !core.ctx.platformIam.canView(principal))

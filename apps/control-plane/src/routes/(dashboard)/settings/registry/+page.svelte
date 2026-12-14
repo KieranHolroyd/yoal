@@ -54,7 +54,7 @@
 	}
 </script>
 
-<svelte:head><title>Container registries · Settings · Yoal</title></svelte:head>
+<svelte:head><title>Registry logins · Settings · Yoal</title></svelte:head>
 
 <SettingsHeader id="registry" />
 

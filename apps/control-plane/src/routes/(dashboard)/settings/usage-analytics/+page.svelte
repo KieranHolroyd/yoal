@@ -67,7 +67,7 @@
 	const payload = $derived(JSON.stringify(sample, null, 2));
 </script>
 
-<svelte:head><title>Usage analytics · Settings · Yoal</title></svelte:head>
+<svelte:head><title>Usage reporting · Platform · Yoal</title></svelte:head>
 
 <SettingsHeader id="usage-analytics" />
 

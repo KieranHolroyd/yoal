@@ -291,7 +291,7 @@
 					<TriangleAlertIcon />
 					<Alert.Title>No verification method yet</Alert.Title>
 					<Alert.Description>
-						Add a passkey in <a class="font-medium underline underline-offset-4" href="/settings/account">Settings → Account</a>
+						Add a passkey in <a class="font-medium underline underline-offset-4" href="/settings/account">Settings → Profile &amp; sign-in</a>
 						before using sensitive actions.
 					</Alert.Description>
 				</Alert.Root>

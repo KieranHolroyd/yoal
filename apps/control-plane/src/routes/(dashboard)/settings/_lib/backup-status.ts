@@ -9,7 +9,7 @@ export interface BackupStatus {
 }
 
 /**
- * One headline state for platform backups. Shared by Settings → Backups and the settings
+ * One headline state for platform backups. Shared by Platform → Platform backups and the settings
  * navigation, so the dot beside "Backups" always agrees with the page.
  */
 export function backupStatus(input: {

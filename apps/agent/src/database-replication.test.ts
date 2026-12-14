@@ -67,7 +67,7 @@ class FakeHelper {
 	}
 }
 
-function runnerWith(options: { version?: string; slots?: string[] } = {}) {
+function runnerWith(options: { version?: string; slots?: string[]; onResult?: () => void } = {}) {
 	const helper = new FakeHelper();
 	const held: string[] = [];
 	let clock = 1_000_000;
@@ -78,6 +78,7 @@ function runnerWith(options: { version?: string; slots?: string[] } = {}) {
 		helper,
 		runtime: { hold: (id) => held.push(id), release: (id) => held.splice(held.indexOf(id), 1) },
 		now: () => clock,
+		...(options.onResult ? { onResult: options.onResult } : {}),
 		fetch: (async (url: string | URL | Request) => {
 			const href = String(url);
 			requests.push(href);
@@ -165,6 +166,30 @@ describe('DatabaseReplicationRunner', () => {
 		// Re-pointed: the replica is gone from desired state, so the hold is released.
 		await r.runner.runOnce(state(), signal);
 		expect(r.held).toEqual([]);
+	});
+
+	test('a promotion result wakes the heartbeat once it is ready, also when the helper fails (HA-FAST H37)', async () => {
+		let wakes = 0;
+		const r = runnerWith({ onResult: () => (wakes += 1) });
+		const promotion = { failoverId: 'dfo_w', databaseId: PRIMARY, replicaWorkloadId: REPLICA, attempt: 0 };
+		await r.runner.runOnce(state({ databaseReplicaPromotions: [promotion] }), signal);
+		expect(wakes).toBe(1);
+		expect(r.runner.pendingPromotionResults()).toHaveLength(1);
+		// Already reported and not acknowledged: no second promotion, no second wake.
+		await r.runner.runOnce(state({ databaseReplicaPromotions: [promotion] }), signal);
+		expect(wakes).toBe(1);
+
+		const failing = runnerWith({
+			onResult: () => {
+				wakes += 1;
+				throw new Error('a wake hook never fails a promotion');
+			},
+		});
+		failing.helper.failPromote = true;
+		failing.helper.recovery = false;
+		await failing.runner.runOnce(state({ databaseReplicaPromotions: [{ ...promotion, failoverId: 'dfo_f' }] }), signal);
+		expect(wakes).toBe(2);
+		expect(failing.runner.pendingPromotionResults()[0]).toMatchObject({ status: 'failed', promoted: true });
 	});
 
 	test('an ambiguous helper error after promotion probes out of recovery and never resumes', async () => {

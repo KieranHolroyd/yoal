@@ -4,43 +4,24 @@
 	import { page } from '$app/state';
 	import { browser } from '$app/env';
 	import { QueryClientProvider, createQuery } from '@tanstack/svelte-query';
-	import BellIcon from '@lucide/svelte/icons/bell';
-	import BookOpenIcon from '@lucide/svelte/icons/book-open';
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
-	import ChartAreaIcon from '@lucide/svelte/icons/chart-area';
-	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
-	import CylinderIcon from '@lucide/svelte/icons/cylinder';
-	import DatabaseIcon from '@lucide/svelte/icons/database';
-	import FolderKanbanIcon from '@lucide/svelte/icons/folder-kanban';
 	import GlobeIcon from '@lucide/svelte/icons/globe';
-	import InboxIcon from '@lucide/svelte/icons/inbox';
-	import MailIcon from '@lucide/svelte/icons/mail';
-	import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
-	import WaypointsIcon from '@lucide/svelte/icons/waypoints';
-	import PackageIcon from '@lucide/svelte/icons/package';
 	import LogOutIcon from '@lucide/svelte/icons/log-out';
-	import LogsIcon from '@lucide/svelte/icons/logs';
-	import RocketIcon from '@lucide/svelte/icons/rocket';
-	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
-	import ServerIcon from '@lucide/svelte/icons/server';
+	import SearchIcon from '@lucide/svelte/icons/search';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
-	import ShipWheelIcon from '@lucide/svelte/icons/ship-wheel';
 	import SparklesIcon from '@lucide/svelte/icons/sparkles';
-	import TimerIcon from '@lucide/svelte/icons/timer';
 	import UserRoundIcon from '@lucide/svelte/icons/user-round';
-	import WorkflowIcon from '@lucide/svelte/icons/workflow';
-	import ZapIcon from '@lucide/svelte/icons/zap';
 	import AssistantLauncher from '#lib/assistant/AssistantLauncher.svelte';
 	import AssistantTour from '#lib/assistant/AssistantTour.svelte';
 	import { authClient } from '#lib/auth-client.js';
-	import Logo from '#lib/components/yoal/Logo.svelte';
 	import OrgSwitcher from '#lib/components/yoal/OrgSwitcher.svelte';
 	import ThemeToggle from '#lib/components/yoal/ThemeToggle.svelte';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import * as Breadcrumb from '#lib/components/ui/breadcrumb/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import { Kbd } from '#lib/components/ui/kbd/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
 	import AttentionBanner from '#lib/inbox/AttentionBanner.svelte';
@@ -56,7 +37,25 @@
 	import SubnavPane from '#lib/nav/SubnavPane.svelte';
 	import CloudShellButton from './_lib/CloudShellButton.svelte';
 	import CloudShellDrawer from './_lib/CloudShellDrawer.svelte';
+	import CommandPalette from './_lib/nav/CommandPalette.svelte';
+	import MainNav, { type MainNavBadge } from './_lib/nav/MainNav.svelte';
+	import {
+		MAIN_NAV_FOOTER,
+		allMainNavItems,
+		mainNavItemVisible,
+		visibleMainNav,
+		type MainNavHref
+	} from './_lib/nav/main-nav.js';
+	import { palette } from './_lib/nav/palette-state.svelte.js';
+	import { providePins } from './_lib/nav/pins.svelte.js';
 	import { subnavFor } from './_lib/subnav.js';
+	import {
+		AREA_LABELS,
+		SECTIONS,
+		areaForPath,
+		section,
+		sectionForPath
+	} from './settings/_lib/sections.js';
 
 	let { data, children }: LayoutProps = $props();
 
@@ -80,200 +79,24 @@
 		inbox.notices.find((notice) => notice.id === 'whats-new')?.count ?? 0
 	);
 
-	type NavItem = {
-		label: string;
-		href:
-			| '/(dashboard)/overview'
-			| '/(dashboard)/topology'
-			| '/(dashboard)/fleet'
-			| '/(dashboard)/dashboards'
-			| '/(dashboard)/logs'
-			| '/(dashboard)/alerts'
-			| '/(dashboard)/errors'
-			| '/(dashboard)/projects'
-			| '/(dashboard)/functions'
-			| '/(dashboard)/databases'
-			| '/(dashboard)/storage'
-			| '/(dashboard)/brokers'
-			| '/(dashboard)/ai'
-			| '/(dashboard)/kubernetes'
-			| '/(dashboard)/email'
-			| '/(dashboard)/deployments'
-			| '/(dashboard)/pipelines'
-			| '/(dashboard)/cron'
-			| '/(dashboard)/registry'
-			| '/(dashboard)/nodes'
-			| '/(dashboard)/audit'
-			| '/(dashboard)/settings'
-			| '/(dashboard)/settings/high-availability'
-			| '/(dashboard)/docs';
-		path: string;
-		icon: typeof LayoutDashboardIcon;
-		/** Hidden unless this layout feature is on. */
-		feature?: keyof LayoutProps['data']['features'];
-		/** Hidden unless the viewer holds this permission. */
-		permission?: string;
-		/** Hidden unless the viewer has this platform capability. */
-		can?: keyof LayoutProps['data']['can'];
-		/** Sibling pages shown as tabs of this one: the item stays active on them, and leads their breadcrumb. */
-		also?: Array<{ path: string; label: string }>;
-	};
+	/** The palette's shortcut as this person's keyboard shows it. */
+	const shortcut = $derived(
+		browser && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'
+	);
 
-	/** Sidebar groups; the first is unlabelled so Overview sits on its own at the top. */
-	const groups: Array<{ label?: string; items: NavItem[] }> = [
-		{
-			items: [
-				{
-					label: 'Overview',
-					href: '/(dashboard)/overview',
-					path: '/overview',
-					icon: LayoutDashboardIcon
-				}
-			]
-		},
-		{
-			label: 'Workloads',
-			items: [
-				{
-					label: 'Projects',
-					href: '/(dashboard)/projects',
-					path: '/projects',
-					icon: FolderKanbanIcon
-				},
-				{
-					label: 'Functions',
-					href: '/(dashboard)/functions',
-					path: '/functions',
-					icon: ZapIcon,
-					feature: 'functions'
-				},
-				{
-					label: 'Databases',
-					href: '/(dashboard)/databases',
-					path: '/databases',
-					icon: DatabaseIcon
-				},
-				{
-					label: 'Storage',
-					href: '/(dashboard)/storage',
-					path: '/storage',
-					icon: CylinderIcon
-				},
-				{
-					label: 'Queues',
-					href: '/(dashboard)/brokers',
-					path: '/brokers',
-					icon: InboxIcon,
-					feature: 'brokers'
-				},
-				{
-					label: 'AI',
-					href: '/(dashboard)/ai',
-					path: '/ai',
-					icon: SparklesIcon,
-					feature: 'ai',
-					permission: 'ai:read'
-				},
-				{
-					label: 'Kubernetes',
-					href: '/(dashboard)/kubernetes',
-					path: '/kubernetes',
-					icon: ShipWheelIcon,
-					feature: 'kubernetes'
-				},
-				{
-					label: 'Email',
-					href: '/(dashboard)/email',
-					path: '/email',
-					icon: MailIcon,
-					feature: 'email'
-				},
-				{
-					label: 'Deployments',
-					href: '/(dashboard)/deployments',
-					path: '/deployments',
-					icon: RocketIcon
-				},
-				{
-					label: 'Pipelines',
-					href: '/(dashboard)/pipelines',
-					path: '/pipelines',
-					icon: WorkflowIcon
-				},
-				{
-					label: 'Cron',
-					href: '/(dashboard)/cron',
-					path: '/cron',
-					icon: TimerIcon,
-					feature: 'cron',
-					permission: 'cron:read'
-				},
-				{
-					label: 'Registry',
-					href: '/(dashboard)/registry',
-					path: '/registry',
-					icon: PackageIcon
-				}
-			]
-		},
-		{
-			label: 'Observe',
-			items: [
-				{
-					label: 'Dashboards',
-					href: '/(dashboard)/dashboards',
-					path: '/dashboards',
-					icon: ChartAreaIcon
-				},
-				{
-					label: 'Logs',
-					href: '/(dashboard)/logs',
-					path: '/logs',
-					icon: LogsIcon,
-					permission: 'logs:read'
-				},
-				{ label: 'Alerts', href: '/(dashboard)/alerts', path: '/alerts', icon: BellIcon },
-				{ label: 'Errors', href: '/(dashboard)/errors', path: '/errors', icon: CircleAlertIcon }
-			]
-		},
-		{
-			// One entry for the machines: capacity, links and topology are tabs on it (InfraTabs).
-			label: 'Infrastructure',
-			items: [
-				{
-					label: 'Nodes',
-					href: '/(dashboard)/nodes',
-					path: '/nodes',
-					icon: ServerIcon,
-					also: [
-						{ path: '/fleet', label: 'Capacity & links' },
-						{ path: '/topology', label: 'Topology' }
-					]
-				},
-				{
-					// Lives in Settings (it is platform configuration); listed here because it is about the machines.
-					label: 'High availability',
-					href: '/(dashboard)/settings/high-availability',
-					path: '/settings/high-availability',
-					icon: WaypointsIcon,
-					can: 'manageHa'
-				}
-			]
-		},
-		{
-			label: 'Admin',
-			items: [
-				{ label: 'Audit log', href: '/(dashboard)/audit', path: '/audit', icon: ScrollTextIcon },
-				{ label: 'Settings', href: '/(dashboard)/settings', path: '/settings', icon: SettingsIcon }
-			]
-		},
-		{
-			label: 'Help',
-			items: [{ label: 'Docs', href: '/(dashboard)/docs', path: '/docs', icon: BookOpenIcon }]
-		}
-	];
-	const nav = groups.flatMap((group) => group.items);
-	type CrumbRoute = NavItem['href'] | '/(dashboard)/new';
+	/** The entries this person sees (D317); the registry is `_lib/nav/main-nav.ts`. */
+	const groups = $derived(visibleMainNav(data));
+	const footerNav = $derived(MAIN_NAV_FOOTER.filter((item) => mainNavItemVisible(item, data)));
+	/** Pinned pages (D317), by context: the main navigation lists them, every pane toggles them. */
+	providePins(() => data);
+	/** Breadcrumbs name every entry, visible or not, so a deep link still reads correctly. */
+	const nav = allMainNavItems();
+	type CrumbRoute = MainNavHref | '/(dashboard)/new';
+
+	const badges = $derived<Record<string, MainNavBadge | undefined>>({
+		alerts: { count: firing, label: 'firing alerts', tone: 'danger' },
+		errors: { count: data.errorCount ?? 0, label: 'unresolved errors' }
+	});
 
 	let signingOut = $state(false);
 
@@ -290,7 +113,7 @@
 	 * Inside an area (Settings, a project, a database…) the sidebar swaps the main navigation for
 	 * that area's sections. Builders read route data only, so the server renders the same pane.
 	 */
-	const subnav = $derived(subnavFor(page.route.id, page.data, page.url));
+	const subnav = $derived(subnavFor(page.route.id, page.data, page.url, data));
 
 	/** The owning page's in-place tab state and counts, while it is mounted. */
 	const subnavLocal = provideSubnavLocal();
@@ -314,32 +137,20 @@
 		return key;
 	});
 
-	function isActive(item: NavItem): boolean {
-		const current = page.url.pathname;
-		if (item.path === '/projects' && (current === '/new' || current.startsWith('/new/')))
-			return true;
-		return [item.path, ...(item.also ?? []).map((tab) => tab.path)].some(
-			(path) => current === path || current.startsWith(`${path}/`)
-		);
-	}
-
-	function visible(item: NavItem): boolean {
-		if (item.permission && !(data.permissions as readonly string[]).includes(item.permission))
-			return false;
-		if (item.can && !data.can[item.can]) return false;
-		return !item.feature || data.features[item.feature];
-	}
-
 	/** Path segments whose label is not just the capitalised segment. */
 	const CRUMB_LABELS: Record<string, string> = {
 		'api-keys': 'API keys',
 		'connected-apps': 'Connected apps',
 		github: 'GitHub',
-		usage: 'Usage & limits'
+		usage: 'Usage & limits',
+		slo: 'SLOs'
 	};
 
+	/** `route` is resolved when drawn; `href` is already a resolved path (a section's). */
+	type Crumb = { label: string; route?: CrumbRoute; href?: string; mono?: boolean };
+
 	/** Breadcrumbs from the URL: `/projects/foo` → Projects › foo. */
-	const crumbs = $derived.by(() => {
+	const crumbs = $derived.by((): Crumb[] => {
 		const segments = page.url.pathname.split('/').filter(Boolean);
 		// The "new" hub and its templates sit under Projects.
 		if (segments[0] === 'new') {
@@ -356,13 +167,48 @@
 			] as { label: string; route?: CrumbRoute; mono?: boolean }[];
 		}
 		const top = nav.find((item) => item.path === `/${segments[0] ?? ''}`);
-		const out: { label: string; route?: CrumbRoute; mono?: boolean }[] = [];
+		const out: Crumb[] = [];
 		// The cloud shell lives in the header and its drawer, not the sidebar.
 		if (segments[0] === 'cloud-shell') return [{ label: 'Cloud shell' }];
-		// A page that is a tab of a sidebar entry (Capacity & links under Nodes) sits below it.
+		// The Platform crumb opens the overview, for the people who may see it.
+		const platformCrumb = (): Crumb =>
+			data.can.viewPlatform
+				? { label: AREA_LABELS.platform, href: resolve(section('platform-overview').href) }
+				: { label: AREA_LABELS.platform };
+		// A page that is a tab of a sidebar entry (Capacity & links under Nodes) sits below it, and
+		// below Platform when the entry is one of its sections.
 		for (const item of nav) {
 			const tab = item.also?.find((entry) => entry.path === `/${segments[0] ?? ''}`);
-			if (tab) return [{ label: item.label, route: item.href }, { label: tab.label }];
+			if (tab)
+				return [
+					...(areaForPath(item.path) === 'platform' ? [platformCrumb()] : []),
+					{ label: item.label, route: item.href },
+					{ label: tab.label }
+				];
+		}
+		// A Settings or Platform section: the area, then the section's own name (and its tab, if any).
+		const area = areaForPath(page.url.pathname);
+		const entry = area ? sectionForPath(page.url.pathname) : undefined;
+		if (area && entry && entry.id !== 'general') {
+			const home = area === 'platform' ? section('platform-overview') : section('general');
+			const tab = SECTIONS.find(
+				(other) => other.nav === false && other.path === page.url.pathname && other.id !== entry.id
+			);
+			if (entry.id === home.id) return [{ label: AREA_LABELS[area] }];
+			const rest = segments.slice(entry.path.split('/').filter(Boolean).length);
+			return [
+				area === 'platform'
+					? platformCrumb()
+					: { label: AREA_LABELS[area], href: resolve(home.href) },
+				...(tab
+					? [{ label: entry.label, href: resolve(entry.href) }, { label: tab.label }]
+					: rest.length > 0 && !entry.also?.includes(page.url.pathname)
+						? [
+								{ label: entry.label, href: resolve(entry.href) },
+								...rest.map((raw) => ({ label: decodeURIComponent(raw), mono: true }))
+							]
+						: [{ label: entry.label }])
+			];
 		}
 		if (top) out.push({ label: top.label, route: segments.length > 1 ? top.href : undefined });
 		// Registry repositories are paths (`org/name`): one crumb, not one per segment.
@@ -380,6 +226,16 @@
 			top?.path === '/cron';
 		for (const [index, raw] of segments.slice(1).entries()) {
 			const segment = decodeURIComponent(raw);
+			// The control plane's own errors sit in the Errors pane under "Platform"; the page is
+			// called Server errors, and an issue below it links back to the list.
+			if (index === 0 && segment === 'platform' && top?.path === '/errors') {
+				out.push(
+					segments.length > 2
+						? { label: 'Server errors', href: resolve('/(dashboard)/errors/platform') }
+						: { label: 'Server errors' }
+				);
+				continue;
+			}
 			// `/functions/new` and `/cron/new` are pages, not a function or schedule called "new".
 			if (
 				index === 0 &&
@@ -399,11 +255,11 @@
 		}
 		// A page whose URL carries an id (e.g. /dashboards/dsh_…) names its last crumb; `null`
 		// (not found) shows the raw id instead of a capitalised one.
-		const data = page.data as { crumbLabel?: string | null };
-		if ('crumbLabel' in data && out.length > 1) {
+		const named = page.data as { crumbLabel?: string | null };
+		if ('crumbLabel' in named && out.length > 1) {
 			const raw = decodeURIComponent(segments.at(-1)!);
-			out[out.length - 1] = data.crumbLabel
-				? { label: data.crumbLabel }
+			out[out.length - 1] = named.crumbLabel
+				? { label: named.crumbLabel }
 				: { label: raw, mono: true };
 		}
 		return out;
@@ -445,17 +301,27 @@
 		<Sidebar.Header>
 			<Sidebar.Menu>
 				<Sidebar.MenuItem>
-					<Sidebar.MenuButton size="lg" tooltipContent="Overview">
-						{#snippet child({ props })}
-							<a href={resolve('/(dashboard)/overview')} {...props}>
-								<Logo wordmark={false} class="shrink-0" />
-								<span class="grid flex-1 text-left text-sm leading-tight">
-									<span class="truncate font-semibold">Yoal</span>
-									<span class="truncate text-xs text-muted-foreground">{data.org.name}</span>
-								</span>
-								<Badge variant="outline" class="capitalize">{data.role}</Badge>
-							</a>
-						{/snippet}
+					<!-- The organisation you are working in, and the way to another one (IAM.md I5). -->
+					<OrgSwitcher
+						variant="sidebar"
+						current={{ id: data.org.id, name: data.org.name }}
+						role={data.role}
+						orgs={data.orgs}
+						canCreate={data.canCreateOrg}
+						platformAdmin={data.can.manageOrgs}
+					/>
+				</Sidebar.MenuItem>
+				<Sidebar.MenuItem>
+					<Sidebar.MenuButton
+						tooltipContent="Jump to… ({shortcut})"
+						class="border bg-background text-muted-foreground shadow-xs hover:bg-background hover:text-foreground"
+						data-yoal-target="nav.search"
+						aria-keyshortcuts="Meta+K Control+K"
+						onclick={() => (palette.open = true)}
+					>
+						<SearchIcon />
+						<span class="flex-1 truncate">Jump to…</span>
+						<Kbd class="ml-auto group-data-[collapsible=icon]:hidden">{shortcut}</Kbd>
 					</Sidebar.MenuButton>
 				</Sidebar.MenuItem>
 			</Sidebar.Menu>
@@ -479,50 +345,9 @@
 							/>
 						</nav>
 					{:else}
-						{#each groups as group (group.label ?? '')}
-							<Sidebar.Group>
-								{#if group.label}
-									<Sidebar.GroupLabel>{group.label}</Sidebar.GroupLabel>
-								{/if}
-								<Sidebar.Menu>
-									{#each group.items.filter(visible) as item (item.label)}
-										{@const active = isActive(item)}
-										<Sidebar.MenuItem>
-											<Sidebar.MenuButton
-												isActive={active}
-												tooltipContent={item.label}
-												class="data-active:[&_svg]:text-brand"
-											>
-												{#snippet child({ props })}
-													<a
-														href={resolve(item.href)}
-														aria-current={active ? 'page' : undefined}
-														data-yoal-target={`nav.${item.path.slice(1)}`}
-														{...props}
-													>
-														<item.icon />
-														<span>{item.label}</span>
-													</a>
-												{/snippet}
-											</Sidebar.MenuButton>
-											{#if item.path === '/alerts' && firing > 0}
-												<Sidebar.MenuBadge
-													class="bg-destructive/10 text-destructive"
-													title={`${firing} firing`}
-												>
-													{firing}<span class="sr-only"> firing alerts</span>
-												</Sidebar.MenuBadge>
-											{/if}
-											{#if item.path === '/errors' && (data.errorCount ?? 0) > 0}
-												<Sidebar.MenuBadge title={`${data.errorCount} unresolved errors`}>
-													{data.errorCount}<span class="sr-only"> unresolved errors</span>
-												</Sidebar.MenuBadge>
-											{/if}
-										</Sidebar.MenuItem>
-									{/each}
-								</Sidebar.Menu>
-							</Sidebar.Group>
-						{/each}
+						<nav aria-label="Main" class="contents">
+							<MainNav {groups} footer={footerNav} pathname={page.url.pathname} {badges} />
+						</nav>
 					{/if}
 				</div>
 			{/key}
@@ -629,6 +454,10 @@
 						<Breadcrumb.Item>
 							{#if crumb.route}
 								<Breadcrumb.Link href={resolve(crumb.route)}>{crumb.label}</Breadcrumb.Link>
+							{:else if crumb.href}
+								<!-- eslint-disable svelte/no-navigation-without-resolve -- the crumb's href is a resolve() path -->
+								<Breadcrumb.Link href={crumb.href}>{crumb.label}</Breadcrumb.Link>
+								<!-- eslint-enable svelte/no-navigation-without-resolve -->
 							{:else}
 								<Breadcrumb.Page class={crumb.mono ? 'font-mono' : ''}
 									>{crumb.label}</Breadcrumb.Page
@@ -639,12 +468,6 @@
 				</Breadcrumb.List>
 			</Breadcrumb.Root>
 			<div class="ml-auto flex items-center gap-2">
-				<OrgSwitcher
-					current={{ id: data.org.id, name: data.org.name }}
-					orgs={data.orgs}
-					canCreate={data.canCreateOrg}
-					platformAdmin={data.can.manageOrgs}
-				/>
 				<Badge
 					variant="outline"
 					class="hidden font-mono font-normal text-muted-foreground sm:inline-flex"
@@ -688,6 +511,9 @@
 	</Sidebar.Inset>
 
 	<NotificationCenter />
+
+	<!-- Jump to any page, section or resource (D317); opened from the sidebar or with ⌘K. -->
+	<CommandPalette {data} />
 
 	{#if data.assistant.enabled}
 		<AssistantLauncher status={data.assistant} userId={data.user.id} />

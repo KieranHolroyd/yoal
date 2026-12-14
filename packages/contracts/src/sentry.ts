@@ -4,7 +4,7 @@ import * as z from 'zod';
  * Optional Sentry forwarding for the control plane's own errors (docs/SERVER-ERRORS.md §6).
  *
  * The built-in tracker always records locally; Sentry is a second destination an operator turns on
- * from Settings → Server errors. Nothing here is needed for the dashboard to work, and an install
+ * from Errors → Server errors. Nothing here is needed for the dashboard to work, and an install
  * with no DSN never talks to Sentry.
  *
  * A DSN is the minimum. The auth token is optional and only used to create a Sentry release on

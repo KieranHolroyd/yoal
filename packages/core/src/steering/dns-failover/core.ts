@@ -116,11 +116,11 @@ function ingressNodes(ctx: CoreContext): DnsFailoverNode[] {
  * unknown A/AAAA records at a managed name).
  *
  * `YOAL_DNS_FAILOVER_PROXIED` defaults to `true` for the reference fleet's orange-cloud records;
- * `YOAL_DNS_FAILOVER_TTL` defaults to 60 s. A Settings → High availability surface should replace
+ * `YOAL_DNS_FAILOVER_TTL` defaults to 60 s. A Platform → High availability surface should replace
  * both once the dashboard lane owns that page.
  */
 function managedRecords(ctx: CoreContext): DnsFailoverRecordTarget[] {
-	// Settings → High availability → Steering, else YOAL_DNS_FAILOVER_PROXIED / _TTL, else 60 s proxied.
+	// Platform → High availability → Steering, else YOAL_DNS_FAILOVER_PROXIED / _TTL, else 60 s proxied.
 	const { proxied, ttlSeconds: ttl } = dnsFailoverSettings(ctx);
 	const names = new Set<string>([ctx.config.contentDomain.toLowerCase(), `*.${ctx.config.contentDomain.toLowerCase()}`]);
 	const platform = hostnameOf(ctx.config.platformOrigin);

@@ -14,7 +14,7 @@ Commands:
 
 A registration is stale when its project or workload is gone, the workload no longer runs a
 runner pool, or its replica is below the current pool size. Registrations newer than the
-retention window (Settings → Retention & defaults) are always kept.
+retention window (Platform → Retention & defaults) are always kept.
 
 Options:
       --older-than <days>              Override the retention window

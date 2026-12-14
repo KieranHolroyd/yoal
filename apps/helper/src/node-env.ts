@@ -42,7 +42,7 @@ export const AGENT_ENV_RULES: Record<string, (value: string) => boolean> = {
 	YOAL_PIPELINE_ISOLATION: (value) => ['auto', 'container', 'sandbox'].includes(value),
 	YOAL_PIPELINE_RUNNER_NAME: (value) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(value),
 	YOAL_PIPELINE_CONTROL_URL: (value) => /^https?:\/\/[^\s"'\\]{1,2000}$/.test(value),
-	// Agent-read feature flags (follow Settings → System).
+	// Agent-read feature flags (follow Platform → Environment → Switches).
 	YOAL_FEATURE_PLATFORM_LOGS: (value) => value === '0' || value === '1',
 	YOAL_FEATURE_EDGE_REQUEST_LOGS: (value) => value === '0' || value === '1',
 	YOAL_FEATURE_OTLP_LOGS: (value) => value === '0' || value === '1',

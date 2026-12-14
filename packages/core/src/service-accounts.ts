@@ -29,7 +29,7 @@ const PIPELINE_PROVISIONER = 'system:pipeline-provision';
 
 /**
  * The three managed roles a pipeline account is bound to. They are ordinary custom roles, so an
- * owner can inspect every grant in Settings → Access. The permission sets are re-asserted whenever
+ * owner can inspect every grant in Settings → Roles & access. The permission sets are re-asserted whenever
  * an account is ensured, which keeps a hand-edited role from silently widening a pipeline.
  */
 const PIPELINE_ROLE_NAMES = {
@@ -218,7 +218,7 @@ export class ServiceAccountService {
 		};
 	}
 
-	/** Enabled accounts with no use for `minDays` (default 90), for Settings → Service accounts. */
+	/** Enabled accounts with no use for `minDays` (default 90), for Settings → Roles & access → Service accounts. */
 	unused(principal: Principal, options: { minDays?: number } = {}): ServiceAccountView[] {
 		this.#require(principal, 'serviceAccount:read');
 		return this.#views(principal.orgId).filter(
@@ -240,7 +240,7 @@ export class ServiceAccountService {
 	 * Every call reconciles the bindings to the current links, so adding or removing a deploy target
 	 * is enough; the engine also calls this before a deploy to backfill repositories created before
 	 * the column existed. Only bindings this provisioner created are pruned, so a deliberate grant
-	 * made in Settings → Access is left alone. Returns the `service_accounts.id`.
+	 * made in Settings → Roles & access is left alone. Returns the `service_accounts.id`.
 	 */
 	ensurePipelineAccount(input: PipelineAccountInput): string {
 		const { orgId, repositoryId, repositoryName } = input;
@@ -308,7 +308,7 @@ export class ServiceAccountService {
 
 	/**
 	 * Whether a pipeline account may still act. The engine checks this before a deploy so that
-	 * disabling the account in Settings → Access is a real off-switch for the repository.
+	 * disabling the account in Settings → Roles & access is a real off-switch for the repository.
 	 */
 	pipelineAccountEnabled(orgId: string, serviceAccountId: string): boolean {
 		const row = this.ctx.sqlite

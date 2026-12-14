@@ -4,9 +4,11 @@
  *
  * Enabled only on standby control-plane nodes (`YOAL_CONTROL_ROLE=standby`). Runs before
  * `yoal-control-plane.service`, restores `yoal.db`, follows changes via `litestream restore -f`,
- * and keeps `<varDir>/ha-control-replica.json` current. Stopped cleanly before promotion.
+ * and keeps `<varDir>/ha-control-replica.json` current. Stopped and disabled by the root helper's
+ * `control-promote` when this standby wins the control lease (D303).
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { DEFAULT_CONTROL_PLANE_PATHS, PRIMARY_UNIT, type ControlPlanePaths } from './control-plane.ts';
 
 export const CONTROL_FOLLOW_UNIT = 'yoal-control-follow.service';
@@ -27,7 +29,10 @@ Group=yoal
 UMask=0027
 EnvironmentFile=${paths.envFile}
 Environment=YOAL_DATA_DIR=${paths.varDir}
-Environment=YOAL_LITESTREAM_CONFIG=/etc/yoal/litestream.yml
+# The follower picks the Litestream lineage itself (0.5 when the release ships it and
+# litestream-v5.yml exists, else 0.3; scripts/release/litestream-lineage.ts).
+Environment=YOAL_OPT_DIR=${paths.optDir}
+Environment=YOAL_ETC_DIR=${dirname(paths.envFile)}
 ExecStart=${root}/runtime/bun ${root}/repo/scripts/control-follow.ts
 Restart=always
 RestartSec=2

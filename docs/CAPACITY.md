@@ -135,7 +135,7 @@ There is no pool, no ownership of a node by an org or project, no guaranteed cap
 
 ### 1.5 Who can see it
 
-Nodes, the Fleet page, Topology and Settings → Storage are platform-only (`platform:read`, `platform:nodes`).
+Nodes, the Fleet page, Topology and Platform → Disks are platform-only (`platform:read`, `platform:nodes`).
 Org members cannot see nodes, with one leak: `KubernetesService.capableNodes()` (`kubernetes.ts:174`) returns node
 ids, names and `dedicatedTo` to anyone with `kubernetes:read` (`GET /api/v1/kubernetes/nodes`). §10.5 fixes it.
 

@@ -788,7 +788,7 @@ Creates a volume with a size quota. The quota is reserved on the node's disk.
 | Flag | Description |
 | --- | --- |
 | `--size <size>` | Quota: megabytes, or with a unit such as `512M` or `2G`. Default `1G`. |
-| `--disk <where>` | `system`, `fast`, `bulk` or a disk name. Default: the app volumes default in **Settings → Storage**. |
+| `--disk <where>` | `system`, `fast`, `bulk` or a disk name. Default: the app volumes default in **Platform → Disks**. |
 | `--single-writer`, `--no-single-writer` | Refuse a second read-write attachment. On by default. |
 
 ```sh

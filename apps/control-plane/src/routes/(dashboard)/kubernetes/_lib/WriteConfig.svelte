@@ -52,7 +52,7 @@
 		live
 	}: {
 		cluster: KubernetesClusterView;
-		/** A model provider is configured (Settings → Assistant). */
+		/** A model provider is configured (Platform → Assistant). */
 		enabled: boolean;
 		/** The viewer may configure the assistant. */
 		canConfigure: boolean;
@@ -210,11 +210,11 @@
 		title="Writing configs needs a model provider"
 		description={canConfigure
 			? 'Describe what to run and Yoal writes the Kubernetes YAML for this cluster. It uses the dashboard assistant’s model provider; set one up first.'
-			: 'Describe what to run and Yoal writes the Kubernetes YAML for this cluster. It uses the dashboard assistant’s model provider, which an owner sets up in Settings → Assistant.'}
+			: 'Describe what to run and Yoal writes the Kubernetes YAML for this cluster. It uses the dashboard assistant’s model provider, which an owner sets up in Platform → Assistant.'}
 	>
 		{#if canConfigure}
 			<Button size="sm" href={resolve('/(dashboard)/settings/assistant')}
-				><SparklesIcon />Set up Settings → Assistant</Button
+				><SparklesIcon />Set up Platform → Assistant</Button
 			>
 		{/if}
 	</EmptyState>

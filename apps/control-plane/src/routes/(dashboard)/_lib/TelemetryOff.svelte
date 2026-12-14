@@ -8,7 +8,7 @@
 
 	/**
 	 * Telemetry is optional (D101). Not installed is a normal, light install, not a failure; only an
-	 * installed store that does not answer is an error. Owners get a link to Settings → Telemetry.
+	 * installed store that does not answer is an error. Owners get a link to Platform → Telemetry & metrics.
 	 */
 	let {
 		installed,
@@ -33,8 +33,8 @@
 		icon={FeatherIcon}
 		title="{subject} needs the optional telemetry store"
 		description="This install runs without ClickHouse to stay light, so nothing is recorded. {unaffected} {owner
-			? 'Install it in Settings → Telemetry (about 240 MB download, 300–800 MB RAM).'
-			: 'A platform owner can install it in Settings → Telemetry.'}"
+			? 'Install it in Platform → Telemetry & metrics (about 240 MB download, 300–800 MB RAM).'
+			: 'A platform owner can install it in Platform → Telemetry & metrics.'}"
 	>
 		{#if owner}
 			<Button href={resolve('/(dashboard)/settings/telemetry')} variant="outline" size="sm">

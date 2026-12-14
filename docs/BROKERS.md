@@ -60,7 +60,7 @@ takes an image, user, mount or config from the wire:
 - **Env.** Only `GOMEMLIMIT` (80% of `MemoryMax`), so Go collects before the cgroup kills it.
 - Data under `<stateDir>/<id>`, or `<disk>/yoal/<id>` on a disk (D169, D76). The create body's
   `storage` (`system`, `fast`, `bulk` or a disk name) picks it; the default is the `brokers` kind in
-  Settings → Storage (docs/STORAGE.md). `purge` accepts `mq_` ids and removes only that directory.
+  Platform → Disks (docs/STORAGE.md). `purge` accepts `mq_` ids and removes only that directory.
 
 **Health.** A NATS server greets every connection with `INFO {…}`; Podman's forwarder accepts the
 connect but never speaks. The agent's TCP probe waits for that greeting; no credentials are sent.

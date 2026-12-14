@@ -15,7 +15,7 @@ import { parseJson } from './util.ts';
  * Optional Sentry forwarding for the control plane's own errors (docs/SERVER-ERRORS.md §6, D171).
  *
  * The built-in tracker is always the source of truth; this service only stores and validates the
- * destination an operator enters under Settings → Server errors. The SDK lives in the control
+ * destination an operator enters under Errors → Server errors. The SDK lives in the control
  * plane (`lib/server/sentry.ts`), which reads `config()` and forwards every captured error. No
  * request path calls Sentry directly, so a Sentry outage never affects the dashboard.
  *
