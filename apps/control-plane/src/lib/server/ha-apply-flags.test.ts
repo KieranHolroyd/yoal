@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import type { Principal } from '@yoal/contracts';
 import { CoreError } from '@yoal/core';
-import * as realPlatformConfig from './platform-config.ts';
 import { principalStub } from './principal-stub.test-support';
+
+// `version.ts` reads the build-time constant at module load, and only Vite defines it. Set it
+// before anything that imports it, so the file also runs from the repository root as CI does.
+(globalThis as { __YOAL_VERSION__?: string }).__YOAL_VERSION__ ??= '0.0.0';
+const realPlatformConfig = await import('./platform-config.ts');
 
 /**
  * `POST /api/v1/ha/apply-flags` (D301) against a fake `core` and settings helper: the dashboard's
