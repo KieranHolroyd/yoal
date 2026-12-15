@@ -1,4 +1,10 @@
-import { formatLogScope, logSeverities, type LogRecord, type LogSeverity } from '@yoal/contracts';
+import {
+	formatLogScope,
+	logSeverities,
+	traceViewHref,
+	type LogRecord,
+	type LogSeverity
+} from '@yoal/contracts';
 
 /**
  * Presentation helpers for one `LogRecord`: severity tones, the field list the flyout and facets
@@ -163,12 +169,19 @@ export function recordPivots(record: LogRecord): RecordPivot[] {
 			label: 'Every line of this request',
 			query: `request:${record.requestId}`
 		});
-	if (record.traceId)
+	if (record.traceId) {
 		pivots.push({
 			kind: 'filter',
 			label: 'Every line in this trace',
 			query: `trace:${record.traceId}`
 		});
+		// The waterfall (D430): the same lines laid out by service and span, with durations.
+		pivots.push({
+			kind: 'link',
+			label: 'Open the trace waterfall',
+			href: traceViewHref(record.traceId, record.ts)
+		});
+	}
 	if (record.deploymentId) {
 		pivots.push({
 			kind: 'filter',

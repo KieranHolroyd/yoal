@@ -89,6 +89,7 @@ export * from './host-ports.ts';
 export * from './log.ts';
 export * from './log-parse.ts';
 export * from './log-record.ts';
+export * from './log-trace.ts';
 export * from './log-analysis.ts';
 export * from './log-query-ast.ts';
 export * from './log-query.ts';

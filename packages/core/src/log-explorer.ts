@@ -1,6 +1,13 @@
 import {
+	buildTraceWaterfall,
 	canViewPlatform,
 	compileLogPredicate,
+	LOG_TRACE_DEFAULT_WINDOW_MS,
+	LOG_TRACE_MAX_RECORDS,
+	logTraceInputSchema,
+	traceLogQuery,
+	type LogTraceInput,
+	type LogTraceResult,
 	formatLogScope,
 	LOG_SETTINGS_PLATFORM_ID,
 	LOG_TAIL_MAX_LIFETIME_MS,
@@ -432,6 +439,35 @@ export class LogExplorerService {
 			this.auditPlatform(principal, { ...resolved, q: '', platform: [record.scope] }, 'get');
 		this.name([record], resolved.names);
 		return record;
+	}
+
+	/**
+	 * The trace view (docs/LOGS.md §9.3, D430): every record with this `trace_id` the caller may
+	 * read, plus the edge access lines of the requests in it, oldest first, laid out as a
+	 * waterfall. Two searches through the normal read path, so the boundary, store choice and
+	 * platform-read audit are the Explorer's own.
+	 */
+	async trace(principal: Principal, input: LogTraceInput): Promise<LogTraceResult> {
+		const value = parseInput(logTraceInputSchema, input);
+		const to = value.to ?? this.ctx.now();
+		const from = value.from ?? to - LOG_TRACE_DEFAULT_WINDOW_MS;
+		const read = async (q: string): Promise<LogSearchResult> =>
+			this.search(principal, { q, scopes: value.scopes, from, to, limit: LOG_TRACE_MAX_RECORDS, order: 'asc' });
+		const first = await read(traceLogQuery(value.traceId));
+		const requestIds = [...new Set(first.records.map((record) => record.requestId).filter((id): id is string => Boolean(id)))];
+		// The edge's access line for each request in the trace carries its status and duration.
+		const result = requestIds.length > 0 ? await read(traceLogQuery(value.traceId, requestIds)) : first;
+		const records = result.records.length >= first.records.length ? result.records : first.records;
+		const truncated = records.length >= LOG_TRACE_MAX_RECORDS;
+		return {
+			traceId: value.traceId,
+			...buildTraceWaterfall(records),
+			truncated,
+			from,
+			to,
+			engine: result.engine,
+			warnings: result.warnings,
+		};
 	}
 
 	// ---------------------------------------------------------------- analysis (log-analysis.ts)
