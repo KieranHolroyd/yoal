@@ -11,6 +11,7 @@
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import PlayIcon from '@lucide/svelte/icons/play';
 	import PlusIcon from '@lucide/svelte/icons/plus';
+	import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import TrashIcon from '@lucide/svelte/icons/trash';
 	import WebhookIcon from '@lucide/svelte/icons/webhook';
@@ -104,6 +105,17 @@
 		});
 	}
 
+	function clearCache() {
+		askConfirm({
+			title: 'Clear the build cache?',
+			description:
+				'Cached package-manager dependencies for this project will be discarded before the next build runs.',
+			confirmLabel: 'Clear build cache',
+			tone: 'danger',
+			action: '?/clearBuildCache'
+		});
+	}
+
 	function cancelBuild(build: BuildView) {
 		askConfirm({
 			title: `Cancel build ${shortId(build.id)}?`,
@@ -181,6 +193,11 @@
 			</div>
 			<Card.Action class="flex flex-wrap items-center justify-end gap-2 self-center">
 				{#if gitSource}
+					{#if can.createBuild}
+						<Button variant="outline" size="sm" onclick={clearCache}
+							><RotateCcwIcon />Clear build cache</Button
+						>
+					{/if}
 					{#if can.createBuild}
 						<Button variant="outline" size="sm" onclick={openSource}
 							><PencilIcon />Edit source</Button
@@ -500,7 +517,7 @@
 					class="font-mono text-sm"
 				/>
 				<Field.Description>
-					Runs inside the worktree with a shared build cache, memory and CPU limits.
+					Runs inside the worktree with an isolated per-project dependency cache, memory and CPU limits.
 				</Field.Description>
 			</Field.Field>
 			<div class="grid gap-4 sm:grid-cols-2">

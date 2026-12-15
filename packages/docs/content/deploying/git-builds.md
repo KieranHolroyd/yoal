@@ -125,13 +125,41 @@ On a Linux Builder with systemd, each build runs in its own unit with these limi
 
 Builds run as an unprivileged account, `yoal-build` by default (`YOAL_BUILDER_USER`). Builders never run builds as root. The sandbox also:
 
-- can write only to its own checkout, and cannot see Yoal's configuration, state or secrets directories;
+- can write only to its own checkout and its single isolated package-manager cache bind mount, and cannot see Yoal's configuration, state, secrets or other projects' caches;
 - cannot gain privileges, and has no Linux capabilities;
-- starts from an empty environment with `CI=1`, a scratch `HOME` inside the checkout, and a standard `PATH`.
+- starts from an empty environment with `CI=1`, a scratch `HOME` inside the checkout, a standard `PATH`, and the detected package manager's cache variable.
 
 The sandbox does not block network access, so install steps can download packages.
 
 On a node without systemd, Yoal runs the build command directly with none of these limits. That mode is meant for development machines.
+
+### Dependency cache
+
+When a repository contains a supported JavaScript lockfile, the Builder persists a per-project package-manager cache under `$YOAL_BUILD_DIR/caches` so subsequent builds reuse downloaded packages instead of fetching them from scratch.
+
+| Lockfile | Package manager | Environment variable | Sandbox mount inside `$HOME` |
+| --- | --- | --- | --- |
+| `bun.lock`, `bun.lockb` | Bun | `BUN_INSTALL_CACHE_DIR` | `$HOME/.bun/install/cache` |
+| `pnpm-lock.yaml` | pnpm | `npm_config_store_dir` | `$HOME/.local/share/pnpm/store` |
+| `yarn.lock` | Yarn | `YARN_CACHE_FOLDER` | `$HOME/.cache/yarn` |
+| `package-lock.json`, `npm-shrinkwrap.json` | npm | `npm_config_cache` | `$HOME/.npm` |
+
+In a monorepo where `rootDir` is a subdirectory, Yoal checks `rootDir` first and falls back to the repository root. Repositories without one of these lockfiles build without a cache mount.
+
+Caches are strictly isolated and bounded:
+
+- **Per project and trust level.** Cache directories are keyed by project ID, trust level and package manager. Builds on the project's configured default branch use the project's `trusted` cache. Pull-request refs, fork builds, tags, commit SHAs and other branches use a separate `untrusted` cache scoped to their ref, so untrusted code can never write to or read from the cache used by main-branch builds.
+- **Filesystem isolation.** Under systemd, `$YOAL_BUILD_DIR/caches` is `0700` owned by the Builder daemon and only the single `data/` directory for the active build is bind-mounted into its scratch `$HOME` (`BindPaths=`). All existing sandbox restrictions stay in place, and the cache is never zipped into the deployment artifact.
+- **LRU size caps.** After each build, the Builder strips any escaping symlinks inside the cache and prunes least-recently-used files to keep each cache within `YOAL_BUILDER_CACHE_MAX_MB` (512 MiB by default) and evicts the oldest unused caches if the node total exceeds `YOAL_BUILDER_CACHE_TOTAL_MAX_MB` (4 GiB by default). Set `YOAL_BUILDER_CACHE=false` in `/etc/yoal/agent.env` to disable caching on a node.
+
+To discard a project's cached dependencies (for example after a corrupt package or registry change), click **Clear build cache** under **Projects → my-site → Builds**, or call the REST API:
+
+```sh
+curl -X DELETE https://control.example.com/api/v1/projects/my-site/builds/cache \
+  -H "Authorization: Bearer yoal_…"
+```
+
+Clearing increments the project's cache epoch; each Builder deletes all cached scopes for that project before running its next build.
 
 ### When a build fails
 
@@ -156,7 +184,7 @@ Cancel a queued or running build with `POST /api/v1/projects/:slug/builds/:id/ca
 | Action | Role needed |
 | --- | --- |
 | See the source and build history | viewer, deployer, admin or owner |
-| Connect, edit or remove the repository, and start builds | deployer, admin or owner |
+| Connect, edit or remove the repository, clear build cache, and start builds | deployer, admin or owner |
 | Cancel a build | deployer, admin or owner |
 
 Every build counts against the daily build quota (`buildsPerDay`). A build that would exceed it is refused when it is queued. See [quotas and limits](/self-hosting/quotas-and-limits). Roles are described in [organisations and roles](/accounts/organizations-and-roles).

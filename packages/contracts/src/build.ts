@@ -10,6 +10,31 @@ import type { GitProviderLink } from './forges.ts';
 export const buildStatuses = ['queued', 'building', 'succeeded', 'failed', 'cancelled'] as const;
 export type BuildStatus = (typeof buildStatuses)[number];
 
+/**
+ * Trust level for git-build dependency cache isolation (D504).
+ * `'trusted'` builds target the project's configured branch; `'untrusted'` builds (fork PRs,
+ * pull-request refs, non-default branches) never share or write to the trusted cache.
+ */
+export const buildTrustLevels = ['trusted', 'untrusted'] as const;
+export type BuildTrust = (typeof buildTrustLevels)[number];
+
+const UNTRUSTED_REF = /^(?:refs\/(?:pull|merge-requests|for)\/|(?:pull|pr)\/)/i;
+
+/**
+ * Classify a git build's cache trust level from its target ref and the project's configured
+ * default branch. Fails closed to `'untrusted'` for PR/MR refs, non-default branches, SHAs,
+ * tags or missing inputs.
+ */
+export function classifyBuildTrust(ref: string, defaultBranch: string): BuildTrust {
+	const trimmedRef = ref.trim();
+	const trimmedDefault = defaultBranch.trim();
+	if (!trimmedRef || !trimmedDefault) return 'untrusted';
+	const normRef = trimmedRef.replace(/^refs\/heads\//, '');
+	const normDefault = trimmedDefault.replace(/^refs\/heads\//, '');
+	if (UNTRUSTED_REF.test(trimmedRef) || UNTRUSTED_REF.test(normRef)) return 'untrusted';
+	return normRef === normDefault ? 'trusted' : 'untrusted';
+}
+
 const repoUrl = z
 	.string()
 	.min(4)
@@ -62,8 +87,19 @@ export interface GitSourceView {
 	githubAppInstallationId?: number | null;
 	/** Which provider serves the repository and whether its events arrive without the project webhook (docs/FORGES.md). */
 	gitProvider?: GitProviderLink | null;
+	/** Monotonic build-cache epoch; incremented when the project's dependency cache is cleared (D504). */
+	cacheEpoch?: number;
+	/** ISO timestamp of the last build-cache clear, or null if never cleared. */
+	cacheClearedAt?: string | null;
 	createdAt: string;
 	updatedAt: string;
+}
+
+export interface BuildCacheClearResult {
+	projectId: string;
+	projectSlug: string;
+	cacheEpoch: number;
+	clearedAt: string;
 }
 
 export const buildCreateSchema = z.object({
@@ -111,6 +147,8 @@ export type BuildReport = z.infer<typeof buildReportSchema>;
 
 export interface BuildJob {
 	buildId: string;
+	/** Owning project id; keys the isolated per-project dependency cache on the Builder (D504). */
+	projectId?: string;
 	repoUrl: string;
 	ref: string;
 	commitSha: string | null;
@@ -124,4 +162,14 @@ export interface BuildJob {
 	 * absent, which is all Builders older than D175 know) as HTTP basic auth for this clone alone.
 	 */
 	auth?: { username: string; password: string; host?: string } | null;
+	/**
+	 * Cache trust tier (D504). `'trusted'` for the project's configured branch; `'untrusted'` for
+	 * fork PRs and non-default refs. Builders fail closed to `'untrusted'` when absent.
+	 */
+	trust?: BuildTrust;
+	/**
+	 * Monotonic cache generation for this project. When incremented by `clearCache`, Builders
+	 * discard cached directories from earlier epochs before running the build.
+	 */
+	cacheEpoch?: number;
 }

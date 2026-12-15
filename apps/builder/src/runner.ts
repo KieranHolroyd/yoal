@@ -11,7 +11,9 @@ import {
 	systemdRunArgs,
 	unitName,
 	validateBuildCommand,
+	type SystemdBindMount,
 } from './command.ts';
+import { BuildCacheManager, detectPackageManager, resolveEffectiveTrust, type PreparedCache } from './cache.ts';
 import { capture, cloneRef, commitInfo, withCloneToken } from './pipeline/git.ts';
 import { zipDirectory } from './zip.ts';
 
@@ -151,13 +153,22 @@ function errorText(error: unknown): string {
  * stale-claim sweep.
  */
 export class JobRunner {
+	private readonly cache: BuildCacheManager;
+
 	constructor(
 		private readonly config: BuilderConfig,
 		private readonly client: ControlClient,
-	) {}
+	) {
+		this.cache = new BuildCacheManager({
+			buildDir: config.buildDir,
+			maxCacheBytes: config.cacheMaxBytes,
+			maxTotalCacheBytes: config.cacheTotalMaxBytes,
+		});
+	}
 
 	async run(job: BuildJob): Promise<void> {
 		let tempDir: string | null = null;
+		let preparedCache: PreparedCache | null = null;
 		let commitSha = job.commitSha;
 		let commitMessage: string | null = null;
 		let logs: LogPump | null = null;
@@ -192,12 +203,40 @@ export class JobRunner {
 				buildEnv.PATH = this.config.buildPath;
 				await mkdir(buildEnv.HOME, { recursive: true });
 			}
+			// Isolated per-project package-manager cache (D504): only one BindPaths mount added.
+			let cacheMount: SystemdBindMount | null = null;
+			if (this.config.cacheEnabled && job.projectId) {
+				const pm = await detectPackageManager(workDir, tempDir);
+				if (pm) {
+					preparedCache = await this.cache.prepare({
+						projectId: job.projectId,
+						trust: resolveEffectiveTrust(job.trust, job.ref),
+						ref: job.ref,
+						packageManager: pm,
+						cacheEpoch: job.cacheEpoch ?? 0,
+						buildUser: this.config.buildUser,
+					});
+					if (this.config.systemd && this.config.buildUser) {
+						const mountTarget = join(buildEnv.HOME!, preparedCache.homeRelPath);
+						await mkdir(mountTarget, { recursive: true });
+						if (preparedCache.needsChown) {
+							await this.handOver(preparedCache.hostDir);
+							await this.cache.recordOwner(preparedCache, this.config.buildUser);
+						}
+						cacheMount = { source: preparedCache.hostDir, target: mountTarget };
+						buildEnv[preparedCache.envVar] = mountTarget;
+					} else {
+						buildEnv[preparedCache.envVar] = preparedCache.hostDir;
+					}
+				}
+			}
 			if (this.config.buildUser) await this.handOver(tempDir);
 			logs = new LogPump(job.buildId, this.client);
 			const argv = this.config.systemd
 				? systemdRunArgs({
 						workDir,
 						writableDir: tempDir,
+						cacheMount,
 						command: job.buildCommand,
 						unit: unitName(job.buildId),
 						memoryMax: this.config.memoryMax,
@@ -260,6 +299,10 @@ export class JobRunner {
 			}
 		} finally {
 			if (logs) await logs.stop().catch(() => undefined);
+			if (preparedCache)
+				await this.cache
+					.finalize(preparedCache)
+					.catch((error: unknown) => console.error(`[builder] ${job.buildId} cache prune failed: ${errorText(error)}`));
 			if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
 		}
 	}

@@ -37,6 +37,15 @@ export function unitName(buildId: string): string {
 	return `yoal-build-${safe || 'job'}`;
 }
 
+export interface SystemdBindMount {
+	/** Host directory to bind into the unit (absolute path, no whitespace, `:` or `..`). */
+	source: string;
+	/** Mountpoint inside the unit's namespace (absolute path, no whitespace, `:` or `..`). */
+	target: string;
+	/** Mount read-only (`BindReadOnlyPaths=`) instead of read-write (`BindPaths=`). */
+	readOnly?: boolean;
+}
+
 export interface SystemdLimits {
 	workDir: string;
 	/** Shell command run with `bash -lc` (git builds). Ignored when `argv` is set. */
@@ -58,6 +67,11 @@ export interface SystemdLimits {
 	user?: string | null;
 	/** The only writable path in the sandbox; defaults to `workDir` (the whole checkout in practice). */
 	writableDir?: string;
+	/**
+	 * Optional single bind mount (e.g. isolated per-project package-manager cache, D504).
+	 * Keeps every existing filesystem restriction intact and adds only the one bind mount.
+	 */
+	cacheMount?: SystemdBindMount | null;
 	/** Variables for the build itself; systemd-run does not forward the daemon's environment. */
 	env?: Record<string, string>;
 	/** Cap on processes in the unit, so a fork bomb stays inside the build. */
@@ -69,13 +83,19 @@ export interface SystemdLimits {
 	inheritEnv?: string[];
 }
 
+function validateBindPath(path: string, label: string): string {
+	if (!path || !path.startsWith('/') || path.includes('\0') || /[\s:]/.test(path) || path.split('/').includes('..'))
+		throw new BuildValidationError(`Invalid ${label} path "${path.slice(0, 200)}"`);
+	return path;
+}
+
 /** Paths a build must never read, whatever account it runs as. `-` tolerates a missing path. */
 export const BUILD_INACCESSIBLE_PATHS = ['/etc/yoal', '/var/lib/yoal', '/run/yoal', '/srv/yoal', '/run/yoal-workloads'];
 
 /** Hardening applied to every sandboxed build unit. */
 function sandboxProperties(input: SystemdLimits): string[] {
 	if (!input.user) return [];
-	return [
+	const props = [
 		`User=${input.user}`,
 		`Group=${input.user}`,
 		'NoNewPrivileges=yes',
@@ -98,6 +118,13 @@ function sandboxProperties(input: SystemdLimits): string[] {
 		`TasksMax=${input.tasksMax ?? 1024}`,
 		'UMask=0022',
 	];
+	if (input.cacheMount) {
+		const source = validateBindPath(input.cacheMount.source, 'cacheMount.source');
+		const target = validateBindPath(input.cacheMount.target, 'cacheMount.target');
+		const directive = input.cacheMount.readOnly ? 'BindReadOnlyPaths' : 'BindPaths';
+		props.push(`${directive}=${source}:${target}`);
+	}
+	return props;
 }
 
 /**

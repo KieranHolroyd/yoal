@@ -1053,6 +1053,17 @@ export const actions: Actions = {
 		return { success: 'Git source removed. Existing builds and deployments are kept.' };
 	},
 
+	clearBuildCache: async ({ locals, params }) => {
+		const principal = locals.principal!;
+		try {
+			const project = core.projects.requireRow(principal, params.slug);
+			core.builds.clearCache(principal, project);
+		} catch (caught) {
+			return fail(failStatus(caught), toFormFailure(caught));
+		}
+		return { success: 'Build cache cleared. The next build starts with a fresh dependency cache.' };
+	},
+
 	triggerBuild: async ({ request, locals, params }) => {
 		const principal = locals.principal!;
 		const data = await request.formData();
