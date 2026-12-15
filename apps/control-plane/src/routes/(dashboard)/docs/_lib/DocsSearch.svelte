@@ -1,15 +1,19 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import type { SearchEntry } from '@yoal/docs';
 	import { searchDocs } from '@yoal/docs/search';
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import { Kbd } from '#lib/components/ui/kbd/index.js';
+	import { initialDocsQuery } from './home-redirect.js';
 
 	/**
 	 * Search across every docs page. The index is fetched the first time the box is used, then
-	 * filtered locally on each keystroke. `/` focuses the box from anywhere on a docs page.
+	 * filtered locally on each keystroke. `/` focuses the box from anywhere on a docs page, and
+	 * `?q=` in the address starts it filled in with the results open (D322).
 	 */
 
 	let query = $state('');
@@ -76,6 +80,14 @@
 		event.preventDefault();
 		input?.focus();
 	}
+
+	onMount(() => {
+		const initial = initialDocsQuery(page.url.searchParams);
+		if (!initial) return;
+		query = initial;
+		load();
+		input?.focus();
+	});
 
 	$effect(() => {
 		// Typing a new query starts back at the first result.
