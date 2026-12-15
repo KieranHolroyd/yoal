@@ -81,7 +81,14 @@ pub enum Msg {
         inline: Vec<InlineHead>,
     },
     /// A full resync: every entry until `SnapEnd` describes the primary's tree as it is.
-    SnapBegin,
+    /// `entries` and `bytes` are the primary's count of what follows (absent from older primaries),
+    /// so the replica can report how much of the rebuild is left.
+    SnapBegin {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entries: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bytes: Option<u64>,
+    },
     SnapEnd {
         seq: u64,
     },
@@ -261,7 +268,14 @@ fn serve_stream(
         let snap = log.head();
         log.register(node, snap);
         info!("cluster: full resync of {node} at seq {snap}");
-        send(&mut w, &Msg::SnapBegin)?;
+        let (entries, bytes) = tree_totals(pool);
+        send(
+            &mut w,
+            &Msg::SnapBegin {
+                entries: Some(entries),
+                bytes: Some(bytes),
+            },
+        )?;
         snapshot(pool, &mut w)?;
         send(&mut w, &Msg::SnapEnd { seq: snap })?;
         w.flush()?;
@@ -361,6 +375,50 @@ fn inline_files(pool: &Pool, entries: &[Entry]) -> (Vec<InlineHead>, Vec<Vec<u8>
 }
 
 /// Describe the whole tree as ops: directories before their contents, hard links as `Link`.
+/// What a snapshot will send: one entry per tree item plus one `Attr` per directory, and the
+/// bytes of its regular files (a hard link's data counted once). A walk of the metadata only.
+fn tree_totals(pool: &Pool) -> (u64, u64) {
+    let (mut entries, mut bytes) = (0u64, 0u64);
+    let mut linked: HashSet<(u64, u64)> = HashSet::new();
+    let mut stack = vec![PathBuf::new()];
+    while let Some(dir) = stack.pop() {
+        let items = {
+            let _g = pool.ns.read();
+            pool.list_dir(&dir).unwrap_or_default()
+        };
+        for (name, _, m) in items {
+            entries += 1;
+            if m.is_dir() {
+                entries += 1;
+                stack.push(osstr_join(&dir, &name));
+            } else if m.is_file() && (m.nlink() <= 1 || linked.insert((m.dev(), m.ino()))) {
+                bytes += m.len();
+            }
+        }
+    }
+    (entries, bytes)
+}
+
+/// A replica's progress through a full resync (D477), shown in its status as "rebuilding".
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ResyncProgress {
+    /// The primary's totals; `None` when it is too old to send them.
+    pub entries_total: Option<u64>,
+    pub bytes_total: Option<u64>,
+    pub entries_done: u64,
+    pub bytes_done: u64,
+}
+
+impl ResyncProgress {
+    pub fn entries_remaining(&self) -> Option<u64> {
+        self.entries_total
+            .map(|t| t.saturating_sub(self.entries_done))
+    }
+    pub fn bytes_remaining(&self) -> Option<u64> {
+        self.bytes_total.map(|t| t.saturating_sub(self.bytes_done))
+    }
+}
+
 fn snapshot(pool: &Pool, w: &mut impl Write) -> Result<()> {
     let mut batch = Vec::new();
     let mut dirs: Vec<(PathBuf, Attr)> = Vec::new();
@@ -619,6 +677,39 @@ mod tests {
     }
     fn p(s: &str) -> WirePath {
         WirePath(PathBuf::from(s))
+    }
+
+    #[test]
+    fn snap_begin_is_compatible_both_ways() {
+        // An older primary sends a bare tag; a newer one adds totals an older replica ignores.
+        let old: Msg = serde_json::from_str(r#"{"t":"snap_begin"}"#).unwrap();
+        assert!(matches!(
+            old,
+            Msg::SnapBegin {
+                entries: None,
+                bytes: None
+            }
+        ));
+        let new = serde_json::to_string(&Msg::SnapBegin {
+            entries: Some(3),
+            bytes: Some(10),
+        })
+        .unwrap();
+        assert_eq!(new, r#"{"t":"snap_begin","entries":3,"bytes":10}"#);
+    }
+
+    #[test]
+    fn resync_progress_counts_down() {
+        let mut r = ResyncProgress {
+            entries_total: Some(10),
+            bytes_total: Some(100),
+            ..Default::default()
+        };
+        r.entries_done = 4;
+        r.bytes_done = 120;
+        assert_eq!(r.entries_remaining(), Some(6));
+        assert_eq!(r.bytes_remaining(), Some(0));
+        assert_eq!(ResyncProgress::default().entries_remaining(), None);
     }
 
     #[test]
@@ -937,9 +1028,32 @@ pub fn follow(pool: Arc<Pool>, token: String) {
                     }
                 }
             }
-            pool.cluster.lock().connected_to = None;
+            {
+                // A broken resync starts over on the next connection.
+                let mut c = pool.cluster.lock();
+                c.connected_to = None;
+                c.resync = None;
+            }
         }
         std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Count one snapshot entry as rebuilt; a file adds the size it now has here.
+fn note_resync_progress(pool: &Pool, op: &Op) {
+    let bytes = match op {
+        Op::File { path } => {
+            let _g = pool.ns.read();
+            pool.locate(&path.0)
+                .filter(|(_, m)| m.is_file())
+                .map(|(_, m)| m.len())
+                .unwrap_or(0)
+        }
+        _ => 0,
+    };
+    if let Some(r) = pool.cluster.lock().resync.as_mut() {
+        r.entries_done += 1;
+        r.bytes_done += bytes;
     }
 }
 
@@ -1007,7 +1121,14 @@ fn follow_one(pool: &Pool, addr: &str, peer: &str, token: &str, me: &str) -> Res
     loop {
         let mut want_flush = false;
         match recv::<Msg>(&mut r)? {
-            Msg::SnapBegin => seen = Some(HashSet::new()),
+            Msg::SnapBegin { entries, bytes } => {
+                seen = Some(HashSet::new());
+                pool.cluster.lock().resync = Some(ResyncProgress {
+                    entries_total: entries,
+                    bytes_total: bytes,
+                    ..Default::default()
+                });
+            }
             Msg::SnapEnd { seq } => {
                 let keep = seen.take().unwrap_or_default();
                 apply::prune(pool, &keep, &mut unsynced)?;
@@ -1016,6 +1137,7 @@ fn follow_one(pool: &Pool, addr: &str, peer: &str, token: &str, me: &str) -> Res
                 if distrust_until == Some(u64::MAX) {
                     distrust_until = None;
                 }
+                pool.cluster.lock().resync = None;
                 info!("cluster: resync from {peer} done at seq {seq}");
             }
             Msg::Entries { entries, inline } => {
@@ -1058,6 +1180,11 @@ fn follow_one(pool: &Pool, addr: &str, peer: &str, token: &str, me: &str) -> Res
                         apply::apply(pool, &e.op, &mut fetcher, inl, trust, &mut unsynced)
                             .with_context(|| format!("applying seq {} {:?}", e.seq, e.op))?;
                         log::debug!("applied seq {} in {:?}: {:?}", e.seq, t.elapsed(), e.op);
+                        if seen.is_some() {
+                            note_resync_progress(pool, &e.op);
+                        }
+                    } else if seen.is_some() {
+                        note_resync_progress(pool, &e.op);
                     }
                     if e.seq > 0 {
                         applied = e.seq;
