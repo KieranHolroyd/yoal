@@ -4145,6 +4145,7 @@ export const aiUsageHourly = sqliteTable(
 		task: text('task').notNull(),
 		requests: integer('requests').notNull().default(0),
 		errors: integer('errors').notNull().default(0),
+		cacheHits: integer('cache_hits').notNull().default(0),
 		inputTokens: integer('input_tokens').notNull().default(0),
 		outputTokens: integer('output_tokens').notNull().default(0),
 		cachedTokens: integer('cached_tokens').notNull().default(0),
@@ -4211,6 +4212,8 @@ export const aiAliases = sqliteTable(
 			.notNull()
 			.default('["unavailable","overloaded","timeout","rate_limited"]'),
 		timeoutMs: integer('timeout_ms'),
+		cacheEnabled: integer('cache_enabled', { mode: 'boolean' }).notNull().default(false),
+		cacheTtlSeconds: integer('cache_ttl_seconds').notNull().default(300),
 		createdBy: text('created_by').notNull(),
 		createdAt: integer('created_at').notNull().$defaultFn(now),
 		updatedAt: integer('updated_at').notNull().$defaultFn(now),

@@ -1,5 +1,6 @@
 import { readFileSync, statSync, unlinkSync } from 'node:fs';
 import { AI_GATEWAY_SOCKET_PATH, aiGatewayDesiredSchema, type AiGatewayDesired } from '@yoal/contracts';
+import { GatewayResponseCache, SqliteResponseCacheStore } from './cache.ts';
 import { AiGatewayApp } from './server.ts';
 
 /**
@@ -63,8 +64,27 @@ export async function runAiGatewayProcess(options: AiGatewayProcessOptions = {})
 
 	const initial = loadState(statePath);
 	let lastMtime = initial.ok ? initial.mtimeMs : 0;
+	const cacheMaxBytesRaw = process.env.YOAL_AI_GATEWAY_CACHE_MAX_BYTES
+		? Number(process.env.YOAL_AI_GATEWAY_CACHE_MAX_BYTES)
+		: undefined;
+	const cacheMaxBytes =
+		cacheMaxBytesRaw !== undefined && Number.isFinite(cacheMaxBytesRaw) && cacheMaxBytesRaw > 0
+			? Math.floor(cacheMaxBytesRaw)
+			: undefined;
+	const cachePath = process.env.YOAL_AI_GATEWAY_CACHE_PATH?.trim() || null;
+	let cacheBackingStore: SqliteResponseCacheStore | undefined;
+	if (cachePath) {
+		cacheBackingStore = new SqliteResponseCacheStore(cachePath, {
+			...(cacheMaxBytes ? { maxBytes: cacheMaxBytes * 4 } : {}),
+		});
+	}
+	const cache = new GatewayResponseCache({
+		...(cacheMaxBytes ? { maxBytes: cacheMaxBytes } : {}),
+		...(cacheBackingStore ? { backingStore: cacheBackingStore } : {}),
+	});
 	const app = new AiGatewayApp(initial.ok ? initial.state : emptyState, {
 		nodeToken,
+		cache,
 		...(options.fetchFn ? { fetchFn: options.fetchFn } : {}),
 	});
 	// Each broken state file is reported once, not every 2 s poll.
@@ -155,6 +175,7 @@ export async function runAiGatewayProcess(options: AiGatewayProcessOptions = {})
 		clearInterval(logTimer);
 		await app.flushUsage().catch(() => {});
 		await app.flushLogs().catch(() => {});
+		cacheBackingStore?.close();
 		server.stop(true);
 		process.exit(0);
 	};

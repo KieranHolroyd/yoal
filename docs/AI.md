@@ -482,6 +482,30 @@ An **alias** (`aia_`) is an org-level name with an ordered list of targets, opti
 (`on: [unavailable, overloaded, timeout]`). `chat-default → [acme/qwen3-30b, yoal/qwen3-8b]` lets an app keep one
 model name while servers change, and lets a dedicated server overflow into a shared model.
 
+### 7.4.2 Exact-match response cache (D506)
+
+Each alias has an opt-in exact-match response cache (`cache: { enabled, ttlSeconds }`, **off by default**, default
+TTL 300 s, range 1–604,800 s). When enabled on an alias:
+
+- **Eligibility**: only deterministic, non-streaming requests on `/v1/chat/completions`, `/v1/completions`,
+  `/v1/responses`, `/v1/embeddings` and `/v1/rerank`. Text generation requests require `temperature: 0`, or an
+  integer `seed` when the upstream target honours `seed` (`openai-compatible` providers and local `openai` engines;
+  never Anthropic, which drops `seed`). Requests declaring `tools` or `functions` (or responses containing tool
+  calls) are never cached.
+- **Key & isolation**: SHA-256 of `(v, orgId, aliasId, aliasRoute, targetRoutes, path, normalisedParams)` where
+  non-semantic fields (`model`, `stream`, `stream_options`, `user`) are stripped, single-part text content arrays
+  normalise to strings, `stop` strings normalise to arrays, `n: 1` is canonicalised, and object keys are sorted.
+  Storage keys are prefixed with `orgId` and checked on read: entries are **never** shared across organisations.
+  Reloading desired state invalidates cached entries for any alias that disables caching or changes targets/TTL.
+- **Bounded store**: in-memory LRU with a byte cap (`YOAL_AI_GATEWAY_CACHE_MAX_BYTES`, default 64 MiB; per-entry
+  cap 2 MiB; entry cap 10,000), plus an optional bounded SQLite backing store (`YOAL_AI_GATEWAY_CACHE_PATH`) for
+  persistence across restarts or sharing on a host.
+- **Policy, limits & headers**: authentication, key model allowlists, request size guards, input moderation
+  (`block`/`flag`), rate limits and daily/monthly budgets run on cache hits just as on misses. A cache hit skips
+  the upstream, settles zero upstream tokens against TPM/budgets, records `requests + 1` and `cache_hits + 1` with
+  zero token cost in `ai_usage_hourly`, and returns `x-yoal-cache: hit` (eligible misses return
+  `x-yoal-cache: miss`).
+
 ### 7.4.1 Provider connections (AI30)
 
 Without a GPU, a CPU node runs small chat models only; anything larger comes from an outside provider. A
@@ -518,7 +542,7 @@ ask for it. Counters flush every 10 s to the local agent, which batches them to 
 ```text
 ai_usage_hourly
   hour, org_id, project_id, key_id, route (model name), task
-  requests, errors, input_tokens, output_tokens, cached_tokens,
+  requests, errors, cache_hits, input_tokens, output_tokens, cached_tokens,
   images, pages, audio_seconds, latency_ms_sum, ttft_ms_sum
 ```
 
@@ -544,7 +568,8 @@ A **policy** (`aip_`) attaches to a key, project or org (nearest wins, field by 
 OpenAI-shaped errors (`{error: {message, type, code}}`) with Yoal codes: `model_not_found`, `model_not_allowed`,
 `model_starting` (503 + `Retry-After`), `model_unavailable`, `unsupported_endpoint`, `rate_limited`,
 `budget_exhausted`, `moderation_blocked`, `request_too_large`. Every response carries `x-yoal-request-id` and
-`x-yoal-copy` (copy id, not node name; node names are not shown to org members, CAPACITY §10.5).
+`x-yoal-copy` (copy id, not node name; node names are not shown to org members, CAPACITY §10.5); cache-eligible
+alias requests also carry `x-yoal-cache: hit|miss`.
 
 ### 7.8 Logs (D294)
 

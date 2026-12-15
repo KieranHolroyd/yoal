@@ -91,11 +91,38 @@ export const aiAliasTargetSchema = z.object({
 });
 export type AiAliasTarget = z.infer<typeof aiAliasTargetSchema>;
 
+export const AI_ALIAS_DEFAULT_CACHE_TTL_SECONDS = 300;
+export const AI_ALIAS_MIN_CACHE_TTL_SECONDS = 1;
+export const AI_ALIAS_MAX_CACHE_TTL_SECONDS = 604_800;
+
+export const aiAliasCacheSchema = z.object({
+	enabled: z.boolean().default(false),
+	ttlSeconds: z
+		.number()
+		.int()
+		.min(AI_ALIAS_MIN_CACHE_TTL_SECONDS)
+		.max(AI_ALIAS_MAX_CACHE_TTL_SECONDS)
+		.default(AI_ALIAS_DEFAULT_CACHE_TTL_SECONDS),
+});
+export type AiAliasCache = z.infer<typeof aiAliasCacheSchema>;
+
+export const aiAliasCachePatchSchema = z.object({
+	enabled: z.boolean().optional(),
+	ttlSeconds: z
+		.number()
+		.int()
+		.min(AI_ALIAS_MIN_CACHE_TTL_SECONDS)
+		.max(AI_ALIAS_MAX_CACHE_TTL_SECONDS)
+		.optional(),
+});
+
 export const aiAliasCreateSchema = z.object({
 	name: aiAliasNameSchema,
 	targets: z.array(aiAliasTargetSchema).min(1).max(16),
 	fallbackOn: z.array(z.enum(aiAliasFallbackReasons)).default(['unavailable', 'overloaded', 'timeout', 'rate_limited']),
 	timeoutMs: z.number().int().min(500).max(300_000).nullable().optional(),
+	/** Opt-in exact-match response cache (off by default, docs/AI.md §7.4.2, D506). */
+	cache: aiAliasCachePatchSchema.optional(),
 });
 export type AiAliasCreateInput = z.input<typeof aiAliasCreateSchema>;
 
@@ -103,6 +130,7 @@ export const aiAliasUpdateSchema = z.object({
 	targets: z.array(aiAliasTargetSchema).min(1).max(16).optional(),
 	fallbackOn: z.array(z.enum(aiAliasFallbackReasons)).optional(),
 	timeoutMs: z.number().int().min(500).max(300_000).nullable().optional(),
+	cache: aiAliasCachePatchSchema.optional(),
 });
 export type AiAliasUpdateInput = z.input<typeof aiAliasUpdateSchema>;
 
@@ -114,6 +142,7 @@ export interface AiAliasView {
 	targets: AiAliasTarget[];
 	fallbackOn: AiAliasFallbackReason[];
 	timeoutMs: number | null;
+	cache: AiAliasCache;
 	createdAt: number;
 	updatedAt: number;
 }
@@ -145,5 +174,6 @@ export const aiGatewayAliasSchema = z.object({
 	targets: z.array(aiAliasTargetSchema).min(1),
 	fallbackOn: z.array(z.enum(aiAliasFallbackReasons)).default(['unavailable', 'overloaded', 'timeout', 'rate_limited']),
 	timeoutMs: z.number().int().min(500).max(300_000).nullable().default(null),
+	cache: aiAliasCacheSchema.optional(),
 });
 export type AiGatewayAlias = z.infer<typeof aiGatewayAliasSchema>;

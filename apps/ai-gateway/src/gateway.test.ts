@@ -896,4 +896,405 @@ describe('AiGatewayApp (N2)', () => {
 		expect(app.recentLogs[1]!.loggingMode).toBe('full');
 		expect((app.recentLogs[1]!.requestBody as { messages: Array<{ content: string }> }).messages[0]!.content).toBe('opted-in body');
 	});
+
+	test('opt-in exact-match response cache: hit/miss headers, zero upstream cost, TTL, cross-org isolation and policy enforcement (D506)', async () => {
+		let now = 10_000_000;
+		let llamaCalls = 0;
+		let anthropicCalls = 0;
+		let teiCalls = 0;
+		let moderationFlagged = false;
+
+		const org2Key = 'yoal_ai_org2_key_0123456789abcdef';
+		const restrictedKey = 'yoal_ai_restricted_0123456789abcd';
+		const modBlockKey = 'yoal_ai_modblock_0123456789abcdef';
+		const modFlagKey = 'yoal_ai_modflag_0123456789abcdef0';
+		const lowBudgetKey = 'yoal_ai_lowbudget_0123456789abcde';
+
+		const baseState = buildTestState(rawKey, pubJwk, {
+			providers: [
+				{
+					id: 'aipc_anth',
+					orgId: 'org_1',
+					name: 'anthropic',
+					kind: 'anthropic',
+					baseUrl: 'http://fake-anthropic',
+					apiKey: 'sk-ant-test',
+					models: ['claude-3-5-sonnet'],
+					defaultHeaders: {},
+					supportsResponses: false,
+				},
+			],
+			aliases: [
+				{
+					id: 'aia_cached',
+					orgId: 'org_1',
+					name: 'chat-cached',
+					routeName: 'org_1/chat-cached',
+					targets: [
+						{ route: 'org_1/chat-4b', weight: 1 },
+						{ route: 'org_1/anthropic/claude-3-5-sonnet', weight: 1 },
+					],
+					fallbackOn: ['unavailable', 'overloaded', 'timeout', 'rate_limited'],
+					timeoutMs: null,
+					cache: { enabled: true, ttlSeconds: 60 },
+				},
+				{
+					id: 'aia_uncached',
+					orgId: 'org_1',
+					name: 'chat-plain',
+					routeName: 'org_1/chat-plain',
+					targets: [{ route: 'org_1/chat-4b', weight: 1 }],
+					fallbackOn: ['unavailable', 'overloaded', 'timeout', 'rate_limited'],
+					timeoutMs: null,
+					cache: { enabled: false, ttlSeconds: 60 },
+				},
+				{
+					id: 'aia_anth',
+					orgId: 'org_1',
+					name: 'claude-cached',
+					routeName: 'org_1/claude-cached',
+					targets: [{ route: 'org_1/anthropic/claude-3-5-sonnet', weight: 1 }],
+					fallbackOn: ['unavailable'],
+					timeoutMs: null,
+					cache: { enabled: true, ttlSeconds: 60 },
+				},
+				{
+					id: 'aia_embed',
+					orgId: 'org_1',
+					name: 'embed-cached',
+					routeName: 'org_1/embed-cached',
+					targets: [{ route: 'org_1/embed-small', weight: 1 }],
+					fallbackOn: ['unavailable'],
+					timeoutMs: null,
+					cache: { enabled: true, ttlSeconds: 60 },
+				},
+				{
+					id: 'aia_shared_org1',
+					orgId: 'org_1',
+					name: 'shared-chat',
+					routeName: 'org_1/shared-chat',
+					targets: [{ route: 'yoal/shared-chat', weight: 1 }],
+					fallbackOn: ['unavailable'],
+					timeoutMs: null,
+					cache: { enabled: true, ttlSeconds: 60 },
+				},
+				{
+					id: 'aia_shared_org2',
+					orgId: 'org_2',
+					name: 'shared-chat',
+					routeName: 'org_2/shared-chat',
+					targets: [{ route: 'yoal/shared-chat', weight: 1 }],
+					fallbackOn: ['unavailable'],
+					timeoutMs: null,
+					cache: { enabled: true, ttlSeconds: 60 },
+				},
+			],
+		});
+
+		// Add a ready shared chat model to test cross-org isolation
+		baseState.routes.push({
+			routeName: 'yoal/shared-chat',
+			shortName: 'shared-chat',
+			scope: 'shared',
+			orgId: null,
+			serverId: 'ais_shared_chat',
+			modelName: 'qwen3-4b',
+			engine: 'llama.cpp',
+			protocol: 'openai',
+			tasks: ['chat'],
+			supportsResponses: false,
+			disabledOrgIds: [],
+			perOrgConcurrency: 4,
+			copies: [
+				{
+					copyId: 'ais_shared_chat',
+					serverId: 'ais_shared_chat',
+					upstreamUrl: 'http://fake-llama',
+					status: 'ready',
+					idleMode: 'always',
+					coldStartTimeoutSeconds: 30,
+					maxConcurrency: 4,
+				},
+			],
+		});
+		// Make yoal/nsfw ready for input moderation checks
+		baseState.routes.find((r) => r.routeName === 'yoal/nsfw')!.copies[0]!.status = 'ready';
+
+		const baseKey = baseState.keys[0]!;
+		baseState.keys.push(
+			{ ...structuredClone(baseKey), id: 'ak_org2', orgId: 'org_2', projectId: 'prj_2', hash: sha256(org2Key) },
+			{ ...structuredClone(baseKey), id: 'ak_restricted', models: ['org_1/chat-plain'], hash: sha256(restrictedKey) },
+			{
+				...structuredClone(baseKey),
+				id: 'ak_mod_block',
+				hash: sha256(modBlockKey),
+				policy: {
+					moderation: { input: 'block', output: 'off', model: 'yoal/nsfw', threshold: 0.7 },
+					logging: 'off',
+					maxImages: 10,
+					maxPdfPages: 50,
+				},
+			},
+			{
+				...structuredClone(baseKey),
+				id: 'ak_mod_flag',
+				hash: sha256(modFlagKey),
+				policy: {
+					moderation: { input: 'flag', output: 'off', model: 'yoal/nsfw', threshold: 0.7 },
+					logging: 'off',
+					maxImages: 10,
+					maxPdfPages: 50,
+				},
+			},
+			{
+				...structuredClone(baseKey),
+				id: 'ak_low_budget',
+				hash: sha256(lowBudgetKey),
+				limits: { ...baseKey.limits, rpm: 3, dailyTokenBudget: 100 },
+				spentTokensToday: 100,
+			},
+		);
+
+		let failLlama = false;
+		const fakeFetch: typeof fetch = (async (input: string | URL | Request) => {
+			const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+			if (url.startsWith('http://fake-llama/v1/chat/completions')) {
+				llamaCalls++;
+				if (failLlama) return new Response('down', { status: 503 });
+				return Response.json({
+					id: `chatcmpl_${llamaCalls}`,
+					object: 'chat.completion',
+					model: 'qwen3-4b',
+					choices: [{ index: 0, message: { role: 'assistant', content: `reply-${llamaCalls}` }, finish_reason: 'stop' }],
+					usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 },
+				});
+			}
+			if (url.startsWith('http://fake-anthropic/v1/messages')) {
+				anthropicCalls++;
+				return Response.json({
+					id: `msg_${anthropicCalls}`,
+					type: 'message',
+					role: 'assistant',
+					content: [{ type: 'text', text: `anth-${anthropicCalls}` }],
+					stop_reason: 'end_turn',
+					usage: { input_tokens: 15, output_tokens: 5 },
+				});
+			}
+			if (url.startsWith('http://fake-tei/embed')) {
+				teiCalls++;
+				return Response.json([[0.1, 0.2, teiCalls]]);
+			}
+			if (url.startsWith('http://fake-nsfw/tasks/classify-image')) {
+				return Response.json({
+					flagged: moderationFlagged,
+					scores: { nsfw: moderationFlagged ? 0.95 : 0.01 },
+				});
+			}
+			throw new Error(`unexpected url ${url}`);
+		}) as typeof fetch;
+
+		const app = new AiGatewayApp(baseState, { fetchFn: fakeFetch, now: () => now });
+		const post = (path: string, body: Record<string, unknown>, key = rawKey) =>
+			app.handle(
+				new Request(`http://ai.sites.test${path}`, {
+					method: 'POST',
+					headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+					body: JSON.stringify(body),
+				}),
+			);
+
+		// 1. Alias with cache disabled -> no x-yoal-cache header, hits upstream twice
+		const plain1 = await post('/v1/chat/completions', {
+			model: 'chat-plain',
+			temperature: 0,
+			messages: [{ role: 'user', content: 'ping' }],
+		});
+		const plain2 = await post('/v1/chat/completions', {
+			model: 'chat-plain',
+			temperature: 0,
+			messages: [{ role: 'user', content: 'ping' }],
+		});
+		expect(plain1.headers.get('x-yoal-cache')).toBeNull();
+		expect(plain2.headers.get('x-yoal-cache')).toBeNull();
+		expect(llamaCalls).toBe(2);
+
+		// 2. Cache-enabled alias: miss then hit (with normalised key order, user, single text part & qualified name)
+		app.usage.drain();
+		const missRes = await post('/v1/chat/completions', {
+			model: 'chat-cached',
+			temperature: 0,
+			messages: [{ role: 'user', content: 'What is 2+2?' }],
+		});
+		expect(missRes.status).toBe(200);
+		expect(missRes.headers.get('x-yoal-cache')).toBe('miss');
+		const missJson = (await missRes.json()) as { choices: Array<{ message: { content: string } }> };
+		expect(missJson.choices[0]!.message.content).toBe('reply-3');
+		expect(llamaCalls).toBe(3);
+
+		const hitRes = await post('/v1/chat/completions', {
+			messages: [{ content: [{ type: 'text', text: 'What is 2+2?' }], role: 'user' }],
+			user: 'caller-b',
+			temperature: 0,
+			model: 'org_1/chat-cached',
+		});
+		expect(hitRes.status).toBe(200);
+		expect(hitRes.headers.get('x-yoal-cache')).toBe('hit');
+		const hitJson = (await hitRes.json()) as { choices: Array<{ message: { content: string } }> };
+		expect(hitJson.choices[0]!.message.content).toBe('reply-3');
+		expect(llamaCalls).toBe(3); // upstream was NOT called
+
+		// Usage records 2 requests, 1 cacheHit, and only the miss's upstream tokens (zero cost for hit)
+		const usageRecords = app.usage.drain();
+		const chatRecs = usageRecords.filter((r) => r.route === 'org_1/chat-4b');
+		const totalReqs = chatRecs.reduce((s, r) => s + r.requests, 0);
+		const totalHits = chatRecs.reduce((s, r) => s + r.cacheHits, 0);
+		const totalIn = chatRecs.reduce((s, r) => s + r.inputTokens, 0);
+		const totalOut = chatRecs.reduce((s, r) => s + r.outputTokens, 0);
+		expect(totalReqs).toBe(2);
+		expect(totalHits).toBe(1);
+		expect(totalIn).toBe(20);
+		expect(totalOut).toBe(10);
+
+		// 3. Policy & auth enforcement on cache hit:
+		// 3a. Key not allowed to call alias -> 403 even though entry is cached
+		const forbidden = await post(
+			'/v1/chat/completions',
+			{ model: 'chat-cached', temperature: 0, messages: [{ role: 'user', content: 'What is 2+2?' }] },
+			restrictedKey,
+		);
+		expect(forbidden.status).toBe(403);
+
+		// 3b. Exhausted token budget -> 429 budget_exhausted even on cached entry
+		const overBudget = await post(
+			'/v1/chat/completions',
+			{ model: 'chat-cached', temperature: 0, messages: [{ role: 'user', content: 'What is 2+2?' }] },
+			lowBudgetKey,
+		);
+		expect(overBudget.status).toBe(429);
+		expect(((await overBudget.json()) as { error: { code: string } }).error.code).toBe('budget_exhausted');
+
+		// 3c. Input moderation policy runs on cache hit (block blocks, flag attaches header)
+		const imgPrompt = {
+			model: 'chat-cached',
+			temperature: 0,
+			messages: [
+				{
+					role: 'user',
+					content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } }],
+				},
+			],
+		};
+		// First populate cache with an unmoderated key
+		const imgMiss = await post('/v1/chat/completions', imgPrompt, rawKey);
+		expect(imgMiss.headers.get('x-yoal-cache')).toBe('miss');
+		const callsAfterImg = llamaCalls;
+
+		moderationFlagged = true;
+		const modBlocked = await post('/v1/chat/completions', imgPrompt, modBlockKey);
+		expect(modBlocked.status).toBe(400);
+		expect(((await modBlocked.json()) as { error: { code: string } }).error.code).toBe('moderation_blocked');
+
+		const modFlagged = await post('/v1/chat/completions', imgPrompt, modFlagKey);
+		expect(modFlagged.status).toBe(200);
+		expect(modFlagged.headers.get('x-yoal-cache')).toBe('hit');
+		expect(modFlagged.headers.get('x-yoal-moderation-flagged')).toBe('true');
+		expect(llamaCalls).toBe(callsAfterImg);
+		moderationFlagged = false;
+
+		// 4. Cross-org isolation: Org 1 and Org 2 share model `yoal/shared-chat` and alias name `shared-chat`
+		const sharedPrompt = {
+			model: 'shared-chat',
+			temperature: 0,
+			messages: [{ role: 'user', content: 'secret org prompt' }],
+		};
+		const org1Miss = await post('/v1/chat/completions', sharedPrompt, rawKey);
+		expect(org1Miss.headers.get('x-yoal-cache')).toBe('miss');
+		const org1Body = (await org1Miss.json()) as { choices: Array<{ message: { content: string } }> };
+
+		const org2Res = await post('/v1/chat/completions', sharedPrompt, org2Key);
+		expect(org2Res.headers.get('x-yoal-cache')).toBe('miss'); // MUST NOT hit org_1's entry
+		const org2Body = (await org2Res.json()) as { choices: Array<{ message: { content: string } }> };
+		expect(org2Body.choices[0]!.message.content).not.toBe(org1Body.choices[0]!.message.content);
+
+		// 5. Seed on Anthropic is NOT cached; fallback from local (seed) to Anthropic is NOT cached
+		const anthSeed1 = await post('/v1/chat/completions', {
+			model: 'claude-cached',
+			temperature: 0.7,
+			seed: 42,
+			messages: [{ role: 'user', content: 'seed test' }],
+		});
+		const anthSeed2 = await post('/v1/chat/completions', {
+			model: 'claude-cached',
+			temperature: 0.7,
+			seed: 42,
+			messages: [{ role: 'user', content: 'seed test' }],
+		});
+		expect(anthSeed1.headers.get('x-yoal-cache')).toBeNull();
+		expect(anthSeed2.headers.get('x-yoal-cache')).toBeNull();
+		expect(anthropicCalls).toBe(2);
+
+		// Anthropic with temperature: 0 IS cached
+		const anthDet1 = await post('/v1/chat/completions', {
+			model: 'claude-cached',
+			temperature: 0,
+			messages: [{ role: 'user', content: 'det test' }],
+		});
+		const anthDet2 = await post('/v1/chat/completions', {
+			model: 'claude-cached',
+			temperature: 0,
+			messages: [{ role: 'user', content: 'det test' }],
+		});
+		expect(anthDet1.headers.get('x-yoal-cache')).toBe('miss');
+		expect(anthDet2.headers.get('x-yoal-cache')).toBe('hit');
+		expect(anthropicCalls).toBe(3);
+
+		// Primary local fails and falls back to Anthropic with seed: 42 -> must NOT be stored
+		failLlama = true;
+		const fb1 = await post('/v1/chat/completions', {
+			model: 'chat-cached',
+			temperature: 0.7,
+			seed: 99,
+			messages: [{ role: 'user', content: 'fallback seed' }],
+		});
+		expect(fb1.status).toBe(200);
+		expect(fb1.headers.get('x-yoal-cache')).toBe('miss');
+		expect(anthropicCalls).toBe(4);
+		const fb2 = await post('/v1/chat/completions', {
+			model: 'chat-cached',
+			temperature: 0.7,
+			seed: 99,
+			messages: [{ role: 'user', content: 'fallback seed' }],
+		});
+		expect(fb2.headers.get('x-yoal-cache')).toBe('miss');
+		expect(anthropicCalls).toBe(5);
+		failLlama = false;
+
+		// 6. Embeddings through cache-enabled alias are cached
+		const emb1 = await post('/v1/embeddings', { model: 'embed-cached', input: 'hello vectors' });
+		const emb2 = await post('/v1/embeddings', { model: 'embed-cached', input: 'hello vectors' });
+		expect(emb1.headers.get('x-yoal-cache')).toBe('miss');
+		expect(emb2.headers.get('x-yoal-cache')).toBe('hit');
+		expect(teiCalls).toBe(1);
+
+		// 7. TTL expiration -> misses after 60s
+		now += 61_000;
+		const afterTtl = await post('/v1/chat/completions', {
+			model: 'chat-cached',
+			temperature: 0,
+			messages: [{ role: 'user', content: 'What is 2+2?' }],
+		});
+		expect(afterTtl.headers.get('x-yoal-cache')).toBe('miss');
+
+		// 8. Reload disabling cache on alias invalidates its cached entries
+		const nextState = structuredClone(baseState);
+		nextState.aliases.find((a) => a.id === 'aia_cached')!.cache = { enabled: false, ttlSeconds: 60 };
+		nextState.digest = 'c'.repeat(64);
+		app.reload(nextState);
+		const afterDisable = await post('/v1/chat/completions', {
+			model: 'chat-cached',
+			temperature: 0,
+			messages: [{ role: 'user', content: 'What is 2+2?' }],
+		});
+		expect(afterDisable.headers.get('x-yoal-cache')).toBeNull();
+	});
 });

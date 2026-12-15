@@ -12,6 +12,14 @@ import type {
 	NodeLogBatch,
 } from '@yoal/contracts';
 import { GatewayAuthIndex, isModelAllowed, type AuthenticatedCaller } from './auth.ts';
+import {
+	buildExactMatchCacheKey,
+	evaluateCacheEligibility,
+	GatewayResponseCache,
+	isTargetDeterministic,
+	responseHasToolCalls,
+	type CacheTargetDescriptor,
+} from './cache.ts';
 import { GatewayLimiter } from './limits.ts';
 import {
 	classifyStatusFallbackReason,
@@ -40,6 +48,7 @@ interface RequestNote {
 	provider?: string;
 	copyId?: string;
 	direct?: boolean;
+	cache?: 'hit' | 'miss';
 	upstreamError?: string;
 	/** Targets that failed before a fallback answered (`route:status`). */
 	attempts: string[];
@@ -56,6 +65,7 @@ interface ExecutionPlan {
 	fallbackOn: Set<AiAliasFallbackReason>;
 	timeoutMs: number | null;
 	aliasName: string | null;
+	alias: AiGatewayAlias | null;
 }
 
 export interface AiGatewayLogEntry {
@@ -87,6 +97,12 @@ export interface AiGatewayRuntimeOptions {
 	nodeToken?: string;
 	/** Poll interval when waiting for a waking server to pass readiness (default 250 ms). */
 	wakePollIntervalMs?: number;
+	/** Optional exact-match response cache instance (defaults to bounded in-memory LRU). */
+	cache?: GatewayResponseCache;
+	/** Optional byte cap for the default in-memory exact-match response cache. */
+	cacheMaxBytes?: number;
+	/** Optional clock override (used in tests). */
+	now?: () => number;
 }
 
 /**
@@ -163,6 +179,7 @@ export class AiGatewayApp {
 	private auth: GatewayAuthIndex;
 	private limiter: GatewayLimiter;
 	readonly usage = new GatewayUsageTracker();
+	readonly cache: GatewayResponseCache;
 	readonly recentLogs: AiGatewayLogEntry[] = [];
 	private readonly fetchFn: typeof fetch;
 	private readonly onWake?: (serverId: string) => Promise<void>;
@@ -170,6 +187,7 @@ export class AiGatewayApp {
 	private readonly onLogEntry?: (entry: AiGatewayLogEntry) => void;
 	private readonly nodeToken?: string;
 	private readonly wakePollIntervalMs: number;
+	private readonly now: () => number;
 	private readonly copyInFlight = new Map<string, number>();
 	private readonly ejectedUntil = new Map<string, number>();
 	private readonly wakeInFlight = new Map<string, Promise<boolean>>();
@@ -189,6 +207,13 @@ export class AiGatewayApp {
 		this.onLogEntry = options.onLogEntry;
 		this.nodeToken = options.nodeToken;
 		this.wakePollIntervalMs = options.wakePollIntervalMs ?? 250;
+		this.now = options.now ?? Date.now;
+		this.cache =
+			options.cache ??
+			new GatewayResponseCache({
+				...(options.cacheMaxBytes !== undefined ? { maxBytes: options.cacheMaxBytes } : {}),
+				now: this.now,
+			});
 		this.logs = options.requestLog ?? new GatewayRequestLog({ post: (batch) => this.postLogBatch(batch) });
 	}
 
@@ -249,9 +274,25 @@ export class AiGatewayApp {
 
 	reload(nextState: AiGatewayDesired): void {
 		if (nextState.digest === this.state.digest) return;
+		const prevAliases = this.state.aliases ?? [];
+		const nextAliasesById = new Map((nextState.aliases ?? []).map((a) => [a.id, a]));
+		for (const prev of prevAliases) {
+			const next = nextAliasesById.get(prev.id);
+			const prevTargets = prev.targets.map((t) => t.route).join('\u0000');
+			const nextTargets = next ? next.targets.map((t) => t.route).join('\u0000') : '';
+			const changed =
+				!next ||
+				Boolean(prev.cache?.enabled) !== Boolean(next.cache?.enabled) ||
+				(prev.cache?.ttlSeconds ?? 0) !== (next.cache?.ttlSeconds ?? 0) ||
+				prevTargets !== nextTargets;
+			if (changed && prev.cache?.enabled) {
+				void this.cache.invalidateAlias(prev.orgId, prev.id);
+			}
+		}
+		const prevGatewayCount = this.state.gatewayCount;
 		this.state = nextState;
 		this.auth = new GatewayAuthIndex(nextState);
-		if (nextState.gatewayCount !== this.state.gatewayCount) {
+		if (nextState.gatewayCount !== prevGatewayCount) {
 			this.limiter = new GatewayLimiter(nextState.gatewayCount);
 		}
 	}
@@ -383,6 +424,7 @@ export class AiGatewayApp {
 			put('ai.copy', note.copyId);
 			put('ai.key', caller.keyId);
 			put('ai.project', caller.projectId);
+			put('ai.cache', note.cache);
 			if (note.direct) attributes['ai.direct'] = 'true';
 			put('error.code', error.code);
 			put('error.message', error.message);
@@ -538,6 +580,82 @@ export class AiGatewayApp {
 			}
 		}
 
+		// Opt-in per-alias exact-match response cache (docs/AI.md §7.4.2, D506).
+		// Auth, key model allowlist, request size guard and input moderation have already run above.
+		const cacheDescriptors = plan.targets.map((t) => this.describeCacheTarget(t));
+		const cacheCheck = evaluateCacheEligibility({
+			path,
+			task,
+			body,
+			alias: plan.alias,
+			targets: cacheDescriptors,
+		});
+		const cacheKey =
+			cacheCheck.eligible && plan.alias
+				? buildExactMatchCacheKey({
+						orgId: caller.orgId,
+						alias: plan.alias,
+						targetRoutes: plan.targets.map((t) => t.routeName),
+						path,
+						body,
+					})
+				: null;
+
+		if (cacheCheck.eligible && cacheKey) {
+			const hit = await this.cache.get(caller.orgId, cacheKey);
+			if (hit) {
+				// Enforce rate limits and budgets just like upstream calls, with zero upstream token cost.
+				const hitLimit = this.limiter.acquire({
+					caller,
+					estimatedTokens: 0,
+					sharedServerId: null,
+					sharedPerOrgLimit: 0,
+					now: this.now(),
+				});
+				if (!hitLimit.ok) {
+					return errorJson(hitLimit.status, hitLimit.code, hitLimit.message, requestId, {
+						...hitLimit.headers,
+						...moderationHeaders,
+						'x-yoal-route': hit.routeName,
+					});
+				}
+				hitLimit.reservation.release(0);
+				const startedAt = this.notes.get(requestId)?.startedAt ?? performance.now();
+				this.note(requestId, {
+					route: hit.routeName,
+					provider: hit.provider,
+					serverId: undefined,
+					copyId: undefined,
+					cache: 'hit',
+				});
+				this.usage.record({
+					orgId: caller.orgId,
+					projectId: caller.projectId,
+					keyId: caller.keyId,
+					serverId: null,
+					route: hit.routeName,
+					task,
+					cacheHit: true,
+					inputTokens: 0,
+					outputTokens: 0,
+					cachedTokens: 0,
+					latencyMs: performance.now() - startedAt,
+					now: this.now(),
+				});
+				return new Response(new Uint8Array(hit.body), {
+					status: hit.status,
+					headers: {
+						'content-type': hit.contentType,
+						'x-yoal-request-id': requestId,
+						'x-yoal-route': hit.routeName,
+						'x-yoal-cache': 'hit',
+						...hitLimit.reservation.headers,
+						...moderationHeaders,
+					},
+				});
+			}
+		}
+
 		let lastResponse: Response | null = null;
 		let firstFailedRoute: string | null = null;
 
@@ -557,6 +675,41 @@ export class AiGatewayApp {
 			});
 
 			if (!attempt.retryableReason || !hasNext || !plan.fallbackOn.has(attempt.retryableReason)) {
+				if (cacheCheck.eligible && cacheKey && plan.alias) {
+					this.note(requestId, { cache: 'miss' });
+					const headers = new Headers(attempt.response.headers);
+					headers.set('x-yoal-cache', 'miss');
+					const targetDesc = this.describeCacheTarget(target);
+					if (attempt.response.ok && isTargetDeterministic(path, task, body, targetDesc)) {
+						const contentType = headers.get('content-type') ?? 'application/json';
+						const bodyBytes = new Uint8Array(await attempt.response.arrayBuffer());
+						if (!responseHasToolCalls(bodyBytes, contentType)) {
+							const createdAt = this.now();
+							await this.cache.set({
+								orgId: caller.orgId,
+								aliasId: plan.alias.id,
+								hash: cacheKey,
+								status: attempt.response.status,
+								contentType,
+								body: bodyBytes,
+								routeName: target.routeName,
+								...(target.kind === 'provider' ? { provider: target.provider.name } : {}),
+								createdAt,
+								expiresAt: createdAt + cacheCheck.ttlMs,
+							});
+						}
+						return new Response(bodyBytes, {
+							status: attempt.response.status,
+							statusText: attempt.response.statusText,
+							headers,
+						});
+					}
+					return new Response(attempt.response.body, {
+						status: attempt.response.status,
+						statusText: attempt.response.statusText,
+						headers,
+					});
+				}
 				return attempt.response;
 			}
 			this.notes.get(requestId)?.attempts.push(`${target.routeName}:${attempt.response.status}`);
@@ -1955,6 +2108,13 @@ export class AiGatewayApp {
 		return { ok: false, status: 404, code: 'model_not_found', message: `Model "${requested}" was not found.` };
 	}
 
+	private describeCacheTarget(target: ResolvedTarget): CacheTargetDescriptor {
+		if (target.kind === 'provider') {
+			return { kind: 'provider', providerKind: target.provider.kind, routeName: target.routeName };
+		}
+		return { kind: 'local', protocol: target.route.protocol, routeName: target.routeName };
+	}
+
 	private resolveExecutionPlan(
 		caller: AuthenticatedCaller,
 		requested: string,
@@ -1996,6 +2156,7 @@ export class AiGatewayApp {
 					fallbackOn: new Set(alias.fallbackOn),
 					timeoutMs: alias.timeoutMs,
 					aliasName: alias.name,
+					alias,
 				},
 			};
 		}
@@ -2010,6 +2171,7 @@ export class AiGatewayApp {
 				fallbackOn: new Set(),
 				timeoutMs: null,
 				aliasName: null,
+				alias: null,
 			},
 		};
 	}

@@ -37,7 +37,7 @@ import {
 	type AiSharedModelView,
 	type AiSharedOrgToggleInput,
 	type AiTask,
-	type AiUsageBatch,
+	type AiUsageBatchInput,
 	type AiUsageRowView,
 	type AiUsageSummaryView,
 	type Principal,
@@ -649,7 +649,7 @@ export class AiGatewayService {
 
 	// ---------------------------------------------------------------- Usage ledger (AI16)
 
-	ingestUsage(raw: AiUsageBatch): { ingested: number } {
+	ingestUsage(raw: AiUsageBatchInput): { ingested: number } {
 		const batch = aiUsageBatchSchema.parse(raw);
 		if (batch.records.length === 0) return { ingested: 0 };
 
@@ -661,13 +661,14 @@ export class AiGatewayService {
 				const hourBucket = Math.floor(rec.hour / 3_600_000) * 3_600_000;
 				this.ctx.sqlite.run(
 					`INSERT INTO ai_usage_hourly
-					  (hour, org_id, project_id, key_id, route, task, requests, errors,
+					  (hour, org_id, project_id, key_id, route, task, requests, errors, cache_hits,
 					   input_tokens, output_tokens, cached_tokens, images, pages, audio_seconds,
 					   latency_ms_sum, ttft_ms_sum, updated_at)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 					 ON CONFLICT(hour, org_id, project_id, key_id, route, task) DO UPDATE SET
 					   requests = requests + excluded.requests,
 					   errors = errors + excluded.errors,
+					   cache_hits = cache_hits + excluded.cache_hits,
 					   input_tokens = input_tokens + excluded.input_tokens,
 					   output_tokens = output_tokens + excluded.output_tokens,
 					   cached_tokens = cached_tokens + excluded.cached_tokens,
@@ -686,6 +687,7 @@ export class AiGatewayService {
 						rec.task,
 						rec.requests,
 						rec.errors,
+						rec.cacheHits,
 						rec.inputTokens,
 						rec.outputTokens,
 						rec.cachedTokens,
@@ -739,6 +741,7 @@ export class AiGatewayService {
 		const totals = {
 			requests: 0,
 			errors: 0,
+			cacheHits: 0,
 			inputTokens: 0,
 			outputTokens: 0,
 			cachedTokens: 0,
@@ -750,6 +753,7 @@ export class AiGatewayService {
 		const rows: AiUsageRowView[] = rawRows.map((r) => {
 			totals.requests += r.requests;
 			totals.errors += r.errors;
+			totals.cacheHits += r.cacheHits;
 			totals.inputTokens += r.inputTokens;
 			totals.outputTokens += r.outputTokens;
 			totals.cachedTokens += r.cachedTokens;
@@ -765,6 +769,7 @@ export class AiGatewayService {
 				task: r.task as AiTask,
 				requests: r.requests,
 				errors: r.errors,
+				cacheHits: r.cacheHits,
 				inputTokens: r.inputTokens,
 				outputTokens: r.outputTokens,
 				cachedTokens: r.cachedTokens,
@@ -780,7 +785,7 @@ export class AiGatewayService {
 	}
 
 	formatUsageCsv(summary: AiUsageSummaryView): string {
-		const header = 'hour,route,task,project_id,key_id,requests,errors,input_tokens,output_tokens,cached_tokens,images,pages,audio_seconds,avg_latency_ms';
+		const header = 'hour,route,task,project_id,key_id,requests,errors,cache_hits,input_tokens,output_tokens,cached_tokens,images,pages,audio_seconds,avg_latency_ms';
 		const lines = summary.rows.map((r) =>
 			[
 				new Date(r.hour).toISOString(),
@@ -790,6 +795,7 @@ export class AiGatewayService {
 				r.keyId ?? '',
 				r.requests,
 				r.errors,
+				r.cacheHits,
 				r.inputTokens,
 				r.outputTokens,
 				r.cachedTokens,
