@@ -21,10 +21,14 @@ jobs:
     outputs:
       managed_data: ${{ steps.filter.outputs.managed_data }}
       functions: ${{ steps.filter.outputs.functions }}
+      e2e: ${{ steps.filter.outputs.e2e }}
+      shell: ${{ steps.filter.outputs.shell }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: VERSION
 
       - id: filter
         name: Decide whether the managed-data lane runs
@@ -40,7 +44,7 @@ jobs:
           echo "Changed files:"
           cat /tmp/changed-files
           if [ "${{ github.event_name }}" != "pull_request" ] ||
-            grep -Eq '^(apps/helper/|apps/agent/|packages/core/src/database|packages/core/src/storage|packages/core/src/object-store|tests/e2e/|scripts/e2e/|\.github/workflows/ci\.yml)' /tmp/changed-files; then
+            grep -Eq '^(apps/helper/|apps/agent/|packages/core/src/database|packages/core/src/storage|packages/core/src/object-store|tests/e2e/|scripts/e2e/|\.github/workflows/ci\.yml|\.github/actions/setup-bun/)' /tmp/changed-files; then
             echo "managed_data=true" >> "$GITHUB_OUTPUT"
           else
             echo "managed_data=false" >> "$GITHUB_OUTPUT"
@@ -48,10 +52,24 @@ jobs:
           # The function-suite lane installs a whole node, so it runs only when something on the
           # function path changed (and always on main).
           if [ "${{ github.event_name }}" != "pull_request" ] ||
-            grep -Eq '^(apps/helper/|apps/agent/|apps/cli/|apps/control-plane/|packages/|scripts/install/|install\.sh|examples/function-suite/|tests/e2e/function-suite|\.github/workflows/ci\.yml)' /tmp/changed-files; then
+            grep -Eq '^(apps/helper/|apps/agent/|apps/cli/|apps/control-plane/|packages/|scripts/install/|install\.sh|examples/function-suite/|tests/e2e/function-suite|\.github/workflows/ci\.yml|\.github/actions/setup-bun/)' /tmp/changed-files; then
             echo "functions=true" >> "$GITHUB_OUTPUT"
           else
             echo "functions=false" >> "$GITHUB_OUTPUT"
+          fi
+          # REST + MCP e2e boots only apps/control-plane and its workspace packages.
+          if [ "${{ github.event_name }}" != "pull_request" ] ||
+            grep -Eq '^(apps/control-plane/|packages/|bun\.lock|package\.json|\.github/workflows/ci\.yml|\.github/actions/setup-bun/)' /tmp/changed-files; then
+            echo "e2e=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "e2e=false" >> "$GITHUB_OUTPUT"
+          fi
+          # Shellcheck only lints install.sh, scripts/*.sh and .githooks/*.
+          if [ "${{ github.event_name }}" != "pull_request" ] ||
+            grep -Eq '^(install\.sh|scripts/.*\.sh|\.githooks/|\.github/workflows/ci\.yml)' /tmp/changed-files; then
+            echo "shell=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "shell=false" >> "$GITHUB_OUTPUT"
           fi
 
   test:
@@ -73,25 +91,12 @@ jobs:
       YOAL_TEST_CLICKHOUSE_USER: default
       YOAL_TEST_CLICKHOUSE_PASSWORD: ci
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # Migration history is compared with the base SHA, which may be many commits back.
           fetch-depth: 0
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.4.4'
-
-      # The tarballs Bun has already downloaded; a cache hit turns install into links.
-      - name: Cache Bun packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - uses: ./.github/actions/setup-bun
 
       # Test files run in four worker processes (a GitHub runner has four vCPUs) instead of one.
       # A few suites spawn child processes and are timing-sensitive, so four workers is the
@@ -111,7 +116,7 @@ jobs:
           YOAL_MIGRATION_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD' }}
         run: bun scripts/check-migrations.ts
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '20'
 
@@ -132,16 +137,16 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Resolve image name and version
         run: |
           echo "IMAGE=ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/yoal-node" >> "$GITHUB_ENV"
           echo "YOAL_VERSION=$(cat VERSION)" >> "$GITHUB_ENV"
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -149,7 +154,7 @@ jobs:
 
       # Pushes every main build as `edge` and `sha-<commit>` so it can be pulled
       # before a release. Tags publish the immutable `<version>` and `latest`.
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: docker/node/Dockerfile
@@ -174,21 +179,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.4.4'
-
-      - name: Cache Bun packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - uses: ./.github/actions/setup-bun
 
       - name: Install Podman
         run: |
@@ -212,11 +205,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: ./.github/actions/setup-bun
         with:
-          bun-version: '1.4.4'
+          install: 'false'
 
       - name: Free the runner for a Yoal node
         # The runner's Docker owns iptables policy and port 80 helpers; Yoal brings Podman + Caddy.
@@ -231,7 +224,7 @@ jobs:
 
       - name: Upload diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: function-suite-e2e
           path: ${{ runner.temp }}/function-suite
@@ -239,23 +232,13 @@ jobs:
 
   e2e:
     name: End-to-end (REST + MCP)
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.4.4'
-
-      - name: Cache Bun packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - uses: ./.github/actions/setup-bun
 
       - name: Start control plane
         working-directory: apps/control-plane
@@ -289,12 +272,14 @@ jobs:
 
   shellcheck:
     name: Shell scripts
+    needs: changes
+    if: needs.changes.outputs.shell == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install shellcheck
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends shellcheck
+        run: command -v shellcheck >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends shellcheck)
 
       - name: Check installer and ops scripts
         # Each script's shebang selects its dialect: install.sh and the POSIX

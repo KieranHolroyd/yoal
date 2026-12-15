@@ -51,7 +51,9 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       publish: ${{ steps.plan.outputs.publish }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: VERSION
       - id: plan
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -109,7 +111,7 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: repo
 
@@ -118,13 +120,13 @@ jobs:
       # depends only on the pinned versions, so it is built natively once and then cached.
       - name: Restore Caddy
         id: caddy-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: caddy/caddy
           key: caddy-${{ env.CADDY_VERSION }}-cloudflare-${{ env.CADDY_DNS_CLOUDFLARE_VERSION }}-xcaddy-${{ env.XCADDY_VERSION }}-go${{ env.GO_VERSION }}-linux-${{ matrix.arch }}
 
       - if: steps.caddy-cache.outputs.cache-hit != 'true'
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
@@ -151,13 +153,13 @@ jobs:
 
       - name: Restore Litestream
         id: litestream-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: litestream/litestream
           key: litestream-${{ env.LITESTREAM_COMMIT }}-go${{ env.LITESTREAM_GO }}-linux-${{ matrix.arch }}
 
       - if: steps.litestream-cache.outputs.cache-hit != 'true'
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: ${{ env.LITESTREAM_GO }}
           cache: false
@@ -190,22 +192,15 @@ jobs:
           tar --use-compress-program="$gz" -cf "yoal-litestream-${VERSION}-linux-${{ matrix.arch }}.tar.gz" -C litestream litestream
           printf '%s\n' "$got" > "yoal-litestream-${VERSION}-linux-${{ matrix.arch }}.tar.gz.binary-sha256"
 
-      - uses: oven-sh/setup-bun@v2
+      # The same steps the host updater used to run, done once here instead of on every server.
+      - uses: ./repo/.github/actions/setup-bun
         with:
           bun-version: ${{ env.BUN_VERSION }}
+          working-directory: repo
 
-      # The same steps the host updater used to run, done once here instead of on every server.
-      - name: Cache Bun packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
-
-      - name: Install and build
+      - name: Build
         working-directory: repo
         run: |
-          bun install --frozen-lockfile
           bun run --cwd apps/control-plane build &
           p1=$!
           bun run --cwd apps/agent build &
@@ -373,7 +368,7 @@ jobs:
           ls -lh yoal-*.tar.gz
 
       # The tarballs are already compressed; zipping them again only costs time.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: yoal-${{ matrix.arch }}
           path: |
@@ -404,19 +399,16 @@ jobs:
       run:
         working-directory: crates
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Rust toolchain
         run: |
           sudo apt-get install -y musl-tools
           rustup toolchain install "$RUST_VERSION" --profile minimal --target "${{ matrix.target }}"
           rustup default "$RUST_VERSION"
-      - uses: actions/cache@v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            crates/target
-          key: yoal-pool-release-${{ env.RUST_VERSION }}-${{ matrix.target }}-${{ hashFiles('crates/Cargo.lock') }}
+          workspaces: crates -> target
+          shared-key: yoal-pool-release-${{ matrix.target }}
       - name: Unit tests
         run: cargo test --locked --release --target "${{ matrix.target }}" --bins
       - name: Build
@@ -430,7 +422,7 @@ jobs:
           tar -czf "../yoal-pool-${VERSION}-linux-${{ matrix.arch }}.tar.gz" -C "$stage" yoal-pool
           test "$(tar -tzf "../yoal-pool-${VERSION}-linux-${{ matrix.arch }}.tar.gz")" = yoal-pool
           ls -l ../yoal-pool-*.tar.gz
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: yoal-pool-${{ matrix.arch }}
           path: yoal-pool-*.tar.gz
@@ -457,20 +449,20 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Resolve image name
         run: echo "IMAGE=ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/yoal-cloud-shell" >> "$GITHUB_ENV"
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         env:
           # No build-record artifact on the run: the publish job downloads release artifacts only.
           DOCKER_BUILD_RECORD_UPLOAD: false
@@ -479,7 +471,10 @@ jobs:
           file: docker/cloud-shell/Dockerfile
           platforms: linux/${{ matrix.arch }}
           push: true
-          tags: ${{ env.IMAGE }}:${{ env.VERSION }}-linux-${{ matrix.arch }}
+          tags: |
+            ${{ env.IMAGE }}:${{ env.VERSION }}
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ env.VERSION }}-linux-${{ matrix.arch }}
           build-args: |
             YOAL_VERSION=${{ env.VERSION }}
             BUN_VERSION=${{ env.BUN_VERSION }}
@@ -491,50 +486,23 @@ jobs:
           cache-to: type=gha,mode=max,scope=cloud-shell-${{ matrix.arch }}
           provenance: false
 
-  cloud-shell-image-manifest:
-    name: Cloud shell image manifest
-    needs: [plan, cloud-shell-image]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    env:
-      VERSION: ${{ needs.plan.outputs.version }}
-    steps:
-      - name: Resolve image name
-        run: echo "IMAGE=ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/yoal-cloud-shell" >> "$GITHUB_ENV"
-
-      - uses: docker/setup-buildx-action@v3
-
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Publish the version and latest tags
-        run: |
-          docker buildx imagetools create \
-            --tag "$IMAGE:$VERSION" \
-            --tag "$IMAGE:latest" \
-            "$IMAGE:$VERSION-linux-amd64"
-
   publish:
     name: Sign and publish v${{ needs.plan.outputs.version }}
-    needs: [plan, ci-gate, build, pool, cloud-shell-image-manifest]
+    needs: [plan, ci-gate, build, pool, cloud-shell-image]
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: ./.github/actions/setup-bun
         with:
           bun-version: ${{ env.BUN_VERSION }}
+          install: 'false'
 
       # Only the release tarballs: docker/build-push-action also uploads `*.dockerbuild` build
       # records to the run, and downloading those failed v0.16.13's publish.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
           pattern: yoal-*

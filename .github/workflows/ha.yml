@@ -21,8 +21,18 @@ name: HA
 
 on:
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - 'research_notes/**'
+      - 'reports/**'
+      - '**/*.md'
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'research_notes/**'
+      - 'reports/**'
+      - '**/*.md'
   schedule:
     - cron: '17 2 * * 0' # weekly chaos (Sunday)
     - cron: '41 3 * * 6' # weekly soak (Saturday)
@@ -50,10 +60,13 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       ha: ${{ steps.filter.outputs.ha }}
+      sim: ${{ steps.filter.outputs.sim }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: VERSION
       - id: filter
         shell: bash
         run: |
@@ -66,45 +79,52 @@ jobs:
               base="${{ github.event.before }}"
               if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
                 echo "ha=true" >> "$GITHUB_OUTPUT"
+                echo "sim=true" >> "$GITHUB_OUTPUT"
                 exit 0
               fi ;;
             *)
               echo "ha=true" >> "$GITHUB_OUTPUT"
+              echo "sim=true" >> "$GITHUB_OUTPUT"
               exit 0 ;;
           esac
           git diff --name-only "$base" HEAD > /tmp/changed-files
-          if grep -Eq '^(apps/agent/|apps/helper/|apps/control-plane/src/lib/server/|packages/core/|packages/contracts/|packages/site-config/|scripts/install/|scripts/systemd/|tests/lab/|tests/ha/|\.github/workflows/ha\.yml)' /tmp/changed-files; then
+          if grep -Eq '^(apps/agent/|apps/helper/|apps/control-plane/src/lib/server/|packages/core/|packages/contracts/|packages/site-config/|scripts/install/|scripts/systemd/|tests/lab/|tests/ha/|\.github/workflows/ha\.yml|\.github/actions/setup-bun/)' /tmp/changed-files; then
             echo "ha=true" >> "$GITHUB_OUTPUT"
           else
             echo "ha=false" >> "$GITHUB_OUTPUT"
           fi
+          if [ "${{ github.event_name }}" != "pull_request" ] ||
+            grep -Eq '^(packages/core/|tests/ha/sim/|bun\.lock|package\.json|\.github/workflows/ha\.yml|\.github/actions/setup-bun/)' /tmp/changed-files; then
+            echo "sim=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "sim=false" >> "$GITHUB_OUTPUT"
+          fi
 
   ha-sim:
     name: ha-sim (deterministic simulation)
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    needs: changes
+    if: (github.event_name == 'pull_request' && needs.changes.outputs.sim == 'true') || github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: ./.github/actions/setup-bun
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
-      - run: bun install --frozen-lockfile
-      - name: Simulate the lease and failover state machines (seeded, 2000 runs)
-        run: bun tests/ha/sim/run.ts --runs 2000
-      - name: W9 control-plane and database-member model (Revision 1, 5000 runs)
-        run: bun tests/ha/sim/w9/run.ts --runs 5000
-      - name: W9 model unit tests
-        run: bun test tests/ha/sim/w9
-      - name: W11 automatic-failover and fence-notice model (Revision 4, 5000 runs)
-        run: bun tests/ha/sim/w11/run.ts --runs 5000
-      - name: W11 model unit tests
-        run: bun test tests/ha/sim/w11
+      - name: Run lease, W9 and W11 simulations in parallel
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun tests/ha/sim/run.ts --runs 2000 & p1=$!
+          bun tests/ha/sim/w9/run.ts --runs 5000 & p2=$!
+          bun tests/ha/sim/w11/run.ts --runs 5000 & p3=$!
+          rc=0
+          wait "$p1" || rc=1
+          wait "$p2" || rc=1
+          wait "$p3" || rc=1
+          exit "$rc"
+      - name: W9 and W11 model unit tests
+        run: bun test tests/ha/sim/w9 tests/ha/sim/w11
 
   ha-integration:
     name: ha-integration (nested-container lab)
@@ -116,15 +136,9 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: ./.github/actions/setup-bun
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
-      - run: bun install --frozen-lockfile
 
       - name: Host kernel modules the lab nodes use (they share the runner's kernel)
         run: |
@@ -218,10 +232,10 @@ jobs:
           - 'attachments|--feature ENDPOINTS_GATEWAY=1|attachments-three-nodes.ts --runtime container|invalid'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: ./.github/actions/setup-bun
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      - run: bun install --frozen-lockfile
+          cache: 'false'
       - name: lab up
         shell: bash
         run: |
@@ -268,10 +282,10 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: ./.github/actions/setup-bun
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      - run: bun install --frozen-lockfile
+          cache: 'false'
       - run: bun tests/lab/vm/lab-vm.ts up
       - run: bun tests/lab/vm/lab-vm.ts status
       - run: bun tests/lab/vm/lab-vm.ts fault lab-b partition --peers lab-a --duration 60
