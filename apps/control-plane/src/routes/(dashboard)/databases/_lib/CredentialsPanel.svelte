@@ -26,6 +26,7 @@
 	import Panel from '../../_lib/Panel.svelte';
 	import RowMenu from '../../_lib/RowMenu.svelte';
 	import CopyValue from '../../_lib/service/CopyValue.svelte';
+	import ConnectPanel from './ConnectPanel.svelte';
 	import { formatDate, formatDateTime } from '../../_lib/format.js';
 
 	/**
@@ -36,13 +37,16 @@
 		db,
 		credentials,
 		can,
-		fieldErrors = {}
+		fieldErrors = {},
+		onAttach
 	}: {
 		db: DatabaseView;
 		credentials: DatabaseCredentialView[];
 		/** From `databaseCan` (page data). */
 		can: { credentials: boolean; update: boolean };
 		fieldErrors?: Record<string, string>;
+		/** Opens the page's attach flow from the Connect tabs. */
+		onAttach?: () => void;
 	} = $props();
 
 	const ROLE_HINTS: Record<string, string> = {
@@ -175,6 +179,13 @@
 					</dd>
 				{/if}
 			</DetailList>
+			<ConnectPanel
+				class="mt-4"
+				engine={db.engine}
+				url={url.value}
+				username={revealed.username}
+				{onAttach}
+			/>
 			<p class="mt-2 text-xs text-muted-foreground">
 				This read was audited. Attached apps get the value as env; you rarely need to copy it.
 			</p>

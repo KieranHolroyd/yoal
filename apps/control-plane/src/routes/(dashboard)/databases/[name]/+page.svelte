@@ -61,6 +61,7 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import CodeBlock from '../../_lib/CodeBlock.svelte';
+	import ConnectPanel from '../_lib/ConnectPanel.svelte';
 	import EmptyState from '../../_lib/EmptyState.svelte';
 	import Panel from '../../_lib/Panel.svelte';
 	import RowMenu from '../../_lib/RowMenu.svelte';
@@ -738,10 +739,22 @@
 					<Notice tone="warning" title="TLS is not active" class="mt-4">{db.tls.error}</Notice>
 				{/if}
 
+				{#if credentials}
+					<ConnectPanel
+						class="mt-4"
+						engine={db.engine}
+						url={credentials.url}
+						poolerUrl={credentials.poolerUrl}
+						caPem={credentials.caPem}
+						username={credentials.username}
+						onAttach={canAttach ? openAttach : undefined}
+					/>
+				{/if}
+
 				{#if credentials && activeSnippet}
 					<div class="mt-4 space-y-2">
 						<div class="flex items-center justify-between gap-3">
-							<p class="text-sm font-medium">Connect from code</p>
+							<p class="text-sm font-medium">Frameworks and ORMs</p>
 							<NativeSelect.Root bind:value={snippet} size="sm" class="w-40" aria-label="Client">
 								{#each snippets as item (item.key)}
 									<NativeSelect.Option value={item.key}>{item.label}</NativeSelect.Option>
@@ -869,7 +882,13 @@
 		/>
 
 		{#if caps.namedCredentials}
-			<CredentialsPanel {db} credentials={data.credentials} {can} fieldErrors={errors} />
+			<CredentialsPanel
+				{db}
+				credentials={data.credentials}
+				{can}
+				fieldErrors={errors}
+				onAttach={canAttach ? openAttach : undefined}
+			/>
 		{/if}
 	{:else if shown === 'replicas'}
 		<!-- Replicas ------------------------------------------------------------------------------ -->
