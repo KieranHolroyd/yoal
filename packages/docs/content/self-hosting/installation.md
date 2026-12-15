@@ -3,14 +3,14 @@ title: Installation
 description: Install Yoal on one Debian or Ubuntu server, plan the DNS and Cloudflare token it needs, and see what the installer changes.
 ---
 
-This page covers installing Yoal on a single Linux server: the requirements, the DNS records and Cloudflare token needed for HTTPS, every installer flag, what the installer does and where it puts things, and how to re-run or remove it. When the installer finishes, you create the owner account in the setup wizard, then continue with [configuration](/self-hosting/configuration).
+This page covers installing Yoal on a single Linux server. If you are still deciding between a server with a domain, a server reached by its IP address and the Terraform modules, start with [choose your setup](/getting-started/choose-your-setup). This page covers the requirements, the DNS records and Cloudflare token needed for HTTPS, every installer flag, what the installer does and where it puts things, and how to re-run or remove it. When the installer finishes, you create the owner account in the setup wizard, then continue with [configuration](/self-hosting/configuration).
 
 ## Requirements
 
 ### Server
 
 - **Operating system:** Debian or Ubuntu, with systemd and `apt-get`. The installer checks the distribution but not the version; the documented releases are Debian 13 and Ubuntu 24.04 or later. Other distributions stop at preflight unless you set `YOAL_FORCE_OS=1` to bypass the check.
-- **Architecture:** x86_64 or arm64.
+- **Architecture:** x86_64 (amd64) only. Releases are built for linux/amd64, so the bootstrap refuses an arm64 host before it downloads anything.
 - **Access:** root, or `sudo`.
 - **Ports:** 80 and 443 must be free. Caddy serves all web traffic on them.
 - **Disk:** at least 2 GB free on `/`. The installer checks this and refuses to continue below it.
@@ -97,9 +97,37 @@ Give the token to Yoal in one of two ways:
 
 Without a token, the wildcard certificate for sites cannot be issued.
 
+## Check the server first
+
+`--check` verifies the prerequisites and changes nothing. It downloads nothing, installs no packages and writes no files:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/KieranHolroyd/yoal/main/install.sh | sudo sh -s -- --check
+```
+
+It runs every check, even after one fails, and prints one line for each:
+
+| Check | Fails when |
+|---|---|
+| `os` | The host is not Linux. |
+| `arch` | The CPU is not x86_64. |
+| `root` | It is not running as root. |
+| `distro` | The distribution is not Debian or Ubuntu, unless `YOAL_FORCE_OS=1`. Debian before 13 and Ubuntu before 24.04 are a warning. |
+| `systemd` | systemd is not running. |
+| `apt` | There is no `apt-get`, unless you pass `--skip-deps`. |
+| `tools` | `curl`, `tar` or an unzip tool is missing and there is no `apt-get` to install it. With `apt-get`, it is a warning. |
+| `disk` | Less than 2 GB is free on `/`. |
+| `memory` | Never. Less than about 2 GB of RAM is a warning. |
+| `ports` | Something other than Caddy listens on port 80 or 443. Without `ss`, it is a warning. |
+| `network` | `api.github.com` cannot be reached, or, on the stable channel, no stable release exists. |
+
+The command exits with `0` when nothing failed, and warnings are allowed. It exits with `1` when any check failed. To skip checks, list them in `YOAL_CHECK_SKIP`, for example `YOAL_CHECK_SKIP=network,ports`.
+
+Domains, DNS records and the Cloudflare token are checked by the installer's own preflight, after Bun and the source are downloaded. If you already have both, set `YOAL_SOURCE_DIR` to the source checkout and `--check` runs those checks as well, still without changing anything. Otherwise, `--dry-run` shows the full plan.
+
 ## Run the installer
 
-The one-line bootstrap downloads Bun and the Yoal source, then runs the installer:
+The bootstrap first checks the operating system, the architecture and that it runs as root. Only then does it install any missing `curl`, `tar` or `unzip` and download Bun and the Yoal source. Then it runs the installer:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/KieranHolroyd/yoal/main/install.sh | sudo sh
@@ -147,6 +175,7 @@ These flags are passed to the installer. Each one is also available as an enviro
 |---|---|---|
 | `--yes` | Non-interactive. Required values must come from flags or the environment. | `YOAL_YES=1` |
 | `--dry-run` | Print the plan and change nothing on the host. The bootstrap still downloads Bun and the source first. | none |
+| `--check` | Verify the prerequisites and change nothing, then exit. See [check the server first](#check-the-server-first). | none |
 | `--upgrade` | Reuse `/etc/yoal` and data, build a new release and activate it. Skips the prompts and the DNS check. | none |
 | `--uninstall` | Stop and remove the Yoal units and commands. Keeps data and configuration. | none |
 | `--purge` | With `--uninstall`, also delete `/opt/yoal`, `/var/lib/yoal` and `/etc/yoal`. | none |
@@ -197,8 +226,9 @@ The bootstrap script (`install.sh`) reads these environment variables itself:
 | `YOAL_REF` | newest stable tag, or `main` on canary | Git ref, tag or branch to install. |
 | `YOAL_REPO` | `KieranHolroyd/yoal` | GitHub repository to download. |
 | `YOAL_GITHUB_TOKEN` | none | Token for a private repository. |
-| `YOAL_BUN_VERSION` | `1.4.0` | Bun version the installer uses. |
+| `YOAL_BUN_VERSION` | `1.4.4` | Bun version the installer uses. |
 | `YOAL_SOURCE_DIR` | none | Use an existing checkout instead of downloading. It must contain `scripts/install/main.ts`. |
+| `YOAL_CHECK_SKIP` | none | With `--check`, a comma-separated list of checks to skip, such as `systemd,network`. |
 
 ## What the installer does
 
@@ -276,13 +306,22 @@ sudo yoal-recovery-kit export --include-env
 
 A fresh install has no users. The setup wizard is the only way to create the first owner, and it runs once.
 
-1. Open the setup link the installer printed, `https://<platform domain>/setup?token=…`. If you lost it, run `sudo cat /etc/yoal/setup-token`, or `journalctl -u yoal-control-plane | grep setup`.
+1. Open the setup link the installer printed, `https://<platform domain>/setup?token=…`. If you lost it, run `sudo cat /etc/yoal/setup-token` and open `/setup?token=<token>` on the platform domain. If that file is missing or unreadable, the control plane keeps its own token in `/var/lib/yoal/data/setup-token`. The installer prints whichever file holds the token. As a last resort, the control plane logs the full link on every start until an owner exists: `journalctl -u yoal-control-plane | grep setup`.
 2. **Check** lists the install's state: HTTPS, passkey support, email, storage and enrolled nodes. Warnings don't block setup.
 3. **Account** takes your name, email, a password of at least 12 characters and the organisation name. It creates the owner and signs you in.
 4. **Secure** adds a second factor. Owners need a passkey or an authenticator app. An authenticator is used when passkeys won't work, for example on plain HTTP or an IP address.
 5. **Finish** lets you add a backup factor, then links to email, backups, members and API keys.
 
 Open the wizard on the platform domain. Sign-in cookies and passkeys are bound to that origin, so `/setup` opened on the server's IP shows a link to the right address. Once an owner exists, `/setup` redirects to sign-in. See [sign-in and two-factor authentication](/accounts/sign-in-and-2fa).
+
+Then sign the `yoal` CLI in from your own machine. It opens the browser so you can approve it:
+
+```sh
+npm install -g @yoal/cli
+yoal login --url https://control.example.com
+```
+
+The [quickstart](/getting-started/quickstart#5-deploy-a-folder) continues from here with a first deploy.
 
 ## Optional runtimes
 

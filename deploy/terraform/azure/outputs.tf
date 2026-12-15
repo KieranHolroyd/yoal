@@ -67,3 +67,31 @@ output "identities" {
     arbiter = azurerm_user_assigned_identity.arbiter.client_id
   }
 }
+
+# D323: the apply output says what happens next, because the first machine does nothing visible
+# until the Cloudflare token is in Key Vault (or on the machine).
+output "provision_log_command" {
+  description = "Follow the first machine's install (cloud-init writes it to /var/log/yoal-provision.log). Needs admin_cidrs."
+  value = (
+    length(var.admin_cidrs) == 0
+    ? "SSH is closed (admin_cidrs is empty): add your address to admin_cidrs and apply again to follow /var/log/yoal-provision.log"
+    : "ssh -p ${2200 + local.ssh_index[var.first_node]} ${var.admin_username}@${azurerm_public_ip.lb.ip_address} sudo tail -f /var/log/yoal-provision.log"
+  )
+}
+
+output "next_steps" {
+  description = "What the first machine is waiting for, and how to give it."
+  value = var.key_vault ? join("\n", [
+    "The first machine (${var.first_node}) installs Yoal only after it can read the Cloudflare DNS-01 token from Key Vault.",
+    "It polls for up to ${var.token_wait_minutes} minutes from boot, then gives up (rerun sudo /usr/local/sbin/yoal-provision-first once the secret is set). Set it now:",
+    "  az keyvault secret set --id \"${azurerm_key_vault.yoal[0].vault_uri}secrets/cloudflare-dns-token\" --file cloudflare.token",
+    "Point ${var.platform_host}, ${var.content_domain} and *.${var.content_domain} at ${azurerm_public_ip.lb.ip_address}, then follow the install with the provision_log_command output.",
+    "When it finishes, open https://${var.platform_host}/setup (setup token: sudo cat /etc/yoal/setup-token on the first machine).",
+    ]) : join("\n", [
+    "The first machine (${var.first_node}) installs Yoal only after the Cloudflare DNS-01 token is in /etc/caddy/cloudflare.token.",
+    "It waits up to ${var.token_wait_minutes} minutes from boot, then gives up (rerun sudo /usr/local/sbin/yoal-provision-first once the token is there).",
+    "Copy it over SSH (see the ssh output), for example: ssh -p <port> ${var.admin_username}@${azurerm_public_ip.lb.ip_address} 'sudo install -m 600 /dev/stdin /etc/caddy/cloudflare.token' < cloudflare.token",
+    "Point ${var.platform_host}, ${var.content_domain} and *.${var.content_domain} at ${azurerm_public_ip.lb.ip_address}, then follow the install with the provision_log_command output.",
+    "When it finishes, open https://${var.platform_host}/setup (setup token: sudo cat /etc/yoal/setup-token on the first machine).",
+  ])
+}

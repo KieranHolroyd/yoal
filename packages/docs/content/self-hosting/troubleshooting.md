@@ -30,6 +30,33 @@ flowchart TD
   Q -->|"MCP client cannot connect"| MC["Section: An MCP client can't connect or authorise"]
 ```
 
+## The installer stops with "no stable release found"
+
+The bootstrap stops before it downloads anything with:
+
+```text
+Yoal bootstrap: no stable release of KieranHolroyd/yoal found; pass --canary to install main, or set YOAL_REF
+```
+
+By default, `install.sh` installs the newest stable release: the GitHub release marked **Latest**. It asks the GitHub API for that release, and this error means the answer had no tag. Run the same request on the server to see why:
+
+```sh
+curl -sS -H 'Accept: application/vnd.github+json' \
+  https://api.github.com/repos/KieranHolroyd/yoal/releases/latest | head -n 20
+```
+
+- **`"message": "API rate limit exceeded"`**: GitHub allows 60 unauthenticated API requests an hour from one address, and cloud servers often share addresses. Wait an hour, or set `YOAL_GITHUB_TOKEN` to a GitHub token (read access to public repositories is enough).
+- **`"message": "Not Found"`**: the repository has no release marked Latest, which happens when every release is still a prerelease, or the repository is private, or `YOAL_REPO` names a fork without releases. Install a known tag with `YOAL_REF`, set `YOAL_GITHUB_TOKEN` for a private repository, or pass `--canary` to install the head of `main` and follow the canary channel.
+- **No answer, or a TLS error**: the server cannot reach `api.github.com`. Check its outbound HTTPS, DNS and any proxy. The installer needs GitHub for the Bun release and the source as well.
+
+For example, to install a specific release:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/KieranHolroyd/yoal/main/install.sh | sudo env YOAL_REF=v1.2.3 sh
+```
+
+`install.sh --check` runs the same lookup without installing anything, and reports it as the `network` check. See [check the server first](/self-hosting/installation#check-the-server-first).
+
 ## Control plane won't start or /readyz is failing
 
 The control plane is the `yoal-control-plane` unit. It reads `/etc/yoal/yoal.env` and receives

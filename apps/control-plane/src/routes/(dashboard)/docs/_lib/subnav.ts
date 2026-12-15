@@ -46,6 +46,7 @@ export const DOCS_SUBNAV_KEY = 'docs';
 /** Per-page icons, so the collapsed (icon-only) sidebar stays readable. */
 const PAGE_ICONS: Record<string, SubnavIcon> = {
 	'getting-started/introduction': SparklesIcon,
+	'getting-started/choose-your-setup': ServerIcon,
 	'getting-started/quickstart': ZapIcon,
 	'getting-started/concepts': LightbulbIcon,
 	'deploying/static-sites': GlobeIcon,

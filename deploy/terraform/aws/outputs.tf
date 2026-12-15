@@ -39,3 +39,23 @@ output "bucket" {
   description = "Platform object store and arbiter bucket. The arbiter writes under yoal/ha/."
   value       = aws_s3_bucket.platform.bucket
 }
+
+# D323: the apply output says what happens next, because the first machine does nothing visible
+# until the Cloudflare token is on it.
+output "provision_log_command" {
+  description = "Follow the first machine's install (cloud-init writes it to /var/log/yoal-provision.log)."
+  value       = "ssh admin@${aws_instance.first.public_ip} sudo tail -f /var/log/yoal-provision.log"
+}
+
+output "next_steps" {
+  description = "What the first machine is waiting for, and how to give it."
+  value       = <<-EOT
+    The first machine (${var.first_node}) installs Yoal only after the Cloudflare DNS-01 token is in
+    /etc/caddy/cloudflare.token. It waits up to ${var.token_wait_minutes} minutes from boot, then gives up
+    (rerun sudo /usr/local/sbin/yoal-provision-first once the token is there). Copy it now:
+      ssh admin@${aws_instance.first.public_ip} 'sudo install -m 600 /dev/stdin /etc/caddy/cloudflare.token' < cloudflare.token
+    Point ${var.platform_host}, ${var.content_domain} and *.${var.content_domain} at ${aws_lb.yoal.dns_name}, then follow the install:
+      ssh admin@${aws_instance.first.public_ip} sudo tail -f /var/log/yoal-provision.log
+    When it finishes, open https://${var.platform_host}/setup (token: ssh admin@${aws_instance.first.public_ip} sudo cat /etc/yoal/setup-token).
+  EOT
+}

@@ -32,6 +32,7 @@
   <a href="#security-model">Security</a> ·
   <a href="#development">Development</a> ·
   <a href="#roadmap">Roadmap</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
   <a href="#license">License</a>
 </p>
 
@@ -86,9 +87,16 @@
 
 ## Quick start
 
+Not sure which setup fits? [Choose your setup](packages/docs/content/getting-started/choose-your-setup.md)
+compares a server with a domain, a server reached by its IP address and the Terraform modules in
+[`deploy/`](deploy/README.md), with the installer flags for each. Runnable apps for each runtime are in
+[`examples/`](examples/README.md).
+
 ### 1. Install the platform on a server
 
-On Debian or Ubuntu with Caddy installed:
+You need a Debian or Ubuntu server on x86_64 and root access. The installer installs everything
+else itself, including Caddy and Podman. To check the server first without changing anything, add
+`--check` (`… | sudo sh -s -- --check`).
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/KieranHolroyd/yoal/main/install.sh | sudo sh
@@ -112,12 +120,23 @@ update, or `--help` for every option.
 The full runbook (host layout, environment, backups, restore, key rotation) is in
 [`docs/OPS.md`](docs/OPS.md).
 
-### 2. Deploy from your terminal
+### 2. Create the owner account and sign in
+
+The installer ends by printing a one-time setup link, `https://control.example.com/setup?token=…`.
+
+1. Open it and create the owner account: your name, email, a password and a passkey or
+   authenticator app. Lost the link? Run `sudo cat /etc/yoal/setup-token` on the server and open
+   `/setup?token=<token>`.
+2. Sign the CLI in from your own machine. It opens your browser so you can approve it:
 
 ```sh
-npm install -g @yoal/cli                    # or: bun add -g / npx @yoal/cli
+npm install -g @yoal/cli                        # or: bun add -g / npx @yoal/cli
+yoal login --url https://control.example.com    # or http://<server-ip> without a domain
+```
 
-yoal login --url https://control.example.com    # approve the CLI in your browser
+### 3. Deploy from your terminal
+
+```sh
 yoal deploy ./dist                              # zip, upload, promote
 # Functions: a project with wrangler.jsonc is bundled by Yoal's own pinned bundler
 yoal deploy .                                   # no Wrangler install needed to deploy
@@ -129,7 +148,7 @@ yoal rollback my-site                           # production back one deployment
 For CI, skip the browser and use an API key: `YOAL_URL=… YOAL_TOKEN=yoal_… yoal deploy ./dist --json`.
 See the [CLI README](apps/cli/README.md) for every command, profiles and JSON output.
 
-### 3. Connect your agent
+### 4. Connect your agent
 
 Point any MCP client that supports remote servers at `https://control.example.com/mcp`. For example,
 in Claude Code:
@@ -337,7 +356,8 @@ domains and the agent's activation protocol.
 ### Versioning
 
 `VERSION` holds the platform version. A pre-commit hook bumps the patch number, and minor or major
-releases use `bun run version:minor` / `bun run version:major`.
+releases use `bun run version:minor` / `bun run version:major`. [`CHANGELOG.md`](CHANGELOG.md) is
+generated from the release tags and the commits between them: `bun run changelog` rewrites it.
 
 ### Secret scanning
 
