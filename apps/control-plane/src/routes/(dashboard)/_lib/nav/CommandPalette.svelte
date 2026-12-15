@@ -359,9 +359,14 @@
 	/** Headings and rows, each row numbered in the order the arrow keys walk them. */
 	const groups = $derived.by(() => {
 		if (!palette.open) return [];
+		// Where you already are is not somewhere to jump to: "Recent" starts at the page before.
+		const here = destinationForPath(page.url.pathname, index)?.id;
 		const found = trimmed
 			? groupEntries(searchPalette(index, trimmed))
-			: emptyState(index, currentRecents(recents, index, resourcesWhole));
+			: emptyState(
+					index,
+					currentRecents(recents, index, resourcesWhole).filter((entry) => entry.id !== here)
+				);
 		let at = 0;
 		return found.map((group) => ({
 			heading: group.heading,
@@ -497,6 +502,12 @@
 		}
 	}
 
+	/** Under the heading "Platform", "Platform · Fleet" says only "Fleet": the heading said the rest. */
+	function contextUnder(context: string, heading: string): string {
+		const prefix = `${heading} · `;
+		return context.startsWith(prefix) ? context.slice(prefix.length) : context;
+	}
+
 	function onInput() {
 		active = 0;
 		if (list) list.scrollTop = 0;
@@ -570,7 +581,7 @@
 				class="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2"
 			>
 				{#each groups as group, g (group.heading)}
-					<div role="group" aria-labelledby="{uid}-group-{g}">
+					<div role="group" aria-labelledby="{uid}-group-{g}" class="not-first:mt-1.5">
 						<div
 							id="{uid}-group-{g}"
 							class="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground"
@@ -603,7 +614,7 @@
 								<!-- The heading already says "Go to" or "Actions"; under "Recent" every row says where it leads. -->
 								{#if row.entry.context && row.entry.context !== group.heading}
 									<span class="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">
-										{row.entry.context}
+										{contextUnder(row.entry.context, group.heading)}
 									</span>
 								{/if}
 							</a>

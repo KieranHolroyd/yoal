@@ -1,3 +1,4 @@
+import { resolve } from '$app/paths';
 import type { Subnav, RouteUrl } from '#lib/nav/subnav.js';
 import { aiSubnav } from '../ai/_lib/subnav.js';
 import { alertsSubnav } from '../alerts/_lib/subnav.js';
@@ -28,6 +29,22 @@ export function subnavFor(
 	 * nothing about which sections of an area the viewer may open.
 	 */
 	layout: Record<string, unknown> = data
+): Subnav | null {
+	const nav = paneFor(routeId, data, url, layout);
+	const org = (layout.org as { name?: string } | undefined)?.name;
+	// A pane whose way back is the organisation's home names the organisation, as the breadcrumbs
+	// do. "Overview" there read as a second copy of the pane's own first entry (Platform, Alerts).
+	if (nav && org && nav.back.href === resolve('/(dashboard)/overview')) {
+		return { ...nav, back: { ...nav.back, label: org } };
+	}
+	return nav;
+}
+
+function paneFor(
+	routeId: string | null,
+	data: Record<string, unknown>,
+	url: RouteUrl,
+	layout: Record<string, unknown>
 ): Subnav | null {
 	if (!routeId) return null;
 	const has = (...keys: string[]) => keys.every((key) => data[key] != null);

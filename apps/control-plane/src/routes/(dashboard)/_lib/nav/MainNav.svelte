@@ -3,6 +3,7 @@
 	import { resolve } from '$app/paths';
 	import PinOffIcon from '@lucide/svelte/icons/pin-off';
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
+	import { GROUP, GROUP_LABEL, ROW } from '#lib/nav/rhythm.js';
 	import { mainNavItemActive, type MainNavGroup, type MainNavItem } from './main-nav.js';
 	import { usePins, type PinnedRow } from './pins.svelte.js';
 
@@ -15,17 +16,15 @@
 	}
 
 	/**
-	 * The main navigation: its groups, the viewer's pins under Overview, then Settings and Docs at
-	 * the bottom.
+	 * The main navigation: its groups, with the viewer's pins under Overview. Settings and Docs are
+	 * not here: the dashboard layout keeps them in the sidebar's footer, where they never scroll.
 	 */
 	let {
 		groups,
-		footer,
 		pathname,
 		badges = {}
 	}: {
 		groups: MainNavGroup[];
-		footer: MainNavItem[];
 		pathname: string;
 		/** Keyed by `MainNavItem.id`. */
 		badges?: Record<string, MainNavBadge | undefined>;
@@ -63,7 +62,8 @@
 		<Sidebar.MenuButton
 			isActive={active}
 			tooltipContent={item.label}
-			class="data-active:[&_svg]:text-brand"
+			size="sm"
+			class="{ROW} data-active:[&_svg]:text-brand"
 		>
 			{#snippet child({ props })}
 				<a
@@ -90,8 +90,8 @@
 
 {#snippet pinnedGroup()}
 	{#if pins && pinned.length > 0}
-		<Sidebar.Group>
-			<Sidebar.GroupLabel>Pinned</Sidebar.GroupLabel>
+		<Sidebar.Group class={GROUP}>
+			<Sidebar.GroupLabel class={GROUP_LABEL}>Pinned</Sidebar.GroupLabel>
 			<Sidebar.Menu>
 				{#each pinned as row (row.key)}
 					{@const active = pins.isActive(row, pathname)}
@@ -99,7 +99,8 @@
 						<Sidebar.MenuButton
 							isActive={active}
 							tooltipContent={row.label}
-							class="data-active:[&_svg]:text-brand"
+							size="sm"
+							class="{ROW} data-active:[&_svg]:text-brand"
 						>
 							{#snippet child({ props })}
 								<!-- eslint-disable svelte/no-navigation-without-resolve -- a section's href is a resolve() path; a resource's was one when pinned and is checked to be a path on this origin -->
@@ -132,9 +133,9 @@
 {/if}
 
 {#each groups as group, index (group.id)}
-	<Sidebar.Group>
+	<Sidebar.Group class={GROUP}>
 		{#if group.label}
-			<Sidebar.GroupLabel>{group.label}</Sidebar.GroupLabel>
+			<Sidebar.GroupLabel class={GROUP_LABEL}>{group.label}</Sidebar.GroupLabel>
 		{/if}
 		<Sidebar.Menu>
 			{#each group.items as item (item.id)}
@@ -146,13 +147,3 @@
 		{@render pinnedGroup()}
 	{/if}
 {/each}
-
-{#if footer.length > 0}
-	<Sidebar.Group class="mt-auto">
-		<Sidebar.Menu>
-			{#each footer as item (item.id)}
-				{@render entry(item)}
-			{/each}
-		</Sidebar.Menu>
-	</Sidebar.Group>
-{/if}

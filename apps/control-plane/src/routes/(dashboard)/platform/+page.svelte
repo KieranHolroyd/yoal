@@ -15,7 +15,6 @@
 	import { areaOf, section, sectionForPath, type SectionId } from '../settings/_lib/sections.js';
 	import { areaSections } from '../settings/_lib/subnav.js';
 	import { profileLabel } from '../settings/high-availability/_lib/ha-setup.js';
-	import AreaHeader from './_lib/AreaHeader.svelte';
 	import {
 		backupsCard,
 		haCard,
@@ -165,123 +164,121 @@
 	<title>Overview · Platform · Yoal</title>
 </svelte:head>
 
-<div class="space-y-6 lg:space-y-8">
-	<AreaHeader area="platform" {data} />
+<!-- One heading, like every section page: the install's name above, what the page shows below. -->
+<div class="w-full max-w-5xl min-w-0 space-y-6">
+	<SettingsHeader
+		id="platform-overview"
+		eyebrow={data.platform.hostname}
+		title="Platform"
+		description="This Yoal install at a glance: machines, updates, high availability and backups, and what needs doing next."
+	/>
 
-	<div class="w-full max-w-5xl min-w-0 space-y-6">
-		<SettingsHeader id="platform-overview" />
-
-		<!-- Health first: problems and pending work, or a plain line saying there are none. -->
-		{#if attention.length === 0}
-			<div
-				class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-4 py-3 text-sm {checking
-					? 'bg-muted/30'
-					: 'border-success/25 bg-success/5'}"
-				role="status"
-			>
-				{#if checking}
-					<LoaderCircleIcon class="size-4 shrink-0 animate-spin text-muted-foreground" />
-					<span class="font-medium">Nothing so far</span>
-					<span class="text-muted-foreground">Some checks are still running…</span>
-				{:else}
-					<CircleCheckIcon class="size-4 shrink-0 text-success" />
-					<span class="font-medium">Nothing needs attention</span>
-					<span class="text-muted-foreground">
-						No problem or pending work was found in anything you can see here.
-					</span>
-				{/if}
-			</div>
-		{:else}
-			<Panel
-				title="Needs attention"
-				icon={problems > 0 ? TriangleAlertIcon : InfoIcon}
-				count={attention.length}
-				description={problems > 0
-					? 'Problems first. Each one opens the section that fixes it.'
-					: 'Nothing is broken; these are waiting on you.'}
-				flush
-			>
-				<ul class="divide-y">
-					{#each attention as item (item.id)}
-						{@const look = toneLook[item.tone]}
-						<li>
-							<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved from the section registry, plus a query -->
-							<a
-								href={link(item.section, item.query)}
-								class="group flex items-start gap-3 px-4 py-3 transition-colors hover:bg-muted/50"
-							>
-								<look.icon class="mt-0.5 size-4 shrink-0 {look.class}" aria-label={look.label} />
-								<span class="min-w-0 flex-1">
-									<span class="block text-sm font-medium">{item.title}</span>
-									{#if item.detail}
-										<span class="line-clamp-2 text-sm text-pretty text-muted-foreground">
-											{item.detail}
-										</span>
-									{/if}
-								</span>
-								<span class="hidden shrink-0 text-xs text-muted-foreground sm:block">
-									{section(item.section).label}
-								</span>
-								<ChevronRightIcon
-									class="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
-								/>
-							</a>
-							<!-- eslint-enable svelte/no-navigation-without-resolve -->
-						</li>
-					{/each}
-					{#if checking}
-						<li class="flex items-center gap-3 px-4 py-2.5 text-xs text-muted-foreground">
-							<LoaderCircleIcon class="size-4 shrink-0 animate-spin" />
-							Some checks are still running…
-						</li>
-					{/if}
-				</ul>
-			</Panel>
-		{/if}
-
-		<!-- One card per subsystem this viewer may open. -->
-		<section aria-labelledby="platform-subsystems" class="space-y-3">
-			<h3 id="platform-subsystems" class="text-sm font-medium text-muted-foreground">
-				At a glance
-			</h3>
-			<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-				{#each cards as card (card.entry.id)}
-					<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved from the section registry -->
-					<a
-						href={link(card.entry.id)}
-						class="group rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-						data-yoal-target={`platform.card.${card.entry.id}`}
-					>
-						<Card.Root class="h-full gap-3 transition-colors group-hover:bg-muted/40">
-							<Card.Header>
-								<Card.Title class="flex items-center gap-2">
-									<card.entry.icon class="size-4 text-muted-foreground" />
-									{card.entry.label}
-								</Card.Title>
-								<Card.Action>
-									<StatusBadge status={card.state.label} tone={card.state.tone} />
-								</Card.Action>
-							</Card.Header>
-							<Card.Content class="flex-1 space-y-1">
-								{#each card.state.lines as line, index (index)}
-									<p class="text-sm text-pretty {index === 0 ? '' : 'text-muted-foreground'}">
-										{line}
-									</p>
-								{/each}
-							</Card.Content>
-							<Card.Content
-								class="flex items-center gap-1 text-xs font-medium text-muted-foreground group-hover:text-foreground"
-							>
-								Open {card.entry.label}
-								<ChevronRightIcon
-									class="size-3.5 transition-transform group-hover:translate-x-0.5"
-								/>
-							</Card.Content>
-						</Card.Root>
-					</a>
-					<!-- eslint-enable svelte/no-navigation-without-resolve -->
+	<!-- Health first: problems and pending work, or a plain line saying there are none. -->
+	{#if attention.length === 0}
+		<div
+			class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-4 py-3 text-sm {checking
+				? 'bg-muted/30'
+				: 'border-success/25 bg-success/5'}"
+			role="status"
+		>
+			{#if checking}
+				<LoaderCircleIcon class="size-4 shrink-0 animate-spin text-muted-foreground" />
+				<span class="font-medium">Nothing so far</span>
+				<span class="text-muted-foreground">Some checks are still running…</span>
+			{:else}
+				<CircleCheckIcon class="size-4 shrink-0 text-success" />
+				<span class="font-medium">Nothing needs attention</span>
+				<span class="text-muted-foreground">
+					No problem or pending work was found in anything you can see here.
+				</span>
+			{/if}
+		</div>
+	{:else}
+		<Panel
+			title="Needs attention"
+			icon={problems > 0 ? TriangleAlertIcon : InfoIcon}
+			count={attention.length}
+			description={problems > 0
+				? 'Problems first. Each one opens the section that fixes it.'
+				: 'Nothing is broken; these are waiting on you.'}
+			flush
+		>
+			<ul class="divide-y">
+				{#each attention as item (item.id)}
+					{@const look = toneLook[item.tone]}
+					<li>
+						<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved from the section registry, plus a query -->
+						<a
+							href={link(item.section, item.query)}
+							class="group flex items-start gap-3 px-4 py-3 transition-colors hover:bg-muted/50"
+						>
+							<look.icon class="mt-0.5 size-4 shrink-0 {look.class}" aria-label={look.label} />
+							<span class="min-w-0 flex-1">
+								<span class="block text-sm font-medium">{item.title}</span>
+								{#if item.detail}
+									<span class="line-clamp-2 text-sm text-pretty text-muted-foreground">
+										{item.detail}
+									</span>
+								{/if}
+							</span>
+							<span class="hidden shrink-0 text-xs text-muted-foreground sm:block">
+								{section(item.section).label}
+							</span>
+							<ChevronRightIcon
+								class="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+							/>
+						</a>
+						<!-- eslint-enable svelte/no-navigation-without-resolve -->
+					</li>
 				{/each}
-			</div>
-		</section>
-	</div>
+				{#if checking}
+					<li class="flex items-center gap-3 px-4 py-2.5 text-xs text-muted-foreground">
+						<LoaderCircleIcon class="size-4 shrink-0 animate-spin" />
+						Some checks are still running…
+					</li>
+				{/if}
+			</ul>
+		</Panel>
+	{/if}
+
+	<!-- One card per subsystem this viewer may open. -->
+	<section aria-labelledby="platform-subsystems" class="space-y-3">
+		<h3 id="platform-subsystems" class="text-sm font-medium text-muted-foreground">At a glance</h3>
+		<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+			{#each cards as card (card.entry.id)}
+				<!-- eslint-disable svelte/no-navigation-without-resolve -- resolved from the section registry -->
+				<a
+					href={link(card.entry.id)}
+					class="group rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+					data-yoal-target={`platform.card.${card.entry.id}`}
+				>
+					<Card.Root class="h-full gap-3 transition-colors group-hover:bg-muted/40">
+						<Card.Header>
+							<Card.Title class="flex items-center gap-2">
+								<card.entry.icon class="size-4 text-muted-foreground" />
+								{card.entry.label}
+							</Card.Title>
+							<Card.Action>
+								<StatusBadge status={card.state.label} tone={card.state.tone} />
+							</Card.Action>
+						</Card.Header>
+						<Card.Content class="flex-1 space-y-1">
+							{#each card.state.lines as line, index (index)}
+								<p class="text-sm text-pretty {index === 0 ? '' : 'text-muted-foreground'}">
+									{line}
+								</p>
+							{/each}
+						</Card.Content>
+						<Card.Content
+							class="flex items-center gap-1 text-xs font-medium text-muted-foreground group-hover:text-foreground"
+						>
+							Open {card.entry.label}
+							<ChevronRightIcon class="size-3.5 transition-transform group-hover:translate-x-0.5" />
+						</Card.Content>
+					</Card.Root>
+				</a>
+				<!-- eslint-enable svelte/no-navigation-without-resolve -->
+			{/each}
+		</div>
+	</section>
 </div>

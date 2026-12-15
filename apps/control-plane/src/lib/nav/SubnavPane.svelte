@@ -21,6 +21,7 @@
 	import { mergeProps } from 'bits-ui';
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
 	import { useSidebar } from '#lib/components/ui/sidebar/context.svelte.js';
+	import { GROUP, GROUP_LABEL, ROW } from './rhythm.js';
 	import type { Subnav } from './subnav.js';
 
 	/** One area's sections, drawn in the dashboard sidebar in place of the main navigation. */
@@ -61,7 +62,11 @@
 <Sidebar.Group class="pb-1">
 	<Sidebar.Menu>
 		<Sidebar.MenuItem>
-			<Sidebar.MenuButton tooltipContent={nav.back.label} class="text-muted-foreground">
+			<Sidebar.MenuButton
+				tooltipContent={nav.back.label}
+				size="sm"
+				class="{ROW} text-muted-foreground"
+			>
 				{#snippet child({ props })}
 					<a href={backHref} data-yoal-target="subnav.back" {...props}>
 						<ArrowLeftIcon />
@@ -107,9 +112,9 @@
 </Sidebar.Group>
 
 {#each nav.groups as group (group.id)}
-	<Sidebar.Group>
+	<Sidebar.Group class={GROUP}>
 		{#if group.label}
-			<Sidebar.GroupLabel class="gap-1.5">
+			<Sidebar.GroupLabel class="{GROUP_LABEL} gap-1.5">
 				{group.label}
 				{#if group.note}
 					<span class="truncate font-normal opacity-70">· {group.note}</span>
@@ -124,7 +129,8 @@
 					<Sidebar.MenuButton
 						isActive={current}
 						tooltipContent={item.label}
-						class="data-active:[&_svg]:text-brand"
+						size="sm"
+						class="{ROW} data-active:[&_svg]:text-brand"
 					>
 						{#snippet child({ props })}
 							<a

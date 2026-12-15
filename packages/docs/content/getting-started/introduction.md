@@ -89,10 +89,10 @@ they are for:
 | **Observe** | Logs, Alerts, Errors, Dashboards, and Activity with the tabs **Jobs** and **Audit log** |
 | **Platform** | Nodes, Updates, High availability, Platform overview |
 
-**Settings** and **Docs** are at the bottom. You see only the pages your role and the install's
-features allow, so your sidebar may be shorter. Opening an area such as a project, a database,
-Settings or Platform replaces the sidebar with that area's own sections; the link at the top goes
-back.
+**Settings** and **Docs** are fixed at the bottom of the sidebar, in every area. You see only the
+pages your role and the install's features allow, so your sidebar may be shorter. Opening an area
+such as a project, a database, Settings or Platform replaces the sidebar with that area's own
+sections; the link at the top goes back.
 
 ### Settings and Platform
 

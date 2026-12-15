@@ -62,12 +62,27 @@ button, then the groups.
 | Delivery        | Deployments, Pipelines, Registry                                   |
 | Observe         | Logs, Alerts, Errors, Dashboards, Activity (tabs: Jobs, Audit log) |
 | Platform        | Nodes, Updates, High availability, Platform overview               |
-| (bottom)        | Settings, Docs                                                     |
+| (footer)        | Settings, Docs                                                     |
 
 No group holds more than six entries. An entry appears only when its feature is on and the viewer
-holds its permission or platform capability; a group with nothing left is hidden. Settings and Docs
-are pinned to the bottom because they are visited least. The Platform group holds the operator's
-most-used pages, and each one opens the Platform pane.
+holds its permission or platform capability; a group with nothing left is hidden. The Platform
+group holds the operator's most-used pages, and each one opens the Platform pane.
+
+Settings and Docs sit side by side in the sidebar's footer, above the account menu. They are
+outside the list that scrolls and stay there in every pane, so both are one click away from
+anywhere, a project or a database included. Settings is marked current only in the Settings pane:
+most Platform sections have `/settings/…` URLs and are not Settings.
+
+The list is denser than the sidebar primitives' defaults: 28px rows and tighter groups
+(`lib/nav/rhythm.ts`, shared by the main navigation and every pane so a swap does not shift the
+rows). An owner's full navigation is some twenty entries in six groups; at the default spacing
+everything after Errors fell below the fold of a 900px-tall window, Settings included. The list
+has no scrollbar, so a fade at its top or bottom edge says it continues, and a pane that opens on
+an entry below the fold scrolls it into view.
+
+A pane's first row leads back. A resource's pane names its list ("Projects"); a pane that leads
+to the organisation's home names the organisation, as the breadcrumbs do. It used to say
+"Overview", which read as a second copy of the pane's own first entry in Platform and Alerts.
 
 ### Settings and Platform
 
@@ -95,6 +110,11 @@ the sidebar the way a project does.
 | Tenants           | Organisations, Platform roles                                                                                                                           |
 | Advanced          | Clustering, Environment (tabs: Values, Switches), Usage reporting                                                                                       |
 
+A section page has one heading, `SettingsHeader`: the area as a one-word eyebrow ("Platform"),
+the section's name as the page title, its summary, and the page's actions. The pane and the
+breadcrumbs already name the area, so there is no area banner above it. Platform → Overview is
+headed "Platform" under the install's hostname.
+
 The section a URL belongs to chooses the pane, not its path: most Platform sections keep their
 `/settings/<name>` URLs, and `/nodes`, `/fleet` and `/topology` open the Platform pane too.
 Visibility is per section, so a member who does not run the platform sees no Platform sections.
@@ -118,7 +138,7 @@ Telemetry & metrics, and Server and System became the Values and Switches tabs o
 ### Jump to and pins
 
 **Jump to…** (`⌘K` / `Ctrl+K`) opens a command palette over every page, section and resource, and
-keeps a list of recent destinations. Two tools had the key first and keep it while they are in
+keeps a list of recent destinations, which leaves out the page you are on. Two tools had the key first and keep it while they are in
 use: the Logs Explorer (its saved queries, [LOGS.md](./LOGS.md) §7.3) and the database Studio (its
 tree filter). They register in `lib/nav/shortcut-owners.ts` and the palette stands aside while one
 of them claims the key; the sidebar button opens it there. An open palette always closes on the

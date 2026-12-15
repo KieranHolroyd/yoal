@@ -42,6 +42,7 @@
 	import {
 		MAIN_NAV_FOOTER,
 		allMainNavItems,
+		mainNavItemActive,
 		mainNavItemVisible,
 		visibleMainNav,
 		type MainNavHref
@@ -86,7 +87,37 @@
 
 	/** The entries this person sees (D317); the registry is `_lib/nav/main-nav.ts`. */
 	const groups = $derived(visibleMainNav(data));
+	/** Settings and Docs: fixed above the account menu, outside the list that scrolls. */
 	const footerNav = $derived(MAIN_NAV_FOOTER.filter((item) => mainNavItemVisible(item, data)));
+
+	/** Whether the sidebar's list continues past its top or bottom edge; each draws a fade. */
+	const edges = $state({ top: false, bottom: false });
+
+	/**
+	 * Keeps `edges` true to one pane's scroll position, and brings the current entry into view
+	 * when the pane opens on one below the fold (Platform roles, a long Settings list).
+	 */
+	function scrollEdges(node: HTMLElement) {
+		const update = () => {
+			edges.top = node.scrollTop > 1;
+			edges.bottom = node.scrollTop + node.clientHeight < node.scrollHeight - 1;
+		};
+		node.addEventListener('scroll', update, { passive: true });
+		// The pane's own box changes with the window; its content with pins, counts and permissions.
+		const resized = new ResizeObserver(update);
+		resized.observe(node);
+		const changed = new MutationObserver(update);
+		changed.observe(node, { childList: true, subtree: true });
+		node.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
+		update();
+		return {
+			destroy() {
+				node.removeEventListener('scroll', update);
+				resized.disconnect();
+				changed.disconnect();
+			}
+		};
+	}
 	/** Pinned pages (D317), by context: the main navigation lists them, every pane toggles them. */
 	providePins(() => data);
 	/** Breadcrumbs name every entry, visible or not, so a deep link still reads correctly. */
@@ -299,7 +330,7 @@
 <Sidebar.Provider open={data.sidebarOpen}>
 	<Sidebar.Root collapsible="icon" variant="inset">
 		<Sidebar.Header>
-			<Sidebar.Menu>
+			<Sidebar.Menu class="gap-1.5">
 				<Sidebar.MenuItem>
 					<!-- The organisation you are working in, and the way to another one (IAM.md I5). -->
 					<OrgSwitcher
@@ -333,6 +364,7 @@
 					class="absolute inset-0 no-scrollbar flex flex-col overflow-x-hidden overflow-y-auto bg-sidebar"
 					in:slidePane={{ dir: motion.dir }}
 					out:slidePane={{ dir: motion.dir }}
+					use:scrollEdges
 				>
 					{#if subnav}
 						<nav aria-label="{subnav.title} sections" class="contents">
@@ -346,14 +378,61 @@
 						</nav>
 					{:else}
 						<nav aria-label="Main" class="contents">
-							<MainNav {groups} footer={footerNav} pathname={page.url.pathname} {badges} />
+							<MainNav {groups} pathname={page.url.pathname} {badges} />
 						</nav>
 					{/if}
 				</div>
 			{/key}
+			<!-- The list has no scrollbar, so a fade at an edge says there is more past it. -->
+			<div
+				class="pointer-events-none absolute inset-x-0 top-0 z-10 h-5 bg-linear-to-b from-sidebar to-transparent transition-opacity duration-150 {edges.top
+					? 'opacity-100'
+					: 'opacity-0'}"
+				aria-hidden="true"
+			></div>
+			<div
+				class="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-10 bg-linear-to-t from-sidebar to-transparent transition-opacity duration-150 {edges.bottom
+					? 'opacity-100'
+					: 'opacity-0'}"
+				aria-hidden="true"
+			></div>
 		</Sidebar.Content>
 
 		<Sidebar.Footer>
+			{#if footerNav.length > 0}
+				<!-- Settings and Docs never scroll away and stay put in every pane: side by side, or
+				     stacked as icons when the sidebar is collapsed. -->
+				<nav aria-label="Settings and help">
+					<Sidebar.Menu class="grid grid-cols-2 gap-1 group-data-[collapsible=icon]:grid-cols-1">
+						{#each footerNav as item (item.id)}
+							<!-- Most Platform sections live under /settings/…: Settings is current only in its own pane. -->
+							{@const active =
+								item.id === 'settings'
+									? subnav?.key === 'settings'
+									: mainNavItemActive(item, page.url.pathname)}
+							<Sidebar.MenuItem>
+								<Sidebar.MenuButton
+									isActive={active}
+									tooltipContent={item.label}
+									class="data-active:[&_svg]:text-brand"
+								>
+									{#snippet child({ props })}
+										<a
+											href={resolve(item.href)}
+											aria-current={active ? 'page' : undefined}
+											data-yoal-target={`nav.${item.path.slice(1)}`}
+											{...props}
+										>
+											<item.icon />
+											<span>{item.label}</span>
+										</a>
+									{/snippet}
+								</Sidebar.MenuButton>
+							</Sidebar.MenuItem>
+						{/each}
+					</Sidebar.Menu>
+				</nav>
+			{/if}
 			<Sidebar.Menu>
 				<Sidebar.MenuItem>
 					<DropdownMenu.Root>

@@ -28,7 +28,7 @@
 </script>
 
 <!-- The tab strip draws the rule under the heading, so the heading's own rule is dropped. -->
-<div class="[&>header]:border-b-0 [&>header]:pb-4">
-	<SettingsHeader id="platform-settings" {description} {children} />
+<div>
+	<SettingsHeader id="platform-settings" {description} bordered={false} {children} />
 	<PageTabs label="Environment" tabs={TABS} />
 </div>

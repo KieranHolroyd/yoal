@@ -164,14 +164,14 @@
 			>
 				<ArrowLeftIcon class="size-3" />Maintenance
 			</a>
-			<h2 class="flex flex-wrap items-center gap-2 text-lg font-semibold">
+			<h1 class="flex flex-wrap items-center gap-2 text-2xl font-semibold tracking-tight">
 				{actionLabel(operation.action)}
 				<StatusBadge
 					status={operation.status}
 					label={operationStatusLabel(operation.status)}
 					tone={operationStatusTone(operation.status)}
 				/>
-			</h2>
+			</h1>
 			<p class="font-mono text-xs text-muted-foreground">
 				{operation.id}{operation.scope ? ` · ${operation.scope} scope` : ''}
 			</p>

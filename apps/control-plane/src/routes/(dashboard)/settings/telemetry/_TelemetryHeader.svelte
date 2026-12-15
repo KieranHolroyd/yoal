@@ -32,7 +32,7 @@
 </script>
 
 <!-- The tab strip draws the rule under the heading, so the heading's own rule is dropped. -->
-<div class="[&>header]:border-b-0 [&>header]:pb-4">
-	<SettingsHeader id="telemetry" {description} {children} />
+<div>
+	<SettingsHeader id="telemetry" {description} bordered={false} {children} />
 	<PageTabs label="Telemetry and metrics" tabs={TABS} />
 </div>
