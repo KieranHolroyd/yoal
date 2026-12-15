@@ -96,7 +96,7 @@ import { featureEnabled } from './config.ts';
 import { capLogTs, messageRowAccess } from './log-ingest-guard.ts';
 import type { CoreContext } from './context.ts';
 import { ConflictError, CoreError, NotFoundError, ValidationError } from './errors.ts';
-import { resolvePlacement, type PlacementCandidate } from './placement.ts';
+import { resolvePlacement, type PlacementCandidate, type PlacementRefusal } from './placement.ts';
 import type { DiskRow } from './disks.ts';
 import { newId, parseJson, randomBytes, safeEqual, sha256Hex } from './util.ts';
 import { lintManifests, type Manifest, type ManifestContext } from './kubernetes-manifests.ts';
@@ -724,26 +724,38 @@ export class KubernetesService {
 		const eligible = this.eligibleNodes(principal, input.tier);
 		let chosen: EligibleNode[];
 		if (input.nodes && input.nodes.length > 0) {
-			chosen = [...new Set(input.nodes)].map((nodeId) => {
+			// Judge every named node before refusing, so one answer names each problem.
+			const named = [...new Set(input.nodes)];
+			const refused: PlacementRefusal[] = [];
+			chosen = [];
+			for (const nodeId of named) {
 				const node = eligible.all.find((item) => item.id === nodeId || item.name === nodeId);
-				if (!node) throw new ValidationError(`Node "${nodeId}" cannot take new workloads.`);
-				if (node.problem) throw new ValidationError(node.problem);
-				return node;
-			});
+				if (!node) refused.push({ nodeId, name: nodeId, reason: 'cannot take new workloads' });
+				else if (node.problem) refused.push(...kubernetesRefusals([node], { multiNode: false, singleNode: true }));
+				else chosen.push(node);
+			}
+			if (refused.length > 0)
+				throw new KubernetesPlacementError(
+					`${refused.length === 1 ? 'A chosen node' : `${refused.length} chosen nodes`} cannot take this cluster.`,
+					refused,
+				);
 		} else {
-			chosen = eligible.ok;
+			// Automatic choice skips nodes that cannot route machine subnets; they are listed if too few remain.
+			chosen = eligible.ok.filter((node) => node.machineSubnet);
 		}
 		if (chosen.length < input.servers)
-			throw new ValidationError(
-				`Three servers need three nodes with the Kubernetes component; ${chosen.length} qualif${chosen.length === 1 ? 'ies' : 'y'}.${eligible.reasons[0] ? ` ${eligible.reasons[0]}` : ''}`,
+			throw new KubernetesPlacementError(
+				`Three servers need three nodes with the Kubernetes component; ${chosen.length} qualif${chosen.length === 1 ? 'ies' : 'y'}.`,
+				kubernetesRefusals(eligible.all, { multiNode: true, singleNode: eligible.singleNode }),
 			);
 		const tier = commonTier(chosen, input.tier);
 		if (!tier) throw new ValidationError('The chosen nodes have no isolation tier in common.');
-		for (const node of chosen)
-			if (!node.machineSubnet)
-				throw new ValidationError(
-					`Node "${node.name}" cannot run multi-node machines: it needs an overlay address and an agent that routes machine subnets (update it).`,
-				);
+		const noSubnet = chosen.filter((node) => !node.machineSubnet);
+		if (noSubnet.length > 0)
+			throw new KubernetesPlacementError(
+				`${noSubnet.length === 1 ? 'A chosen node' : `${noSubnet.length} chosen nodes`} cannot run multi-node machines.`,
+				noSubnet.map((node) => ({ nodeId: node.id, name: node.name, reason: NO_SUBNET_REASON })),
+			);
 		// Servers on distinct nodes, spreading zones first, then the most free memory.
 		const free = new Map(this.ctx.workloads.capacityInternal().map((item) => [item.nodeId, item.freeMemoryMb]));
 		const ordered = [...chosen].sort((a, b) => (free.get(b.id) ?? 0) - (free.get(a.id) ?? 0));
@@ -2479,7 +2491,7 @@ export class KubernetesService {
 	private eligibleNodes(
 		principal: Principal,
 		wantedTier: KubernetesTier | null,
-	): { all: EligibleNode[]; ok: EligibleNode[]; reasons: string[] } {
+	): { all: EligibleNode[]; ok: EligibleNode[]; reasons: string[]; singleNode: boolean } {
 		const candidates = this.ctx.workloads.placementCandidates();
 		const rows = new Map(this.ctx.db.select().from(nodes).all().map((node) => [node.id, node]));
 		const trustedAllowed = this.trustedAllowed(principal);
@@ -2515,7 +2527,7 @@ export class KubernetesService {
 		});
 		const reasons = all.filter((node) => node.problem && !node.problem.includes('does not have the Kubernetes component')).map((node) => node.problem!);
 		const ok = all.filter((node) => !node.problem && (singleNode || !node.edgeOrControl));
-		return { all, ok, reasons };
+		return { all, ok, reasons, singleNode };
 	}
 
 	/** One node for a single-node cluster: the named one, or the best eligible worker. */
@@ -2545,11 +2557,17 @@ export class KubernetesService {
 		}
 		const okIds = new Set(eligible.ok.map((node) => node.id));
 		const candidates = all.filter((candidate) => okIds.has(candidate.id));
-		if (candidates.length === 0)
-			throw new ValidationError(
-				eligible.reasons[0] ??
-					'No node can run Kubernetes yet. Install the Kubernetes component on a worker node (Platform → Kubernetes component), or pick a node explicitly.',
+		if (candidates.length === 0) {
+			const refusals = kubernetesRefusals(
+				eligible.all.filter((node) => all.some((candidate) => candidate.id === node.id) || node.problem),
+				{ multiNode: false, singleNode: eligible.singleNode },
 			);
+			if (refusals.length === 0)
+				throw new ValidationError(
+					'No node can run Kubernetes yet. Install the Kubernetes component on a worker node (Platform → Kubernetes component), or pick a node explicitly.',
+				);
+			throw new KubernetesPlacementError('No node can take this cluster.', refusals);
+		}
 		const singleNode = this.ctx.db.select({ id: nodes.id }).from(nodes).all().length === 1;
 		const decision = resolvePlacement({
 			runtime: 'container',
@@ -3021,7 +3039,7 @@ interface ClusterLayout {
 	ingressPort: number;
 }
 
-interface EligibleNode {
+export interface EligibleNode {
 	id: string;
 	name: string;
 	zone: string;
@@ -3029,6 +3047,41 @@ interface EligibleNode {
 	machineSubnet: string | null;
 	tiers: KubernetesTier[];
 	problem: string | null;
+}
+
+const NO_SUBNET_REASON = 'needs an overlay address and an agent that routes machine subnets (update it)';
+
+/**
+ * A Kubernetes placement that refused every node, or too many: the headline plus one reason per
+ * refused node, as the workload placer reports them (`ValidationError.issues` carries the same rows).
+ */
+export class KubernetesPlacementError extends ValidationError {
+	constructor(
+		readonly headline: string,
+		readonly refusals: PlacementRefusal[],
+	) {
+		super(refusals.length > 0 ? `${headline} (${refusals.map((row) => `${row.name}: ${row.reason}`).join('; ')}).` : headline, refusals);
+	}
+}
+
+/**
+ * Why each node cannot take a cluster: its own problem (no component, dedicated elsewhere, tier),
+ * an ingress or control node that was not named (K25), and for multi-node clusters a node without
+ * a machine subnet.
+ */
+export function kubernetesRefusals(
+	all: Pick<EligibleNode, 'id' | 'name' | 'problem' | 'edgeOrControl' | 'machineSubnet'>[],
+	options: { multiNode: boolean; singleNode: boolean },
+): PlacementRefusal[] {
+	const refusals: PlacementRefusal[] = [];
+	for (const node of all) {
+		let reason: string | null = null;
+		if (node.problem) reason = node.problem.replace(/^Node "[^"]*" /, '');
+		else if (node.edgeOrControl && !options.singleNode) reason = 'is an ingress or control node; name it explicitly to use it';
+		else if (options.multiNode && !node.machineSubnet) reason = NO_SUBNET_REASON;
+		if (reason) refusals.push({ nodeId: node.id, name: node.name, reason: reason.replace(/\.$/, '') });
+	}
+	return refusals;
 }
 
 /** The tier every node offers: the wanted one, else `userns`, else `trusted`. */

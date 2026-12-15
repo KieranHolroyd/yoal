@@ -39,6 +39,8 @@
 		message?: string;
 		fieldErrors?: Record<string, string>;
 		values?: Record<string, string>;
+		/** Every node the placement refused and why (D470). */
+		refusals?: { nodeId: string; name: string; reason: string }[];
 	}
 
 	let { data, form }: PageProps = $props();
@@ -298,6 +300,19 @@
 		submitLabel="Create cluster"
 		size="lg"
 	>
+		{#if result?.refusals?.length}
+			<div class="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm" role="note" aria-label="Refused nodes">
+				<p class="mb-1.5 font-medium">Why each node was refused</p>
+				<ul class="space-y-1">
+					{#each result.refusals as refusal (refusal.nodeId)}
+						<li class="flex gap-2">
+							<span class="shrink-0 font-mono text-xs leading-5">{refusal.name}</span>
+							<span class="text-muted-foreground">{refusal.reason}</span>
+						</li>
+					{/each}
+				</ul>
+			</div>
+		{/if}
 		<Field.Group>
 			<Field.Field data-invalid={errors.name ? true : undefined}>
 				<Field.Label for="k8s-name">Name</Field.Label>
