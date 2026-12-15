@@ -74,9 +74,13 @@ export class StudioPrincipalRunner {
 
 	async runOnce(state: DesiredState, signal: AbortSignal): Promise<void> {
 		const tasks = state.databaseStudioPrincipals ?? [];
-		const present = new Set(tasks.map(taskKey));
-		for (const key of [...this.completed]) if (!present.has(key)) this.completed.delete(key);
-		for (const key of [...this.failures.keys()]) if (!present.has(key)) this.failures.delete(key);
+		if (tasks.length === 0 && this.completed.size === 0 && this.failures.size === 0) return;
+		if (this.completed.size > 0 || this.failures.size > 0) {
+			const present = new Set(tasks.map(taskKey));
+			for (const key of [...this.completed]) if (!present.has(key)) this.completed.delete(key);
+			for (const key of [...this.failures.keys()]) if (!present.has(key)) this.failures.delete(key);
+		}
+		if (tasks.length === 0) return;
 		const now = this.now();
 		await Promise.all(
 			tasks.map((task) => {

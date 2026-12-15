@@ -1,5 +1,5 @@
 import { putWithLength } from './sized-upload.ts';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import {
 	KUBERNETES_CAPABILITY,
 	KUBERNETES_COMPONENT_MARKER,
@@ -27,13 +27,39 @@ import {
 
 export const KUBERNETES_STATUS_INTERVAL_MS = 60_000;
 
+let k8sMarkerCache: {
+	path: string;
+	ino: number;
+	size: number;
+	mtimeMs: number;
+	value: KubernetesComponentReport | null;
+} | null = null;
+
 /** The component report, or null when the component is not installed (or the marker is unreadable). */
 export function readKubernetesComponent(markerPath: string = process.env.YOAL_K8S_MARKER ?? KUBERNETES_COMPONENT_MARKER): KubernetesComponentReport | null {
-	if (!existsSync(markerPath)) return null;
+	let info: ReturnType<typeof statSync>;
+	try {
+		info = statSync(markerPath);
+	} catch {
+		if (k8sMarkerCache?.path === markerPath) k8sMarkerCache = null;
+		return null;
+	}
+	if (
+		k8sMarkerCache &&
+		k8sMarkerCache.path === markerPath &&
+		k8sMarkerCache.ino === info.ino &&
+		k8sMarkerCache.size === info.size &&
+		k8sMarkerCache.mtimeMs === info.mtimeMs
+	) {
+		return k8sMarkerCache.value;
+	}
 	try {
 		const parsed = kubernetesComponentReportSchema.safeParse(JSON.parse(readFileSync(markerPath, 'utf8')));
-		return parsed.success ? parsed.data : null;
+		const value = parsed.success ? parsed.data : null;
+		k8sMarkerCache = { path: markerPath, ino: info.ino, size: info.size, mtimeMs: info.mtimeMs, value };
+		return value;
 	} catch {
+		k8sMarkerCache = { path: markerPath, ino: info.ino, size: info.size, mtimeMs: info.mtimeMs, value: null };
 		return null;
 	}
 }

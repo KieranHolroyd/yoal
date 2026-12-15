@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import type { DesiredState, NodeEnvPayload } from '@yoal/contracts';
 
 /**
@@ -22,6 +22,13 @@ export interface HelperNodeEnvApi {
 }
 
 export class NodeEnvRunner {
+	private cachedAttempt: {
+		ino: number;
+		size: number;
+		mtimeMs: number;
+		value: { digest: string; at: string } | null;
+	} | null = null;
+
 	constructor(
 		private readonly options: {
 			helper: HelperNodeEnvApi;
@@ -46,7 +53,9 @@ export class NodeEnvRunner {
 		const payload = (await response.json()) as NodeEnvPayload;
 		// Desired state moved on while we fetched: the next round picks up the newer digest.
 		if (payload.digest !== digest) return;
-		writeFileSync(this.options.statePath, `${JSON.stringify({ digest, at: new Date().toISOString() })}\n`, { mode: 0o600 });
+		const written = { digest, at: new Date().toISOString() };
+		writeFileSync(this.options.statePath, `${JSON.stringify(written)}\n`, { mode: 0o600 });
+		this.cachedAttempt = null;
 		this.options.log?.('info', `Applying the dashboard's agent settings (${Object.keys(payload.values).length + Object.keys(payload.files).length} key(s)); the agent restarts`);
 		await this.options.helper.applyAgentEnv({ digest, values: payload.values, files: payload.files });
 	}
@@ -65,10 +74,28 @@ export class NodeEnvRunner {
 	}
 
 	private attempt(): { digest: string; at: string } | null {
+		let info: ReturnType<typeof statSync>;
+		try {
+			info = statSync(this.options.statePath);
+		} catch {
+			this.cachedAttempt = null;
+			return null;
+		}
+		if (
+			this.cachedAttempt &&
+			this.cachedAttempt.ino === info.ino &&
+			this.cachedAttempt.size === info.size &&
+			this.cachedAttempt.mtimeMs === info.mtimeMs
+		) {
+			return this.cachedAttempt.value;
+		}
 		try {
 			const parsed = JSON.parse(readFileSync(this.options.statePath, 'utf8')) as { digest?: string; at?: string };
-			return typeof parsed.digest === 'string' ? { digest: parsed.digest, at: parsed.at ?? new Date(0).toISOString() } : null;
+			const value = typeof parsed.digest === 'string' ? { digest: parsed.digest, at: parsed.at ?? new Date(0).toISOString() } : null;
+			this.cachedAttempt = { ino: info.ino, size: info.size, mtimeMs: info.mtimeMs, value };
+			return value;
 		} catch {
+			this.cachedAttempt = { ino: info.ino, size: info.size, mtimeMs: info.mtimeMs, value: null };
 			return null;
 		}
 	}

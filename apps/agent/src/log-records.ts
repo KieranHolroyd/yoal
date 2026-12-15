@@ -2,6 +2,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { NodeLogBatch, NodeLogRecord } from '@yoal/contracts';
+import { abortableSleep, WakeLatch, type SleepFn } from './wake-latch.ts';
 
 /**
  * The node side of `POST /api/agent/log-records` (docs/LOGS.md §5, LP6/LP7): a bounded, per-target
@@ -17,6 +18,8 @@ export type NodeLogTarget = NodeLogBatch['target'];
 
 /** The contract's per-batch cap (`nodeLogBatchSchema.records.max`). */
 export const LOG_RECORDS_PER_POST = 1_000;
+/** Live-tail coalescing window before shipping buffered access, OTLP and AI lifecycle records (docs/LOGS.md §2). */
+export const LOG_RECORDS_INTERVAL_MS = 2_000;
 /** Records held per target while the control plane is unreachable. */
 const DEFAULT_MAX_PER_TARGET = 2_000;
 /** Distinct targets held at once; a new target past this evicts the one idle longest. */
@@ -140,6 +143,8 @@ export class NodeLogBatcher {
 	private readonly now: () => number;
 	/** Map order is insertion order; a target is re-inserted when it gets records, so the first key is the idlest. */
 	private readonly buffers = new Map<string, TargetBuffer>();
+	private readonly dataWake = new WakeLatch();
+	private readonly urgentWake = new WakeLatch();
 	private backoffUntil = 0;
 	private flushing: Promise<void> | null = null;
 	private counters = { sent: 0, dropped: 0, rejectedBatches: 0, failures: 0 };
@@ -157,6 +162,45 @@ export class NodeLogBatcher {
 		return { ...this.counters, pending };
 	}
 
+	/** O(1) check used by `runLogRecordsLoop` to park with zero wakeups while nothing is buffered. */
+	get hasPending(): boolean {
+		return this.buffers.size > 0;
+	}
+
+	/** True when any target has reached a full POST batch (`LOG_RECORDS_PER_POST`) and should flush now. */
+	get hasFullBatch(): boolean {
+		for (const buffer of this.buffers.values()) {
+			if (buffer.records.length >= LOG_RECORDS_PER_POST) return true;
+		}
+		return false;
+	}
+
+	/** Monotonic count of failed POST attempts, without allocating a `stats` snapshot. */
+	get failureCount(): number {
+		return this.counters.failures;
+	}
+
+	/** Remaining missing-route backoff in milliseconds, or 0 when ready to post. */
+	backoffRemainingMs(): number {
+		return Math.max(0, this.backoffUntil - this.now());
+	}
+
+	/** Park until records or drop counts are buffered or `signal` aborts. */
+	waitForData(signal: AbortSignal): Promise<void> {
+		if (this.buffers.size > 0) return Promise.resolve();
+		return this.dataWake.wait(signal);
+	}
+
+	/** Wait up to `ms` to coalesce records, waking early if a target hits `LOG_RECORDS_PER_POST`. */
+	waitForFlushWindow(ms: number, signal: AbortSignal, sleepFn?: SleepFn): Promise<void> {
+		if (this.hasFullBatch) return Promise.resolve();
+		return this.urgentWake.waitFor(ms, signal, sleepFn);
+	}
+
+	clearUrgentWake(): void {
+		this.urgentWake.clear();
+	}
+
 	/** Free room left for `target` before the oldest records start being dropped. */
 	room(target: NodeLogTarget): number {
 		const buffer = this.buffers.get(nodeLogTargetKey(target));
@@ -164,22 +208,28 @@ export class NodeLogBatcher {
 	}
 
 	add(target: NodeLogTarget, records: NodeLogRecord | NodeLogRecord[]): void {
-		const list = Array.isArray(records) ? records : [records];
-		if (list.length === 0) return;
+		const isArray = Array.isArray(records);
+		if (isArray && records.length === 0) return;
+		const wasEmpty = this.buffers.size === 0;
 		const buffer = this.buffer(target);
-		buffer.records.push(...list);
+		if (isArray) buffer.records.push(...records);
+		else buffer.records.push(records);
 		const overflow = buffer.records.length - this.maxPerTarget;
 		if (overflow > 0) {
 			buffer.records.splice(0, overflow);
 			buffer.dropped += overflow;
 			this.counters.dropped += overflow;
 		}
+		if (wasEmpty) this.dataWake.notify();
+		if (buffer.records.length >= LOG_RECORDS_PER_POST) this.urgentWake.notify();
 	}
 
 	/** Lines the producer chose not to ship (sampling); reported to the control plane, not counted locally. */
 	noteDropped(target: NodeLogTarget, count: number): void {
 		if (!Number.isFinite(count) || count <= 0) return;
+		const wasEmpty = this.buffers.size === 0;
 		this.buffer(target).dropped += Math.trunc(count);
+		if (wasEmpty) this.dataWake.notify();
 	}
 
 	/**
@@ -189,6 +239,7 @@ export class NodeLogBatcher {
 	 */
 	flush(): Promise<void> {
 		if (this.flushing) return this.flushing;
+		if (this.buffers.size === 0) return Promise.resolve();
 		this.flushing = this.flushOnce().finally(() => {
 			this.flushing = null;
 		});
@@ -286,4 +337,64 @@ export function loadLogsSecret(dataDir: string): Buffer {
 /** HMAC-SHA256 with domain separation, as lowercase hex. */
 export function logsHmac(secret: Buffer, domain: string, value: string): string {
 	return createHmac('sha256', secret).update(`${domain}\0${value}`).digest('hex');
+}
+
+export interface LogRecordsLoopOptions {
+	batcher: NodeLogBatcher;
+	intervalMs?: number;
+	sleep?: SleepFn;
+	onError?: (error: unknown) => void;
+}
+
+/**
+ * Demand- and size-triggered flush loop for `NodeLogBatcher` (D500).
+ *
+ * Parks with zero wakeups while the buffer is empty. Once records arrive, coalesces for up to
+ * `intervalMs` (2 s, the live-tail floor in docs/LOGS.md §2) or flushes immediately when any target
+ * fills a POST batch (`LOG_RECORDS_PER_POST`). Retryable failures wait the full interval before
+ * retrying; a missing-route 404 waits out the batcher's backoff.
+ */
+export async function runLogRecordsLoop(
+	options: LogRecordsLoopOptions,
+	signal: AbortSignal,
+): Promise<void> {
+	const sleepFn = options.sleep ?? abortableSleep;
+	const intervalMs = Math.max(1, options.intervalMs ?? LOG_RECORDS_INTERVAL_MS);
+	const batcher = options.batcher;
+	let warned = false;
+	let lastFailed = false;
+
+	while (!signal.aborted) {
+		if (!batcher.hasPending) {
+			lastFailed = false;
+			await batcher.waitForData(signal);
+			if (signal.aborted || !batcher.hasPending) continue;
+		}
+
+		const backoffMs = batcher.backoffRemainingMs();
+		if (backoffMs > 0) {
+			batcher.clearUrgentWake();
+			await sleepFn(backoffMs, signal);
+			if (signal.aborted) break;
+		} else if (lastFailed) {
+			batcher.clearUrgentWake();
+			await sleepFn(intervalMs, signal);
+			if (signal.aborted) break;
+		} else if (!batcher.hasFullBatch) {
+			batcher.clearUrgentWake();
+			await batcher.waitForFlushWindow(intervalMs, signal, options.sleep);
+			if (signal.aborted) break;
+		}
+
+		const failuresBefore = batcher.failureCount;
+		try {
+			await batcher.flush();
+			warned = false;
+			lastFailed = batcher.failureCount > failuresBefore;
+		} catch (error) {
+			lastFailed = true;
+			if (!warned) options.onError?.(error);
+			warned = true;
+		}
+	}
 }

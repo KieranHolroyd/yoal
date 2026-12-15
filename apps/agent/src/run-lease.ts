@@ -74,9 +74,14 @@ export class RunLeaseClock {
 
 /** The leased workloads in a desired state, and which of them this node must not run right now. */
 export function leaseState(state: Pick<DesiredState, 'workloads'> | null, clock: RunLeaseClock): { leased: string[]; fenced: string[] } {
-	const leased = (state?.workloads ?? []).filter((workload) => workload.runLease && workload.status !== 'stopped');
-	return {
-		leased: leased.map((workload) => workload.id),
-		fenced: leased.filter((workload) => !clock.valid(workload.runLease!.ttlSeconds)).map((workload) => workload.id),
-	};
+	const leased: string[] = [];
+	const fenced: string[] = [];
+	if (state) {
+		for (const workload of state.workloads) {
+			if (!workload.runLease || workload.status === 'stopped') continue;
+			leased.push(workload.id);
+			if (!clock.valid(workload.runLease.ttlSeconds)) fenced.push(workload.id);
+		}
+	}
+	return { leased, fenced };
 }

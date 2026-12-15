@@ -58,42 +58,90 @@ export class StatsCollector {
 	}
 }
 
+export function parseProcStatCpu(stat: string): CpuTimes | null {
+	let start = 0;
+	let line: string | null = null;
+	while (start < stat.length) {
+		const end = stat.indexOf('\n', start);
+		const next = end === -1 ? stat.length : end;
+		if (stat.startsWith('cpu ', start)) {
+			line = stat.slice(start + 4, next);
+			break;
+		}
+		if (end === -1) break;
+		start = end + 1;
+	}
+	if (!line) return null;
+	// user, nice, system, idle, iowait, irq, softirq, steal. Guest time is already included.
+	let count = 0;
+	let total = 0;
+	let idle = 0;
+	let index = 0;
+	const length = line.length;
+	while (index < length) {
+		while (index < length && line.charCodeAt(index) <= 32) index += 1;
+		if (index >= length) break;
+		const tokenStart = index;
+		while (index < length && line.charCodeAt(index) > 32) index += 1;
+		const value = Number(line.slice(tokenStart, index));
+		if (!Number.isFinite(value)) continue;
+		if (count === 3 || count === 4) idle += value;
+		total += value;
+		count += 1;
+	}
+	if (count < 5) return null;
+	return { total, idle };
+}
+
 async function readCpuTimes(): Promise<CpuTimes | null> {
 	try {
-		const stat = await fs.readFile('/proc/stat', 'utf8');
-		const line = stat.split('\n').find((row) => row.startsWith('cpu '));
-		if (!line) return null;
-		const fields = line
-			.trim()
-			.split(/\s+/)
-			.slice(1)
-			.map(Number)
-			.filter((value) => Number.isFinite(value));
-		if (fields.length < 5) return null;
-		// user, nice, system, idle, iowait, irq, softirq, steal. Guest time is already included.
-		const idle = (fields[3] ?? 0) + (fields[4] ?? 0);
-		const total = fields.reduce((sum, value) => sum + value, 0);
-		return { total, idle };
+		return parseProcStatCpu(await fs.readFile('/proc/stat', 'utf8'));
 	} catch {
 		return null;
 	}
 }
 
+export function parseProcMeminfo(meminfo: string): { used: number; total: number } | null {
+	let total: number | undefined;
+	let available: number | undefined;
+	let start = 0;
+	while (start < meminfo.length && (total === undefined || available === undefined)) {
+		const end = meminfo.indexOf('\n', start);
+		const next = end === -1 ? meminfo.length : end;
+		if (total === undefined && meminfo.startsWith('MemTotal:', start)) {
+			const kb = parseProcKb(meminfo, start + 9, next);
+			if (kb !== null) total = kb * 1024;
+		} else if (available === undefined && meminfo.startsWith('MemAvailable:', start)) {
+			const kb = parseProcKb(meminfo, start + 13, next);
+			if (kb !== null) available = kb * 1024;
+		}
+		if (end === -1) break;
+		start = end + 1;
+	}
+	if (!total || available === undefined) return null;
+	return { total, used: Math.max(0, total - available) };
+}
+
 async function memoryUsage(): Promise<{ used: number; total: number } | null> {
 	try {
-		const meminfo = await fs.readFile('/proc/meminfo', 'utf8');
-		const values = new Map<string, number>();
-		for (const line of meminfo.split('\n')) {
-			const match = /^([A-Za-z_()]+):\s+(\d+)/.exec(line);
-			if (match?.[1] && match[2]) values.set(match[1], Number(match[2]) * 1024);
-		}
-		const total = values.get('MemTotal');
-		const available = values.get('MemAvailable');
-		if (!total || available === undefined) return null;
-		return { total, used: Math.max(0, total - available) };
+		return parseProcMeminfo(await fs.readFile('/proc/meminfo', 'utf8'));
 	} catch {
 		return null;
 	}
+}
+
+function parseProcKb(text: string, from: number, to: number): number | null {
+	let index = from;
+	while (index < to && text.charCodeAt(index) <= 32) index += 1;
+	const start = index;
+	while (index < to) {
+		const code = text.charCodeAt(index);
+		if (code < 48 || code > 57) break;
+		index += 1;
+	}
+	if (index === start) return null;
+	const value = Number(text.slice(start, index));
+	return Number.isFinite(value) ? value : null;
 }
 
 async function diskUsage(path: string): Promise<{ used: number; total: number; free: number } | null> {
@@ -109,19 +157,13 @@ async function diskUsage(path: string): Promise<{ used: number; total: number; f
 }
 
 async function readLoad1(): Promise<number | null> {
-	try {
-		const loadavg = await fs.readFile('/proc/loadavg', 'utf8');
-		const first = Number(loadavg.trim().split(/\s+/)[0]);
-		return Number.isFinite(first) ? first : null;
-	} catch {
-		return null;
-	}
+	return readFirstNumber('/proc/loadavg');
 }
 
 async function readFirstNumber(path: string): Promise<number | null> {
 	try {
 		const text = await fs.readFile(path, 'utf8');
-		const first = Number(text.trim().split(/\s+/)[0]);
+		const first = Number.parseFloat(text);
 		return Number.isFinite(first) ? first : null;
 	} catch {
 		return null;

@@ -1,4 +1,8 @@
 import { nodeDrillLimits, type NodeOfflineDrillDesired } from '@yoal/contracts';
+import { abortableSleep, WakeLatch, type SleepFn } from './wake-latch.ts';
+
+/** Sleep cadence while a drill is active so expiry is noticed within a second. */
+export const OFFLINE_DRILL_ACTIVE_SLEEP_MS = 1_000;
 
 /**
  * The agent's half of a node offline drill (D235, `packages/contracts/src/node-drill.ts`).
@@ -15,6 +19,7 @@ import { nodeDrillLimits, type NodeOfflineDrillDesired } from '@yoal/contracts';
 export class OfflineDrill {
 	#current: { id: string; until: number } | null = null;
 	readonly #ended = new Set<string>();
+	readonly #armed = new WakeLatch();
 
 	/** Arm the drill desired state carries; returns true when this call started it. */
 	arm(drill: NodeOfflineDrillDesired | null | undefined, now: number): boolean {
@@ -22,7 +27,17 @@ export class OfflineDrill {
 		const until = Math.min(drill.endsAt, now + nodeDrillLimits.maxSeconds * 1000);
 		if (until <= now) return false;
 		this.#current = { id: drill.id, until };
+		this.#armed.notify();
 		return true;
+	}
+
+	/**
+	 * Park until `arm()` starts a drill or `signal` aborts. Returns at once when a drill is
+	 * already active at `now`.
+	 */
+	waitForArm(signal: AbortSignal, now: number = Date.now()): Promise<void> {
+		if (this.active(now)) return Promise.resolve();
+		return this.#armed.wait(signal);
 	}
 
 	/**
@@ -62,5 +77,70 @@ export class OfflineDrill {
 	#end(): void {
 		if (this.#current) this.#ended.add(this.#current.id);
 		this.#current = null;
+	}
+}
+
+export interface OfflineDrillLoopOptions {
+	drill: OfflineDrill;
+	/**
+	 * Ask the control plane whether the active drill is still running. Return `null` or a drill
+	 * object on a valid answer, or `undefined` when the answer could not be read/parsed.
+	 */
+	poll: (signal: AbortSignal) => Promise<NodeOfflineDrillDesired | null | undefined>;
+	onStart?: () => void;
+	onEnd?: () => void;
+	now?: () => number;
+	sleep?: SleepFn;
+	pollMs?: number;
+	activeSleepMs?: number;
+}
+
+/**
+ * Event-driven offline drill loop (D235, D500): parks with zero wakeups while no drill is active,
+ * wakes immediately when `OfflineDrill.arm()` arms a drill, and polls for cancellation every
+ * `pollMs` (5 s) while sleeping at most `activeSleepMs` (1 s) until the drill ends.
+ */
+export async function runOfflineDrillLoop(
+	options: OfflineDrillLoopOptions,
+	signal: AbortSignal,
+): Promise<void> {
+	const nowFn = options.now ?? Date.now;
+	const sleepFn = options.sleep ?? abortableSleep;
+	const pollMs = Math.max(1, options.pollMs ?? nodeDrillLimits.pollMs);
+	const activeSleepMs = Math.max(1, options.activeSleepMs ?? OFFLINE_DRILL_ACTIVE_SLEEP_MS);
+	let wasActive = false;
+	let lastPoll = 0;
+
+	while (!signal.aborted) {
+		const now = nowFn();
+		let active = options.drill.active(now);
+		if (!active) {
+			if (wasActive) {
+				wasActive = false;
+				options.onEnd?.();
+			}
+			await options.drill.waitForArm(signal, now);
+			continue;
+		}
+		if (!wasActive) {
+			wasActive = true;
+			options.onStart?.();
+		}
+		if (now - lastPoll >= pollMs) {
+			lastPoll = now;
+			try {
+				const polled = await options.poll(signal);
+				if (polled !== undefined && options.drill.poll(polled, nowFn())) active = false;
+			} catch {
+				// Unreachable is fine: the drill still ends on its own at `endsAt`.
+			}
+		}
+		if (!active) {
+			wasActive = false;
+			options.onEnd?.();
+			continue;
+		}
+		const remaining = options.drill.remainingMs(nowFn());
+		await sleepFn(Math.min(activeSleepMs, Math.max(1, remaining)), signal);
 	}
 }

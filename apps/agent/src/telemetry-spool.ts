@@ -96,6 +96,11 @@ export class TelemetrySpool {
 		this.maxGaps = options.maxGaps ?? 200;
 	}
 
+	/** True when already opened and holding zero segments on disk. */
+	get isEmpty(): boolean {
+		return this.opened && this.segments.length === 0;
+	}
+
 	async open(): Promise<void> {
 		if (this.opened) return;
 		await mkdir(this.dir, { recursive: true });
@@ -145,12 +150,13 @@ export class TelemetrySpool {
 		const overflow = buckets.length > this.maxBuckets ? buckets.slice(0, buckets.length - this.maxBuckets) : [];
 		const kept = overflow.length > 0 ? buckets.slice(-this.maxBuckets) : [...buckets];
 		if (overflow.length > 0) await this.#recordGaps(gapsOf(overflow));
-		const name = `batch-${String(++this.sequence).padStart(12, '0')}-${kept.length}-${Buffer.byteLength(JSON.stringify(kept))}.json`;
+		const payload = JSON.stringify(kept);
+		const name = `batch-${String(++this.sequence).padStart(12, '0')}-${kept.length}-${Buffer.byteLength(payload)}.json`;
 		const file = join(this.dir, name);
 		const temp = `${file}.tmp`;
 		const handle = await open(temp, 'w');
 		try {
-			await handle.writeFile(JSON.stringify(kept));
+			await handle.writeFile(payload);
 			await handle.sync();
 		} finally {
 			await handle.close();

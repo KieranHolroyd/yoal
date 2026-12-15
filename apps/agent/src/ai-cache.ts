@@ -48,6 +48,7 @@ export class AiModelCache {
 	readonly maxBytes: number;
 	private readonly fetchFn: typeof fetch;
 	private readonly inFlight = new Map<string, Promise<string>>();
+	private readonly markerCache = new Map<string, { ino: number; size: number; mtimeMs: number; entry: AiModelCacheEntry }>();
 
 	constructor(options: AiModelCacheOptions = {}) {
 		this.rootDir = options.rootDir ?? DEFAULT_AI_MODELS_ROOT;
@@ -201,21 +202,39 @@ export class AiModelCache {
 		try {
 			names = await fs.readdir(this.rootDir);
 		} catch {
+			this.markerCache.clear();
 			return [];
 		}
 		const entries: AiModelCacheEntry[] = [];
+		const seen = this.markerCache.size > 0 ? new Set<string>() : null;
 		for (const name of names) {
 			if (!HEX64.test(name)) continue;
+			seen?.add(name);
+			const markerPath = join(this.rootDir, name, COMPLETE_MARKER);
 			try {
-				const raw = await fs.readFile(join(this.rootDir, name, COMPLETE_MARKER), 'utf8');
+				const info = await fs.stat(markerPath);
+				const cached = this.markerCache.get(name);
+				if (cached && cached.ino === info.ino && cached.size === info.size && cached.mtimeMs === info.mtimeMs) {
+					entries.push(cached.entry);
+					continue;
+				}
+				const raw = await fs.readFile(markerPath, 'utf8');
 				const meta = JSON.parse(raw) as CompleteMeta;
-				entries.push({
+				const entry: AiModelCacheEntry = {
 					manifestHash: name,
 					bytes: Math.max(0, Math.floor(meta.bytes ?? 0)),
 					lastUsedAt: Math.max(0, Math.floor(meta.lastUsedAt ?? 0)),
-				});
+				};
+				this.markerCache.set(name, { ino: info.ino, size: info.size, mtimeMs: info.mtimeMs, entry });
+				entries.push(entry);
 			} catch {
+				this.markerCache.delete(name);
 				// Ignore incomplete/corrupt directories.
+			}
+		}
+		if (seen) {
+			for (const key of this.markerCache.keys()) {
+				if (!seen.has(key)) this.markerCache.delete(key);
 			}
 		}
 		return entries.sort((a, b) => b.lastUsedAt - a.lastUsedAt);

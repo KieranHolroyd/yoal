@@ -75,12 +75,18 @@ export class EventPublisher {
 	/** Lease, publish and ack until shutdown. Never throws. */
 	async run(getState: () => DesiredState | null, signal: AbortSignal): Promise<void> {
 		let failures = 0;
+		let cachedState: DesiredState | null | undefined;
+		let cachedBrokers = new Map<string, WorkloadDesired>();
 		while (!signal.aborted) {
 			let backlog = false;
 			try {
-				const brokers = localBrokers(getState());
-				this.dropGone(brokers);
-				if (brokers.size > 0) backlog = (await this.tick(brokers, signal)) > 0;
+				const state = getState();
+				if (state !== cachedState) {
+					cachedState = state;
+					cachedBrokers = localBrokers(state);
+					this.dropGone(cachedBrokers);
+				}
+				if (cachedBrokers.size > 0) backlog = (await this.tick(cachedBrokers, signal)) > 0;
 				failures = 0;
 			} catch (error) {
 				if (signal.aborted) break;

@@ -106,9 +106,12 @@ export class AppVolumeRunner {
 	}
 
 	private async purge(refs: AppVolumeNodeRef[], signal: AbortSignal): Promise<void> {
-		const wanted = new Set(refs.map((ref) => ref.id));
-		// The control plane dropped the row: forget the report so the set does not grow forever.
-		for (const id of [...this.purged]) if (!wanted.has(id)) this.purged.delete(id);
+		if (refs.length === 0 && this.purged.size === 0) return;
+		if (this.purged.size > 0) {
+			const wanted = new Set(refs.map((ref) => ref.id));
+			// The control plane dropped the row: forget the report so the set does not grow forever.
+			for (const id of [...this.purged]) if (!wanted.has(id)) this.purged.delete(id);
+		}
 		for (const ref of refs) {
 			if (this.purged.has(ref.id) || this.purging.has(ref.id)) continue;
 			this.purging.add(ref.id);
@@ -143,8 +146,11 @@ export class AppVolumeRunner {
 
 	private startTasks(state: DesiredState, signal: AbortSignal): void {
 		const tasks = state.appVolumeTasks ?? [];
-		const present = new Set(tasks.map((task) => task.id));
-		for (const id of [...this.completed]) if (!present.has(id)) this.completed.delete(id);
+		if (tasks.length === 0 && this.completed.size === 0) return;
+		if (this.completed.size > 0) {
+			const present = new Set(tasks.map((task) => task.id));
+			for (const id of [...this.completed]) if (!present.has(id)) this.completed.delete(id);
+		}
 		for (const task of tasks) {
 			if (this.completed.has(task.id) || this.inFlight.has(task.id) || this.queued.has(task.id)) continue;
 			const run = this.execute(task, writersOf(state, task.volume.id), signal).finally(() => this.running.delete(run));
