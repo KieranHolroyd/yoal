@@ -1,14 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
+import { readMcpSource } from './mcp-source.test-support';
 
 /**
  * The MCP docs catalogue (packages/docs/content/clients/mcp.md) and the README "For agents" table
- * must list exactly the tools `mcp.ts` and `mcp-pipelines.ts` register, and the page's tool count
+ * must list exactly the tools the domain modules in `mcp/`, `mcp-pipelines.ts` and `mcp-ai.ts` register, and the page's tool count
  * and confirmed-tools sentence must match. Tool names may contain digits.
  */
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
-const mcpSource = read('./mcp.ts');
+const mcpSource = readMcpSource();
 const pipelineSource = read('./mcp-pipelines.ts');
 const aiSource = read('./mcp-ai.ts');
 const catalogue = read('../../../../../packages/docs/content/clients/mcp.md');

@@ -4,8 +4,8 @@ import { CORE_TOOLS } from './tool-search';
 
 describe('createToolbox', () => {
 	test('core tools exist in the MCP catalog', async () => {
-		const { readFileSync } = await import('node:fs');
-		const source = readFileSync(new URL('../mcp.ts', import.meta.url), 'utf8');
+		const { readMcpSource } = await import('../mcp-source.test-support');
+		const source = readMcpSource();
 		for (const name of CORE_TOOLS) {
 			if (ASSISTANT_ONLY_TOOLS.has(name)) continue;
 			expect({ name, registered: source.includes(`'${name}'`) }).toMatchObject({
