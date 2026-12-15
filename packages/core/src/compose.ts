@@ -318,10 +318,14 @@ function parseRoutes(value: unknown, path: string): Array<Partial<ComposeRoute> 
 	});
 }
 
-export function parseComposeDocument(document: string | Record<string, unknown>): ParsedCompose {
+export function parseComposeDocument(
+	document: string | Record<string, unknown>,
+	/** Collects entries as they are found, so a caller still has them when a later check throws. */
+	sink?: { warnings: Warning[]; unsupported: Unsupported[] },
+): ParsedCompose {
 	const root = parseDocument(document);
-	const warnings: Warning[] = [];
-	const unsupported: Unsupported[] = [];
+	const warnings: Warning[] = sink?.warnings ?? [];
+	const unsupported: Unsupported[] = sink?.unsupported ?? [];
 
 	for (const key of Object.keys(root))
 		if (!SUPPORTED_TOP_LEVEL.has(key) && !key.startsWith('x-'))
@@ -527,6 +531,41 @@ export function assertComposeSupported(parsed: ParsedCompose): ComposeSpec {
 	const lines = parsed.unsupported.slice(0, 8).map((entry) => `${entry.path}: ${entry.reason}`);
 	const more = parsed.unsupported.length > 8 ? `\n…and ${parsed.unsupported.length - 8} more.` : '';
 	throw new ValidationError(`This compose file uses features Yoal does not support:\n${lines.join('\n')}${more}`);
+}
+
+export interface ComposeInspection {
+	services: string[];
+	warnings: Warning[];
+	/** Every key Yoal cannot run, each at its exact path (docs/COMPOSE.md). */
+	unsupported: Unsupported[];
+	/** A problem that stopped parsing (bad YAML, a malformed value); the lists hold what was found first. */
+	error: string | null;
+	/** A service builds its own image (`build:`), which a compose import cannot do (D391). */
+	usesBuild: boolean;
+}
+
+/**
+ * Look at a compose file without deploying it (repository import, D391): the service names, every
+ * warning and every unsupported key. Never throws; a parse failure becomes `error`.
+ */
+export function inspectCompose(document: string | Record<string, unknown>): ComposeInspection {
+	const sink = { warnings: [] as Warning[], unsupported: [] as Unsupported[] };
+	let services: string[] = [];
+	let error: string | null = null;
+	try {
+		const root = parseDocument(document);
+		if (isRecord(root.services)) services = Object.keys(root.services);
+		parseComposeDocument(root, sink);
+	} catch (caught) {
+		error = caught instanceof Error ? caught.message : String(caught);
+	}
+	return {
+		services,
+		warnings: sink.warnings,
+		unsupported: sink.unsupported,
+		error,
+		usesBuild: sink.unsupported.some((entry) => /^services\.[^.]+\.build$/.test(entry.path)),
+	};
 }
 
 /** Parse and refuse unsupported input in one step (the deploy path). */

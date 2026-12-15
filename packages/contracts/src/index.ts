@@ -83,6 +83,7 @@ export * from './node-drain.ts';
 export * from './build.ts';
 export * from './pipeline.ts';
 export * from './pipeline-workflow.ts';
+export * from './image-build-workflow.ts';
 export * from './pipeline-expr.ts';
 export * from './registry.ts';
 export * from './host-ports.ts';

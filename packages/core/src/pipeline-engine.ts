@@ -77,6 +77,7 @@ import { forgeFullName, parseRepoUrl, type ForgeKind } from '@yoal/contracts';
 
 /** The secret name App-covered repositories get a repository-scoped installation token under. */
 export const GITHUB_TOKEN_SECRET = 'GITHUB_TOKEN';
+import { implicitImageWorkflows, withImplicitWorkflows } from './image-builds.ts';
 import { inlineWorkflowCalls, type InlinedJobSpec, type PipelineCallInfo, type WorkflowWithCalls } from './pipeline-calls.ts';
 
 export type PipelineRepositoryRow = typeof pipelineRepositories.$inferSelect;
@@ -397,9 +398,13 @@ export class PipelineEngine {
 			return [];
 		}
 		const payload = parse<TriggerPayload>(trigger.payloadJson, {});
+		// D392: Dockerfile imports add their implicit image workflow; a committed file at the same path wins.
 		const files: Array<{ path: string; content: string }> = payload.workflowText
 			? [{ path: payload.workflowPath ?? `${PIPELINE_WORKFLOW_DIR}/inline.yml`, content: payload.workflowText }]
-			: report.files.filter((file) => file.path.startsWith(`${PIPELINE_WORKFLOW_DIR}/`));
+			: withImplicitWorkflows(
+					report.files.filter((file) => file.path.startsWith(`${PIPELINE_WORKFLOW_DIR}/`)),
+					implicitImageWorkflows(this.ctx, repository.id),
+				);
 		const event = {
 			event: trigger.event,
 			ref: trigger.ref,

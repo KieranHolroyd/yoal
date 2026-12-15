@@ -940,6 +940,8 @@ export const registryRepositories = sqliteTable(
 		/** Sampled size of the repository's images (0075). */
 		bytes: integer('bytes').notNull().default(0),
 		bytesSampledAt: integer('bytes_sampled_at'),
+		/** Per-repository retention override (0157, D396); null follows the registry's defaults. */
+		retentionJson: text('retention_json'),
 	},
 	(t) => [uniqueIndex('registry_repositories_name_idx').on(t.name), index('registry_repositories_org_idx').on(t.orgId)],
 );
@@ -3290,6 +3292,8 @@ export const pipelineProjectLinks = sqliteTable(
 		environment: text('environment'),
 		createdBy: text('created_by').notNull(),
 		createdAt: integer('created_at').notNull().$defaultFn(now),
+		/** A Dockerfile import's implicit image workflow (0157, D392); null for an ordinary link. */
+		imageBuildJson: text('image_build_json'),
 	},
 	(t) => [primaryKey({ columns: [t.repositoryId, t.projectId] })],
 );
