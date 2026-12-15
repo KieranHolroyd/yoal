@@ -124,4 +124,9 @@ export interface BuildJob {
 	 * absent, which is all Builders older than D175 know) as HTTP basic auth for this clone alone.
 	 */
 	auth?: { username: string; password: string; host?: string } | null;
+	/**
+	 * Build variables the Builder passes into the sandbox when it knows them (D393): today only
+	 * `YOAL_PROJECT_SECRETS`, the project's secret names a function bundle binds. Never values.
+	 */
+	env?: Record<string, string>;
 }

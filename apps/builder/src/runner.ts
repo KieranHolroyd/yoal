@@ -13,6 +13,7 @@ import {
 	validateBuildCommand,
 } from './command.ts';
 import { capture, cloneRef, commitInfo, withCloneToken } from './pipeline/git.ts';
+import { jobBuildEnv } from './job-env.ts';
 import { zipDirectory } from './zip.ts';
 
 type StreamName = 'stdout' | 'stderr';
@@ -186,7 +187,7 @@ export class JobRunner {
 			const workDir = await insideCheckout(tempDir, rootDir === '.' ? tempDir : join(tempDir, rootDir), 'rootDir');
 			// A sandboxed build starts from an empty environment, so give it a HOME it can write and the
 			// node's toolchains. Direct execution (development) keeps the developer's own.
-			const buildEnv: Record<string, string> = { GIT_TERMINAL_PROMPT: '0', CI: '1' };
+			const buildEnv: Record<string, string> = { ...jobBuildEnv(job), GIT_TERMINAL_PROMPT: '0', CI: '1' };
 			if (this.config.systemd) {
 				buildEnv.HOME = join(tempDir, '.home');
 				buildEnv.PATH = this.config.buildPath;

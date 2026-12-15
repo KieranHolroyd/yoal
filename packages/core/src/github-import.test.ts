@@ -192,5 +192,17 @@ describe('import', () => {
 		const project = core.projects.requireRow(owner, result.project.slug);
 		expect(effectiveRuntime(project)).toBe('function');
 		expect(core.builds.gitSource(owner, project)?.outputDir).toBe('.yoal/function');
+		// The Builder learns the project's secret names (never values) to bind them like yoal deploy.
+		await core.secrets.set(owner, { name: 'API_KEY', value: 'never-sent-to-the-builder', projectId: project.id });
+		const node = core.nodes.join({ token: core.nodes.createJoinToken(owner, 'fn-builder').token, name: 'fn-builder' });
+		core.nodes.setBuilder(owner, node.nodeId, true);
+		let job = await core.builds.claim(node.nodeId);
+		// Earlier tests queued builds too; claim until this project's job comes up.
+		while (job && job.buildId !== result.build!.id) {
+			await core.builds.report(node.nodeId, job.buildId, { status: 'failed', error: 'test' });
+			job = await core.builds.claim(node.nodeId);
+		}
+		expect(job?.env).toEqual({ YOAL_PROJECT_SECRETS: 'API_KEY' });
+		expect(JSON.stringify(job)).not.toContain('never-sent-to-the-builder');
 	});
 });

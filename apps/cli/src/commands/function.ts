@@ -15,6 +15,7 @@ import {
 import { formatBytes, printJson } from '../output.ts';
 import { readAllStdin } from '../prompt.ts';
 import { authenticatedClient } from './common.ts';
+import { bundleFunction } from './function-bundle.ts';
 
 /** Test tools for function projects (D124). They run on the function's node; the server validates. */
 
@@ -23,6 +24,8 @@ const usage = `Usage: yoal function <command> [options]
 Commands:
   invoke <project> [path]      Send one test request to the function (default GET /)
   cron <project> <cron>        Run the scheduled() handler now for one of its crons
+  bundle [dir] --out <dir>     Build the bundle yoal deploy would upload, without uploading it
+                               (yoal functions bundle --help)
 
 Both run on the function's node and go straight to its host, bypassing domains, Caddy and
 access rules. An idle-stopped function starts for the request (shown as "cold start").
@@ -67,6 +70,7 @@ const subcommands: Record<string, (argv: string[]) => Promise<void>> = {
 	request: invokeFunction,
 	cron: runCron,
 	scheduled: runCron,
+	bundle: bundleFunction,
 };
 
 export async function functionCommand(argv: string[]): Promise<void> {
