@@ -39,6 +39,7 @@ import type { ServiceMoveService } from './service-moves.ts';
 import type { StorageObjectsService } from './storage-objects.ts';
 import type { DomainService } from './domains.ts';
 import type { BuildService } from './builds.ts';
+import type { PreviewService } from './pr-previews.ts';
 import type { PipelineService } from './pipelines.ts';
 import type { LogService } from './logs.ts';
 import type { LogExplorerService } from './log-explorer.ts';
@@ -197,6 +198,8 @@ export interface CoreContext {
 	moves: ServiceMoveService;
 	domains: DomainService;
 	builds: BuildService;
+	/** Pull request previews (D400–D409). */
+	previews: PreviewService;
 	/** GitHub-Actions-shaped pipelines (docs/PIPELINES.md). */
 	pipelines: PipelineService;
 	logs: LogService;

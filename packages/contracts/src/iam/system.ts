@@ -93,6 +93,25 @@ export const systemPrincipals = {
 		// grant mirrors the "email sending/update" actions they perform.
 		permissions: ['email:send', 'email:update'],
 	},
+	'system:pr-preview': {
+		name: 'system:pr-preview',
+		description: 'Creates, builds and tears down pull request previews: environments, preview apps and branch databases (D400–D409).',
+		// Environments and preview apps (`project:create/update/delete`), their builds and deployments,
+		// and branch databases restored from the parent's backups, attached and dropped on close.
+		permissions: [
+			'project:read',
+			'project:create',
+			'project:update',
+			'project:delete',
+			'build:create',
+			'deployment:create',
+			'deployment:delete',
+			'database:read',
+			'database:create',
+			'database:update',
+			'database:delete',
+		],
+	},
 	'system:build-claim': {
 		name: 'system:build-claim',
 		description: 'Finalizes a claimed build into a deployment and reports the result.',

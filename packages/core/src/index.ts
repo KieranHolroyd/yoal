@@ -89,6 +89,7 @@ import { ServiceMoveService } from './service-moves.ts';
 import { StorageObjectsService } from './storage-objects.ts';
 import { DomainService } from './domains.ts';
 import { BuildService } from './builds.ts';
+import { PreviewService } from './pr-previews.ts';
 import { PipelineService } from './pipelines.ts';
 import { LogService } from './logs.ts';
 import { LogExplorerService } from './log-explorer.ts';
@@ -242,6 +243,7 @@ export * from './storage-objects.ts';
 export * from './storage-s3.ts';
 export * from './domains.ts';
 export * from './builds.ts';
+export * from './pr-previews.ts';
 export * from './pipelines.ts';
 export * from './pipeline-engine.ts';
 export * from './registry-credentials.ts';
@@ -359,6 +361,7 @@ export interface Core {
 	storageObjects: StorageObjectsService;
 	domains: DomainService;
 	builds: BuildService;
+	previews: PreviewService;
 	pipelines: PipelineService;
 	logs: LogService;
 	/** The Logs Explorer (docs/LOGS.md): `/api/v1/logs/*`, live tail and saved queries. */
@@ -602,6 +605,7 @@ export function createCore(options: CoreOptions): Core {
 	ctx.logs = new LogService(ctx);
 	ctx.logExplorer = new LogExplorerService(ctx);
 	ctx.builds = new BuildService(ctx);
+	ctx.previews = new PreviewService(ctx);
 	ctx.pipelines = new PipelineService(ctx);
 	ctx.operations = createOperationService(ctx);
 	ctx.blueprints = new BlueprintService(ctx);
@@ -725,6 +729,7 @@ export function createCore(options: CoreOptions): Core {
 		storageObjects: ctx.storageObjects,
 		domains: ctx.domains,
 		builds: ctx.builds,
+		previews: ctx.previews,
 		pipelines: ctx.pipelines,
 		logs: ctx.logs,
 		logExplorer: ctx.logExplorer,

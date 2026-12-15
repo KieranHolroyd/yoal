@@ -68,7 +68,17 @@ export interface ForgeClient {
 	deleteHook(scope: HookScope, path: string, hookId: string): Promise<void>;
 	/** A read-only credential for one repository, when the forge can mint one (GitLab deploy tokens). */
 	cloneCredential(fullName: string, now: number): Promise<ForgeCloneCredential | null>;
+	/**
+	 * Create (no `commentId`) or edit the preview comment on a pull/merge request (D403). Returns
+	 * the comment id. Optional so test fakes need not implement it.
+	 */
+	pullRequestComment?(fullName: string, number: number, body: string, commentId: string | null): Promise<string | null>;
+	/** Paths a pull/merge request changes; null when the forge cannot list them all (D404). */
+	pullRequestFiles?(fullName: string, number: number): Promise<string[] | null>;
 }
+
+/** Pages of 100 changed files read before a list counts as unknown (never a wrong skip). */
+const PR_FILE_PAGES = 5;
 
 export interface ForgeClientOptions {
 	kind: ForgeKind;
@@ -92,7 +102,7 @@ class ForgeHttp {
 	) {}
 
 	async request<T>(
-		method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+		method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
 		path: string,
 		body?: unknown,
 		options: { allowNotFound?: boolean } = {},
@@ -287,6 +297,35 @@ class GitlabClient implements ForgeClient {
 		return data?.id ? String(data.id) : null;
 	}
 
+	async pullRequestComment(fullName: string, number: number, body: string, commentId: string | null): Promise<string | null> {
+		const base = `${this.project(fullName)}/merge_requests/${number}/notes`;
+		if (commentId) {
+			const { data } = await this.http.request<{ id?: number }>('PUT', `${base}/${enc(commentId)}`, { body }, { allowNotFound: true });
+			if (data?.id) return String(data.id);
+		}
+		const { data } = await this.http.request<{ id?: number }>('POST', base, { body });
+		return data?.id ? String(data.id) : null;
+	}
+
+	async pullRequestFiles(fullName: string, number: number): Promise<string[] | null> {
+		const files = new Set<string>();
+		for (let page = 1; page <= PR_FILE_PAGES; page++) {
+			const { data } = await this.http.request<Array<{ new_path?: string; old_path?: string }>>(
+				'GET',
+				`${this.project(fullName)}/merge_requests/${number}/diffs?per_page=100&page=${page}`,
+				undefined,
+				{ allowNotFound: true },
+			);
+			if (!data) return null;
+			for (const diff of data) {
+				if (diff.new_path) files.add(diff.new_path);
+				if (diff.old_path) files.add(diff.old_path);
+			}
+			if (data.length < 100) return [...files];
+		}
+		return null;
+	}
+
 	private hooksPath(scope: HookScope, path: string): string {
 		return scope === 'namespace' ? `/groups/${enc(path)}/hooks` : `${this.project(path)}/hooks`;
 	}
@@ -451,6 +490,34 @@ class GiteaClient implements ForgeClient {
 	}
 
 	async deployment(): Promise<string | null> {
+		return null;
+	}
+
+	async pullRequestComment(fullName: string, number: number, body: string, commentId: string | null): Promise<string | null> {
+		if (commentId) {
+			const { data } = await this.http.request<{ id?: number }>('PATCH', `${this.repo(fullName)}/issues/comments/${enc(commentId)}`, { body }, { allowNotFound: true });
+			if (data?.id) return String(data.id);
+		}
+		const { data } = await this.http.request<{ id?: number }>('POST', `${this.repo(fullName)}/issues/${number}/comments`, { body });
+		return data?.id ? String(data.id) : null;
+	}
+
+	async pullRequestFiles(fullName: string, number: number): Promise<string[] | null> {
+		const files: string[] = [];
+		for (let page = 1; page <= PR_FILE_PAGES; page++) {
+			const { data } = await this.http.request<Array<{ filename?: string; previous_filename?: string }>>(
+				'GET',
+				`${this.repo(fullName)}/pulls/${number}/files?limit=100&page=${page}`,
+				undefined,
+				{ allowNotFound: true },
+			);
+			if (!data) return null;
+			for (const file of data) {
+				if (file.filename) files.push(file.filename);
+				if (file.previous_filename) files.push(file.previous_filename);
+			}
+			if (data.length < 100) return files;
+		}
 		return null;
 	}
 
