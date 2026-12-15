@@ -12,6 +12,7 @@
  * Options:
  *   --yes                     non-interactive (all required values must be flags/env)
  *   --dry-run                 print the plan; change nothing
+ *   --check                   run the preflight and DNS checks only; change nothing
  *   --upgrade                 reuse /etc/yoal + data, build a new release
  *   --uninstall [--purge]     stop/remove units (purge also deletes data/config)
  *   --platform-host <host>    dashboard/API domain; blank serves the dashboard at http://<server-ip>
@@ -97,6 +98,7 @@ import { CLI_COMMANDS, ensureHostCommands, RELEASE_COMMANDS } from './commands.t
 import { BUNDLED_LITESTREAM, bundledLitestream, ensureLitestreamV5Configs, renderLitestreamUnit } from '../release/litestream-lineage.ts';
 import { ensureMasterKey, finishMasterKeyMigration, revertMasterKeyMigration, type EnsureMasterKeyResult } from './master-key.ts';
 import { CLICKHOUSE_UNIT, clickhouseInstalled, ensureClickHouse, removeClickHouseUnit } from '../systemd/clickhouse.ts';
+import { lostLinkHint, missingTokenHelp, readSetupToken, setupLink, setupTokenFiles } from './setup-link.ts';
 import {
 	createUpgradeSnapshotBundle,
 	pruneUpgradeSnapshotBundles,
@@ -162,6 +164,8 @@ const color = {
 interface Options {
 	yes: boolean;
 	dryRun: boolean;
+	/** `--check`: run the preflight and DNS checks, change nothing, exit (D320). */
+	check: boolean;
 	upgrade: boolean;
 	uninstall: boolean;
 	purge: boolean;
@@ -286,6 +290,7 @@ function installChannel(): SelfUpdateChannel {
 const options: Options = {
 	yes: has('--yes') || process.env.YOAL_YES === '1',
 	dryRun: has('--dry-run'),
+	check: has('--check'),
 	upgrade: has('--upgrade'),
 	uninstall: has('--uninstall'),
 	purge: has('--purge'),
@@ -421,7 +426,7 @@ if (options.objectStore === 'r2' && !options.objectStoreTarget) {
 	};
 }
 
-const interactive = process.stdin.isTTY && !options.yes && !options.dryRun;
+const interactive = process.stdin.isTTY && !options.yes && !options.dryRun && !options.check;
 const rl = interactive ? createInterface({ input: process.stdin, output: process.stdout }) : null;
 async function ask(question: string, fallback = ''): Promise<string> {
 	if (!rl) return fallback;
@@ -1242,8 +1247,8 @@ async function installAgentRuntimes(): Promise<void> {
 	await Promise.all(tasks);
 }
 
-async function preflight(): Promise<void> {
-	step('Preflight');
+/** The host itself: OS, root, systemd, distribution, architecture, commands and disk. Reads only. */
+function hostPreflight(): void {
 	if (process.platform !== 'linux') fail('Yoal installs on Linux only.');
 	if (process.getuid?.() !== 0) fail('Run the installer as root (curl … | sudo sh).');
 	if (!existsSync('/run/systemd/system')) fail('systemd is required.');
@@ -1265,6 +1270,16 @@ async function preflight(): Promise<void> {
 	for (const command of ['systemctl', 'journalctl']) {
 		if (!capture('sh', ['-c', `command -v ${command}`])) fail(`Required command not found: ${command}`);
 	}
+
+	const disk = Bun.spawnSync({ cmd: ['df', '-Pk', '/'], stdout: 'pipe' });
+	const line = new TextDecoder().decode(disk.stdout).split('\n')[1] ?? '';
+	const availableKb = Number(line.trim().split(/\s+/)[3] ?? 0);
+	if (availableKb > 0 && availableKb < 2_000_000) fail('At least 2 GB free disk is required.');
+}
+
+async function preflight(): Promise<void> {
+	step('Preflight');
+	hostPreflight();
 
 	if (options.objectStore === 'r2' && !options.objectStoreTarget) {
 		const missing = Object.entries(options.r2 ?? {}).filter(([, v]) => !v).map(([k]) => k);
@@ -1295,11 +1310,6 @@ async function preflight(): Promise<void> {
 			await verifyCloudflareToken();
 		}
 	}
-
-	const disk = Bun.spawnSync({ cmd: ['df', '-Pk', '/'], stdout: 'pipe' });
-	const line = new TextDecoder().decode(disk.stdout).split('\n')[1] ?? '';
-	const availableKb = Number(line.trim().split(/\s+/)[3] ?? 0);
-	if (availableKb > 0 && availableKb < 2_000_000) fail('At least 2 GB free disk is required.');
 
 	if (options.platformHost === options.contentDomain || options.platformHost.endsWith(`.${options.contentDomain}`)) {
 		log(color.yellow('warning: platform and content domains share a registrable domain (shared-domain mode).'));
@@ -2281,22 +2291,23 @@ async function printSetupLink(env: Map<string, string>): Promise<void> {
 	}
 	if (needsSetup === false) return; // an owner already exists: nothing to set up
 	step('Finish setup');
-	let token = '';
-	try {
-		token = readFileSync(SETUP_TOKEN_FILE, 'utf8').trim();
-	} catch {
-		// Reported below.
-	}
-	if (!token) {
-		log(color.yellow(`no setup token in ${SETUP_TOKEN_FILE}; find the link with: journalctl -u yoal-control-plane | grep setup`));
+	// The same files, in the same order, the control plane reads (D321).
+	const files = setupTokenFiles(env, SETUP_TOKEN_FILE);
+	const found = readSetupToken(files);
+	if (!found) {
+		for (const line of missingTokenHelp(files, origin)) log(color.yellow(line));
+		printNextSteps(origin);
 		return;
 	}
-	const url = new URL('/setup', origin);
-	url.searchParams.set('token', token);
-	if (options.adminEmail) url.searchParams.set('email', options.adminEmail);
 	console.log(`\nOpen this link to create the owner account (works once, until an owner exists):`);
-	console.log(color.bold(url.toString()));
-	console.log(color.dim(`Lost it? sudo cat ${SETUP_TOKEN_FILE}, or journalctl -u yoal-control-plane | grep setup`));
+	console.log(color.bold(setupLink(origin, found.token, options.adminEmail || undefined)));
+	console.log(color.dim(lostLinkHint(found.file)));
+	printNextSteps(origin);
+}
+
+/** After the owner exists: sign the CLI in, then deploy (README quick start, D321). */
+function printNextSteps(origin: string): void {
+	console.log(`\nThen, from your laptop: ${color.bold(`npm install -g @yoal/cli && yoal login --url ${origin}`)}`);
 }
 
 /** Atomically point `link` at `target` (or remove it when `target` is null). */
@@ -2731,8 +2742,27 @@ function installWorkerLayout(release: string): void {
 	log(`${binary} ${options.version}`);
 }
 
+/**
+ * `--check` (D320): the preflight and DNS checks an install would run, then stop. Reads files and
+ * asks DNS resolvers and Cloudflare; never writes a file, installs a package or starts a unit.
+ */
+async function checkOnly(): Promise<void> {
+	if (options.join) {
+		step('Check (changes nothing)');
+		hostPreflight();
+		log(`this machine would join ${options.join.controlUrl} as "${options.join.name}"`);
+	} else {
+		resolveDomains();
+		await preflight();
+		if (!options.upgrade) await verifyDns();
+	}
+	step('Checked');
+	console.log(`${color.green('Every check passed.')} Nothing was changed. Run the same command without --check to install.`);
+}
+
 const main = async (): Promise<void> => {
 	console.log(`${color.bold('Yoal installer')} ${options.version} ${color.dim(`(${options.channel} channel)`)}`);
+	if (options.check) return checkOnly();
 	if (options.uninstall) return uninstall();
 	if (options.join) return joinWorker(options.join);
 	return install();

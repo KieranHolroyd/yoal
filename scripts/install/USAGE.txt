@@ -7,6 +7,12 @@ Options:
   --yes                       Non-interactive; required values must be flags/env.
                               Also YOAL_YES=1.
   --dry-run                   Print the plan; change nothing.
+  --check                     Verify the prerequisites and change nothing. install.sh checks
+                              the OS, architecture, root, systemd, apt, disk, memory, ports
+                              80/443 and GitHub (and that a stable release exists) without
+                              downloading Bun or the source; the Bun installer adds the domain,
+                              DNS and Cloudflare token checks. Exits 1 when a check fails.
+                              YOAL_CHECK_SKIP=<name,...> skips named bootstrap checks.
   --upgrade                   Reuse /etc/yoal and data, build and activate a new release.
   --uninstall                 Stop and remove the Yoal units (keeps data/config).
   --purge                     With --uninstall, also delete /opt/yoal, /var/lib/yoal, /etc/yoal.
@@ -90,4 +96,4 @@ Options:
 
 Bootstrap environment:
   YOAL_REPO, YOAL_CHANNEL (stable or canary), YOAL_REF, YOAL_GITHUB_TOKEN,
-  YOAL_BUN_VERSION, YOAL_SOURCE_DIR.
+  YOAL_BUN_VERSION, YOAL_SOURCE_DIR, YOAL_CHECK_SKIP.

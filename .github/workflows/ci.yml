@@ -300,3 +300,45 @@ jobs:
         # Each script's shebang selects its dialect: install.sh and the POSIX
         # helpers as sh, scripts/pitr-drill.sh as bash.
         run: shellcheck install.sh scripts/*.sh .githooks/*
+
+  installer-check:
+    name: Installer --check (Ubuntu container)
+    # Self-contained: a bare Ubuntu container with no systemd, curl or Bun. `install.sh --check`
+    # must report on the host and change nothing (D320).
+    runs-on: ubuntu-latest
+    container: ubuntu:24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run install.sh --check and prove it changed nothing
+        shell: bash
+        run: |
+          set -euo pipefail
+          snapshot() { dpkg-query -W -f '${Package} ${Version}\n' | sort; ls -A /var/lib/apt/lists 2>/dev/null | sort; }
+          snapshot > /tmp/before
+          # A container has no systemd, and GitHub is not this job's concern.
+          YOAL_CHECK_SKIP=systemd,network sh install.sh --check | tee /tmp/check.out
+          for name in os arch root distro apt tools disk memory ports; do
+            grep -Eq "\[(ok|warn)\] +$name:" /tmp/check.out || { echo "check $name did not pass"; exit 1; }
+          done
+          grep -q 'Nothing was changed.' /tmp/check.out
+          snapshot > /tmp/after
+          diff -u /tmp/before /tmp/after
+          for dir in /opt/yoal /etc/yoal /var/lib/yoal; do
+            if [ -e "$dir" ]; then echo "$dir was created"; exit 1; fi
+          done
+
+      - name: A non-root user is refused, and --check still lists every check
+        shell: bash
+        run: |
+          set -euo pipefail
+          useradd --create-home checker
+          if su checker -c 'YOAL_CHECK_SKIP=network sh install.sh --check' > /tmp/user.out 2>&1; then
+            cat /tmp/user.out; echo "--check passed as a non-root user"; exit 1
+          fi
+          cat /tmp/user.out
+          grep -Eq '\[fail\] +root: run as root' /tmp/user.out
+          grep -Eq '\[fail\] +systemd:' /tmp/user.out
+          if su checker -c 'sh install.sh' > /tmp/install.out 2>&1; then exit 1; fi
+          grep -q 'run as root' /tmp/install.out
+          if [ -e /opt/yoal ]; then echo "/opt/yoal was created"; exit 1; fi
