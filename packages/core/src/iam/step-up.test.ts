@@ -6,12 +6,15 @@ import { createDb } from '@yoal/db';
 import {
 	STEP_UP_WINDOW_MS,
 	StepUpRequiredError,
+	permissionCatalog,
 	type Principal,
 	type StepUpVerification,
 } from '@yoal/contracts';
 import { createCore, type Core } from '../index.ts';
 import { LocalObjectStore } from '../object-store.ts';
 import { buildPrincipal } from '../orgs.ts';
+import { ForbiddenError } from '../errors.ts';
+import { stepUpEnabled, tokenRuleRefuses } from './step-up.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'yoal-step-up-'));
 const opened = createDb({ path: ':memory:' });
@@ -118,5 +121,70 @@ describe('step-up window', () => {
 		expect(
 			caught(() => core.ctx.iam.require(underVerified, 'database:credentials', org)),
 		).toBeInstanceOf(StepUpRequiredError);
+	});
+});
+
+describe('step-up default (D481)', () => {
+	test('on unless opted out, with the dev password-login and bun-test carve-outs', () => {
+		expect(stepUpEnabled({})).toBe(true);
+		expect(stepUpEnabled({ YOAL_STEP_UP: '0' })).toBe(false);
+		expect(stepUpEnabled({ YOAL_STEP_UP: '1', NODE_ENV: 'test' })).toBe(true);
+		expect(stepUpEnabled({ YOAL_DEV_PASSWORD_LOGIN: '1' })).toBe(false);
+		expect(stepUpEnabled({ YOAL_DEV_PASSWORD_LOGIN: '1', YOAL_STEP_UP: '1' })).toBe(true);
+		expect(stepUpEnabled({ NODE_ENV: 'test' })).toBe(false);
+		expect(stepUpEnabled({ NODE_ENV: 'production' })).toBe(true);
+	});
+
+	test('the token rule refuses API keys and MCP for deny/session-only step-up permissions', () => {
+		const deny = permissionCatalog['member:invite'];
+		const allow = permissionCatalog['database:credentials'];
+		expect(tokenRuleRefuses({ kind: 'apiKey' }, deny, false)).toBe(true);
+		expect(tokenRuleRefuses({ kind: 'mcp' }, deny, false)).toBe(true);
+		expect(tokenRuleRefuses({ kind: 'user' }, deny, false)).toBe(false);
+		expect(tokenRuleRefuses({ kind: 'serviceAccount' }, deny, false)).toBe(false);
+		expect(tokenRuleRefuses({ kind: 'apiKey' }, allow, false)).toBe(false);
+		// A confirmed MCP write stays usable over MCP, never over an API key.
+		const confirmed = permissionCatalog['serviceAccount:create'];
+		expect(tokenRuleRefuses({ kind: 'mcp' }, confirmed, true)).toBe(false);
+		expect(tokenRuleRefuses({ kind: 'apiKey' }, confirmed, true)).toBe(true);
+	});
+
+	test('an API key asking for a session-only permission gets a clear 403, not a silent allow', () => {
+		process.env.YOAL_STEP_UP = '1';
+		const error = caught(() => core.ctx.iam.require(principal({ kind: 'apiKey' }), 'member:invite', org));
+		expect(error).toBeInstanceOf(ForbiddenError);
+		const details = (error as ForbiddenError).details;
+		expect(details?.sessionOnly).toBe(true);
+		expect(details?.hint).toContain('dashboard');
+		// With step-up off the token rule is off too, as before.
+		process.env.YOAL_STEP_UP = '0';
+		expect(caught(() => core.ctx.iam.require(principal({ kind: 'apiKey' }), 'member:invite', org))).toBeUndefined();
+	});
+
+	test('a step-up refusal says to verify again', () => {
+		process.env.YOAL_STEP_UP = '1';
+		const error = caught(() => core.ctx.iam.require(principal(), 'database:credentials', org));
+		expect(error).toBeInstanceOf(StepUpRequiredError);
+		expect((error as StepUpRequiredError).details.verifyAgain).toBe(true);
+		expect((error as StepUpRequiredError).details.label).toBe('reveal database passwords and connection URLs');
+	});
+
+	test('a missing permission names the label, the caller’s role and the roles that grant it', () => {
+		process.env.YOAL_STEP_UP = '0';
+		const error = caught(() =>
+			core.ctx.iam.require(principal({ role: 'viewer' }), 'secret:create', { type: 'project', id: 'prj_1' }),
+		);
+		expect(error).toBeInstanceOf(ForbiddenError);
+		const details = (error as ForbiddenError).details!;
+		expect(details.label).toBe('add secrets and environment variables');
+		expect(details.role).toBe('viewer');
+		expect(details.grantedBy).toEqual(['deployer', 'admin', 'owner']);
+		expect(details.requestAccess).toEqual({
+			roleId: 'deployer',
+			scope: { type: 'project', id: 'prj_1' },
+			durationSeconds: 4 * 60 * 60,
+			reason: 'Needed to add secrets and environment variables (secret:create).',
+		});
+		expect((error as ForbiddenError).message).toStartWith('Missing permission secret:create');
 	});
 });

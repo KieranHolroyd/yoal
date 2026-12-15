@@ -18,6 +18,8 @@ import {
 	compileGrants,
 	authorize,
 	isPermission,
+	mcpConfirmedWrites,
+	permissionCatalog,
 	requireStepUp,
 	roles,
 	stepUpLevel,
@@ -36,7 +38,7 @@ import {
 import type { CoreContext } from '../context.ts';
 import { ConflictError, CoreError, ForbiddenError, NotFoundError, ValidationError } from '../errors.ts';
 import { newId } from '../util.ts';
-import { stepUpAppliesTo, stepUpEnabled } from './step-up.ts';
+import { stepUpAppliesTo, stepUpEnabled, tokenRuleRefuses } from './step-up.ts';
 
 const ROLE_NAME = /^[a-z][a-z0-9-]{1,39}$/;
 const PRINCIPAL_TYPES = ['user', 'group', 'serviceAccount'] as const;
@@ -278,12 +280,29 @@ export class IamService {
 		}
 		const decision = this.decide(principal, permission, resource);
 		if (!decision.allow)
-			throw new ForbiddenError(permission, decision.reason, decision.via);
+			throw new ForbiddenError(permission, decision.reason, decision.via, {
+				role: principal.role,
+				resource,
+			});
+		if (!stepUpEnabled()) return;
 		// Step-up (STEP-UP.md §3, §6): a session-backed person must have verified recently enough
-		// for a sensitive permission. Kept behind the flag while no verification UI exists, and
-		// limited to `user` principals: tokens cannot show a dialog and follow §7's token rule.
-		if (stepUpEnabled() && stepUpAppliesTo(principal) && stepUpLevel(permission) !== 'none')
-			requireStepUp(principal, permission, this.ctx.now());
+		// for a sensitive permission. The VerifyDialog handles passkeys, authenticator and backup
+		// codes, passwords and email codes, so this is on by default (D481; `YOAL_STEP_UP=0` opts
+		// out). Only `user` principals can be asked; tokens follow §7's token rule below.
+		if (stepUpAppliesTo(principal)) {
+			if (stepUpLevel(permission) !== 'none') requireStepUp(principal, permission, this.ctx.now());
+			return;
+		}
+		// An API key or MCP token cannot verify, so a `deny`/`session-only` permission that needs
+		// step-up is refused with a clear "use the dashboard" answer rather than silently allowed.
+		if (
+			tokenRuleRefuses(
+				principal,
+				permissionCatalog[permission],
+				(mcpConfirmedWrites as readonly Permission[]).includes(permission),
+			)
+		)
+			throw new ForbiddenError(permission, 'session-only', undefined, { role: principal.role, resource });
 	}
 
 	explain(principal: Principal, permission: Permission, resource: ResourceRef): Decision {

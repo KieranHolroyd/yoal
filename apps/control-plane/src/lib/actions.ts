@@ -1,6 +1,7 @@
 import { applyAction, deserialize, type ActionResult } from '$app/forms';
 import { invalidateAll } from '$app/navigation';
 import { toast } from '#lib/inbox/toast.js';
+import { requestAccessAction } from '#lib/request-access.js';
 import { askVerify } from '#lib/verify.svelte.js';
 
 /** The message shown when the server needs a fresh step-up verification (STEP-UP.md §6). */
@@ -36,7 +37,11 @@ export function notify(result: ActionResult): void {
 			return;
 		}
 		const message = (result.data as { message?: unknown } | undefined)?.message;
-		toast.error(typeof message === 'string' ? message : 'That did not work. Please try again.');
+		// A refused permission (D480) can carry a one-click just-in-time access request.
+		toast.error(
+			typeof message === 'string' ? message : 'That did not work. Please try again.',
+			requestAccessAction(result.data)
+		);
 	} else if (result.type === 'error') {
 		toast.error('Something went wrong. Please try again.');
 	}
@@ -78,6 +83,9 @@ export async function runAction(
 			action: stepUp.permission
 		});
 		if (verified) result = await requestAction(action, fields);
+		// The dialog already ran for this action: stop the global form watcher in VerifyDialog
+		// from opening it again when the (still failing) result is applied to `page.form`.
+		if (result.type === 'failure' && result.data) (result.data as { stepUpHandled?: boolean }).stepUpHandled = true;
 	}
 	if (options.toast !== false) notify(result);
 	if (options.apply !== false) {

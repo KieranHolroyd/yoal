@@ -56,3 +56,44 @@ describe('secret permissions', () => {
 		expect(actions).toContain('secret.update');
 	});
 });
+
+describe('secret listing scope (I2, D482)', () => {
+	// The guest lives in its own org: in a bare core (no Better Auth member rows) a project binding
+	// is the guest's only grant.
+	const owner = buildPrincipal({ kind: 'user', userId: 'user_o', orgId: 'org_s', role: 'owner' });
+	const guest = buildPrincipal({ kind: 'user', userId: 'user_guest', orgId: 'org_s', role: 'guest' });
+
+	async function project(slug: string): Promise<string> {
+		await core.projects.create(owner, {
+			name: slug,
+			slug,
+			runtime: 'static',
+			placement: 'edge',
+			productionAccess: 'public',
+			previewAccess: 'platform',
+		});
+		return core.projects.requireRow(owner, slug).id;
+	}
+
+	test('a project-only member sees their own projects’ secrets in an org-wide listing', async () => {
+		const mine = await project('mine');
+		const other = await project('other');
+		await core.secrets.set(owner, { name: 'SHARED', value: 'org' });
+		await core.secrets.set(owner, { name: 'MINE', value: 'a', projectId: mine });
+		await core.secrets.set(owner, { name: 'OTHER', value: 'b', projectId: other });
+		// Before the org has bindings the owner resolves through the legacy role grant (no member rows
+		// in a bare core), so read the owner's view first.
+		expect(core.secrets.list(owner).map((secret) => secret.name).sort()).toEqual(['MINE', 'OTHER', 'SHARED']);
+		core.ctx.iam.grantGuestProject({ orgId: 'org_s', userId: 'user_guest', projectId: mine, roleId: 'viewer', createdBy: 'user_o' });
+
+		expect(core.secrets.list(guest).map((secret) => secret.name)).toEqual(['MINE']);
+		expect(core.secrets.list(guest, { projectId: mine }).map((secret) => secret.name)).toEqual(['MINE']);
+		expect(() => core.secrets.list(guest, { projectId: other })).toThrow();
+		expect(() => core.secrets.list(guest, { projectId: null })).toThrow();
+	});
+
+	test('with no project access at all, the org-wide listing is still a 403', () => {
+		const stranger = buildPrincipal({ kind: 'user', userId: 'user_x', orgId: 'org_s', role: 'guest' });
+		expect(() => core.secrets.list(stranger)).toThrow(/secret:read-metadata/);
+	});
+});

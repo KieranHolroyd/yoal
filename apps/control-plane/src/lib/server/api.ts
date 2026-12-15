@@ -1,6 +1,7 @@
 import * as z from 'zod';
 import { CoreError, ForbiddenError } from '@yoal/core';
 import { ZodError } from 'zod';
+import { forbiddenExtras } from './forbidden';
 import { reportRequestError } from './server-errors';
 
 export function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -30,10 +31,10 @@ export function errorResponse(error: unknown): Response {
 	const stepUp = stepUpRequiredFrom(error);
 	if (stepUp)
 		return json(
-			{ error: 'step_up_required', permission: stepUp.permission, level: stepUp.level },
+			{ error: 'step_up_required', permission: stepUp.permission, level: stepUp.level, ...forbiddenExtras(error) },
 			403
 		);
-	if (error instanceof ForbiddenError) return json({ error: 'forbidden', permission: error.permission, message: error.message }, 403);
+	if (error instanceof ForbiddenError) return json({ error: 'forbidden', permission: error.permission, message: error.message, ...forbiddenExtras(error) }, 403);
 	// `@yoal/contracts`' requirePermission throws its own ForbiddenError, which is not a CoreError.
 	// Match it by name + permission so a missing permission is a 403 rather than a 500.
 	const contractForbidden = forbiddenFromContracts(error);
@@ -43,6 +44,7 @@ export function errorResponse(error: unknown): Response {
 				error: 'forbidden',
 				permission: contractForbidden.permission,
 				message: contractForbidden.message,
+				...forbiddenExtras(error),
 			},
 			403,
 		);

@@ -1,4 +1,6 @@
+import type { RequestAccessSuggestion } from '@yoal/contracts';
 import { ConflictError, CoreError } from '@yoal/core';
+import { forbiddenExtras } from '#lib/server/forbidden.js';
 import { reportRequestError } from '#lib/server/server-errors.js';
 
 export interface FormFailure {
@@ -9,6 +11,12 @@ export interface FormFailure {
 	/** Set with `code: 'step_up_required'` (STEP-UP.md §6), for the future VerifyDialog. */
 	permission?: string;
 	level?: 'window' | 'always';
+	/** D480: what the refused permission lets you do, and who has it. */
+	label?: string;
+	grantedBy?: string[];
+	role?: string;
+	/** A one-click just-in-time request the dashboard can file (IAM.md I22). */
+	requestAccess?: RequestAccessSuggestion;
 }
 
 /**
@@ -20,11 +28,35 @@ function stepUpFailure(error: unknown): FormFailure | undefined {
 	const candidate = error as { name?: unknown; permission?: unknown; level?: unknown };
 	if (candidate.name !== 'StepUpRequiredError' || typeof candidate.permission !== 'string')
 		return undefined;
+	const extras = forbiddenExtras(error);
 	return {
-		message: 'This action needs you to verify it’s you again.',
+		message: 'hint' in extras ? extras.hint : 'This action needs you to verify it’s you again.',
 		code: 'step_up_required',
 		permission: candidate.permission,
-		level: candidate.level === 'always' ? 'always' : 'window'
+		level: candidate.level === 'always' ? 'always' : 'window',
+		...('label' in extras ? { label: extras.label } : {})
+	};
+}
+
+/**
+ * A refused permission (core's or contracts' `ForbiddenError`), as the plain sentence D480 asks
+ * for: what you tried, your role, which roles include it, and a request the dashboard can file.
+ */
+function forbiddenFailure(error: unknown): FormFailure | undefined {
+	if (typeof error !== 'object' || error === null) return undefined;
+	if ((error as { name?: unknown }).name !== 'ForbiddenError' && !(error instanceof CoreError && error.code === 'forbidden'))
+		return undefined;
+	const extras = forbiddenExtras(error);
+	if (!('hint' in extras)) return undefined;
+	const permission = (error as { permission?: unknown }).permission;
+	return {
+		message: extras.hint,
+		code: 'forbidden',
+		...(typeof permission === 'string' ? { permission } : {}),
+		label: extras.label,
+		grantedBy: extras.grantedBy,
+		...(extras.role ? { role: extras.role } : {}),
+		...(extras.requestAccess ? { requestAccess: extras.requestAccess } : {})
 	};
 }
 
@@ -32,6 +64,8 @@ function stepUpFailure(error: unknown): FormFailure | undefined {
 export function toFormFailure(error: unknown): FormFailure {
 	const stepUp = stepUpFailure(error);
 	if (stepUp) return stepUp;
+	const refused = forbiddenFailure(error);
+	if (refused) return refused;
 	if (error instanceof ConflictError) {
 		return {
 			message: error.message,
@@ -52,7 +86,7 @@ export function toFormFailure(error: unknown): FormFailure {
 }
 
 export function failStatus(error: unknown): 400 | 401 | 403 | 404 | 409 | 422 | 429 {
-	if (stepUpFailure(error)) return 403;
+	if (stepUpFailure(error) || forbiddenFailure(error)) return 403;
 	if (error instanceof CoreError) {
 		if ([400, 401, 403, 404, 409, 422, 429].includes(error.status)) {
 			return error.status as 400 | 401 | 403 | 404 | 409 | 422 | 429;

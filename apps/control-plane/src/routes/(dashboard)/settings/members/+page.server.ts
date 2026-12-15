@@ -1,5 +1,5 @@
 import { fail } from '@sveltejs/kit';
-import { hasPermission, isGuestPrincipal, roles, type Permission, type Principal, type Role } from '@yoal/contracts';
+import { describeForbidden, hasPermission, isGuestPrincipal, roles, type Permission, type Principal, type Role } from '@yoal/contracts';
 import { isRole, memberChangeError } from '@yoal/core';
 import { auth } from '#lib/server/auth.js';
 import { platformOrigin } from '#lib/server/config.js';
@@ -58,9 +58,15 @@ function roleOf(value: string): Role {
 }
 
 function denied(principal: Principal, permission: Permission) {
-	return hasPermission(principal, permission)
-		? undefined
-		: fail(403, { message: `Your role (${principal.role}) does not include ${permission}.` });
+	if (hasPermission(principal, permission)) return undefined;
+	// D480: say what was refused in plain words, who has it, and offer a just-in-time request.
+	const details = describeForbidden({ permission, role: principal.role });
+	return fail(403, {
+		message: details.hint,
+		code: 'forbidden',
+		permission,
+		...(details.requestAccess ? { requestAccess: details.requestAccess } : {})
+	});
 }
 
 export const load: PageServerLoad = ({ locals }) => {

@@ -13,6 +13,11 @@ export interface VerifyRequest {
 	level?: 'window' | 'always';
 	/** A short human label for the action being attempted. */
 	action?: string;
+	/**
+	 * The request came from a plain `use:enhance` form, which cannot be retried for the person:
+	 * after verifying they are told to submit it again (D481).
+	 */
+	resubmit?: boolean;
 }
 
 export interface VerifyStatus {

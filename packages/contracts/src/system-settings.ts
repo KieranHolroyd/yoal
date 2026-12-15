@@ -85,11 +85,11 @@ const CORE_TOGGLES: readonly (SystemToggle & { key: SystemCoreKey })[] = [
 		label: 'Step-up verification',
 		area: 'access',
 		description:
-			'People confirm a passkey or authenticator code again before sensitive actions (deleting a project or database, revealing credentials, changing IAM) — docs/STEP-UP.md. API keys and MCP clients follow their token rules instead.',
-		default: false,
-		optIn: true,
-		risky: null,
-		parse: (value) => value === '1',
+			'People confirm a passkey, authenticator code or password again before sensitive actions (deleting a project or database, revealing credentials, changing IAM) — docs/STEP-UP.md. On by default (D481). API keys and MCP clients follow their token rules instead: session-only actions are refused with "use the dashboard". Turning it off removes both checks.',
+		default: true,
+		optIn: false,
+		risky: 'off',
+		parse: (value) => (value === undefined ? true : value !== '0'),
 	},
 	{
 		key: 'YOAL_ASSISTANT_DISABLED',
