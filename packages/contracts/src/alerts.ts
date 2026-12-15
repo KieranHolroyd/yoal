@@ -4,6 +4,7 @@ import type { LogScopeKind, LogScopeRef } from './log-record.ts';
 import { parseLogQuery } from './log-query.ts';
 import { builderLogsOf, LOGS_DATASET, logsBuilderOf } from './observability-logs.ts';
 import { panelQuerySchema, queryVariablesSchema, type BuilderSpec, type PanelQuery } from './observability.ts';
+import { alertSilenceRecurrenceSchema, uptimeCheckSchema, type AlertSilenceRecurrence } from './uptime.ts';
 
 /**
  * Metric alert rules (docs/ALERTS.md, D109): outage and threshold alerts evaluated against the
@@ -49,11 +50,27 @@ export type AlertState = (typeof alertStates)[number];
 export type AlertRuleHealth = 'ok' | 'error' | 'unknown';
 
 /** `metric`: a telemetry query (D109). The others read logs (docs/LOGS.md §9.1). */
-export const alertRuleKinds = ['metric', 'log_count', 'log_pattern_new'] as const;
+export const alertRuleKinds = ['metric', 'log_count', 'log_pattern_new', 'uptime'] as const;
 export type AlertRuleKind = (typeof alertRuleKinds)[number];
 
 export function isLogAlertKind(kind: AlertRuleKind | undefined): kind is 'log_count' | 'log_pattern_new' {
 	return kind === 'log_count' || kind === 'log_pattern_new';
+}
+
+/** An HTTP check from the control plane or nodes (D423); its `uptime` field says what to probe. */
+export function isUptimeAlertKind(kind: AlertRuleKind | undefined): kind is 'uptime' {
+	return kind === 'uptime';
+}
+
+/**
+ * The query an uptime rule stores. Uptime rules never run it (their series are probe results), but
+ * every rule carries a query, so this is a fixed, harmless builder query.
+ */
+export function uptimeAlertQuery(): PanelQuery {
+	return {
+		mode: 'builder',
+		builder: { dataset: 'traffic', metrics: [{ field: 'requests', agg: 'sum' }], groupBy: [], filters: [], timeSeries: false, interval: 'auto' },
+	};
 }
 
 /** Scopes a log alert may read: tenant scopes only (platform and edge logs are for admins, §10.5). */
@@ -90,6 +107,8 @@ export const alertRuleInputSchema = z.object({
 	query: panelQuerySchema,
 	/** `log_pattern_new` only. */
 	pattern: logPatternAlertSchema.optional(),
+	/** `uptime` only: the HTTP check (D423). Each location is one series: 1 up, 0 down. */
+	uptime: uptimeCheckSchema.optional(),
 	/** Values for `$variables` in the query (a rule made from a dashboard panel keeps them). */
 	variables: queryVariablesSchema.default({}),
 	condition: alertConditionSchema,
@@ -142,7 +161,13 @@ export function alertQueryProblem(query: PanelQuery): string | null {
  * Check a rule's kind matches its query, beyond the schema (which cannot refine without breaking
  * `.partial()`). Returns the field path and message, or null.
  */
-export function alertRuleProblem(spec: Pick<AlertRuleSpec, 'kind' | 'query' | 'condition'>): { path: string; message: string } | null {
+export function alertRuleProblem(spec: Pick<AlertRuleSpec, 'kind' | 'query' | 'condition'> & { uptime?: AlertRuleSpec['uptime'] }): { path: string; message: string } | null {
+	if (isUptimeAlertKind(spec.kind)) {
+		if (!spec.uptime) return { path: 'uptime', message: 'An uptime rule needs a check: a URL and where to probe it from.' };
+		if (spec.condition.op !== 'lt' || spec.condition.threshold !== 1)
+			return { path: 'condition', message: 'An uptime rule fires when a location is down: its condition is "< 1".' };
+		return null;
+	}
 	const logs = logsBuilderOf(spec.query);
 	if (!isLogAlertKind(spec.kind)) {
 		if (logs) return { path: 'kind', message: 'A rule over logs is a log alert: pick "Log line count" or "New log pattern".' };
@@ -316,9 +341,14 @@ export const alertSilenceCreateSchema = z
 		/** Convenience instead of `endsAt`. */
 		durationMinutes: z.number().int().min(1).max(60 * 24 * 90).optional(),
 		comment: z.string().trim().max(500).default(''),
+		/**
+		 * A recurring maintenance window (D420): each fire time of `schedule` starts an occurrence of
+		 * `durationMinutes`. `endsAt` is then optional and ends the series (no end: until deleted).
+		 */
+		recurrence: alertSilenceRecurrenceSchema.optional(),
 	})
-	.refine((value) => value.endsAt !== undefined || value.durationMinutes !== undefined, {
-		message: 'Give endsAt or durationMinutes.',
+	.refine((value) => value.recurrence !== undefined || value.endsAt !== undefined || value.durationMinutes !== undefined, {
+		message: 'Give endsAt or durationMinutes, or a recurrence.',
 		path: ['endsAt'],
 	});
 export type AlertSilenceCreateInput = z.input<typeof alertSilenceCreateSchema>;
@@ -335,6 +365,11 @@ export interface AlertSilenceView {
 	createdByName: string | null;
 	createdAt: string;
 	status: 'active' | 'pending' | 'expired';
+	/** A recurring window's schedule (D420); `endsAt` is then when the series stops (far future: never). */
+	recurrence?: AlertSilenceRecurrence | null;
+	/** Recurring: the occurrence in force now, else the next one. */
+	nextStartsAt?: string | null;
+	nextEndsAt?: string | null;
 }
 
 /** Delivery targets a rule can pick, from the platform's configured notifiers. */
@@ -591,7 +626,52 @@ export const alertRuleTemplates: AlertRuleTemplate[] = [
 			repeatMinutes: 0,
 		},
 	},
+	{
+		id: 'uptime',
+		title: 'Uptime check (HTTP)',
+		description: 'Request a URL every minute from the control plane (or chosen nodes) and alert when it fails for 2 minutes. Works without telemetry.',
+		rule: {
+			name: 'Uptime',
+			severity: 'critical',
+			kind: 'uptime',
+			query: uptimeAlertQuery(),
+			uptime: { url: 'https://example.com/', method: 'GET', expectedStatus: [], bodyContains: '', timeoutSeconds: 10, locations: ['control'] },
+			condition: { op: 'lt', threshold: 1 },
+			windowSeconds: 60,
+			intervalSeconds: 60,
+			forSeconds: 120,
+			noData: 'nodata',
+		},
+	},
 ];
+
+/**
+ * The three rules offered after a project's first successful deploy (D421): 5xx rate, p95 latency
+ * and traffic stopped, each narrowed to the project. Never created without a person asking.
+ */
+export const RECOMMENDED_ALERT_TEMPLATES = ['high_error_rate', 'slow_responses', 'traffic_stopped'] as const;
+
+export function recommendedProjectRules(project: { id: string; name: string }): Array<{ template: string; rule: AlertRuleInput }> {
+	return RECOMMENDED_ALERT_TEMPLATES.map((id) => {
+		const template = alertRuleTemplate(id)!;
+		const rule = structuredClone(template.rule);
+		const query = rule.query;
+		if (query.mode === 'builder') {
+			query.builder.filters = [...(query.builder.filters ?? []), { field: 'project_id', op: 'eq', value: project.id }];
+			// The project filter makes a per-project group redundant: one series for the project.
+			if (id === 'traffic_stopped') query.builder.groupBy = [];
+		}
+		return {
+			template: id,
+			rule: {
+				...rule,
+				name: `${project.name}: ${rule.name}`,
+				description: `Recommended for ${project.name}. ${template.description}`,
+				...(id === 'traffic_stopped' ? { noData: 'alerting' as const } : {}),
+			},
+		};
+	});
+}
 
 export function alertRuleTemplate(id: string): AlertRuleTemplate | undefined {
 	return alertRuleTemplates.find((template) => template.id === id);

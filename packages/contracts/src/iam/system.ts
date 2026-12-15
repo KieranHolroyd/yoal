@@ -66,6 +66,12 @@ export const systemPrincipals = {
 		description: 'Moves an app to another node together with its app volumes: snapshots them, restores them on the target and re-points the app.',
 		permissions: ['project:read', 'project:update', 'deployment:read'],
 	},
+	'system:status-pages': {
+		name: 'system:status-pages',
+		description: 'Republishes an org status page as a static release when a component changes state (docs/ALERTS.md §12, D425).',
+		// The page's own static project: `deployEntries` checks `deployment:create`; reads find the project.
+		permissions: ['project:read', 'deployment:create'],
+	},
 	'system:registry-autodeploy': {
 		name: 'system:registry-autodeploy',
 		description: 'Deploys a project when its linked registry tag is pushed.',

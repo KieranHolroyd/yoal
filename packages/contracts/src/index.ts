@@ -126,6 +126,7 @@ export * from './observability-templates.ts';
 export * from './platform-policies.ts';
 export * from './alerts.ts';
 export * from './system-alerts.ts';
+export * from './uptime.ts';
 export * from './server-errors.ts';
 export * from './app-errors.ts';
 export * from './sentry.ts';
