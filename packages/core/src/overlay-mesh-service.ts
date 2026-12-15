@@ -12,6 +12,8 @@ interface PairRow {
 	retry_at: number | null;
 	endpoints: string;
 	last_handshake_at: number | null;
+	last_error?: string | null;
+	last_error_at?: number | null;
 }
 
 export interface MeshSummary {
@@ -27,6 +29,9 @@ export interface MeshSummary {
 		retryAt: string | null;
 		attempts: number;
 		lastHandshakeAt: string | null;
+		/** Why the pair last fell back to the hub, and when (D446); null until a probe first fails. */
+		lastError: string | null;
+		lastErrorAt: string | null;
 	}>;
 }
 
@@ -82,12 +87,25 @@ export class OverlayMeshService {
 				this.ctx.sqlite.run('DELETE FROM overlay_mesh_pairs WHERE node_a = ? AND node_b = ?', [pair.a, pair.b]);
 			for (const pair of dirty)
 				this.ctx.sqlite.run(
-					`INSERT INTO overlay_mesh_pairs (node_a, node_b, state, since, attempts, retry_at, endpoints, last_handshake_at, updated_at)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+					`INSERT INTO overlay_mesh_pairs (node_a, node_b, state, since, attempts, retry_at, endpoints, last_handshake_at, last_error, last_error_at, updated_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 					 ON CONFLICT(node_a, node_b) DO UPDATE SET state = excluded.state, since = excluded.since,
 					   attempts = excluded.attempts, retry_at = excluded.retry_at, endpoints = excluded.endpoints,
-					   last_handshake_at = excluded.last_handshake_at, updated_at = excluded.updated_at`,
-					[pair.a, pair.b, pair.state, pair.since, pair.attempts, pair.retryAt, pair.endpoints, pair.lastHandshakeAt, now],
+					   last_handshake_at = excluded.last_handshake_at, last_error = excluded.last_error,
+					   last_error_at = excluded.last_error_at, updated_at = excluded.updated_at`,
+					[
+						pair.a,
+						pair.b,
+						pair.state,
+						pair.since,
+						pair.attempts,
+						pair.retryAt,
+						pair.endpoints,
+						pair.lastHandshakeAt,
+						pair.lastError ?? null,
+						pair.lastErrorAt ?? null,
+						now,
+					],
 				);
 		})();
 		this.#cache = new Map(pairs.map((pair) => [meshPairKey(pair.a, pair.b), pair]));
@@ -129,6 +147,8 @@ export class OverlayMeshService {
 				retryAt: iso(pair.retryAt),
 				attempts: pair.attempts,
 				lastHandshakeAt: iso(pair.lastHandshakeAt),
+				lastError: pair.lastError ?? null,
+				lastErrorAt: iso(pair.lastErrorAt ?? null),
 			})),
 		};
 	}
@@ -170,6 +190,8 @@ export class OverlayMeshService {
 					retryAt: row.retry_at,
 					endpoints: row.endpoints,
 					lastHandshakeAt: row.last_handshake_at,
+					lastError: row.last_error ?? null,
+					lastErrorAt: row.last_error_at ?? null,
 				},
 			]),
 		);

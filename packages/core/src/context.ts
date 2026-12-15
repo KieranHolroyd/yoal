@@ -88,6 +88,8 @@ import type { HaService } from './ha-service.ts';
 import type { RegionService } from './region-service.ts';
 import type { HaInitService } from './ha-init-service.ts';
 import type { HaDoctorService } from './ha-doctor.ts';
+import type { FleetDoctorService } from './fleet-doctor.ts';
+import type { HaRolesService } from './ha-roles.ts';
 import type { HaDrillRunner } from './ha-drill-runner.ts';
 import type { TelemetrySpoolGapService } from './telemetry-spool-gaps.ts';
 import type { CertificateService, IngressSetService, SteeringService } from './ingress-service.ts';
@@ -268,6 +270,10 @@ export interface CoreContext {
 	haInit: HaInitService;
 	/** `yoal ha preflight` and `yoal doctor` (HA-PLAN H27, W14; Wave 5 lane B). */
 	haDoctor: HaDoctorService;
+	/** One view of fleet health: `GET /api/v1/doctor`, `yoal doctor` (D440). */
+	fleetDoctor: FleetDoctorService;
+	/** The HA role map and its change detector (D444). */
+	haRoles: HaRolesService;
 	/** The drill catalogue runner, `yoal ha drill` (HA-PLAN H27, W14; Wave 5 lane B). */
 	haDrills: HaDrillRunner;
 	/** Bounded telemetry spool gaps reported by agents (HA-PLAN H28, W12). */

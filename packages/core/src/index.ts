@@ -52,6 +52,8 @@ import { HaService } from './ha-service.ts';
 import { RegionService } from './region-service.ts';
 import { HaInitService } from './ha-init-service.ts';
 import { HaDoctorService } from './ha-doctor.ts';
+import { FleetDoctorService } from './fleet-doctor.ts';
+import { HaRolesService } from './ha-roles.ts';
 import { HaDrillRunner } from './ha-drill-runner.ts';
 import { TelemetrySpoolGapService } from './telemetry-spool-gaps.ts';
 import { CertificateService, IngressSetService, SteeringService } from './ingress-service.ts';
@@ -138,6 +140,8 @@ export * from './context.ts';
 export * from './errors.ts';
 export * from './util.ts';
 export * from './cron.ts';
+export { FleetDoctorService, FLEET_DOCTOR_HREF, fleetAreaForHaCheck } from './fleet-doctor.ts';
+export { HaRolesService, HA_ROLES_SETTING, haRoleChanges, type HaRoleChange, type HaRoleSnapshot } from './ha-roles.ts';
 export * from './artifact.ts';
 export * from './object-store.ts';
 export * from './object-store-factory.ts';
@@ -439,6 +443,8 @@ export interface Core {
 	regions: RegionService;
 	haInit: HaInitService;
 	haDoctor: HaDoctorService;
+	fleetDoctor: FleetDoctorService;
+	haRoles: HaRolesService;
 	haDrills: HaDrillRunner;
 	/** Telemetry spool gaps agents report (HA-PLAN H28, W12). */
 	telemetrySpool: TelemetrySpoolGapService;
@@ -646,6 +652,8 @@ export function createCore(options: CoreOptions): Core {
 	ctx.regions = new RegionService(ctx);
 	ctx.haInit = new HaInitService(ctx);
 	ctx.haDoctor = new HaDoctorService(ctx);
+	ctx.fleetDoctor = new FleetDoctorService(ctx);
+	ctx.haRoles = new HaRolesService(ctx);
 	ctx.haDrills = new HaDrillRunner(ctx);
 	ctx.ingressSet = new IngressSetService(ctx);
 	// Lane E's driver needs the core context (provider, probes, persisted streaks), so it is
@@ -777,6 +785,8 @@ export function createCore(options: CoreOptions): Core {
 		regions: ctx.regions,
 		haInit: ctx.haInit,
 		haDoctor: ctx.haDoctor,
+		fleetDoctor: ctx.fleetDoctor,
+		haRoles: ctx.haRoles,
 		haDrills: ctx.haDrills,
 		telemetrySpool: ctx.telemetrySpool,
 		ingressSet: ctx.ingressSet,
