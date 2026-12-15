@@ -1,4 +1,4 @@
-import { and, asc, eq, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne } from 'drizzle-orm';
 import { environments, deployments } from '@yoal/db';
 import {
 	environmentCreateSchema,
@@ -64,6 +64,28 @@ export class EnvironmentService {
 			.where(eq(environments.projectId, projectId))
 			.orderBy(asc(environments.createdAt))
 			.all();
+	}
+
+	/** Batch-fetch environments for many projects in one query, preserving creation order per project. */
+	rowsForProjects(projectIds: readonly string[]): Map<string, EnvironmentRow[]> {
+		const grouped = new Map<string, EnvironmentRow[]>();
+		const uniqueIds = [...new Set(projectIds)];
+		if (uniqueIds.length === 0) return grouped;
+		for (let i = 0; i < uniqueIds.length; i += 400) {
+			const chunk = uniqueIds.slice(i, i + 400);
+			const rows = this.ctx.db
+				.select()
+				.from(environments)
+				.where(inArray(environments.projectId, chunk))
+				.orderBy(asc(environments.createdAt))
+				.all();
+			for (const row of rows) {
+				const list = grouped.get(row.projectId) ?? [];
+				list.push(row);
+				grouped.set(row.projectId, list);
+			}
+		}
+		return grouped;
 	}
 
 	/** Idempotent: deployment and desired-state paths call this without a separate migration step. */

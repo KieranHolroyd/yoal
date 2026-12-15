@@ -44,23 +44,25 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const now = Date.now();
 
 	const status: StatusSummary | null = attempt(() => core.metrics.status(principal), null);
-	const everything = core.projects.list(principal);
+	const allProjects = core.projects.list(principal, { includeDeleted: true });
+	const everything = allProjects.filter((project) => project.deletedAt === null);
 	// Functions are their own product (D110); the Projects card and counts leave them out.
 	const projects = everything.filter((project) => project.runtime !== 'function');
 
 	const trafficRange = parseTrafficRange(url.searchParams.get('range'));
-	const traffic = await core.metrics.trafficOverview(principal, {
-		from: trafficRange.from,
-		to: trafficRange.to,
-		interval: trafficRange.interval
-	});
+	const [traffic, usage] = await Promise.all([
+		core.metrics.trafficOverview(principal, {
+			from: trafficRange.from,
+			to: trafficRange.to,
+			interval: trafficRange.interval
+		}),
+		Promise.resolve(attempt(() => core.usage.view(principal), null)).catch(() => null)
+	]);
 	const trafficLinks = Object.fromEntries(
 		trafficRanges.map((range) => [range.key, trafficRangeHref(url, range.key)])
 	);
 	const projectNames = Object.fromEntries(
-		core.projects
-			.list(principal, { includeDeleted: true })
-			.map((project) => [project.id, { name: project.name, slug: project.slug }])
+		allProjects.map((project) => [project.id, { name: project.name, slug: project.slug }])
 	);
 
 	let nodesDenied = false;
@@ -87,25 +89,18 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const domains: DomainView[] | null = attempt(() => core.domains.list(principal), null);
 	const databases: DatabaseView[] | null = attempt(() => core.databases.list(principal), null);
 	const storage: StorageView[] | null = attempt(() => core.storage.list(principal), null);
-	const usage = await Promise.resolve(attempt(() => core.usage.view(principal), null)).catch(
-		() => null
-	);
 
-	const deployments: DeploymentView[] = [];
-	const builds: BuildView[] = [];
-	let buildsReadable = everything.length === 0;
-	for (const project of everything.slice(0, 40)) {
-		const row = attempt(() => core.projects.requireRow(principal, project.slug), null);
-		if (!row) continue;
-		deployments.push(...attempt(() => core.deployments.list(principal, row, { limit: 5 }), []));
-		const projectBuilds = attempt(() => core.builds.list(principal, row, { limit: 10 }), null);
-		if (projectBuilds) {
-			buildsReadable = true;
-			builds.push(...projectBuilds);
-		}
-	}
-	deployments.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-	builds.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+	const recentProjectIds = everything.slice(0, 40).map((project) => project.id);
+	const deployments: DeploymentView[] = attempt(
+		() => core.deployments.listForProjects(principal, recentProjectIds, { perProject: 5 }),
+		[]
+	);
+	const buildsResult = attempt(
+		() => core.builds.listForProjects(principal, recentProjectIds, { perProject: 10 }),
+		{ builds: [] as BuildView[], readable: everything.length === 0 }
+	);
+	const builds: BuildView[] = buildsResult.builds;
+	const buildsReadable = buildsResult.readable;
 	const activeBuilds = builds.filter(
 		(build) => build.status === 'queued' || build.status === 'building'
 	);

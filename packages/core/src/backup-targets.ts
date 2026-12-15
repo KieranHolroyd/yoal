@@ -621,6 +621,39 @@ export class BackupTargetService {
 		return { targetId: resolved.target.id, targetName: resolved.target.name, kind: resolved.target.kind, source: resolved.source };
 	}
 
+	/**
+	 * Batch resolver for `choiceFor(orgId, service, resourceTargetId)` across many resources in one
+	 * org: resolves the org/platform default once and loads any explicit resource target ids in one
+	 * query.
+	 */
+	choiceResolver(
+		orgId: string,
+		service: BackupService,
+		resourceTargetIds: readonly (string | null | undefined)[],
+	): (resourceTargetId: string | null) => BackupTargetChoiceView {
+		const fallback = this.choiceFor(orgId, service, null);
+		const ids = [...new Set(resourceTargetIds.filter((id): id is string => Boolean(id)))];
+		if (ids.length === 0) return () => fallback;
+		const byId = new Map<string, BackupTargetRow>();
+		for (let i = 0; i < ids.length; i += 400) {
+			for (const row of this.ctx.db
+				.select()
+				.from(backupTargets)
+				.where(inArray(backupTargets.id, ids.slice(i, i + 400)))
+				.all()) {
+				byId.set(row.id, row);
+			}
+		}
+		return (resourceTargetId: string | null) => {
+			if (!resourceTargetId) return fallback;
+			const row = byId.get(resourceTargetId);
+			if (!row || (row.orgId !== null && row.orgId !== orgId)) return fallback;
+			const view = this.toView(row);
+			if (service === 'pitr' && serviceProblem('pitr', view) !== null) return fallback;
+			return { targetId: view.id, targetName: view.name, kind: view.kind, source: 'resource' };
+		};
+	}
+
 	/** Defaults visible to the org (its own and the platform's) and where each service goes now. */
 	locations(principal: Principal): BackupLocationsView {
 		this.ctx.iam.require(principal, 'database:read', { type: 'org' });

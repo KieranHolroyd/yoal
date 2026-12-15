@@ -85,13 +85,22 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	}
 
 	const trafficRange = parseTrafficRange(url.searchParams.get('range'));
-	const traffic = await core.metrics
-		.trafficForProject(principal, params.slug, {
-			from: trafficRange.from,
-			to: trafficRange.to,
-			interval: trafficRange.interval
-		})
-		.catch(() => null);
+	const now = Date.now();
+	const [traffic, invocationSummary] = await Promise.all([
+		core.metrics
+			.trafficForProject(principal, params.slug, {
+				from: trafficRange.from,
+				to: trafficRange.to,
+				interval: trafficRange.interval
+			})
+			.catch(() => null),
+		core.functions
+			.invocationSummary(principal, row, { from: now - 24 * 3_600_000, to: now })
+			.catch(() => ({
+				available: false,
+				summary: { total: 0, byOutcome: {} as Record<string, number> }
+			}))
+	]);
 	const trafficLinks = Object.fromEntries(
 		trafficRanges.map((range) => [range.key, trafficRangeHref(url, range.key, { tab: 'overview' })])
 	);
@@ -157,13 +166,6 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	);
 
 	// Invocations (tail workers, phase 3): a 24-hour headline now, the newest items streamed.
-	const now = Date.now();
-	const invocationSummary = await core.functions
-		.invocationSummary(principal, row, { from: now - 24 * 3_600_000, to: now })
-		.catch(() => ({
-			available: false,
-			summary: { total: 0, byOutcome: {} as Record<string, number> }
-		}));
 	const invocations = core.functions
 		.invocations(principal, row, { from: now - 7 * 86_400_000, to: now, limit: 50 })
 		.catch(() => ({ available: false, rows: [] }));

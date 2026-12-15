@@ -38,16 +38,16 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 
 	// Same presets as the traffic page: minute buckets up to a day, hourly rollups beyond 48 h.
 	const range = parseTrafficRange(url.searchParams.get('range'));
-	let metrics: DatabaseMetricPoint[] = [];
-	try {
-		metrics = await core.databases.metrics(principal, params.name, {
-			from: range.from,
-			to: range.to,
-			interval: range.interval
-		});
-	} catch {
-		// Charts are a nicety; the page still works without them.
-	}
+	const [metrics, telemetryAvailable] = await Promise.all([
+		core.databases
+			.metrics(principal, params.name, {
+				from: range.from,
+				to: range.to,
+				interval: range.interval
+			})
+			.catch((): DatabaseMetricPoint[] => []),
+		core.ctx.telemetry ? core.ctx.telemetry.ready().catch(() => false) : Promise.resolve(false)
+	]);
 	const rangeLinks = Object.fromEntries(
 		trafficRanges.map((item) => [item.key, trafficRangeHref(url, item.key)])
 	);
@@ -75,16 +75,17 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	} catch {
 		move = null;
 	}
-	let moveTargets: NodeCapacityView[] = [];
+	let onlineCapacity: NodeCapacityView[] = [];
 	if (dbCan.update && !database.deletedAt) {
 		try {
-			moveTargets = core.workloads
+			onlineCapacity = core.workloads
 				.capacity(principal)
-				.filter((node) => node.nodeId !== database.nodeId && node.status === 'online');
+				.filter((node) => node.status === 'online');
 		} catch {
-			moveTargets = [];
+			onlineCapacity = [];
 		}
 	}
+	const moveTargets = onlineCapacity.filter((node) => node.nodeId !== database.nodeId);
 
 	// Read replicas (docs/CLUSTERING.md §9.2): Postgres only; the primary's own node is a valid
 	// (read-scaling) target, so it is offered too.
@@ -97,14 +98,8 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		replicas = [];
 		failovers = [];
 	}
-	let replicaTargets: NodeCapacityView[] = [];
-	if (dbCan.update && database.engine === 'postgres' && !database.deletedAt) {
-		try {
-			replicaTargets = core.workloads.capacity(principal).filter((node) => node.status === 'online');
-		} catch {
-			replicaTargets = [];
-		}
-	}
+	const replicaTargets: NodeCapacityView[] =
+		database.engine === 'postgres' ? onlineCapacity : [];
 
 	// Named credentials (docs/DATABASES.md §16): metadata only; a password needs an audited reveal.
 	let credentials: DatabaseCredentialView[] = [];
@@ -161,7 +156,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		/** D255: targets this database's dumps may go to (its own choice in the backup dialog). */
 		backupTargets: core.backupTargets.list(principal).map((target) => ({ id: target.id, name: target.name, platform: target.orgId === null })),
 		metrics,
-		telemetryAvailable: (await core.ctx.telemetry?.ready()) ?? false,
+		telemetryAvailable,
 		telemetryInstalled: core.ctx.telemetry?.installed ?? false,
 		telemetryReason: core.ctx.telemetry?.error?.message ?? null,
 		range,

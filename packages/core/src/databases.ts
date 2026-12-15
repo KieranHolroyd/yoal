@@ -63,8 +63,11 @@ import {
 	postgresPitrImage,
 	validatePitrTargetTime,
 	validatePitrTargetInWindow,
+	type BackupTargetChoiceView,
 	type DatabaseAttach,
 	type DatabaseAttachmentView,
+	type DatabasePublicAccessSummary,
+	type DiskSummary,
 	type DatabaseBackupResult,
 	type DatabaseBackupSummary,
 	type DatabaseBackupTask,
@@ -112,6 +115,7 @@ import {
 	DATABASE_REPLICATION_MAX_SLOTS,
 	databaseReplicaReadable,
 	type DatabaseReplicaSpread,
+	type DatabaseReplicaStatus,
 } from '@yoal/contracts';
 import { featureEnabled } from './config.ts';
 import { pickReplicaNodes, replicaFleet } from './database-replica-placement.ts';
@@ -190,19 +194,23 @@ export class DatabaseService {
 		// `scopeFilter` reads bindings only; a credential restriction still narrows an org grant.
 		const orgWide =
 			scope === 'all' && this.ctx.iam.can(principal, 'database:read', { type: 'org' });
-		const projects = orgWide ? null : this.attachmentProjects(principal.orgId);
-		return this.ctx.db
+		const rawRows = this.ctx.db
 			.select()
 			.from(databases)
 			.where(and(...filters))
-			.all()
-			.filter(
-				(row) =>
-					projects === null ||
-					this.canDatabasePermission(principal, 'database:read', row, projects.get(row.id) ?? []),
-			)
-			.sort((a, b) => a.name.localeCompare(b.name))
-			.map((row) => this.toView(row));
+			.all();
+		const visible = orgWide
+			? rawRows
+			: (() => {
+					const attachedProjects = this.attachmentProjects(principal.orgId);
+					return this.ctx.iam.filterAllowed(principal, 'database:read', rawRows, (row) =>
+						this.databaseResources(row, attachedProjects.get(row.id) ?? []),
+					);
+				})();
+		visible.sort((a, b) => a.name.localeCompare(b.name));
+		if (visible.length === 0) return [];
+		const batch = this.loadViewBatch(principal.orgId, visible);
+		return visible.map((row) => this.toView(row, batch));
 	}
 
 	get(principal: Principal, name: string, options: { includeDeleted?: boolean } = {}): DatabaseView {
@@ -1647,7 +1655,7 @@ export class DatabaseService {
 	// ---------------------------------------------------------------- backups
 
 	/** Backup policy and last known result for one database. */
-	backupSummary(row: DatabaseRow): DatabaseBackupSummary {
+	backupSummary(row: DatabaseRow, targetChoice?: BackupTargetChoiceView): DatabaseBackupSummary {
 		return {
 			enabled: row.backupEnabled,
 			schedule: row.backupSchedule,
@@ -1658,7 +1666,7 @@ export class DatabaseService {
 			lastBackupError: row.lastBackupError,
 			lastVerifiedAt: row.lastVerifiedAt ? new Date(row.lastVerifiedAt).toISOString() : null,
 			pendingRestoreId: row.pendingRestoreId,
-			target: this.ctx.backupTargets.choiceFor(row.orgId, 'databases', row.backupTargetId),
+			target: targetChoice ?? this.ctx.backupTargets.choiceFor(row.orgId, 'databases', row.backupTargetId),
 			targetIsOwn: row.backupTargetId !== null,
 		};
 	}
@@ -4058,8 +4066,11 @@ export class DatabaseService {
 	}
 
 	/** `replicaCount` and the at-a-glance replication health (D256). */
-	private replicaSummary(databaseId: string): Pick<DatabaseView, 'replicaCount' | 'replication'> {
-		const live = this.ctx.databaseReplicas.rowsFor(databaseId).filter((replica) => !replica.removingAt);
+	private replicaSummary(
+		databaseId: string,
+		replicas?: ReadonlyArray<{ removingAt: number | null; status: DatabaseReplicaStatus; lagSeconds: number | null; lagBytes: number | null }>,
+	): Pick<DatabaseView, 'replicaCount' | 'replication'> {
+		const live = (replicas ?? this.ctx.databaseReplicas.rowsFor(databaseId)).filter((replica) => !replica.removingAt);
 		const readable = live.filter((replica) => databaseReplicaReadable(replica.status));
 		const worst = (values: Array<number | null>): number | null => {
 			const known = values.filter((value): value is number => value !== null);
@@ -4076,9 +4087,81 @@ export class DatabaseService {
 		};
 	}
 
-	private toView(row: DatabaseRow): DatabaseView {
+	private loadViewBatch(orgId: string, rows: readonly DatabaseRow[]) {
+		const dbIds = rows.map((row) => row.id);
+		const nodeIds = [...new Set(rows.map((row) => row.nodeId))];
+		const nodeNames = new Map<string, string>();
+		for (let i = 0; i < nodeIds.length; i += 400) {
+			for (const node of this.ctx.db
+				.select({ id: nodes.id, name: nodes.name })
+				.from(nodes)
+				.where(inArray(nodes.id, nodeIds.slice(i, i + 400)))
+				.all()) {
+				nodeNames.set(node.id, node.name);
+			}
+		}
+		const disksById = this.ctx.disks.summaries(rows.map((row) => row.diskId));
+		const replicasByDb = this.ctx.databaseReplicas.rowsForDatabases(dbIds);
+		const tlsOn = this.tlsEnabled();
+		const attachmentsByDb = new Map<string, DatabaseAttachmentView[]>();
+		for (let i = 0; i < dbIds.length; i += 400) {
+			for (const { attachment, db, project, credential } of this.ctx.db
+				.select({ attachment: databaseAttachments, db: databases, project: projects, credential: databaseCredentials })
+				.from(databaseAttachments)
+				.innerJoin(databases, eq(databases.id, databaseAttachments.databaseId))
+				.innerJoin(projects, eq(projects.id, databaseAttachments.projectId))
+				.leftJoin(databaseCredentials, eq(databaseCredentials.id, databaseAttachments.credentialId))
+				.where(and(inArray(databaseAttachments.databaseId, dbIds.slice(i, i + 400)), isNull(projects.deletedAt)))
+				.all()) {
+				const named = namedCredential(credential);
+				const hasReplicas = (replicasByDb.get(db.id) ?? []).some((replica) => !replica.removingAt);
+				const list = attachmentsByDb.get(db.id) ?? [];
+				list.push({
+					databaseId: db.id,
+					databaseName: db.name,
+					projectId: project.id,
+					projectSlug: project.slug,
+					envPrefix: attachment.envPrefix,
+					envNames: databaseEnvNames(attachment.envPrefix, {
+						pooler: !named && db.poolerEnabled && db.poolerPort !== null,
+						tls: tlsOn && databaseCapabilities(db.engine).tls,
+						engine: db.engine,
+						replicas: hasReplicas,
+					}),
+					credentialId: named?.id ?? null,
+					credentialRole: named?.role ?? null,
+					createdAt: new Date(attachment.createdAt).toISOString(),
+				});
+				attachmentsByDb.set(db.id, list);
+			}
+		}
+		for (const list of attachmentsByDb.values()) {
+			list.sort((a, b) => a.projectSlug.localeCompare(b.projectSlug) || a.databaseName.localeCompare(b.databaseName));
+		}
+		const backupChoice = this.ctx.backupTargets.choiceResolver(
+			orgId,
+			'databases',
+			rows.map((row) => row.backupTargetId),
+		);
+		const publicAccessByDb = this.ctx.databasePublicAccess.summaries(rows);
+		return { nodeNames, disksById, replicasByDb, attachmentsByDb, backupChoice, publicAccessByDb };
+	}
+
+	private toView(
+		row: DatabaseRow,
+		batch?: {
+			nodeNames: Map<string, string>;
+			disksById: Map<string, DiskSummary>;
+			replicasByDb: Map<string, Array<{ removingAt: number | null; status: DatabaseReplicaStatus; lagSeconds: number | null; lagBytes: number | null }>>;
+			attachmentsByDb: Map<string, DatabaseAttachmentView[]>;
+			backupChoice: (resourceTargetId: string | null) => BackupTargetChoiceView;
+			publicAccessByDb: Map<string, DatabasePublicAccessSummary>;
+		},
+	): DatabaseView {
 		const info = databaseEngineRegistry[row.engine];
-		const node = this.ctx.db.select({ name: nodes.name }).from(nodes).where(eq(nodes.id, row.nodeId)).get();
+		const nodeName = batch
+			? (batch.nodeNames.get(row.nodeId) ?? null)
+			: (this.ctx.db.select({ name: nodes.name }).from(nodes).where(eq(nodes.id, row.nodeId)).get()?.name ?? null);
 		const user = databaseIdentifier(row.name);
 		const tls = this.tlsState(row);
 		return {
@@ -4092,9 +4175,9 @@ export class DatabaseService {
 			status: row.status,
 			message: row.message,
 			nodeId: row.nodeId,
-			nodeName: node?.name ?? null,
+			nodeName,
 			primaryGeneration: row.primaryGeneration,
-			...this.replicaSummary(row.id),
+			...this.replicaSummary(row.id, batch ? (batch.replicasByDb.get(row.id) ?? []) : undefined),
 			standbyRegion: row.standbyRegion ?? null,
 			durability: {
 				configured: row.durability,
@@ -4129,16 +4212,16 @@ export class DatabaseService {
 						: null,
 			},
 			tls,
-			disk: this.ctx.disks.summary(row.diskId),
-			attachments: this.attachmentsOf(row.id),
+			disk: batch ? (row.diskId ? (batch.disksById.get(row.diskId) ?? null) : null) : this.ctx.disks.summary(row.diskId),
+			attachments: batch ? (batch.attachmentsByDb.get(row.id) ?? []) : this.attachmentsOf(row.id),
 			tables: parseJson<DatabaseTableStat[]>(row.statsJson, []),
 			statsAt: row.statsAt ? new Date(row.statsAt).toISOString() : null,
 			extensions: parseJson(row.extensionsJson, []),
 			slowQueries: parseJson(row.slowQueriesJson, []),
 			slowQueriesAt: row.slowQueriesAt ? new Date(row.slowQueriesAt).toISOString() : null,
-			backup: this.backupSummary(row),
+			backup: this.backupSummary(row, batch ? batch.backupChoice(row.backupTargetId) : undefined),
 			publicUrl: this.publicUrlView(row),
-			publicAccess: this.ctx.databasePublicAccess.summary(row),
+			publicAccess: batch?.publicAccessByDb.get(row.id) ?? this.ctx.databasePublicAccess.summary(row),
 			createdAt: new Date(row.createdAt).toISOString(),
 			updatedAt: new Date(row.updatedAt).toISOString(),
 			deletedAt: row.deletedAt ? new Date(row.deletedAt).toISOString() : null,

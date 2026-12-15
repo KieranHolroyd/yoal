@@ -592,6 +592,28 @@ export class DatabaseReplicaService {
 			.sort((a, b) => a.nodeId.localeCompare(b.nodeId) || a.id.localeCompare(b.id));
 	}
 
+	/** Batch version of `rowsFor()` for list views. */
+	rowsForDatabases(databaseIds: readonly string[]): Map<string, ReplicaRow[]> {
+		const grouped = new Map<string, ReplicaRow[]>();
+		const unique = [...new Set(databaseIds)];
+		if (unique.length === 0) return grouped;
+		for (let i = 0; i < unique.length; i += 400) {
+			for (const row of this.ctx.db
+				.select()
+				.from(databaseReplicas)
+				.where(inArray(databaseReplicas.databaseId, unique.slice(i, i + 400)))
+				.all()) {
+				const list = grouped.get(row.databaseId) ?? [];
+				list.push(row);
+				grouped.set(row.databaseId, list);
+			}
+		}
+		for (const list of grouped.values()) {
+			list.sort((a, b) => a.nodeId.localeCompare(b.nodeId) || a.id.localeCompare(b.id));
+		}
+		return grouped;
+	}
+
 	/** True when a database has a replica that is not being removed (moves and upgrades refuse). */
 	hasReplicas(databaseId: string): boolean {
 		return this.rowsFor(databaseId).some((row) => !row.removingAt);

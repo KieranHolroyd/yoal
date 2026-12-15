@@ -173,11 +173,13 @@ export const load: PageServerLoad = ({ locals }) => {
 		environments: Array<{ id: string; name: string; slug: string }>;
 	}> = [];
 	try {
-		projects = core.projects.list(principal).map((project) => ({
+		const listed = core.projects.list(principal);
+		const envsByProject = core.environments.rowsForProjects(listed.map((project) => project.id));
+		projects = listed.map((project) => ({
 			id: project.id,
 			slug: project.slug,
 			name: project.name,
-			environments: core.environments.rows(project.id).map((environment) => ({
+			environments: (envsByProject.get(project.id) ?? []).map((environment) => ({
 				id: environment.id,
 				name: environment.name,
 				slug: environment.slug

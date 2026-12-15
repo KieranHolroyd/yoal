@@ -1015,7 +1015,7 @@ export class WorkloadService {
 	capacityInternal(): NodeCapacityView[] {
 		const reserved = this.reservedByNode();
 		const reservedDisk = this.ctx.appVolumes.reservedDiskByNode();
-		const reservedCpu = this.reservedCpuByNode();
+		const workloadCounts = this.countByNode();
 		const databaseCounts = this.ctx.databases.countByNode();
 		const storageCounts = this.ctx.storage.countByNode();
 		const brokerCounts = this.ctx.brokers.countByNode();
@@ -1035,7 +1035,7 @@ export class WorkloadService {
 					reservedMemoryMb: reserved.get(node.id) ?? 0,
 					freeMemoryMb: node.sliceMemoryMb - (reserved.get(node.id) ?? 0),
 					workloadCount:
-						(this.countByNode().get(node.id) ?? 0) +
+						(workloadCounts.get(node.id) ?? 0) +
 						(databaseCounts.get(node.id) ?? 0) +
 						(storageCounts.get(node.id) ?? 0) +
 						(brokerCounts.get(node.id) ?? 0),
@@ -2737,12 +2737,10 @@ export class WorkloadService {
 		const { memoryOvercommitPercent, cpuOvercommitPercent, memoryPressurePercent } = this.ctx.cluster.get().scheduling;
 		// Disk tiers (plus `remote`) answer the `volumeClass` / `volumeId` placement constraints (D169).
 		const volumeFacts = this.ctx.disks.placementFacts();
-		return this.ctx.db
-			.select()
-			.from(nodes)
-			.all()
-			.map((node) => {
-				const facts = this.ctx.nodes.view(node);
+		const nodeRows = this.ctx.db.select().from(nodes).all();
+		const viewsById = new Map(this.ctx.nodes.views(nodeRows).map((view) => [view.id, view]));
+		return nodeRows.map((node) => {
+				const facts = viewsById.get(node.id)!;
 				const volume = volumeFacts.get(node.id);
 				return {
 					id: node.id,

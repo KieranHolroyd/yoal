@@ -46,13 +46,14 @@ export const load: PageServerLoad = ({ locals, url }) => {
 	} catch {
 		// No project:read; the catalog is simply hidden.
 	}
+	const allProjects = core.projects
+		.list(principal, { includeDeleted: true })
+		.filter((project) => project.runtime !== 'function');
 	return {
 		view,
 		templates,
-		projects: core.projects.list(principal).filter((project) => project.runtime !== 'function'),
-		trash: core.projects
-			.list(principal, { onlyDeleted: true })
-			.filter((project) => project.runtime !== 'function'),
+		projects: allProjects.filter((project) => project.deletedAt === null),
+		trash: allProjects.filter((project) => project.deletedAt !== null),
 		capacity,
 		actions,
 		activeBulk

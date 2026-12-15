@@ -401,6 +401,29 @@ export class DeploymentService {
 	view(row: typeof deployments.$inferSelect, project: ProjectRow, isProduction?: boolean): DeploymentView {
 		const release = this.ctx.db.select().from(releases).where(eq(releases.id, row.releaseId)).get();
 		const environment = this.environmentOf(row);
+		return this.buildView(row, project, release, environment, isProduction);
+	}
+
+	private buildView(
+		row: Pick<
+			typeof deployments.$inferSelect,
+			| 'id'
+			| 'shortId'
+			| 'status'
+			| 'runtime'
+			| 'runtimeName'
+			| 'environmentId'
+			| 'previewHost'
+			| 'pinned'
+			| 'message'
+			| 'createdAt'
+			| 'activatedAt'
+		>,
+		project: ProjectRow,
+		release: { sha256: string; sizeBytes: number; fileCount: number; precompressed: boolean } | null | undefined,
+		environment: EnvironmentLike,
+		isProduction?: boolean,
+	): DeploymentView {
 		const production = isProduction ?? project.productionDeploymentId === row.id;
 		// A deployment that serves production uses the project host; otherwise the environment host.
 		const host = production
@@ -463,13 +486,168 @@ export class DeploymentService {
 	list(principal: Principal, project: ProjectRow, options: { limit?: number } = {}): DeploymentView[] {
 		this.ctx.iam.require(principal, 'deployment:read', { type: 'project', id: project.id });
 		const rows = this.ctx.db
-			.select()
+			.select({
+				deployment: deployments,
+				release: {
+					sha256: releases.sha256,
+					sizeBytes: releases.sizeBytes,
+					fileCount: releases.fileCount,
+					precompressed: releases.precompressed,
+				},
+				environment: {
+					slug: environments.slug,
+					isProduction: environments.isProduction,
+					name: environments.name,
+				},
+			})
 			.from(deployments)
+			.leftJoin(releases, eq(releases.id, deployments.releaseId))
+			.leftJoin(environments, eq(environments.id, deployments.environmentId))
 			.where(and(eq(deployments.projectId, project.id), ne(deployments.status, 'deleted')))
 			.orderBy(desc(deployments.createdAt))
 			.limit(Math.min(options.limit ?? 50, 200))
 			.all();
-		return rows.map((row) => this.view(row, project));
+		return rows.map(({ deployment, release, environment }) =>
+			this.buildView(
+				deployment,
+				project,
+				release,
+				deployment.environmentId && environment ? environment : { slug: 'production', isProduction: true, name: 'Production' },
+			),
+		);
+	}
+
+	/**
+	 * Batched latest deployments across many projects in one org. Applies the exact same per-project
+	 * `deployment:read` IAM check as calling `list()` per project, skipping projects the principal
+	 * cannot read (or that are deleted / outside the org).
+	 */
+	listForProjects(
+		principal: Principal,
+		projectIds: readonly string[],
+		options: { perProject?: number; limit?: number } = {},
+	): DeploymentView[] {
+		const uniqueIds = [...new Set(projectIds)];
+		if (uniqueIds.length === 0) return [];
+		const perProject = Math.max(1, Math.min(options.perProject ?? 50, 200));
+		const limit = options.limit !== undefined ? Math.max(1, options.limit) : null;
+
+		const projectRows: ProjectRow[] = [];
+		for (let i = 0; i < uniqueIds.length; i += 400) {
+			const chunk = uniqueIds.slice(i, i + 400);
+			projectRows.push(
+				...(this.ctx.db
+					.select()
+					.from(projects)
+					.where(and(eq(projects.orgId, principal.orgId), isNull(projects.deletedAt), inArray(projects.id, chunk)))
+					.all() as ProjectRow[]),
+			);
+		}
+		const allowedProjects = this.ctx.iam.filterAllowed(principal, 'deployment:read', projectRows, (project) => ({
+			type: 'project',
+			id: project.id,
+		}));
+		if (allowedProjects.length === 0) return [];
+
+		const projectById = new Map(allowedProjects.map((project) => [project.id, project]));
+		const allowedIds = allowedProjects.map((project) => project.id);
+
+		interface JoinedDeploymentRow {
+			id: string;
+			project_id: string;
+			short_id: string;
+			status: typeof deployments.$inferSelect.status;
+			runtime: typeof deployments.$inferSelect.runtime;
+			runtime_name: typeof deployments.$inferSelect.runtimeName;
+			environment_id: string | null;
+			preview_host: string;
+			pinned: number;
+			message: string | null;
+			created_at: number;
+			activated_at: number | null;
+			rel_sha256: string | null;
+			rel_size_bytes: number | null;
+			rel_file_count: number | null;
+			rel_precompressed: number | null;
+			env_slug: string | null;
+			env_is_production: number | null;
+			env_name: string | null;
+		}
+
+		const collected: Array<{ createdAt: number; view: DeploymentView }> = [];
+		const singleChunk = allowedIds.length <= 400;
+		for (let i = 0; i < allowedIds.length; i += 400) {
+			const chunk = allowedIds.slice(i, i + 400);
+			const placeholders = chunk.map(() => '?').join(', ');
+			const limitClause = singleChunk && limit !== null ? ' LIMIT ?' : '';
+			const sqlText = `
+				WITH ranked AS (
+					SELECT id, project_id, release_id, short_id, status, runtime, runtime_name,
+					       environment_id, preview_host, pinned, message, created_at, activated_at,
+					       ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY created_at DESC) AS _rn
+					FROM deployments
+					WHERE project_id IN (${placeholders}) AND status != 'deleted'
+				)
+				SELECT d.id, d.project_id, d.short_id, d.status, d.runtime, d.runtime_name,
+				       d.environment_id, d.preview_host, d.pinned, d.message, d.created_at, d.activated_at,
+				       r.sha256 AS rel_sha256, r.size_bytes AS rel_size_bytes,
+				       r.file_count AS rel_file_count, r.precompressed AS rel_precompressed,
+				       e.slug AS env_slug, e.is_production AS env_is_production, e.name AS env_name
+				FROM ranked d
+				LEFT JOIN releases r ON r.id = d.release_id
+				LEFT JOIN environments e ON e.id = d.environment_id
+				WHERE d._rn <= ?
+				ORDER BY d.created_at DESC${limitClause}
+			`;
+			const params: Array<string | number> = [...chunk, perProject];
+			if (singleChunk && limit !== null) params.push(limit);
+			const rows = this.ctx.sqlite.query<JoinedDeploymentRow, Array<string | number>>(sqlText).all(...params);
+			for (const row of rows) {
+				const project = projectById.get(row.project_id);
+				if (!project) continue;
+				const release =
+					row.rel_sha256 !== null
+						? {
+								sha256: row.rel_sha256,
+								sizeBytes: row.rel_size_bytes ?? 0,
+								fileCount: row.rel_file_count ?? 0,
+								precompressed: Boolean(row.rel_precompressed),
+							}
+						: null;
+				const environment: EnvironmentLike =
+					row.environment_id && row.env_slug !== null
+						? {
+								slug: row.env_slug,
+								isProduction: Boolean(row.env_is_production),
+								name: row.env_name ?? 'Production',
+							}
+						: { slug: 'production', isProduction: true, name: 'Production' };
+				collected.push({
+					createdAt: row.created_at,
+					view: this.buildView(
+						{
+							id: row.id,
+							shortId: row.short_id,
+							status: row.status,
+							runtime: row.runtime,
+							runtimeName: row.runtime_name,
+							environmentId: row.environment_id,
+							previewHost: row.preview_host,
+							pinned: Boolean(row.pinned),
+							message: row.message,
+							createdAt: row.created_at,
+							activatedAt: row.activated_at,
+						},
+						project,
+						release,
+						environment,
+					),
+				});
+			}
+		}
+		if (!singleChunk) collected.sort((a, b) => b.createdAt - a.createdAt);
+		const sliced = limit !== null && !singleChunk ? collected.slice(0, limit) : collected;
+		return sliced.map((entry) => entry.view);
 	}
 
 	get(principal: Principal, project: ProjectRow, idOrShort: string): DeploymentView {

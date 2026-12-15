@@ -10,20 +10,15 @@ export const load: PageServerLoad = ({ locals, url }) => {
 	const project = filter ? projects.find((candidate) => candidate.slug === filter) : undefined;
 	const scoped = project ? [project] : filter ? [] : projects;
 
-	const deployments: DeploymentView[] = [];
-	for (const candidate of scoped) {
-		try {
-			const row = core.projects.requireRow(principal, candidate.slug);
-			deployments.push(...core.deployments.list(principal, row, { limit: 50 }));
-		} catch {
-			// Skip a project this principal cannot read rather than failing the whole list.
-		}
-	}
-	deployments.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+	const deployments: DeploymentView[] = core.deployments.listForProjects(
+		principal,
+		scoped.map((candidate) => candidate.id),
+		{ perProject: 50, limit: 150 }
+	);
 
 	return {
 		projects,
-		deployments: deployments.slice(0, 150),
+		deployments,
 		filter,
 		filterMissing: filter.length > 0 && !project
 	};

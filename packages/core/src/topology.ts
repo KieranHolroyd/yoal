@@ -42,8 +42,9 @@ export class TopologyService {
 			.where(isNull(storageInstances.deletedAt))
 			.all();
 
+		const nodeViews = new Map(this.ctx.nodes.views(nodeRows).map((view) => [view.id, view]));
 		const views: TopologyNodeView[] = nodeRows.map((row) => {
-			const facts = this.ctx.nodes.view(row);
+			const facts = nodeViews.get(row.id)!;
 			const nodeDisks = diskRows
 				.filter((disk) => disk.nodeId === row.id)
 				.sort((a, b) => a.name.localeCompare(b.name))
