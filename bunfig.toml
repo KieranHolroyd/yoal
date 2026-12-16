@@ -1,0 +1,16 @@
+# Root `bun test` is the unit lane: fast, hermetic, no containers or nodes (D493, tests/README.md).
+# The other lanes have their own entry points and runners. pathIgnorePatterns also applies to
+# paths given on the command line, so an opt-in lane under an ignored directory is run with
+# `--path-ignore-patterns` set to something else (see `bun run test:studio`).
+[test]
+pathIgnorePatterns = [
+  # Container, node and control-plane lanes (Podman/Docker, real nodes, a running dashboard).
+  "tests/e2e/**",
+  "tests/object-store/**",
+  "tests/harnesses/**",
+  # Nested-container / VM / cloud labs and the bare-metal testbed.
+  "tests/lab/**",
+  "tests/testbed/**",
+  # Throwaway experiments; not product code.
+  "spikes/**",
+]

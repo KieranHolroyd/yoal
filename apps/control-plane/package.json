@@ -13,7 +13,8 @@
 		"lint": "prettier --check . && eslint .",
 		"format": "prettier --write .",
 		"create-user": "bun scripts/create-user.ts",
-		"reset-password": "bun scripts/reset-password.ts"
+		"reset-password": "bun scripts/reset-password.ts",
+		"test:e2e": "bun scripts/e2e.ts"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",

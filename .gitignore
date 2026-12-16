@@ -31,3 +31,6 @@ reports/security/
 tests/e2e/.out/
 creds/
 __pycache__/
+
+# bun test --coverage output (bun run test:coverage)
+coverage/
