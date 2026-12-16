@@ -28,6 +28,14 @@ import {
 	registryImageTag,
 	registryOidcTrustCreateSchema,
 	registrySettingsUpdateSchema,
+	registryRepositoryRetentionSchema,
+	effectiveRetention,
+	planRegistryRetention,
+	zotRetentionFloor,
+	type RegistryRepositoryRetention,
+	type RegistryRetention,
+	type RegistryRetentionRule,
+	type RetentionDecision,
 	workloadSpecSchema,
 	type Permission,
 	type Principal,
@@ -100,6 +108,9 @@ interface RegistryConfig {
 	host: string | null;
 	port: number;
 	keepTags: number;
+	/** D395: keep tags younger than this; null uses the platform registry retention policy. */
+	keepDays: number | null;
+	retentionRules: RegistryRetentionRule[];
 	memoryMb: number;
 	version: string;
 	workloadId: string;
@@ -160,6 +171,8 @@ export class RegistryService {
 			host: stored.host ?? null,
 			port: stored.port ?? REGISTRY_DEFAULT_PORT,
 			keepTags: stored.keepTags ?? 20,
+			keepDays: stored.keepDays ?? null,
+			retentionRules: stored.retentionRules ?? [],
 			memoryMb: stored.memoryMb ?? 256,
 			version: stored.version ?? REGISTRY_DEFAULT_VERSION,
 			workloadId: stored.workloadId ?? '',
@@ -231,6 +244,8 @@ export class RegistryService {
 			engine: REGISTRY_ENGINE,
 			version: config.version,
 			keepTags: config.keepTags,
+			keepDays: config.keepDays,
+			retentionRules: config.retentionRules,
 			memoryMb: config.memoryMb,
 			realm: this.realm(),
 			mirrors: config.mirrors,
@@ -310,6 +325,8 @@ export class RegistryService {
 		}
 		if (input.host !== undefined) config.host = input.host;
 		if (input.keepTags !== undefined) config.keepTags = input.keepTags;
+		if (input.keepDays !== undefined) config.keepDays = input.keepDays;
+		if (input.retentionRules !== undefined) config.retentionRules = input.retentionRules;
 		if (input.memoryMb !== undefined) config.memoryMb = input.memoryMb;
 		if (input.enabled !== undefined) config.enabled = input.enabled;
 		if (input.mirrors !== undefined) config.mirrors = [...new Set(input.mirrors)];
@@ -727,6 +744,11 @@ export class RegistryService {
 				keepTags: config.keepTags,
 				version: config.version,
 				realm: this.realm(),
+				// D395: present only when rules or overrides widen zot's retention, so others keep their version.
+				...(() => {
+					const floor = this.zotFloor(config);
+					return floor.retention || floor.keepTags !== config.keepTags ? { retention: floor } : {};
+				})(),
 				// Present only when used, so a registry without them keeps its version.
 				...(config.mirrors.length ? { mirrors: config.mirrors } : {}),
 				...(this.trustOn(config) ? { trust: true, admin: sha256Hex(config.adminPasswordSealed ?? '') } : {}),
@@ -795,7 +817,10 @@ export class RegistryService {
 					version: config.version as '2.1.23',
 					service: this.host(),
 					realm: this.realm(),
-					keepTags: config.keepTags,
+					...(() => {
+						const floor = this.zotFloor(config);
+						return { keepTags: floor.keepTags, ...(floor.retention ? { retention: floor.retention } : {}) };
+					})(),
 					mirrors: config.mirrors,
 					trust: this.trustOn(config),
 					cve: config.cveScanning,
@@ -1501,6 +1526,145 @@ export class RegistryService {
 			deploy: row.deployProjectId
 				? { project: projectSlugs.get(row.deployProjectId) ?? null, tag: row.deployTag ?? 'latest' }
 				: null,
+			retention: this.parseOverride(row.retentionJson),
+		};
+	}
+
+	// ----------------------------------------------------------------------- retention (D395, D396)
+
+	private parseOverride(json: string | null): RegistryRepositoryRetention | null {
+		if (!json) return null;
+		const parsed = registryRepositoryRetentionSchema.safeParse(parseJson<unknown>(json, null));
+		return parsed.success ? parsed.data : null;
+	}
+
+	/** The platform retention settings. */
+	platformRetention(): RegistryRetention {
+		const config = this.config();
+		return { keepTags: config.keepTags, keepDays: config.keepDays, rules: config.retentionRules };
+	}
+
+	/** The policy one repository follows (its override over the platform's). */
+	retentionFor(repository: string): RegistryRetention {
+		const row = this.ctx.db
+			.select({ retentionJson: registryRepositories.retentionJson })
+			.from(registryRepositories)
+			.where(eq(registryRepositories.name, repository))
+			.get();
+		return effectiveRetention(this.platformRetention(), this.parseOverride(row?.retentionJson ?? null));
+	}
+
+	/** What zot keeps by itself: never less than any repository's Yoal policy (union semantics). */
+	private zotFloor(config: RegistryConfig): { keepTags: number; retention: { keepDays: number | null; keep: Array<{ pattern: string; days: number | null }> } | null } {
+		const overrides = this.ctx.db
+			.select({ retentionJson: registryRepositories.retentionJson })
+			.from(registryRepositories)
+			.all()
+			.map((row) => this.parseOverride(row.retentionJson))
+			.filter((entry): entry is RegistryRepositoryRetention => entry !== null);
+		const floor = zotRetentionFloor({ keepTags: config.keepTags, keepDays: config.keepDays, rules: config.retentionRules }, overrides);
+		return {
+			keepTags: floor.keepTags,
+			retention: floor.keepDays !== null || floor.keep.length > 0 ? { keepDays: floor.keepDays, keep: floor.keep } : null,
+		};
+	}
+
+	/** Set or clear (`null`) a repository's retention override. Needs `image:delete` on it. */
+	setRepositoryRetention(principal: Principal, name: string, raw: RegistryRepositoryRetention | null): RegistryRepositoryView {
+		const row = this.requireRepository(principal, name);
+		this.ctx.iam.require(principal, 'image:delete', { type: 'repository', id: row.id });
+		const override = raw === null ? null : registryRepositoryRetentionSchema.parse(raw);
+		const empty = override !== null && override.keepTags === undefined && override.keepDays === undefined && !override.rules?.length;
+		this.ctx.db
+			.update(registryRepositories)
+			.set({ retentionJson: override === null || empty ? null : JSON.stringify(override) })
+			.where(eq(registryRepositories.id, row.id))
+			.run();
+		// zot's floor may have widened: re-render its config on the next reconcile.
+		this.ctx.projects.bump();
+		this.ctx.audit.record({
+			principal,
+			action: 'registry.retention.update',
+			resource: 'registryRepository',
+			resourceId: name,
+			args: { retention: override },
+			result: 'ok',
+		});
+		return this.repositoryView(this.requireRepository(principal, name), this.projectSlugs(principal.orgId));
+	}
+
+	/**
+	 * Repository → tags and digests a live workload names (`org` null: every org), so retention
+	 * never removes an image still in use. Shared by the prune and the preview.
+	 */
+	imagesInUse(orgId: string | null): Map<string, { tags: Set<string>; digests: Set<string> }> {
+		const used = new Map<string, { tags: Set<string>; digests: Set<string> }>();
+		const rows = this.ctx.sqlite
+			.query<{ spec_json: string | null }, string[]>(
+				`SELECT w.spec_json FROM workloads w JOIN projects p ON p.id = w.project_id
+				 WHERE p.deleted_at IS NULL${orgId ? ' AND w.org_id = ?' : ''}`,
+			)
+			.all(...(orgId ? [orgId] : []));
+		for (const row of rows) {
+			let image: unknown;
+			try {
+				image = (JSON.parse(row.spec_json ?? '{}') as { image?: unknown }).image;
+			} catch {
+				continue;
+			}
+			if (typeof image !== 'string' || !this.isOwnImage(image)) continue;
+			const ref = parseImageReference(image);
+			if (!ref) continue;
+			const entry = used.get(ref.repository) ?? { tags: new Set<string>(), digests: new Set<string>() };
+			if (ref.tag) entry.tags.add(ref.tag);
+			if (ref.digest) entry.digests.add(ref.digest);
+			used.set(ref.repository, entry);
+		}
+		return used;
+	}
+
+	/** Digests a deployment pins in this repository: never deleted by retention (D396). */
+	deployedDigests(repository: string): Set<string> {
+		return new Set(
+			this.ctx.db
+				.select({ digest: registryPins.digest })
+				.from(registryPins)
+				.where(eq(registryPins.repository, repository))
+				.all()
+				.map((row) => row.digest),
+		);
+	}
+
+	/**
+	 * Dry run (D396): what a registry prune would delete in one repository today, tag by tag, with
+	 * the reason each tag stays. Reads zot; changes nothing.
+	 */
+	async retentionPreview(
+		principal: Principal,
+		name: string,
+	): Promise<{ repository: string; retention: RegistryRetention; defaultKeepDays: number; decisions: RetentionDecision[]; deleteCount: number; deleteBytes: number }> {
+		const row = this.requireRepository(principal, name);
+		this.ctx.iam.require(principal, 'image:pull', { type: 'repository', id: row.id });
+		if (!this.enabled()) throw new ConflictError('The registry is off.');
+		const retention = this.retentionFor(name);
+		const inUse = this.imagesInUse(row.orgId).get(name) ?? { tags: new Set<string>(), digests: new Set<string>() };
+		const defaultKeepDays = this.ctx.policies.get().registryRetentionDays;
+		const decisions = planRegistryRetention({
+			tags: await this.describeTags(name),
+			retention,
+			now: this.ctx.now(),
+			defaultKeepDays,
+			inUseTags: inUse.tags,
+			protectedDigests: new Set([...this.deployedDigests(name), ...inUse.digests]),
+		});
+		const deleted = decisions.filter((entry) => entry.delete);
+		return {
+			repository: name,
+			retention,
+			defaultKeepDays,
+			decisions,
+			deleteCount: deleted.length,
+			deleteBytes: deleted.reduce((sum, entry) => sum + entry.bytes, 0),
 		};
 	}
 

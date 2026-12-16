@@ -72,9 +72,9 @@ describe('checkWorkflows (D394)', () => {
 			'.yoal/workflows/bad-yaml.yml',
 			'.yoal/workflows/good.yml',
 		]);
-		const byName = Object.fromEntries(result.files.map((file) => [file.file.split('/').pop(), file]));
-		expect(byName['good.yml']!.ok).toBe(true);
-		expect(byName['bad-uses.yml']!.issues.map((issue) => issue.path)).toContain('jobs.build.steps[0].uses');
+		const byName = new Map(result.files.map((file) => [file.file.split('/').pop()!, file]));
+		expect(byName.get('good.yml')!.ok).toBe(true);
+		expect(byName.get('bad-uses.yml')!.issues.map((issue) => issue.path)).toContain('jobs.build.steps[0].uses');
 		expect(reads.every((read) => read.fullName === 'acme/app' && read.ref === 'feature/x')).toBe(true);
 	});
 

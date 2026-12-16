@@ -1,5 +1,5 @@
 import { error, fail } from '@sveltejs/kit';
-import { hasPermission, type RegistryTagView } from '@yoal/contracts';
+import { hasPermission, parseRetentionRules, type RegistryTagView } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
 import { CoreError } from '@yoal/core';
 import type { Actions, PageServerLoad } from './$types';
@@ -40,6 +40,8 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 		canDeploy,
 		canAutoDeploy,
 		canDeleteTags: hasPermission(principal, 'image:delete'),
+		/** D396: what this repository follows (its override over the platform settings). */
+		retention: core.registry.retentionFor(repository.name),
 		/** Container projects a tag can deploy to. */
 		containerProjects: canDeploy
 			? core.projects
@@ -89,6 +91,39 @@ export const actions: Actions = {
 			return {
 				success: `Deploying ${params.repository}:${tag} to ${project.slug} (${deployment.shortId}).`
 			};
+		} catch (cause) {
+			return fail(400, { message: (cause as Error).message });
+		}
+	},
+
+	/** D396: set or clear this repository's retention override. */
+	retention: async ({ request, locals, params }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		try {
+			if (data.get('clear') === '1') {
+				core.registry.setRepositoryRetention(principal, params.repository, null);
+				return { success: `${params.repository} follows the registry's retention settings again.` };
+			}
+			const rules = parseRetentionRules(String(data.get('rules') ?? ''));
+			if (rules.error) return fail(400, { message: rules.error });
+			const keepTags = string(data, 'keepTags');
+			const keepDays = string(data, 'keepDays');
+			core.registry.setRepositoryRetention(principal, params.repository, {
+				...(keepTags ? { keepTags: Number(keepTags) } : {}),
+				...(keepDays ? { keepDays: Number(keepDays) } : {}),
+				...(rules.rules.length ? { rules: rules.rules } : {})
+			});
+			return { success: `Saved retention for ${params.repository}.` };
+		} catch (cause) {
+			return fail(400, { message: (cause as Error).message });
+		}
+	},
+
+	/** D396: dry run — what a registry prune would delete here now. Deletes nothing. */
+	preview: async ({ locals, params }) => {
+		try {
+			return { preview: await core.registry.retentionPreview(locals.principal!, params.repository) };
 		} catch (cause) {
 			return fail(400, { message: (cause as Error).message });
 		}

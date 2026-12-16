@@ -1,0 +1,14 @@
+[
+  { "tag": "latest", "digest": "sha256:a1", "createdAt": "2026-12-15", "bytes": 100 },
+  { "tag": "v1.4.0", "digest": "sha256:a1", "createdAt": "2026-12-15", "bytes": 100 },
+  { "tag": "v1.3.0", "digest": "sha256:b2", "createdAt": "2026-11-01", "bytes": 100 },
+  { "tag": "v1.2.0", "digest": "sha256:c3", "createdAt": "2026-06-01", "bytes": 100 },
+  { "tag": "v1.1.0", "digest": "sha256:d4", "createdAt": "2026-03-01", "bytes": 100 },
+  { "tag": "pr-12", "digest": "sha256:e5", "createdAt": "2026-12-14", "bytes": 50 },
+  { "tag": "pr-11", "digest": "sha256:f6", "createdAt": "2026-11-20", "bytes": 50 },
+  { "tag": "pr-10", "digest": "sha256:c3", "createdAt": "2026-11-10", "bytes": 50 },
+  { "tag": "release-2025", "digest": "sha256:g7", "createdAt": "2025-01-01", "bytes": 100 },
+  { "tag": "mystery", "digest": "sha256:h8", "createdAt": null, "bytes": 10 },
+  { "tag": "running", "digest": "sha256:i9", "createdAt": "2026-01-01", "bytes": 100 },
+  { "tag": "deployed", "digest": "sha256:j0", "createdAt": "2026-01-01", "bytes": 100 }
+]
