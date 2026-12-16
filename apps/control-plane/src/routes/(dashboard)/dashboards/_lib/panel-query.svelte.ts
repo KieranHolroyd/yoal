@@ -1,6 +1,6 @@
 import { browser } from '$app/env';
 import {
-	logsBuilderOf,
+	worksWithoutTelemetry,
 	type ObservabilityQueryRequest,
 	type PanelQuery,
 	type QueryVariables
@@ -80,7 +80,7 @@ export function createPanelQuery(
 	return createQuery(() => {
 		const { query, range, width, variables, enabled = true } = input();
 		// The logs dataset reads through the Logs Explorer, which works without ClickHouse.
-		const installed = schema.data?.installed !== false || logsBuilderOf(query) !== null;
+		const installed = schema.data?.installed !== false || worksWithoutTelemetry(query);
 		const request =
 			query && range && width > 0 ? buildRequest(query, range, width, variables) : null;
 		return {

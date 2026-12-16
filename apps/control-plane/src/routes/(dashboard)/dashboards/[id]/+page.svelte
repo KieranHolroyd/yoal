@@ -24,6 +24,7 @@
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import SaveIcon from '@lucide/svelte/icons/save';
+	import Share2Icon from '@lucide/svelte/icons/share-2';
 	import Settings2Icon from '@lucide/svelte/icons/settings-2';
 	import TypeIcon from '@lucide/svelte/icons/type';
 	import Undo2Icon from '@lucide/svelte/icons/undo-2';
@@ -49,6 +50,7 @@
 	import PanelCard from '../_lib/PanelCard.svelte';
 	import PanelEditor from '../_lib/PanelEditor.svelte';
 	import RefreshPicker from '../_lib/RefreshPicker.svelte';
+	import SnapshotDialog from '../_lib/SnapshotDialog.svelte';
 	import TelemetryState from '../_lib/TelemetryState.svelte';
 	import TimeRangePicker from '../_lib/TimeRangePicker.svelte';
 	import { absolute, parseDuration, resolveRange, type TimeRange } from '../_lib/time.js';
@@ -171,6 +173,8 @@
 	// --- editing ------------------------------------------------------------------------------
 
 	const canEdit = $derived(base?.canEdit ?? false);
+	/** The Share (snapshot link) dialog, D433. */
+	let shareOpen = $state(false);
 	let editorPanel = $state<DashboardPanel | null>(null);
 	let editorOpen = $state(false);
 	let settingsOpen = $state(false);
@@ -447,6 +451,11 @@
 						onclick={exportJson}><DownloadIcon /></Button
 					>
 					{#if canEdit}
+						<Button
+							variant="outline"
+							title="Share a frozen copy of these panels by link"
+							onclick={() => (shareOpen = true)}><Share2Icon />Share</Button
+						>
 						<Button variant="outline" onclick={() => (editing = true)}><PencilIcon />Edit</Button>
 					{/if}
 				{/if}
@@ -580,6 +589,17 @@
 			{/if}
 		</Dialog.Content>
 	</Dialog.Root>
+{/if}
+
+{#if base && canEdit}
+	<SnapshotDialog
+		bind:open={shareOpen}
+		dashboardId={base.id}
+		title={meta.title}
+		panels={spec.panels}
+		range={resolved}
+		variables={values}
+	/>
 {/if}
 
 <ConfirmDialog />

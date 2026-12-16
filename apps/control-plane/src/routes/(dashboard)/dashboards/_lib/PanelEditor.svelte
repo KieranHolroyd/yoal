@@ -7,6 +7,7 @@
 	import {
 		logAlertQuery,
 		logsBuilderOf,
+		worksWithoutTelemetry,
 		type DashboardPanel,
 		type ObservabilitySchema,
 		type PanelQuery,
@@ -209,7 +210,7 @@
 								/>
 							{:else if draft.viz === 'logs'}
 								<LogsViz query={ran} {range} />
-							{:else if schema?.installed === false && !logsBuilderOf(ran)}
+							{:else if schema?.installed === false && !worksWithoutTelemetry(ran)}
 								<p
 									class="grid size-full place-items-center px-3 text-center text-xs text-muted-foreground"
 								>

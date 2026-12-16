@@ -1,6 +1,6 @@
 import type { LogAggregation, LogGroupBy, LogQueryAst } from './log-query-ast.ts';
 import { formatLogFieldRef, formatLogQuery, parseLogFieldName, parseLogQuery } from './log-query.ts';
-import type { BuilderLogs, BuilderSpec, PanelQuery } from './observability.ts';
+import { sqliteObservabilityDatasets, type BuilderLogs, type BuilderSpec, type PanelQuery } from './observability.ts';
 
 /**
  * The `logs` dashboards dataset (docs/LOGS.md §9.2, D101). A builder spec over `logs` is turned
@@ -144,4 +144,14 @@ export function logsBuilderFromQuery(
 		logs: { q: filter, scopes: [...scopes] },
 	};
 	return { ok: true, builder, viz: timeSeries ? 'timeseries' : groupBy.length > 0 ? 'bar' : 'stat' };
+}
+
+/**
+ * A query the control plane answers without the telemetry store: the `logs` dataset (lite mode)
+ * and the SQLite datasets (`app_errors`, `nodes`; D432). The dashboard runs these even when
+ * ClickHouse is not installed.
+ */
+export function worksWithoutTelemetry(query: PanelQuery | null | undefined): boolean {
+	if (!query || query.mode !== 'builder') return false;
+	return query.builder.dataset === LOGS_DATASET || (sqliteObservabilityDatasets as readonly string[]).includes(query.builder.dataset);
 }

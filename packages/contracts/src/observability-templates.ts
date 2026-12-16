@@ -109,7 +109,7 @@ export function panelsFromDrafts(
 
 // --- starter templates ------------------------------------------------------------------------
 
-export const dashboardTemplateIds = ['traffic', 'databases', 'storage', 'brokers'] as const;
+export const dashboardTemplateIds = ['traffic', 'databases', 'storage', 'brokers', 'app_errors', 'nodes'] as const;
 export type DashboardTemplateId = (typeof dashboardTemplateIds)[number];
 
 export interface DashboardTemplate {
@@ -339,6 +339,90 @@ export const dashboardTemplates: Record<DashboardTemplateId, DashboardTemplate> 
 			{ title: 'Published', viz: 'timeseries', unit: 'short', description: 'Messages JetStream stored, per second.', query: builder({ dataset: 'brokers', metrics: [{ field: 'published', agg: 'rate' }], groupBy: ['broker_id'] }) },
 			{ title: 'Messages in / out', viz: 'timeseries', unit: 'short', query: builder({ dataset: 'brokers', metrics: [{ field: 'messages_in', agg: 'rate' }, { field: 'messages_out', agg: 'rate' }] }) },
 			{ title: 'Connections', viz: 'timeseries', unit: 'short', query: builder({ dataset: 'brokers', metrics: [{ field: 'connections', agg: 'avg' }], groupBy: ['broker_id'] }) },
+		],
+	},
+	// D432: both read SQLite, so they work on a light install without ClickHouse.
+	app_errors: {
+		id: 'app_errors',
+		title: 'App errors',
+		description: 'Error events, new issues and regressions your apps report to the Errors service, by project, level and environment.',
+		tags: ['errors'],
+		time: { from: 'now-7d', to: 'now' },
+		variables: [],
+		panels: [
+			{ title: 'Events', viz: 'stat', unit: 'short', options: { reduce: 'sum' }, query: builder({ dataset: 'app_errors', metrics: [{ field: 'events', agg: 'sum' }], timeSeries: false }) },
+			{ title: 'Issues with events', viz: 'stat', unit: 'short', query: builder({ dataset: 'app_errors', metrics: [{ field: 'issues', agg: 'sum' }], timeSeries: false }) },
+			{ title: 'New issues', viz: 'stat', unit: 'short', query: builder({ dataset: 'app_errors', metrics: [{ field: 'new_issues', agg: 'sum' }], timeSeries: false }) },
+			{ title: 'Regressions', viz: 'stat', unit: 'short', query: builder({ dataset: 'app_errors', metrics: [{ field: 'regressions', agg: 'sum' }], timeSeries: false }) },
+			{
+				title: 'Events by project',
+				viz: 'timeseries',
+				unit: 'short',
+				options: { draw: 'stacked' },
+				query: builder({ dataset: 'app_errors', metrics: [{ field: 'events', agg: 'sum' }], groupBy: ['project_id'] }),
+			},
+			{ title: 'Events by level', viz: 'bar', unit: 'short', query: builder({ dataset: 'app_errors', metrics: [{ field: 'events', agg: 'sum' }], groupBy: ['level'] }) },
+			{
+				title: 'Noisiest issues',
+				viz: 'table',
+				unit: 'short',
+				query: builder({ dataset: 'app_errors', metrics: [{ field: 'events', agg: 'sum' }], groupBy: ['issue_id', 'project_id'], timeSeries: false, limit: 10 }),
+			},
+			{ title: 'By environment', viz: 'pie', unit: 'short', query: builder({ dataset: 'app_errors', metrics: [{ field: 'events', agg: 'sum' }], groupBy: ['environment'], timeSeries: false }) },
+		],
+	},
+	nodes: {
+		id: 'nodes',
+		title: 'Nodes',
+		description: 'Heartbeats and data-disk headroom for every node (the yoal_node_* values), with CPU and memory. Platform admins.',
+		tags: ['nodes', 'platform'],
+		time: { from: 'now-1h', to: 'now' },
+		variables: [],
+		panels: [
+			{ title: 'Online', viz: 'stat', unit: 'short', query: builder({ dataset: 'nodes', metrics: [{ field: 'up', agg: 'sum' }], timeSeries: false }) },
+			{
+				title: 'Oldest heartbeat',
+				viz: 'stat',
+				unit: 'short',
+				description: 'Seconds since the quietest node last checked in. Agents report about every 10 s.',
+				options: { thresholds: [{ value: null, color: 'green' }, { value: 60, color: 'orange' }, { value: 300, color: 'red' }] },
+				query: builder({ dataset: 'nodes', metrics: [{ field: 'heartbeat_age_seconds', agg: 'max' }], timeSeries: false }),
+			},
+			{ title: 'Disk free', viz: 'stat', unit: 'bytes', query: builder({ dataset: 'nodes', metrics: [{ field: 'disk_free_bytes', agg: 'sum' }], timeSeries: false }) },
+			{ title: 'Disk used', viz: 'stat', unit: 'bytes', query: builder({ dataset: 'nodes', metrics: [{ field: 'disk_used_bytes', agg: 'sum' }], timeSeries: false }) },
+			{
+				title: 'Data disk used',
+				viz: 'bargauge',
+				unit: 'percentunit',
+				options: { min: 0, max: 1, thresholds: [{ value: null, color: 'green' }, { value: 0.8, color: 'orange' }, { value: 0.9, color: 'red' }] },
+				query: builder({ dataset: 'nodes', metrics: [{ field: 'disk_used_ratio', agg: 'max' }], groupBy: ['node'], timeSeries: false }),
+			},
+			{
+				title: 'Heartbeat age',
+				viz: 'bargauge',
+				unit: 'short',
+				description: 'Seconds since each node last checked in.',
+				options: { thresholds: [{ value: null, color: 'green' }, { value: 60, color: 'orange' }, { value: 300, color: 'red' }] },
+				query: builder({ dataset: 'nodes', metrics: [{ field: 'heartbeat_age_seconds', agg: 'max' }], groupBy: ['node'], timeSeries: false }),
+			},
+			{
+				title: 'Nodes',
+				viz: 'table',
+				size: 'full',
+				query: builder({
+					dataset: 'nodes',
+					metrics: [
+						{ field: 'up', agg: 'max' },
+						{ field: 'heartbeat_age_seconds', agg: 'max' },
+						{ field: 'cpu_percent', agg: 'max' },
+						{ field: 'memory_used_bytes', agg: 'max' },
+						{ field: 'disk_used_bytes', agg: 'max' },
+						{ field: 'disk_total_bytes', agg: 'max' },
+					],
+					groupBy: ['node', 'status'],
+					timeSeries: false,
+				}),
+			},
 		],
 	},
 };

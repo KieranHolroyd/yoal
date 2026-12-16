@@ -19,7 +19,13 @@ import { logScopeRefSchema } from './log-record.ts';
  * `logs` is the exception (docs/LOGS.md §9.2): it reads log records through the Logs Explorer,
  * with the builder's `logs` filter text and scopes and the caller's log boundary ANDed in.
  */
-export const observabilityDatasets = ['traffic', 'traffic_paths', 'traffic_referrers', 'databases', 'storage', 'brokers', 'logs'] as const;
+export const observabilityDatasets = ['traffic', 'traffic_paths', 'traffic_referrers', 'databases', 'storage', 'brokers', 'logs', 'app_errors', 'nodes'] as const;
+/**
+ * Datasets the control plane answers from SQLite, so they work without the telemetry store (D432):
+ * `app_errors` (exact hourly error counts) and `nodes` (current heartbeat, CPU, memory and disk;
+ * platform admins only).
+ */
+export const sqliteObservabilityDatasets = ['app_errors', 'nodes'] as const satisfies readonly ObservabilityDataset[];
 export type ObservabilityDataset = (typeof observabilityDatasets)[number];
 
 /** `counter`: per-bucket deltas that sum. `gauge`: a sampled level. `derived`: a fixed formula. */

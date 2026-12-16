@@ -63,9 +63,9 @@ On the server, `sudo yoal-platform-config telemetry on` and `sudo yoal-platform-
 
 ## Dashboards
 
-**Dashboards** holds the organisation's saved dashboards, four starter templates and a blank dashboard. Every built-in role has `metrics:read`, so every member can see and run every saved dashboard in the organisation. Only the author, an owner or admin, or a platform admin can edit or delete one.
+**Dashboards** holds the organisation's saved dashboards, six starter templates and a blank dashboard. Every built-in role has `metrics:read`, so every member can see and run every saved dashboard in the organisation. Only the author, an owner or admin, or a platform admin can edit or delete one.
 
-The starter templates are **Traffic overview** (with a host variable), **Managed databases**, **Object storage** and **Queue brokers**. A new dashboard starts with a default time range of the last 6 hours. Saving also stores the current time range and variable values as the defaults.
+The starter templates are **Traffic overview** (with a host variable), **Managed databases**, **Object storage**, **Queue brokers**, **App errors** (events, new issues and regressions by project, level and environment, and the noisiest issues) and, for platform admins, **Nodes** (which nodes are online, heartbeat age, and disk free and used per node, amber at 80% and red at 90%). App errors and Nodes work without ClickHouse. A new dashboard starts with a default time range of the last 6 hours. Saving also stores the current time range and variable values as the defaults.
 
 Dashboards are versioned. If someone saves a dashboard while you are editing it, Yoal shows a conflict and lets you reload their version or overwrite it. To back up a dashboard, use **Export JSON** on the dashboard; **Import** on the list page takes a JSON export back in.
 
@@ -73,7 +73,7 @@ Dashboards are versioned. If someone saves a dashboard while you are editing it,
 
 Each panel runs one query and draws it with one visualisation: time series, bar, stat, gauge, bar gauge, table, pie, text (Markdown), or logs (a log query's newest lines). The **query builder** is the default and works for anyone with `metrics:read`. It has five parts:
 
-- **Dataset**: `traffic` (per project), `traffic_paths` and `traffic_referrers` (the top paths and referrers per project), `databases`, `storage`, `brokers`, and `logs` (log line counts from the [Logs Explorer](/observe/logs#alerts-and-dashboards-from-logs), filtered with a log query).
+- **Dataset**: `traffic` (per project), `traffic_paths` and `traffic_referrers` (the top paths and referrers per project), `databases`, `storage`, `brokers`, `logs` (log line counts from the [Logs Explorer](/observe/logs#alerts-and-dashboards-from-logs), filtered with a log query), `app_errors` (events, issues with events, new issues and regressions from [app errors](/observe/app-errors), counted per hour) and `nodes` (each node's status, heartbeat age, CPU, load, memory and data disk as last reported; platform admins only, current values only). `logs`, `app_errors` and `nodes` work without ClickHouse.
 - **Measures** with an aggregation: `sum`, `avg`, `min`, `max`, `last`, `value`, `count` (counts buckets) or `rate` (per second). Derived measures such as **Server error rate**, **Success rate** and p95 latency are built in.
 - **Group by** up to four dimensions, such as `host`, `project_id` or `database_id`. Ids show with their names.
 - **Filters** up to 20, with the operators `eq`, `neq`, `in`, `nin`, `contains`, `gt`, `gte`, `lt` and `lte`.
@@ -92,6 +92,17 @@ SQL can use these macros, which are expanded before the query runs:
 - `$name` or `${name}` for a dashboard variable. A multi-value variable becomes a list for `IN`.
 
 **Dashboards → Explore** runs ad-hoc queries, keeps a history of the ones you ran and adds a result to a dashboard as a panel.
+
+### Sharing a snapshot
+
+**Share** on a dashboard (for people who can edit it) creates a link to a frozen copy of what the panels show now, for the current time range and variables. Anyone with the link can open it without an account, but they only see that frozen data: opening it never runs a query, and they cannot change the range or see other panels.
+
+- Choose how long the link lives: 1 hour, 24 hours, 7 days or 30 days. You can give the shared page its own title.
+- The link is shown once, when you create it. Copy it then.
+- The same dialog lists the dashboard's links with how often each was opened. **Revoke** turns a link off at once. Expired and revoked links show that the link is no longer available.
+- Each panel keeps up to 2,000 rows (a Logs panel its newest 100 lines), and a snapshot can be up to 4 MiB. A panel whose query failed shows its error. A dashboard can have 50 live links.
+
+Snapshots are taken with your access. If a panel shows data you can see but the people you send the link to cannot, they will see it in the snapshot, so check the panels before you share.
 
 ### Variables, time and refresh
 

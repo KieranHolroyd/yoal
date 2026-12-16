@@ -45,6 +45,7 @@ import { toQueryResult, type ObservabilityService } from './observability.ts';
 import { buildSystemPrincipal } from './iam/system.ts';
 import { LogAlertEvaluator } from './log-alerts.ts';
 import { TELEMETRY_NOT_INSTALLED } from './telemetry.ts';
+import { SQLITE_DATASETS, isSqliteDataset } from './observability-sqlite.ts';
 import { newId, parseJson } from './util.ts';
 
 /**
@@ -233,7 +234,7 @@ export function seriesFromResult(result: Pick<QueryResult, 'columns' | 'rows'>):
 export function alertValueUnit(spec: Pick<AlertRuleSpec, 'query'>): string {
 	if (spec.query.mode !== 'builder') return 'short';
 	const metric = spec.query.builder.metrics[0];
-	const def = DATASETS[spec.query.builder.dataset as ObservabilityDataset];
+	const def = (DATASETS as Record<string, { measures: Array<{ name: string; kind: string; unit: string }> } | undefined>)[spec.query.builder.dataset as ObservabilityDataset] ?? (isSqliteDataset(spec.query.builder.dataset) ? SQLITE_DATASETS[spec.query.builder.dataset] : undefined);
 	const measure = def?.measures.find((item) => item.name === metric?.field);
 	if (!measure || !metric) return 'short';
 	if (measure.kind !== 'derived' && metric.agg === 'count') return 'short';

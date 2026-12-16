@@ -621,6 +621,9 @@ Saved dashboards and the query endpoint behind them. Types and zod schemas are i
 | GET | `/observability/dashboards/:id` | `metrics:read` | Full dashboard with its spec |
 | PUT | `/observability/dashboards/:id` | author, org owner/admin | Partial update; must send the `version` it was based on (stale → 409) |
 | DELETE | `/observability/dashboards/:id` | author, org owner/admin | |
+| GET | `/observability/dashboards/:id/snapshots` | author, org owner/admin | `{ snapshots }`: the dashboard's snapshot links (D433) with status, views and expiry; never the token |
+| POST | `/observability/dashboards/:id/snapshots` | author, org owner/admin | `{ range: {from, to}, variables?, panelIds?, expiresIn?: 1h\|24h\|7d\|30d, title? }` → `{ snapshot, url }`. Runs each panel's query as the caller and stores the results; the `url` (`/share/dashboards/<token>`, no account needed) is returned only here |
+| DELETE | `/observability/dashboards/:id/snapshots/:snapshotId` | author, org owner/admin | Revoke: the link answers 410 from then on → `{ snapshot }` |
 
 Agents get the same capabilities as MCP tools (DESIGN §6.3): `create_dashboard` takes a template and/or
 panel drafts and lays them out, so an agent never deals with grid positions.
@@ -678,6 +681,8 @@ ClickHouse) cannot answer is a 422 `needs_clickhouse`.
 | GET/POST | `/logs/why` | `logs:read` + `logs:query` | Field values over-represented in `selection` against the rest of `from..to`: POST `logWhyInputSchema`; GET the read query string plus `selection=<from>-<to>` (epoch ms), `field` (repeated) and `limit` → `LogWhyResult` ranked by lift. ClickHouse only |
 | GET/POST | `/logs/saved` | `logQuery:read` / `logQuery:create` | List `{ queries }` (yours and the org's shared ones), or create from `{ name, q, scopes, range, columns, visibility: personal\|org }` → 201 `{ query }` |
 | GET/PATCH/DELETE | `/logs/saved/:id` | owner of the query: `logQuery:update` / `logQuery:delete`; someone else's org query: `logQuery:manage` | `{ query }` or `{ ok: true }`. Another person's personal query, or another org's, is 404 |
+| POST | `/logs/saved/:id/pin` | can see the query; `metrics:read`; can edit the target dashboard | `{ dashboard?: id or unique title, dashboardTitle?, title? }` → `{ dashboard, added }`. Adds the query as a panel (D431), to a new dashboard when `dashboard` is absent. 422 for `patterns` and other non-aggregating pipes |
+| GET | `/logs/trace/:traceId` | `logs:read` | `around` (ms), or `from`/`to`; repeated `scope` → `LogTraceResult` `{ traceId, records, spans, start, end, durationMs, services, truncated }`: the trace waterfall (D430), at most 1,000 lines |
 | GET/POST | `/logs/rules` | `logs:read` / `logs:configure` | Ingest and index rules: list `{ rules }` (`?project=<slug>` for one project's own), or create `{ name, kind: exclude\|sample\|index_only\|redact, query, pattern?, sampleRate?, project? }` → 201 `{ rule }` |
 | GET/PATCH/DELETE | `/logs/rules/:id` | `logs:read` / `logs:configure` | One rule as `{ rule }`; PATCH takes a `LogRuleUpdate` |
 | POST | `/logs/rules/preview` | `logs:read` | A draft rule replayed over the last 15 minutes of the hot tail → the share it would drop or keep out of the index, and the top patterns it matches |

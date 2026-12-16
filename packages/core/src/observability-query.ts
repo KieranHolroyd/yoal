@@ -212,7 +212,8 @@ const trafficDimensions = [
 	{ name: 'project_id', label: 'Project', idOf: 'project' as const },
 ];
 
-export const DATASETS: Record<ObservabilityDataset, DatasetDef> = {
+/** ClickHouse-backed datasets (plus `logs`); `app_errors` and `nodes` live in observability-sqlite.ts (D432). */
+export const DATASETS: Record<Exclude<ObservabilityDataset, 'app_errors' | 'nodes'>, DatasetDef> = {
 	traffic: {
 		info: {
 			name: 'traffic',
@@ -353,7 +354,7 @@ export function autoInterval(rangeSeconds: number, maxDataPoints: number, minimu
 const VARIABLE = /^\$(?:\{([a-z][a-z0-9_]*)\}|([a-z][a-z0-9_]*))$/;
 
 /** Resolve a `$name` / `${name}` filter value; non-references pass through. */
-function resolveValue(value: BuilderFilter['value'], variables: QueryVariables): string | number | string[] | null {
+export function resolveValue(value: BuilderFilter['value'], variables: QueryVariables): string | number | string[] | null {
 	if (typeof value !== 'string') return value;
 	const match = VARIABLE.exec(value);
 	if (!match) return value;
@@ -364,7 +365,7 @@ function resolveValue(value: BuilderFilter['value'], variables: QueryVariables):
 	return resolved === '$__all' ? null : resolved;
 }
 
-function defaultAlias(metric: BuilderMetric, kind: FieldKind): string {
+export function defaultAlias(metric: BuilderMetric, kind: FieldKind): string {
 	if (kind === 'derived' || metric.agg === 'sum' || metric.agg === 'value') return metric.field;
 	return `${metric.field}_${metric.agg}`;
 }
@@ -396,8 +397,8 @@ function measureExpression(def: MeasureDef, agg: MetricAggregation, rateSeconds:
  * catalog; nothing the caller typed is ever placed in the SQL text except through parameters.
  */
 export function compileBuilder(spec: BuilderSpec, ctx: CompileContext): CompiledQuery {
-	const def = DATASETS[spec.dataset];
-	if (!def) throw new ValidationError(`Unknown dataset ${spec.dataset}`);
+	const def = (DATASETS as Record<string, DatasetDef | undefined>)[spec.dataset];
+	if (!def) throw new ValidationError(`The ${spec.dataset} dataset is answered from SQLite, not the metrics compiler.`);
 	// The logs dataset is a log query (observability-logs.ts), never SQL over the telemetry tables.
 	if (def.family === 'logs') throw new ValidationError('The logs dataset runs through the Logs Explorer, not the metrics compiler.');
 	const dimensions = new Set(def.info.dimensions.map((dimension) => dimension.name));

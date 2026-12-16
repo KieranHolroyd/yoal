@@ -129,6 +129,8 @@ A live tail on a build or pipeline job ends by itself when the build or job fini
 
 Open a line (click it, or `o`) to see every field, the attributes as JSON, and the raw line, with copy buttons and **Filter to this value** on each field. The links take you to the line's deployment, build, node or job, and to every line of the same request or trace. **Context** (`c`) shows the lines just before and after it in the same stream, like `grep -C`, with the line pinned.
 
+On a line with a trace id, **Open the trace waterfall** shows the whole trace on one timeline: every line with that trace id, plus the edge access lines of the requests in it, oldest first (up to 1,000 lines). Lines that carry a span id are grouped into one bar per span, nested under their parent span; otherwise there is one bar per service and one per edge request. A `duration_ms` attribute stretches a bar back from the line that states it. Click a bar to see its lines and jump to any of them in the Explorer.
+
 Other pages link into the Explorer at the right moment: a 5xx spike on a traffic chart opens `source:access @http.status:>=500` for that window, an app error event opens the project's lines around it (and its request, when the error carried one), an alert opens the rule's query at the time it fired, and a node page opens that node's platform logs for platform admins.
 
 ## Saved queries, links and export
@@ -136,6 +138,8 @@ Other pages link into the Explorer at the right moment: a 5xx spike on a traffic
 Everything about a view is in the page address: the query, scopes, time range, mode and the open line. Copy the URL to share an investigation.
 
 **Save** stores the current query, scopes, time range and columns, either for you or for everyone in the organisation. Saved queries open from the palette (`⌘K`). You can edit and delete your own; owners and admins can also change the organisation's shared ones.
+
+**Pin to dashboard** (the pin icon on a saved query) adds the query to a dashboard you can edit, or to a new dashboard with the query's time range. A plain filter becomes a **Logs** panel; a query with `| stats` becomes a chart. `patterns` queries can't be pinned. The panel keeps the query, not its results, so everyone who opens the dashboard sees only the lines they're allowed to read.
 
 **Download** exports the current results as NDJSON or CSV, up to 100,000 lines. For more than that, or to keep logs longer, use a [log drain](/observe/dashboards-and-logs#log-drains).
 

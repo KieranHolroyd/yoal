@@ -29,6 +29,8 @@ import type { CoreContext } from './context.ts';
 import { ConflictError, CoreError, NotFoundError, ValidationError } from './errors.ts';
 import { logsDatasetQueryText, runLogsDatasetQuery } from './observability-logs.ts';
 import { DATASETS, compileBuilder, datasetCatalog, expandSqlMacros } from './observability-query.ts';
+import { DashboardSnapshotService } from './observability-snapshots.ts';
+import { isSqliteDataset, runSqliteDatasetQuery, sqliteDatasetCatalog, validateSqliteSpec } from './observability-sqlite.ts';
 import { TELEMETRY_NOT_INSTALLED } from './telemetry.ts';
 import { newId, parseJson } from './util.ts';
 
@@ -147,7 +149,12 @@ function specUsesSql(spec: DashboardSpec): boolean {
 }
 
 export class ObservabilityService {
-	constructor(private readonly ctx: CoreContext) {}
+	/** Frozen, link-shared copies of dashboards (D433). */
+	readonly snapshots: DashboardSnapshotService;
+
+	constructor(private readonly ctx: CoreContext) {
+		this.snapshots = new DashboardSnapshotService(ctx, this);
+	}
 
 	/** Platform roles may run SQL: the reader sees every org's telemetry. */
 	canUseSql(principal: Principal): boolean {
@@ -189,7 +196,11 @@ export class ObservabilityService {
 			available,
 			error: available ? null : (telemetry?.error?.message ?? TELEMETRY_NOT_INSTALLED),
 			canUseSql,
-			datasets: datasetCatalog(),
+			// SQLite datasets (D432) work without the telemetry store; `nodes` is for platform admins.
+			datasets: [
+				...datasetCatalog(),
+				...sqliteDatasetCatalog().filter((dataset) => dataset.name !== 'nodes' || this.ctx.platformIam.canView(principal)),
+			],
 			tables: tables.map(({ name, engine, rows, bytes, columns }) => ({ name, engine, rows, bytes, columns })),
 			names: this.#visible(principal),
 			retention: telemetry?.retention ?? { minuteHours: 48, hourDays: 90 },
@@ -204,6 +215,11 @@ export class ObservabilityService {
 			const { fromMs, toMs } = parseRange(input.range);
 			return runLogsDatasetQuery(this.ctx, principal, input.query.builder, { fromMs, toMs, maxDataPoints: input.maxDataPoints });
 		}
+		if (input.query.mode === 'builder' && isSqliteDataset(input.query.builder.dataset)) {
+			const { fromMs, toMs } = parseRange(input.range);
+			const visible = new Set(Object.keys(this.#visible(principal).project));
+			return runSqliteDatasetQuery(this.ctx, principal, input.query.builder, { fromMs, toMs, maxDataPoints: input.maxDataPoints, variables: input.variables }, visible);
+		}
 		const telemetry = this.ctx.telemetry;
 		if (!telemetry || !(await telemetry.ready()))
 			throw new CoreError('telemetry_unavailable', telemetry?.error?.message ?? TELEMETRY_NOT_INSTALLED, 503);
@@ -214,7 +230,7 @@ export class ObservabilityService {
 				const spec = input.query.builder;
 				const names = this.#visible(principal);
 				// Logs returned above; every other dataset filters on an id column.
-				const scopeColumn = DATASETS[spec.dataset as ObservabilityDataset].scope as 'project_id' | 'database_id' | 'storage_id' | 'broker_id';
+				const scopeColumn = DATASETS[spec.dataset as Exclude<ObservabilityDataset, 'app_errors' | 'nodes'>].scope as 'project_id' | 'database_id' | 'storage_id' | 'broker_id';
 				const scopeNames = {
 					project_id: names.project,
 					database_id: names.database,
@@ -416,6 +432,12 @@ export class ObservabilityService {
 		try {
 			if (query.builder.dataset === 'logs') {
 				logsDatasetQueryText(query.builder, query.builder.timeSeries ? 60 : null);
+				return;
+			}
+			if (isSqliteDataset(query.builder.dataset)) {
+				validateSqliteSpec(query.builder);
+				if (query.builder.dataset === 'nodes' && !this.ctx.platformIam.canView(principal))
+					throw new CoreError('forbidden', `${where}: node metrics are for platform admins.`, 403);
 				return;
 			}
 			compileBuilder(query.builder, {
