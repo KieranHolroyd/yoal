@@ -11,6 +11,8 @@ import type { HelperApi, HelperLogEntry } from './helper-client.ts';
 
 const DEFAULT_INTERVAL_MS = 2_000;
 const LINES_PER_READ = 200;
+/** A busy workload gets this many full pages per tick (1000 lines per 2 s) before the next workload. */
+const MAX_PAGES_PER_TICK = 5;
 const LINES_PER_POST = 400;
 const STATE_VERSION = 1;
 /** Keep cursors for recently absent workloads (e.g. scaled-to-zero AI servers) without growing unboundedly. */
@@ -171,68 +173,74 @@ export class WorkloadLogDrain {
 	}
 
 	private async drainOne(workload: WorkloadDesired): Promise<{ sent: number; cursorChanged: boolean }> {
-		const cursor = this.cursors.get(workload.id);
-		let result;
-		try {
-			result = await this.helper.logs(workload.id, {
-				...(cursor ? { cursor } : {}),
-				lines: LINES_PER_READ,
-			});
-		} catch (error) {
-			// A missing unit or an old helper is expected in dev. Warn once per workload, not every 2 s.
-			if (!this.warned.has(workload.id)) {
-				this.warned.add(workload.id);
-				this.log(
-					'warn',
-					`Could not read logs for ${workload.projectSlug}: ${errorText(error)}`,
-				);
-			}
-			return { sent: 0, cursorChanged: false };
-		}
-		this.warned.delete(workload.id);
-		if (result.entries.length === 0) {
-			const cursorChanged = result.nextCursor ? this.setCursor(workload.id, result.nextCursor) : false;
-			return { sent: 0, cursorChanged };
-		}
-
-		// Stack traces and other multi-line output become one record (docs/LOGS.md §4.3 step 1).
-		const lines = joinMultilineEntries(result.entries).map((entry) => {
-			const parsed = parseJoinedLogMessage(entry.message);
-			return {
-				ts: parsed.ts ?? entry.ts,
-				stream: (entry.priority <= 3 ? 'stderr' : 'stdout') as
-					| 'stdout'
-					| 'stderr',
-				level: parsed.level ?? levelForPriority(entry.priority),
-				message: parsed.message,
-			};
-		});
-
 		let sent = 0;
+		let cursorChanged = false;
 		let dropped = 0;
-		for (let index = 0; index < lines.length; index += LINES_PER_POST) {
-			const batch: RuntimeLogBatch = {
-				workloadId: workload.id,
-				lines: lines.slice(index, index + LINES_PER_POST),
-				...(index + LINES_PER_POST >= lines.length && result.nextCursor
-					? { cursor: result.nextCursor }
-					: {}),
-			};
+		for (let page = 0; page < MAX_PAGES_PER_TICK; page += 1) {
+			const cursor = this.cursors.get(workload.id);
+			let result;
 			try {
-				await this.post(batch);
+				result = await this.helper.logs(workload.id, {
+					...(cursor ? { cursor } : {}),
+					lines: LINES_PER_READ,
+				});
 			} catch (error) {
-				// The control plane will never accept this batch (400/404/413...): drop it so it
-				// cannot block the cursor forever. Transient failures still throw and retry.
-				if (!isPermanentRejection(error)) throw error;
-				dropped += batch.lines.length;
-				continue;
+				// A missing unit or an old helper is expected in dev. Warn once per workload, not every 2 s.
+				if (!this.warned.has(workload.id)) {
+					this.warned.add(workload.id);
+					this.log(
+						'warn',
+						`Could not read logs for ${workload.projectSlug}: ${errorText(error)}`,
+					);
+				}
+				return { sent, cursorChanged };
 			}
-			sent += batch.lines.length;
+			this.warned.delete(workload.id);
+			if (result.entries.length === 0) {
+				if (result.nextCursor && this.setCursor(workload.id, result.nextCursor)) cursorChanged = true;
+				return { sent, cursorChanged };
+			}
+
+			// Stack traces and other multi-line output become one record (docs/LOGS.md §4.3 step 1).
+			const lines = joinMultilineEntries(result.entries).map((entry) => {
+				const parsed = parseJoinedLogMessage(entry.message);
+				return {
+					ts: parsed.ts ?? entry.ts,
+					stream: (entry.priority <= 3 ? 'stderr' : 'stdout') as
+						| 'stdout'
+						| 'stderr',
+					level: parsed.level ?? levelForPriority(entry.priority),
+					message: parsed.message,
+				};
+			});
+
+			for (let index = 0; index < lines.length; index += LINES_PER_POST) {
+				const batch: RuntimeLogBatch = {
+					workloadId: workload.id,
+					lines: lines.slice(index, index + LINES_PER_POST),
+					...(index + LINES_PER_POST >= lines.length && result.nextCursor
+						? { cursor: result.nextCursor }
+						: {}),
+				};
+				try {
+					await this.post(batch);
+				} catch (error) {
+					// The control plane will never accept this batch (400/404/413...): drop it so it
+					// cannot block the cursor forever. Transient failures still throw and retry.
+					if (!isPermanentRejection(error)) throw error;
+					dropped += batch.lines.length;
+					continue;
+				}
+				sent += batch.lines.length;
+			}
+			if (dropped > 0) {
+				this.log('warn', `Dropped ${dropped} log lines for ${workload.projectSlug}: rejected by the control plane`);
+				dropped = 0;
+			}
+			if (result.nextCursor && this.setCursor(workload.id, result.nextCursor)) cursorChanged = true;
+			// A short page means the journal is caught up; only a full page can have more behind it.
+			if (result.entries.length < LINES_PER_READ) break;
 		}
-		if (dropped > 0) {
-			this.log('warn', `Dropped ${dropped} log lines for ${workload.projectSlug}: rejected by the control plane`);
-		}
-		const cursorChanged = result.nextCursor ? this.setCursor(workload.id, result.nextCursor) : false;
 		return { sent, cursorChanged };
 	}
 

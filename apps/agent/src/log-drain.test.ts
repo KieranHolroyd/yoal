@@ -132,3 +132,27 @@ describe('workload log drain cursors', () => {
 		expect(drain.cursorFor('flaky')).toBeNull();
 	});
 });
+
+describe('workload log drain backlog', () => {
+	test('a backlog larger than one page is drained in the same tick', async () => {
+		const { helper, write } = fakeJournal();
+		const posted: RuntimeLogBatch[] = [];
+		const drain = drainWith(helper, join(dir, 'backlog.json'), posted);
+		write('ais_busy', 'warm-up');
+		await drain.drain(state(['ais_busy']));
+		for (let i = 0; i < 450; i += 1) write('ais_busy', `line ${i}`);
+		expect(await drain.drain(state(['ais_busy']))).toBe(450);
+		expect(messages(posted).slice(-1)).toEqual(['line 449']);
+	});
+
+	test('a single tick reads at most a bounded number of pages', async () => {
+		const { helper, write } = fakeJournal();
+		const posted: RuntimeLogBatch[] = [];
+		const drain = drainWith(helper, join(dir, 'flood.json'), posted);
+		write('ais_flood', 'warm-up');
+		await drain.drain(state(['ais_flood']));
+		for (let i = 0; i < 2_000; i += 1) write('ais_flood', `line ${i}`);
+		expect(await drain.drain(state(['ais_flood']))).toBe(1_000);
+		expect(await drain.drain(state(['ais_flood']))).toBe(1_000);
+	});
+});
