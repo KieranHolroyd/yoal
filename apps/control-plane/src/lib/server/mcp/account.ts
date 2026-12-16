@@ -2,7 +2,7 @@ import * as z from 'zod';
 import { core } from '../core';
 import { requires, run, type McpToolContext } from './registry';
 
-/** Who am I, usage, quotas and the organisation list. */
+/** Who am I, usage and quotas. */
 export function registerAccountTools({ tool, principal }: McpToolContext): void {
 	tool(
 		'whoami',
@@ -20,21 +20,6 @@ export function registerAccountTools({ tool, principal }: McpToolContext): void 
 				permissions: [...principal.permissions].sort(),
 				platform: core.ctx.config.platformOrigin,
 			})),
-	);
-
-	tool(
-		'list_organizations',
-		{
-			title: 'List organisations',
-			description:
-				'List every organisation on this install (read-only): status (active, suspended, deleting or purged), owners, a pending owner ' +
-				'invitation, member, project, database and storage counts, the suspension reason, when a deleting one is purged and what ' +
-				'its purge is waiting for. Requires a platform admin role. Creating, suspending, deleting and purging organisations are ' +
-				'dashboard-only (docs/ORGANISATIONS.md).',
-			annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
-			scopeChallenge: requires('project:read'),
-		},
-		async () => run(() => ({ organizations: core.orgs.platformList(principal) })),
 	);
 
 	tool(

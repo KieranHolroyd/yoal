@@ -4,14 +4,15 @@ import { featureEnabled } from '@yoal/core';
 import { core } from '../core';
 import { requires, run, type McpToolContext } from './registry';
 
-/** Workloads: spec, scaling and node capacity. */
+/** Workloads: spec, copies and autoscaling. */
 export function registerWorkloadTools({ tool, principal }: McpToolContext): void {
 	// --- workloads ----------------------------------------------------------
 	tool(
 		'get_workload',
 		{
 			title: 'Get workload',
-			description: 'Get the current tier 2/3 runtime spec and status for a project.',
+			description:
+				'Get the current tier 2/3 runtime spec and status for a project. Read it before set_workload, which replaces the whole spec. Secret values are never returned, only references.',
 			inputSchema: z.object({ project: z.string() }),
 			annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
 			scopeChallenge: requires('deployment:read'),
@@ -28,7 +29,10 @@ export function registerWorkloadTools({ tool, principal }: McpToolContext): void
 		{
 			title: 'Set workload',
 			description:
-				'Set the runtime spec for a process/container project. Secrets are references only; values never leave the platform. A reference resolves to the project\'s own secret, then the organisation\'s; unknown names, missing pinned versions and names set both as plain env and by a secret are refused.',
+				'REPLACES the whole runtime spec of a process/container project: every field you leave out goes back to its default, including the `env` map and the `secrets` list, so a call without them removes every variable and secret reference. ' +
+				'Read the current spec with get_workload, change what you need and send all of it back. The running app restarts with the new spec. ' +
+				'Secrets are references only; values never leave the platform (store a value with set_secret). A reference resolves to the project\'s own secret, then the organisation\'s; unknown names, missing pinned versions and names set both as plain env and by a secret are refused. ' +
+				'To change only the number of copies use scale_project; for the autoscaling policy use set_autoscaling.',
 			// HA-PLAN H25: the release-phase fields are advertised only while RELEASE_PHASE is on.
 			// While it is off the schema passes unknown keys through, so `setSpec` refuses one with
 			// the flag's message instead of the tool dropping it without a word.
@@ -42,7 +46,7 @@ export function registerWorkloadTools({ tool, principal }: McpToolContext): void
 						),
 						project: z.string()
 					}),
-			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
 			scopeChallenge: requires('project:update'),
 		},
 		async ({ project, ...input }: { project: string } & Record<string, unknown>) =>
@@ -89,7 +93,8 @@ export function registerWorkloadTools({ tool, principal }: McpToolContext): void
 			description:
 				'Turn autoscaling on or off for an app and set its policy: the bounds on the number of copies (min, max), the signal (cpu or memory as a percentage of each copy\'s limit, ' +
 				'or requests per second per copy, which needs telemetry), its target, and how many minutes the load must stay low before a copy is removed. ' +
-				'Scaling up is immediate; scaling down removes one copy at a time. Turning it on brings the app inside its bounds straight away.',
+				'Scaling up is immediate; scaling down removes one copy at a time. Turning it on brings the app inside its bounds straight away. ' +
+				'Merges: fields you leave out keep their current values.',
 			inputSchema: z.object({
 				project: z.string(),
 				enabled: z.boolean(),
@@ -110,16 +115,5 @@ export function registerWorkloadTools({ tool, principal }: McpToolContext): void
 				const defined = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined));
 				return core.scaling.setPolicy(principal, row, { ...current, ...defined });
 			}),
-	);
-
-	tool(
-		'get_node_capacity',
-		{
-			title: 'Get node capacity',
-			description: 'Per-node workload-slice budget and reservation (platform admin view).',
-			annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
-			scopeChallenge: requires('project:read'),
-		},
-		async () => run(() => ({ capacity: core.workloads.capacity(principal) })),
 	);
 }

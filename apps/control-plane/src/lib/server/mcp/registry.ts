@@ -14,6 +14,7 @@ import { featureEnabled } from '@yoal/core';
 import { authSecret } from '../config';
 import { core } from '../core';
 import { principalFromMcp } from '../principal';
+import type { McpToolset } from './toolsets';
 
 /**
  * The MCP tool registry (DESIGN §6.3, D11, D29, D35): the shared types, the registrar that audits
@@ -45,6 +46,8 @@ export interface YoalToolDefinition {
 	};
 	/** Permissions the tool needs. Absent means "no extra grant" (whoami, docs, request_access). */
 	permissions?: readonly Permission[];
+	/** The named toolset the tool belongs to (./toolsets.ts, D352). */
+	toolset?: McpToolset;
 	handler: (...args: unknown[]) => unknown;
 }
 
@@ -159,6 +162,9 @@ export const TOOL_PERMISSIONS: Record<string, Permission> = {
 	cancel_pipeline_run: 'build:cancel',
 	// IAM writes (IAM.md §9.3): a token without the permission is not offered the tool at all.
 	create_service_account: 'serviceAccount:create',
+	// Project secrets (D350): a value replaced in place needs secret:update instead, decided per call.
+	set_secret: 'secret:create',
+	delete_secret: 'secret:delete',
 	bind_role: 'iam:manage-bindings',
 	unbind_role: 'iam:manage-bindings',
 };
@@ -252,10 +258,20 @@ export async function run(handler: () => Promise<unknown> | unknown) {
 /** Results the user declined in a confirmation prompt; audited as such rather than as success. */
 export const declined = new WeakSet<object>();
 
+/**
+ * Arguments that carry a write-only value (D350). The audit entry records that one was given,
+ * never what it was: core's own redaction only catches keys that look secret (`password`, `token`…),
+ * and `set_secret`'s value arrives as plain `value`.
+ */
+export const WRITE_ONLY_ARGS: Readonly<Record<string, readonly string[]>> = {
+	set_secret: ['value'],
+};
+
 /** Inline file contents can be megabytes: keep paths and sizes, never bodies, in the audit log. Message and request bodies likewise. */
-export function summarizeArgs(input: unknown): unknown {
+export function summarizeArgs(input: unknown, tool?: string): unknown {
 	if (!input || typeof input !== 'object') return input;
 	const out: Record<string, unknown> = { ...(input as Record<string, unknown>) };
+	for (const key of (tool ? WRITE_ONLY_ARGS[tool] : undefined) ?? []) if (key in out) out[key] = '[redacted]';
 	// Queue messages and test requests (D124): sizes and header names only, as core's own audit.
 	if (typeof out.body === 'string') out.body = { bytes: out.body.length };
 	if (out.headers && typeof out.headers === 'object' && !Array.isArray(out.headers))
@@ -292,7 +308,7 @@ export function auditTool(
 			action: `${prefix}.${tool}`,
 			resource: prefix === 'assistant' ? 'assistant' : 'mcp',
 			resourceId: typeof project === 'string' ? project : undefined,
-			args: summarizeArgs(input),
+			args: summarizeArgs(input, tool),
 			result: error ? 'error' : 'ok',
 			error,
 		});
@@ -379,12 +395,16 @@ export function toolRegistrar(
 		auditPrefix: 'mcp' | 'assistant';
 		/** Names `tools/list` may expose; absent means register every tool. */
 		visible?: ReadonlySet<string>;
+		/** Toolsets the client asked for with `?toolsets=`; absent means all of them (D352). */
+		toolsets?: ReadonlySet<McpToolset>;
 	},
-): McpToolContext['tool'] {
-	const { sink, auditPrefix, visible } = options;
-	return ((name: string, rawConfig: Record<string, unknown>, callback: (...args: unknown[]) => unknown) => {
+): (toolset: McpToolset) => McpToolContext['tool'] {
+	const { sink, auditPrefix, visible, toolsets } = options;
+	return (toolset) => ((name: string, rawConfig: Record<string, unknown>, callback: (...args: unknown[]) => unknown) => {
 		const { feature, ...config } = rawConfig as Record<string, unknown> & { feature?: FeatureName };
 		if (feature && !featureEnabled(core.ctx.config, feature)) return {};
+		// A client that named toolsets sees only those (and `core`); grants still apply below.
+		if (toolsets && toolset !== 'core' && !toolsets.has(toolset)) return {};
 		// `visible` is set for a real tools/list: a tool whose grant the principal lacks is not
 		// registered at all, so a client never sees an action it could only get a 403 for.
 		if (visible && !visible.has(name)) return {};
@@ -435,6 +455,7 @@ export function toolRegistrar(
 				config: { ...config, scopeChallenge },
 				handler,
 				...(permissions.length > 0 ? { permissions } : {}),
+				toolset,
 			});
 			return {};
 		}

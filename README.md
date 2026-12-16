@@ -155,6 +155,7 @@ elicitation, and clients that don't support elicitation get a dashboard hand-off
 | Releases | `list_deployments` · `get_deployment` · `promote_deployment` · `rollback` · `list_builds` · `get_build` · `cancel_build` |
 | Git & pipelines | `list_github_repositories` · `deploy_from_github` · `list_git_repositories` · `deploy_from_git` · `list_pipeline_runs` · `get_pipeline_run` · `dispatch_workflow` · `rerun_pipeline_run` · `cancel_pipeline_run` |
 | Environments | `list_environments` · `create_environment` · `update_environment` · `delete_environment` · `deploy_to_environment` |
+| Project secrets | `list_secrets` · `set_secret` · `delete_secret` |
 | Custom domains | `list_domains` · `add_domain` · `check_domain` · `remove_domain` |
 | Workloads & functions | `get_workload` · `get_function` · `invoke_function` · `run_function_cron` · `set_workload` · `get_scaling` · `scale_project` · `set_autoscaling` · `get_node_capacity` |
 | Volumes | `list_volumes` · `create_volume` · `attach_volume` · `detach_volume` · `list_volume_snapshots` · `snapshot_volume` · `restore_volume` |

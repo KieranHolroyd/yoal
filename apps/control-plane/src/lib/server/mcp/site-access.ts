@@ -21,7 +21,8 @@ export function registerSiteAccessTools({ tool, principal, era }: McpToolContext
 			title: 'Set access mode',
 			description:
 				'Set public/password/platform access for production or previews. Each scope has its own password: ' +
-				'password mode needs `password` unless the scope already has one, and leaving password mode clears only that scope\'s.',
+				'password mode needs `password` unless the scope already has one, and leaving password mode clears only that scope\'s. ' +
+				'Changes one scope at a time; the other scope keeps its mode. Switching to public serves the scope to anyone with its URL.',
 			inputSchema: setAccessSchema.extend({ project: z.string() }),
 			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
 			scopeChallenge: requires('project:update'),

@@ -105,7 +105,8 @@ export function registerKubernetesTools({ tool, principal, era }: McpToolContext
 				'`servers: 3` makes a production single-server cluster highly available (SQLite → etcd in place, then two more servers; ' +
 				'never back down). Also `purpose`, `backupHours`, `backupRetentionDays`, `backupTarget` (id or name; null follows ' +
 				'the Kubernetes default), `shipper` and `logRetentionDays`. ' +
-				'Machines restart as needed; the cluster keeps its data. A rollout shows in get_k8s_cluster as `upgrade`.',
+				'Machines restart as needed; the cluster keeps its data. A rollout shows in get_k8s_cluster as `upgrade`. ' +
+				'Merges: only the fields you pass change, but `allowCidrs` replaces the whole list (send every CIDR you want to keep).',
 			inputSchema: kubernetesUpdateSchema.extend({ cluster: z.string().describe('Cluster name') }),
 			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
 			scopeChallenge: requires('kubernetes:update'),

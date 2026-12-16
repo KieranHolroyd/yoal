@@ -218,7 +218,7 @@ export function registerStorageTools({ tool, principal, era }: McpToolContext): 
 			description:
 				'Change a bucket’s desired versioning, lifecycle, CORS or hard byte quota. Send only the fields that change; the node ' +
 				'applies them on its next reconcile and reports configStatus. Object lock is create-only and cannot be changed here. ' +
-				'Disabling versioning is refused while object lock is configured.',
+				'Disabling versioning is refused while object lock is configured. Fields you leave out keep their values, but `lifecycle` and `cors` each replace the whole rule list ([] removes every rule); read them with get_bucket_config first.',
 			inputSchema: bucketUpdateSchema.extend({
 				storage: z.string().describe('Storage instance name'),
 				bucket: bucketNameSchema,

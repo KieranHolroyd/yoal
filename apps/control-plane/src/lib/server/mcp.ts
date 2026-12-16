@@ -46,6 +46,8 @@ import { registerLogDrainTools } from './mcp/log-drains';
 import { registerFleetTools } from './mcp/fleet';
 import { registerEmailTools } from './mcp/email';
 import { registerGuideResources } from './mcp/resources';
+import { registerSecretTools } from './mcp/secrets';
+import { toolsetsFromRequest, type McpToolset } from './mcp/toolsets';
 
 /**
  * Yoal's MCP server (DESIGN §6.3, D11, D29, D35): the entry point. Each tool domain registers its
@@ -64,6 +66,8 @@ function buildServer(
 	auditPrefix: 'mcp' | 'assistant' = 'mcp',
 	/** Names `tools/list` may expose; absent means capture every tool (the catalog build). */
 	visible?: ReadonlySet<string>,
+	/** Toolsets the client asked for with `?toolsets=` (D352); absent means all of them. */
+	toolsets?: ReadonlySet<McpToolset>,
 ) {
 	// The assistant reuses the exact MCP definitions by capturing them instead of serving them.
 	const server = sink
@@ -76,50 +80,55 @@ function buildServer(
 			} as unknown as McpServer)
 		: new McpServer({ name: 'yoal', version: '0.1.0' });
 
-	const tool = toolRegistrar(server, principal, { sink, auditPrefix, visible });
+	const toolFor = toolRegistrar(server, principal, { sink, auditPrefix, visible, toolsets });
+	const tool = toolFor('core');
 
-	const context: McpToolContext = { tool, principal, era, server };
-	registerAccountTools(context);
-	registerIamTools(context);
-	registerDocsTools(context);
-	registerProjectTools(context);
-	registerBlueprintTools(context);
-	registerDeploymentTools(context);
-	registerEnvironmentTools(context);
-	registerWorkloadTools(context);
-	registerFunctionTools(context);
-	registerJobTools(context);
-	registerCronTools(context);
-	registerVolumeTools(context);
-	registerDatabaseTools(context);
-	registerBackupTargetTools(context);
-	registerDatabaseReplicaTools(context);
-	registerDatabaseCredentialTools(context);
-	registerBrokerTools(context);
-	registerKubernetesTools(context);
-	registerEventTools(context);
-	registerStorageTools(context);
-	registerDomainTools(context);
-	registerSiteAccessTools(context);
-	registerObservabilityTools(context);
-	registerAlertTools(context);
-	registerSloTools(context);
-	registerLogTools(context);
-	registerContainerTools(context);
-	registerImageTools(context);
-	registerLogDrainTools(context);
-	registerFleetTools(context);
-	registerEmailTools(context);
-	registerGuideResources(context);
+	// Every domain module registers into exactly one toolset (./mcp/toolsets.ts, D352).
+	const domains: ReadonlyArray<readonly [McpToolset, (context: McpToolContext) => void]> = [
+		['core', registerAccountTools],
+		['iam', registerIamTools],
+		['core', registerDocsTools],
+		['projects', registerProjectTools],
+		['projects', registerBlueprintTools],
+		['deploy', registerDeploymentTools],
+		['deploy', registerEnvironmentTools],
+		['deploy', registerWorkloadTools],
+		['deploy', registerFunctionTools],
+		['deploy', registerJobTools],
+		['deploy', registerCronTools],
+		['deploy', registerSecretTools],
+		['data', registerVolumeTools],
+		['data', registerDatabaseTools],
+		['data', registerBackupTargetTools],
+		['data', registerDatabaseReplicaTools],
+		['data', registerDatabaseCredentialTools],
+		['data', registerBrokerTools],
+		['kubernetes', registerKubernetesTools],
+		['observe', registerEventTools],
+		['data', registerStorageTools],
+		['projects', registerDomainTools],
+		['projects', registerSiteAccessTools],
+		['observe', registerObservabilityTools],
+		['observe', registerAlertTools],
+		['observe', registerSloTools],
+		['logs', registerLogTools],
+		['deploy', registerContainerTools],
+		['deploy', registerImageTools],
+		['logs', registerLogDrainTools],
+		['fleet', registerFleetTools],
+		['email', registerEmailTools],
+	];
+	for (const [toolset, register] of domains) register({ tool: toolFor(toolset), principal, era, server });
+	registerGuideResources({ tool, principal, era, server });
 
 	// --- pipelines (docs/PIPELINES.md §8): declared in ./mcp-pipelines --------------
 	for (const spec of pipelineTools(principal))
-		tool(spec.name, { ...spec.config, scopeChallenge: requires(...spec.permissions) } as never, (async (args: Record<string, unknown>) =>
+		toolFor('pipelines')(spec.name, { ...spec.config, scopeChallenge: requires(...spec.permissions) } as never, (async (args: Record<string, unknown>) =>
 			run(() => spec.handler(args))) as never);
 
 	// --- AI (docs/AI.md §11.6, AI25): read & dedicated-server lifecycle only --------
 	for (const spec of aiTools(principal))
-		tool(spec.name, { ...spec.config, feature: 'AI', scopeChallenge: requires(...spec.permissions) } as never, (async (args: Record<string, unknown>) =>
+		toolFor('ai')(spec.name, { ...spec.config, feature: 'AI', scopeChallenge: requires(...spec.permissions) } as never, (async (args: Record<string, unknown>) =>
 			run(() => spec.handler(args))) as never);
 
 	return server;
@@ -212,9 +221,9 @@ export function visibleToolNames(principal: Principal): ReadonlySet<string> {
 }
 
 export const mcpHandler = createMcpHandler(
-	({ authInfo, era }) => {
+	({ authInfo, era, requestInfo }) => {
 		const principal = principalFor(authInfo);
-		return buildServer(principal, era, undefined, 'mcp', visibleToolNames(principal));
+		return buildServer(principal, era, undefined, 'mcp', visibleToolNames(principal), toolsetsFromRequest(requestInfo));
 	},
 	{
 		legacy: 'stateless',

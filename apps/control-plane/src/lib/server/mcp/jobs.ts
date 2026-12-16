@@ -72,7 +72,7 @@ export function registerJobTools({ tool, principal, era }: McpToolContext): void
 			feature: 'JOBS',
 			title: 'Update job',
 			description:
-				'Change a job\'s command, schedule (null removes it; the job stays runnable by hand), timeoutSeconds, concurrency, maxRetries or enabled.',
+				'Change a job\'s command, schedule (null removes it; the job stays runnable by hand), timeoutSeconds, concurrency, maxRetries or enabled. Merges: only the fields you pass change; `command` replaces the whole argv array.',
 			inputSchema: z.object({
 				project: jobProject,
 				job: jobName,

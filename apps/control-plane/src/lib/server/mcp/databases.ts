@@ -217,7 +217,8 @@ export function registerDatabaseTools({ tool, principal, era }: McpToolContext):
 			description:
 				'Change the schedule, retention, enabled flag or backup target for logical backups. The schedule is a five-field ' +
 				'UTC cron expression; retention never removes the newest good backup. `target` (id or name) sends this ' +
-				'database\'s next dumps there; `target: null` follows the org\'s database default again (get_backup_locations).',
+				'database\'s next dumps there; `target: null` follows the org\'s database default again (get_backup_locations). ' +
+				'`enabled` and `schedule` are always written: leaving them out sets enabled true and the default schedule (03:00 UTC), so pass the current values from get_database when you change only retention or target. Omitted `retentionDays` and `target` keep their values.',
 			inputSchema: databaseBackupPolicySchema.extend({ database: z.string().describe('Database name') }),
 			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
 			scopeChallenge: requires('database:update'),

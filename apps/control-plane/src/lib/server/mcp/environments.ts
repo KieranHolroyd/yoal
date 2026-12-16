@@ -36,7 +36,7 @@ export function registerEnvironmentTools({ tool, principal, era }: McpToolContex
 		{
 			title: 'Create environment',
 			description:
-				'Create a named environment. It serves at <project>--<env>.<contentDomain>; access defaults to the project preview mode.',
+				'Create a named environment. It serves at <project>--<env>.<contentDomain>; access defaults to the project preview mode. Refused when the slug is taken in the project. Deploy into it with deploy_to_environment.',
 			inputSchema: environmentCreateSchema.extend({ project: z.string() }),
 			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
 			scopeChallenge: requires('project:update'),
@@ -52,7 +52,7 @@ export function registerEnvironmentTools({ tool, principal, era }: McpToolContex
 			description:
 				'Rename a named environment or change its access mode (public, password, platform, or a Yoal Access policy with `access` and ' +
 				'`policyId`). `password` sets that environment\'s own password and is never returned. Production is refused: use update_project ' +
-				'or set_access for it. Making an environment public serves it to anyone with its URL.',
+				'or set_access for it. Making an environment public serves it to anyone with its URL. Merges: only the fields you pass change; omitting `password` keeps the stored one.',
 			inputSchema: environmentUpdateSchema.extend({
 				project: z.string(),
 				environment: z.string().describe('Environment slug from list_environments'),
@@ -135,7 +135,9 @@ export function registerEnvironmentTools({ tool, principal, era }: McpToolContex
 		{
 			title: 'Deploy to an environment',
 			description:
-				'Deploy inline files or a finalized upload into a named environment. Moves only that environment\'s pointer and leaves production untouched. For process/container projects only the latest deployment is active, so the running app switches to this release.',
+				'Deploy inline files or a finalized upload into a named environment. For a static site or function it moves only that environment\'s pointer and leaves production untouched. ' +
+				'DESTRUCTIVE for process/container projects: they run a single workload, so the running app (production included) switches to this release whichever environment you name. Check the project runtime with get_project first. ' +
+				'environment: "production" is allowed explicitly and replaces what production serves; rollback undoes it.',
 			inputSchema: z.object({
 				project: z.string(),
 				environment: z.string().describe('Environment slug (production is allowed explicitly)'),
@@ -144,7 +146,7 @@ export function registerEnvironmentTools({ tool, principal, era }: McpToolContex
 				promote: z.boolean().default(true),
 				message: z.string().max(500).optional(),
 			}),
-			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
 			scopeChallenge: requires('deployment:create', 'project:read'),
 		},
 		async ({ project, environment, files, uploadId, promote, message }) =>

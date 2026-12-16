@@ -142,7 +142,8 @@ export function registerProjectTools({ tool, principal, era }: McpToolContext): 
 		'update_project',
 		{
 			title: 'Update project',
-			description: 'Rename, re-place or change access modes for a project.',
+			description:
+				'Rename, re-place or change access modes for a project. Merges: only the fields you pass change. Switching production to public serves it to anyone; passwords are set with set_access.',
 			inputSchema: projectUpdateSchema.extend({ project: z.string(), slug: z.string().optional() }),
 			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
 			scopeChallenge: requires('project:update'),

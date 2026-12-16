@@ -4,7 +4,7 @@ import { core } from '../core';
 import { requires, run, type McpToolContext } from './registry';
 import { type HaInitSteering } from './helpers';
 
-/** Nodes, fleet and HA, read-only (docs/CLUSTERING.md §12.4). */
+/** Nodes, fleet, HA and the organisation list: platform reads only (docs/CLUSTERING.md §12.4). */
 export function registerFleetTools({ tool, principal }: McpToolContext): void {
 	tool(
 		'list_nodes',
@@ -174,4 +174,30 @@ export function registerFleetTools({ tool, principal }: McpToolContext): void {
 		},
 		async () => run(() => core.links.view(principal)),
 	);
+	tool(
+		'get_node_capacity',
+		{
+			title: 'Get node capacity',
+			description: 'Per-node workload-slice budget and reservation (platform admin view).',
+			annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+			scopeChallenge: requires('project:read'),
+		},
+		async () => run(() => ({ capacity: core.workloads.capacity(principal) })),
+	);
+
+	tool(
+		'list_organizations',
+		{
+			title: 'List organisations',
+			description:
+				'List every organisation on this install (read-only): status (active, suspended, deleting or purged), owners, a pending owner ' +
+				'invitation, member, project, database and storage counts, the suspension reason, when a deleting one is purged and what ' +
+				'its purge is waiting for. Requires a platform admin role. Creating, suspending, deleting and purging organisations are ' +
+				'dashboard-only (docs/ORGANISATIONS.md).',
+			annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+			scopeChallenge: requires('project:read'),
+		},
+		async () => run(() => ({ organizations: core.orgs.platformList(principal) })),
+	);
+
 }

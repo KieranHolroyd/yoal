@@ -99,7 +99,7 @@ export function registerEventTools({ tool, principal, era }: McpToolContext): vo
 			title: 'Update event rule',
 			description:
 				'Change an event rule: `events`, storage key `prefix`/`suffix` (null clears), target `queue`, `description`, or `enabled`. ' +
-				'The source, its resource and the broker are fixed; delete and recreate the rule to change them.',
+				'The source, its resource and the broker are fixed; delete and recreate the rule to change them. Merges: fields you leave out keep their values, but `events` replaces the whole event list.',
 			inputSchema: z.object({
 				id: z.string().describe('Rule id (evr_…)'),
 				events: z.array(z.string()).max(8).optional(),

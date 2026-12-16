@@ -331,7 +331,8 @@ export function registerObservabilityTools({ tool, principal, era }: McpToolCont
 		'update_dashboard',
 		{
 			title: 'Update dashboard',
-			description: 'Change dashboard settings: title, description, tags, default time range, auto refresh or the variable list (replaces it). Panels are changed with the panel tools.',
+			description:
+				'Change dashboard settings: title, description, tags, default time range, auto refresh or the variable list. Merges: fields you leave out keep their values, but `tags` and `variables` each replace the whole list. Panels are changed with the panel tools.',
 			inputSchema: z.object({
 				dashboard: dashboardRef,
 				title: z.string().trim().min(1).max(120).optional(),

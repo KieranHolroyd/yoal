@@ -16,7 +16,8 @@ export function registerDeploymentTools({ tool, principal }: McpToolContext): vo
 		{
 			title: 'Deploy a site',
 			description:
-				'One-shot deploy: creates the project if missing, then deploys inline files (≤5 MB) or a finalized upload. Promotes to production by default.',
+				'One-shot deploy: creates the project if missing, then deploys inline files (≤5 MB) or a finalized upload. Promotes to production by default, ' +
+				'which replaces what production serves (and the running app of a process/container project); rollback restores the previous deployment. Pass promote: false to get a preview URL only.',
 			inputSchema: deploySiteSchema,
 			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
 			scopeChallenge: requires('project:create', 'deployment:create'),
@@ -39,7 +40,9 @@ export function registerDeploymentTools({ tool, principal }: McpToolContext): vo
 		'deploy_files',
 		{
 			title: 'Deploy files',
-			description: 'Deploy inline files (≤5 MB total) to an existing project.',
+			description:
+				'Deploy inline files (≤5 MB total) to an existing project. Every call creates a new deployment from exactly these files (nothing is merged with the previous one). ' +
+				'When it promotes (the default), production switches to it; rollback restores the previous deployment.',
 			inputSchema: deployFilesSchema,
 			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
 			scopeChallenge: requires('deployment:create'),
@@ -77,7 +80,8 @@ export function registerDeploymentTools({ tool, principal }: McpToolContext): vo
 		'finalize_upload',
 		{
 			title: 'Finalize upload',
-			description: 'Validate an uploaded zip, create the release and deployment, and optionally promote.',
+			description:
+				'Validate an uploaded zip, create the release and deployment, and optionally promote. A promoted deployment replaces what production serves; rollback restores the previous one. An upload is finalized once; a second call is refused.',
 			inputSchema: z.object({
 				project: z.string(),
 				uploadId: z.string(),
@@ -128,7 +132,7 @@ export function registerDeploymentTools({ tool, principal }: McpToolContext): vo
 		{
 			title: 'Promote deployment',
 			description:
-				'Point an environment (production by default) at an existing deployment. Instant; no rebuild. Production also re-points a process/container workload; other environments only move their pointer.',
+				'Point an environment (production by default) at an existing deployment. Instant; no rebuild. Production also re-points a process/container workload, which restarts on that release; other environments only move their pointer. Undo with rollback or another promote.',
 			inputSchema: z.object({
 				project: z.string(),
 				deployment: z.string(),
@@ -152,7 +156,8 @@ export function registerDeploymentTools({ tool, principal }: McpToolContext): vo
 		'rollback',
 		{
 			title: 'Roll back an environment',
-			description: 'Point an environment (production by default) at its previous deployment (code and config together).',
+			description:
+				'Point an environment (production by default) at its previous deployment (code and config together). Instant; a process/container workload restarts on that release. Repeated calls keep walking back; refused when there is no earlier deployment to return to.',
 			inputSchema: z.object({
 				project: z.string(),
 				environment: z.string().optional().describe('Environment slug; defaults to production'),
