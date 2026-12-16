@@ -230,6 +230,7 @@ Notices today:
 | `shared-domain` | everyone, in shared-domain mode | warning | inbox, not dismissible (D19: the warning is persistent) |
 | `update-available` | holders of `platform:updates` | info | inbox, dismissible per version |
 | `update-approval` | holders of `platform:updates` when the updater stopped for destructive migrations | warning | inbox, not dismissible |
+| `alerts-recommended` | people who can create alert rules, while a live project has an unanswered recommended-alerts offer ([ALERTS.md](./ALERTS.md) §8, D421) | info | inbox, dismissible per set of projects; hidden on `/alerts`, which shows the offer itself |
 
 `presentation: 'banner'` is reserved for conditions that change how the whole dashboard behaves;
 those show in the one banner strip above every page as well as in the bell (`hideOn` lists pages
