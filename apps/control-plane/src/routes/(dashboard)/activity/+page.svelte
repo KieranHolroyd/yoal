@@ -25,8 +25,10 @@
 	const tabs = $derived(activityTabs(data.permissions));
 
 	const matches = (activity: ActivityView): boolean => {
-		const { status, source, mine } = data.filters;
+		const { status, source, mine, project } = data.filters;
 		if (source && activity.source !== source) return false;
+		if (project && (activity.subject?.kind !== 'project' || activity.subject.id !== project))
+			return false;
 		if (mine && activity.actor.id !== page.data.user?.id) return false;
 		if (status === 'active') return !isTerminalActivity(activity.status);
 		if (status === 'finished') return isTerminalActivity(activity.status);
@@ -108,6 +110,19 @@
 				<NativeSelect.Option value={source}>{sourceInfo[source].label}</NativeSelect.Option>
 			{/each}
 		</NativeSelect.Root>
+		{#if data.projects.length > 0}
+			<NativeSelect.Root
+				class="h-8 w-44 text-sm"
+				value={data.filters.project ?? ''}
+				onchange={(event) => setFilter('project', (event.currentTarget as HTMLSelectElement).value)}
+				aria-label="Project"
+			>
+				<NativeSelect.Option value="">Every project</NativeSelect.Option>
+				{#each data.projects as project (project.id)}
+					<NativeSelect.Option value={project.id}>{project.name}</NativeSelect.Option>
+				{/each}
+			</NativeSelect.Root>
+		{/if}
 		<label class="flex items-center gap-2 text-sm text-muted-foreground">
 			<input
 				type="checkbox"

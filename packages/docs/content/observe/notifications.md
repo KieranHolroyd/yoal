@@ -24,7 +24,7 @@ Deploys from git, pipeline runs, mass actions (such as deleting several projects
 
 - **Notify me when done** (the bell icon on a running job) sends you a notification when it finishes, even if you have closed the tab. Jobs you start are followed automatically; turn that off in preferences if you prefer to choose.
 - **Stop** appears when the job can be stopped safely. Stopping a machine join that is still waiting withdraws its join command, so it no longer works.
-- **Activity** in the panel, or **Observe → Activity** in the sidebar, lists every job you can see, filtered by status, kind or "started by me". Open one for its steps, details and log.
+- **Activity** in the panel, or **Observe → Activity** in the sidebar, lists every job you can see, filtered by status, kind, project or "started by me". Open one for its steps, details and log.
 
 Finished jobs are kept for the operation history period set in Platform → Retention & defaults.
 

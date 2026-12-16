@@ -121,6 +121,9 @@ permission check decides.
 An update that changes nothing but `updated_at` (a mirror re-reporting the same state on every
 tick) is written but not published, so condition mirrors such as drains do not wake every tab.
 
+The Activity page filters by status, kind, "started by me" and project (D436: jobs whose subject is that project,
+such as builds and deploys; `?project=<id>`).
+
 ### 2.6 Pages that follow work
 
 Pages that show state a job changes refresh on that job's activity events instead of polling:

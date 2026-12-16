@@ -188,9 +188,11 @@ Arguments are stored with secrets removed. Any key whose name contains `secret`,
 
 ### Filtering
 
-The **Audit log** tab lists the newest entries first. Use the **Action** field for an exact action name such as `deployment.promote`, the **Resource** field for a resource type such as `project`, **From** and **To** for a range of whole days in UTC, and **Show** to pick 25, 50, 100 or 200 entries a page (the default is 50). **Older** moves to the next page and **Newest** goes back to the start. Paging stays stable while new entries arrive.
+The **Audit log** tab lists the newest entries first. Use the **Action** field for an exact action name such as `deployment.promote`, the **Resource** field for a resource type such as `project`, **From** and **To** for a range of whole days in UTC, and **Show** to pick 25, 50, 100 or 200 entries a page (the default is 50). **Older** moves to the next page and **Newest** goes back to the start. Paging stays stable while new entries arrive. **Actor** narrows the list to one member of the organisation.
 
-The REST API takes the same filters. `from` and `to` accept a date (`2026-11-07`), an ISO timestamp or epoch milliseconds, and a date as `to` covers that whole day. The response has `entries` and `nextCursor`; pass `nextCursor` as `cursor` to get the next, older page. It is `null` on the last page.
+**CSV** and **NDJSON** download every entry that matches the current filters, not just the page on screen, newest first, up to 100,000 entries. For more, narrow the date range and download in parts. Downloading is itself recorded as `audit.export`. Over the API, use `GET /api/v1/audit/export?format=csv` (or `ndjson`) with the same filters.
+
+The REST API takes the same filters (the actor as `actor=<user id>`). `from` and `to` accept a date (`2026-11-07`), an ISO timestamp or epoch milliseconds, and a date as `to` covers that whole day. The response has `entries` and `nextCursor`; pass `nextCursor` as `cursor` to get the next, older page. It is `null` on the last page.
 
 ```sh
 curl -H "Authorization: Bearer yoal_…" \

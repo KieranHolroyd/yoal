@@ -96,6 +96,7 @@ export class AuditService {
 		const filters: SQL[] = [eq(auditLog.orgId, orgId)];
 		if (options.action) filters.push(eq(auditLog.action, options.action));
 		if (options.resource) filters.push(eq(auditLog.resource, options.resource));
+		if (options.actorId) filters.push(eq(auditLog.actorId, options.actorId));
 		if (options.from !== undefined) filters.push(gte(auditLog.createdAt, options.from));
 		if (options.to !== undefined) filters.push(lte(auditLog.createdAt, options.to));
 		if (options.cursor) {
@@ -121,7 +122,41 @@ export class AuditService {
 			nextCursor: rows.length > limit && last ? encodeAuditCursor(last.createdAt, last.id) : null,
 		};
 	}
+
+	/**
+	 * Every entry matching `options`, newest first, a page at a time through the same cursor as
+	 * `page` (D436), so an export holds one page in memory. Stops after `max` entries. Checks access
+	 * and records `audit.export` before the first page.
+	 */
+	*exportPages(
+		options: AuditListOptions & { principal: Principal; format: string },
+		max = MAX_AUDIT_EXPORT,
+	): Generator<AuditEntry[], { exported: number; truncated: boolean }> {
+		this.ctx.iam.require(options.principal, 'project:read', { type: 'org' });
+		const { format, ...filters } = options;
+		this.record({
+			principal: options.principal,
+			action: 'audit.export',
+			resource: 'org',
+			resourceId: options.principal.orgId,
+			args: { format, action: filters.action ?? null, resource: filters.resource ?? null, actorId: filters.actorId ?? null, from: filters.from ?? null, to: filters.to ?? null },
+			result: 'ok',
+		});
+		let cursor: string | null = null;
+		let exported = 0;
+		for (;;) {
+			const page = this.page({ ...filters, limit: Math.min(MAX_AUDIT_PAGE, max - exported), cursor });
+			if (page.entries.length > 0) yield page.entries;
+			exported += page.entries.length;
+			if (!page.nextCursor) return { exported, truncated: false };
+			if (exported >= max) return { exported, truncated: true };
+			cursor = page.nextCursor;
+		}
+	}
 }
+
+/** Entries one export may hold; a larger range needs a narrower filter or several exports. */
+export const MAX_AUDIT_EXPORT = 100_000;
 
 /**
  * `actor_type` stays within the CHECK in 0001_init (user/apiKey/mcp/system/agent). New IAM principal
@@ -141,6 +176,8 @@ export type AuditListOptions = {
 	limit?: number;
 	action?: string;
 	resource?: string;
+	/** Only entries by this actor (a user id, or an API key's owner). */
+	actorId?: string;
 	/** Inclusive lower bound, epoch ms. */
 	from?: number;
 	/** Inclusive upper bound, epoch ms. */

@@ -4,6 +4,7 @@
 	import BotIcon from '@lucide/svelte/icons/bot';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import ChevronsLeftIcon from '@lucide/svelte/icons/chevrons-left';
+	import DownloadIcon from '@lucide/svelte/icons/download';
 	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import SearchIcon from '@lucide/svelte/icons/search';
@@ -14,6 +15,7 @@
 	import * as Field from '#lib/components/ui/field/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
+	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import { ScrollArea } from '#lib/components/ui/scroll-area/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
@@ -36,15 +38,39 @@
 	let selected = $state<Entry | null>(null);
 
 	const filtered = $derived(
-		Boolean(data.action || data.resource || data.from || data.to || data.limit !== 50 || data.paged)
+		Boolean(
+			data.action ||
+			data.resource ||
+			data.actor ||
+			data.from ||
+			data.to ||
+			data.limit !== 50 ||
+			data.paged
+		)
 	);
-	const narrowed = $derived(Boolean(data.action || data.resource || data.from || data.to));
+	const narrowed = $derived(
+		Boolean(data.action || data.resource || data.actor || data.from || data.to)
+	);
+
+	/** The whole filtered log as a download (D436), streamed by the API, newest first. */
+	function exportHref(format: 'csv' | 'ndjson'): string {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- built and read once
+		const params = new URLSearchParams({ format });
+		if (data.action) params.set('action', data.action);
+		if (data.resource) params.set('resource', data.resource);
+		if (data.actor) params.set('actor', data.actor);
+		if (data.from) params.set('from', data.from);
+		if (data.to) params.set('to', data.to);
+		return `/api/v1/audit/export?${params.toString()}`;
+	}
 
 	/** The current filters as a query string, with or without a page cursor. */
 	function pageHref(cursor: string | null): string {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- built and read once
 		const params = new URLSearchParams();
 		if (data.action) params.set('action', data.action);
 		if (data.resource) params.set('resource', data.resource);
+		if (data.actor) params.set('actor', data.actor);
 		if (data.from) params.set('from', data.from);
 		if (data.to) params.set('to', data.to);
 		if (data.limit !== 50) params.set('limit', String(data.limit));
@@ -120,6 +146,22 @@
 				class="bg-card font-mono text-xs"
 			/>
 		</Field.Field>
+		{#if data.members.length > 0 || data.actor}
+			<Field.Field class="w-44">
+				<Field.Label for="audit-actor" class="text-xs font-medium text-muted-foreground"
+					>Actor</Field.Label
+				>
+				<NativeSelect.Root id="audit-actor" name="actor" value={data.actor} class="w-full bg-card">
+					<NativeSelect.Option value="">Anyone</NativeSelect.Option>
+					{#each data.members as member (member.id)}
+						<NativeSelect.Option value={member.id}>{member.name}</NativeSelect.Option>
+					{/each}
+					{#if data.actor && !data.members.some((member) => member.id === data.actor)}
+						<NativeSelect.Option value={data.actor}>{shortId(data.actor, 12)}</NativeSelect.Option>
+					{/if}
+				</NativeSelect.Root>
+			</Field.Field>
+		{/if}
 		<Field.Field class="w-40">
 			<Field.Label for="audit-from" class="text-xs font-medium text-muted-foreground"
 				>From (UTC)</Field.Label
@@ -164,6 +206,24 @@
 			{#if filtered}
 				<Button href={resolve('/(dashboard)/audit')} variant="ghost">Reset</Button>
 			{/if}
+		</div>
+		<div class="ml-auto flex gap-2">
+			<!-- eslint-disable svelte/no-navigation-without-resolve -- API downloads, not pages -->
+			<Button
+				href={exportHref('csv')}
+				variant="outline"
+				download
+				title="Every entry matching these filters, newest first (up to 100,000)"
+				><DownloadIcon />CSV</Button
+			>
+			<Button
+				href={exportHref('ndjson')}
+				variant="outline"
+				download
+				title="Every entry matching these filters, newest first (up to 100,000)"
+				><DownloadIcon />NDJSON</Button
+			>
+			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 		</div>
 	</form>
 

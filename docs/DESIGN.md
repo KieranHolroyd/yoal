@@ -508,7 +508,9 @@ domains; `yoal logout --all` removes the file and every profile. `YOAL_URL`, `YO
   - Raw Caddy logs are kept 7 days, compressed.
 - **Audit log:** every mutating surface writes `audit_log` (DESIGN §6.3). Reads take a date range (`from`/`to`: a
   date, ISO time or epoch ms) and page newest first with an opaque `(created_at, id)` cursor, at most 200 entries a
-  page, the same on REST (`nextCursor`), MCP `get_audit_log`, `yoal audit` and the dashboard.
+  page, the same on REST (`nextCursor`), MCP `get_audit_log`, `yoal audit` and the dashboard. Entries can be
+  filtered by actor (`actor`, a user id). `GET /api/v1/audit/export?format=ndjson|csv` streams every matching entry
+  through the same cursor, a page at a time, up to 100,000, and is itself audited as `audit.export` (D436).
 - **Export:** Prometheus `/metrics` on the control plane and agents, plus an optional outbound OTLP exporter.
   (Import from external Prometheus is a designed interface, not built.)
 - Process, container and compose apps get `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_SERVICE_NAME` injected, pointing at
