@@ -82,6 +82,7 @@ import {
 	Updater,
 	layoutFromEnv,
 	readLink,
+	readMeta,
 } from './updater.ts';
 
 const USAGE = `yoal-update-self — update the Yoal control plane from GitHub, reversibly
@@ -1566,12 +1567,69 @@ async function main(): Promise<number> {
 
 	if (command === 'rollback') {
 		console.log(bold('Yoal rollback'));
-		const result = await updater.rollback({
-			restoreDb: flag('--restore-db'),
-			keepDb: flag('--keep-db'),
-			withAgent: !flag('--no-agent'),
-			dryRun: flag('--dry-run'),
-		});
+		const trigger = option('--trigger') === 'dashboard' ? 'dashboard' : 'cli';
+		const dryRun = flag('--dry-run');
+		// A dashboard rollback (D450) reports progress the same way an update does, so Settings →
+		// Updates can follow it while the control plane restarts on the previous release.
+		const reporting = trigger === 'dashboard' && !dryRun;
+		const versionOf = (link: string): string | null => {
+			const release = readLink(link);
+			if (!release) return null;
+			try {
+				return readMeta(release).version ?? null;
+			} catch {
+				return null;
+			}
+		};
+		if (reporting) {
+			startUpdateLog(trigger);
+			const now = new Date().toISOString();
+			status = {
+				running: true,
+				trigger,
+				kind: 'rollback',
+				phase: 'rolling-back',
+				message: 'Switching back to the previous release',
+				fromVersion: versionOf(layout.currentLink),
+				toVersion: versionOf(layout.previousLink),
+				startedAt: now,
+				updatedAt: now,
+			};
+			writeStatusFile(status);
+		}
+		const finishRollback = (outcome: SelfUpdateOutcome, text: string) => {
+			if (!reporting) return;
+			appendLog(outcome === 'rolled-back' ? 'info' : 'warn', text);
+			reportStatus({ running: false, phase: 'done', outcome, message: text, finishedAt: new Date().toISOString() });
+		};
+		if (reporting)
+			signals.on('exit', () => {
+				if (status?.running) finishRollback('error', 'The rollback exited unexpectedly. Check journalctl -u yoal-update-self.');
+			});
+		let result: RollbackResult;
+		try {
+			result = await updater.rollback({
+				restoreDb: flag('--restore-db'),
+				keepDb: flag('--keep-db'),
+				withAgent: !flag('--no-agent'),
+				dryRun,
+			});
+		} catch (error) {
+			finishRollback('error', `Rollback refused: ${(error as Error).message}`);
+			throw error;
+		}
+		if (result.status === 'rolled-back')
+			finishRollback(
+				'rolled-back',
+				`Rolled back to ${status?.toVersion ?? basename(result.release)}${result.restoredDb ? ' and restored its database snapshot' : ''}.`,
+			);
+		else if (result.status === 'reverted')
+			finishRollback(
+				'error',
+				result.recovered
+					? `The previous release was unhealthy (${result.reason}); still on ${status?.fromVersion ?? 'the current release'}.`
+					: `Neither release is healthy (${result.reason}). Check journalctl -u ${CONTROL_PLANE}.`,
+			);
 		if (result.status === 'reverted')
 			console.error(
 				result.recovered

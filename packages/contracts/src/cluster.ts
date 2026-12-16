@@ -44,6 +44,116 @@ export const nodeLabelKeySchema = z
 export const nodeLabelValueSchema = z.string().trim().min(0).max(128);
 export const nodeLabelsSchema = z.record(nodeLabelKeySchema, nodeLabelValueSchema);
 
+// ------------------------------------------------------------------ taints (D454)
+
+/**
+ * `NoSchedule`: placement never puts new work on the node unless the work tolerates the taint.
+ * `PreferNoSchedule`: the node is used only when no untainted node fits. Neither moves anything
+ * that already runs there.
+ */
+export const nodeTaintEffects = ['NoSchedule', 'PreferNoSchedule'] as const;
+export type NodeTaintEffect = (typeof nodeTaintEffects)[number];
+
+export const nodeTaintSchema = z
+	.object({
+		key: nodeLabelKeySchema,
+		/** Empty is a key-only taint (`gpu:NoSchedule`). */
+		value: nodeLabelValueSchema.optional(),
+		effect: z.enum(nodeTaintEffects).default('NoSchedule'),
+	})
+	.strict();
+export type NodeTaint = z.infer<typeof nodeTaintSchema>;
+export const nodeTaintsSchema = z.array(nodeTaintSchema).max(32);
+
+/**
+ * Tolerates a taint with this key; with `value`, only that value; with `effect`, only that effect.
+ * A toleration without a value tolerates every value of the key (Kubernetes' `Exists`).
+ */
+export const placementTolerationSchema = z
+	.object({
+		key: nodeLabelKeySchema,
+		value: nodeLabelValueSchema.optional(),
+		effect: z.enum(nodeTaintEffects).optional(),
+	})
+	.strict();
+export type PlacementToleration = z.infer<typeof placementTolerationSchema>;
+export const placementTolerationsSchema = z.array(placementTolerationSchema).max(32);
+
+/** `key=value:Effect`, `key:Effect` or `key=value` (NoSchedule). */
+export function formatTaint(taint: { key: string; value?: string; effect?: NodeTaintEffect }): string {
+	return `${taint.key}${taint.value ? `=${taint.value}` : ''}:${taint.effect ?? 'NoSchedule'}`;
+}
+
+/** Parse one taint as `formatTaint` writes it; null when it is not one. */
+export function parseTaint(text: string): NodeTaint | null {
+	const trimmed = text.trim();
+	if (!trimmed) return null;
+	const colon = trimmed.lastIndexOf(':');
+	const effectText = colon > 0 ? trimmed.slice(colon + 1) : 'NoSchedule';
+	const body = colon > 0 ? trimmed.slice(0, colon) : trimmed;
+	const equals = body.indexOf('=');
+	const parsed = nodeTaintSchema.safeParse({
+		key: equals > 0 ? body.slice(0, equals) : body,
+		...(equals > 0 && body.slice(equals + 1) ? { value: body.slice(equals + 1) } : {}),
+		effect: effectText,
+	});
+	return parsed.success ? parsed.data : null;
+}
+
+/** Parse a toleration as `key`, `key=value`, `key:Effect` or `key=value:Effect`. */
+export function parseToleration(text: string): PlacementToleration | null {
+	const trimmed = text.trim();
+	if (!trimmed) return null;
+	const colon = trimmed.lastIndexOf(':');
+	const body = colon > 0 ? trimmed.slice(0, colon) : trimmed;
+	const equals = body.indexOf('=');
+	const parsed = placementTolerationSchema.safeParse({
+		key: equals > 0 ? body.slice(0, equals) : body,
+		...(equals > 0 && body.slice(equals + 1) ? { value: body.slice(equals + 1) } : {}),
+		...(colon > 0 ? { effect: trimmed.slice(colon + 1) } : {}),
+	});
+	return parsed.success ? parsed.data : null;
+}
+
+export function tolerates(tolerations: readonly PlacementToleration[] | undefined, taint: NodeTaint): boolean {
+	return (tolerations ?? []).some(
+		(toleration) =>
+			toleration.key === taint.key &&
+			(toleration.value === undefined || toleration.value === (taint.value ?? '')) &&
+			(toleration.effect === undefined || toleration.effect === taint.effect),
+	);
+}
+
+/** `key=value,key2=value2` (the join flag and the Add machine field); null when one entry is bad. */
+export function parseLabelList(text: string): Record<string, string> | null {
+	const out: Record<string, string> = {};
+	for (const part of text.split(/[,\n]/)) {
+		const entry = part.trim();
+		if (!entry) continue;
+		const at = entry.indexOf('=');
+		if (at <= 0) return null;
+		const key = nodeLabelKeySchema.safeParse(entry.slice(0, at));
+		const value = nodeLabelValueSchema.safeParse(entry.slice(at + 1));
+		if (!key.success || !value.success) return null;
+		out[key.data] = value.data;
+	}
+	return out;
+}
+
+/** `a=b:NoSchedule,c:PreferNoSchedule`; null when one entry is bad. Duplicates (key + effect) keep the last. */
+export function parseTaintList(text: string): NodeTaint[] | null {
+	const out: NodeTaint[] = [];
+	for (const part of text.split(/[,\n]/)) {
+		if (!part.trim()) continue;
+		const taint = parseTaint(part);
+		if (!taint) return null;
+		const at = out.findIndex((other) => other.key === taint.key && other.effect === taint.effect);
+		if (at >= 0) out.splice(at, 1);
+		out.push(taint);
+	}
+	return out;
+}
+
 /** Placement constraint on a node's disks (D169): a tier, or `remote` for a network share. `unknown` matches nothing. */
 export const volumeClasses = ['fast', 'bulk', 'remote', 'unknown'] as const;
 export type VolumeClass = (typeof volumeClasses)[number];
@@ -123,6 +233,11 @@ export const placementSpecSchema = z
 		spread: z.enum(replicaSpreads).optional(),
 		/** Prefer the node(s) running this database or storage instance. */
 		near: z.string().trim().min(1).max(100).optional(),
+		/**
+		 * Node taints this workload accepts (D454). A node with a `NoSchedule` taint no toleration
+		 * here matches takes no new placement; `PreferNoSchedule` only when nothing else fits.
+		 */
+		tolerations: placementTolerationsSchema.optional(),
 	})
 	.strict();
 export type PlacementSpec = z.infer<typeof placementSpecSchema>;
@@ -137,6 +252,8 @@ export const nodeClusterSettingsSchema = z
 		region: nodeZoneSchema.optional(),
 		roles: z.array(nodeRoleSchema).min(1).max(nodeRoles.length).optional(),
 		labels: nodeLabelsSchema.optional(),
+		/** Taints that keep placement off the node unless a workload tolerates them (D454). */
+		taints: nodeTaintsSchema.optional(),
 		/** LAN address used for direct peering inside one zone (C1). */
 		lanEndpoint: z
 			.string()

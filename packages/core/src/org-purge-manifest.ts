@@ -255,6 +255,8 @@ export const ORG_PURGE_NOT_ORG_SCOPED = [
 	'node_link_history',
 	'node_links',
 	'node_rollouts',
+	'platform_rollbacks',
+	'ha_verifications',
 	'node_volumes',
 	'nodes',
 	'overlay_mesh_pairs',

@@ -10,6 +10,7 @@ export * from './orgs.ts';
 export * from './semver.ts';
 export * from './features.ts';
 export * from './cluster.ts';
+export * from './fleet-ops.ts';
 export * from './control-plane.ts';
 export * from './database-member.ts';
 export * from './database-failover-policy.ts';

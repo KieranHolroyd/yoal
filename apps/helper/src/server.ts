@@ -59,6 +59,12 @@ import {
 import { assertRunId, parseJobRequest, type JobApi } from './jobs.ts';
 import { routePipelineRequest, type PipelineJobApi } from './pipeline-jobs.ts';
 import type { KeepalivedStatus } from './keepalived.ts';
+import {
+	ControlRollbackError,
+	parseControlRollbackRequest,
+	type ControlRollbackRequest,
+	type ControlRollbackResult,
+} from './control-rollback.ts';
 import { parseAgentEnvRequest, type AgentEnvManager } from './node-env.ts';
 
 /**
@@ -218,6 +224,10 @@ export interface HandlerOptions {
 		/** The armed guard and the last rollback marker. */
 		guardStatus?(): Promise<NodeUpdateGuardStatus>;
 	};
+	/** Start `yoal-update-self rollback` on a control-plane host (D450); absent = 404. */
+	controlRollback?: {
+		rollback(request: ControlRollbackRequest): Promise<ControlRollbackResult>;
+	};
 	/** Managed overlay verbs (C1); absent on a helper that predates the overlay. */
 	wireguard?: WireguardApi;
 	/** keepalived/VRRP fixed verbs (HA-PLAN H18); absent on a helper that predates `vip`. */
@@ -334,6 +344,14 @@ export function createHandler(
 				if (method !== 'GET') return methodNotAllowed('GET');
 				if (url.search) throw new ValidationError('node update guard takes no query parameters');
 				return json({ ok: true, ...(await options.nodeUpdate.guardStatus()) });
+			}
+
+			// --- control rollback (D450): the dashboard's one-click platform rollback -----------
+			if (path === '/v1/control/rollback' && options.controlRollback) {
+				if (method !== 'POST') return methodNotAllowed('POST');
+				if (url.search) throw new ValidationError('control rollback takes no query parameters');
+				const input = parseControlRollbackRequest(await readJson(request, maxBodyBytes));
+				return json({ ok: true, ...(await options.controlRollback.rollback(input)) });
 			}
 
 			// --- endpoint guard (HA-PLAN H24): one fixed nftables table, no input -------------
@@ -1138,6 +1156,7 @@ export function createHandler(
 			if (error instanceof BodyTooLargeError) return json({ error: error.message }, 413);
 			if (error instanceof ValidationError) return json({ error: error.message }, 400);
 			if (error instanceof NodeUpdateError) return json({ error: error.message }, 409);
+			if (error instanceof ControlRollbackError) return json({ error: error.message }, 409);
 			if (error instanceof ConsoleError || error instanceof ContainerFileError)
 				return json({ error: error.message }, error.status);
 			// Never include request bodies or secret values here; runtime errors name units only.
@@ -1156,7 +1175,7 @@ export interface RunningHelper {
 export async function startHelperServer(
 	config: HelperConfig,
 	runtime: HelperRuntime,
-	extras: Pick<HandlerOptions, 'nodeUpdate' | 'wireguard' | 'keepalived' | 'endpointGuard' | 'publicDb' | 'shares' | 'disks' | 'containers' | 'appVolumes' | 'jobs' | 'pipelineJobs' | 'volumeProfiler' | 'pools' | 'agentEnv' | 'extraRoutes'> = {},
+	extras: Pick<HandlerOptions, 'nodeUpdate' | 'controlRollback' | 'wireguard' | 'keepalived' | 'endpointGuard' | 'publicDb' | 'shares' | 'disks' | 'containers' | 'appVolumes' | 'jobs' | 'pipelineJobs' | 'volumeProfiler' | 'pools' | 'agentEnv' | 'extraRoutes'> = {},
 ): Promise<RunningHelper> {
 	const directory = dirname(config.socketPath);
 	const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;

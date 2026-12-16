@@ -1,7 +1,7 @@
 import * as z from 'zod';
 import { accessModes, runtimes } from './model.ts';
 import { nodeStoragePathSchema } from './storage.ts';
-import { nodeLabelsSchema, nodeRoleSchema, nodeZoneSchema, placementSpecSchema, privateNetworkNameSchema } from './cluster.ts';
+import { nodeLabelsSchema, nodeRoleSchema, nodeTaintsSchema, nodeZoneSchema, placementSpecSchema, privateNetworkNameSchema } from './cluster.ts';
 
 const slug = z.string().min(3).max(40);
 export const projectCreateSchema = z.object({
@@ -170,6 +170,8 @@ export const nodeUpdateSchema = z
 		roles: z.array(nodeRoleSchema).min(1).max(5).optional(),
 		/** Operator placement labels; `yoal.io/*` is reserved. */
 		labels: nodeLabelsSchema.optional(),
+		/** Placement taints (D454); `[]` clears them. */
+		taints: nodeTaintsSchema.optional(),
 		/** LAN address for direct peering inside one zone (C1). */
 		lanEndpoint: z.string().trim().max(253).nullable().optional(),
 		/** The private network the node sits on; nodes sharing one peer directly on `lanEndpoint` (D215). */

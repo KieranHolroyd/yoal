@@ -104,6 +104,24 @@ export function updateSteps(
 	}));
 }
 
+/** A dashboard rollback (D450) is one step: the updater's own swap back to the previous release. */
+export function rollbackSteps(status: ActivityStatus): ActivityStep[] {
+	return [
+		{
+			key: 'rolling-back',
+			label: 'Roll back',
+			state:
+				status === 'succeeded'
+					? 'done'
+					: status === 'failed' || status === 'partial'
+						? 'failed'
+						: status === 'queued'
+							? 'pending'
+							: 'running'
+		}
+	];
+}
+
 /** The activity status for an updater status file. */
 export function updateActivityStatus(
 	status: UpdateStatusView | null,
@@ -120,7 +138,8 @@ export function updateActivityStatus(
 		case 'skipped':
 			return 'cancelled';
 		case 'rolled-back':
-			return 'partial';
+			// A requested rollback (D450) that landed is a success; an update that fell back is not.
+			return status.kind === 'rollback' ? 'succeeded' : 'partial';
 		default:
 			return 'failed';
 	}
@@ -128,6 +147,7 @@ export function updateActivityStatus(
 
 function updateTitle(run: StoredRun, status: UpdateStatusView | null): string {
 	const to = status?.toVersion ?? run.target;
+	if (status?.kind === 'rollback') return to ? `Roll Yoal back to v${to}` : 'Roll Yoal back';
 	return to ? `Update Yoal to v${to}` : 'Update Yoal';
 }
 
@@ -177,7 +197,10 @@ export function syncSelfUpdate(): void {
 			: neverStarted
 				? NEVER_STARTED
 				: 'Waiting for systemd to start the updater…',
-		steps: updateSteps(ours ? status!.phase : 'queued', activityStatus),
+		steps:
+			ours && status!.kind === 'rollback'
+				? rollbackSteps(activityStatus)
+				: updateSteps(ours ? status!.phase : 'queued', activityStatus),
 		subject: { kind: 'platform', id: 'control-plane', label: 'Control plane' },
 		actor: run.actorId
 			? { type: 'user', id: run.actorId }

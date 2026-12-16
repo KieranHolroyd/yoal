@@ -1,4 +1,13 @@
-import type { NodeRole, PackingStrategy, PlacementSpec, Runtime } from '@yoal/contracts';
+import {
+	formatTaint,
+	tolerates,
+	type NodeRole,
+	type NodeTaint,
+	type PackingStrategy,
+	type PlacementSpec,
+	type PlacementToleration,
+	type Runtime,
+} from '@yoal/contracts';
 import { diskAdmissionProblem } from './app-volumes.ts';
 
 /**
@@ -51,6 +60,10 @@ export interface PlacementCandidate {
 	 * D225); set by the caller for the app being placed. A node with a conflict never takes it.
 	 */
 	portConflict?: string | null;
+	/** Operator taints (D454): `NoSchedule` keeps new work off unless tolerated. */
+	taints?: NodeTaint[];
+	/** Maintenance mode's reason while it is on (D452): no new placements, nothing moves. */
+	maintenance?: string | null;
 }
 
 export interface PlacementRequest {
@@ -80,6 +93,16 @@ export interface PlacementRequest {
 	 * that still has room, so small apps fill a node before the next one is opened. Unset is `spread`.
 	 */
 	strategy?: PackingStrategy;
+	/**
+	 * Taints this workload accepts when it has no placement spec (a database, a storage instance);
+	 * `spec.tolerations` is added to them.
+	 */
+	tolerations?: PlacementToleration[];
+	/**
+	 * The node the workload already runs on (a redeploy that stays put): maintenance and taints
+	 * never evict, so this node is not refused for them (D452, D454).
+	 */
+	stayNodeId?: string;
 }
 
 export interface PlacementRefusal {
@@ -127,6 +150,28 @@ const cpuProblem = (node: PlacementCandidate, cpuMillis: number | undefined): st
 
 const canAdmit = (node: PlacementCandidate, memoryMb: number, diskMb?: number, cpuMillis?: number): boolean =>
 	freeMemory(node) >= memoryMb && diskProblem(node, diskMb) === null && cpuProblem(node, cpuMillis) === null && !node.portConflict;
+
+/**
+ * Why a node takes no new placement for this workload, naming the maintenance or the taint
+ * (D452, D454); null when it may. `PreferNoSchedule` never blocks, it only sorts last.
+ */
+export function schedulingBlocker(
+	node: Pick<PlacementCandidate, 'maintenance' | 'taints'>,
+	tolerations: readonly PlacementToleration[] | undefined,
+): string | null {
+	if (node.maintenance) return `is in maintenance (${node.maintenance})`;
+	const taint = (node.taints ?? []).find((item) => item.effect === 'NoSchedule' && !tolerates(tolerations, item));
+	return taint ? `has taint ${formatTaint(taint)}, which this workload does not tolerate` : null;
+}
+
+/** True when the node has a `PreferNoSchedule` taint the workload does not tolerate. */
+export function avoidsNode(node: Pick<PlacementCandidate, 'taints'>, tolerations: readonly PlacementToleration[] | undefined): boolean {
+	return (node.taints ?? []).some((item) => item.effect === 'PreferNoSchedule' && !tolerates(tolerations, item));
+}
+
+function requestTolerations(request: PlacementRequest): PlacementToleration[] {
+	return [...(request.tolerations ?? []), ...(request.spec?.tolerations ?? [])];
+}
 
 function freeByNode(candidates: PlacementCandidate[]) {
 	return candidates.map((node) => ({
@@ -239,6 +284,22 @@ export function resolvePlacement(request: PlacementRequest): PlacementDecision {
 	const healthy = candidates.filter((node) => node.status === 'online');
 	const describe = (node: PlacementCandidate): string =>
 		`${node.name} (${freeMemory(node)} MB free of ${node.sliceMemoryMb} MB)`;
+	// Maintenance and NoSchedule taints refuse new work (D452, D454); the node a workload already
+	// runs on keeps it, because neither moves anything.
+	const tolerations = requestTolerations(request);
+	const blockedBy = new Map<string, string>();
+	for (const node of candidates) {
+		if (node.id === request.stayNodeId) continue;
+		const reason = schedulingBlocker(node, tolerations);
+		if (reason) blockedBy.set(node.id, reason);
+	}
+	if (blockedBy.size > 0)
+		rejections = [
+			...(rejections ?? []),
+			...candidates
+				.filter((node) => blockedBy.has(node.id))
+				.map((node) => ({ nodeId: node.id, name: node.name, reason: blockedBy.get(node.id)! })),
+		];
 
 	if (request.requested === 'edge') {
 		if (!edge)
@@ -247,6 +308,13 @@ export function resolvePlacement(request: PlacementRequest): PlacementDecision {
 			return {
 				ok: false,
 				message: `The edge node "${edge.name}" is ${edge.status}; it cannot accept workloads.`,
+				freeByNode: freeByNode(candidates),
+				rejections,
+			};
+		if (blockedBy.has(edge.id))
+			return {
+				ok: false,
+				message: `The edge node "${edge.name}" ${blockedBy.get(edge.id)}.`,
 				freeByNode: freeByNode(candidates),
 				rejections,
 			};
@@ -282,6 +350,13 @@ export function resolvePlacement(request: PlacementRequest): PlacementDecision {
 				freeByNode: freeByNode(candidates),
 				rejections,
 			};
+		if (blockedBy.has(target.id))
+			return {
+				ok: false,
+				message: `Node "${target.name}" ${blockedBy.get(target.id)}.`,
+				freeByNode: freeByNode(candidates),
+				rejections,
+			};
 		if (!canAdmit(target, memoryMb, request.diskMb, request.cpuMillis)) {
 			const disk = target.portConflict || (diskProblem(target, request.diskMb) ?? cpuProblem(target, request.cpuMillis));
 			return {
@@ -302,12 +377,14 @@ export function resolvePlacement(request: PlacementRequest): PlacementDecision {
 		.filter(
 			(node) =>
 				!isEdge(node, edgeNodeId) &&
+				!blockedBy.has(node.id) &&
 				// A node whose roles are known and exclude `compute` (a data-only box) takes no apps.
 				(node.roles === undefined || node.roles.includes('compute')) &&
 				canAdmit(node, memoryMb, request.diskMb, request.cpuMillis),
 		)
 		.sort(
 			(a, b) =>
+				Number(avoidsNode(a, tolerations)) - Number(avoidsNode(b, tolerations)) ||
 				Number(a.pressured ?? false) - Number(b.pressured ?? false) ||
 				locality(b, request) - locality(a, request) ||
 				byFree * (freeMemory(b) - freeMemory(a)) ||
@@ -322,7 +399,7 @@ export function resolvePlacement(request: PlacementRequest): PlacementDecision {
 			reason: `Auto: ${describe(worker)}${locality(worker, request) ? '; near the attached service' : ''}.`,
 		};
 
-	if (edge && canAdmit(edge, memoryMb, request.diskMb, request.cpuMillis))
+	if (edge && !blockedBy.has(edge.id) && canAdmit(edge, memoryMb, request.diskMb, request.cpuMillis))
 		return {
 			ok: true,
 			nodeId: edge.id,
@@ -334,6 +411,15 @@ export function resolvePlacement(request: PlacementRequest): PlacementDecision {
 		.map((node) => ({ node, problem: cpuProblem(node, request.cpuMillis) }))
 		.filter((row): row is { node: PlacementCandidate; problem: string } => row.problem !== null)
 		.map((row) => `${row.node.name}: ${row.problem}`);
+	// Every online node refused for maintenance or a taint: say which, not "no capacity".
+	const blockedHealthy = healthy.filter((node) => blockedBy.has(node.id));
+	if (blockedHealthy.length > 0 && blockedHealthy.length === healthy.length)
+		return {
+			ok: false,
+			message: `No node can take new work: ${blockedHealthy.map((node) => `${node.name} ${blockedBy.get(node.id)}`).join('; ')}.`,
+			freeByNode: freeByNode(candidates),
+			rejections,
+		};
 	const portReasons = candidates.filter((node) => node.portConflict).map((node) => node.portConflict!);
 	if (portReasons.length > 0 && portReasons.length === healthy.length)
 		return { ok: false, message: portReasons.join(' '), freeByNode: freeByNode(candidates), rejections };
@@ -343,7 +429,9 @@ export function resolvePlacement(request: PlacementRequest): PlacementDecision {
 			freeByNode(candidates)
 				.map((node) => `${node.name} ${node.freeMemoryMb} MB`)
 				.join(', ') || 'no nodes online'
-		}.${cpuReasons.length ? ` CPU budget: ${cpuReasons.join('; ')}.` : ''}`,
+		}.${cpuReasons.length ? ` CPU budget: ${cpuReasons.join('; ')}.` : ''}${
+			blockedHealthy.length ? ` Not offered: ${blockedHealthy.map((node) => `${node.name} ${blockedBy.get(node.id)}`).join('; ')}.` : ''
+		}`,
 		freeByNode: freeByNode(candidates),
 		rejections,
 	};

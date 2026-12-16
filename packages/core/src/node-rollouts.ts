@@ -29,7 +29,7 @@ import type { CoreContext } from './context.ts';
 import { ConflictError, CoreError, NotFoundError, ValidationError } from './errors.ts';
 import { pageCursor } from './pagination.ts';
 import { flow, type FlowDefinition, type FlowOutcome, type FlowSignal } from './flows/types.ts';
-import { OFFLINE_AFTER_MS } from './nodes.ts';
+import { OFFLINE_AFTER_MS, maintenanceFor } from './nodes.ts';
 import {
 	describeGroups,
 	exposedGroups,
@@ -62,8 +62,12 @@ interface RolloutFlowState {
 	rolloutId: string;
 	/** When the current wave first found a redundant group exposed. */
 	blockedSince?: number | null;
-	/** Why the rollout paused: a failed wave (`failures`) or a group that stayed exposed (`blocked`). */
-	pausedFor?: 'failures' | 'blocked' | null;
+	/**
+	 * Why the rollout paused: a failed wave (`failures`), a group that stayed exposed (`blocked`) or
+	 * a hold between waves (`hold`, D450: a platform rollback). A resume after `blocked` or `hold`
+	 * runs the same wave again.
+	 */
+	pausedFor?: 'failures' | 'blocked' | 'hold' | null;
 }
 
 /** One node's progress, stored in `node_rollouts.nodes_json`. */
@@ -193,6 +197,26 @@ export class NodeRolloutService {
 		return this.view(this.require(id));
 	}
 
+	/**
+	 * Hold the running rollout (D450): the wave in flight finishes, then the rollout pauses before
+	 * the next one and waits for a resume. Nodes already installing are never interrupted. Returns
+	 * the held rollout's id, or null when none is running.
+	 */
+	hold(reason: string, principal?: Principal): string | null {
+		const row = this.activeRow();
+		if (!row || row.status !== 'running' || row.holdReason) return row?.holdReason ? row.id : null;
+		this.save(row, { holdReason: reason, detail: `${row.detail ?? ''} Pausing after this wave: ${reason}`.trim() });
+		this.ctx.audit.record({
+			...(principal ? { principal } : {}),
+			action: 'node.rollout.hold',
+			resource: 'node',
+			resourceId: row.id,
+			args: { reason },
+			result: 'ok',
+		});
+		return row.id;
+	}
+
 	/** From the heartbeat: an outstanding update on this node succeeded or failed. */
 	nodeSettled(nodeId: string): void {
 		const row = this.activeRow();
@@ -301,15 +325,24 @@ export class NodeRolloutService {
 		}
 		const records = this.records(row);
 		const target = row.targetVersion;
+		// A hold (D450) pauses between waves: the one in flight has finished by the time we get here.
+		if (row.holdReason) {
+			this.save(row, { nodes: records, status: 'paused', phase: 'paused', detail: `Paused before wave ${row.currentWave + 1}: ${row.holdReason}` });
+			return flow.next('paused', { state: { blockedSince: null, pausedFor: 'hold' } });
+		}
 		const wave = new Set(plan[row.currentWave]);
 		const rows = this.nodeRows();
 		for (const record of records) {
 			if (!wave.has(record.nodeId) || record.state !== 'pending') continue;
 			const node = rows.get(record.nodeId);
+			const maintenance = node ? maintenanceFor(node, now) : null;
 			if (!node) Object.assign(record, { state: 'skipped', error: 'The node was removed.', finishedAt: now });
 			else if (isCurrent(node, target)) Object.assign(record, { state: 'done', error: null, finishedAt: now });
 			else if (!this.isOnline(node, now))
 				Object.assign(record, { state: 'skipped', error: 'It was offline when its wave started.', finishedAt: now });
+			// Maintenance mode (D452): skipped like an offline node; update it once maintenance ends.
+			else if (maintenance)
+				Object.assign(record, { state: 'skipped', error: `It was in maintenance when its wave started (${maintenance.reason}).`, finishedAt: now });
 		}
 		const active = records.filter((record) => wave.has(record.nodeId) && record.state === 'pending');
 		if (active.length === 0) {
@@ -503,7 +536,7 @@ export class NodeRolloutService {
 		const records = this.records(row);
 		const plan = this.waves(row);
 		let currentWave = row.currentWave;
-		if (state.pausedFor !== 'blocked') {
+		if (state.pausedFor !== 'blocked' && state.pausedFor !== 'hold') {
 			const failed = records.filter((record) => record.wave === row.currentWave && record.state === 'failed');
 			currentWave += 1;
 			if (event.retryFailed && failed.length > 0) {
@@ -518,6 +551,7 @@ export class NodeRolloutService {
 			plan,
 			currentWave,
 			failures: 0,
+			holdReason: null,
 			status: 'running',
 			phase: 'starting',
 			detail: `Resumed by ${event.by}${event.retryFailed ? ', retrying the failed nodes' : ''}.`,
@@ -760,6 +794,7 @@ export class NodeRolloutService {
 					guarded: view.capabilities.includes('node-update-guard'),
 					current: isCurrent(row, target),
 					singleCopies: singles.get(row.id) ?? 0,
+					maintenance: maintenanceFor(row, now)?.reason ?? null,
 				};
 			}),
 			groups,
@@ -864,6 +899,7 @@ export class NodeRolloutService {
 			soakUntil?: number | null;
 			error?: string | null;
 			finishedAt?: number;
+			holdReason?: string | null;
 		},
 	): void {
 		const { nodes: records, plan, ...rest } = patch;
@@ -891,6 +927,7 @@ export class NodeRolloutService {
 			status: row.status,
 			phase: (row.phase as NodeRolloutPhase | null) ?? null,
 			detail: row.detail,
+			holdReason: row.holdReason ?? null,
 			targetVersion: row.targetVersion,
 			options: this.options(row),
 			currentWave: row.currentWave,

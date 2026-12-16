@@ -56,7 +56,9 @@ const paths = {
 	statusFile: env.YOAL_UPDATE_STATUS_FILE ?? SELF_UPDATE_DEFAULTS.statusFile,
 	logFile: env.YOAL_UPDATE_LOG_FILE ?? SELF_UPDATE_DEFAULTS.logFile,
 	pathUnit: env.YOAL_UPDATE_PATH_UNIT ?? SELF_UPDATE_DEFAULTS.pathUnit,
-	releaseMeta: env.YOAL_RELEASE_META ?? SELF_UPDATE_DEFAULTS.releaseMeta
+	releaseMeta: env.YOAL_RELEASE_META ?? SELF_UPDATE_DEFAULTS.releaseMeta,
+	/** The release `yoal-update-self rollback` returns to (D450). */
+	previousReleaseMeta: env.YOAL_PREVIOUS_RELEASE_META ?? '/opt/yoal/previous/meta.json'
 };
 
 const DEFAULT_REPO = 'KieranHolroyd/yoal';
@@ -80,6 +82,24 @@ export function selfUpdateAvailability(): SelfUpdateAvailability {
 	if (!existsSync(paths.releaseMeta)) return 'unmanaged';
 	if (!existsSync(paths.pathUnit)) return 'not-enabled';
 	return 'ready';
+}
+
+/**
+ * The version of the release a rollback would return to (`/opt/yoal/previous`), or null when the
+ * host keeps none or its metadata is unreadable (D450).
+ */
+export function previousReleaseVersion(): string | null {
+	try {
+		const meta = JSON.parse(readFileSync(paths.previousReleaseMeta, 'utf8')) as { version?: unknown };
+		return typeof meta.version === 'string' ? (parseSemver(meta.version)?.version ?? null) : null;
+	} catch {
+		return null;
+	}
+}
+
+/** What the platform-rollback service needs to know about this host's releases. */
+export function rollbackFacts(): { runningVersion: string; previousVersion: string | null } {
+	return { runningVersion: platformVersion, previousVersion: previousReleaseVersion() };
 }
 
 export interface UpdateSource {

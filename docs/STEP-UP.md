@@ -142,6 +142,10 @@ action's own audit entry gets `verifiedBy: <method>`.
 - `requireStepUp(principal, action)` in `@yoal/contracts` throws `StepUpRequiredError`, next to
   `requirePermission`. Core services call it at the same point they check the permission, so form
   actions, REST, the assistant and MCP all get the same rule without per-route code.
+- Platform permissions are not org `Permission`s, so `requirePlatformStepUp(principal,
+  'platform:updates')` (core `iam/step-up.ts`) applies the same window rule to them. The dashboard
+  platform rollback (D450) uses it; the dialog goes through `runAction`, so a stale window opens
+  VerifyDialog and retries once.
 - Account-security and minting endpoints that are Better Auth's own (passkey register, twoFactor
   enable/disable, api-key create, change-password, organization member/role, oauth consent) are
   checked in the existing `hooks.before` in `auth.ts`, using a path → action map like

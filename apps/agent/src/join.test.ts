@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JoinError, joinNode, nodeFilePath, parseJoinArgs, type FetchLike } from './join.ts';
+import { JoinError, joinNode, nodeFilePath, parseJoinArgs, tokenFromFile, type FetchLike } from './join.ts';
 
 const TOKEN = 'j'.repeat(32);
 const directories: string[] = [];
@@ -71,5 +71,55 @@ describe('joinNode', () => {
 		);
 		const fakeFetch: FetchLike = async () => new Response('{}', { status: 201 });
 		await expect(joinNode(options, fakeFetch)).rejects.toThrow(JoinError);
+	});
+});
+
+describe('join token over stdin or a file (D453)', () => {
+	test('--token-file - reads the token from stdin; the bare line or an env line', () => {
+		const read = (text: string) => (path: string) => {
+			expect(path).toBe('-');
+			return text;
+		};
+		expect(parseJoinArgs(['https://c.example', '--token-file', '-', '--name', 'n'], {}, read(`${TOKEN}\n`)).token).toBe(TOKEN);
+		expect(parseJoinArgs(['https://c.example', '--token-file=-', '--name', 'n'], {}, read(`\nYOAL_JOIN_TOKEN='${TOKEN}'\n`)).token).toBe(TOKEN);
+		expect(tokenFromFile(`export YOAL_JOIN_TOKEN=${TOKEN}`)).toBe(TOKEN);
+		expect(tokenFromFile('\n\n')).toBeUndefined();
+	});
+
+	test('an empty file, an unreadable one and --token with --token-file are refused', () => {
+		expect(() => parseJoinArgs(['https://c.example', '--token-file', '-', '--name', 'n'], {}, () => '\n')).toThrow(/holds no join token/);
+		expect(() =>
+			parseJoinArgs(['https://c.example', '--token-file', '/nope', '--name', 'n'], {}, () => {
+				throw new Error('ENOENT');
+			}),
+		).toThrow(/Cannot read \/nope/);
+		expect(() => parseJoinArgs(['https://c.example', '--token', TOKEN, '--token-file', '-', '--name', 'n'], {}, () => TOKEN)).toThrow(/not both/);
+	});
+
+	test('the old --token flag keeps working', () => {
+		expect(parseJoinArgs(['https://c.example', '--token', TOKEN, '--name', 'n'], {}).token).toBe(TOKEN);
+	});
+});
+
+describe('labels and taints at join (D454)', () => {
+	test('parsed from flags and sent only when given', async () => {
+		const options = parseJoinArgs(
+			['https://c.example', '--token', TOKEN, '--name', 'n', '--labels', 'tier=gpu,rack=r1', '--taints', 'gpu=true:NoSchedule'],
+			{},
+		);
+		expect(options.labels).toEqual({ tier: 'gpu', rack: 'r1' });
+		expect(options.taints).toEqual([{ key: 'gpu', value: 'true', effect: 'NoSchedule' }]);
+		expect(() => parseJoinArgs(['https://c.example', '--token', TOKEN, '--name', 'n', '--labels', 'yoal.io/x=1'], {})).toThrow(/reserved/);
+		expect(() => parseJoinArgs(['https://c.example', '--token', TOKEN, '--name', 'n', '--taints', 'a:NoExecute'], {})).toThrow(/--taints/);
+
+		const dir = await tempDir();
+		let body: Record<string, unknown> = {};
+		const fakeFetch: FetchLike = async (_input, init) => {
+			body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+			return new Response(JSON.stringify({ nodeId: 'nod_1', token: 't', controlUrl: 'https://c.example', mode: 'worker' }), { status: 201 });
+		};
+		await joinNode({ ...options, dataDir: dir }, fakeFetch);
+		expect(body.labels).toEqual({ tier: 'gpu', rack: 'r1' });
+		expect(body.taints).toEqual([{ key: 'gpu', value: 'true', effect: 'NoSchedule' }]);
 	});
 });

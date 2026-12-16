@@ -144,6 +144,17 @@ export class HaInitService {
 			throw new ConflictError(`The HA plan is refused: ${view.blockers.join(' ')}${lines}`, view.blockers);
 		}
 		if (view.settingsToChange.length === 0) return { profile: plan.profile, planes: plan.planes, applied: [], auditId: null };
+		// D451: what a revert writes back, read before the change: each setting's old value and the
+		// HA section as it was. The smoke test starts once the new settings are in.
+		const before = this.ctx.cluster.get();
+		const revertCluster: Record<string, Record<string, unknown>> = {
+			ha: { profile: before.ha.profile, planes: before.ha.planes, applied: before.ha.applied ?? null, appliedByPlane: before.ha.appliedByPlane },
+		};
+		for (const setting of view.settingsToChange) {
+			const [section, ...rest] = setting.path.split('.');
+			if (!section || rest.length !== 1) continue;
+			revertCluster[section] = { ...(revertCluster[section] ?? {}), [rest[0]!]: valueAt(before, setting.path) };
+		}
 		this.ctx.cluster.update(principal, plan.cluster);
 		this.ctx.audit.record({
 			principal,
@@ -162,11 +173,17 @@ export class HaInitService {
 		const audit = this.ctx.sqlite
 			.query<{ id: string }, []>("SELECT id FROM audit_log WHERE action = 'ha.init' ORDER BY rowid DESC LIMIT 1")
 			.get();
+		const verification = this.ctx.haVerify?.start(principal, {
+			kind: 'profile',
+			cluster: revertCluster,
+			summary: `Put back ${view.settingsToChange.map((setting) => setting.path).join(', ')} and the HA profile (${before.ha.profile}).`,
+		});
 		return {
 			profile: plan.profile,
 			planes: plan.planes,
 			applied: view.settingsToChange as HaInitSettingChange[],
 			auditId: audit?.id ?? null,
+			...(verification ? { verificationId: verification.id } : {}),
 		};
 	}
 

@@ -24,6 +24,8 @@
 	import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
 	import SignpostIcon from '@lucide/svelte/icons/signpost';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
+	import WrenchIcon from '@lucide/svelte/icons/wrench';
+	import { formatTaint } from '@yoal/contracts';
 	import { toast } from '#lib/inbox/toast.js';
 	import { inbox } from '#lib/inbox/store.svelte.js';
 	import { runAction } from '#lib/actions.js';
@@ -47,6 +49,7 @@
 	import DrainPanel from './_components/DrainPanel.svelte';
 	import EdgeBadges from './_components/EdgeBadges.svelte';
 	import EditNodeDialog from './_components/EditNodeDialog.svelte';
+	import MaintenanceDialog from './_components/MaintenanceDialog.svelte';
 	import RecentRollouts from './_components/RecentRollouts.svelte';
 	import RolloutPanel from './_components/RolloutPanel.svelte';
 	import UpdateFleetDialog from './_components/UpdateFleetDialog.svelte';
@@ -77,6 +80,26 @@
 	function edit(node: NodeView) {
 		editingId = node.id;
 		editOpen = true;
+	}
+
+	// Maintenance mode (D452): its own dialog, read from the live list like Edit.
+	let maintenanceOpen = $state(false);
+	let maintenanceId = $state<string | null>(null);
+	const maintaining = $derived(
+		data.denied ? undefined : data.nodes.find((node) => node.id === maintenanceId)
+	);
+	function startMaintenance(node: NodeView) {
+		maintenanceId = node.id;
+		maintenanceOpen = true;
+	}
+	function endMaintenance(node: NodeView) {
+		askConfirm({
+			title: `End maintenance on ${node.name}?`,
+			description: 'It takes new placements again, its alerts resume and fleet updates include it.',
+			confirmLabel: 'End maintenance',
+			action: '?/setMaintenance',
+			fields: { nodeId: node.id, maintenance: 'false' }
+		});
 	}
 
 	/** Requested vs applied storage, for the node card. */
@@ -376,6 +399,17 @@
 								<Card.Title class="flex flex-wrap items-center gap-2">
 									{node.name}
 									<StatusBadge status={node.status} />
+									{#if node.maintenance}
+										<Badge
+											variant="warning"
+											class="gap-1"
+											title="{node.maintenance.reason}{node.maintenance.until
+												? ` · until ${formatDateTime(node.maintenance.until)}`
+												: ''}"
+										>
+											<WrenchIcon class="size-3" />Maintenance
+										</Badge>
+									{/if}
 									{#if node.mode === 'edge'}
 										<Badge
 											variant="secondary"
@@ -429,9 +463,21 @@
 									{#if node.status === 'draining'}
 										<CirclePlayIcon />Resume placements
 									{:else}
-										<CirclePauseIcon />Drain node
+										<CirclePauseIcon />Drain node (move work off)
 									{/if}
 								</DropdownMenu.Item>
+								{#if node.maintenance}
+									<DropdownMenu.Item onSelect={() => startMaintenance(node)}>
+										<WrenchIcon />Change maintenance
+									</DropdownMenu.Item>
+									<DropdownMenu.Item onSelect={() => endMaintenance(node)}>
+										<CirclePlayIcon />End maintenance
+									</DropdownMenu.Item>
+								{:else}
+									<DropdownMenu.Item onSelect={() => startMaintenance(node)}>
+										<WrenchIcon />Maintenance (keep work here)
+									</DropdownMenu.Item>
+								{/if}
 								{#if (update.kind === 'available' && update.selfUpdate) || update.kind === 'failed'}
 									<DropdownMenu.Item onSelect={() => updateAgent(node, update.target)}>
 										<CircleArrowUpIcon />{update.kind === 'failed' ? 'Retry update' : 'Update node'}
@@ -474,8 +520,34 @@
 					</Card.Header>
 
 					<Card.Content class="space-y-4">
+						{#if node.maintenance}
+							<div class="rounded-md border border-warning/40 bg-warning/5 px-2.5 py-2 text-xs">
+								<p class="flex items-center gap-1.5 font-medium">
+									<WrenchIcon class="size-3.5 shrink-0 text-warning" />In maintenance: {node.maintenance.reason}
+								</p>
+								<p class="mt-0.5 text-muted-foreground">
+									Since <time datetime={node.maintenance.since}>{formatRelative(node.maintenance.since)}</time>{#if node.maintenance.until}, ends <time datetime={node.maintenance.until}>{formatDateTime(node.maintenance.until)}</time>{:else}, until someone ends it{/if}.
+									No new placements, alerts are quiet and fleet updates skip it. What runs here keeps
+									running here{node.status === 'draining' ? '; the drain is still moving it off' : ''}.
+								</p>
+							</div>
+						{/if}
 						{#if data.drainReports[node.id]}
 							<DrainPanel report={data.drainReports[node.id]!} />
+						{/if}
+						{#if node.taints.length > 0}
+							<div class="flex flex-wrap items-center gap-1" aria-label="Taints on {node.name}">
+								<span class="text-xs text-muted-foreground">Taints</span>
+								{#each node.taints as taint (formatTaint(taint))}
+									<Badge
+										variant="outline"
+										class="font-mono text-[11px] font-normal"
+										title={taint.effect === 'NoSchedule'
+											? 'Only workloads that tolerate this taint are placed here'
+											: 'Used only when no untainted node fits'}>{formatTaint(taint)}</Badge
+									>
+								{/each}
+							</div>
 						{/if}
 						{#if update.kind === 'pending'}
 							<p class="flex items-start gap-1.5 text-xs text-muted-foreground">
@@ -666,10 +738,10 @@
 		{/if}
 
 		<p class="text-xs text-muted-foreground">
-			A machine shows offline after 30 seconds without a check-in, and alerts after {data.policies
-				.nodeAlertMinutes}
-			{data.policies.nodeAlertMinutes === 1 ? 'minute' : 'minutes'} (Alerts → System alerts). Draining
-			stops new placements; what already runs there keeps serving.
+			A machine shows offline after 30 seconds without a check-in, and alerts after {data.policies.nodeAlertMinutes}
+			{data.policies.nodeAlertMinutes === 1 ? 'minute' : 'minutes'} (Alerts → System alerts).
+			Draining moves apps and database replicas off a machine. Maintenance keeps them where they
+			are: it only stops new placements, quiets the machine's alerts and makes fleet updates skip it.
 		</p>
 	{/if}
 </div>
@@ -684,6 +756,10 @@
 		defaults={data.rolloutDefaults}
 		targetVersion={data.targetVersion}
 	/>
+{/if}
+
+{#if !data.denied && maintaining}
+	<MaintenanceDialog bind:open={maintenanceOpen} node={maintaining} />
 {/if}
 
 {#if !data.denied && editing}

@@ -1596,6 +1596,16 @@ SIGHUP; do not kill it deliberately. A SIGKILL during the canary or bake phase l
 committed release serving, because nothing was committed yet, but run `yoal-update-self
 recover` afterwards to clear the in-flight marker.
 
+**One-click rollback (D450).** Settings → Updates → **Roll back to v&lt;previous&gt;** does the
+same from the dashboard: it is step-up gated and audited, holds a fleet rollout before its next
+wave, and asks the agent on the control-plane host to have its helper start
+`yoal-update-self rollback --trigger dashboard` with `--keep-db` (default) or `--restore-db` in a
+transient unit (`yoal-control-rollback-<time>`). The page and the notification centre follow the
+updater's status like an update; the dashboard is down for a few seconds while it switches. The
+button needs an agent with `control-rollback` on that host (this release or newer) and a previous
+release whose version is known; otherwise the command below is shown instead. With more than one
+control-plane host only the host whose agent runs it rolls back; run the command on the others.
+
 **Rollback is the first remedy, and it is reversible.** `sudo yoal-update-self rollback` swaps
 `current`/`previous`; run it again to undo. Without a flag it refuses when the previous release
 does not understand the applied schema. `--restore-db` also restores the database to the moment

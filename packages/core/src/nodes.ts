@@ -22,6 +22,8 @@ import {
 	parseSemver,
 	nodeHardwareSchema,
 	nodeLabelsSchema,
+	nodeMaintenanceRequestSchema,
+	nodeTaintsSchema,
 	nodeRoleSchema,
 	nodeStorageStatusSchema,
 	nodeUpdateSchema,
@@ -47,6 +49,10 @@ import {
 	type NodeUpdate,
 	type NodeUpdateTask,
 	type NodeDrainReport,
+	type NodeMaintenanceRequest,
+	type NodeMaintenanceView,
+	type NodeTaint,
+	type ControlRollbackTask,
 	type Principal,
 	type PlatformPermission,
 	IDENTITY_CAPABILITY,
@@ -130,6 +136,13 @@ export interface NodeView {
 	labels: Record<string, string>;
 	/** Operator labels plus derived `yoal.io/*` facts. */
 	derivedLabels: Record<string, string>;
+	/** Placement taints (D454): `NoSchedule` keeps new work off unless it tolerates them. */
+	taints: NodeTaint[];
+	/**
+	 * Maintenance mode while it is on (D452): no new placements, node alerts suppressed, rollout
+	 * waves skip the node. Unlike a drain nothing moves. null when off (or past its end time).
+	 */
+	maintenance: NodeMaintenanceView | null;
 	/** Hardware facts plus the labels derived from them. */
 	hardware: NodeHardware | null;
 	hardwareAt: string | null;
@@ -209,6 +222,8 @@ export class NodeService {
 			roles: rolesFor(row),
 			labels,
 			derivedLabels: { ...labels, ...derivedLabelsFor(hardware) },
+			taints: taintsFor(row.taintsJson),
+			maintenance: maintenanceFor(row, this.ctx.now()),
 			hardware,
 			hardwareAt: row.hardwareAt ? new Date(row.hardwareAt).toISOString() : null,
 			hardwareError: row.hardwareError,
@@ -449,9 +464,13 @@ export class NodeService {
 	createJoinToken(
 		principal: Principal,
 		nodeName?: string,
-		options: { roles?: NodeRole[] } = {},
+		options: { roles?: NodeRole[]; labels?: Record<string, string>; taints?: NodeTaint[] } = {},
 	): { token: string; expiresAt: string; roles: NodeRole[]; fleetHa: boolean } {
 		this.assertPlatformAdmin(principal);
+		const labels = options.labels && Object.keys(options.labels).length > 0 ? nodeLabelsSchema.safeParse(options.labels) : null;
+		if (labels && !labels.success) throw new ValidationError(`Invalid labels: ${labels.error.issues[0]?.message ?? 'not key=value'}.`);
+		const taints = options.taints && options.taints.length > 0 ? nodeTaintsSchema.safeParse(options.taints) : null;
+		if (taints && !taints.success) throw new ValidationError(`Invalid taints: ${taints.error.issues[0]?.message ?? 'not key=value:Effect'}.`);
 		const fleetHa = this.fleetHa();
 		const explicit = options.roles === undefined ? [] : [...new Set(options.roles)];
 		if (explicit.some((role) => !nodeRoleSchema.safeParse(role).success))
@@ -472,13 +491,20 @@ export class NodeService {
 				expiresAt,
 				createdAt: now,
 				rolesJson: roles.length > 0 ? JSON.stringify(roles) : null,
+				labelsJson: labels?.success ? JSON.stringify(labels.data) : null,
+				taintsJson: taints?.success ? JSON.stringify(taints.data) : null,
 			})
 			.run();
 		this.ctx.audit.record({
 			principal,
 			action: 'node.join_token',
 			resource: 'node',
-			args: { nodeName, ...(roles.length > 0 ? { roles } : {}) },
+			args: {
+				nodeName,
+				...(roles.length > 0 ? { roles } : {}),
+				...(labels?.success ? { labels: labels.data } : {}),
+				...(taints?.success ? { taints: taints.data } : {}),
+			},
 			result: 'ok',
 		});
 		// A join is an activity from the command to the first heartbeat (D315): pages that wait for
@@ -556,6 +582,9 @@ export class NodeService {
 		zone?: string;
 		/** `node.sh --roles` (HA Wave 5); absent keeps the roles the node's mode implies. */
 		roles?: NodeRole[];
+		/** `--labels` / `--taints` (D454), merged over the token's: the join's own win per key. */
+		labels?: Record<string, string>;
+		taints?: NodeTaint[];
 	}): {
 		nodeId: string;
 		token: string;
@@ -567,8 +596,11 @@ export class NodeService {
 		assertJoinTokenUnused(this.ctx, input);
 		const tokenHash = sha256Hex(input.token);
 		const join = this.ctx.sqlite
-			.query<{ id: string; expiresAt: number; usedAt: number | null; rolesJson: string | null }, [string]>(
-				'SELECT id, expires_at AS expiresAt, used_at AS usedAt, roles_json AS rolesJson FROM node_join_tokens WHERE token_hash = ?',
+			.query<
+				{ id: string; expiresAt: number; usedAt: number | null; rolesJson: string | null; labelsJson: string | null; taintsJson: string | null },
+				[string]
+			>(
+				'SELECT id, expires_at AS expiresAt, used_at AS usedAt, roles_json AS rolesJson, labels_json AS labelsJson, taints_json AS taintsJson FROM node_join_tokens WHERE token_hash = ?',
 			)
 			.get(tokenHash);
 		if (!join || join.usedAt || join.expiresAt < this.ctx.now())
@@ -621,6 +653,13 @@ export class NodeService {
 				? { success: true as const, data: tokenRoles.length > 0 ? tokenRoles : [...HA_WORKER_ROLES] }
 				: null;
 		const storedRoles = roles ?? haDefault;
+		// D454: the token's labels and taints, then the join's own flags on top.
+		const joinLabels = nodeLabelsSchema.safeParse(input.labels ?? {});
+		if (!joinLabels.success) throw new ValidationError(`Invalid labels: ${joinLabels.error.issues[0]?.message ?? 'not key=value'}.`);
+		const joinTaints = nodeTaintsSchema.safeParse(input.taints ?? []);
+		if (!joinTaints.success) throw new ValidationError(`Invalid taints: ${joinTaints.error.issues[0]?.message ?? 'not key=value:Effect'}.`);
+		const startLabels = { ...labelsFor(join.labelsJson), ...joinLabels.data };
+		const startTaints = mergeTaints(taintsFor(join.taintsJson), joinTaints.data);
 		// A zone belongs to one region: a new node in a zone other nodes use joins their region.
 		const zoneRegion = zone
 			? (this.ctx.sqlite
@@ -662,13 +701,22 @@ export class NodeService {
 			);
 			if (zone) this.ctx.sqlite.run('UPDATE nodes SET zone = ?, region = ? WHERE id = ?', [zone.data, zoneRegion, nodeId]);
 			if (storedRoles) this.ctx.sqlite.run('UPDATE nodes SET roles_json = ? WHERE id = ?', [JSON.stringify([...new Set(storedRoles.data)]), nodeId]);
+			if (Object.keys(startLabels).length > 0) this.ctx.sqlite.run('UPDATE nodes SET labels_json = ? WHERE id = ?', [JSON.stringify(startLabels), nodeId]);
+			if (startTaints.length > 0) this.ctx.sqlite.run('UPDATE nodes SET taints_json = ? WHERE id = ?', [JSON.stringify(startTaints), nodeId]);
 			this.ctx.sqlite.run('UPDATE node_join_tokens SET used_at = ?, used_by_node_id = ? WHERE id = ?', [now, nodeId, join.id]);
 		})();
 		this.ctx.audit.record({
 			action: 'node.join',
 			resource: 'node',
 			resourceId: nodeId,
-			args: { name: input.name, mode, ...(zone ? { zone: zone.data } : {}), ...(storedRoles ? { roles: storedRoles.data } : {}) },
+			args: {
+				name: input.name,
+				mode,
+				...(zone ? { zone: zone.data } : {}),
+				...(storedRoles ? { roles: storedRoles.data } : {}),
+				...(Object.keys(startLabels).length > 0 ? { labels: startLabels } : {}),
+				...(startTaints.length > 0 ? { taints: startTaints } : {}),
+			},
 			result: 'ok',
 		});
 		this.ctx.inbox?.activities.update('node-join', join.id, {
@@ -732,6 +780,7 @@ export class NodeService {
 			const adoptedKey =
 				node.networkMode !== 'external' && !node.wgPublicKey && input.wireguardPublicKey ? input.wireguardPublicKey : null;
 			const settled = this.settleUpdate(node, input.agentVersion, input.nodeUpdateResult);
+			this.ctx.platformRollbacks?.report(node.id, input.controlRollbackResult);
 			this.ctx.db
 				.update(nodes)
 				.set({
@@ -936,6 +985,7 @@ export class NodeService {
 	markStale(): Array<{ nodeId: string; offlineForMs: number }> {
 		const now = this.ctx.now();
 		this.expireJoinActivities(now);
+		this.expireMaintenance(now);
 		const stale = this.ctx.db
 			.select()
 			.from(nodes)
@@ -958,6 +1008,8 @@ export class NodeService {
 			.from(nodes)
 			.all()
 			.flatMap((node): UnhealthyNode[] => {
+				// Maintenance mode suppresses node alerts (D452): the operator said it may go quiet.
+				if (maintenanceFor(node, now)) return [];
 				const last = node.lastHeartbeatAt ?? node.createdAt;
 				if (last < now - OFFLINE_AFTER_MS)
 					return [{ nodeId: node.id, name: node.name, reason: 'no_heartbeat' as const, offlineForMs: now - last }];
@@ -996,6 +1048,82 @@ export class NodeService {
 		const node = this.ctx.db.select({ id: nodes.id }).from(nodes).where(eq(nodes.id, nodeId)).get();
 		if (!node) throw new NotFoundError('Node');
 		return this.ctx.nodeDrain.report(nodeId);
+	}
+
+	/**
+	 * Maintenance mode (D452): the node takes no new placements, its alerts are suppressed and
+	 * rollout waves skip it, but nothing running on it moves (that is a drain). Ends by itself at
+	 * `until`, or when someone ends it. Setting it again replaces the reason and end time.
+	 */
+	setMaintenance(principal: Principal, nodeId: string, input: NodeMaintenanceRequest): NodeView {
+		this.assertPlatformAdmin(principal, 'platform:drain');
+		const parsed = nodeMaintenanceRequestSchema.safeParse(input);
+		if (!parsed.success) throw new ValidationError(parsed.error.issues.map((issue) => issue.message).join('; '));
+		const node = this.ctx.db.select().from(nodes).where(eq(nodes.id, nodeId)).get();
+		if (!node) throw new NotFoundError('Node');
+		const now = this.ctx.now();
+		const until = parsed.data.until ? Date.parse(parsed.data.until) : null;
+		if (until !== null && until <= now) throw new ValidationError('The end time is in the past.');
+		const changes = {
+			maintenanceReason: parsed.data.reason,
+			maintenanceSince: maintenanceFor(node, now) ? node.maintenanceSince : now,
+			maintenanceUntil: until,
+			maintenanceBy: principal.userId ?? null,
+			updatedAt: now,
+		};
+		this.ctx.db.update(nodes).set(changes).where(eq(nodes.id, nodeId)).run();
+		this.ctx.audit.record({
+			principal,
+			action: 'node.maintenance',
+			resource: 'node',
+			resourceId: nodeId,
+			args: { name: node.name, reason: parsed.data.reason, until: parsed.data.until ?? null, draining: node.status === 'draining' },
+			result: 'ok',
+		});
+		return this.view({ ...node, ...changes });
+	}
+
+	/** End maintenance mode (D452); a no-op when it is already off. */
+	clearMaintenance(principal: Principal, nodeId: string): NodeView {
+		this.assertPlatformAdmin(principal, 'platform:drain');
+		const node = this.ctx.db.select().from(nodes).where(eq(nodes.id, nodeId)).get();
+		if (!node) throw new NotFoundError('Node');
+		if (node.maintenanceSince === null) return this.view(node);
+		const now = this.ctx.now();
+		const changes = { maintenanceReason: null, maintenanceSince: null, maintenanceUntil: null, maintenanceBy: null, updatedAt: now };
+		this.ctx.db.update(nodes).set(changes).where(eq(nodes.id, nodeId)).run();
+		this.ctx.audit.record({
+			principal,
+			action: 'node.maintenance_end',
+			resource: 'node',
+			resourceId: nodeId,
+			args: { name: node.name, reason: node.maintenanceReason, since: node.maintenanceSince ? new Date(node.maintenanceSince).toISOString() : null },
+			result: 'ok',
+		});
+		return this.view({ ...node, ...changes });
+	}
+
+	/** Maintenance whose end time passed is cleared and audited (from the maintenance sweep). */
+	private expireMaintenance(now: number): void {
+		const expired = this.ctx.db
+			.select({ id: nodes.id, name: nodes.name, reason: nodes.maintenanceReason })
+			.from(nodes)
+			.where(sql`${nodes.maintenanceUntil} IS NOT NULL AND ${nodes.maintenanceUntil} <= ${now}`)
+			.all();
+		for (const node of expired) {
+			this.ctx.db
+				.update(nodes)
+				.set({ maintenanceReason: null, maintenanceSince: null, maintenanceUntil: null, maintenanceBy: null, updatedAt: now })
+				.where(eq(nodes.id, node.id))
+				.run();
+			this.ctx.audit.record({
+				action: 'node.maintenance_end',
+				resource: 'node',
+				resourceId: node.id,
+				args: { name: node.name, reason: node.reason, expired: true },
+				result: 'ok',
+			});
+		}
 	}
 
 	/** Mark a node as a git Builder (D3). Only a platform admin may change fleet-wide roles. */
@@ -1195,6 +1323,11 @@ export class NodeService {
 			const next = patch.labels;
 			if (JSON.stringify(next) !== JSON.stringify(labelsFor(node.labelsJson)))
 				changes.labelsJson = JSON.stringify(next);
+		}
+		if (patch.taints !== undefined) {
+			const next = mergeTaints([], patch.taints);
+			if (JSON.stringify(next) !== JSON.stringify(taintsFor(node.taintsJson)))
+				changes.taintsJson = next.length > 0 ? JSON.stringify(next) : null;
 		}
 		if (patch.lanEndpoint !== undefined) {
 			const next = patch.lanEndpoint || null;
@@ -1604,11 +1737,14 @@ export class NodeService {
 
 		// Every HA Wave 1 field passes the capability gate last (HA-PLAN §9 "Mixed versions").
 		const offlineDrill = nodeHasCapability(node, OFFLINE_DRILL_CAPABILITY) ? (this.ctx.nodeDrills?.desiredForNode(node.id) ?? null) : null;
+		const controlRollback: ControlRollbackTask | null = this.ctx.platformRollbacks?.taskFor(node) ?? null;
 		return gateDesiredState({
 			version: this.stateVersion(),
 			nodeId: node.id,
 			agentVersion: this.ctx.config.desiredAgentVersion ?? '0.1.0',
 			nodeUpdate: this.updateTaskFor(node),
+			// Only on the control node while a platform rollback waits for it (D450).
+			...(controlRollback ? { controlRollback } : {}),
 			// Only while a drill runs on this node, so every other payload stays byte-identical (D235).
 			...(offlineDrill ? { offlineDrill } : {}),
 			generatedAt: new Date(now).toISOString(),
@@ -1757,6 +1893,38 @@ function labelsFor(raw: string | null): Record<string, string> {
 		labels[key] = value;
 	}
 	return labels;
+}
+
+/** Stored taints; anything unparsable is dropped rather than blocking placement. */
+export function taintsFor(raw: string | null): NodeTaint[] {
+	const parsed = nodeTaintsSchema.safeParse(parseJson<unknown>(raw, []));
+	return parsed.success ? parsed.data : [];
+}
+
+/** Later taints replace earlier ones with the same key and effect. */
+function mergeTaints(base: NodeTaint[], extra: NodeTaint[]): NodeTaint[] {
+	const out = [...base];
+	for (const taint of extra) {
+		const at = out.findIndex((other) => other.key === taint.key && other.effect === taint.effect);
+		if (at >= 0) out.splice(at, 1);
+		out.push(taint);
+	}
+	return out;
+}
+
+/** Maintenance while it is on: set, and not past its end time (D452). */
+export function maintenanceFor(
+	row: { maintenanceReason: string | null; maintenanceSince: number | null; maintenanceUntil: number | null; maintenanceBy: string | null },
+	now: number,
+): NodeMaintenanceView | null {
+	if (row.maintenanceSince === null || !row.maintenanceReason) return null;
+	if (row.maintenanceUntil !== null && row.maintenanceUntil <= now) return null;
+	return {
+		reason: row.maintenanceReason,
+		since: new Date(row.maintenanceSince).toISOString(),
+		until: row.maintenanceUntil === null ? null : new Date(row.maintenanceUntil).toISOString(),
+		by: row.maintenanceBy,
+	};
 }
 
 function hardwareFor(raw: string | null): NodeHardware | null {

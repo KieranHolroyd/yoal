@@ -27,6 +27,8 @@ export interface RolloutFleetNode {
 	current: boolean;
 	/** Workloads whose only copy runs here. */
 	singleCopies: number;
+	/** In maintenance mode (D452): rollouts skip the node, as they skip an offline one. */
+	maintenance?: string | null;
 }
 
 export interface RolloutGroup {
@@ -107,6 +109,10 @@ export function planRollout(
 		}
 		if (!node.online) {
 			skipped.push({ nodeId: node.id, name: node.name, reason: 'It is offline.' });
+			continue;
+		}
+		if (node.maintenance) {
+			skipped.push({ nodeId: node.id, name: node.name, reason: `It is in maintenance (${node.maintenance}).` });
 			continue;
 		}
 		candidates.push(node);

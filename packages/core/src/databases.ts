@@ -362,12 +362,17 @@ export class DatabaseService {
 			edgeNodeId,
 			candidates: this.ctx.workloads.placementCandidates(),
 		});
+		// D454: a node selector narrows the nodes and tolerations admit tainted ones; both are
+		// resolved here, once, like the rest of a database's placement (D41).
+		const selector = input.nodeSelector && Object.keys(input.nodeSelector).length > 0 ? input.nodeSelector : undefined;
 		const decision = resolvePlacement({
 			runtime: 'container',
 			requested: storage.requested,
 			memoryMb,
 			edgeNodeId,
 			candidates: storage.candidates,
+			...(selector ? { spec: { labels: selector } } : {}),
+			...(input.tolerations?.length ? { tolerations: input.tolerations } : {}),
 		});
 		if (!decision.ok)
 			throw new ValidationError(decision.message.replace('this app reserves', 'this database reserves'), decision.freeByNode);

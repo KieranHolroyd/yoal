@@ -25,6 +25,8 @@
 
 	let preset = $state<NodePresetId>(untrack(() => initialPreset));
 	let advanced = $state(false);
+	let placementOpen = $state(false);
+	let networkMode = $state<'yoal' | 'external'>('yoal');
 	const chosen = $derived(NODE_PRESETS.find((entry) => entry.id === preset)!);
 </script>
 
@@ -119,7 +121,7 @@
 						type="radio"
 						name="networkMode"
 						value="yoal"
-						checked
+						bind:group={networkMode}
 						class="mt-1 size-4 accent-brand"
 					/>
 					<span>
@@ -134,6 +136,7 @@
 						type="radio"
 						name="networkMode"
 						value="external"
+						bind:group={networkMode}
 						class="mt-1 size-4 accent-brand"
 					/>
 					<span>
@@ -152,8 +155,72 @@
 			</div>
 		</div>
 
+		<!-- D453: the address goes into the command instead of a <tunnel-ip>:<port> placeholder. -->
+		<Field.Field>
+			<Field.Label for="add-node-address">
+				{networkMode === 'external'
+					? 'Address the edge reaches this machine on'
+					: 'Public endpoint (optional)'}
+			</Field.Label>
+			<Input
+				id="add-node-address"
+				name="address"
+				placeholder={networkMode === 'external' ? '100.64.0.7:8080' : '203.0.113.10'}
+				maxlength={260}
+				class="font-mono text-sm"
+			/>
+			<Field.Description>
+				{#if networkMode === 'external'}
+					host:port of the agent on your private network (Tailscale, VPC or LAN). Left blank, the
+					command has &lt;address&gt;:&lt;port&gt; to fill in.
+				{:else}
+					The host or IP other machines dial for WireGuard, if the machine cannot work it out (behind
+					NAT, several addresses). Usually blank.
+				{/if}
+			</Field.Description>
+		</Field.Field>
+
+		<div>
+			<button
+				type="button"
+				class="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+				aria-expanded={placementOpen}
+				onclick={() => (placementOpen = !placementOpen)}
+			>
+				<ChevronRightIcon class="size-3 transition-transform {placementOpen ? 'rotate-90' : ''}" />
+				Advanced: labels and taints
+			</button>
+			<div class="mt-2 grid gap-4 sm:grid-cols-2" class:hidden={!placementOpen}>
+				<Field.Field>
+					<Field.Label for="add-node-labels">Labels</Field.Label>
+					<textarea
+						id="add-node-labels"
+						name="labels"
+						rows="2"
+						placeholder="owner=media"
+						class="min-h-16 w-full rounded-md border bg-transparent px-3 py-2 font-mono text-sm"
+					></textarea>
+					<Field.Description>key=value, one per line. Placement selectors match them.</Field.Description>
+				</Field.Field>
+				<Field.Field>
+					<Field.Label for="add-node-taints">Taints</Field.Label>
+					<textarea
+						id="add-node-taints"
+						name="taints"
+						rows="2"
+						placeholder="gpu=true:NoSchedule"
+						class="min-h-16 w-full rounded-md border bg-transparent px-3 py-2 font-mono text-sm"
+					></textarea>
+					<Field.Description>
+						key=value:NoSchedule keeps work off unless it tolerates the taint; :PreferNoSchedule
+						only when nothing else fits.
+					</Field.Description>
+				</Field.Field>
+			</div>
+		</div>
+
 		<p class="text-xs text-muted-foreground">
-			The command works once and expires after an hour. The machine appears on this page after its
+			The token reaches the machine on standard input, never on a command line. The command works once and expires after an hour. The machine appears on this page after its
 			first heartbeat, usually within seconds.
 		</p>
 	</Field.Group>

@@ -1574,12 +1574,13 @@
 					name="placementSpec"
 					bind:value={placementSpecText}
 					rows={5}
-					placeholder={'{\n  "zone": "home",\n  "labels": { "tier": "critical" }\n}'}
+					placeholder={'{\n  "zone": "home",\n  "labels": { "tier": "critical" },\n  "tolerations": [{ "key": "gpu" }]\n}'}
 					class="font-mono text-xs"
 				/>
 				<Field.Description>
 					Optional hard constraints: node, zone, roles, labels, volumeClass, volumeId, spread and
-					near. They are applied once at deploy time; leave blank for none.
+					near, plus tolerations for tainted nodes ({'{ "key": "gpu", "value": "true" }'}). They are
+					applied once at deploy time; leave blank for none.
 				</Field.Description>
 				{#if result?.fieldErrors?.placementSpec}
 					<Field.Error>{result.fieldErrors.placementSpec}</Field.Error>

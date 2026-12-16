@@ -2,7 +2,7 @@
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import type { NodeView } from '@yoal/core';
-	import { NODE_STORAGE_DEFAULTS, type NodeRole } from '@yoal/contracts';
+	import { NODE_STORAGE_DEFAULTS, formatTaint, type NodeRole } from '@yoal/contracts';
 	import FormDialog from '#lib/components/yoal/FormDialog.svelte';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
@@ -38,6 +38,7 @@
 	let region = $state('default');
 	let roles = $state<NodeRole[]>([]);
 	let labels = $state('');
+	let taints = $state('');
 	let lan = $state('');
 	let privateNetwork = $state('');
 	let cpuBudget = $state('');
@@ -64,6 +65,7 @@
 		labels = Object.entries(node.labels)
 			.map(([key, value]) => `${key}=${value}`)
 			.join('\n');
+		taints = node.taints.map((taint) => formatTaint(taint)).join('\n');
 		lan = node.lanEndpoint ?? '';
 		privateNetwork = node.privateNetwork ?? '';
 		cpuBudget = node.cpuBudgetMillis === null ? '' : String(node.cpuBudgetMillis);
@@ -243,6 +245,22 @@
 					/>
 					<Field.Description>
 						One key=value per line. Placement constraints can match them; yoal.io/ is reserved.
+					</Field.Description>
+				</Field.Field>
+				<Field.Field>
+					<Field.Label for="node-taints">Taints</Field.Label>
+					<Textarea
+						id="node-taints"
+						name="taints"
+						bind:value={taints}
+						rows={3}
+						placeholder="gpu=true:NoSchedule&#10;spot:PreferNoSchedule"
+						class="font-mono text-sm"
+					/>
+					<Field.Description>
+						One key=value:NoSchedule per line: only apps, functions and databases that tolerate it
+						are placed here. :PreferNoSchedule uses the machine only when nothing else fits. What
+						already runs here stays.
 					</Field.Description>
 				</Field.Field>
 				<Field.Field>
