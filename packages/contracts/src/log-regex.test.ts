@@ -68,16 +68,22 @@ describe('safe regex subset', () => {
 			const { source, flags } = logRegexSource(pattern);
 			const re = new RegExp(source, flags);
 			for (const line of ADVERSARIAL) {
-				const started = performance.now();
-				re.test(logRegexSubject(line));
-				const took = performance.now() - started;
+				const subject = logRegexSubject(line);
+				// Best of three, so a GC pause or a noisy CI neighbour is not mistaken for backtracking.
+				let took = Infinity;
+				for (let run = 0; run < 3; run++) {
+					const started = performance.now();
+					re.test(subject);
+					took = Math.min(took, performance.now() - started);
+				}
 				if (took > worst) {
 					worst = took;
 					worstPattern = pattern;
 				}
 			}
 		}
-		// The budget allows roughly 8 × 2048² steps (about 10 ms here); leave room for slow CI machines.
-		expect({ worstPattern, slow: worst > 50 }).toEqual({ worstPattern, slow: false });
+		// The budget allows roughly 8 × 2048² steps (about 10 ms here, 50+ ms on shared CI runners);
+		// catastrophic backtracking on these lines takes seconds, so 200 ms still catches it.
+		expect({ worstPattern, slow: worst > 200 }).toEqual({ worstPattern, slow: false });
 	});
 });

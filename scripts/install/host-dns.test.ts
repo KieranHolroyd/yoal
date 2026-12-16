@@ -66,6 +66,14 @@ describe('detectHostResolver', () => {
 		expect(detectHostResolver(path)).toEqual({ kind: 'managed', target: '/run/resolvconf/resolv.conf' });
 	});
 
+	test('a file bind-mounted by a container runtime is left alone', () => {
+		const path = join(tempDir(), 'resolv.conf');
+		writeFileSync(path, 'nameserver 127.0.0.11\n');
+		const mountInfo = `1 0 0:1 / / rw - overlay overlay rw\n512 1 254:1 /docker/containers/x/resolv.conf ${path} rw - ext4 /dev/vda1 rw\n`;
+		expect(detectHostResolver(path, mountInfo)).toEqual({ kind: 'managed', target: 'a bind mount (container runtime)' });
+		expect(detectHostResolver(path, '1 0 0:1 / / rw - overlay overlay rw\n')).toEqual({ kind: 'file' });
+	});
+
 	test('missing', () => {
 		expect(detectHostResolver(join(tempDir(), 'nope'))).toEqual({ kind: 'missing' });
 	});

@@ -66,7 +66,8 @@ export const POST: RequestHandler = ({ request }) =>
 		const created = await auth.api.createApiKey({
 			body: {
 				userId: redeemed.userId,
-				name: scopes ? 'Yoal CLI (browser login, deployer scope)' : 'Yoal CLI (browser login)',
+				// Better Auth's apiKey plugin rejects names over 32 characters (INVALID_NAME_LENGTH).
+				name: scopes ? 'Yoal CLI login (deployer)' : 'Yoal CLI (browser login)',
 				// IAM.md I14: still a Better Auth `apikey`; it moves to `access_keys` (org-bound,
 				// expiring) with the service-account work, once spike S1 settles the hash format.
 				metadata: { ...(orgId ? { orgId } : {}), ...(scopes ? { scopes } : {}), source: 'cli-login' },

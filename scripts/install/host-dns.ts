@@ -33,14 +33,33 @@ export type HostResolver =
 	| { kind: 'managed'; target: string }
 	| { kind: 'missing' };
 
-export function detectHostResolver(path = RESOLV_CONF): HostResolver {
+/**
+ * True when `path` is its own mount point: a container runtime (Docker, Podman, LXC) bind-mounts
+ * `/etc/resolv.conf` and owns it. It cannot be renamed over (EBUSY), and the runtime's resolver
+ * (Docker's 127.0.0.11, say) is what resolves the other containers' names.
+ */
+export function isMountPoint(path: string, mountInfo = readMountInfo()): boolean {
+	// mountinfo field 5 is the mount point, with spaces and the like octal-escaped.
+	return mountInfo.split('\n').some((line) => line.split(' ')[4] === path);
+}
+
+function readMountInfo(): string {
+	try {
+		return readFileSync('/proc/self/mountinfo', 'utf8');
+	} catch {
+		return '';
+	}
+}
+
+export function detectHostResolver(path = RESOLV_CONF, mountInfo?: string): HostResolver {
 	let stat;
 	try {
 		stat = lstatSync(path);
 	} catch {
 		return { kind: 'missing' };
 	}
-	if (!stat.isSymbolicLink()) return { kind: 'file' };
+	if (!stat.isSymbolicLink())
+		return isMountPoint(path, mountInfo) ? { kind: 'managed', target: 'a bind mount (container runtime)' } : { kind: 'file' };
 	const target = readlinkSync(path);
 	return target.includes('/run/systemd/resolve/') ? { kind: 'resolved' } : { kind: 'managed', target };
 }
