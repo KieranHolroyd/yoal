@@ -46,6 +46,18 @@ describe('claimInstance', () => {
 		expect(account).toEqual({ providerId: 'credential', accountId: userId, password: 'scrypt:hash' });
 	});
 
+	test('stores the same slug on the organisation and on org_state', () => {
+		const db = authDb();
+		db.run(
+			'CREATE TABLE org_state (org_id text primary key, status text, name text, slug text, created_by text, created_via text, updated_at integer)',
+		);
+		const { organizationId } = claimInstance(db, claim);
+		const org = db.query<{ slug: string }, [string]>('SELECT slug FROM organization WHERE id = ?').get(organizationId);
+		const state = db.query<{ slug: string }, [string]>('SELECT slug FROM org_state WHERE org_id = ?').get(organizationId);
+		expect(state?.slug).toMatch(/^analytical-engines-[0-9a-f]{6}$/);
+		expect(state?.slug).toBe(org?.slug);
+	});
+
 	test('refuses once any user exists, and writes nothing', () => {
 		const db = authDb();
 		claimInstance(db, claim);

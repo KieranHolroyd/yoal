@@ -176,6 +176,8 @@ export function claimInstance(
 	const userId = randomBytes(24).toString('base64url');
 	const organizationId = `org_${randomUUID().replaceAll('-', '')}`;
 	const at = now.toISOString();
+	// One slug for both rows: the random suffix must match between `organization` and `org_state`.
+	const slug = organizationSlug(input.organizationName);
 	sqlite
 		.transaction(() => {
 			if (sqlite.query('SELECT 1 FROM user LIMIT 1').get()) throw new SetupAlreadyCompleteError();
@@ -192,7 +194,7 @@ export function claimInstance(
 			sqlite.run('INSERT INTO organization (id, name, slug, createdAt) VALUES (?, ?, ?, ?)', [
 				organizationId,
 				input.organizationName,
-				organizationSlug(input.organizationName),
+				slug,
 				at,
 			]);
 			sqlite.run('INSERT INTO member (id, organizationId, userId, role, createdAt) VALUES (?, ?, ?, ?, ?)', [
@@ -207,7 +209,7 @@ export function claimInstance(
 				sqlite.run(
 					`INSERT OR IGNORE INTO org_state (org_id, status, name, slug, created_by, created_via, updated_at)
 					 VALUES (?, 'active', ?, ?, ?, 'setup', ?)`,
-					[organizationId, input.organizationName, organizationSlug(input.organizationName), userId, now.getTime()]
+					[organizationId, input.organizationName, slug, userId, now.getTime()]
 				);
 			} catch {
 				// No `org_state` table before migration 0148 (or in a bare test database).
