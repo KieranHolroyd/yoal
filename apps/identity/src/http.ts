@@ -238,6 +238,19 @@ code { font-size: 13px; word-break: break-all; }
 	});
 }
 
+/**
+ * A Basic-header half as UTF-8 text. RFC 6749 §2.3.1 form-encodes the id and secret before base64,
+ * but many clients send them raw, so a half that is not valid percent-encoding is used unescaped.
+ */
+function credentialPart(bytes: string): string {
+	const text = new TextDecoder().decode(Uint8Array.from(bytes, (char) => char.charCodeAt(0)));
+	try {
+		return decodeURIComponent(text);
+	} catch {
+		return text;
+	}
+}
+
 /** Client credentials from HTTP Basic (RFC 6749 §2.3.1) or the form body. */
 export function clientCredentials(
 	authorization: string | null | undefined,
@@ -248,8 +261,8 @@ export function clientCredentials(
 			const decoded = atob(authorization.slice(6).trim());
 			const index = decoded.indexOf(':');
 			if (index >= 0) {
-				const id = decodeURIComponent(decoded.slice(0, index));
-				const secret = decodeURIComponent(decoded.slice(index + 1));
+				const id = credentialPart(decoded.slice(0, index));
+				const secret = credentialPart(decoded.slice(index + 1));
 				return { clientId: id, clientSecret: secret || null };
 			}
 		} catch {
