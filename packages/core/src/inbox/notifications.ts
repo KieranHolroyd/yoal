@@ -412,7 +412,7 @@ export class NotificationService {
 						: state === 'unread'
 							? 'read_at = NULL, archived_at = NULL, snoozed_until = NULL, updated_at = ?'
 							: state === 'archived'
-								? 'archived_at = ?, read_at = COALESCE(read_at, archived_at)'
+								? 'archived_at = ?, read_at = COALESCE(read_at, excluded.archived_at)'
 								: 'archived_at = NULL, updated_at = ?';
 				this.ctx.sqlite.run(
 					`INSERT INTO notification_receipts (notification_id, user_id, read_at, archived_at, updated_at)

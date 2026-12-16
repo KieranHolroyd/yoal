@@ -277,6 +277,17 @@ describe('notifications', () => {
 		expect(inbox.notifications.mark(user, [read.id], 'archived').newlyRead).toBeUndefined();
 	});
 
+	test('archiving a snoozed (receipted, unread) notification marks it read', () => {
+		const user = buildPrincipal({ kind: 'user', userId: 'user_arch', orgId: 'org_a', role: 'owner' });
+		const n = inbox.notifications.publish({ topic: 'system', title: 'Snoozed then archived', audience: { type: 'user', userId: 'user_arch' } })!;
+		inbox.notifications.snooze(user, [n.id], new Date(clock + 3_600_000).toISOString());
+		expect(inbox.notifications.get(user, n.id)!.readAt).toBeNull();
+		inbox.notifications.mark(user, [n.id], 'archived');
+		expect(inbox.notifications.get(user, n.id)!.readAt).not.toBeNull();
+		inbox.notifications.mark(user, [n.id], 'unarchived');
+		expect(inbox.notifications.list(user, { filter: 'unread' }).notifications.map((x) => x.id)).not.toContain(n.id);
+	});
+
 	test('dismissed cards persist per person and survive a preferences save', () => {
 		const user = buildPrincipal({ kind: 'user', userId: 'user_cards', orgId: 'org_a', role: 'owner' });
 		expect(inbox.notifications.preferences('user_cards').dismissedCards).toEqual([]);
