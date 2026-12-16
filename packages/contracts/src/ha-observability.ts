@@ -72,6 +72,8 @@ export type HaTimelineItem = z.infer<typeof haTimelineItemSchema>;
 export const haTimelineViewSchema = z.object({
 	generatedAt: z.string().datetime(),
 	items: z.array(haTimelineItemSchema),
+	/** `?cursor=` for the next (older) page; null on the last page (D341). */
+	nextCursor: z.string().nullable().optional(),
 });
 export type HaTimelineView = z.infer<typeof haTimelineViewSchema>;
 

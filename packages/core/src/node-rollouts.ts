@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, lt, or } from 'drizzle-orm';
 import {
 	databaseReplicas,
 	databases,
@@ -9,6 +9,7 @@ import {
 	workloads,
 } from '@yoal/db';
 import {
+	paginate,
 	compareSemver,
 	isActiveRollout,
 	nodeRolloutCreateSchema,
@@ -26,6 +27,7 @@ import {
 } from '@yoal/contracts';
 import type { CoreContext } from './context.ts';
 import { ConflictError, CoreError, NotFoundError, ValidationError } from './errors.ts';
+import { pageCursor } from './pagination.ts';
 import { flow, type FlowDefinition, type FlowOutcome, type FlowSignal } from './flows/types.ts';
 import { OFFLINE_AFTER_MS } from './nodes.ts';
 import {
@@ -102,14 +104,30 @@ export class NodeRolloutService {
 	// ---------------------------------------------------------------- reads
 
 	list(principal: Principal, limit = 20): NodeRolloutView[] {
+		return this.page(principal, { limit }).rollouts;
+	}
+
+	/** Newest first, one page at a time; the cursor is the last row's `(createdAt, id)` (D341). */
+	page(principal: Principal, options: { limit?: number; cursor?: string | null } = {}): { rollouts: NodeRolloutView[]; nextCursor: string | null } {
 		this.assertView(principal);
-		return this.ctx.db
+		const limit = Math.max(1, Math.min(100, Math.floor(Number(options.limit ?? 20)) || 20));
+		const after = pageCursor('node-rollouts', options.cursor, 2);
+		const rows = this.ctx.db
 			.select()
 			.from(nodeRollouts)
-			.orderBy(desc(nodeRollouts.createdAt))
-			.limit(Math.max(1, Math.min(100, limit)))
-			.all()
-			.map((row) => this.view(row));
+			.where(
+				after
+					? or(
+							lt(nodeRollouts.createdAt, Number(after[0])),
+							and(eq(nodeRollouts.createdAt, Number(after[0])), lt(nodeRollouts.id, String(after[1]))),
+						)
+					: undefined,
+			)
+			.orderBy(desc(nodeRollouts.createdAt), desc(nodeRollouts.id))
+			.limit(limit + 1)
+			.all();
+		const page = paginate(rows, limit, 'node-rollouts', (row) => [row.createdAt, row.id]);
+		return { rollouts: page.items.map((row) => this.view(row)), nextCursor: page.nextCursor };
 	}
 
 	get(principal: Principal, id: string): NodeRolloutView {

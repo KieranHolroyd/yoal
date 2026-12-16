@@ -1,7 +1,8 @@
-import { and, desc, eq, inArray, isNotNull, isNull, lte, ne } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, lt, lte, ne, or } from 'drizzle-orm';
 import { builds, configSnapshots, deployments, environments, nodes, projects, releases } from '@yoal/db';
 import {
 	checkSlug,
+	paginate,
 	contentUrl,
 	parseImageReference,
 	workloadSpecSchema,
@@ -19,6 +20,7 @@ import { resolveImageDigest } from './oci-client.ts';
 import type { PreparedRelease } from './releases.ts';
 import { effectiveRuntime, storedRuntime } from './runtime-tier.ts';
 import { newId, parseJson, shortId } from './util.ts';
+import { pageCursor } from './pagination.ts';
 import type { ParsedConfig } from '@yoal/site-config';
 import type { ProjectRow } from './projects.ts';
 import type { EnvironmentRow } from './environments.ts';
@@ -461,15 +463,41 @@ export class DeploymentService {
 	}
 
 	list(principal: Principal, project: ProjectRow, options: { limit?: number } = {}): DeploymentView[] {
+		return this.page(principal, project, options).deployments;
+	}
+
+	/**
+	 * Newest first, one page at a time (docs/API.md §Pagination, D341). The cursor is the last
+	 * row's `(createdAt, id)`, so a page stays stable while new deployments arrive.
+	 */
+	page(
+		principal: Principal,
+		project: ProjectRow,
+		options: { limit?: number; cursor?: string | null } = {},
+	): { deployments: DeploymentView[]; nextCursor: string | null } {
 		this.ctx.iam.require(principal, 'deployment:read', { type: 'project', id: project.id });
+		const limit = Math.max(1, Math.min(Math.floor(Number(options.limit ?? 50)) || 50, 200));
+		const after = pageCursor('deployments', options.cursor, 2);
 		const rows = this.ctx.db
 			.select()
 			.from(deployments)
-			.where(and(eq(deployments.projectId, project.id), ne(deployments.status, 'deleted')))
-			.orderBy(desc(deployments.createdAt))
-			.limit(Math.min(options.limit ?? 50, 200))
+			.where(
+				and(
+					eq(deployments.projectId, project.id),
+					ne(deployments.status, 'deleted'),
+					after
+						? or(
+								lt(deployments.createdAt, Number(after[0])),
+								and(eq(deployments.createdAt, Number(after[0])), lt(deployments.id, String(after[1]))),
+							)
+						: undefined,
+				),
+			)
+			.orderBy(desc(deployments.createdAt), desc(deployments.id))
+			.limit(limit + 1)
 			.all();
-		return rows.map((row) => this.view(row, project));
+		const page = paginate(rows, limit, 'deployments', (row) => [row.createdAt, row.id]);
+		return { deployments: page.items.map((row) => this.view(row, project)), nextCursor: page.nextCursor };
 	}
 
 	get(principal: Principal, project: ProjectRow, idOrShort: string): DeploymentView {

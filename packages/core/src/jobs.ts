@@ -19,12 +19,14 @@ import {
 	type LogQuery,
 	type LogQueryResult,
 	type Principal,
+	paginate,
 } from '@yoal/contracts';
 import { featureEnabled } from './config.ts';
 import type { CoreContext } from './context.ts';
 import { parseCron } from './cron.ts';
 import { ConflictError, CoreError, NotFoundError, QuotaError, ValidationError } from './errors.ts';
 import type { ProjectRow } from './projects.ts';
+import { pageCursor } from './pagination.ts';
 import { effectiveRuntime } from './runtime-tier.ts';
 import { nextRun, retryDelayMs } from './scheduler.ts';
 import { newId, parseJson } from './util.ts';
@@ -332,26 +334,40 @@ export class JobService {
 
 	/** Newest first; `job` narrows to one job, `oneOff` to runs without one. */
 	runs(principal: Principal, project: ProjectRow, options: { job?: string; oneOff?: boolean; limit?: number } = {}): JobRunView[] {
+		return this.runsPage(principal, project, options).runs;
+	}
+
+	/** `runs` one page at a time; the cursor is the last run's `(created_at, rowid)` (D341). */
+	runsPage(
+		principal: Principal,
+		project: ProjectRow,
+		options: { job?: string; oneOff?: boolean; limit?: number; cursor?: string | null } = {},
+	): { runs: JobRunView[]; nextCursor: string | null } {
 		this.ctx.iam.require(principal, 'project:read', { type: 'project', id: project.id });
-		const limit = Math.max(1, Math.min(Math.floor(options.limit ?? LIST_RUNS_DEFAULT), LIST_RUNS_MAX));
-		let rows: RunRow[];
+		const limit = Math.max(1, Math.min(Math.floor(options.limit ?? LIST_RUNS_DEFAULT) || LIST_RUNS_DEFAULT, LIST_RUNS_MAX));
+		const after = pageCursor('job-runs', options.cursor, 2);
+		const where: string[] = [];
+		const params: Array<string | number> = [];
 		if (options.job) {
 			const job = this.requireJob(principal, project, options.job);
-			rows = this.ctx.sqlite
-				.query<RunRow, [string, number]>('SELECT * FROM job_runs WHERE job_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
-				.all(job.id, limit);
-		} else if (options.oneOff) {
-			rows = this.ctx.sqlite
-				.query<RunRow, [string, string, number]>(
-					'SELECT * FROM job_runs WHERE org_id = ? AND project_id = ? AND job_id IS NULL ORDER BY created_at DESC, rowid DESC LIMIT ?',
-				)
-				.all(principal.orgId, project.id, limit);
+			where.push('job_id = ?');
+			params.push(job.id);
 		} else {
-			rows = this.ctx.sqlite
-				.query<RunRow, [string, string, number]>('SELECT * FROM job_runs WHERE org_id = ? AND project_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
-				.all(principal.orgId, project.id, limit);
+			where.push('org_id = ?', 'project_id = ?');
+			params.push(principal.orgId, project.id);
+			if (options.oneOff) where.push('job_id IS NULL');
 		}
-		return rows.map(runView);
+		if (after) {
+			where.push('(created_at < ? OR (created_at = ? AND rowid < ?))');
+			params.push(Number(after[0]), Number(after[0]), Number(after[1]));
+		}
+		const rows = this.ctx.sqlite
+			.query<RunRow & { _rowid: number }, Array<string | number>>(
+				`SELECT *, rowid AS _rowid FROM job_runs WHERE ${where.join(' AND ')} ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+			)
+			.all(...params, limit + 1);
+		const page = paginate(rows, limit, 'job-runs', (row) => [row.created_at, row._rowid]);
+		return { runs: page.items.map(({ _rowid: _, ...row }) => runView(row as RunRow)), nextCursor: page.nextCursor };
 	}
 
 	getRun(principal: Principal, project: ProjectRow, runId: string): JobRunView {

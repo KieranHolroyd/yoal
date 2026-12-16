@@ -8,6 +8,7 @@ import { contentDomain, platformOrigin } from '#lib/server/config.js';
 import { featureEnabled, reconcilePlatformDomains, startFailoverLoop } from '@yoal/core';
 import { ipInCidr } from '@yoal/contracts';
 import { isAuthenticatedApi, USER_POOL_PUBLIC_API } from '#lib/server/api-auth.js';
+import { finalizeApiResponse, requestIdFor } from '#lib/server/api-envelope.js';
 import { checkCsrf } from '#lib/server/csrf.js';
 import { isSelfUpdateRequest } from '#lib/server/self-update-request.js';
 import { isControlStandby, sqlite } from '#lib/server/db.js';
@@ -312,18 +313,29 @@ export const init: ServerInit = async () => {
  * exceptions are recorded by `handleError` and the REST API's `errorResponse`, and a 5xx answered
  * without one is recorded here as a bare response.
  */
-export const handle: Handle = ({ event, resolve }) =>
-	withErrorContext(event, async () => {
-		try {
-			const response = await handleRequest({ event, resolve });
-			if (response.status >= 500) reportErrorResponse(event, response);
-			return response;
-		} catch (error) {
-			// `resolve` turns load and endpoint errors into responses; only our own hook code lands here.
-			reportRequestError(error, { event });
-			throw error;
-		}
-	});
+export const handle: Handle = ({ event, resolve }) => {
+	// Every response carries `x-request-id`; `/api/v1` errors also carry it in the body (D340).
+	const requestId = requestIdFor(event.request);
+	return withErrorContext(
+		event,
+		async () => {
+			try {
+				const response = await handleRequest({ event, resolve });
+				if (response.status >= 500) reportErrorResponse(event, response);
+				return await finalizeApiResponse(response, {
+					pathname: event.url.pathname,
+					requestId,
+					method: event.request.method,
+				});
+			} catch (error) {
+				// `resolve` turns load and endpoint errors into responses; only our own hook code lands here.
+				reportRequestError(error, { event });
+				throw error;
+			}
+		},
+		requestId,
+	);
+};
 
 /**
  * Unexpected errors in loads, actions and endpoints, recorded with their request. App errors

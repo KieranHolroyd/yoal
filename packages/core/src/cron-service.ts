@@ -40,11 +40,13 @@ import {
 	type Principal,
 	type Role,
 	type ScheduleOverviewItem,
+	paginate,
 } from '@yoal/contracts';
 import { featureEnabled } from './config.ts';
 import type { CoreContext } from './context.ts';
 import { ConflictError, CoreError, ForbiddenError, NotFoundError, QuotaError, ValidationError } from './errors.ts';
 import { isPrivateAddress } from './log-drains.ts';
+import { pageCursor } from './pagination.ts';
 import { buildPrincipal, membershipIn } from './orgs.ts';
 import type { ProjectRow } from './projects.ts';
 import { effectiveRuntime } from './runtime-tier.ts';
@@ -467,17 +469,36 @@ export class CronService {
 
 	/** Newest first. */
 	runs(principal: Principal, name: string, options: { limit?: number; status?: CronRunStatus } = {}): CronRunView[] {
+		return this.runsPage(principal, name, options).runs;
+	}
+
+	/** `runs` one page at a time; the cursor is the last run's `(created_at, rowid)` (D341). */
+	runsPage(
+		principal: Principal,
+		name: string,
+		options: { limit?: number; status?: CronRunStatus; cursor?: string | null } = {},
+	): { runs: CronRunView[]; nextCursor: string | null } {
 		this.ctx.iam.require(principal, 'cron:read', { type: 'org' });
 		const schedule = this.requireSchedule(principal, name);
-		const limit = Math.max(1, Math.min(Math.floor(options.limit ?? LIST_RUNS_DEFAULT), LIST_RUNS_MAX));
-		const rows = options.status
-			? this.ctx.sqlite
-					.query<RunRow, [string, string, number]>('SELECT * FROM cron_runs WHERE schedule_id = ? AND status = ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
-					.all(schedule.id, options.status, limit)
-			: this.ctx.sqlite
-					.query<RunRow, [string, number]>('SELECT * FROM cron_runs WHERE schedule_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
-					.all(schedule.id, limit);
-		return rows.map((row) => this.runView(row));
+		const limit = Math.max(1, Math.min(Math.floor(options.limit ?? LIST_RUNS_DEFAULT) || LIST_RUNS_DEFAULT, LIST_RUNS_MAX));
+		const after = pageCursor('cron-runs', options.cursor, 2);
+		const where = ['schedule_id = ?'];
+		const params: Array<string | number> = [schedule.id];
+		if (options.status) {
+			where.push('status = ?');
+			params.push(options.status);
+		}
+		if (after) {
+			where.push('(created_at < ? OR (created_at = ? AND rowid < ?))');
+			params.push(Number(after[0]), Number(after[0]), Number(after[1]));
+		}
+		const rows = this.ctx.sqlite
+			.query<RunRow & { _rowid: number }, Array<string | number>>(
+				`SELECT *, rowid AS _rowid FROM cron_runs WHERE ${where.join(' AND ')} ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+			)
+			.all(...params, limit + 1);
+		const page = paginate(rows, limit, 'cron-runs', (row) => [row.created_at, row._rowid]);
+		return { runs: page.items.map(({ _rowid: _, ...row }) => this.runView(row as RunRow)), nextCursor: page.nextCursor };
 	}
 
 	getRun(principal: Principal, id: string): CronRunView {

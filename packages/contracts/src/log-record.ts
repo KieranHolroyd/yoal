@@ -217,6 +217,11 @@ export interface LogSearchResult {
 	records: LogRecord[];
 	/** Pass `older` with `order: 'desc'` to page back; `newer` with `order: 'asc'` to page forward. */
 	cursor: { older: string | null; newer: string | null };
+	/**
+	 * The REST API's shared pagination field (docs/API.md §Pagination, D341): `cursor.older` for a
+	 * `desc` read, `cursor.newer` for `asc`. Pass it back as `cursor` with the same `order`.
+	 */
+	nextCursor?: string | null;
 	engine: LogEngine;
 	/** Non-fatal notes for the UI (`index_behind`, `sampled`, `capped`…). */
 	warnings: LogWarning[];
