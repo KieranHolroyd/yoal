@@ -66,6 +66,11 @@ export class Ai extends WorkerEntrypoint {
 		if (!model || typeof model !== 'string') {
 			throw new Error('env.AI.run(model, input) requires a model name.');
 		}
+		if (input !== null && typeof input !== 'object') {
+			throw new TypeError(
+				'env.AI.run(model, input) requires input to be an object, e.g. { messages: [...] } or { prompt }.',
+			);
+		}
 		const baseUrl = normalizeBaseUrl(this.env);
 		const endpoint = selectEndpoint(input, options);
 		const body = buildPayload(model, endpoint, input);
