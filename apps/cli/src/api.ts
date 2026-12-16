@@ -1113,10 +1113,25 @@ export class ApiClient {
 	 * auto-bind a function project's own secrets; organisation-scoped entries are filtered out
 	 * by the caller so an org secret is never exposed to one project.
 	 */
-	async listSecrets(): Promise<{ secrets: SecretView[]; raw: unknown }> {
-		const raw = await this.request('GET', '/api/v1/secrets');
-		const record = asRecord(unwrap(raw)) ?? {};
-		const values = asArray(record.secrets ?? record.items) ?? [];
+	async listSecrets(options: { projectId?: string | null } = {}): Promise<{ secrets: SecretView[]; raw: unknown }> {
+		// `projectId` asks for one scope (null = organisation-wide). Servers before D333 ignore the
+		// query and return everything, so callers still filter by `projectId` themselves.
+		const params = new URLSearchParams();
+		if (options.projectId === null) params.set('scope', 'org');
+		else if (options.projectId !== undefined) params.set('projectId', options.projectId);
+		// List routes may page with `?cursor=` / `nextCursor`; follow every page so callers such as
+		// `secret rm` see every version. The cap only stops a server that never ends the list.
+		const values: unknown[] = [];
+		let raw: unknown;
+		for (let page = 0; page < 100; page++) {
+			const query = params.toString();
+			raw = await this.request('GET', `/api/v1/secrets${query ? `?${query}` : ''}`);
+			const record = asRecord(unwrap(raw)) ?? {};
+			values.push(...(asArray(record.secrets ?? record.items) ?? []));
+			const next = stringValue(record.nextCursor);
+			if (!next || next === params.get('cursor')) break;
+			params.set('cursor', next);
+		}
 		const secrets: SecretView[] = [];
 		for (const value of values) {
 			const secret = asRecord(value);
@@ -1135,6 +1150,39 @@ export class ApiClient {
 			});
 		}
 		return { secrets, raw };
+	}
+
+	/**
+	 * Store a new version of an app secret (D333). `projectId` null is organisation-wide. The value
+	 * is sent once and never returned; the response is the version's metadata.
+	 */
+	async setAppSecret(input: {
+		name: string;
+		value: string;
+		projectId: string | null;
+		type?: 'secret' | 'env';
+	}): Promise<{ secret: SecretView; raw: unknown }> {
+		const raw = await this.request('POST', '/api/v1/secrets', {
+			body: { name: input.name, value: input.value, projectId: input.projectId, ...(input.type ? { type: input.type } : {}) },
+		});
+		const record = asRecord(unwrap(raw)) ?? {};
+		const secret = asRecord(record.secret) ?? record;
+		return {
+			secret: {
+				id: stringValue(secret.id),
+				name: stringValue(secret.name) ?? input.name,
+				type: secret.type === 'env' ? 'env' : secret.type === 'secret' ? 'secret' : input.type,
+				version: numberValue(secret.version),
+				projectId: secret.projectId === undefined ? input.projectId : (stringValue(secret.projectId) ?? null),
+				createdAt: stringValue(secret.createdAt),
+			},
+			raw,
+		};
+	}
+
+	/** Delete one secret version by id. */
+	async deleteAppSecret(id: string): Promise<unknown> {
+		return this.request('DELETE', `/api/v1/secrets/${encodeURIComponent(id)}`);
 	}
 
 	async listDeployments(project: string): Promise<{ deployments: DeploymentView[]; raw: unknown }> {

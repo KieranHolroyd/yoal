@@ -553,7 +553,15 @@ const api: RequestHandler = async (event) => {
 		// --- secrets (metadata only; values never leave the platform) ---------
 		if (segments[0] === 'secrets') {
 			if (segments.length === 1) {
-				if (method === 'GET') return { secrets: core.secrets.list(principal) };
+				if (method === 'GET') {
+					// `?projectId=` lists one project's own secrets (checked on that project, so a
+					// project-scoped role can read it); `?scope=org` lists the organisation's (D333).
+					const query = event.url.searchParams;
+					const projectId = query.get('projectId');
+					if (projectId) return { secrets: core.secrets.list(principal, { projectId }) };
+					if (query.get('scope') === 'org') return { secrets: core.secrets.list(principal, { projectId: null }) };
+					return { secrets: core.secrets.list(principal) };
+				}
 				if (method === 'POST') {
 					const body = (await request.json().catch(() => ({}))) as {
 						name?: string;
