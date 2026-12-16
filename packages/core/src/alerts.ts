@@ -3,6 +3,16 @@ import {
 	alertRuleInputSchema,
 	alertRuleProblem,
 	isLogAlertKind,
+	isUptimeAlertKind,
+	ORG_CHANNEL_PREFIX,
+	recommendedProjectRules,
+	recurringSilenceActive,
+	recurringSilenceNext,
+	UPTIME_CONTROL_LOCATION,
+	type AlertRecommendation,
+	type AlertSilenceRecurrence,
+	type UptimeLocationOption,
+	type UptimeReport,
 	alertSilenceCreateSchema,
 	compareAlert,
 	type AlertChannelInfo,
@@ -44,6 +54,9 @@ import { DATASETS, expandSqlMacros } from './observability-query.ts';
 import { toQueryResult, type ObservabilityService } from './observability.ts';
 import { buildSystemPrincipal } from './iam/system.ts';
 import { LogAlertEvaluator } from './log-alerts.ts';
+import { OrgChannelService } from './alert-channels.ts';
+import { StatusPageService } from './status-pages.ts';
+import { UptimeService } from './uptime.ts';
 import { TELEMETRY_NOT_INSTALLED } from './telemetry.ts';
 import { newId, parseJson } from './util.ts';
 
@@ -72,6 +85,8 @@ export const RULE_ERROR_NOTIFY_MS = 10 * MINUTE_MS;
 export const TELEMETRY_DOWN_NOTIFY_MS = 10 * MINUTE_MS;
 const EVENT_RETENTION_MS = 90 * 86_400_000;
 const SILENCE_RETENTION_MS = 30 * 86_400_000;
+/** `ends_at` of a recurring window with no end (D420): 9999-12-31. */
+export const RECURRING_SILENCE_NO_END = 253_402_300_799_000;
 /** Normal series not returned by the query for this long are forgotten. */
 const STALE_INSTANCE_MS = 86_400_000;
 const NOTIFY_TIMEOUT_MS = 20_000;
@@ -230,7 +245,8 @@ export function seriesFromResult(result: Pick<QueryResult, 'columns' | 'rows'>):
 // --- formatting -------------------------------------------------------------------------------
 
 /** Unit of the value a rule compares, from the builder catalog (`short` for SQL). */
-export function alertValueUnit(spec: Pick<AlertRuleSpec, 'query'>): string {
+export function alertValueUnit(spec: Pick<AlertRuleSpec, 'query'> & { kind?: AlertRuleSpec['kind'] }): string {
+	if (isUptimeAlertKind(spec.kind)) return 'updown';
 	if (spec.query.mode !== 'builder') return 'short';
 	const metric = spec.query.builder.metrics[0];
 	const def = DATASETS[spec.query.builder.dataset as ObservabilityDataset];
@@ -264,6 +280,8 @@ export function formatAlertValue(value: number | null, unit: string): string {
 		}
 		case 'reqps':
 			return `${round(value)} req/s`;
+		case 'updown':
+			return value >= 1 ? 'up' : 'down';
 		default:
 			return round(value);
 	}
@@ -342,6 +360,7 @@ interface SilenceRow {
 	comment: string;
 	created_by: string | null;
 	created_at: number;
+	recurrence_json: string | null;
 }
 
 interface Silence {
@@ -382,7 +401,7 @@ interface OrgNames {
 
 /** One evaluation's series, from a metric query or a log rule. */
 interface RuleObservation {
-	series: Array<{ labels: Record<string, string>; value: number | null; link?: string | null }>;
+	series: Array<{ labels: Record<string, string>; value: number | null; link?: string | null; note?: string | null }>;
 	sql: string;
 	notice?: string;
 	/** Explorer link for the whole rule over the evaluated window (log rules). */
@@ -402,10 +421,22 @@ export class AlertService {
 	#routingCache: SystemAlertRouting | null = null;
 	#logAlerts: LogAlertEvaluator | null = null;
 
+	/** Per-org notification channels (D422). */
+	readonly orgChannels: OrgChannelService;
+	/** Uptime checks: probes, results and reports (D423, D424). */
+	readonly uptime: UptimeService;
+	/** Status pages rendered as static releases (D425, D426). */
+	readonly statusPages: StatusPageService;
+
 	constructor(
 		private readonly ctx: CoreContext,
 		private readonly observability: ObservabilityService,
-	) {}
+	) {
+		this.orgChannels = new OrgChannelService(ctx);
+		this.uptime = new UptimeService(ctx);
+		this.statusPages = new StatusPageService(ctx, this.uptime);
+		this.#registerNotice();
+	}
 
 	/** Built on first use: the Logs Explorer is wired onto the context after this service. */
 	get #logs(): LogAlertEvaluator {
@@ -466,6 +497,11 @@ export class AlertService {
 		return out;
 	}
 
+	/** What a rule may pick: the org's channels (`org:<id>`) and the platform's notifiers. */
+	ruleChannels(orgId: string): AlertChannelInfo[] {
+		return [...this.orgChannels.notifiers(orgId).map((channel) => ({ name: channel.ref, label: `${channel.name} (organisation)` })), ...this.channels()];
+	}
+
 	// --- names ----------------------------------------------------------------------------------
 
 	#orgPrincipal(orgId: string): Principal {
@@ -492,6 +528,10 @@ export class AlertService {
 	#labelNames(labels: Record<string, string>, names: OrgNames): Record<string, string> {
 		const out: Record<string, string> = {};
 		for (const [label, value] of Object.entries(labels)) {
+			if (label === 'location' && (value === UPTIME_CONTROL_LOCATION || value.startsWith('node:'))) {
+				out[label] = value === UPTIME_CONTROL_LOCATION ? 'Control plane' : `node ${this.uptime.locationLabel(value)}`;
+				continue;
+			}
 			const kind = ID_LABELS[label as keyof typeof ID_LABELS];
 			const name = kind ? names[kind].get(value) : undefined;
 			if (name) out[label] = name;
@@ -546,10 +586,19 @@ export class AlertService {
 		return out;
 	}
 
+	/**
+	 * Silences muting now. A recurring window (D420) mutes only during an occurrence; `starts_at` and
+	 * `ends_at` bound its whole series. Evaluated on every rule evaluation, so a window opens and
+	 * closes within one interval of its schedule.
+	 */
 	#activeSilences(orgId: string, now = this.ctx.now()): Silence[] {
 		return this.ctx.sqlite
 			.query<SilenceRow, [string, number, number]>('SELECT * FROM alert_silences WHERE org_id = ? AND starts_at <= ? AND ends_at > ?')
 			.all(orgId, now, now)
+			.filter((row) => {
+				const recurrence = recurrenceOf(row);
+				return recurrence === null || recurringSilenceActive(recurrence, now) !== null;
+			})
 			.map((row) => ({ id: row.id, ruleId: row.rule_id, matchers: parseJson<AlertMatcher[]>(row.matchers_json, []) }));
 	}
 
@@ -672,7 +721,7 @@ export class AlertService {
 		return {
 			telemetryAvailable: available,
 			telemetryError: available ? null : (telemetry?.error?.message ?? TELEMETRY_NOT_INSTALLED),
-			channels: this.channels(),
+			channels: this.ruleChannels(principal.orgId),
 			emailAvailable: Boolean(this.ctx.config.email),
 			canEdit: this.canEdit(principal),
 			canSilence: this.canSilence(principal),
@@ -695,7 +744,10 @@ export class AlertService {
 	#validate(principal: Principal, spec: AlertRuleSpec, previous?: AlertRuleSpec): void {
 		const problem = alertRuleProblem(spec);
 		if (problem) throw new ValidationError(problem.message, [{ path: problem.path.split('.'), message: problem.message }]);
-		if (isLogAlertKind(spec.kind)) {
+		if (isUptimeAlertKind(spec.kind)) {
+			// Probes run as the platform, so the destination is checked, not the caller's telemetry.
+			this.uptime.validate(spec.uptime!);
+		} else if (isLogAlertKind(spec.kind)) {
 			// The author must be able to read what the rule reads; an edit that keeps the query keeps
 			// the rule another owner wrote (like SQL rules below).
 			const unchanged = previous?.kind === spec.kind && JSON.stringify(previous.query) === JSON.stringify(spec.query);
@@ -748,6 +800,7 @@ export class AlertService {
 			previous.kind !== spec.kind ||
 			JSON.stringify(previous.query) !== JSON.stringify(spec.query) ||
 			JSON.stringify(previous.pattern ?? null) !== JSON.stringify(spec.pattern ?? null) ||
+			JSON.stringify(previous.uptime ?? null) !== JSON.stringify(spec.uptime ?? null) ||
 			JSON.stringify(previous.variables) !== JSON.stringify(spec.variables) ||
 			!enabled;
 		const result = this.ctx.sqlite.run(
@@ -823,19 +876,40 @@ export class AlertService {
 			)
 			.all(principal.orgId, options.includeExpired ? now - SILENCE_RETENTION_MS : now);
 		const userNames = this.#userNames(rows.map((row) => row.created_by));
-		return rows.map((row) => ({
-			id: row.id,
-			ruleId: row.rule_id,
-			ruleName: row.rule_name,
-			matchers: parseJson<AlertMatcher[]>(row.matchers_json, []),
-			startsAt: new Date(row.starts_at).toISOString(),
-			endsAt: new Date(row.ends_at).toISOString(),
-			comment: row.comment,
-			createdBy: row.created_by,
-			createdByName: row.created_by ? (userNames.get(row.created_by) ?? null) : null,
-			createdAt: new Date(row.created_at).toISOString(),
-			status: row.ends_at <= now ? 'expired' : row.starts_at > now ? 'pending' : 'active',
-		}));
+		return rows.map((row) => {
+			const recurrence = recurrenceOf(row);
+			const ended = row.ends_at <= now;
+			// A recurring window is active during an occurrence and scheduled between them.
+			const next = recurrence && !ended ? recurringSilenceNext(recurrence, Math.max(now, row.starts_at - 1)) : null;
+			const nextInRange = next && next.startsAt < row.ends_at ? next : null;
+			const status: AlertSilenceView['status'] = ended
+				? 'expired'
+				: recurrence
+					? nextInRange === null
+						? 'expired'
+						: nextInRange.startsAt <= now
+							? 'active'
+							: 'pending'
+					: row.starts_at > now
+						? 'pending'
+						: 'active';
+			return {
+				id: row.id,
+				ruleId: row.rule_id,
+				ruleName: row.rule_name,
+				matchers: parseJson<AlertMatcher[]>(row.matchers_json, []),
+				startsAt: new Date(row.starts_at).toISOString(),
+				endsAt: new Date(row.ends_at).toISOString(),
+				comment: row.comment,
+				createdBy: row.created_by,
+				createdByName: row.created_by ? (userNames.get(row.created_by) ?? null) : null,
+				createdAt: new Date(row.created_at).toISOString(),
+				status,
+				recurrence,
+				nextStartsAt: nextInRange ? new Date(nextInRange.startsAt).toISOString() : null,
+				nextEndsAt: nextInRange ? new Date(Math.min(nextInRange.endsAt, row.ends_at)).toISOString() : null,
+			};
+		});
 	}
 
 	createSilence(principal: Principal, input: AlertSilenceCreateInput): AlertSilenceView {
@@ -846,15 +920,27 @@ export class AlertService {
 		let ruleName: string | null = null;
 		if (value.ruleId) ruleName = this.#ruleRow(principal, value.ruleId).name;
 		const now = this.ctx.now();
+		const recurrence = value.recurrence ?? null;
 		const startsAt = value.startsAt ? Date.parse(value.startsAt) : now;
-		const endsAt = value.endsAt ? Date.parse(value.endsAt) : startsAt + value.durationMinutes! * MINUTE_MS;
+		const endsAt = value.endsAt
+			? Date.parse(value.endsAt)
+			: recurrence
+				? RECURRING_SILENCE_NO_END
+				: startsAt + value.durationMinutes! * MINUTE_MS;
 		if (!(endsAt > startsAt)) throw new ValidationError('A silence must end after it starts.');
 		if (endsAt <= now) throw new ValidationError('That silence would already be over.');
-		if (endsAt - startsAt > 90 * 86_400_000) throw new ValidationError('Silences are limited to 90 days; pause the rule instead.');
+		if (recurrence) {
+			// A schedule that never fires again inside the series would be a silence that does nothing.
+			const next = recurringSilenceNext(recurrence, Math.max(now, startsAt - 1));
+			if (!next || next.startsAt >= endsAt) throw new ValidationError('That schedule has no occurrence before the window ends.', [{ path: ['recurrence', 'schedule'], message: 'Never fires' }]);
+			const following = recurringSilenceNext(recurrence, next.endsAt);
+			if (following && following.startsAt < next.endsAt)
+				throw new ValidationError('Each occurrence must end before the next one starts; shorten the duration.', [{ path: ['recurrence', 'durationMinutes'], message: 'Overlaps the next occurrence' }]);
+		} else if (endsAt - startsAt > 90 * 86_400_000) throw new ValidationError('Silences are limited to 90 days; pause the rule instead, or make it a recurring window.');
 		const id = newId('sil_');
 		this.ctx.sqlite.run(
-			'INSERT INTO alert_silences (id, org_id, rule_id, matchers_json, starts_at, ends_at, comment, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-			[id, principal.orgId, value.ruleId, JSON.stringify(value.matchers), startsAt, endsAt, value.comment, principal.userId, now],
+			'INSERT INTO alert_silences (id, org_id, rule_id, matchers_json, starts_at, ends_at, comment, created_by, created_at, recurrence_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+			[id, principal.orgId, value.ruleId, JSON.stringify(value.matchers), startsAt, endsAt, value.comment, principal.userId, now, recurrence ? JSON.stringify(recurrence) : null],
 		);
 		const scope = `${ruleName ?? 'all alert rules'}${value.matchers.length ? ` where ${value.matchers.map((m) => `${m.label}=${m.value}`).join(', ')}` : ''}`;
 		this.#event({
@@ -862,10 +948,12 @@ export class AlertService {
 			ruleId: value.ruleId,
 			kind: 'silence',
 			severity: 'info',
-			title: `Silenced ${scope}`,
-			detail: `Until ${new Date(endsAt).toISOString()}${value.comment ? `: ${value.comment}` : ''}.`,
+			title: recurrence ? `Maintenance window for ${scope}` : `Silenced ${scope}`,
+			detail: recurrence
+				? `Every "${recurrence.schedule}" (${recurrence.timeZone}) for ${formatDuration(recurrence.durationMinutes * MINUTE_MS)}${endsAt === RECURRING_SILENCE_NO_END ? '' : `, until ${new Date(endsAt).toISOString()}`}${value.comment ? `: ${value.comment}` : ''}.`
+				: `Until ${new Date(endsAt).toISOString()}${value.comment ? `: ${value.comment}` : ''}.`,
 		});
-		this.ctx.audit.record({ principal, action: 'alert_silence.create', resource: 'alert_silence', resourceId: id, args: { ruleId: value.ruleId, endsAt }, result: 'ok' });
+		this.ctx.audit.record({ principal, action: 'alert_silence.create', resource: 'alert_silence', resourceId: id, args: { ruleId: value.ruleId, endsAt, recurrence }, result: 'ok' });
 		return this.listSilences(principal, { includeExpired: true }).find((silence) => silence.id === id)!;
 	}
 
@@ -1152,7 +1240,12 @@ export class AlertService {
 	}
 
 	/** A rule's series now: its metric query, or its log rule through the Logs Explorer. */
-	async #observe(orgId: string, spec: AlertRuleSpec, now: number): Promise<RuleObservation> {
+	async #observe(orgId: string, spec: AlertRuleSpec, now: number, ruleId: string | null = null): Promise<RuleObservation> {
+		if (isUptimeAlertKind(spec.kind)) {
+			// Probes, not a query: one series per location (D423). Only a saved rule's evaluation records.
+			const series = await this.uptime.observe(ruleId, spec, now);
+			return { series, sql: `uptime ${spec.uptime?.method ?? 'GET'} ${spec.uptime?.url ?? ''}`, link: null };
+		}
 		if (isLogAlertKind(spec.kind)) {
 			const observed = await this.#logs.observe(this.#orgPrincipal(orgId), spec, now);
 			return { series: observed.series, sql: observed.query, link: observed.link, ...(observed.notice ? { notice: observed.notice } : {}) };
@@ -1218,11 +1311,14 @@ export class AlertService {
 			const due = this.ctx.sqlite
 				.query<RuleRow, [number]>('SELECT * FROM alert_rules WHERE enabled = 1 AND next_eval_at <= ? ORDER BY next_eval_at')
 				.all(now);
-			if (due.length === 0) return { evaluated: 0, failed: 0, notifications: 0 };
+			if (due.length === 0) {
+				await this.statusPages.publishDue(now).catch((error) => console.error('[alerts] status pages:', (error as Error).message));
+				return { evaluated: 0, failed: 0, notifications: 0 };
+			}
 
 			// Log rules read through the Logs Explorer (SQLite or ClickHouse) and never wait for the
 			// telemetry store; metric rules are skipped, keeping their states, while it is down.
-			const metricDue = due.filter((row) => !isLogAlertKind(this.#spec(row).kind));
+			const metricDue = due.filter((row) => usesTelemetry(this.#spec(row).kind));
 			let telemetryReady = true;
 			if (metricDue.length > 0) {
 				const telemetry = this.ctx.telemetry;
@@ -1230,14 +1326,16 @@ export class AlertService {
 				if (!telemetryReady) await this.#telemetryDown(now, metricDue, telemetry?.error?.message ?? TELEMETRY_NOT_INSTALLED);
 				else await this.#telemetryUp(now);
 			}
-			if (!telemetryReady && metricDue.length === due.length)
+			if (!telemetryReady && metricDue.length === due.length) {
+				await this.statusPages.publishDue(now).catch((error) => console.error('[alerts] status pages:', (error as Error).message));
 				return { evaluated: 0, failed: 0, notifications: 0, skipped: 'telemetry_unavailable' };
+			}
 
 			const report: EvaluationReport = { evaluated: 0, failed: 0, notifications: 0 };
 			if (!telemetryReady) report.skipped = 'telemetry_unavailable';
 			for (const row of due) {
 				const spec = this.#spec(row);
-				if (!telemetryReady && !isLogAlertKind(spec.kind)) continue;
+				if (!telemetryReady && usesTelemetry(spec.kind)) continue;
 				const claimed = this.ctx.sqlite.run('UPDATE alert_rules SET next_eval_at = ? WHERE id = ? AND next_eval_at = ?', [
 					now + spec.intervalSeconds * 1000,
 					row.id,
@@ -1252,6 +1350,7 @@ export class AlertService {
 					await this.#ruleFailed(row, spec, error as Error, now);
 				}
 			}
+			await this.statusPages.publishDue(now).catch((error) => console.error('[alerts] status pages:', (error as Error).message));
 			return report;
 		} finally {
 			this.#running = false;
@@ -1275,9 +1374,10 @@ export class AlertService {
 	}
 
 	async #evaluate(row: RuleRow, spec: AlertRuleSpec, now: number): Promise<number> {
-		const observation = await this.#observe(row.org_id, spec, now);
+		const observation = await this.#observe(row.org_id, spec, now, row.id);
 		const observed = observation.series;
 		const links = new Map(observed.map((series) => [fingerprintOf(series.labels), series.link ?? null]));
+		const notes = new Map(observed.map((series) => [fingerprintOf(series.labels), series.note ?? null]));
 		const existing = new Map((this.#instances([row.id]).get(row.id) ?? []).map((instance) => [instance.fingerprint, instance]));
 		const names = this.#names(row.org_id);
 		const seen = new Set<string>();
@@ -1292,8 +1392,10 @@ export class AlertService {
 		// Series that were there before and are missing now have no data.
 		for (const [fingerprint, previous] of existing) {
 			if (seen.has(fingerprint)) continue;
-			// A deleted project/database/storage instance/broker is gone, not down.
-			const gone = Object.entries(previous.labels).some(([label, value]) => {
+			// A deleted project/database/storage instance/broker is gone, not down; so is an uptime
+			// location removed from the check.
+			const removedLocation = isUptimeAlertKind(spec.kind) && !(spec.uptime?.locations ?? []).includes(previous.labels.location ?? '');
+			const gone = removedLocation || Object.entries(previous.labels).some(([label, value]) => {
 				const kind = ID_LABELS[label as keyof typeof ID_LABELS];
 				return kind !== undefined && value !== '' && !names[kind].has(value);
 			});
@@ -1306,7 +1408,7 @@ export class AlertService {
 		// An ungrouped builder rule with no rows at all is one series without data. (A grouped or
 		// SQL rule with no rows has no series: nothing reported yet is not an outage.)
 		// New-pattern rules have one series per new pattern; none at all is simply nothing new.
-		const ungrouped = spec.kind !== 'log_pattern_new' && spec.query.mode === 'builder' && spec.query.builder.groupBy.length === 0;
+		const ungrouped = spec.kind !== 'log_pattern_new' && !isUptimeAlertKind(spec.kind) && spec.query.mode === 'builder' && spec.query.builder.groupBy.length === 0;
 		if (ungrouped && observed.length === 0 && existing.size === 0 && spec.noData !== 'ok' && spec.noData !== 'keep') {
 			next.push(advanceInstance(newInstance('{}', {}, now), { value: null }, spec, now));
 		}
@@ -1315,11 +1417,13 @@ export class AlertService {
 		const unit = alertValueUnit(spec);
 		const firing: InstanceRecord[] = [];
 		const resolved: InstanceRecord[] = [];
+		let changed = false;
 
 		for (const instance of next) {
 			const before = existing.get(instance.fingerprint);
 			const from = before?.state ?? 'normal';
 			if (from !== instance.state) {
+				changed = true;
 				this.#event({
 					orgId: row.org_id,
 					ruleId: row.id,
@@ -1331,7 +1435,7 @@ export class AlertService {
 					value: instance.value,
 					severity: ALERTING.has(instance.state) ? spec.severity : 'info',
 					title: `${row.name}: ${from} → ${instance.state}`,
-					detail: `${labelText(instance.labels, this.#labelNames(instance.labels, names)) || 'Value'} ${formatAlertValue(instance.value, unit)} (${conditionText(spec, unit)}).`,
+					detail: `${labelText(instance.labels, this.#labelNames(instance.labels, names)) || 'Value'} ${formatAlertValue(instance.value, unit)} (${conditionText(spec, unit)}).${notes.get(instance.fingerprint) ? ` ${notes.get(instance.fingerprint)}.` : ''}`,
 				});
 			}
 			const silenced = silences.some((silence) => matchesSilence(silence, row.id, instance.labels));
@@ -1353,7 +1457,7 @@ export class AlertService {
 
 		let sent = 0;
 		if (firing.length > 0) {
-			await this.#notify(row, spec, firing, 'firing', names, unit, now, { link: observation.link, links });
+			await this.#notify(row, spec, firing, 'firing', names, unit, now, { link: observation.link, links, notes });
 			for (const instance of firing) {
 				instance.notifiedAt = now;
 				instance.notifiedState = instance.state;
@@ -1361,7 +1465,7 @@ export class AlertService {
 			sent++;
 		}
 		if (resolved.length > 0) {
-			await this.#notify(row, spec, resolved, 'resolved', names, unit, now, { link: observation.link, links });
+			await this.#notify(row, spec, resolved, 'resolved', names, unit, now, { link: observation.link, links, notes });
 			sent++;
 		}
 
@@ -1400,6 +1504,8 @@ export class AlertService {
 				this.#event({ orgId: row.org_id, ruleId: row.id, kind: 'error', severity: 'info', title: `${row.name}: evaluating again`, detail: 'The rule’s query succeeded.' });
 		});
 		write();
+		// Status pages show these states; a change re-renders the org's pages (D425).
+		if (changed) this.statusPages.markDirty(row.org_id);
 		return sent;
 	}
 
@@ -1418,7 +1524,7 @@ export class AlertService {
 				severity: 'warning',
 				url: this.url(row.id),
 			};
-			const delivery = await this.#deliver(alert, spec);
+			const delivery = await this.#deliver(row.org_id, alert, spec);
 			this.#event({ orgId: row.org_id, ruleId: row.id, kind: 'notification', severity: 'warning', title: alert.title, detail: alert.detail, delivery });
 		}
 		this.ctx.sqlite.run('UPDATE alert_rules SET health = ?, last_error = ?, error_since = ?, error_notified = ?, last_evaluated_at = ? WHERE id = ?', [
@@ -1486,7 +1592,7 @@ export class AlertService {
 		names: OrgNames,
 		unit: string,
 		now: number,
-		logs: { link: string | null; links: Map<string, string | null> } = { link: null, links: new Map() },
+		logs: { link: string | null; links: Map<string, string | null>; notes?: Map<string, string | null> } = { link: null, links: new Map() },
 	): Promise<void> {
 		const describe = (instance: InstanceRecord) => labelText(instance.labels, this.#labelNames(instance.labels, names));
 		const single = instances.length === 1 ? instances[0]! : null;
@@ -1504,14 +1610,19 @@ export class AlertService {
 				return `- ${who}: back to normal${at}${instance.notifiedAt ? ` after ${formatDuration(now - lasted)}` : ''}`;
 			}
 			if (instance.state === 'nodata') return `- ${who}: no data for ${formatDuration(now - (instance.activeSince ?? instance.stateSince))}`;
-			return `- ${who}: ${formatAlertValue(instance.value, unit)} for ${formatDuration(now - (instance.activeSince ?? instance.stateSince))}`;
+			const note = logs.notes?.get(instance.fingerprint);
+			return `- ${who}: ${formatAlertValue(instance.value, unit)} for ${formatDuration(now - (instance.activeSince ?? instance.stateSince))}${note ? ` (${note})` : ''}`;
 		});
 		if (instances.length > MAX_LISTED_SERIES) lines.push(`- …and ${instances.length - MAX_LISTED_SERIES} more`);
 		// Log rules link to the Explorer with the rule's query, scopes and the evaluated window
 		// (docs/LOGS.md §9.1); one series links to its own narrowed view.
 		const logsUrl = (single ? logs.links.get(single.fingerprint) : null) ?? logs.link;
 		const detail = [
-			status === 'resolved' ? `${row.name} has resolved.` : `${row.name}: ${conditionText(spec, unit)} over the last ${formatDuration(spec.windowSeconds * 1000)}.`,
+			status === 'resolved'
+				? `${row.name} has resolved.`
+				: isUptimeAlertKind(spec.kind)
+					? `${row.name}: ${spec.uptime?.method ?? 'GET'} ${spec.uptime?.url ?? ''} is failing.`
+					: `${row.name}: ${conditionText(spec, unit)} over the last ${formatDuration(spec.windowSeconds * 1000)}.`,
 			...lines,
 			...(status === 'firing' && spec.runbook.trim() ? ['', `Runbook: ${spec.runbook.trim()}`] : []),
 			...(logsUrl ? ['', `Logs: ${logsUrl}`] : []),
@@ -1527,7 +1638,7 @@ export class AlertService {
 			url: this.url(row.id),
 			...(single ? { labels: single.labels } : {}),
 		};
-		const delivery = await this.#deliver(alert, spec);
+		const delivery = await this.#deliver(row.org_id, alert, spec);
 		this.ctx.events.emitAlert(row.org_id, row.id, status, {
 			ruleId: row.id,
 			rule: row.name,
@@ -1554,10 +1665,23 @@ export class AlertService {
 		});
 	}
 
-	/** Route to the rule's channels (all notifiers when none are picked) plus its own emails. */
-	async #deliver(alert: AlertMessage, spec: Pick<AlertRuleSpec, 'channels' | 'emails'>): Promise<Record<string, string>> {
-		const notifiers = spec.channels.length ? this.ctx.notifiers.filter((notifier) => spec.channels.includes(notifier.name)) : [...this.ctx.notifiers];
+	/**
+	 * Route to the rule's channels plus its own emails. Picked channels are platform notifier names
+	 * or org channel refs (`org:<id>`, D422). None picked: the org's enabled channels, or every
+	 * platform notifier when the org has none.
+	 */
+	async #deliver(orgId: string, alert: AlertMessage, spec: Pick<AlertRuleSpec, 'channels' | 'emails'>): Promise<Record<string, string>> {
+		const org = this.orgChannels.notifiers(orgId);
+		const notifiers = spec.channels.length
+			? [
+					...org.filter((channel) => spec.channels.includes(channel.ref)).map((channel) => channel.notifier),
+					...this.ctx.notifiers.filter((notifier) => spec.channels.includes(notifier.name)),
+				]
+			: org.length
+				? org.map((channel) => channel.notifier)
+				: [...this.ctx.notifiers];
 		const delivery = await this.#send(notifiers, alert);
+		if (org.length) this.orgChannels.recordUse(orgId, delivery);
 		const transport = this.ctx.config.email;
 		for (const to of spec.emails) {
 			if (!transport) {
@@ -1568,7 +1692,9 @@ export class AlertService {
 				transport.send({ to, subject: `[Yoal ${alert.status === 'resolved' ? 'resolved' : alert.severity}] ${alert.title}`, text: alert.detail, tags: { yoal: 'alert' } }),
 			);
 		}
-		const missing = spec.channels.filter((name) => !this.ctx.notifiers.some((notifier) => notifier.name === name));
+		const missing = spec.channels.filter(
+			(name) => !this.ctx.notifiers.some((notifier) => notifier.name === name) && !(name.startsWith(ORG_CHANNEL_PREFIX) && org.some((channel) => channel.ref === name)),
+		);
 		for (const name of missing) delivery[name] = 'not configured';
 		if (Object.keys(delivery).length === 0) delivery.none = 'no notification channel is configured';
 		return delivery;
@@ -1596,7 +1722,7 @@ export class AlertService {
 			severity: 'info',
 			url: this.url(row.id),
 		};
-		const delivery = await this.#deliver(alert, spec);
+		const delivery = await this.#deliver(row.org_id, alert, spec);
 		this.#event({ orgId: row.org_id, ruleId: row.id, kind: 'notification', severity: 'info', title: alert.title, detail: 'Test notification.', delivery });
 		return delivery;
 	}
@@ -1607,7 +1733,136 @@ export class AlertService {
 		this.ctx.sqlite.run('DELETE FROM alert_events WHERE at < ?', [now - EVENT_RETENTION_MS]);
 		this.ctx.sqlite.run('DELETE FROM alert_silences WHERE ends_at < ?', [now - SILENCE_RETENTION_MS]);
 		this.ctx.sqlite.run('DELETE FROM alert_instances WHERE rule_id NOT IN (SELECT id FROM alert_rules)');
+		this.uptime.prune(now);
 	}
+
+	// --- uptime (D423) ---------------------------------------------------------------------------
+
+	uptimeLocations(principal: Principal): UptimeLocationOption[] {
+		this.#requireRead(principal);
+		return this.uptime.locationOptions();
+	}
+
+	/** An uptime rule's results: per-location state, recent points, daily bars and percentages. */
+	uptimeReport(principal: Principal, ruleId: string, hours = 24): UptimeReport {
+		this.#requireRead(principal);
+		const row = this.#ruleRow(principal, ruleId);
+		const spec = this.#spec(row);
+		if (!isUptimeAlertKind(spec.kind)) throw new ValidationError('That rule is not an uptime check.');
+		return this.uptime.report({ id: row.id, spec }, hours, this.ctx.now());
+	}
+
+	// --- recommended alerts (D421) -------------------------------------------------------------
+
+	/**
+	 * Projects that have gone live (a production deployment) and have no answer yet: no
+	 * recommendation row and no rule of the org already scoped to them. Only people who can create
+	 * rules are offered them; nothing is ever created without a request.
+	 */
+	recommendations(principal: Principal, projectRef?: string): AlertRecommendation[] {
+		this.#requireRead(principal);
+		if (!this.canEdit(principal)) return [];
+		const projects = this.ctx.sqlite
+			.query<{ id: string; slug: string; name: string }, [string]>(
+				`SELECT p.id, p.slug, p.name FROM projects p
+				WHERE p.org_id = ? AND p.deleted_at IS NULL AND p.production_deployment_id IS NOT NULL
+				AND NOT EXISTS (SELECT 1 FROM alert_recommendations r WHERE r.org_id = p.org_id AND r.project_id = p.id)
+				AND NOT EXISTS (SELECT 1 FROM status_pages s WHERE s.project_id = p.id)
+				ORDER BY p.created_at DESC`,
+			)
+			.all(principal.orgId)
+			.filter((project) => projectRef === undefined || project.id === projectRef || project.slug === projectRef);
+		if (projects.length === 0) return [];
+		const scoped = this.ctx.sqlite.query<{ spec_json: string }, [string]>('SELECT spec_json FROM alert_rules WHERE org_id = ?').all(principal.orgId);
+		return projects
+			.filter((project) => !scoped.some((rule) => rule.spec_json.includes(`"${project.id}"`)))
+			.map((project) => ({
+				projectId: project.id,
+				projectSlug: project.slug,
+				projectName: project.name,
+				rules: recommendedProjectRules(project).map(({ template, rule }) => ({ template, name: rule.name, description: rule.description ?? '' })),
+			}));
+	}
+
+	#recommendationProject(principal: Principal, ref: string): { id: string; slug: string; name: string } {
+		const project = this.ctx.sqlite
+			.query<{ id: string; slug: string; name: string }, [string, string, string]>('SELECT id, slug, name FROM projects WHERE org_id = ? AND (id = ? OR slug = ?) AND deleted_at IS NULL')
+			.get(principal.orgId, ref, ref);
+		if (!project) throw new NotFoundError('Project');
+		this.ctx.iam.require(principal, 'project:read', { type: 'project', id: project.id });
+		return project;
+	}
+
+	/** Create the three recommended rules for a project, on request. */
+	enableRecommended(principal: Principal, projectRef: string): AlertRuleView[] {
+		this.#requireEdit(principal);
+		const project = this.#recommendationProject(principal, projectRef);
+		const created = recommendedProjectRules(project).map(({ rule }) => this.createRule(principal, rule));
+		this.#answerRecommendation(principal, project.id, 'enabled');
+		return created;
+	}
+
+	/** Hide the offer for a project (it does not come back). */
+	dismissRecommendation(principal: Principal, projectRef: string): void {
+		this.#requireEdit(principal);
+		const project = this.#recommendationProject(principal, projectRef);
+		this.#answerRecommendation(principal, project.id, 'dismissed');
+	}
+
+	#answerRecommendation(principal: Principal, projectId: string, state: 'enabled' | 'dismissed'): void {
+		this.ctx.sqlite.run(
+			`INSERT INTO alert_recommendations (org_id, project_id, state, decided_by, decided_at) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT(org_id, project_id) DO UPDATE SET state = excluded.state, decided_by = excluded.decided_by, decided_at = excluded.decided_at`,
+			[principal.orgId, projectId, state, principal.userId, this.ctx.now()],
+		);
+		this.ctx.audit.record({ principal, action: `alert_recommendation.${state === 'enabled' ? 'enable' : 'dismiss'}`, resource: 'project', resourceId: projectId, args: {}, result: 'ok' });
+		try {
+			this.ctx.inbox?.notices.changed(principal.orgId);
+		} catch {
+			// The bell recomputes on its next read anyway.
+		}
+	}
+
+	/** The bell offers the recommendation too (inbox only, never a banner). */
+	#registerNotice(): void {
+		try {
+			this.ctx.inbox?.notices.register('alerts-recommended', (principal) => {
+				let offers: AlertRecommendation[];
+				try {
+					offers = this.recommendations(principal);
+				} catch {
+					return null;
+				}
+				if (offers.length === 0) return null;
+				const first = offers[0]!;
+				return {
+					id: 'alerts-recommended',
+					severity: 'info',
+					title: offers.length === 1 ? `Turn on recommended alerts for ${first.projectName}` : `Turn on recommended alerts for ${offers.length} projects`,
+					body: 'Get told when a site returns 5xx errors, slows down or stops receiving traffic. Three rules, one click; nothing is created until you choose.',
+					href: '/alerts?tab=rules',
+					actionLabel: 'Review',
+					presentation: 'inbox',
+					hideOn: ['/alerts'],
+					dismissible: true,
+					version: offers.map((offer) => offer.projectId).join(','),
+					count: offers.length,
+				};
+			});
+		} catch (error) {
+			console.error('[alerts] could not register the recommendation notice:', (error as Error).message);
+		}
+	}
+}
+
+/** Uptime and log rules evaluate without the telemetry store. */
+function usesTelemetry(kind: AlertRuleSpec['kind']): boolean {
+	return !isLogAlertKind(kind) && !isUptimeAlertKind(kind);
+}
+
+function recurrenceOf(row: Pick<SilenceRow, 'recurrence_json'>): AlertSilenceRecurrence | null {
+	if (!row.recurrence_json) return null;
+	return parseJson<AlertSilenceRecurrence | null>(row.recurrence_json, null);
 }
 
 async function withTimeout(promise: Promise<unknown>): Promise<string> {
@@ -1639,5 +1894,6 @@ export function labelText(labels: Record<string, string>, names: Record<string, 
 }
 
 function conditionText(spec: Pick<AlertRuleSpec, 'condition'>, unit: string): string {
+	if (unit === 'updown') return 'alert when the check fails';
 	return `alert when ${alertOperatorSymbols[spec.condition.op]} ${formatAlertValue(spec.condition.threshold, unit)}`;
 }

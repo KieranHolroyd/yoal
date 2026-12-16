@@ -39,6 +39,7 @@
 	import { ruleActions } from '../../_lib/rule-actions.js';
 	import RuleChart from '../../_lib/RuleChart.svelte';
 	import RuleEditor from '../../_lib/RuleEditor.svelte';
+	import UptimePanel from '../../_lib/UptimePanel.svelte';
 	import RuleMenuItems from '../../_lib/RuleMenuItems.svelte';
 	import {
 		NO_DATA_MODES,
@@ -193,7 +194,9 @@
 				<div class="flex flex-wrap items-center gap-2">
 					<StateBadge state={rule.state} paused={!rule.enabled} />
 					<SeverityBadge severity={rule.severity} />
-					{#if rule.health === 'error'}<Badge variant="danger">Query failing</Badge>{/if}
+					{#if rule.health === 'error'}<Badge variant="danger"
+							>{rule.kind === 'uptime' ? 'Check failing' : 'Query failing'}</Badge
+						>{/if}
 					<span class="font-mono text-xs text-muted-foreground"
 						>{querySummary(rule, schema?.datasets)}</span
 					>
@@ -231,23 +234,28 @@
 			>
 		{/if}
 
-		<!-- A new-pattern rule has no single value over time to chart; its series are the patterns. -->
-		<Card.Root class={rule.kind === 'log_pattern_new' ? 'hidden' : ''}>
-			<Card.Header>
-				<Card.Title class="flex items-center gap-2 text-sm"
-					><ActivityIcon class="size-4 text-brand" />Last 6 hours</Card.Title
-				>
-				<Card.Description
-					>The dashed red line is the threshold. The rule reads a {durationText(rule.windowSeconds)} window
-					each time, so the chart’s buckets can differ from what it compares.</Card.Description
-				>
-			</Card.Header>
-			<Card.Content>
-				{#key `${rule.id}:${rule.version}`}
-					<RuleChart {rule} {schema} />
-				{/key}
-			</Card.Content>
-		</Card.Root>
+		{#if rule.kind === 'uptime'}
+			<UptimePanel ruleId={rule.id} />
+		{:else}
+			<!-- A new-pattern rule has no single value over time to chart; its series are the patterns. -->
+			<Card.Root class={rule.kind === 'log_pattern_new' ? 'hidden' : ''}>
+				<Card.Header>
+					<Card.Title class="flex items-center gap-2 text-sm"
+						><ActivityIcon class="size-4 text-brand" />Last 6 hours</Card.Title
+					>
+					<Card.Description
+						>The dashed red line is the threshold. The rule reads a {durationText(
+							rule.windowSeconds
+						)} window each time, so the chart’s buckets can differ from what it compares.</Card.Description
+					>
+				</Card.Header>
+				<Card.Content>
+					{#key `${rule.id}:${rule.version}`}
+						<RuleChart {rule} {schema} />
+					{/key}
+				</Card.Content>
+			</Card.Root>
+		{/if}
 
 		<div class="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
 			<section class="min-w-0 space-y-3" aria-labelledby="series-heading">

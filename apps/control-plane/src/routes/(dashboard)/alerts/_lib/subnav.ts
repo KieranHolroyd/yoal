@@ -4,14 +4,24 @@ import BellOffIcon from '@lucide/svelte/icons/bell-off';
 import BellRingIcon from '@lucide/svelte/icons/bell-ring';
 import HistoryIcon from '@lucide/svelte/icons/history';
 import ListChecksIcon from '@lucide/svelte/icons/list-checks';
+import RadioTowerIcon from '@lucide/svelte/icons/radio-tower';
 import SendIcon from '@lucide/svelte/icons/send';
 import ServerCogIcon from '@lucide/svelte/icons/server-cog';
 import TargetIcon from '@lucide/svelte/icons/target';
 import type { Subnav, RouteUrl } from '#lib/nav/subnav.js';
 
-export const ALERT_TABS = ['active', 'rules', 'silences', 'history', 'system', 'channels'] as const;
+export const ALERT_TABS = [
+	'active',
+	'rules',
+	'silences',
+	'history',
+	'channels',
+	'status',
+	'system'
+] as const;
 export type AlertTab = (typeof ALERT_TABS)[number];
-export const ADMIN_ALERT_TABS = new Set<AlertTab>(['system', 'channels']);
+/** Channels is open to every member since org channels (D422); only System alerts is admin-only. */
+export const ADMIN_ALERT_TABS = new Set<AlertTab>(['system']);
 
 export const ALERTS_SUBNAV_KEY = 'alerts';
 
@@ -23,7 +33,7 @@ export function readAlertTab(value: string | null, platformAdmin: boolean): Aler
 
 /** Who is looking at the pane: each flag adds entries to its Platform group. */
 export interface AlertsViewer {
-	/** May manage nodes: sees System alerts and Channels. */
+	/** May manage nodes: sees System alerts (and the platform's channels under Channels). */
 	platformAdmin: boolean;
 	/** A platform admin who also owns the organisation (`can.configurePlatform`): sees SLOs. */
 	slos: boolean;
@@ -43,10 +53,7 @@ export function alertsSubnav(viewer: AlertsViewer, url: RouteUrl, on: AlertsPage
 	const href = (tab: AlertTab) => (tab === 'active' ? base : `${base}?tab=${tab}`);
 	const platform = [
 		...(platformAdmin
-			? [
-					{ id: 'system', label: 'System alerts', icon: ServerCogIcon, href: href('system') },
-					{ id: 'channels', label: 'Channels', icon: SendIcon, href: href('channels') }
-				]
+			? [{ id: 'system', label: 'System alerts', icon: ServerCogIcon, href: href('system') }]
 			: []),
 		...(viewer.slos
 			? [
@@ -79,7 +86,9 @@ export function alertsSubnav(viewer: AlertsViewer, url: RouteUrl, on: AlertsPage
 					{ id: 'active', label: 'Active', icon: BellRingIcon, href: href('active') },
 					{ id: 'rules', label: 'Rules', icon: ListChecksIcon, href: href('rules') },
 					{ id: 'silences', label: 'Silences', icon: BellOffIcon, href: href('silences') },
-					{ id: 'history', label: 'History', icon: HistoryIcon, href: href('history') }
+					{ id: 'history', label: 'History', icon: HistoryIcon, href: href('history') },
+					{ id: 'channels', label: 'Channels', icon: SendIcon, href: href('channels') },
+					{ id: 'status', label: 'Status pages', icon: RadioTowerIcon, href: href('status') }
 				]
 			},
 			...(platform.length > 0 ? [{ id: 'platform', label: 'Platform', items: platform }] : [])

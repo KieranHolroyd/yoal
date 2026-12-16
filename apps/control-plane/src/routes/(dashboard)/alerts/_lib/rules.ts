@@ -175,9 +175,18 @@ export function metricText(query: PanelQuery, datasets?: DatasetInfo[]): string 
 
 /** `Traffic · Error rate by host · > 5%`: dataset · metric · condition. */
 export function querySummary(
-	rule: Pick<AlertRuleSpec, 'query' | 'condition'> & { kind?: AlertRuleKind },
+	rule: Pick<AlertRuleSpec, 'query' | 'condition'> & {
+		kind?: AlertRuleKind;
+		uptime?: AlertRuleSpec['uptime'];
+	},
 	datasets?: DatasetInfo[]
 ): string {
+	if (rule.kind === 'uptime') {
+		const check = rule.uptime;
+		if (!check) return 'Uptime check';
+		const where = check.locations?.length ?? 1;
+		return `Uptime · ${check.method ?? 'GET'} ${check.url} · ${where} location${where === 1 ? '' : 's'}`;
+	}
 	const unit = valueUnit(rule.query, datasets);
 	const condition = conditionText(rule.condition, unit);
 	const logs = logsBuilderOf(rule.query);
@@ -416,6 +425,11 @@ export const RULE_KINDS: Array<{ value: AlertRuleKind; label: string; help: stri
 		value: 'log_pattern_new',
 		label: 'New log pattern',
 		help: 'A message pattern never seen before in the scope appears. Needs ClickHouse.'
+	},
+	{
+		value: 'uptime',
+		label: 'Uptime check',
+		help: 'Requests a URL on a schedule from the control plane or your nodes; fires when it fails.'
 	}
 ];
 

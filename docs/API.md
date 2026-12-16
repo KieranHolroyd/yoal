@@ -647,6 +647,8 @@ listen port and peer list); an external/BYO join omits both and keeps `publicAdd
   expired presigned release URLs are reissued. The token is checked before the wait.
 - `POST /api/agent/heartbeat` — stats + actual state version every ~10 s, plus `storage` (what `yoal-storage.service` last applied) and, on a managed overlay node, `wireguard` peer health (public keys, endpoints, handshake times and byte counters).
 - `GET /api/agent/drill` — `{ drill: { id, endsAt } | null }`; the only call a node makes while dark for an offline drill (D235), to see a cancel. Not a heartbeat: it never marks the node online.
+- `GET /api/agent/uptime` — the uptime checks this node probes (D424): `{ checks: [{ ruleId, url, method, expectedStatus, bodyContains, timeoutSeconds, intervalSeconds }] }`, the checks whose locations include `node:<this node>`. Agents that advertise `uptime-probe` poll it every minute; on a 404 (a control plane without this route) they ask again in 10 minutes.
+- `POST /api/agent/uptime` — `{ results: [{ ruleId, at (epoch ms), ok, status, latencyMs, error }] }`, up to 500 → `{ accepted }`; results for checks the node was not given are dropped, and timestamps more than five minutes off are clamped.
 - `GET /api/agent/storage` — `{ dataDir, buildDir }` for the node's root `yoal-storage.service`, which re-reads the paths here instead of trusting the agent (D48).
 - `POST /api/agent/telemetry` — pre-aggregated 1-minute access buckets (never raw requests), plus
   `databases` / `databaseSnapshots` and `objectStorage` / `objectStorageBuckets` samples. Database
@@ -729,12 +731,28 @@ admin (or a platform admin); acknowledging and silencing also allow deployers.
 | POST | `/alerts/rules/:id/ack` | owner/admin/deployer | `{ fingerprint, acknowledged? }`: stop repeats until the series resolves |
 | POST | `/alerts/preview` | `metrics:read` | `{ rule?, ruleId? }` → `AlertPreview`: series, values and which breach now; saves nothing |
 | GET | `/alerts/silences?expired=1` | `metrics:read` | Active and upcoming silences (plus the last 30 days' expired) |
-| POST | `/alerts/silences` | owner/admin/deployer | `{ ruleId?, matchers?, startsAt?, endsAt? \| durationMinutes, comment? }` → 201 |
+| POST | `/alerts/silences` | owner/admin/deployer | `{ ruleId?, matchers?, startsAt?, endsAt? \| durationMinutes, comment?, recurrence? }` → 201. `recurrence: { schedule, durationMinutes, timeZone? }` makes a recurring maintenance window (D420); views carry `recurrence`, `nextStartsAt`, `nextEndsAt` |
 | DELETE | `/alerts/silences/:id` | owner/admin/deployer | End a silence now |
 | GET | `/alerts/system` | platform admin | Built-in alert kinds with on/off, channels, thresholds, last fired; channel status |
 | PUT | `/alerts/system` | platform owner | `{ routing?: { <kind>: { enabled, channels } }, policies?: { diskAlertPercent?, … } }` |
 | POST | `/alerts/channels/test` | platform owner | `{ channel? }`: test one channel or all → `{ delivery }` |
 | GET | `/alerts/history?rule=&kind=&before=&limit=` | `metrics:read` | Events newest first: `state`, `notification` (with per-channel `delivery`), `error`, `ack`, `silence`, and `system` (platform admins) |
+| GET | `/alerts/rules/:id/uptime?hours=` | `metrics:read` | Uptime rules (D423): `{ report }` with each location's last result, raw points over `hours` (max 14 days), 90 daily rollups and uptime % for 24 h/7/30/90 days |
+| GET | `/alerts/uptime/locations` | `metrics:read` | `{ locations }`: `control` and every node, with `available: false` for nodes without the `uptime-probe` capability |
+| GET | `/alerts/channels/org` | `metrics:read` | The org's channels (D422) with masked targets, the platform channel names used as fallback, and `canEdit` |
+| POST | `/alerts/channels/org` | owner/admin | `{ name, enabled?, config: { kind: slack\|discord\|webhook\|email\|ntfy, … } }` → 201 `{ channel }`. Private and non-https URLs → 422; at most 20 |
+| PATCH | `/alerts/channels/org/:id` | owner/admin | `{ name?, enabled?, config? }`; a config without `secret`/`token` keeps the stored one |
+| DELETE | `/alerts/channels/org/:id` | owner/admin | Delete the channel |
+| POST | `/alerts/channels/org/:id/test` | owner/admin | Send a test → `{ delivery: { 'org:<id>': 'ok' \| error } }` |
+| GET | `/alerts/recommendations?project=` | `metrics:read` | Projects offered the recommended rules (D421); empty for callers who cannot create rules |
+| POST | `/alerts/recommendations` | owner/admin | `{ project, action: enable \| dismiss }`; `enable` → 201 `{ rules }` (three rules) |
+| GET | `/alerts/status-pages` | `metrics:read` | `{ pages, sources }`: status pages (D425) with live component states, incidents, 90-day bars and address; `sources` lists the uptime rules and projects a component can show |
+| POST | `/alerts/status-pages` | owner/admin + `project:create` | `{ slug, title, description?, visibility?, components? }` → 201 `{ page }`; creates the static project `status-<slug>` and publishes |
+| GET | `/alerts/status-pages/:id` | `metrics:read` | One page |
+| PATCH | `/alerts/status-pages/:id` | owner/admin | `{ title?, description?, visibility?, components? }`; republishes when the rendered page changes |
+| DELETE | `/alerts/status-pages/:id` | owner/admin | Stops publishing; the project and its last release stay |
+| POST | `/alerts/status-pages/:id/publish` | owner/admin | Re-render and deploy now → `{ page }` (with `publishError` on failure) |
+| GET | `/alerts/status-pages/:id/preview` | `metrics:read` | The rendered HTML, served with a strict CSP |
 
 ## Logs Explorer
 

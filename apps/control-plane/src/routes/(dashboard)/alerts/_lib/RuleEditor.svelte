@@ -12,7 +12,10 @@
 		alertRuleProblem,
 		builderLogsOf,
 		isLogAlertKind,
+		isUptimeAlertKind,
 		logAlertQuery,
+		uptimeAlertQuery,
+		UPTIME_CONTROL_LOCATION,
 		logsBuilderOf,
 		alertSeverities,
 		type AlertOperator,
@@ -50,6 +53,7 @@
 	import DurationField from './DurationField.svelte';
 	import Labels from './Labels.svelte';
 	import LogRuleFields from './LogRuleFields.svelte';
+	import UptimeRuleFields from './UptimeRuleFields.svelte';
 	import {
 		DEFAULT_RULE,
 		NO_DATA_MODES,
@@ -103,6 +107,7 @@
 	);
 
 	const logKind = $derived(isLogAlertKind(spec.kind));
+	const uptimeKind = $derived(isUptimeAlertKind(spec.kind));
 	const logBuilder = $derived(logsBuilderOf(spec.query));
 
 	/**
@@ -111,7 +116,28 @@
 	 */
 	function setKind(kind: AlertRuleKind) {
 		if (kind === spec.kind) return;
-		if (isLogAlertKind(kind)) {
+		if (isUptimeAlertKind(spec.kind)) {
+			// Leaving uptime: back to a telemetry rule with an ordinary threshold.
+			delete spec.uptime;
+			spec.condition = { op: 'gt', threshold: 0 };
+			thresholdText = '0';
+		}
+		if (isUptimeAlertKind(kind)) {
+			if (spec.query.mode === 'builder' && !logBuilder) lastBuilder = spec.query.builder;
+			spec.query = uptimeAlertQuery();
+			spec.uptime ??= {
+				url: 'https://',
+				method: 'GET',
+				expectedStatus: [],
+				bodyContains: '',
+				timeoutSeconds: 10,
+				locations: [UPTIME_CONTROL_LOCATION]
+			};
+			spec.condition = { op: 'lt', threshold: 1 };
+			thresholdText = '1';
+			if (spec.intervalSeconds > 300) spec.intervalSeconds = 60;
+			delete spec.pattern;
+		} else if (isLogAlertKind(kind)) {
 			if (spec.query.mode === 'builder' && !logBuilder) lastBuilder = spec.query.builder;
 			if (!logBuilder) spec.query = logAlertQuery();
 			if (kind === 'log_pattern_new') {
@@ -194,6 +220,7 @@
 		'severity',
 		'kind',
 		'pattern',
+		'uptime',
 		'query',
 		'condition',
 		'windowSeconds',
@@ -437,9 +464,11 @@
 
 			<Card.Root>
 				<Card.Header>
-					<Card.Title>Query and condition</Card.Title>
+					<Card.Title>{uptimeKind ? 'Check' : 'Query and condition'}</Card.Title>
 					<Card.Description
-						>One number per series, read over a trailing window and compared with a threshold.</Card.Description
+						>{uptimeKind
+							? 'An HTTP request on a schedule, from each location you pick.'
+							: 'One number per series, read over a trailing window and compared with a threshold.'}</Card.Description
 					>
 				</Card.Header>
 				<Card.Content class="grid gap-5">
@@ -466,7 +495,13 @@
 						{#if errorFor('kind')}<p class="text-xs text-destructive">{errorFor('kind')}</p>{/if}
 					</fieldset>
 
-					{#if spec.kind !== 'metric' && logBuilder}
+					{#if uptimeKind && spec.uptime}
+						<UptimeRuleFields
+							check={spec.uptime}
+							{errorFor}
+							onchange={(next) => (spec.uptime = next)}
+						/>
+					{:else if spec.kind !== 'metric' && logBuilder}
 						<LogRuleFields
 							kind={spec.kind}
 							builder={logBuilder}
@@ -506,8 +541,8 @@
 						</div>
 					{/if}
 
-					{#if logKind}
-						<!-- The log fields above are the query. -->
+					{#if logKind || uptimeKind}
+						<!-- The log or uptime fields above are the query. -->
 					{:else if spec.query.mode === 'builder'}
 						<AlertQueryBuilder
 							builder={spec.query.builder}
@@ -583,54 +618,61 @@
 						</div>
 					{/if}
 
-					<fieldset class="space-y-2 border-t pt-4">
-						<legend class="sr-only">Condition</legend>
-						<div class="flex flex-wrap items-center gap-2 text-sm">
-							<span
-								>{spec.kind === 'log_pattern_new'
-									? 'Alert when a new pattern’s line count'
-									: spec.kind === 'log_count'
-										? 'Alert when the line count'
-										: 'Alert when the value'}</span
-							>
-							<NativeSelect.Root bind:value={spec.condition.op} aria-label="Operator">
-								{#each alertOperators as op (op)}
-									<NativeSelect.Option value={op}
-										>{OPERATOR_TEXT[op]} ({alertOperatorSymbols[op]})</NativeSelect.Option
-									>
-								{/each}
-							</NativeSelect.Root>
-							<span class="inline-flex items-center gap-1.5">
-								<Input
-									type="number"
-									step="any"
-									inputmode="decimal"
-									class="h-8 w-28 tabular-nums"
-									aria-label="Threshold{scale.suffix ? ` in ${scale.suffix}` : ''}"
-									aria-invalid={errorFor('condition') ? true : undefined}
-									bind:value={() => thresholdText, (next) => (thresholdText = String(next ?? ''))}
-								/>
-								{#if scale.suffix}<span class="text-sm text-muted-foreground">{scale.suffix}</span
-									>{/if}
-							</span>
-						</div>
-						{#if errorFor('condition')}
-							<p class="text-xs text-destructive">{errorFor('condition')}</p>
-						{:else if unit === 'percentunit'}
-							<p class="text-xs text-muted-foreground">
-								Enter a percentage: 5 means 5% of requests.
-							</p>
-						{/if}
-					</fieldset>
+					{#if uptimeKind}
+						<p class="border-t pt-4 text-sm text-muted-foreground">
+							Alerts when a location’s check fails: a wrong status, a missing body text, a timeout
+							or a connection error. Use “Pending for” to wait for consecutive failures.
+						</p>
+					{:else}
+						<fieldset class="space-y-2 border-t pt-4">
+							<legend class="sr-only">Condition</legend>
+							<div class="flex flex-wrap items-center gap-2 text-sm">
+								<span
+									>{spec.kind === 'log_pattern_new'
+										? 'Alert when a new pattern’s line count'
+										: spec.kind === 'log_count'
+											? 'Alert when the line count'
+											: 'Alert when the value'}</span
+								>
+								<NativeSelect.Root bind:value={spec.condition.op} aria-label="Operator">
+									{#each alertOperators as op (op)}
+										<NativeSelect.Option value={op}
+											>{OPERATOR_TEXT[op]} ({alertOperatorSymbols[op]})</NativeSelect.Option
+										>
+									{/each}
+								</NativeSelect.Root>
+								<span class="inline-flex items-center gap-1.5">
+									<Input
+										type="number"
+										step="any"
+										inputmode="decimal"
+										class="h-8 w-28 tabular-nums"
+										aria-label="Threshold{scale.suffix ? ` in ${scale.suffix}` : ''}"
+										aria-invalid={errorFor('condition') ? true : undefined}
+										bind:value={() => thresholdText, (next) => (thresholdText = String(next ?? ''))}
+									/>
+									{#if scale.suffix}<span class="text-sm text-muted-foreground">{scale.suffix}</span
+										>{/if}
+								</span>
+							</div>
+							{#if errorFor('condition')}
+								<p class="text-xs text-destructive">{errorFor('condition')}</p>
+							{:else if unit === 'percentunit'}
+								<p class="text-xs text-muted-foreground">
+									Enter a percentage: 5 means 5% of requests.
+								</p>
+							{/if}
+						</fieldset>
 
-					<DurationField
-						id="rule-window"
-						label="Over the last"
-						bind:value={spec.windowSeconds}
-						units={['min', 'hours']}
-						help="The window the query reads each time, e.g. “error rate over the last 5 minutes”."
-						error={errorFor('windowSeconds')}
-					/>
+						<DurationField
+							id="rule-window"
+							label="Over the last"
+							bind:value={spec.windowSeconds}
+							units={['min', 'hours']}
+							help="The window the query reads each time, e.g. “error rate over the last 5 minutes”."
+							error={errorFor('windowSeconds')}
+						/>
+					{/if}
 				</Card.Content>
 			</Card.Root>
 
@@ -645,7 +687,7 @@
 					<div class="grid gap-5 sm:grid-cols-3">
 						<DurationField
 							id="rule-interval"
-							label="Evaluate every"
+							label={uptimeKind ? 'Check every' : 'Evaluate every'}
 							bind:value={spec.intervalSeconds}
 							units={['min', 'hours']}
 							error={errorFor('intervalSeconds')}

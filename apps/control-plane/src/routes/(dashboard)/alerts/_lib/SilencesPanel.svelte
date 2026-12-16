@@ -6,6 +6,7 @@
 	import { resolve } from '$app/paths';
 	import BellOffIcon from '@lucide/svelte/icons/bell-off';
 	import PlusIcon from '@lucide/svelte/icons/plus';
+	import RepeatIcon from '@lucide/svelte/icons/repeat';
 	import TimerOffIcon from '@lucide/svelte/icons/timer-off';
 	import DataTable, { type DataColumn } from '#lib/components/yoal/DataTable.svelte';
 	import Notice from '#lib/components/yoal/Notice.svelte';
@@ -20,6 +21,7 @@
 	import { confirmAction } from '../../dashboards/_lib/ConfirmDialog.svelte';
 	import { expireSilence, keys, listSilences } from './api.js';
 	import Labels from './Labels.svelte';
+	import { durationText } from './rules.js';
 
 	let {
 		canSilence,
@@ -75,7 +77,7 @@
 		},
 		{
 			id: 'ends',
-			header: 'Ends',
+			header: 'Ends / next',
 			value: (row) => row.endsAt,
 			searchable: false,
 			cell: endsCell,
@@ -110,6 +112,13 @@
 		{#if row.matchers.length}
 			<Labels labels={Object.fromEntries(row.matchers.map((m) => [m.label, m.value]))} />
 		{/if}
+		{#if row.recurrence}
+			<p class="flex items-center gap-1 text-xs text-muted-foreground">
+				<RepeatIcon class="size-3" aria-hidden="true" />
+				<span class="font-mono">{row.recurrence.schedule}</span>
+				for {durationText(row.recurrence.durationMinutes * 60)} ({row.recurrence.timeZone})
+			</p>
+		{/if}
 		{#if row.comment}<p class="max-w-md truncate text-xs text-muted-foreground" title={row.comment}>
 				{row.comment}
 			</p>{/if}
@@ -117,7 +126,17 @@
 {/snippet}
 {#snippet endsCell(row: AlertSilenceView)}
 	<span title={formatDateTime(row.endsAt)}>
-		{#if row.status === 'pending'}
+		{#if row.recurrence}
+			{#if row.status === 'active' && row.nextEndsAt}
+				this window ends {formatDateTime(row.nextEndsAt)}
+			{:else if row.nextStartsAt}
+				next {formatDateTime(row.nextStartsAt)}<br /><span class="text-muted-foreground"
+					>until {formatDateTime(row.nextEndsAt)}</span
+				>
+			{:else}
+				<span class="text-muted-foreground">No further windows</span>
+			{/if}
+		{:else if row.status === 'pending'}
 			starts {formatDateTime(row.startsAt)}<br /><span class="text-muted-foreground"
 				>ends {formatDateTime(row.endsAt)}</span
 			>

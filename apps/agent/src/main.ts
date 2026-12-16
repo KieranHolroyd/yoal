@@ -32,6 +32,7 @@ import {
 	type WorkloadActivation,
 	type WorkloadDesired,
 	INGRESS_SET_CAPABILITY,
+	UPTIME_PROBE_CAPABILITY,
 	HA_EPOCH_CAPABILITY,
 	SEVERITY_NUMBER,
 	DB_MEMBER_SELF_FENCING_CAPABILITY,
@@ -79,6 +80,7 @@ import { FunctionScheduler } from './function-scheduler.ts';
 import { FunctionQueueConsumers } from './function-queues.ts';
 import { EventPublisher } from './event-publisher.ts';
 import { NodeTaskRunner } from './node-tasks.ts';
+import { UptimeProbeRunner } from './uptime-probes.ts';
 import { JobRunner, ReleaseCommandRunner } from './jobs.ts';
 import { HelperClient } from './helper-client.ts';
 import { formatEnv, JOIN_USAGE, joinNode, nodeFilePath, parseJoinArgs } from './join.ts';
@@ -280,6 +282,8 @@ class AgentRuntime {
 	private readonly functionQueues: FunctionQueueConsumers;
 	private readonly eventPublisher: EventPublisher;
 	private readonly nodeTasks: NodeTaskRunner;
+	/** Uptime checks placed on this node (docs/ALERTS.md §9, D424). */
+	private readonly uptimeProbes: UptimeProbeRunner;
 	/** App cron jobs and one-off commands (plan 09). */
 	private readonly jobs: JobRunner;
 	/** Release commands from desired state, at most once each (HA-PLAN H25, I16). */
@@ -730,6 +734,7 @@ class AgentRuntime {
 			noteActivity: (projectId) => this.functions.noteActivity(projectId),
 			log,
 		});
+		this.uptimeProbes = new UptimeProbeRunner({ controlUrl: config.controlUrl, nodeToken: config.nodeToken, log });
 		// Job runs (plan 09): lease, start through the helper, watch, drain output, report.
 		this.jobs = new JobRunner({
 			controlUrl: config.controlUrl,
@@ -923,6 +928,7 @@ class AgentRuntime {
 			this.functionQueues.run(() => this.desired, this.shutdownController.signal),
 			this.eventPublisher.run(() => this.desired, this.shutdownController.signal),
 			this.nodeTasks.run(() => this.desired, this.shutdownController.signal),
+			this.uptimeProbes.run(this.shutdownController.signal),
 			this.jobs.run(() => this.desired, this.shutdownController.signal),
 			this.releaseCommands.run(() => this.desired, this.shutdownController.signal),
 		];
@@ -3135,6 +3141,8 @@ export function advertisedCapabilities(
 	if (nodeCaAvailable) capabilities.push(ENDPOINTS_GATEWAY_CAPABILITY);
 	// This build serves the full edge payload and the health endpoint (W6/W8).
 	capabilities.push(INGRESS_SET_CAPABILITY);
+	// D424: runs the uptime checks the control plane places on this node.
+	capabilities.push(UPTIME_PROBE_CAPABILITY);
 	// W9: holds the control address list in `control`, persists the epoch and refuses a lower one.
 	capabilities.push(HA_EPOCH_CAPABILITY);
 	// HA-PLANES H30/H31/H32: isolated yoal-dataplane, cold-boot cache, and autonomous consumer discovery.

@@ -157,7 +157,8 @@ an API key can be narrowed to plain reads, and the built-in deployer and viewer 
 rules; owner and admin hold it. The `logQuery` resource covers saved Explorer queries, bound at `org` only:
 deployer and viewer may create, read, update and delete their own, and `logQuery:manage` (owner and admin) edits or
 deletes other people's org-visible ones (risk of `logQuery:delete` is `write`). `system:alerts` holds `logs:read` and
-`logs:query` so log alert rules can evaluate. Platform and edge logs are not an IAM permission: they are for platform
+`logs:query` so log alert rules can evaluate. `system:status-pages` holds `project:read` and
+`deployment:create` to publish status page releases (D425). Platform and edge logs are not an IAM permission: they are for platform
 admins only, and each read is audited as `logs.read_platform`.
 
 `member:*` stays. `apiKey:*` becomes `accessKey:*` and is aliased for one release.

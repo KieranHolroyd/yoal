@@ -90,6 +90,8 @@ export const PROJECT_DROPPED_TABLES = [
 	'pipeline_project_links',
 	// A hook acts as the person who minted it, who may not belong to the target org (D383).
 	'deploy_hooks',
+	// The source org's answer to its recommended-alerts offer (D421); the target asks afresh.
+	'alert_recommendations',
 ] as const;
 
 /** `project_id` tables that block the move while they hold a row for the project. */
@@ -98,6 +100,8 @@ export const PROJECT_BLOCKING_TABLES = [
 	'ai_servers',
 	'user_pool_attachments',
 	'github_runner_registrations',
+	// A status page's own project (D425) stays with the page's org.
+	'status_pages',
 ] as const;
 
 /** `project_id` tables handled by hand: the registry namespace is the org slug. */
@@ -354,6 +358,8 @@ export class ProjectTransferService {
 			blockers.push('It has open pull request previews; tear them down first.');
 		if (this.count('SELECT COUNT(*) AS n FROM pull_request_previews WHERE preview_project_id = ?', project.id) > 0)
 			blockers.push('It is a pull request preview; it moves with its project.');
+		if (this.count('SELECT COUNT(*) AS n FROM status_pages WHERE project_id = ?', project.id) > 0)
+			blockers.push('It serves one of this organisation’s status pages; delete the status page first.');
 		if (resources.brokers.length > 0)
 			for (const rule of this.ctx.sqlite
 				.query<{ source: string; queue: string }, string[]>(

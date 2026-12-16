@@ -1,9 +1,9 @@
 ---
 title: Alerts
-description: Built-in platform alerts, metric alert rules, silences, history and the channels that deliver them.
+description: Built-in platform alerts, metric, log and uptime rules, maintenance windows, your own channels, status pages and history.
 ---
 
-Yoal raises alerts when something needs attention: a node stops reporting, a disk fills, a certificate is about to expire, a backup fails, a deployment starts returning errors, or a metric you care about crosses a threshold. The **Alerts** page in the dashboard shows what is firing now, the rules that produce alerts, the silences that mute them, and a history of everything that has happened. This page covers each tab, the built-in system alerts, how to write a rule, and how notifications reach you.
+Yoal raises alerts when something needs attention: a node stops reporting, a disk fills, a certificate is about to expire, a backup fails, a deployment starts returning errors, or a metric you care about crosses a threshold. The **Alerts** page in the dashboard shows what is firing now, the rules that produce alerts, the silences that mute them, and a history of everything that has happened. This page covers each tab, the built-in system alerts, how to write a rule, uptime checks, maintenance windows, your organisation's own channels, public status pages, and how notifications reach you.
 
 Metric rules are evaluated against the telemetry store, so they need the telemetry service (see [metrics](/observe/metrics)). The built-in system alerts do not.
 
@@ -15,10 +15,11 @@ Metric rules are evaluated against the telemetry store, so they need the telemet
 | **Rules** | Metric alert rules for the organisation, with health and state counts. | Everyone can view. Owners and admins create and edit. |
 | **Silences** | Active and scheduled silences. | Everyone can view. Owners, admins and deployers create or end them. |
 | **History** | Timeline of state changes, notifications, acknowledgements and silences. | Everyone with metrics access |
+| **Channels** | Your organisation's own channels, and (for platform admins) the platform's channels with test sends. | Everyone can view. Owners and admins add and edit your channels; only the platform owner tests platform channels. |
+| **Status pages** | Public pages showing whether your services are up. | Everyone can view. Owners and admins create and edit. |
 | **System alerts** | The built-in alerts: on or off, channels and thresholds per kind. | Platform admins. Only the platform owner edits. |
-| **Channels** | Which notification channels are configured, and test sends. | Platform admins. Only the platform owner sends tests. |
 
-The last two tabs sit under a **Platform** heading in the sidebar. Viewers see the first four tabs only, and can view rules but not change them.
+System alerts sit under a **Platform** heading in the sidebar. Viewers can see rules, channels and status pages but not change them.
 
 > [!NOTE]
 > System alerts are platform-wide, so only platform admins see them, including in the History tab.
@@ -162,15 +163,63 @@ On the **Active** tab:
 - **Acknowledge** a firing or no-data series to stop its repeat notifications until it resolves. The series stays firing, and the Active tab shows who acknowledged it.
 - **Silence** mutes notifications for a period. A silence covers one rule or every rule in the organisation, and can be narrowed with label matchers such as `host = shop.example.com`. Matchers must all match a series' labels. States still change during a silence, so a series can be firing while its notifications are muted.
 
-Silences last at most 90 days. For longer periods, pause the rule instead. Owners, admins and deployers can acknowledge and silence. Viewers can see both, but cannot change them.
+One-off silences last at most 90 days. For longer periods, pause the rule instead.
+
+### Recurring maintenance windows
+
+Tick **Repeats** in the silence dialog to make a maintenance window that comes back on a schedule, such as every Sunday at 02:00 for two hours. Give a cron schedule (the presets cover the common ones), how long each window lasts, and the time zone the schedule is read in. The dialog shows the next three start times before you save, and the Silences tab shows the schedule and when the next window starts. A recurring window has no end date; end it from the Silences tab when you no longer need it. Windows of the same silence cannot overlap. Owners, admins and deployers can acknowledge and silence. Viewers can see both, but cannot change them.
 
 ## History
 
 The **History** tab lists events newest first, with filters for a rule and for event kind. Each notification event records the outcome for each channel, so a failing channel shows its error next to the successful ones. Events are kept for 90 days.
 
-## Notification channels
+## Your organisation's channels
 
-Alerts are sent to any of these channels. Channel settings are set up in **Platform → Notification channels**, and the **Channels** tab shows which are configured and lets platform owners send a test to one channel or to all of them.
+Owners and admins can add the organisation's own channels on the **Channels** tab, so your alerts go to your team rather than to the platform operator:
+
+| Kind | What you enter |
+|---|---|
+| Slack | An incoming webhook URL |
+| Discord | A channel webhook URL |
+| Webhook | Any public HTTPS URL, with an optional signing secret (signed like the platform webhook below) |
+| Email | Up to 10 addresses, sent through the platform's mail server |
+| ntfy | A topic URL and an optional access token |
+
+URLs must be public `https://` addresses; private and internal addresses are refused. Destinations and secrets are encrypted with your organisation's key, and the dashboard only shows a masked version afterwards. To change a destination, edit the channel and enter the new one; leaving it empty keeps the current one. Each channel shows when it was last used and whether that delivery worked, and has a **Test** button.
+
+A rule with no channels picked sends to every enabled channel of your organisation. If your organisation has no channels, it uses the platform's channels, as before. In the rule editor you can also pick particular channels, yours and the platform's.
+
+## Uptime checks
+
+An uptime check requests a URL on a schedule and alerts when the answer is wrong. Create one with **New rule** and pick the **Uptime check** kind (or the **Uptime check (HTTP)** template):
+
+- **URL and method**: a public `http://` or `https://` address, with `GET`, `HEAD` or `POST`. Redirects are not followed, so use the final address.
+- **Expected status**: the status codes that count as up. Empty means any 200–399.
+- **Body contains**: optional text that must appear in the response.
+- **Timeout**: 1–60 seconds; a timeout counts as down.
+- **Probe from**: the control plane and any of your nodes. Each location is checked separately and alerts on its own; nodes on an older agent are greyed out.
+- **Check every**: the rule's interval. **Pending for** waits for consecutive failures before alerting.
+
+The rule's page shows uptime over the last day, week, month and 90 days, the last result per location, response time over time with failed checks marked, and 90 daily bars. Results are kept in full for 14 days and as daily totals for over a year.
+
+## Recommended alerts
+
+When a project goes live for the first time, owners and admins see a **Recommended alerts** card on the Alerts page and on the project's page, and a note in the bell. It offers three rules for that project: a high 5xx rate, slow responses (p95 latency) and traffic stopped. Nothing is created until you press **Enable recommended alerts**; **Not now** hides the offer for that project. The rules are ordinary rules afterwards, so you can edit or delete them.
+
+## Status pages
+
+A status page tells your users whether your services are up. On the **Status pages** tab, press **New status page** and give it a title, a slug and its components. Each component shows either:
+
+- an **uptime check**: an outage when every location fails, degraded when some do; or
+- a **project**: an outage when one of its critical alert rules fires, degraded for a warning rule.
+
+The page shows the overall status, open incidents and 90 days of daily uptime bars per component. Yoal publishes it as a static site in a project named `status-<slug>`, and republishes it when a component changes state or you edit the page. Because it is a static site, it stays up even when the control plane is not, showing the last state it published.
+
+Pick **Anyone with the address** to make it public, or **Signed-in members** to keep it internal. To serve it on your own domain, open the `status-<slug>` project and add the domain on its **Domains** tab, as for any site. **Preview** shows the page as it would be published, and **Republish** deploys it again straight away. Deleting a status page stops updates but keeps the project, so its address keeps serving the last version until you delete the project too.
+
+## Platform notification channels
+
+Alerts are sent to any of these channels. Channel settings are set up in **Platform → Notification channels**, and the **Channels** tab shows platform admins which are configured and lets platform owners send a test to one channel or to all of them.
 
 | Channel | Delivers to | Set up with |
 |---|---|---|
@@ -272,5 +321,11 @@ Everything on this page is available through the REST API under `/api/v1/alerts`
 | `GET /api/v1/alerts/history` | Event history |
 | `GET`, `PUT /api/v1/alerts/system` | Read or change system alert routing and thresholds (platform owner for `PUT`) |
 | `POST /api/v1/alerts/channels/test` | Send a test through one channel, or all (platform owner) |
+| `GET`, `POST /api/v1/alerts/channels/org` | List or add your organisation's channels |
+| `PATCH`, `DELETE /api/v1/alerts/channels/org/{id}`, `POST …/test` | Edit, delete or test one of them |
+| `GET /api/v1/alerts/rules/{id}/uptime` | An uptime check's results |
+| `GET`, `POST /api/v1/alerts/recommendations` | List recommended alerts, or enable or dismiss them for a project |
+| `GET`, `POST /api/v1/alerts/status-pages` | List or create status pages |
+| `PATCH`, `DELETE /api/v1/alerts/status-pages/{id}`, `POST …/publish` | Edit, delete or republish a status page |
 
 See the [REST API](/clients/rest-api) page for authentication and the [MCP](/clients/mcp) page for the matching tools.
