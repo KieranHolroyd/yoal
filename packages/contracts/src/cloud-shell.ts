@@ -57,6 +57,8 @@ export const cloudShellLimits = {
 	startTimeoutMs: 10 * 60_000,
 	/** A starting shell whose container has restarted this often is stopped as failed. */
 	startRestartLimit: 5,
+	/** Largest file one upload may write into the home disk (D468; the helper mirrors it). */
+	uploadBytes: 50 * 1024 * 1024,
 } as const;
 
 /** The workload profile: the helper derives the disk, mounts, user and sandbox from it. */

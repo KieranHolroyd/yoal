@@ -10,7 +10,11 @@ const principal = {
 } as unknown as Principal;
 
 function setup(
-	options: { refuse?: boolean; upstream?: (url: string, init: RequestInit) => Response } = {}
+	options: {
+		refuse?: boolean;
+		upstream?: (url: string, init: RequestInit) => Response;
+		uploads?: { maxBytes: number };
+	} = {}
 ) {
 	const seen: Array<{ url: string; init: RequestInit }> = [];
 	const records: unknown[] = [];
@@ -32,10 +36,12 @@ function setup(
 			targets: () => [
 				{ replica: null, nodeId: 'node_edge', nodeName: 'edge', desiredId: 'wld_app' }
 			],
-			record: (_principal, _slug, activity) => records.push(activity),
+			record: (_principal, _slug, activity, result, error) =>
+				records.push(result === 'error' ? { ...activity, result, error } : activity),
 			restart: () => ({ generation: 3 })
 		},
 		gatewayPort: () => 8082,
+		...(options.uploads ? { uploads: options.uploads } : {}),
 		fetch: (async (url: string, init: RequestInit) => {
 			seen.push({ url, init });
 			return (
@@ -95,6 +101,76 @@ describe('handleContainerConsole', () => {
 		expect(seen.at(-1)!.url).toBe('http://127.0.0.1:8082/v1/files/download?path=%2Fdata%2Fa.txt');
 		expect(records).toEqual([
 			{ op: 'files.download', path: '/data/a.txt', sizeBytes: 5, replica: null }
+		]);
+	});
+
+	test('uploads only where the deps allow them (a cloud shell, D468)', async () => {
+		const body = { method: 'POST', body: 'hello', headers: { 'content-length': '5' } };
+		expect((await setup().call('files/upload', body, '?path=/home/yoal/a.txt')).status).toBe(404);
+	});
+
+	test('streams an upload with its declared size and audits it', async () => {
+		const { call, seen, records } = setup({
+			uploads: { maxBytes: 10 },
+			upstream: () => Response.json({ ok: true, file: { path: '/home/yoal/a.txt', sizeBytes: 5 } })
+		});
+		const response = await call(
+			'files/upload',
+			{ method: 'POST', body: 'hello', headers: { 'content-length': '5' } },
+			'?path=/home/yoal/a.txt&overwrite=1'
+		);
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ file: { path: '/home/yoal/a.txt', sizeBytes: 5 } });
+		expect(seen.at(-1)!.url).toBe(
+			'http://127.0.0.1:8082/v1/files/upload?path=%2Fhome%2Fyoal%2Fa.txt&size=5&overwrite=1'
+		);
+		expect(seen.at(-1)!.init.method).toBe('POST');
+		expect(records).toEqual([
+			{ op: 'files.upload', path: '/home/yoal/a.txt', sizeBytes: 5, overwrite: true, replica: null }
+		]);
+	});
+
+	test('refuses an upload over the cap or without a length before the node sees it', async () => {
+		const { call, seen } = setup({ uploads: { maxBytes: 4 } });
+		const big = await call(
+			'files/upload',
+			{ method: 'POST', body: 'hello', headers: { 'content-length': '5' } },
+			'?path=/home/yoal/a.txt'
+		);
+		expect(big.status).toBe(413);
+		const relative = await call(
+			'files/upload',
+			{ method: 'POST', body: 'hi', headers: { 'content-length': '2' } },
+			'?path=a.txt'
+		);
+		expect(relative.status).toBe(400);
+		expect(seen).toHaveLength(0);
+	});
+
+	test('a refused upload is audited as an error with the node\'s message', async () => {
+		const { call, records } = setup({
+			uploads: { maxBytes: 10 },
+			upstream: () => Response.json({ error: '/home/yoal/a.txt already exists' }, { status: 409 })
+		});
+		const response = await call(
+			'files/upload',
+			{ method: 'POST', body: 'hi', headers: { 'content-length': '2' } },
+			'?path=/home/yoal/a.txt'
+		);
+		expect(response.status).toBe(409);
+		expect(((await response.json()) as { message: string }).message).toBe(
+			'/home/yoal/a.txt already exists'
+		);
+		expect(records).toEqual([
+			{
+				op: 'files.upload',
+				path: '/home/yoal/a.txt',
+				sizeBytes: 2,
+				overwrite: false,
+				replica: null,
+				result: 'error',
+				error: '/home/yoal/a.txt already exists'
+			}
 		]);
 	});
 });

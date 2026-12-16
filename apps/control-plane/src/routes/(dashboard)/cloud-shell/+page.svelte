@@ -23,6 +23,7 @@
 	import RotateCwIcon from '@lucide/svelte/icons/rotate-cw';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import EmptyState from '../_lib/EmptyState.svelte';
+	import CloudShellFiles from './_lib/CloudShellFiles.svelte';
 	import PageHeader from '../_lib/PageHeader.svelte';
 	import type { PageProps } from './$types';
 
@@ -239,7 +240,12 @@
 						<p class="text-xs text-muted-foreground">yoal CLI</p>
 						<p class="truncate text-sm font-medium">
 							{#if cloudShell.running || cloudShell.status === 'starting'}
-								{shell?.cliSignedIn ? 'Signed in as you' : 'Not signed in (run yoal login)'}
+								{#if shell?.cliSignedIn}
+									Signed in as you
+								{:else}
+									Not signed in: your role cannot create keys.
+									<a href="/settings/access" class="underline">Ask for access</a>
+								{/if}
 							{:else}
 								Signed in when the shell starts
 							{/if}
@@ -266,8 +272,8 @@
 						maximise.
 					</p>
 					<p>
-						Hiding the drawer keeps the shell running. It stops by itself after {current.limits
-							.idleMinutes} minutes without typing, and your files stay on its disk for the next start.
+						Hiding the drawer keeps the shell running. It stops by itself after {shell?.idleMinutes ??
+							current.settings.idleMinutes} minutes without typing (each new terminal says when), and your files stay on its disk for the next start.
 					</p>
 				</Card.Content>
 			</Card.Root>
@@ -289,6 +295,8 @@
 				</Card.Content>
 			</Card.Root>
 		</div>
+
+		<CloudShellFiles running={cloudShell.running} home={shell?.home ?? '/home/yoal'} />
 	</div>
 {/if}
 

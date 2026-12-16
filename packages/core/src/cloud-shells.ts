@@ -70,6 +70,38 @@ function diskLabel(mb: number): string {
 	return mb >= 1024 && mb % 1024 === 0 ? `${mb / 1024} GiB` : `${mb} MiB`;
 }
 
+/**
+ * The shell's environment (D236, D467): where the control plane is, the CLI's key when the
+ * person's role may mint one, and what the login greeting needs to say when the shell stops.
+ *
+ * The idle stop goes in as a duration, not a time: typing resets the idle timer, so the greeting
+ * works out "stops at HH:MM if idle" from the moment it runs. The session limit is fixed at the
+ * start, so it goes in as a Unix time. `YOAL_ACCESS_URL` is where a person without a key can ask
+ * for more access. Every value changes only with a start (a new generation), so the activation
+ * version needs nothing more.
+ */
+export function cloudShellEnv(input: {
+	platformOrigin: string;
+	contentDomain: string;
+	token: string | null;
+	idleMinutes: number | null;
+	startedAt: number | null;
+}): Record<string, string> {
+	const origin = input.platformOrigin.replace(/\/+$/, '');
+	const idleMinutes = input.idleMinutes ?? Math.round(cloudShellLimits.idleMs / 60_000);
+	return {
+		YOAL_URL: origin,
+		YOAL_CONTENT_DOMAIN: input.contentDomain,
+		YOAL_CLOUD_SHELL: '1',
+		YOAL_ACCESS_URL: `${origin}/settings/access`,
+		YOAL_SHELL_IDLE_STOP_MINUTES: String(idleMinutes),
+		...(input.startedAt !== null
+			? { YOAL_SHELL_SESSION_ENDS_AT: String(Math.floor((input.startedAt + cloudShellLimits.maxSessionMs) / 1000)) }
+			: {}),
+		...(input.token ? { YOAL_TOKEN: input.token } : {}),
+	};
+}
+
 /** What the console token for a cloud shell names (D236 on top of D127). */
 export interface CloudShellConsoleTarget {
 	shellId: string;
@@ -373,16 +405,23 @@ export class CloudShellService {
 		this.ctx.db.update(cloudShells).set({ lastActiveAt: now }).where(eq(cloudShells.id, row.id)).run();
 	}
 
-	/** Shell opens and closes; keystrokes never reach the audit log. */
-	record(principal: Principal, op: 'exec.open' | 'exec.close' | 'files.read' | 'files.download', args: Record<string, unknown> = {}): void {
+	/** Shell opens and closes and file transfers (D468); keystrokes never reach the audit log. */
+	record(
+		principal: Principal,
+		op: 'exec.open' | 'exec.close' | 'files.read' | 'files.download' | 'files.upload',
+		args: Record<string, unknown> = {},
+		result: 'ok' | 'error' = 'ok',
+		error?: string,
+	): void {
 		const row = this.current(principal);
 		this.ctx.audit.record({
 			principal,
 			action: `cloud_shell.${op}`,
 			resource: 'cloud_shell',
 			resourceId: row?.id ?? 'none',
-			args,
-			result: 'ok',
+			args: 'path' in args ? { ...args, path: String(args.path).slice(0, 500) } : args,
+			result,
+			...(error ? { error } : {}),
 		});
 	}
 
@@ -606,12 +645,13 @@ export class CloudShellService {
 		return {
 			workloadId: id,
 			activationVersion: this.activationVersion(row),
-			env: {
-				YOAL_URL: this.ctx.config.platformOrigin.replace(/\/$/, ''),
-				YOAL_CONTENT_DOMAIN: this.ctx.config.contentDomain,
-				YOAL_CLOUD_SHELL: '1',
-				...(token ? { YOAL_TOKEN: token } : {}),
-			},
+			env: cloudShellEnv({
+				platformOrigin: this.ctx.config.platformOrigin,
+				contentDomain: this.ctx.config.contentDomain,
+				token,
+				idleMinutes: row.idleMinutes,
+				startedAt: row.startedAt,
+			}),
 			files: {},
 		};
 	}
