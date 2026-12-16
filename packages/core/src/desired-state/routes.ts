@@ -1,5 +1,5 @@
 import { eq, sql } from 'drizzle-orm';
-import { deployments, releases, slugRedirects, workloads } from '@yoal/db';
+import { configSnapshots, deployments, releases, slugRedirects, workloads } from '@yoal/db';
 import {
 	UNAVAILABLE_UPSTREAM,
 	contentUrl,
@@ -19,7 +19,7 @@ import { upstreamFor } from '../workloads.ts';
 import { routeBlockReason, tcpPortWinners } from '../route-guard.ts';
 import { effectiveAccessMode } from '../access.ts';
 import { parseJson } from '../util.ts';
-import { DesiredStatePart } from './context.ts';
+import { DesiredStatePart, type ProjectRow } from './context.ts';
 import { IngressState } from './ingress.ts';
 
 /** A route without its host and access, shared by a deployment's preview and environment routes. */
@@ -38,6 +38,10 @@ export interface DeploymentRoutes {
 	/** Compose stacks per deployment: extra service hosts are emitted for the production pointer. */
 	composeByDeployment: Map<string, ComposeSpec>;
 	accessEdge: AccessEdge;
+	/** Preload policy edge settings in one batch before reading environment routes. */
+	preloadPolicies: (policyIds: readonly string[]) => void;
+	/** Per-pull memoised site key using the already-loaded project epoch and policy version. */
+	siteKeyFor: (project: Pick<ProjectRow, 'id' | 'siteSessionEpoch'>, policyId: string | null) => string;
 }
 
 /**
@@ -61,18 +65,49 @@ export class RouteState extends DesiredStatePart {
 		 * whether the policy is enabled), read once per pull and shared by every route using it.
 		 */
 		const edgeSettings = new Map<string, ReturnType<CoreContext['accessPolicies']['edgeSettings']>>();
-		const accessEdge = (policyId: string | null) => {
-			if (!policyId) return {};
+		const preloadPolicies = (policyIds: readonly string[]): void => {
+			const missing = policyIds.filter((id) => !edgeSettings.has(id));
+			if (missing.length === 0) return;
+			for (const [id, settings] of this.ctx.accessPolicies.edgeSettingsBatch(missing)) {
+				edgeSettings.set(id, settings);
+			}
+		};
+		preloadPolicies(
+			projectRows.flatMap((project) => [
+				...(project.previewAccessPolicyId ? [project.previewAccessPolicyId] : []),
+				...(project.productionAccessPolicyId ? [project.productionAccessPolicyId] : []),
+			]),
+		);
+		const edgeSettingsFor = (policyId: string) => {
 			let settings = edgeSettings.get(policyId);
 			if (!settings) {
 				settings = this.ctx.accessPolicies.edgeSettings(policyId);
 				edgeSettings.set(policyId, settings);
 			}
+			return settings;
+		};
+		const accessEdge = (policyId: string | null) => {
+			if (!policyId) return {};
+			const settings = edgeSettingsFor(policyId);
 			return {
 				policyEnabled: settings.enabled,
 				serviceTokens: settings.serviceTokens,
 				hasPersonRules: settings.hasPersonRules,
 			};
+		};
+		const siteKeys = new Map<string, string>();
+		const siteKeyFor = (project: Pick<ProjectRow, 'id' | 'siteSessionEpoch'>, policyId: string | null): string => {
+			const key = `${project.id}\0${policyId ?? ''}`;
+			let cached = siteKeys.get(key);
+			if (!cached) {
+				const policyVersion = policyId ? edgeSettingsFor(policyId).version : 0;
+				cached = this.ctx.access.siteKeyFor(project, policyId, {
+					epoch: project.siteSessionEpoch,
+					policyVersion,
+				});
+				siteKeys.set(key, cached);
+			}
+			return cached;
 		};
 		const releaseShas = new Set<string>();
 		/** Route body per deployment, reused for that deployment's preview and environment routes. */
@@ -89,16 +124,21 @@ export class RouteState extends DesiredStatePart {
 		);
 		const ingress = new IngressState(this.state);
 
-		// Load every active deployment joined with its release sha256 in a single query instead of
-		// issuing 1 + P + D queries (and fetching unused manifestJson blobs) inside the project loop.
+		// Load every active deployment joined with its release sha256 and site config in a single query
+		// instead of issuing 1 + P + D queries (and fetching unused manifestJson blobs) inside the loop.
 		const activeByProject = new Map<
 			string,
-			Array<{ deployment: typeof deployments.$inferSelect; releaseSha256: string }>
+			Array<{ deployment: typeof deployments.$inferSelect; releaseSha256: string; siteConfigJson: string | null }>
 		>();
 		for (const row of this.ctx.db
-			.select({ deployment: deployments, releaseSha256: releases.sha256 })
+			.select({
+				deployment: deployments,
+				releaseSha256: releases.sha256,
+				siteConfigJson: configSnapshots.siteConfigJson,
+			})
 			.from(deployments)
 			.innerJoin(releases, eq(releases.id, deployments.releaseId))
+			.leftJoin(configSnapshots, eq(configSnapshots.id, deployments.configSnapshotId))
 			.where(eq(deployments.status, 'active'))
 			.orderBy(deployments.projectId, deployments.promotedAt, sql`deployments.rowid`)
 			.all()) {
@@ -151,9 +191,9 @@ export class RouteState extends DesiredStatePart {
 						? null
 						: `http://${this.state.proxyAddress(target) ?? '127.0.0.1:1'}`;
 			const accessLogSampleRate = this.ctx.logSettings?.edgeSampleRateFor(project.orgId, project.id);
-			for (const { deployment, releaseSha256 } of rows) {
+			for (const { deployment, releaseSha256, siteConfigJson } of rows) {
 				if (local || arrivingHere.has(project.id)) releaseShas.add(releaseSha256);
-				const config = this.configFor(deployment.configSnapshotId);
+				const config = this.configFor(deployment.configSnapshotId, siteConfigJson);
 				// A function's assets are part of *this deployment's* snapshot (rollback restores it),
 				// and they live in the release, so only the node holding the release serves them. The
 				// edge has no release and proxies here like any other worker-placed site (D110).
@@ -235,7 +275,7 @@ export class RouteState extends DesiredStatePart {
 					accessMode: previewAccessMode,
 					access: {
 						mode: previewAccessMode,
-						siteKey: this.ctx.access.siteKeyFor(project, previewPolicyId),
+						siteKey: siteKeyFor(project, previewPolicyId),
 						loginUrl: loginUrlFor(this.ctx.config.platformOrigin, previewAccessMode, project.id),
 						policyId: previewPolicyId,
 						...accessEdge(previewPolicyId),
@@ -243,7 +283,7 @@ export class RouteState extends DesiredStatePart {
 				});
 			}
 		}
-		return { routes, releaseShas, siteProjectIds, baseByDeployment, composeByDeployment, accessEdge };
+		return { routes, releaseShas, siteProjectIds, baseByDeployment, composeByDeployment, accessEdge, preloadPolicies, siteKeyFor };
 	}
 
 	/** Old slugs redirect to the project's production URL until they expire. */
@@ -273,13 +313,10 @@ export class RouteState extends DesiredStatePart {
 
 	private readonly configCache = new Map<string, ParsedConfig>();
 
-	private configFor(snapshotId: string): ParsedConfig {
+	private configFor(snapshotId: string, siteConfigJson: string | null): ParsedConfig {
 		const cached = this.configCache.get(snapshotId);
 		if (cached) return cached;
-		const row = this.ctx.sqlite
-			.query<{ site_config_json: string }, [string]>('SELECT site_config_json FROM config_snapshots WHERE id = ?')
-			.get(snapshotId);
-		const parsed = parseJson<ParsedConfig>(row?.site_config_json, {
+		const parsed = parseJson<ParsedConfig>(siteConfigJson ?? undefined, {
 			config: { spa: false, cleanUrls: false, trailingSlash: 'ignore', notFound: null },
 			redirects: [],
 			headers: [],

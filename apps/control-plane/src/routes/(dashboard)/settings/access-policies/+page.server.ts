@@ -32,24 +32,34 @@ export const load: PageServerLoad = ({ locals, url }) => {
 	let policies: PolicyWithTokens[] = [];
 	let projects: ProjectOption[] = [];
 	try {
-		policies = core.accessPolicies.list(principal).map((policy) => {
-			let serviceTokens: AccessServiceToken[] = [];
-			try {
-				serviceTokens = core.accessPolicies.listServiceTokens(principal, policy.id);
-			} catch {
-				// The policy is visible; a missing token list should not hide it.
-			}
-			return { ...policy, serviceTokens };
-		});
+		const listedPolicies = core.accessPolicies.list(principal);
+		let tokensByPolicy = new Map<string, AccessServiceToken[]>();
+		try {
+			tokensByPolicy = core.accessPolicies.listServiceTokensByPolicy(
+				principal,
+				listedPolicies.map((policy) => policy.id),
+			);
+		} catch {
+			// Policies are visible; a missing token list should not hide them.
+		}
+		policies = listedPolicies.map((policy) => ({
+			...policy,
+			serviceTokens: tokensByPolicy.get(policy.id) ?? [],
+		}));
 	} catch {
 		denied = true;
 	}
 	if (!denied) {
-		for (const project of core.projects.list(principal)) {
-			const row = core.projects.requireRow(principal, project.slug);
+		const listedProjects = core.projects.list(principal);
+		const envsByProject = core.environments.rowsForProjects(listedProjects.map((project) => project.id));
+		for (const project of listedProjects) {
 			let environments: ProjectOption['environments'] = [];
 			try {
-				environments = core.environments.list(principal, row).map((environment) => ({
+				const rows = envsByProject.get(project.id) ?? [];
+				const views = rows.some((row) => row.isProduction)
+					? rows.map((row) => core.environments.view(project, row))
+					: core.environments.list(principal, core.projects.requireRow(principal, project.slug));
+				environments = views.map((environment) => ({
 					id: environment.id,
 					slug: environment.slug,
 					name: environment.name,

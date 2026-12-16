@@ -614,6 +614,29 @@ export class GithubAppService {
 		return { fullName: `${parsed.owner}/${parsed.repo}`, installationId: installation?.installationId ?? null };
 	}
 
+	/** Batch resolver for `repositoryLink` within one org (loads installations at most once). */
+	repositoryLinkResolver(orgId: string): (url: string) => GithubRepositoryLink {
+		let byOwner: Map<string, number> | null = null;
+		const load = () => {
+			if (byOwner) return byOwner;
+			byOwner = new Map<string, number>();
+			if (!this.configured()) return byOwner;
+			for (const row of this.orgInstallations(orgId)) {
+				const key = row.accountLogin.toLowerCase();
+				if (!byOwner.has(key)) byOwner.set(key, row.installationId);
+			}
+			return byOwner;
+		};
+		return (url: string): GithubRepositoryLink => {
+			const parsed = parseGithubRepoUrl(url);
+			if (!parsed) return { fullName: null, installationId: null };
+			return {
+				fullName: `${parsed.owner}/${parsed.repo}`,
+				installationId: load().get(parsed.owner.toLowerCase()) ?? null,
+			};
+		};
+	}
+
 	// ------------------------------------------------------------------------------ repositories
 
 	/** Every repository the org's installations can reach, for pickers. Best effort. */

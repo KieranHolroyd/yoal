@@ -555,17 +555,16 @@ export class ProjectService {
 
 	redirects(orgId: string): Array<{ from: string; to: string }> {
 		const now = this.ctx.now();
-		const rows = this.ctx.db
-			.select({ fromSlug: slugRedirects.fromSlug, projectId: slugRedirects.projectId, local: slugRedirects.id })
+		return this.ctx.db
+			.select({ fromSlug: slugRedirects.fromSlug, toSlug: projects.slug })
 			.from(slugRedirects)
+			.innerJoin(projects, eq(projects.id, slugRedirects.projectId))
 			.where(and(eq(slugRedirects.orgId, orgId), gt(slugRedirects.expiresAt, now)))
-			.all();
-		const out: Array<{ from: string; to: string }> = [];
-		for (const row of rows) {
-			const project = this.ctx.db.select({ slug: projects.slug }).from(projects).where(eq(projects.id, row.projectId)).get();
-			if (project) out.push({ from: `${row.fromSlug}.${this.contentDomain}`, to: `${contentUrl(this.ctx.config.platformOrigin, `${project.slug}.${this.contentDomain}`)}{http.request.uri}` });
-		}
-		return out;
+			.all()
+			.map((row) => ({
+				from: `${row.fromSlug}.${this.contentDomain}`,
+				to: `${contentUrl(this.ctx.config.platformOrigin, `${row.toSlug}.${this.contentDomain}`)}{http.request.uri}`,
+			}));
 	}
 
 	/** Bump the global desired-state watermark; agents converge on their next pull. */

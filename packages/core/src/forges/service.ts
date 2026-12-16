@@ -336,6 +336,42 @@ export class ForgeService {
 		);
 	}
 
+	/** Batch resolver for `connectionFor` + `deliversFor` within one org (caches connections and webhooks). */
+	linkResolver(orgId: string): {
+		connectionFor: (url: string) => { row: ForgeConnectionRow; fullName: string } | null;
+		deliversFor: (connectionId: string, fullName: string) => boolean;
+	} {
+		let connections: ForgeConnectionRow[] | null = null;
+		const hooksByConnection = new Map<string, WebhookRow[]>();
+		return {
+			connectionFor: (url: string) => {
+				connections ??= this.rows(orgId);
+				let best: { row: ForgeConnectionRow; fullName: string; length: number } | null = null;
+				for (const row of connections) {
+					const fullName = forgeFullName(row.baseUrl, url);
+					const length = row.baseUrl.length;
+					if (fullName && (!best || length > best.length)) best = { row, fullName, length };
+				}
+				return best ? { row: best.row, fullName: best.fullName } : null;
+			},
+			deliversFor: (connectionId: string, fullName: string) => {
+				let hooks = hooksByConnection.get(connectionId);
+				if (!hooks) {
+					hooks = this.webhookRows(connectionId);
+					hooksByConnection.set(connectionId, hooks);
+				}
+				const name = fullName.toLowerCase();
+				return hooks.some(
+					(hook) =>
+						hook.hookId !== null &&
+						(hook.scope === 'repository'
+							? hook.path.toLowerCase() === name
+							: name.startsWith(`${hook.path.toLowerCase()}/`)),
+				);
+			},
+		};
+	}
+
 	/** Whether the repository sits under a namespace hook (so pushes may add it to Pipelines). */
 	namespaceCovers(connectionId: string, fullName: string): boolean {
 		const name = fullName.toLowerCase();
