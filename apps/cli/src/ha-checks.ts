@@ -340,3 +340,51 @@ export function drillTargets(input: {
 	for (const project of input.projects) out.push({ kind: 'project', resource: project });
 	return out;
 }
+
+// ------------------------------------------------------------------ fleet doctor (D440)
+
+export type FleetDoctorStatusView = 'pass' | 'warn' | 'fail';
+
+/** `GET /api/v1/doctor` (`FleetDoctorReport` in `fleet-health.ts`), kept to the fields printed. */
+export interface FleetDoctorReportView {
+	ok: boolean;
+	counts: Record<FleetDoctorStatusView, number>;
+	areas: Array<{ area: string; label: string; status: FleetDoctorStatusView; counts: Record<FleetDoctorStatusView, number>; href: string }>;
+	checks: Array<{
+		area: string;
+		id: string;
+		title: string;
+		status: FleetDoctorStatusView;
+		evidence: string[];
+		fix: { kind: string; value: string } | null;
+		href: string;
+		subject: { kind: string; id: string; name: string } | null;
+	}>;
+	generatedAt: string;
+}
+
+/**
+ * The fleet doctor as text: a line per area, then failures and warnings with evidence, fix and the
+ * dashboard page (joined to `origin` when given), then passes one line each.
+ */
+export function formatFleetDoctor(report: FleetDoctorReportView, options: { origin?: string } = {}): string {
+	const word: Record<FleetDoctorStatusView, string> = { pass: 'ok', warn: 'WARN', fail: 'FAIL' };
+	const lines = [
+		`Doctor: ${report.ok ? (report.counts.warn > 0 ? 'healthy, with warnings' : 'healthy') : 'needs attention'} (${report.counts.pass} ok, ${report.counts.warn} warn, ${report.counts.fail} fail)`,
+	];
+	for (const area of report.areas)
+		lines.push(
+			`  ${area.label.padEnd(22)} ${word[area.status].padEnd(4)}${area.counts.fail + area.counts.warn > 0 ? `  (${area.counts.fail} fail, ${area.counts.warn} warn)` : ''}`,
+		);
+	lines.push('');
+	const indent = ' '.repeat(20);
+	for (const check of report.checks) {
+		const about = check.subject && !check.title.includes(check.subject.name) ? ` [${check.subject.name}]` : '';
+		lines.push(`${word[check.status].padEnd(4)}  ${check.area.padEnd(12)}  ${check.title}${about}`);
+		if (check.status === 'pass') continue;
+		for (const fact of check.evidence) lines.push(`${indent}${fact}`);
+		if (check.fix) lines.push(`${indent}fix (${check.fix.kind}): ${check.fix.value}`);
+		lines.push(`${indent}page: ${options.origin ? `${options.origin.replace(/\/$/, '')}${check.href}` : check.href}`);
+	}
+	return lines.join('\n');
+}
