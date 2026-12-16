@@ -6,6 +6,7 @@ import { requirePrincipal } from '#lib/server/principal.js';
 import { OWNER_ONLY_MESSAGE, configAvailability, configInFlight } from '#lib/server/platform-config.js';
 import { canConfigure, queuePlatformConfig } from '#lib/server/platform-config-queue.js';
 import { planHaFeatureChange } from '#lib/server/ha-turn-on.js';
+import { startFlagsVerification } from '#lib/server/ha-verify.js';
 
 const refuse = (status: number, code: HaApplyFlagsRefusal, message: string) => json({ error: code, message }, status);
 
@@ -53,6 +54,8 @@ export const POST: RequestHandler = (event) =>
 			change.message
 		);
 		if (!outcome.ok) return json({ error: outcome.status === 403 ? 'not-owner' : 'queue', message: outcome.message }, outcome.status);
+		// The post-apply smoke test (D451); `GET /api/v1/ha/verify` reports it.
+		startFlagsVerification(principal, change);
 		const view: HaApplyFlagsView = {
 			requestId: outcome.requestId ?? '',
 			flags: change.flags,

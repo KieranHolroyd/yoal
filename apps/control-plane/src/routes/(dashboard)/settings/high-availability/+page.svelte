@@ -27,6 +27,7 @@
 	import DrillCatalogue from './_DrillCatalogue.svelte';
 	import GuidedSetup from './_GuidedSetup.svelte';
 	import PlatformSettings from './_PlatformSettings.svelte';
+	import PostApplyCheck from './_PostApplyCheck.svelte';
 	import StatusCards from './_StatusCards.svelte';
 	import { anyPlaneHa, databaseFailoverState, type StatusCardsInput } from './_lib/ha-setup.js';
 	import SettingsHeader from '../_lib/SettingsHeader.svelte';
@@ -188,6 +189,9 @@
 	</Tabs.Root>
 
 	{#if tab === 'overview'}
+		{#if data.verification}
+			<PostApplyCheck verification={data.verification} canRevert={data.setup.canTurnOn} />
+		{/if}
 		{#if anyPlaneHa(data.ha.planes)}
 			<StatusCards input={statusInput} />
 		{/if}

@@ -33,6 +33,7 @@ import { configState, queueConfig } from '../_platform.server.js';
 import { policyState, savePolicies } from '../_lib/policies.server.js';
 import { HA_MEMBER_ROLES, HA_WORKLOAD_ROLES, type BalancerTargets, type SetupMachine } from './_lib/ha-setup.js';
 import { planHaFeatureChange } from '#lib/server/ha-turn-on.js';
+import { latestVerification, revertVerification, startFlagsVerification } from '#lib/server/ha-verify.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /** The flags the guided setup and the drill catalogue read: every flag a profile sets or a drill needs. */
@@ -74,6 +75,8 @@ export const load: PageServerLoad = ({ locals }) => {
 			controlHosts: (failover.controlPlane ?? []).length
 		},
 		status: core.ingress.status(principal),
+		/** The last post-apply smoke test (D451): checks, outcome and a revert when it failed. */
+		verification: latestVerification(principal),
 		failover,
 		/** The running control plane's flags, for the setup and drill gates (they are read from yoal.env at start). */
 		flags: Object.fromEntries(HA_PAGE_FLAGS.map((name) => [name, features[name]])) as Partial<Record<FeatureName, boolean>>,
@@ -332,11 +335,26 @@ export const actions: Actions = {
 			return failure(cause);
 		}
 		if (!change.ok) return fail(change.status, { message: change.message });
-		return queueConfig(
+		const queued = queueConfig(
 			locals,
 			{ action: 'configure', section: 'system', set: change.set, unset: change.unset },
 			change.message
 		);
+		// The post-apply smoke test (D451) runs across the restart; the page shows it.
+		if ('success' in queued) startFlagsVerification(principal, change);
+		return queued;
+	},
+	/** Revert a change whose post-apply checks failed (D451). */
+	revertHaChange: async ({ request, locals }) => {
+		const principal = locals.principal!;
+		const id = formString(await request.formData(), 'id');
+		try {
+			const outcome = revertVerification(principal, id);
+			if (!outcome.ok) return fail(outcome.status, { message: outcome.message });
+			return { success: outcome.message };
+		} catch (cause) {
+			return failure(cause);
+		}
 	},
 	/** The setup's Machines step: make a node a full HA member, or move it to another zone. */
 	setMachine: async ({ request, locals }) => {
