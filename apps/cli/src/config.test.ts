@@ -78,4 +78,11 @@ describe('normalizePlatformUrl', () => {
 	test('rejects non-http protocols', () => {
 		expect(() => normalizePlatformUrl('ftp://example.com')).toThrow('http or https');
 	});
+
+	test('defaults bracketed IPv6 loopback and localhost to http', () => {
+		expect(normalizePlatformUrl('[::1]:3000')).toBe('http://[::1]:3000');
+		expect(normalizePlatformUrl('localhost:3000')).toBe('http://localhost:3000');
+		expect(normalizePlatformUrl('127.0.0.1:3000')).toBe('http://127.0.0.1:3000');
+		expect(normalizePlatformUrl('control.example.com')).toBe('https://control.example.com');
+	});
 });
