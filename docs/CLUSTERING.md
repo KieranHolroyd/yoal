@@ -270,6 +270,17 @@ otherwise the edge; `PlacementSpec` is a constraint on that, not a scheduler. A 
 moves only through D97 or an opted-in failover, and changing a pin is a move. Placement is
 re-evaluated only on deploy, scale, **Rebalance** and failover.
 
+**Taints and tolerations (D454, built 2026-12-16).** A node can carry taints,
+`key[=value]:NoSchedule` or `:PreferNoSchedule` (Platform → Nodes → Edit, or at join). A
+`NoSchedule` taint is a filter in step 2: a workload without a matching toleration
+(`tolerations: [{ key, value?, effect? }]` in the placement spec; a database's create form takes a
+node selector and tolerations) is refused there, and the refusal says `has taint gpu=true:NoSchedule,
+which this workload does not tolerate`. `PreferNoSchedule` is a score, not a filter: such nodes sort
+last and are used only when nothing else fits. A node in **maintenance** (D452, §4) is filtered the
+same way and no toleration admits it. Neither moves anything: the node a workload already runs on
+keeps it on redeploy (`stayNodeId`), and adding a taint never evicts. Code:
+`schedulingBlocker`/`avoidsNode` in `packages/core/src/placement.ts`.
+
 ### 3.5 Default mapping
 
 | Service | Roles | Constraint | Why |
@@ -402,6 +413,20 @@ another node holds is also a 409 naming that node, and that refused token is not
 health host; helper reports its version; clock skew under 120 s; the volume inventory parses; the
 agent declares `ha-epoch` and `l4-endpoints`. Failure leaves the node `online` but
 **placement-ineligible** and names the check; a wrong clock cannot hold a lease.
+
+**The join command (D453).** Add a machine asks for the address (external: the `host:port` the
+edge reaches; Yoal network: an optional public endpoint) and, under *Advanced*, labels and taints,
+which ride the token and are applied at join. The command feeds the token on stdin
+(`printf '%s\n' '<token>' | sudo yoal-agent join <origin> --token-file - …`), so it is never on a
+command line or in `ps`; node.sh is saved first and fed the same way. `--token` and
+`YOAL_JOIN_TOKEN` still work for scripts and older agents.
+
+**Maintenance (D452, built 2026-12-16).** Platform → Nodes → **Maintenance (keep work here)** takes
+a reason and an optional end time. While it lasts the node takes no new placements, node-offline
+alerts are suppressed, and fleet rollout waves skip it; nothing is moved, unlike a drain. It ends
+by hand (**End maintenance**) or at its end time, when the maintenance sweep clears it. Both ends
+are audited (`node.maintenance`, `node.maintenance_end`). Use it for a reboot or a disk swap; use a
+drain when the work must keep running elsewhere.
 
 **Label and admit.** `PATCH /nodes/:id` sets `zone`, `roles`, `labels` and `lanEndpoint` (§3.2);
 every edit is audited as `node.update`. Disk tiers are edited in Platform → Disks (§3.3). A node
@@ -575,6 +600,12 @@ without it, which is every node until it has been updated once to a release that
 | A unit stopped after the restart | Verify names it | Next wave never starts |
 | The control plane restarts mid-rollout | Nothing: the flow resumes at its step | Nodes keep converging on their desired state |
 | The control plane is unreachable for 10 minutes after a wave updates | Those nodes roll back and report it | Retry once the control plane is back |
+
+**Hold and maintenance (D455).** `hold(reason)` stops a running rollout at the next wave
+boundary: the wave in flight finishes (a node mid-install is never interrupted), then the rollout
+pauses with the reason and a resume continues from that wave. A platform rollback (D450) holds the
+rollout automatically. A node in maintenance (D452) when its wave starts is skipped with the reason,
+like an offline node; update it with `yoal nodes update` or a new rollout once maintenance ends.
 
 **Surfaces.** Platform → Nodes (**Update fleet**, plan preview, live progress, resume/cancel) and
 Platform → Clustering → Node updates (`updates`: defaults and `autoRollout`); REST

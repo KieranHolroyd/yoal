@@ -386,6 +386,10 @@ order: control plane, databases, then steering. The lease generation is the fenc
   preflight that names every reason it cannot.
 - `yoal ha preflight` and `yoal doctor` check nodes, zones, clocks, overlay links, arbiter
   conditional writes, certificates, steering, backups and headroom, and print the exact fix.
+- **After apply (D451, built 2026-12-16)**, Turn on and Apply start a timed smoke test: a
+  reconcile pass on every online node, the self-updater's trigger, and (with a standby) a fresh
+  standby heartbeat, within 3 minutes. The HA page shows it and offers a one-click **Revert** of
+  exactly what the step changed; `GET/POST /api/v1/ha/verify` read and revert it.
 - `yoal ha drill <scenario>` injects one fault on a named resource, measures RTO and RPO, records
   the result in `ha_drills`, and restores. The same scenarios run in the lab.
 - **Blueprints** declare the stack: nodes' zones and roles (as assertions, not provisioning),
