@@ -64,3 +64,5 @@ Branch databases are deleted when the pull request closes.
 Closing or merging the pull request removes the preview: its deployments, environment or preview app, routes and branch databases. The pull request stays in the list as closed.
 
 To remove a preview by hand, use the bin icon on the **Pull requests** tab, or `DELETE /api/v1/projects/my-site/previews/<n>`. The next push to the pull request builds it again.
+
+A project with open previews cannot move to another organisation. Remove its previews first.
