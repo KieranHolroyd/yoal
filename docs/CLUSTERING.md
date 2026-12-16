@@ -2500,7 +2500,9 @@ heartbeats, no desired-state pulls (it serves the copy it has), and its health e
 desired-state`. Everything downstream is the real path: the failover controller marks it offline at
 30 s, moves copies after the grace, withdraws it from ingress, run leases fence, and the `Node
 offline` alert fires at 2 min with a drill note. The only call the dark agent makes is `GET
-/api/agent/drill` every 5 s, which is not a heartbeat, so a cancel ends it early. It arms only from a
+/api/agent/drill` every 5 s, which is not a heartbeat, so a cancel ends it early; while no drill is
+active the drill loop parks on an event and wakes immediately when desired state arms one (D500). It
+arms only from a
 fresh pull and caps the window at 30 min locally, so an agent restart or a lost control plane cannot
 keep a node dark. Guards: one drill at a time, never the last online node, the control-plane host
 (the edge or a `control` role) only with `includeControlNode`. Results live in `node_drills` (0131):

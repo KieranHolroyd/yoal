@@ -536,9 +536,10 @@ export class ReleaseCommandRunner {
 		await this.load();
 		const known = state !== null;
 		const tasks = state?.releaseCommands ?? [];
-		const live = new Set(tasks.map((task) => task.runId));
+		if (tasks.length === 0 && this.runs.size === 0 && !this.dirty) return;
+		const live = this.runs.size > 0 ? new Set(tasks.map((task) => task.runId)) : null;
 		// A finished result is kept until the control plane removes its task (proof it was applied).
-		if (known) for (const run of [...this.runs.values()]) {
+		if (known && live) for (const run of [...this.runs.values()]) {
 			if (run.result && run.result.status !== 'running' && !live.has(run.runId)) {
 				this.runs.delete(run.runId);
 				this.dirty = true;
@@ -546,7 +547,7 @@ export class ReleaseCommandRunner {
 		}
 		// A task that left desired state while running lost its lease here: stop it, never let a
 		// second node's copy race this one.
-		if (known)
+		if (known && live)
 			for (const run of this.runs.values()) {
 				if ((!run.result || run.result.status === 'running') && !live.has(run.runId) && !run.stop) {
 					await this.requestStop(run, 'lease-lost');

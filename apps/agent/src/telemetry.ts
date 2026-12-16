@@ -2,12 +2,20 @@ import { promises as fs } from 'node:fs';
 import type { AnalyticsEvent, FunctionTailEvent, MetricBucket, TelemetryBatch } from '@yoal/contracts';
 import { TelemetrySpool } from './telemetry-spool.ts';
 import { normalizeHost } from './verify.ts';
+import { abortableSleep, type SleepFn } from './wake-latch.ts';
 
 /**
  * Aggregates Caddy's JSON access log into 1-minute buckets (DESIGN §8). Raw requests never leave
  * the node and memory is explicitly bounded: a control-plane outage degrades to dropped buckets,
  * never an OOM.
  */
+
+export const TELEMETRY_POLL_MIN_MS = 1_000;
+export const TELEMETRY_POLL_MAX_MS = 10_000;
+export const TELEMETRY_START_RETRY_MS = 10_000;
+export const TELEMETRY_FLUSH_INTERVAL_MS = 60_000;
+
+const EMPTY_BUFFER = Buffer.alloc(0);
 
 const SAMPLE_LIMIT = 512;
 const PATH_LIMIT = 100;
@@ -93,6 +101,10 @@ export class AccessLogAggregator {
 
 	get pendingCount(): number {
 		return this.pending.length;
+	}
+
+	get hasBuckets(): boolean {
+		return this.buckets.size > 0;
 	}
 
 	/** Parse and aggregate one Caddy JSON log line. Bad lines are ignored. */
@@ -277,6 +289,8 @@ interface TailerState {
 	handle: Awaited<ReturnType<typeof fs.open>>;
 	inode: number;
 	position: number;
+	size: number;
+	mtimeMs: number;
 	carry: Buffer;
 }
 
@@ -285,6 +299,7 @@ export class AccessLogTailer {
 	readonly path: string;
 	private readonly aggregator: AccessLogAggregator;
 	private state: TailerState | null = null;
+	private scratch: Buffer | null = null;
 
 	constructor(path: string, aggregator: AccessLogAggregator) {
 		this.path = path;
@@ -301,7 +316,9 @@ export class AccessLogTailer {
 				handle,
 				inode: stat.ino,
 				position: startAtEnd ? stat.size : 0,
-				carry: Buffer.alloc(0),
+				size: stat.size,
+				mtimeMs: stat.mtimeMs,
+				carry: EMPTY_BUFFER,
 			};
 		} catch (error) {
 			await handle.close().catch(() => undefined);
@@ -309,31 +326,56 @@ export class AccessLogTailer {
 		}
 	}
 
-	async poll(): Promise<void> {
+	/**
+	 * Read any appended lines. Returns `true` when bytes were read, `false` when the file has not
+	 * changed (same inode, size and mtime) or is currently absent.
+	 */
+	async poll(): Promise<boolean> {
 		let stat: Awaited<ReturnType<typeof fs.stat>>;
 		try {
 			stat = await fs.stat(this.path);
 		} catch {
 			await this.close();
-			return;
+			return false;
 		}
 
-		if (!this.state || this.state.inode !== stat.ino || stat.size < this.state.position) {
+		const existing = this.state;
+		if (
+			existing &&
+			existing.inode === stat.ino &&
+			stat.size === existing.position &&
+			stat.mtimeMs === existing.mtimeMs
+		) {
+			return false;
+		}
+
+		let targetSize = stat.size;
+		let targetMtimeMs = stat.mtimeMs;
+		if (!existing || existing.inode !== stat.ino || stat.size < existing.position) {
 			// A rotated/truncated file should be read from the beginning, not skipped.
 			await this.open(false);
-			if (!this.state) return;
+			if (!this.state) return false;
+			targetSize = this.state.size;
+			targetMtimeMs = this.state.mtimeMs;
 		}
 		const state = this.state;
-		if (!state) return;
+		if (!state) return false;
 
-		while (state.position < stat.size) {
-			const length = Math.min(READ_CHUNK, stat.size - state.position);
-			const buffer = Buffer.alloc(length);
-			const { bytesRead } = await state.handle.read(buffer, 0, length, state.position);
-			if (bytesRead === 0) break;
-			state.position += bytesRead;
-			this.consume(buffer.subarray(0, bytesRead));
+		let readAny = false;
+		if (state.position < targetSize) {
+			const buffer = (this.scratch ??= Buffer.allocUnsafe(READ_CHUNK));
+			while (state.position < targetSize) {
+				const length = Math.min(READ_CHUNK, targetSize - state.position);
+				const { bytesRead } = await state.handle.read(buffer, 0, length, state.position);
+				if (bytesRead === 0) break;
+				readAny = true;
+				state.position += bytesRead;
+				this.consume(buffer.subarray(0, bytesRead));
+			}
 		}
+		state.size = state.position;
+		state.mtimeMs = targetMtimeMs;
+		return readAny;
 	}
 
 	async close(): Promise<void> {
@@ -355,7 +397,7 @@ export class AccessLogTailer {
 		}
 		const remainder = data.subarray(start);
 		// A pathological line without a newline must not grow without bound.
-		state.carry = remainder.length > MAX_CARRY ? Buffer.alloc(0) : Buffer.from(remainder);
+		state.carry = remainder.length === 0 || remainder.length > MAX_CARRY ? EMPTY_BUFFER : Buffer.from(remainder);
 	}
 }
 
@@ -470,9 +512,9 @@ export class TelemetryClient {
 		this.started = true;
 	}
 
-	async poll(): Promise<void> {
-		if (!this.started) return;
-		await this.tailer.poll();
+	async poll(): Promise<boolean> {
+		if (!this.started) return false;
+		return this.tailer.poll();
 	}
 
 	/**
@@ -498,6 +540,15 @@ export class TelemetryClient {
 	/** Aggregate completed minutes and POST them. Throws only after retaining the batch. */
 	async flush(force = false): Promise<void> {
 		if (!this.started) return;
+		if (
+			!this.aggregator.hasBuckets &&
+			this.aggregator.pendingCount === 0 &&
+			this.analytics.length === 0 &&
+			this.tails.length === 0 &&
+			(!this.spool || this.spool.isEmpty)
+		) {
+			return;
+		}
 		this.aggregator.flushReady(force);
 
 		// Persist this minute's buckets before the POST. A failed append falls back to the memory
@@ -601,5 +652,87 @@ export class TelemetryClient {
 		const overflow = this.tails.length - MAX_PENDING_TAILS;
 		this.tails.splice(0, overflow);
 		this.tailsDropped += overflow;
+	}
+}
+
+export interface TelemetryLoopClient {
+	readonly ready: boolean;
+	start(): Promise<void>;
+	poll(): Promise<boolean>;
+	flush(force?: boolean): Promise<void>;
+}
+
+export interface TelemetryLoopOptions {
+	client: TelemetryLoopClient;
+	now?: () => number;
+	sleep?: SleepFn;
+	minPollMs?: number;
+	maxPollMs?: number;
+	startRetryMs?: number;
+	flushIntervalMs?: number;
+	onStarted?: () => void;
+	onStartError?: (error: unknown) => void;
+	onFlushError?: (error: unknown) => void;
+	onPollError?: (error: unknown) => void;
+}
+
+/**
+ * Adaptive access-log tail and 1-minute telemetry flush loop (D500).
+ *
+ * Polls at `minPollMs` (1 s) while traffic is flowing, backs off exponentially up to `maxPollMs`
+ * (10 s) when the access log is unchanged, resets to `minPollMs` on activity, and waits the full
+ * `startRetryMs` (10 s) when the access log does not exist yet.
+ */
+export async function runTelemetryLoop(
+	options: TelemetryLoopOptions,
+	signal: AbortSignal,
+): Promise<void> {
+	const nowFn = options.now ?? Date.now;
+	const sleepFn = options.sleep ?? abortableSleep;
+	const minPollMs = Math.max(1, options.minPollMs ?? TELEMETRY_POLL_MIN_MS);
+	const maxPollMs = Math.max(minPollMs, options.maxPollMs ?? TELEMETRY_POLL_MAX_MS);
+	const startRetryMs = Math.max(1, options.startRetryMs ?? TELEMETRY_START_RETRY_MS);
+	const flushIntervalMs = Math.max(1, options.flushIntervalMs ?? TELEMETRY_FLUSH_INTERVAL_MS);
+
+	let lastFlush = nowFn();
+	let pollMs = minPollMs;
+
+	while (!signal.aborted) {
+		try {
+			if (!options.client.ready) {
+				try {
+					await options.client.start();
+					pollMs = minPollMs;
+					options.onStarted?.();
+				} catch (error) {
+					if (signal.aborted) break;
+					options.onStartError?.(error);
+					await sleepFn(startRetryMs, signal);
+					continue;
+				}
+			}
+
+			const active = await options.client.poll();
+			pollMs = active ? minPollMs : Math.min(maxPollMs, pollMs * 2);
+
+			const now = nowFn();
+			if (now - lastFlush >= flushIntervalMs) {
+				lastFlush = now;
+				try {
+					await options.client.flush();
+				} catch (error) {
+					if (signal.aborted) break;
+					options.onFlushError?.(error);
+				}
+			}
+		} catch (error) {
+			if (signal.aborted) break;
+			options.onPollError?.(error);
+			pollMs = Math.min(maxPollMs, pollMs * 2);
+		}
+		if (signal.aborted) break;
+		const untilFlush = lastFlush + flushIntervalMs - nowFn();
+		const waitMs = untilFlush > 0 ? Math.min(pollMs, untilFlush) : minPollMs;
+		await sleepFn(Math.max(1, waitMs), signal);
 	}
 }

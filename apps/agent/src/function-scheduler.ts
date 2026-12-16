@@ -185,6 +185,16 @@ export class FunctionScheduler {
 			if (workload.status === 'stopped' || !workload.socketActivation) continue;
 			idleTargets.push({ workload, idleStopSeconds: workload.idleStopSeconds });
 		}
+		if (
+			functions.length === 0 &&
+			idleTargets.length === 0 &&
+			this.previousStatus.size === 0 &&
+			this.lastActivityByProject.size === 0 &&
+			this.missedProbes.size === 0 &&
+			this.crons.size === 0
+		) {
+			return;
+		}
 
 		const statuses = await this.readStatuses(idleTargets.map((target) => target.workload));
 		await this.sweepIdle(idleTargets, statuses, now);

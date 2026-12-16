@@ -198,32 +198,38 @@ export class DatabaseMemberRunner {
 	 * heartbeat. A failure on one database never stops another (a transient helper RPC is normal).
 	 */
 	async runOnce(state: DesiredState, signal: AbortSignal): Promise<void> {
+		const members = state.databaseMembers;
+		if ((!members || members.length === 0) && this.states.size === 0) return;
 		const present = new Set<string>();
 		const work: Array<{ desired: DatabaseMembersDesired; role: 'primary' | 'replica' }> = [];
-		for (const desired of state.databaseMembers ?? []) {
+		for (const desired of members ?? []) {
 			const member = desired.members.find((item) => item.nodeId === this.nodeId);
 			if (!member) continue;
 			present.add(desired.databaseId);
 			work.push({ desired, role: member.role });
 		}
-		// HA-FAST H42 (D305): databases are observed concurrently (bounded), so one hung probe or
-		// arbiter call cannot delay another database's lease renewal past its TTL. Each database's
-		// state is its own; nothing in a pass depends on another database's pass.
-		let next = 0;
-		const worker = async (): Promise<void> => {
-			while (next < work.length) {
-				if (signal.aborted) return;
-				const { desired, role } = work[next++]!;
-				try {
-					await this.#observe(desired, role);
-				} catch (error) {
-					this.log('warn', `database member ${desired.databaseId}: ${errorText(error)}`);
+		if (work.length > 0) {
+			// HA-FAST H42 (D305): databases are observed concurrently (bounded), so one hung probe or
+			// arbiter call cannot delay another database's lease renewal past its TTL. Each database's
+			// state is its own; nothing in a pass depends on another database's pass.
+			let next = 0;
+			const worker = async (): Promise<void> => {
+				while (next < work.length) {
+					if (signal.aborted) return;
+					const { desired, role } = work[next++]!;
+					try {
+						await this.#observe(desired, role);
+					} catch (error) {
+						this.log('warn', `database member ${desired.databaseId}: ${errorText(error)}`);
+					}
 				}
-			}
-		};
-		await Promise.all(Array.from({ length: Math.min(MEMBER_PASS_CONCURRENCY, work.length) }, worker));
+			};
+			await Promise.all(Array.from({ length: Math.min(MEMBER_PASS_CONCURRENCY, work.length) }, worker));
+		}
 		if (signal.aborted) return;
-		for (const id of [...this.states.keys()]) if (!present.has(id)) this.states.delete(id);
+		if (this.states.size > 0) {
+			for (const id of [...this.states.keys()]) if (!present.has(id)) this.states.delete(id);
+		}
 	}
 
 	/** Accept a fence notice delivered by a peer (mTLS-authenticated in production). */

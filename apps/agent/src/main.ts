@@ -4,7 +4,6 @@ import {
 	desiredStateSchema,
 	heartbeatSchema,
 	nodeCapabilities,
-	nodeDrillLimits,
 	nodeDrillPollSchema,
 	AGENT_DATAPLANE_CAPABILITY,
 	AGENT_OFFLINE_BOOT_CAPABILITY,
@@ -44,7 +43,7 @@ import { CertProbe, certProbeTargets, tlsCertReader, tlsCertFingerprint } from '
 import { CERTIFICATE_REFRESH_MS, CertificateDelivery } from './certificates.ts';
 import { certificateProbeName, ingressHealth, ingressHealthWord, loadedCertificateFingerprint } from './ingress-health.ts';
 import { LameDuck } from './lame-duck.ts';
-import { OfflineDrill } from './offline-drill.ts';
+import { OfflineDrill, runOfflineDrillLoop } from './offline-drill.ts';
 import { buildCaddyConfig, isProductionRoute, tlsSubjects } from './caddy-config.ts';
 import { loadConfig, readNodeCredentials, splitIngressListen, type AgentConfig } from './config.ts';
 import { controlSocketFetch } from './control-socket.ts';
@@ -103,9 +102,24 @@ import { StorageReplicator } from './storage-replicator.ts';
 import { BROKER_STATS_INTERVAL_MS, BrokerStatsSampler } from './broker-stats.ts';
 import { KubernetesSync, kubernetesCapabilities, readKubernetesComponent } from './kubernetes.ts';
 import { atomicWriteFile, DesiredStateStore, desiredStateEtag, desiredStateRequest } from './state.ts';
-import { postTelemetryBatch, TelemetryClient } from './telemetry.ts';
+import {
+	postTelemetryBatch,
+	runTelemetryLoop,
+	TELEMETRY_FLUSH_INTERVAL_MS,
+	TELEMETRY_POLL_MAX_MS,
+	TELEMETRY_POLL_MIN_MS,
+	TELEMETRY_START_RETRY_MS,
+	TelemetryClient,
+} from './telemetry.ts';
 import { accessLogHosts, createClientIpHasher, EdgeRequestLogs } from './edge-request-logs.ts';
-import { loadLogsSecret, NodeLogBatcher, postNodeLogBatch } from './log-records.ts';
+import {
+	loadLogsSecret,
+	LOG_RECORDS_INTERVAL_MS,
+	NodeLogBatcher,
+	postNodeLogBatch,
+	runLogRecordsLoop,
+} from './log-records.ts';
+import { abortableSleep, WakeLatch } from './wake-latch.ts';
 import { OtlpLogsReceiver, otlpWorkloadEnv } from './otlp-logs.ts';
 import { handleSiteRequest, normalizeHost, UsedTokenCache } from './verify.ts';
 import { IngressSecretsStore, ingressListeners } from './ingress.ts';
@@ -126,16 +140,12 @@ const INGRESS_SECRETS_RETRY_MS = 60_000;
 // so hold well under it. The server caps `wait` at 25 s for installs that raise the timeout.
 const LONG_POLL_SECONDS = 8;
 const LONG_POLL_TIMEOUT_MS = (LONG_POLL_SECONDS + 10) * 1_000;
-const TELEMETRY_INTERVAL_MS = 60_000;
 /** Unreferenced images are pruned at most this often (docs/REGISTRY.md R3). */
 const IMAGE_PRUNE_INTERVAL_MS = 60 * 60_000;
 /** Mounts change rarely; heartbeat every 10 s but re-read the helper's inventory once a minute. */
 const VOLUME_INVENTORY_INTERVAL_MS = 60_000;
 /** `@id` present in every config the agent loads (site-config's catch-all route). */
 const CONVERGED_SENTINEL_ID = 'catch-all';
-const TELEMETRY_POLL_MS = 1_000;
-/** How often access and OTLP log records are shipped (docs/LOGS.md LP6, LP7). */
-const LOG_RECORDS_INTERVAL_MS = 2_000;
 
 class Backoff {
 	private readonly initialMs: number;
@@ -189,6 +199,14 @@ class AgentRuntime {
 	private publicDbCertificates = new Map<string, PublicDbCertificate>();
 	private publicDbCertNames = '';
 	private publicDbCertsAt = 0;
+	/** Memoised rule/name summary for the last `desired.publicDatabases` reference seen. */
+	private publicDbMemo: {
+		listeners: readonly PublicDatabaseListener[];
+		rules: Array<{ port: number; allow: string[] }>;
+		key: string;
+		names: string[];
+		namesKey: string;
+	} | null = null;
 	/** Set once this process served a listener, so the heartbeat keeps reporting an emptied set. */
 	private publicDbReported = false;
 	private wireguardStatus: WireguardStatus | null = null;
@@ -272,12 +290,13 @@ class AgentRuntime {
 	/** The last config body applied, so a certificate delivery does not trigger a needless reload. */
 	private appliedCaddyJson: string | null = null;
 	private actualStateVersion = 0;
-	/** Aborted to wake `heartbeatLoop()` early when a cloud shell or workload converges/boots. */
-	private heartbeatWake: AbortController | null = null;
+	/** Notified to wake `heartbeatLoop()` early when a cloud shell or workload converges/boots. */
+	private readonly heartbeatWake = new WakeLatch();
+	private heartbeatSleeping = false;
 	/** A wake that arrived while a heartbeat was in flight; the next sleep is skipped (HA-FAST H37). */
 	private heartbeatWakePending = false;
-	private replicationWake: AbortController | null = null;
-	private replicationWakePending = false;
+	private readonly replicationWake = new WakeLatch();
+	private lastIdentityDesired: DesiredState | null = null;
 	private cloudShellWatchRunning = false;
 	private projectByHost = new Map<string, string>();
 	/**
@@ -307,6 +326,7 @@ class AgentRuntime {
 	private appliedState: DesiredState | null = null;
 	/** The word Caddy currently reads from the health state directory. */
 	private healthWord: string | null = null;
+	private healthWordWritten = false;
 	private latestIngressHealth: IngressHealth | null = null;
 	/** Cached fingerprint of the certificate this node serves (a TLS handshake is not free). */
 	private fingerprintRead: { value: string | null; at: number } | null = null;
@@ -1045,7 +1065,7 @@ class AgentRuntime {
 	 */
 	private async certificateLoop(): Promise<void> {
 		while (this.running) {
-			await sleep(CERTIFICATE_REFRESH_MS, this.shutdownController.signal).catch(() => undefined);
+			await sleep(CERTIFICATE_REFRESH_MS, this.shutdownController.signal);
 			if (!this.running) break;
 			await this.certificateDelivery.refresh().catch((error: unknown) => {
 				log('warn', `Shared certificate refresh failed: ${errorText(error)}`);
@@ -1057,7 +1077,7 @@ class AgentRuntime {
 		// Dark for a drill: keep serving the state in hand, as a partitioned node would. Two seconds
 		// so the reconcile loop takes the short sleep and pulls promptly once the drill ends.
 		if (this.offlineDrill.active(Date.now())) {
-			await sleep(2_000, this.shutdownController.signal).catch(() => undefined);
+			await sleep(2_000, this.shutdownController.signal);
 			return false;
 		}
 		const headers: Record<string, string> = {
@@ -1519,8 +1539,7 @@ class AgentRuntime {
 
 	/** Interrupt `heartbeatLoop()`'s 10 s sleep so fresh state reaches the control plane immediately. */
 	private wakeHeartbeat(): void {
-		const wake = this.heartbeatWake;
-		if (wake && !wake.signal.aborted) wake.abort();
+		if (this.heartbeatSleeping) this.heartbeatWake.notify();
 		else this.heartbeatWakePending = true;
 	}
 
@@ -1535,7 +1554,7 @@ class AgentRuntime {
 		try {
 			const deadline = Date.now() + 20_000;
 			while (this.running && Date.now() < deadline) {
-				await sleep(350, this.shutdownController.signal).catch(() => undefined);
+				await sleep(350, this.shutdownController.signal);
 				if (!this.running) return;
 				const desiredShells = (this.desired?.workloads ?? []).filter(
 					(w) => Boolean(w.cloudShell) || w.id.startsWith('csh_'),
@@ -1640,18 +1659,22 @@ class AgentRuntime {
 	/** Dump/restore tasks run beside the normal reconcile loop; they never block static serving. */
 	private async databaseBackupLoop(): Promise<void> {
 		while (this.running) {
-			await sleep(5_000, this.shutdownController.signal).catch(() => undefined);
+			await sleep(5_000, this.shutdownController.signal);
 			if (!this.running) break;
 			const state = this.desired;
 			if (!state) continue;
 			try {
-				const running = new Set(
-					this.workloads
-						.currentReports()
-						.filter((report) => report.status === 'running')
-						.map((report) => report.id),
-				);
-				await this.databaseBackups.runOnce(state, (id) => running.has(id), this.shutdownController.signal);
+				let running: Set<string> | null = null;
+				const isRunning = (id: string): boolean => {
+					if (!running) {
+						running = new Set<string>();
+						for (const report of this.workloads.currentReports()) {
+							if (report.status === 'running') running.add(report.id);
+						}
+					}
+					return running.has(id);
+				};
+				await this.databaseBackups.runOnce(state, isRunning, this.shutdownController.signal);
 			} catch (error) {
 				log('warn', `Database backup task failed: ${errorText(error)}`);
 			}
@@ -1681,7 +1704,7 @@ class AgentRuntime {
 	/** Re-check share and disk mounts between reconciles: retries failures, notices drops. */
 	private async shareMountLoop(): Promise<void> {
 		while (this.running) {
-			await sleep(15_000, this.shutdownController.signal).catch(() => undefined);
+			await sleep(15_000, this.shutdownController.signal);
 			if (!this.running) break;
 			const state = this.desired;
 			if (!state) continue;
@@ -1696,7 +1719,7 @@ class AgentRuntime {
 	 */
 	private async poolLoop(): Promise<void> {
 		while (this.running) {
-			await sleep(10_000, this.shutdownController.signal).catch(() => undefined);
+			await sleep(10_000, this.shutdownController.signal);
 			if (!this.running) break;
 			const state = this.desired;
 			if (!state || state.pools === undefined) continue;
@@ -1711,7 +1734,7 @@ class AgentRuntime {
 	/** The dashboard's agent.env settings: applying one restarts this process (through the helper). */
 	private async nodeEnvLoop(): Promise<void> {
 		while (this.running) {
-			await sleep(15_000, this.shutdownController.signal).catch(() => undefined);
+			await sleep(15_000, this.shutdownController.signal);
 			if (!this.running) break;
 			await this.nodeEnv.reconcile(this.desired).catch((error) => log('warn', `Agent settings: ${errorText(error)}`));
 		}
@@ -1720,7 +1743,7 @@ class AgentRuntime {
 	/** Starts the next storage benchmark; it runs in the background and reports in the heartbeat. */
 	private async volumeProfileLoop(): Promise<void> {
 		while (this.running) {
-			await sleep(5_000, this.shutdownController.signal).catch(() => undefined);
+			await sleep(5_000, this.shutdownController.signal);
 			if (!this.running) break;
 			const state = this.desired;
 			if (!state || state.volumeProfileTasks.length === 0) continue;
@@ -1739,7 +1762,7 @@ class AgentRuntime {
 		await this.runLease.load();
 		while (this.running) {
 			const state = this.desired;
-			if (state) {
+			if (state && (state.workloads.length > 0 || this.fencedKey !== '')) {
 				const { fenced } = leaseState(state, this.runLease);
 				const key = fenced.join(',');
 				if (key !== this.fencedKey) {
@@ -1754,7 +1777,7 @@ class AgentRuntime {
 					});
 				}
 			}
-			await sleep(3_000, this.shutdownController.signal).catch(() => undefined);
+			await sleep(3_000, this.shutdownController.signal);
 		}
 	}
 
@@ -1766,7 +1789,7 @@ class AgentRuntime {
 	private async ingressHealthLoop(): Promise<void> {
 		while (this.running) {
 			await this.refreshIngressHealth().catch((error) => log('warn', `Ingress health update failed: ${errorText(error)}`));
-			await sleep(5_000, this.shutdownController.signal).catch(() => undefined);
+			await sleep(5_000, this.shutdownController.signal);
 		}
 	}
 
@@ -1846,12 +1869,14 @@ class AgentRuntime {
 	/** Serialise word writes and never let a stale `ok` land while the node is draining. */
 	private writeIngressHealthWord(word: string | null): Promise<void> {
 		const effective = word === ingressHealthWords.ok && this.lameDuck.draining ? ingressHealthWords.draining : word;
+		if (this.healthWordWritten && effective === this.healthWord) return this.healthWriteChain;
 		const next = this.healthWriteChain.then(() => this.writeIngressHealthWordNow(effective));
 		this.healthWriteChain = next.catch(() => undefined);
 		return next;
 	}
 
 	private async writeIngressHealthWordNow(word: string | null): Promise<void> {
+		if (this.healthWordWritten && word === this.healthWord) return;
 		const dir = this.config.ingressHealthDir;
 		await fs.mkdir(dir, { recursive: true, mode: 0o755 }).catch(() => undefined);
 		if (word !== null && word !== this.healthWord) {
@@ -1864,6 +1889,7 @@ class AgentRuntime {
 			if (other !== word) await fs.rm(join(dir, other), { force: true }).catch(() => undefined);
 		}
 		this.healthWord = word;
+		this.healthWordWritten = true;
 	}
 
 	/**
@@ -1873,7 +1899,7 @@ class AgentRuntime {
 	private async linkTestLoop(): Promise<void> {
 		let lastSampleAt = 0;
 		while (this.running) {
-			await sleep(2_000, this.shutdownController.signal).catch(() => undefined);
+			await sleep(2_000, this.shutdownController.signal);
 			if (!this.running) break;
 			const state = this.desired;
 			if (!state) continue;
@@ -1890,7 +1916,7 @@ class AgentRuntime {
 	/** App-volume work beside the reconcile loop; snapshots and restores run in the background. */
 	private async appVolumeLoop(): Promise<void> {
 		while (this.running) {
-			await sleep(5_000, this.shutdownController.signal).catch(() => undefined);
+			await sleep(5_000, this.shutdownController.signal);
 			if (!this.running) break;
 			const state = this.desired;
 			if (!state) continue;
@@ -1905,7 +1931,7 @@ class AgentRuntime {
 	/** PITR tasks are additive to the logical backup loop and only exist when the flag is on. */
 	private async databasePitrLoop(): Promise<void> {
 		while (this.running) {
-			await sleep(5_000, this.shutdownController.signal).catch(() => undefined);
+			await sleep(5_000, this.shutdownController.signal);
 			if (!this.running) break;
 			const state = this.desired;
 			if (!state || state.databasePitrTasks.length === 0) continue;
@@ -1927,7 +1953,7 @@ class AgentRuntime {
 	/** Dashboard node updates (D99); its own loop because a download can take minutes. */
 	private async nodeUpdateLoop(): Promise<void> {
 		while (this.running) {
-			await sleep(10_000, this.shutdownController.signal).catch(() => undefined);
+			await sleep(10_000, this.shutdownController.signal);
 			if (!this.running) break;
 			const state = this.desired;
 			if (!state) continue;
@@ -1941,7 +1967,7 @@ class AgentRuntime {
 
 	private async databasePoolerRestartLoop(): Promise<void> {
 		while (this.running) {
-			await sleep(5_000, this.shutdownController.signal).catch(() => undefined);
+			await sleep(5_000, this.shutdownController.signal);
 			if (!this.running) break;
 			const state = this.desired;
 			if (!state) continue;
@@ -1955,24 +1981,13 @@ class AgentRuntime {
 
 	/** Interrupt `databaseReplicationLoop()`'s 5 s sleep (HA-FAST H37). */
 	private wakeReplication(): void {
-		this.replicationWakePending = true;
-		const wake = this.replicationWake;
-		if (wake && !wake.signal.aborted) wake.abort();
+		this.replicationWake.notify();
 	}
 
 	private async databaseReplicationLoop(): Promise<void> {
 		while (this.running) {
-			// A wake that arrived while the last pass ran is not lost: skip the sleep once.
-			if (!this.replicationWakePending) {
-				const wake = new AbortController();
-				this.replicationWake = wake;
-				try {
-					await sleep(5_000, AbortSignal.any([this.shutdownController.signal, wake.signal])).catch(() => undefined);
-				} finally {
-					if (this.replicationWake === wake) this.replicationWake = null;
-				}
-			}
-			this.replicationWakePending = false;
+			// A wake that arrived while the last pass ran is not lost: `waitFor` returns immediately.
+			await this.replicationWake.waitFor(5_000, this.shutdownController.signal);
 			if (!this.running) break;
 			const state = this.desired;
 			if (!state) continue;
@@ -1986,7 +2001,7 @@ class AgentRuntime {
 
 	private async databaseDurabilityLoop(): Promise<void> {
 		while (this.running) {
-			await sleep(2_000, this.shutdownController.signal).catch(() => undefined);
+			await sleep(2_000, this.shutdownController.signal);
 			if (!this.running) break;
 			const state = this.desired;
 			if (!state) continue;
@@ -2008,7 +2023,7 @@ class AgentRuntime {
 
 	private async databaseRotationLoop(): Promise<void> {
 		while (this.running) {
-			await sleep(5_000, this.shutdownController.signal).catch(() => undefined);
+			await sleep(5_000, this.shutdownController.signal);
 			if (!this.running) break;
 			const state = this.desired;
 			if (!state) continue;
@@ -2022,7 +2037,7 @@ class AgentRuntime {
 
 	private async databaseCredentialLoop(): Promise<void> {
 		while (this.running) {
-			await sleep(5_000, this.shutdownController.signal).catch(() => undefined);
+			await sleep(5_000, this.shutdownController.signal);
 			if (!this.running) break;
 			const state = this.desired;
 			if (!state) continue;
@@ -2049,9 +2064,12 @@ class AgentRuntime {
 	 */
 	private async identityLoop(): Promise<void> {
 		while (this.running) {
-			await sleep(30_000, this.shutdownController.signal).catch(() => undefined);
+			await sleep(30_000, this.shutdownController.signal);
 			if (!this.running || !this.desired) continue;
-			this.identity.retain(new Set(this.desired.workloads.map((workload) => workload.id)));
+			if (this.desired !== this.lastIdentityDesired) {
+				this.lastIdentityDesired = this.desired;
+				this.identity.retain(new Set(this.desired.workloads.map((workload) => workload.id)));
+			}
 			try {
 				await this.identity.refresh(this.workloads.identityWorkloads(), this.shutdownController.signal);
 			} catch (error) {
@@ -2062,44 +2080,42 @@ class AgentRuntime {
 	}
 
 	/**
-	 * Offline drills (D235): while dark, ask the control plane every few seconds whether the drill
-	 * was cancelled. That request is not a heartbeat, so it does not bring the node back online.
+	 * Offline drills (D235, D500): parks with zero wakeups while no drill is active, wakes at once
+	 * when `pullDesiredState` arms a drill, and asks the control plane every `nodeDrillLimits.pollMs`
+	 * (5 s) whether it was cancelled while sleeping at most 1 s to notice `endsAt`.
 	 */
 	private async offlineDrillLoop(): Promise<void> {
-		let wasActive = false;
-		let lastPoll = 0;
-		while (this.running) {
-			const now = Date.now();
-			let active = this.offlineDrill.active(now);
-			if (active && now - lastPoll >= nodeDrillLimits.pollMs) {
-				lastPoll = now;
-				try {
+		await runOfflineDrillLoop(
+			{
+				drill: this.offlineDrill,
+				poll: async (signal) => {
 					const response = await this.control.request('/api/agent/drill', {
 						headers: { authorization: `Bearer ${this.config.nodeToken}`, accept: 'application/json' },
-						signal: this.shutdownController.signal,
+						signal,
 					});
-					if (response.ok) {
-						const parsed = nodeDrillPollSchema.safeParse(await response.json());
-						if (parsed.success && this.offlineDrill.poll(parsed.data.drill, Date.now())) active = false;
-					} else await response.body?.cancel();
-				} catch {
-					// Unreachable is fine: the drill still ends on its own at `endsAt`.
-				}
-			}
-			if (wasActive && !active) {
-				log('info', 'Offline drill over: heartbeats and desired-state pulls resume');
-				void this.refreshIngressHealth().catch(() => undefined);
-			}
-			if (!wasActive && active) void this.refreshIngressHealth().catch(() => undefined);
-			wasActive = active;
-			await sleep(1_000, this.shutdownController.signal).catch(() => undefined);
-		}
+					if (!response.ok) {
+						await response.body?.cancel();
+						return undefined;
+					}
+					const parsed = nodeDrillPollSchema.safeParse(await response.json());
+					return parsed.success ? parsed.data.drill : undefined;
+				},
+				onStart: () => {
+					void this.refreshIngressHealth().catch(() => undefined);
+				},
+				onEnd: () => {
+					log('info', 'Offline drill over: heartbeats and desired-state pulls resume');
+					void this.refreshIngressHealth().catch(() => undefined);
+				},
+			},
+			this.shutdownController.signal,
+		);
 	}
 
 	private async heartbeatLoop(): Promise<void> {
 		while (this.running) {
 			if (this.offlineDrill.active(Date.now())) {
-				await sleep(1_000, this.shutdownController.signal).catch(() => undefined);
+				await sleep(1_000, this.shutdownController.signal);
 				continue;
 			}
 			let ok = false;
@@ -2122,18 +2138,15 @@ class AgentRuntime {
 				if (this.heartbeatWakePending) {
 					this.heartbeatWakePending = false;
 					// At most one extra beat a second, however often something wakes it.
-					await sleep(HEARTBEAT_WAKE_FLOOR_MS, this.shutdownController.signal).catch(() => undefined);
+					await sleep(HEARTBEAT_WAKE_FLOOR_MS, this.shutdownController.signal);
 					continue;
 				}
-				const wake = new AbortController();
-				this.heartbeatWake = wake;
+				this.heartbeatWake.clear();
+				this.heartbeatSleeping = true;
 				try {
-					await sleep(
-						HEARTBEAT_INTERVAL_MS,
-						AbortSignal.any([this.shutdownController.signal, wake.signal]),
-					);
+					await this.heartbeatWake.waitFor(HEARTBEAT_INTERVAL_MS, this.shutdownController.signal);
 				} finally {
-					if (this.heartbeatWake === wake) this.heartbeatWake = null;
+					this.heartbeatSleeping = false;
 				}
 			} else {
 				await sleep(this.heartbeatBackoff.next(), this.shutdownController.signal);
@@ -2241,9 +2254,21 @@ class AgentRuntime {
 
 	/** Apply per-port firewall rules & copy TLS certs for public DB listeners; returns whether firewall is ready. */
 	private async preparePublicDatabasePrerequisites(listeners: PublicDatabaseListener[]): Promise<boolean> {
+		if (listeners.length === 0 && !this.publicDbReported) {
+			if (this.publicDbCertificates.size > 0) this.publicDbCertificates.clear();
+			this.publicDbCertNames = '';
+			return this.publicDbFirewallKey === '[]';
+		}
 		if (listeners.length > 0) this.publicDbReported = true;
-		const rules = listeners.map((listener) => ({ port: listener.port, allow: [...listener.allow].sort() })).sort((a, b) => a.port - b.port);
-		const key = JSON.stringify(rules);
+		let memo = this.publicDbMemo;
+		if (!memo || memo.listeners !== listeners) {
+			const rules = listeners.map((listener) => ({ port: listener.port, allow: [...listener.allow].sort() })).sort((a, b) => a.port - b.port);
+			const key = JSON.stringify(rules);
+			const names = [...new Set(listeners.flatMap((listener) => listener.certificateNames))].sort();
+			memo = { listeners, rules, key, names, namesKey: names.join(',') };
+			this.publicDbMemo = memo;
+		}
+		const { rules, key, names, namesKey } = memo;
 		// A node that never served a listener leaves the helper alone (and older helpers quiet).
 		if (key !== this.publicDbFirewallKey && (listeners.length > 0 || this.publicDbReported)) {
 			try {
@@ -2255,12 +2280,10 @@ class AgentRuntime {
 				log('warn', `Public database firewall not applied, listeners stay closed: ${errorText(error)}`);
 			}
 		}
-		const names = [...new Set(listeners.flatMap((listener) => listener.certificateNames))].sort();
-		const namesKey = names.join(',');
 		const missing = listeners.some((listener) => !listener.certificateNames.some((name) => this.publicDbCertificates.has(name)));
 		const age = Date.now() - this.publicDbCertsAt;
 		if (names.length === 0) {
-			this.publicDbCertificates = new Map();
+			if (this.publicDbCertificates.size > 0) this.publicDbCertificates.clear();
 			this.publicDbCertNames = '';
 		} else if (!this.publicDbHelperOutdated && (namesKey !== this.publicDbCertNames || age > 10 * 60_000 || (missing && age > 60_000))) {
 			this.publicDbCertsAt = Date.now();
@@ -2596,21 +2619,19 @@ class AgentRuntime {
 	}
 
 	/**
-	 * Ship buffered access, OTLP and AI server lifecycle records every 2 s, the live-tail floor
-	 * (docs/LOGS.md §2). An empty pass sends nothing.
+	 * Ship buffered access, OTLP and AI server lifecycle records on demand (D500): parks with zero
+	 * wakeups while empty, coalesces up to 2 s (the live-tail floor in docs/LOGS.md §2), or flushes
+	 * immediately when a target fills a 1,000-record POST batch.
 	 */
 	private async logRecordsLoop(): Promise<void> {
-		let warned = false;
-		while (this.running) {
-			try {
-				await this.logRecords.flush();
-				warned = false;
-			} catch (error) {
-				if (!warned) log('warn', `Log records flush failed: ${errorText(error)}`);
-				warned = true;
-			}
-			await sleep(LOG_RECORDS_INTERVAL_MS, this.shutdownController.signal);
-		}
+		await runLogRecordsLoop(
+			{
+				batcher: this.logRecords,
+				intervalMs: LOG_RECORDS_INTERVAL_MS,
+				onError: (error) => log('warn', `Log records flush failed: ${errorText(error)}`),
+			},
+			this.shutdownController.signal,
+		);
 	}
 
 	// --- telemetry -----------------------------------------------------------
@@ -2618,44 +2639,28 @@ class AgentRuntime {
 	private async telemetryLoop(): Promise<void> {
 		const client = this.telemetry;
 		if (!client) return;
-		let lastFlush = Date.now();
-		let lastStartAttempt = 0;
-
-		while (this.running) {
-			try {
-				if (!client.ready) {
-					if (Date.now() - lastStartAttempt >= 10_000) {
-						lastStartAttempt = Date.now();
-						try {
-							await client.start();
-							this.telemetryStartWarned = false;
-							log('info', `Aggregating access log ${this.config.caddyAccessLog}`);
-						} catch (error) {
-							if (!this.telemetryStartWarned) {
-								this.telemetryStartWarned = true;
-								log('warn', `Waiting for access log: ${errorText(error)}`);
-							}
-						}
+		await runTelemetryLoop(
+			{
+				client,
+				minPollMs: TELEMETRY_POLL_MIN_MS,
+				maxPollMs: TELEMETRY_POLL_MAX_MS,
+				startRetryMs: TELEMETRY_START_RETRY_MS,
+				flushIntervalMs: TELEMETRY_FLUSH_INTERVAL_MS,
+				onStarted: () => {
+					this.telemetryStartWarned = false;
+					log('info', `Aggregating access log ${this.config.caddyAccessLog}`);
+				},
+				onStartError: (error) => {
+					if (!this.telemetryStartWarned) {
+						this.telemetryStartWarned = true;
+						log('warn', `Waiting for access log: ${errorText(error)}`);
 					}
-					await sleep(TELEMETRY_POLL_MS, this.shutdownController.signal);
-					continue;
-				}
-
-				await client.poll();
-				if (Date.now() - lastFlush >= TELEMETRY_INTERVAL_MS) {
-					lastFlush = Date.now();
-					try {
-						await client.flush();
-					} catch (error) {
-						log('warn', `Telemetry flush failed: ${errorText(error)}`);
-					}
-				}
-			} catch (error) {
-				if (!this.running) break;
-				log('warn', `Telemetry tail failed: ${errorText(error)}`);
-			}
-			await sleep(TELEMETRY_POLL_MS, this.shutdownController.signal);
-		}
+				},
+				onFlushError: (error) => log('warn', `Telemetry flush failed: ${errorText(error)}`),
+				onPollError: (error) => log('warn', `Telemetry tail failed: ${errorText(error)}`),
+			},
+			this.shutdownController.signal,
+		);
 	}
 
 	/**
@@ -2949,17 +2954,7 @@ function errorText(error: unknown): string {
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
-	if (signal.aborted) return Promise.resolve();
-	return new Promise((resolve) => {
-		const finish = (): void => {
-			clearTimeout(timer);
-			signal.removeEventListener('abort', onAbort);
-			resolve();
-		};
-		const onAbort = (): void => finish();
-		const timer = setTimeout(finish, ms);
-		signal.addEventListener('abort', onAbort, { once: true });
-	});
+	return abortableSleep(ms, signal);
 }
 
 function log(level: 'info' | 'warn' | 'error', message: string): void {

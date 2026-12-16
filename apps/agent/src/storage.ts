@@ -31,6 +31,7 @@ export async function readStorageStatus(path: string): Promise<NodeStorageStatus
 
 export class StorageRequester {
 	private last: { key: string; at: number } | null = null;
+	private cachedStatus: { ino: number; size: number; mtimeMs: number; value: NodeStorageStatus | null } | null = null;
 
 	constructor(
 		private readonly statePath: string = STORAGE_STATE_FILE,
@@ -38,8 +39,25 @@ export class StorageRequester {
 		private readonly now: () => number = Date.now,
 	) {}
 
-	status(): Promise<NodeStorageStatus | null> {
-		return readStorageStatus(this.statePath);
+	async status(): Promise<NodeStorageStatus | null> {
+		let info: Awaited<ReturnType<typeof fs.stat>>;
+		try {
+			info = await fs.stat(this.statePath);
+		} catch {
+			this.cachedStatus = null;
+			return null;
+		}
+		if (
+			this.cachedStatus &&
+			this.cachedStatus.ino === info.ino &&
+			this.cachedStatus.size === info.size &&
+			this.cachedStatus.mtimeMs === info.mtimeMs
+		) {
+			return this.cachedStatus.value;
+		}
+		const value = await readStorageStatus(this.statePath);
+		this.cachedStatus = { ino: info.ino, size: info.size, mtimeMs: info.mtimeMs, value };
+		return value;
 	}
 
 	/** Ask the storage service to act when `desired` is not what it last applied. */

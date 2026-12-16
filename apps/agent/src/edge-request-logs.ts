@@ -28,6 +28,11 @@ export const DEFAULT_EDGE_SAMPLE_RATE = 0.1;
 const MAX_PATH_CHARS = 2_048;
 const MAX_REQUEST_ID_CHARS = 128;
 const REQUEST_ID_SHAPE = /^[A-Za-z0-9._:\-]{1,128}$/;
+const HTTP_METHOD_SHAPE = /^[A-Za-z]{1,16}$/;
+const UA_BOT_PATTERN = /bot|crawler|spider|slurp|bingpreview|facebookexternalhit|headless|lighthouse|monitor|uptime|pingdom/;
+const UA_PYTHON_PATTERN = /^(python-requests|python-urllib|aiohttp|httpx)/;
+const UA_LIBRARY_PATTERN = /^(go-http-client|okhttp|java\/|apache-httpclient|node-fetch|undici|axios|bun\/|deno\/)/;
+const DAY_MS = 86_400_000;
 
 /** `request_id` comes from the echoed response header first, then the request (a trusted proxy's). */
 export function accessRequestId(entry: AccessLogEntry): string | null {
@@ -41,11 +46,11 @@ export function userAgentFamily(userAgent: string | null): string {
 	const ua = userAgent?.trim() ?? '';
 	if (!ua) return 'none';
 	const lower = ua.toLowerCase();
-	if (/bot|crawler|spider|slurp|bingpreview|facebookexternalhit|headless|lighthouse|monitor|uptime|pingdom/.test(lower)) return 'bot';
+	if (UA_BOT_PATTERN.test(lower)) return 'bot';
 	if (lower.startsWith('curl/')) return 'curl';
 	if (lower.startsWith('wget/')) return 'wget';
-	if (/^(python-requests|python-urllib|aiohttp|httpx)/.test(lower)) return 'python';
-	if (/^(go-http-client|okhttp|java\/|apache-httpclient|node-fetch|undici|axios|bun\/|deno\/)/.test(lower)) return 'library';
+	if (UA_PYTHON_PATTERN.test(lower)) return 'python';
+	if (UA_LIBRARY_PATTERN.test(lower)) return 'library';
 	if (lower.includes('edg/') || lower.includes('edge/')) return 'edge';
 	if (lower.includes('opr/') || lower.includes('opera')) return 'opera';
 	if (lower.includes('firefox/') || lower.includes('fxios/')) return 'firefox';
@@ -103,9 +108,16 @@ export type ClientIpHasher = (ip: string, tsMs: number) => string;
  * an address takes off the node.
  */
 export function createClientIpHasher(secret: Buffer): ClientIpHasher {
+	let cachedDayIndex = -1;
+	let cachedDomain = '';
 	return (ip, tsMs) => {
-		const day = new Date(Number.isFinite(tsMs) ? tsMs : Date.now()).toISOString().slice(0, 10);
-		return logsHmac(secret, `client-ip:${day}`, ip.trim().toLowerCase()).slice(0, 16);
+		const ts = Number.isFinite(tsMs) ? tsMs : Date.now();
+		const dayIndex = Math.floor(ts / DAY_MS);
+		if (dayIndex !== cachedDayIndex) {
+			cachedDayIndex = dayIndex;
+			cachedDomain = `client-ip:${new Date(dayIndex * DAY_MS).toISOString().slice(0, 10)}`;
+		}
+		return logsHmac(secret, cachedDomain, ip.trim().toLowerCase()).slice(0, 16);
 	};
 }
 
@@ -134,7 +146,7 @@ export function buildAccessRecord(
 	const status = Math.max(0, Math.trunc(finiteNumber(entry.status) ?? 0));
 	const durationMs = Math.max(0, (finiteNumber(entry.duration) ?? 0) * 1000);
 	const bytes = Math.max(0, Math.trunc(finiteNumber(entry.size) ?? 0));
-	const method = typeof request?.method === 'string' && /^[A-Za-z]{1,16}$/.test(request.method) ? request.method.toUpperCase() : 'GET';
+	const method = typeof request?.method === 'string' && HTTP_METHOD_SHAPE.test(request.method) ? request.method.toUpperCase() : 'GET';
 	const uri = typeof request?.uri === 'string' ? request.uri : '/';
 	// Never the query string: tokens and personal data live there.
 	const path = (uri.split('?')[0] || '/').slice(0, MAX_PATH_CHARS);
@@ -233,23 +245,27 @@ export class EdgeRequestLogs {
 
 	readonly consume = (entry: AccessLogEntry): void => {
 		if (this.options.enabled && !this.options.enabled()) return;
+		const host = normalizeHost(typeof entry.request?.host === 'string' ? entry.request.host : null);
+		if (!host) return;
+		this.counters.seen += 1;
+		if (this.options.knownHost && !this.options.knownHost(host)) {
+			this.counters.skippedHosts += 1;
+			return;
+		}
+		const target = { kind: 'site' as const, host };
+		const status = Math.max(0, Math.trunc(finiteNumber(entry.status) ?? 0));
+		const requestId = accessRequestId(entry);
+		const rate = this.options.sampleRate?.(host) ?? DEFAULT_EDGE_SAMPLE_RATE;
+		if (!shouldShipAccess(status, rate, requestId, this.options.random)) {
+			this.counters.sampledOut += 1;
+			this.options.batcher.noteDropped(target, 1);
+			return;
+		}
 		const built = buildAccessRecord(entry, {
 			hashIp: this.options.hashIp,
 			...(this.options.now ? { now: this.options.now } : {}),
 		});
 		if (!built) return;
-		this.counters.seen += 1;
-		if (this.options.knownHost && !this.options.knownHost(built.host)) {
-			this.counters.skippedHosts += 1;
-			return;
-		}
-		const target = { kind: 'site' as const, host: built.host };
-		const rate = this.options.sampleRate?.(built.host) ?? DEFAULT_EDGE_SAMPLE_RATE;
-		if (!shouldShipAccess(built.status, rate, built.requestId, this.options.random)) {
-			this.counters.sampledOut += 1;
-			this.options.batcher.noteDropped(target, 1);
-			return;
-		}
 		this.counters.shipped += 1;
 		this.options.batcher.add(target, built.record);
 	};

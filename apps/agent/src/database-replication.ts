@@ -200,15 +200,20 @@ export class DatabaseReplicationRunner {
 	}
 
 	private async promote(state: DesiredState, signal: AbortSignal): Promise<void> {
-		const desiredIds = new Set(state.workloads.map((workload) => workload.id));
-		for (const [failoverId, workloadId] of [...this.held]) {
-			if (desiredIds.has(workloadId)) continue;
-			this.runtime.release(workloadId);
-			this.held.delete(failoverId);
+		if (this.held.size > 0) {
+			const desiredIds = new Set(state.workloads.map((workload) => workload.id));
+			for (const [failoverId, workloadId] of [...this.held]) {
+				if (desiredIds.has(workloadId)) continue;
+				this.runtime.release(workloadId);
+				this.held.delete(failoverId);
+			}
 		}
 		const tasks = state.databaseReplicaPromotions ?? [];
-		const present = new Set(tasks.map((task) => `${task.failoverId}:${task.attempt}`));
-		for (const key of [...this.completed]) if (!present.has(key)) this.completed.delete(key);
+		if (this.completed.size > 0) {
+			const present = new Set(tasks.map((task) => `${task.failoverId}:${task.attempt}`));
+			for (const key of [...this.completed]) if (!present.has(key)) this.completed.delete(key);
+		}
+		if (tasks.length === 0) return;
 		const now = this.now();
 		for (const task of tasks) {
 			if (signal.aborted) return;

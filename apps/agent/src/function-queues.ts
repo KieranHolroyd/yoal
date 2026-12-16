@@ -180,6 +180,7 @@ export class FunctionQueueConsumers {
 	private readonly noteActivity: (projectId: string) => void;
 	private readonly reconcileIntervalMs: number;
 	private readonly loops = new Map<string, LoopHandle>();
+	private lastReconciledState: DesiredState | null = null;
 
 	constructor(options: FunctionQueueOptions) {
 		this.socketDir = options.socketDir;
@@ -216,7 +217,8 @@ export class FunctionQueueConsumers {
 
 	/** Start loops for new consumers, stop removed ones, restart ones whose activation changed. */
 	reconcile(state: DesiredState | null, signal: AbortSignal): void {
-		if (!state) return;
+		if (!state || state === this.lastReconciledState) return;
+		this.lastReconciledState = state;
 		const wanted = new Map<string, { workload: FunctionWorkload; consumer: FunctionRuntimeQueueConsumer }>();
 		for (const workload of state.workloads) {
 			if (workload.runtime !== 'function' || !workload.function) continue;
@@ -245,6 +247,7 @@ export class FunctionQueueConsumers {
 	}
 
 	async stopAll(): Promise<void> {
+		this.lastReconciledState = null;
 		const handles = [...this.loops.values()];
 		this.loops.clear();
 		for (const handle of handles) handle.controller.abort();

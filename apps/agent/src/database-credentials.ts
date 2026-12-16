@@ -47,8 +47,12 @@ export class DatabaseCredentialRunner {
 
 	async runOnce(state: DesiredState, signal: AbortSignal): Promise<void> {
 		const tasks = state.databaseCredentialTasks ?? [];
-		const present = new Set(tasks.map((task) => task.id));
-		for (const id of [...this.completed]) if (!present.has(id)) this.completed.delete(id);
+		if (tasks.length === 0 && this.completed.size === 0) return;
+		if (this.completed.size > 0) {
+			const present = new Set(tasks.map((task) => task.id));
+			for (const id of [...this.completed]) if (!present.has(id)) this.completed.delete(id);
+		}
+		if (tasks.length === 0) return;
 		await Promise.all(
 			tasks.map((task) => {
 				if (this.completed.has(task.id) || this.inFlight.has(task.id) || this.queued.has(task.id))

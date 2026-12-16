@@ -77,18 +77,35 @@ export class DatabaseDurabilityRunner {
 	}
 
 	async runOnce(state: DesiredState, signal: AbortSignal): Promise<void> {
+		if (
+			(state.databaseSyncTasks?.length ?? 0) === 0 &&
+			(state.databaseMembers?.length ?? 0) === 0 &&
+			(state.databaseSwitchovers?.length ?? 0) === 0 &&
+			this.syncResults.size === 0 &&
+			this.switchoverResults.size === 0 &&
+			this.syncLostSince.size === 0
+		) {
+			return;
+		}
 		await this.#sync(state, signal);
 		await this.#watchdog(state, signal);
 		await this.#switchovers(state, signal);
 		// Forget results whose instruction is gone (the control plane applied or abandoned it).
 		// A watchdog result has no task, so its own desired entry keeps it until the next heartbeat
 		// applies it or the lease snapshot changes.
-		const present = new Set((state.databaseSyncTasks ?? []).map((task) => `${task.databaseId}:${task.version}`));
-		for (const desired of state.databaseMembers ?? []) {
-			if (desired.holderNodeId === this.nodeId) present.add(`watchdog:${desired.databaseId}:${desired.leaseEtag ?? ''}`);
+		if (this.syncResults.size > 0) {
+			const present = new Set((state.databaseSyncTasks ?? []).map((task) => `${task.databaseId}:${task.version}`));
+			for (const desired of state.databaseMembers ?? []) {
+				if (desired.holderNodeId === this.nodeId) present.add(`watchdog:${desired.databaseId}:${desired.leaseEtag ?? ''}`);
+			}
+			this.#prune(this.syncResults, present);
 		}
-		this.#prune(this.syncResults, present);
-		this.#prune(this.switchoverResults, new Set((state.databaseSwitchovers ?? []).map((task) => `${task.switchoverId}:${task.version}`)));
+		if (this.switchoverResults.size > 0) {
+			this.#prune(
+				this.switchoverResults,
+				new Set((state.databaseSwitchovers ?? []).map((task) => `${task.switchoverId}:${task.version}`)),
+			);
+		}
 	}
 
 	/** One probe per member on this node. Safe to call every heartbeat. */
@@ -388,15 +405,18 @@ function workloadForMember(state: DesiredState, databaseId: string): string | nu
 	return replica?.id ?? null;
 }
 
+const LSN_PATTERN = /^([0-9A-F]{1,8})\/([0-9A-F]{1,8})$/i;
+
+function parseLsn(value: string | null): bigint | null {
+	if (typeof value !== 'string') return null;
+	const match = LSN_PATTERN.exec(value);
+	return match ? (BigInt(`0x${match[1]}`) << 32n) + BigInt(`0x${match[2]}`) : null;
+}
+
 /** True when `replay` has reached `barrier` (both `X/Y` hex WAL positions). */
 function lsnReached(replay: string | null, barrier: string): boolean {
-	const parse = (value: string | null): bigint | null => {
-		if (typeof value !== 'string') return null;
-		const match = /^([0-9A-F]{1,8})\/([0-9A-F]{1,8})$/i.exec(value);
-		return match ? (BigInt(`0x${match[1]}`) << 32n) + BigInt(`0x${match[2]}`) : null;
-	};
-	const from = parse(replay);
-	const to = parse(barrier);
+	const from = parseLsn(replay);
+	const to = parseLsn(barrier);
 	return from !== null && to !== null && from >= to;
 }
 

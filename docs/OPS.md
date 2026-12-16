@@ -93,7 +93,7 @@ root:yoal`.
 | `YOAL_NODE_ID` | — | no | Agent only: node id from `yoal-agent join`. |
 | `YOAL_NODE_TOKEN` | — | **yes** | Agent only: bearer token from the single-use join token. |
 | `YOAL_CADDY_LISTEN` | `:443,:80` | no | Agent only: listeners Caddy should bind. |
-| `YOAL_CADDY_ACCESS_LOG` | installer: `/var/log/caddy/yoal-access.log` | no | Agent only: Caddy JSON access log (0640, read via the `caddy` group). The agent adds it to the Caddy config and aggregates it into 1-minute buckets. |
+| `YOAL_CADDY_ACCESS_LOG` | installer: `/var/log/caddy/yoal-access.log` | no | Agent only: Caddy JSON access log (0640, read via the `caddy` group). The agent adds it to the Caddy config, tails it at 1 s while active (backing off up to 10 s when the file's size and mtime are unchanged, and retrying every 10 s while the file is absent; D500) and aggregates it into 1-minute buckets. |
 | `YOAL_CERT_PROBE_ADDR` | loopback on the TLS listen port (when TLS is on) | no | Agent only: where the agent handshakes to read served certificate expiry (every 6 h) for the cert-expiry alert; `off` disables it. |
 | `YOAL_LOG_DRAIN` | `1` | no | Agent only: drain workload stdout/stderr through the helper into the control plane for the dashboard's live Logs tab. `0` disables the drain. |
 | `YOAL_LOG_DRAIN_INTERVAL_MS` | `2000` | no | Agent only: how often the log drain asks the helper for new journal lines (500–60000 ms). |
@@ -257,7 +257,9 @@ something is missing:
   page; every read is audited as `logs.read_platform`. The helper owns the unit list and refuses any other name.
 - **Edge access records** come from the Caddy JSON access log, so they need `YOAL_CADDY_ACCESS_LOG` in the node's
   environment (the installer sets `/var/log/caddy/yoal-access.log`). Without it there are no request records and no
-  `X-Request-Id` in the log, though Caddy still injects the header.
+  `X-Request-Id` in the log, though Caddy still injects the header. Buffered access, OTLP and AI lifecycle records ship
+  on demand (D500): the flush loop parks when empty, coalesces for up to 2 s once records arrive, or flushes at once
+  when a target fills a 1,000-record POST batch.
 - **`<agent data dir>/logs.key`.** A 32-byte node-local secret the agent creates on first use. It keys the client-IP
   hash on access records and the per-workload OTLP ingest keys in the injected endpoint. It never leaves the node, so
   a node token rotation does not change the keys apps hold. Deleting it changes every key: apps get 401 until they

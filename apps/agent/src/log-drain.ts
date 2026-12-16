@@ -32,6 +32,8 @@ export interface LogDrainOptions {
 export class WorkloadLogDrain {
 	private readonly cursors = new Map<string, string>();
 	private readonly warned = new Set<string>();
+	private lastDesiredState: DesiredState | null = null;
+	private cachedDesiredWorkloads: WorkloadDesired[] = [];
 	private readonly helper: HelperApi;
 	private readonly controlUrl: string;
 	private readonly nodeToken: string;
@@ -65,12 +67,18 @@ export class WorkloadLogDrain {
 	/** Drain every workload currently placed on this node. Returns the number of lines stored. */
 	async drain(state: DesiredState | null): Promise<number> {
 		if (!state) return 0;
-		const desired = state.workloads.filter(
-			(workload) => workload.status !== 'stopped',
-		);
-		const ids = new Set(desired.map((workload) => workload.id));
-		for (const id of this.cursors.keys())
-			if (!ids.has(id)) this.cursors.delete(id);
+		let desired: WorkloadDesired[];
+		if (state === this.lastDesiredState) {
+			desired = this.cachedDesiredWorkloads;
+		} else {
+			desired = state.workloads.filter((workload) => workload.status !== 'stopped');
+			this.lastDesiredState = state;
+			this.cachedDesiredWorkloads = desired;
+			if (this.cursors.size > 0) {
+				const ids = new Set(desired.map((workload) => workload.id));
+				for (const id of this.cursors.keys()) if (!ids.has(id)) this.cursors.delete(id);
+			}
+		}
 
 		let stored = 0;
 		for (const workload of desired) stored += await this.drainOne(workload);
@@ -161,6 +169,8 @@ export interface MultilineOptions {
 	gapMs?: number;
 }
 
+const TRACEBACK_HEADER = /^Traceback \(most recent call last\):\s*$/;
+const INDENTED_LINE = /^[ \t]+\S/;
 /** Python's banners between chained tracebacks. */
 const PYTHON_CHAIN =
 	/^(During handling of the above exception, another exception occurred:|The above exception was the direct cause of the following exception:)$/;
@@ -177,9 +187,9 @@ type MultilineVerdict = 'new' | 'join' | 'join-traceback' | 'end-traceback';
  * line.
  */
 export function classifyLogContinuation(line: string, inTraceback: boolean): MultilineVerdict {
-	if (/^Traceback \(most recent call last\):\s*$/.test(line)) return 'join-traceback';
-	if (/^[ \t]+\S/.test(line)) return 'join';
-	if (/^Caused by: /.test(line)) return 'join';
+	if (TRACEBACK_HEADER.test(line)) return 'join-traceback';
+	if (INDENTED_LINE.test(line)) return 'join';
+	if (line.startsWith('Caused by: ')) return 'join';
 	if (inTraceback && PYTHON_CHAIN.test(line)) return 'join';
 	if (inTraceback && PYTHON_EXCEPTION_LINE.test(line)) return 'end-traceback';
 	return 'new';

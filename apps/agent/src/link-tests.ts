@@ -332,12 +332,15 @@ export class LinkTestRunner {
 	/** Reconcile to desired state. Returns at once; tests run in the background. */
 	runOnce(state: Pick<DesiredState, 'linkTests'>): void {
 		const tasks = state.linkTests ?? [];
-		const present = new Set(tasks.map((task) => task.id));
-		for (const id of [...this.handled]) if (!present.has(id)) this.handled.delete(id);
-		for (const [id, close] of this.listeners) {
-			if (present.has(id)) continue;
-			close();
-			this.listeners.delete(id);
+		if (tasks.length === 0 && this.handled.size === 0 && this.listeners.size === 0) return;
+		if (this.handled.size > 0 || this.listeners.size > 0) {
+			const present = new Set(tasks.map((task) => task.id));
+			for (const id of [...this.handled]) if (!present.has(id)) this.handled.delete(id);
+			for (const [id, close] of this.listeners) {
+				if (present.has(id)) continue;
+				close();
+				this.listeners.delete(id);
+			}
 		}
 		for (const task of tasks) {
 			if (this.handled.has(task.id) || task.expiresAt <= Date.now()) continue;

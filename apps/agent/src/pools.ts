@@ -54,6 +54,8 @@ export class PoolRunner {
 	private readonly now: () => number;
 	private readonly log: NonNullable<PoolRunnerOptions['log']>;
 	private lastKey = '';
+	private lastPoolsRef: readonly PoolDesired[] | null = null;
+	private lastPoolsKey = '';
 	private lastApplyAt = 0;
 	private tokens: { at: number; ids: string; value: Record<string, string> } | null = null;
 	private current: PoolStatus[] = [];
@@ -76,7 +78,14 @@ export class PoolRunner {
 			return;
 		}
 		try {
-			const key = JSON.stringify(pools);
+			let key: string;
+			if (this.lastPoolsRef === pools) {
+				key = this.lastPoolsKey;
+			} else {
+				key = JSON.stringify(pools);
+				this.lastPoolsRef = pools;
+				this.lastPoolsKey = key;
+			}
 			const due = key !== this.lastKey || this.now() - this.lastApplyAt >= REAPPLY_MS;
 			if (due) {
 				const tokens = await this.tokensFor(pools, signal);
@@ -105,9 +114,12 @@ export class PoolRunner {
 	/** Start the next speed test if none runs. Returns at once; the test runs in the background. */
 	runBench(state: DesiredState, signal?: AbortSignal): Promise<void> | null {
 		const tasks = state.poolBenchTasks ?? [];
-		const present = new Set(tasks.map((task) => task.id));
-		for (const id of [...this.finishedBench]) if (!present.has(id)) this.finishedBench.delete(id);
-		if (this.benchActive) return null;
+		if (tasks.length === 0 && this.finishedBench.size === 0) return null;
+		if (this.finishedBench.size > 0) {
+			const present = new Set(tasks.map((task) => task.id));
+			for (const id of [...this.finishedBench]) if (!present.has(id)) this.finishedBench.delete(id);
+		}
+		if (this.benchActive || tasks.length === 0) return null;
 		const next = tasks.find((task) => !this.finishedBench.has(task.id));
 		if (!next) return null;
 		return this.executeBench(next, state, signal);

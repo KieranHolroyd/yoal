@@ -37,8 +37,12 @@ export class DatabasePoolerRestartRunner {
 
 	async runOnce(state: DesiredState, signal: AbortSignal): Promise<void> {
 		const ids = state.databasePoolerRestarts ?? [];
-		const present = new Set(ids);
-		for (const id of [...this.completed]) if (!present.has(id)) this.completed.delete(id);
+		if (ids.length === 0 && this.completed.size === 0) return;
+		if (this.completed.size > 0) {
+			const present = new Set(ids);
+			for (const id of [...this.completed]) if (!present.has(id)) this.completed.delete(id);
+		}
+		if (ids.length === 0) return;
 		await Promise.all(
 			ids.map((id) => {
 				if (this.completed.has(id) || this.inFlight.has(id) || this.queued.has(id)) return undefined;
