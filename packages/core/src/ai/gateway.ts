@@ -29,6 +29,8 @@ import {
 	type AiKeyCreateInput,
 	type AiKeyLimits,
 	type AiKeyView,
+	type AiLimitWindowSync,
+	type AiLimitWindowSyncResult,
 	type AiProjectGatewayAttachInput,
 	type AiProjectGatewayAttachmentView,
 	type AiServerDirect,
@@ -48,6 +50,7 @@ import { CoreError, ForbiddenError, NotFoundError, ValidationError } from '../er
 import type { ProjectRow } from '../projects.ts';
 import { newId, parseJson, sha256Hex } from '../util.ts';
 import { computeManifestHash, getEngineDriver } from './engines.ts';
+import { aiBudgetPeriods, notifyAiBudgets, syncAiLimitWindows } from './limits.ts';
 import type { AiProductService } from './products.ts';
 import type { AiProviderService } from './providers.ts';
 
@@ -655,6 +658,7 @@ export class AiGatewayService {
 
 		const now = this.ctx.now();
 		const touchedServers = new Set<string>();
+		const touchedKeys = new Set<string>();
 
 		this.ctx.sqlite.transaction(() => {
 			for (const rec of batch.records) {
@@ -698,6 +702,7 @@ export class AiGatewayService {
 					],
 				);
 				if (rec.serverId) touchedServers.add(rec.serverId);
+				if (rec.keyId) touchedKeys.add(rec.keyId);
 			}
 			for (const serverId of touchedServers) {
 				this.ctx.db
@@ -708,7 +713,92 @@ export class AiGatewayService {
 			}
 		})();
 
+		// Budget notices at 80% and 100% of reconciled spend (D461); never fails the ingest.
+		try {
+			notifyAiBudgets(this.ctx, touchedKeys, now);
+		} catch (error) {
+			console.error('[ai] budget notices failed:', (error as Error).message);
+		}
+
 		return { ingested: batch.records.length };
+	}
+
+	/**
+	 * Shared RPM/TPM windows (D460): store this gateway's counts for the window and return the
+	 * other gateways' sums. `gatewayId` is the authenticated node id, never taken from the body.
+	 */
+	syncLimitWindows(gatewayId: string, input: AiLimitWindowSync): AiLimitWindowSyncResult {
+		return syncAiLimitWindows(this.ctx, gatewayId, input);
+	}
+
+	/** Live ingress gateways (online edge nodes), at least 1: what per-node limits are divided by. */
+	liveGatewayCount(): number {
+		const rows = this.ctx.db.select({ status: nodes.status, mode: nodes.mode }).from(nodes).all();
+		return Math.max(1, rows.filter((n) => n.status === 'online' && n.mode === 'edge').length);
+	}
+
+	/**
+	 * Per-key spend against budgets plus a daily series for the usage page (D462): tokens and
+	 * requests today and this month (UTC, the periods budgets use) and the last `days` UTC days of
+	 * tokens, oldest first, for every key in the org.
+	 */
+	keyBudgetUsage(
+		principal: Principal,
+		options: { days?: number; now?: number } = {},
+	): {
+		days: number[];
+		keys: Array<{
+			keyId: string;
+			dayTokens: number;
+			monthTokens: number;
+			dayRequests: number;
+			dailyTokens: number[];
+			dailyRequests: number[];
+		}>;
+	} {
+		this.ctx.iam.require(principal, 'ai:read', { type: 'org' });
+		const now = options.now ?? this.ctx.now();
+		const dayCount = Math.min(Math.max(options.days ?? 30, 1), 92);
+		const { dayStart, monthStart } = aiBudgetPeriods(now);
+		const firstDay = dayStart - (dayCount - 1) * 86_400_000;
+		const days = Array.from({ length: dayCount }, (_, i) => firstDay + i * 86_400_000);
+		const rows = this.ctx.sqlite
+			.query<{ key_id: string; day: number; tokens: number; requests: number }, [string, number]>(
+				`SELECT key_id, (hour / 86400000) * 86400000 AS day,
+				        SUM(input_tokens + output_tokens) AS tokens, SUM(requests) AS requests
+				 FROM ai_usage_hourly WHERE org_id = ? AND key_id != '' AND hour >= ?
+				 GROUP BY key_id, day`,
+			)
+			.all(principal.orgId, Math.min(firstDay, monthStart));
+		const byKey = new Map<
+			string,
+			{ keyId: string; dayTokens: number; monthTokens: number; dayRequests: number; dailyTokens: number[]; dailyRequests: number[] }
+		>();
+		for (const row of rows) {
+			let entry = byKey.get(row.key_id);
+			if (!entry) {
+				entry = {
+					keyId: row.key_id,
+					dayTokens: 0,
+					monthTokens: 0,
+					dayRequests: 0,
+					dailyTokens: days.map(() => 0),
+					dailyRequests: days.map(() => 0),
+				};
+				byKey.set(row.key_id, entry);
+			}
+			if (row.day >= monthStart) entry.monthTokens += row.tokens;
+			if (row.day >= dayStart) {
+				entry.dayTokens += row.tokens;
+				entry.dayRequests += row.requests;
+			}
+			const index = (row.day - firstDay) / 86_400_000;
+			if (index >= 0 && index < dayCount) {
+				entry.dailyTokens[index]! += row.tokens;
+				entry.dailyRequests[index]! += row.requests;
+			}
+		}
+		return { days, keys: [...byKey.values()] };
 	}
 
 	queryUsage(

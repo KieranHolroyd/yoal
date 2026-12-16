@@ -183,7 +183,8 @@ who had read it, so it comes back as unread once rather than as twenty lines.
 A topic is what a person subscribes to (`notificationTopics` in contracts): `activity.succeeded`,
 `activity.failed`, `deployment.failed`, `deployment.promoted`, `pipeline.failed`, `cron.failed`,
 `backup.failed`, `database.failover`, `alert.firing`, `alert.resolved`, `update.available`,
-`update.finished`, `node.status`, `access.request` (required), `org.status` (required), `system`.
+`update.finished`, `node.status`, `ai.budget` (an AI key reached 80% or 100% of a budget, docs/AI.md §7.5,
+D461), `access.request` (required), `org.status` (required), `system`.
 Adding a topic needs no migration; an unknown stored topic is shown with the `system` defaults.
 
 ### 3.4 Channels and preferences (D310)
@@ -209,6 +210,8 @@ account) are shown disabled.
   and overdue reviews to the reviewer (`access.request`), alongside the existing emails.
 - Activity finishes (§2.3) and the control-plane host: `update.available` once per new release,
   `update.finished` when a run ends.
+- AI usage ingest: `ai.budget` once per key, budget, period and threshold (80% and 100%) to the org's
+  `ai:read` holders (D461).
 
 ### 3.6 Pages
 

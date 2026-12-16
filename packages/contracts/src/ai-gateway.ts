@@ -183,6 +183,34 @@ export const aiWakeRequestSchema = z.object({
 });
 export type AiWakeRequest = z.infer<typeof aiWakeRequestSchema>;
 
+/** Fixed RPM/TPM window length; every gateway aligns windows to `floor(now / 60 000) * 60 000` (D460). */
+export const AI_LIMIT_WINDOW_MS = 60_000;
+
+/** One bucket's request and token count in a window (a key id, or `wl:<org>:<project>`). */
+export const aiLimitWindowCountSchema = z.object({
+	requests: z.number().int().nonnegative(),
+	tokens: z.number().int().nonnegative(),
+});
+export type AiLimitWindowCount = z.infer<typeof aiLimitWindowCountSchema>;
+
+/**
+ * `POST /api/agent/ai/limit-windows` (node token, D460): a gateway's own counts for the current
+ * window. The control plane answers with the summed counts of the other gateways.
+ */
+export const aiLimitWindowSyncSchema = z.object({
+	windowStart: z.number().int().nonnegative(),
+	buckets: z
+		.record(z.string().min(1).max(200), aiLimitWindowCountSchema)
+		.refine((buckets) => Object.keys(buckets).length <= 5_000, 'At most 5000 buckets per sync.'),
+});
+export type AiLimitWindowSync = z.infer<typeof aiLimitWindowSyncSchema>;
+
+export interface AiLimitWindowSyncResult {
+	windowStart: number;
+	/** Summed counts of every other gateway for this window, only for buckets with traffic. */
+	peers: Record<string, AiLimitWindowCount>;
+}
+
 // ---------------------------------------------------------------------------
 // API views
 // ---------------------------------------------------------------------------
