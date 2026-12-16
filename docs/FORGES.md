@@ -208,8 +208,30 @@ refuse, like `github`.
   D164's rule. Add a pipeline secret instead.
 - **OIDC trusts for Gitea/Forgejo Actions.** Their ID-token support is new and differs by version;
   the realm's verifier is issuer-generic, so adding them is a claims mapping once it settles.
-- **Merge request comments, check runs, preview deployments per MR.** As on GitHub (GITHUB.md §8).
+- **Check runs.** Previews report with a commit status, a note/comment and (GitLab) a deployment
+  instead (§10).
 - **Bitbucket, Azure DevOps, Gerrit, SourceHut.** The `ForgeClient` interface is the seam; each
   needs a client and an event normaliser.
 - **System hooks** (GitLab instance-wide, Gitea/Forgejo admin hooks). They need an admin token, and
   a namespace hook covers the same need for one org.
+
+## 10. Merge and pull request previews (D400–D409)
+
+The GitHub preview flow ([GITHUB.md](./GITHUB.md) §11) runs unchanged for connections:
+`ForgeService.handleWebhook` passes a normalised `pull_request` event to
+`core.previews.handlePullRequest(orgId, identity, row.kind, event)` after builds and pipelines.
+
+| | GitLab | Gitea / Forgejo |
+|---|---|---|
+| Events | `Merge Request Hook`: `open` → `opened`, `update` with `oldrev` → `synchronize`, `reopen` → `reopened`, `close` and `merge` → `closed` (`merged` set for `merge`) | `pull_request`: `opened`, `synchronized` → `synchronize`, `reopened`, `closed` |
+| Build ref | `refs/merge-requests/<iid>/head` | `refs/pull/<n>/head` |
+| Fork | `source_project_id ≠ target_project_id` | head repository ≠ base repository |
+| Bot | `user.bot`, `project_<id>_bot…` / `group_<id>_bot…` | `[bot]` and the usual names |
+| Comment | MR note: `POST …/merge_requests/<iid>/notes`, `PUT …/notes/<id>` | `POST /repos/…/issues/<n>/comments`, `PATCH …/issues/comments/<id>` |
+| Changed files | `GET …/merge_requests/<iid>/diffs` (new and old paths, 5 pages) | `GET /repos/…/pulls/<n>/files` (5 pages) |
+| Status | commit status `yoal-preview/<project>` | commit status `yoal-preview/<project>` |
+| Deployment | `POST …/deployments` environment `<project>-pr-<n>` | none (no API) |
+
+`ForgeClient.pullRequestComment` and `pullRequestFiles` are optional on the interface, so a client
+without them simply reports no comment and never skips on watch paths. GitLab only names the MR
+author on `open`; later events keep the stored author.

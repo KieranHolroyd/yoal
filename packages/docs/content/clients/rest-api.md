@@ -221,6 +221,9 @@ Each table has one row per path. Where a path takes several methods, they share 
 | GET, POST | `/projects/{slug}/environments` | List named environments, or create one. |
 | PATCH, DELETE | `/projects/{slug}/environments/{env}` | Update or remove an environment. Production cannot be removed. |
 | POST | `/projects/{slug}/environments/{env}/promote` | Point an environment at a deployment. |
+| GET, PATCH | `/projects/{slug}/previews/settings` | Read or change pull request preview settings. See [pull request previews](/deploying/pull-request-previews). |
+| GET | `/projects/{slug}/previews` | List the project's pull request previews. |
+| GET, DELETE | `/projects/{slug}/previews/{number}` | One preview, or tear it down now. |
 | GET, PUT, POST, DELETE | `/projects/{slug}/git` | Read, set or update, or remove the project's git source. |
 | GET, POST | `/projects/{slug}/builds` | List git builds, or queue one. |
 | GET | `/projects/{slug}/builds/{id}` | One build, with its full log. |

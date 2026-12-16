@@ -76,12 +76,15 @@ GitLab, Gitea and Forgejo are OpenID Connect providers, so an organisation can r
 
 A platform-wide **Continue with GitLab** button appears on the sign-in page when the control plane has `GITLAB_CLIENT_ID` and `GITLAB_CLIENT_SECRET`. For a self-managed instance, also set `GITLAB_ISSUER`. The application's redirect URI is `https://<your control plane>/api/auth/callback/gitlab`, with the `read_user` scope.
 
+## Merge request previews
+
+Merge requests (GitLab) and pull requests (Gitea, Forgejo) can each get their own preview, with a comment on the request that links to it. See [pull request previews](/deploying/pull-request-previews). Gitea and Forgejo have no deployments API, so the preview shows only in the comment and the commit status there.
+
 ## What isn't there yet
 
 - **Runner pools for GitLab Runner or Forgejo/Gitea runners.** Only the GitHub Actions runner template exists today.
 - **A `GITHUB_TOKEN`-style secret in pipelines.** None of these forges can mint a short-lived token for one repository, so add the token you need as a pipeline secret.
 - **Gitea and Forgejo Actions ID tokens for the registry.** Use an API key until their ID-token support settles.
-- **Merge request comments and per-request preview deployments.**
 
 ## Over the API
 

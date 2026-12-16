@@ -81,6 +81,10 @@ until five minutes before expiry. Callers never handle installations:
 | Build status `yoal-build/<project>` | statuses: write | `BuildService.reportGithub` on queue, claim result, cancel |
 | Run status `yoal/<workflow>` | statuses: write | `PipelineEngine.reportStatus` (a stored status token still wins) |
 | GitHub deployment | deployments: write | succeeded build: environment `<project>` (production, `auto_inactive`) or `<project>-preview` |
+| Preview status `yoal-preview/<project>` | statuses: write | `PreviewService.report` on every preview transition (D403) |
+| Preview comment, one per pull request | pull_requests: write | `GithubAppService.pullRequestComment` (POST once, PATCH after) |
+| Pull request changed files (watch paths) | pull_requests: read | `GithubAppService.pullRequestFiles` (up to 500, else unknown) |
+| Preview deployment `<project>-pr-<n>` | deployments: write | transient, `auto_inactive`; `inactive` status on close |
 
 On the Builder, `withCloneToken` swaps the token in for that clone only (`gitAuthEnv` header,
 `github.com` only), the masker and `redactSecret` cover it, and `job.json` (readable by steps) is
@@ -93,7 +97,8 @@ written with `gitToken: null`.
 - `installation` (`created`, `deleted`, `suspend`, `unsuspend`, `new_permissions_accepted`) and
   `installation_repositories` upsert or delete the row and drop cached tokens and repository lists;
 - `push` / `pull_request` from a linked, unsuspended installation → `BuildService.handleAppPush`
-  (pushes only) and `PipelineService.handleAppEvent`, which select the org's enabled git sources and
+  (pushes only), `PreviewService.handlePullRequest` (pull requests only, §11) and
+  `PipelineService.handleAppEvent`, which select the org's enabled git sources and
   pipeline repositories whose URL parses to the same `owner/repo` (case-insensitive);
 - an unknown installation triggers `syncInstallations` and is ignored until linked.
 
@@ -137,7 +142,10 @@ says which source is in use.
 
 ## 8. Not built
 
-- Check runs, pull request comments with preview URLs, and PR preview deployments for git builds.
+- Check runs. Pull request previews report through a commit status, a comment and a deployment
+  instead (§11, D403).
+- PR previews for function and compose projects (D401), and for repositories that only have a
+  hand-made project webhook (D400).
 - Private remote actions (`uses: owner/private-repo@ref`) with the App token: the job token is
   narrowed to the run's repository; `ACTIONS_GITHUB_TOKEN` remains the way.
 - Self-update and node update downloads still read GitHub Releases anonymously.
@@ -193,3 +201,56 @@ linked the installation, audits `pipeline.repository.auto_create`, and routes th
   `not-installed`, `no-app`, `not-github`) instead of an owner match, so a repository the
   installation does not select links to the installation's settings instead of claiming the App
   delivers its events.
+
+## 11. Pull request previews (D400–D409)
+
+`packages/core/src/pr-previews.ts` (`core.previews`); contracts in
+`packages/contracts/src/pr-previews.ts`; migration `0157_pr_previews.sql` (`preview_settings`,
+`pull_request_previews`, `builds.preview_id`). GitLab, Gitea and Forgejo use the same service through
+their connections ([FORGES.md](./FORGES.md) §10).
+
+**Setting.** "Preview pull requests" per project, off by default, with watch paths, "build bot pull
+requests", "build pull requests from forks", branch databases (+ cap, default 3) and idle stop
+(default 900 s). Stored in `preview_settings`, never on the git source (D400).
+
+**Lifecycle.** `handleWebhook` normalises `pull_request` with `normaliseForgeEvent` and calls
+`handlePullRequest(orgId, identity, provider, event)`, which selects the org's enabled git sources
+whose repository identity matches and whose previews are on:
+
+| Action | What happens |
+|---|---|
+| `opened`, `synchronize`, `reopened`, `ready_for_review` | Upsert the row; gates (bot → `skipped`, fork → `refused`, unsupported runtime → `refused`, watch paths → `skipped`); ensure the target; branch databases (trusted preview apps, once); `BuildService.queuePreview` with `ref = refs/pull/<n>/head`, `commitSha = head.sha`; older queued builds of the preview are superseded. |
+| `closed` (merged or not) | `teardown`: mark closed, cancel builds, delete the environment's deployments and the environment, `purgeRow` the preview app, delete and purge branch databases, deployment `inactive`. |
+| anything else | ignored |
+
+**Targets (D401).** Static → environment `pr-<n>` of the project (`<slug>--pr-<n>.<content
+domain>`), created by `system:pr-preview` with the project's preview access. Process and container
+→ preview app `<slug>-pr-<n>` (cut to 40 characters), a hidden project with the parent's spec, one
+replica, no secret refs or identity override, variables only when trusted, idle stop for process
+apps (D407). Functions, compose and runner projects are refused with a reason.
+
+**Builds.** `BuildService.report` deploys a preview build into `buildTarget(previewId)` (the
+environment, or the preview app's production) and calls `PreviewService.onBuildUpdate` instead of
+`reportGit`; a build reported after close is `cancelled` and deploys nothing (D406). `claim` reports
+`building`.
+
+**Reporting (D403).** States `queued → building → ready | failed`, plus `skipped`, `refused`,
+`closed`. Status `yoal-preview/<project>` (none for refused or closed), one comment
+(`<!-- yoal-preview:<project> -->` marker, edited in place, id in `comment_id`), and on `ready` a
+deployment `<project>-pr-<n>` (id in `forge_deployment_id`). The manifest asks for
+`pull_requests: write`; existing installations show it under missing permissions until accepted, and
+until then get statuses and deployments but no comment.
+
+**Branch databases (D405).** `ensureBranchDatabases`: for each database attached to the parent,
+`restoreToTimestamp(recoverableTo)` + `attach` when PITR has a window, else `restoreBackup(latest ok
+backup, { project: app, envPrefix })`. Refused when the project would hold more than
+`maxBranchDatabases`, when the org quota refuses, or when there is nothing to restore from.
+
+**Surfaces.** Project → **Pull requests** tab (`PullRequestsPanel.svelte`: settings card and the
+list with state, preview URL, commit, teardown). REST: `GET/PATCH
+/api/v1/projects/:slug/previews/settings`, `GET /api/v1/projects/:slug/previews[?closed=0]`,
+`GET/DELETE /api/v1/projects/:slug/previews/:number`. MCP tools are not registered yet (D409).
+
+**Tests.** `packages/core/src/pr-previews.test.ts`: signed GitHub App deliveries and GitLab/Gitea
+connection deliveries with mocked APIs, a fake Builder, every gate, preview apps and branch
+databases.
