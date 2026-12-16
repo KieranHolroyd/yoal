@@ -30,7 +30,7 @@ export class BuildFailure extends Error {
 	}
 }
 
-async function pumpLines(
+export async function pumpLines(
 	stream: ReadableStream<Uint8Array> | number | undefined,
 	name: StreamName,
 	onLine: (stream: StreamName, line: string) => void,
@@ -52,12 +52,17 @@ async function pumpLines(
 				index = buffer.indexOf('\n');
 			}
 			// A single pathological line must not grow without bound.
-			if (buffer.length > 16_384) {
+			while (buffer.length > 16_384) {
 				emit(buffer.slice(0, 16_384));
 				buffer = buffer.slice(16_384);
 			}
 		}
 		buffer += decoder.decode();
+		// The tail may still be oversized at EOF; emit it in the same bounded pieces.
+		while (buffer.length > 16_384) {
+			emit(buffer.slice(0, 16_384));
+			buffer = buffer.slice(16_384);
+		}
 		if (buffer) emit(buffer.replace(/\r$/, ''));
 	} finally {
 		reader.releaseLock();
