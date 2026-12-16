@@ -399,7 +399,7 @@ export function resolvePlacement(request: PlacementRequest): PlacementDecision {
 			reason: `Auto: ${describe(worker)}${locality(worker, request) ? '; near the attached service' : ''}.`,
 		};
 
-	if (edge && !blockedBy.has(edge.id) && canAdmit(edge, memoryMb, request.diskMb, request.cpuMillis))
+	if (edge && healthy.includes(edge) && !blockedBy.has(edge.id) && canAdmit(edge, memoryMb, request.diskMb, request.cpuMillis))
 		return {
 			ok: true,
 			nodeId: edge.id,
