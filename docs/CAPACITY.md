@@ -68,6 +68,12 @@ An install that never creates a pool or a grant behaves exactly as it does today
 
 Verified in the tree on 2026-11-25. File references are from `packages/core/src` unless they say otherwise.
 
+Since then, a **read-only Capacity page** (Platform → Nodes → Capacity, `/capacity`, D473) shows
+what exists today without the ledger: per node and for the fleet, memory and CPU reserved against
+the budget and disk as reported, the largest holders (`capacity-overview.ts`), and the last 50
+placement refusals with each node's reason. The refusals are held in memory per control plane,
+so they reset after a restart. It changes nothing here: RA1–RA16 and Q1–Q10 are still open.
+
 ### 1.1 What maps hardware to work
 
 | Mechanism | Where | What it can express |
