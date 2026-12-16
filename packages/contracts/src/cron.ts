@@ -135,17 +135,12 @@ function dayMatches(fields: CronFields, dayOfMonth: number, weekday: number): bo
 
 /**
  * Next matching minute strictly after `from` (epoch ms), or null when the expression cannot match
- * within a year (for example 31 February). A year is enough for every practical schedule; a
- * schedule that never fires is rejected by the caller rather than silently never running.
+ * within the search window (for example 31 February). The window is the same one the zoned search
+ * uses, so a leap-day schedule (up to four years away) is found; a schedule that never fires is
+ * rejected by the caller rather than silently never running.
  */
 export function nextCronTime(expression: string, from: number): number | null {
-	parseCron(expression);
-	const start = Math.floor(from / 60_000) * 60_000 + 60_000;
-	const limit = start + 366 * 86_400_000;
-	for (let time = start; time <= limit; time += 60_000) {
-		if (cronMatches(new Date(time), expression)) return time;
-	}
-	return null;
+	return nextZonedCron(parseCron(expression), from, 'UTC');
 }
 
 // ------------------------------------------------------------------ schedules (D283)
