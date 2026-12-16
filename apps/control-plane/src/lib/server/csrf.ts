@@ -44,6 +44,11 @@ const COOKIELESS_PREFIXES = [
 	// Deploy hooks (D383): the token in the path is the credential, never a cookie.
 	'/api/hooks/',
 	'/share/storage/',
+	// SAML SSO (IAM.md): the ACS POST, the callback and IdP-initiated SLO are cross-site form posts
+	// from the IdP's own page, so they carry the IdP's Origin (or `null`). The SAML signature and
+	// RelayState authenticate them, never a session cookie.
+	'/api/auth/sso/saml2/sp/',
+	'/api/auth/sso/saml2/callback/',
 ];
 
 export type CsrfDecision = { ok: true } | { ok: false; reason: string };

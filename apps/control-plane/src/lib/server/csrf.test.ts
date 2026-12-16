@@ -32,6 +32,18 @@ describe('checkCsrf', () => {
 		expect(checkCsrf(...req('POST', '/mcp/admin'), ORIGIN).ok).toBe(false);
 	});
 
+	test('SAML ACS, callback and IdP-initiated SLO accept cross-site IdP POSTs', () => {
+		const idp = { origin: 'https://idp.example.okta.com' };
+		expect(checkCsrf(...req('POST', '/api/auth/sso/saml2/sp/acs/prov-1', idp), ORIGIN).ok).toBe(true);
+		expect(checkCsrf(...req('POST', '/api/auth/sso/saml2/callback/prov-1', { origin: 'null' }), ORIGIN).ok).toBe(true);
+		expect(checkCsrf(...req('POST', '/api/auth/sso/saml2/sp/slo/prov-1', idp), ORIGIN).ok).toBe(true);
+	});
+
+	test('SAML exemption does not cover the session-authenticated SP-initiated logout or siblings', () => {
+		expect(checkCsrf(...req('POST', '/api/auth/sso/saml2/logout/prov-1', { origin: 'https://evil.example' }), ORIGIN).ok).toBe(false);
+		expect(checkCsrf(...req('POST', '/api/auth/sso/saml2/spx/acs/prov-1', { origin: 'https://evil.example' }), ORIGIN).ok).toBe(false);
+	});
+
 	test('cookieless prefixes cover only their own subtree', () => {
 		expect(checkCsrf(...req('POST', '/api/agent/heartbeat', { origin: 'https://evil.example' }), ORIGIN).ok).toBe(true);
 		expect(checkCsrf(...req('POST', '/ingest/api/1/envelope/', { origin: 'https://shop.example' }), ORIGIN).ok).toBe(true);
