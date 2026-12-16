@@ -8,7 +8,7 @@ import {
 import { core } from '../core';
 import { LOG_QUERY_GUIDE, PANEL_FORMAT } from './agents';
 import { assistantConfig, type AssistantRuntimeConfig } from './config';
-import { mintConfirmation, verifyConfirmation } from './confirm';
+import { claimConfirmation, mintConfirmation, verifyConfirmation } from './confirm';
 import { streamChat, type ProviderMessage } from './provider';
 import { effectiveAgent, type EffectiveAgent } from './settings';
 import { createToolbox } from './tool-search';
@@ -325,6 +325,7 @@ export async function runConfirmed(
 	const tool = toolFor(tools, verified.tool);
 	if (!tool) throw new Error(`Unknown tool "${verified.tool}".`);
 	if (!tool.destructive) throw new Error('That tool does not need confirmation.');
+	if (!claimConfirmation(verified)) throw new Error('This confirmation was already used.');
 	const result = await tool.run(verified.args);
 	return {
 		ok: result.ok,
