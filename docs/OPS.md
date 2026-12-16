@@ -443,9 +443,27 @@ mail node (the unit sets the paths). None of them is secret: DKIM keys and crede
 curl -fsSL https://raw.githubusercontent.com/KieranHolroyd/yoal/main/install.sh | sudo sh
 ```
 
-The `install.sh` bootstrap is deliberately tiny: it installs `curl`/`tar`/`unzip` if needed,
-downloads Bun to `/opt/yoal/runtime`, downloads the repo tarball, and hands over to
+The `install.sh` bootstrap is deliberately tiny: it checks the OS (Linux), the architecture
+(x86_64) and root **before anything else** (no download, no apt), then installs `curl`/`tar`/`unzip`
+if needed, downloads Bun to `/opt/yoal/runtime`, downloads the repo tarball, and hands over to
 `scripts/install/main.ts` (Bun). All deployment logic is in that Bun program.
+
+**`--check` (D320)** verifies the prerequisites and changes nothing: no download, no apt, no file.
+The bootstrap runs every host check even after one fails and prints one `[ok]`/`[warn]`/`[fail]`/`[skip]`
+line each: `os`, `arch`, `root`, `distro` (Debian/Ubuntu; older than Debian 13 / Ubuntu 24.04 warns;
+`YOAL_FORCE_OS=1` turns a failure into a warning), `systemd`, `apt` (a warning with `--skip-deps`),
+`tools` (curl/tar/unzip; missing ones warn when apt-get can install them), `disk` (2 GB on `/`),
+`memory` (warns under ~2 GB), `ports` (80/443 free or held by Caddy; warns without `ss`) and `network`
+(`api.github.com`, and on the stable channel the same Latest-release lookup the install makes).
+`YOAL_CHECK_SKIP=name,…` skips checks (CI runs it in a bare `ubuntu:24.04` container with
+`systemd,network` skipped). Exit 0 when nothing failed, 1 otherwise. With `YOAL_SOURCE_DIR` and an
+existing Bun at `/opt/yoal/runtime`, it also runs `main.ts --check`, which is the installer's own
+preflight and DNS check (domains, Cloudflare token) followed by an exit; `main.ts --check` never
+prompts and never writes.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/KieranHolroyd/yoal/main/install.sh | sudo sh -s -- --check
+```
 
 Non-interactive:
 
@@ -621,9 +639,13 @@ magic-link, GitHub and passkey sign-up are refused until it has run, so whoever 
 cannot claim the instance.
 
 1. Open the link the installer printed: `https://<platform>/setup?token=…`. Lost it? Run
-   `sudo cat /etc/yoal/setup-token` (paste it into `/setup`) or
-   `journalctl -u yoal-control-plane | grep setup`. The control plane logs the full link on every
-   boot until an owner exists.
+   `sudo cat /etc/yoal/setup-token` (paste it into `/setup`). When that file is missing or unreadable
+   the control plane uses its own `$YOAL_DATA_DIR/setup-token` (`/var/lib/yoal/data/setup-token`);
+   the installer reads the same files in the same order (`YOAL_SETUP_TOKEN_FILE`, then the data-dir
+   fallback) and, when it finds neither, prints both paths and the `sudo cat` command before the
+   journal (D321). Last resort: `journalctl -u yoal-control-plane | grep setup`. The control plane
+   logs the full link on every boot until an owner exists. The installer then prints the CLI step:
+   `npm install -g @yoal/cli && yoal login --url <platform origin>`.
 2. **Check** lists what the install looks like: HTTPS, whether this browser can make a passkey
    here, email (SMTP or server log), storage and enrolled nodes. Warnings don't block setup.
 3. **Account**: your name, email, a password (12+ characters, D103) and the organisation name.

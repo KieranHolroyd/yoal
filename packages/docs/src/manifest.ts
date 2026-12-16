@@ -21,6 +21,7 @@ export const SECTIONS: DocsSection[] = [
 		icon: 'rocket',
 		pages: [
 			'getting-started/introduction',
+			'getting-started/choose-your-setup',
 			'getting-started/quickstart',
 			'getting-started/concepts'
 		]

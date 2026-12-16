@@ -22,6 +22,7 @@ Packages a directory, uploads it and creates a deployment. `dir` defaults to the
 | `--no-promote` | Create a preview only. Production does not move. |
 | `-m`, `--message <text>` | Note stored with the deployment, up to 500 characters. |
 | `--spa` | Add `"spa": true` to the uploaded copy of `yoal.json`, merging with any existing file. Static sites only; ignored with a note for functions. |
+| `--include-node-modules` | Upload `node_modules` directories too, even when a `.gitignore` lists them. For a process app's standalone build, such as Next.js with `output: "standalone"`, which needs its dependencies at run time. Ignored for function projects, which are bundled. |
 | `--no-create` | Fail with `project_missing` if the project does not exist, rather than creating it. |
 | `--wrangler <path>` | Use this Wrangler config instead of searching for one. Must end in `.jsonc` or `.json`. Relative paths resolve against the current directory. |
 | `--no-wrangler` | Ignore any Wrangler config and deploy the directory as it is. Cannot be combined with `--wrangler`. |
@@ -86,7 +87,7 @@ With a compose file, the CLI sends the file (at most 512 KB) to the project rath
 
 ### What gets uploaded
 
-For a plain directory, `.git`, `node_modules` and `.DS_Store` are always skipped, and `.gitignore` files in the directory and its subdirectories are honoured. Symlinks and special files are skipped with a note. The CLI enforces the platform limits before uploading: 25 MB per file, 500 MB in total and 20,000 files. An empty result is an error. See [upload paths and limits](/deploying/static-sites#upload-paths-and-limits).
+For a plain directory, `.git`, `node_modules` and `.DS_Store` are always skipped, and `.gitignore` files in the directory and its subdirectories are honoured. With `--include-node-modules`, `node_modules` directories are uploaded as they are, and the `.gitignore` rules from outside them do not apply inside them. Symlinks and special files are skipped with a note. A file with an execute bit (`chmod +x`) is uploaded as executable, and stays executable on the node, so a process app can run a binary it ships. The CLI enforces the platform limits before uploading: 25 MB per file, 500 MB in total and 20,000 files. An empty result is an error. See [upload paths and limits](/deploying/static-sites#upload-paths-and-limits).
 
 ## wrangler
 

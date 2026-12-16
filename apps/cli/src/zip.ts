@@ -28,12 +28,16 @@ export interface CollectedFile {
 	absolutePath: string;
 	size: number;
 	mtimeMs: number;
+	/** Any execute bit set (D324): a process app's binary must stay runnable on the node. */
+	executable?: boolean;
 }
 
 export interface ZipEntry {
 	path: string;
 	data: Uint8Array;
 	mtimeMs?: number;
+	/** Written as mode 0755 instead of 0644 (D324). */
+	executable?: boolean;
 }
 
 export interface CollectResult {
@@ -60,7 +64,17 @@ interface IgnoreRule {
 
 const HARD_EXCLUDES = new Set(['.git', 'node_modules', '.DS_Store']);
 
-export async function collectFiles(rootInput: string): Promise<CollectResult> {
+export interface CollectOptions {
+	/**
+	 * Keep `node_modules` directories (D325). A process app's standalone build (Next.js
+	 * `output: "standalone"`, a bundled server with native modules) carries its runtime
+	 * dependencies there, and the node never runs `npm install`. Off by default: a static site
+	 * almost never wants them.
+	 */
+	includeNodeModules?: boolean;
+}
+
+export async function collectFiles(rootInput: string, options: CollectOptions = {}): Promise<CollectResult> {
 	const root = resolve(rootInput);
 	let rootInfo;
 	try {
@@ -87,7 +101,10 @@ export async function collectFiles(rootInput: string): Promise<CollectResult> {
 		for (const entry of entries) {
 			const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
 			// Hard excludes are never overridable by a `.gitignore` negation.
-			if (HARD_EXCLUDES.has(entry.name)) continue;
+			// With includeNodeModules, a node_modules directory is copied as is, even when a .gitignore
+			// lists it (most projects do): the outer rules do not reach inside it.
+			const keptModules = options.includeNodeModules === true && entry.name === 'node_modules';
+			if (HARD_EXCLUDES.has(entry.name) && !keptModules) continue;
 
 			let isDir = entry.isDirectory();
 			let isFile = entry.isFile();
@@ -100,11 +117,11 @@ export async function collectFiles(rootInput: string): Promise<CollectResult> {
 				warnings.push(`Skipped special file ${rel}`);
 				continue;
 			}
-			if (isIgnored(rel, isDir, rules)) continue;
+			if (!(keptModules && isDir) && isIgnored(rel, isDir, rules)) continue;
 
 			const absolute = join(dir, entry.name);
 			if (isDir) {
-				await walk(absolute, rel, rules);
+				await walk(absolute, rel, keptModules ? [] : rules);
 				continue;
 			}
 
@@ -123,7 +140,13 @@ export async function collectFiles(rootInput: string): Promise<CollectResult> {
 				throw new CliError(
 					`The site is larger than ${formatBytes(CLI_LIMITS.artifactBytes)} (the artifact limit).`,
 				);
-			files.push({ path: rel, absolutePath: absolute, size: info.size, mtimeMs: info.mtimeMs });
+			files.push({
+				path: rel,
+				absolutePath: absolute,
+				size: info.size,
+				mtimeMs: info.mtimeMs,
+				...((info.mode & 0o111) !== 0 ? { executable: true } : {}),
+			});
 			if (files.length > CLI_LIMITS.files)
 				throw new CliError(`Too many files; the limit is ${CLI_LIMITS.files.toLocaleString('en-US')}.`);
 		}
@@ -166,6 +189,7 @@ export async function readEntries(files: CollectedFile[]): Promise<ZipEntry[]> {
 						path: file.path,
 						data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
 						mtimeMs: file.mtimeMs,
+						...(file.executable ? { executable: true } : {}),
 					};
 				} catch (error) {
 					firstError ??= new CliError(`Could not read ${file.path}: ${messageOf(error)}`);
@@ -224,6 +248,7 @@ interface PreparedEntry {
 	mtimeMs: number;
 	payload: Buffer;
 	offset: number;
+	executable: boolean;
 }
 
 /** Build a standard (non-ZIP64) archive. The artifact limits keep us below 4 GiB. */
@@ -279,6 +304,7 @@ export function buildZip(entries: ZipEntry[]): Uint8Array {
 			mtimeMs: entry.mtimeMs ?? Date.now(),
 			payload,
 			offset,
+			executable: entry.executable === true,
 		});
 		offset += local.byteLength + nameBuffer.byteLength + payload.byteLength;
 	}
@@ -303,7 +329,8 @@ export function buildZip(entries: ZipEntry[]): Uint8Array {
 		central.writeUInt16LE(0, 32); // comment
 		central.writeUInt16LE(0, 34); // disk
 		central.writeUInt16LE(0, 36); // internal attributes
-		central.writeUInt32LE((0o100644 << 16) >>> 0, 38); // regular file, 0644
+		// Regular file, 0755 when it was executable on disk (D324), else 0644.
+		central.writeUInt32LE(((entry.executable ? 0o100755 : 0o100644) << 16) >>> 0, 38);
 		central.writeUInt32LE(entry.offset, 42);
 		chunks.push(central, entry.name);
 		offset += central.byteLength + entry.name.byteLength;

@@ -1,0 +1,14 @@
+{
+	"runtime": "process",
+	"engine": "node",
+	"command": ["node", "server.js"],
+	"memoryMb": 256,
+	"cpus": 1,
+	"healthPath": "/api/health",
+	"socketActivation": true,
+	"idleStopSeconds": 300,
+	"env": {
+		"NODE_ENV": "production",
+		"HOSTNAME": "127.0.0.1"
+	}
+}
