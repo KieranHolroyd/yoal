@@ -98,8 +98,10 @@ export const PROCESS_MAX_IDLE_STOP_SECONDS = 86_400;
 
 /**
  * Why a spec cannot scale to zero, or null when it can (D121). Scale to zero needs a socket that
- * keeps listening while the unit is stopped, so it is only for socket-activated HTTP process apps
- * with one copy (process replicas share the project socket). Functions use their manifest field.
+ * keeps listening while the unit is stopped, so it is only for socket-activated HTTP process apps.
+ * Functions use their manifest field. The setting is kept at any number of copies, but it only
+ * takes effect while the app runs one (see `idleStopApplies`): process copies share the project
+ * socket, so an autoscaled app (min 0) comes down to one copy first, then stops when idle (D474).
  */
 export function processIdleStopIssue(spec: {
 	runtime: WorkloadRuntime;
@@ -122,8 +124,38 @@ export function processIdleStopIssue(spec: {
 			path: 'socketActivation',
 			message: 'Idle stop needs socket activation: the socket keeps listening and starts the app on the next request.',
 		};
-	if (spec.replicas > 1)
-		return { path: 'replicas', message: 'Idle stop needs a single replica (replicas share one socket).' };
+	return null;
+}
+
+/** Whether the node should idle-stop this app now: allowed, set, and down to one copy (D474). */
+export function idleStopApplies(spec: {
+	runtime: WorkloadRuntime;
+	socketActivation: boolean;
+	ingress: WorkloadIngress;
+	replicas: number;
+	idleStopSeconds?: number;
+}): boolean {
+	return (spec.idleStopSeconds ?? 0) > 0 && spec.replicas === 1 && processIdleStopIssue(spec) === null;
+}
+
+/**
+ * Why an autoscaling minimum of 0 is refused for this app, or null when it is allowed (D474): the
+ * app must already scale to zero, which only socket-activated HTTP process apps with idle stop do.
+ * Containers stay on (D475).
+ */
+export function scaleToZeroIssue(spec: {
+	runtime: WorkloadRuntime;
+	socketActivation: boolean;
+	ingress: WorkloadIngress;
+	replicas: number;
+	idleStopSeconds?: number;
+}): string | null {
+	if (spec.runtime === 'container' || spec.runtime === 'compose')
+		return 'Containers cannot scale to zero: nothing keeps their port listening while they are stopped. Use a minimum of 1.';
+	const issue = processIdleStopIssue(spec);
+	if (issue) return `A minimum of 0 needs idle stop. ${issue.message}`;
+	if ((spec.idleStopSeconds ?? 0) <= 0)
+		return 'A minimum of 0 needs idle stop: set "Stop when idle" on the app first, so its last copy stops after that long without a request.';
 	return null;
 }
 
@@ -487,6 +519,49 @@ export interface NodeCapacityView {
 	diskTotalBytes: number | null;
 	/** App volumes backed by the helper state directory on this node, as a disk reservation. */
 	reservedDiskBytes: number;
+	/** CPU reserved by what is placed here, in millicores (D214). Absent from older control planes. */
+	reservedCpuMillis?: number;
+	/** The node's CPU budget in millicores; null when it has not reported its cores. */
+	cpuBudgetMillis?: number | null;
+}
+
+/** One thing holding memory (and maybe CPU) on a node, for the Capacity page (D473). */
+export interface CapacityConsumerView {
+	kind: 'app' | 'database' | 'database replica' | 'storage' | 'broker' | 'AI models' | 'Kubernetes';
+	name: string;
+	nodeId: string;
+	memoryMb: number;
+	/** Null where the resource reserves no CPU of its own. */
+	cpuMillis: number | null;
+}
+
+/** A recent placement refusal and each node's reason (D473). */
+export interface PlacementRefusalView {
+	at: string;
+	kind: string;
+	name: string;
+	memoryMb: number | null;
+	message: string;
+	rejections: Array<{ nodeId: string; name: string; reason: string }>;
+}
+
+/** The read-only Capacity page: per-node and fleet totals, the largest holders, recent refusals. */
+export interface CapacityOverviewView {
+	nodes: NodeCapacityView[];
+	fleet: {
+		memoryMb: number;
+		reservedMemoryMb: number;
+		freeMemoryMb: number;
+		diskTotalBytes: number;
+		diskFreeBytes: number;
+		cpuBudgetMillis: number;
+		reservedCpuMillis: number;
+	};
+	/** Largest memory holders across the fleet, biggest first. */
+	consumers: CapacityConsumerView[];
+	/** Node id → its largest holders. */
+	consumersByNode: Record<string, CapacityConsumerView[]>;
+	refusals: PlacementRefusalView[];
 }
 
 /** Placement request: `edge`, a node id, or `auto` (resolved once at deploy time, D41). */

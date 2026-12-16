@@ -297,6 +297,7 @@ export const MAIN_NAV: MainNavGroup[] = [
 				path: '/nodes',
 				icon: ServerIcon,
 				also: [
+					{ path: '/capacity', label: 'Capacity' },
 					{ path: '/fleet', label: 'Capacity & links' },
 					{ path: '/topology', label: 'Topology' }
 				],

@@ -4,6 +4,7 @@ import {
 	parseWorkloadReplicaId,
 	scaleRequestSchema,
 	scalingPolicySchema,
+	scaleToZeroIssue,
 	workloadReplicaId,
 	type AutoscaleMetric,
 	type Principal,
@@ -243,6 +244,11 @@ export class ScalingService {
 			const { mode, blocker } = this.ctx.workloads.scalingMode(project, { ...spec, replicas: policy.max }, workload);
 			if (mode === 'single') throw new ValidationError(`"${project.slug}" cannot autoscale: ${blocker}.`);
 		}
+		// A minimum of 0 is scale to zero through idle stop (D474); it needs an app that can idle-stop.
+		if (policy.min === 0) {
+			const issue = scaleToZeroIssue({ ...spec, replicas: 1 });
+			if (issue) throw new ValidationError(issue, [{ path: ['min'], message: issue }]);
+		}
 		const now = this.ctx.now();
 		const values = {
 			orgId: project.orgId,
@@ -270,7 +276,8 @@ export class ScalingService {
 		});
 		// The bounds apply now, not at the next evaluation: an app below its minimum is short of copies.
 		if (policy.enabled && workload) {
-			const bounded = Math.min(policy.max, Math.max(policy.min, spec.replicas));
+			// At least one copy stays: with a minimum of 0 the node's idle stop takes it to zero (D474).
+			const bounded = Math.min(policy.max, Math.max(copyFloor(policy.min), spec.replicas));
 			if (bounded !== spec.replicas) {
 				const result = this.ctx.workloads.scaleCopies(project, bounded, { partial: true });
 				this.#record(project, result.from, result.to, 'autoscale', `Brought inside the ${policy.min}–${policy.max} bounds.`, null);
@@ -314,7 +321,8 @@ export class ScalingService {
 		const spec = this.#spec(project, workload);
 		if (!spec) return null;
 		const current = spec.replicas;
-		const min = row.minReplicas;
+		// A minimum of 0 keeps one copy; idle stop on the node takes that one to zero (D474).
+		const min = copyFloor(row.minReplicas);
 		const max = row.maxReplicas;
 		// A rollout changes copies one at a time; adding or removing some under it would fight it.
 		if (workload.rolloutStatus) {
@@ -591,3 +599,11 @@ export class ScalingService {
 
 const label = (metric: string): string => (metric === 'cpu' ? 'CPU' : metric === 'memory' ? 'Memory' : 'Request rate');
 const fmt = (value: number): string => (value >= 100 ? String(Math.round(value)) : (Math.round(value * 10) / 10).toString());
+
+/**
+ * The fewest copies the autoscaler keeps. A policy minimum of 0 still keeps one copy: the node's
+ * idle stop (D121) takes that one to zero, and socket activation wakes it on the next request (D474).
+ */
+export function copyFloor(min: number): number {
+	return Math.max(1, min);
+}

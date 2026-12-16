@@ -206,6 +206,8 @@ export * from './observability-query.ts';
 export * from './alerts.ts';
 export * from './clickhouse.ts';
 export * from './placement.ts';
+export * from './placement-refusals.ts';
+export { capacityConsumers, capacityFleet } from './capacity-overview.ts';
 export * from './workloads.ts';
 export * from './functions.ts';
 export * from './runtime-tier.ts';

@@ -16,7 +16,12 @@ export type AutoscaleMetric = (typeof autoscaleMetrics)[number];
 export const scalingPolicySchema = z
 	.object({
 		enabled: z.boolean().default(false),
-		min: z.number().int().min(1).max(MAX_WORKLOAD_REPLICAS).default(1),
+		/**
+		 * 0 scales to zero (D474): the autoscaler keeps at least one copy and the node's idle stop
+		 * (D121) stops that one after its idle window; the next request starts it again. Only for
+		 * apps that can idle-stop (`scaleToZeroIssue`).
+		 */
+		min: z.number().int().min(0).max(MAX_WORKLOAD_REPLICAS).default(1),
 		max: z.number().int().min(1).max(MAX_WORKLOAD_REPLICAS).default(3),
 		metric: z.enum(autoscaleMetrics).default('cpu'),
 		/**

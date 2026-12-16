@@ -404,15 +404,31 @@ export class KubernetesService {
 		if (!version)
 			throw new ValidationError(`Kubernetes versions: ${kubernetesVersions.map((item) => item.minor).join(', ')}.`);
 		this.assertNameFree(principal.orgId, input.name);
-		const layout = this.layout(principal, {
-			placement: input.placement,
-			nodes: input.nodes ?? null,
-			servers: input.servers,
-			agents: input.agents,
-			memoryMb: input.memoryMb,
-			tier: input.tier ?? null,
-			storage: input.storage,
-		});
+		let layout: ReturnType<KubernetesService['layout']>;
+		try {
+			layout = this.layout(principal, {
+				placement: input.placement,
+				nodes: input.nodes ?? null,
+				servers: input.servers,
+				agents: input.agents,
+				memoryMb: input.memoryMb,
+				tier: input.tier ?? null,
+				storage: input.storage,
+			});
+		} catch (error) {
+			// Placement refusals show on the Capacity page (D473); other errors are the caller's.
+			if (error instanceof ValidationError)
+				this.ctx.workloads.placementRefusals.record({
+					at: this.ctx.now(),
+					kind: 'Kubernetes cluster',
+					name: input.name,
+					orgId: principal.orgId,
+					memoryMb: input.memoryMb,
+					message: error instanceof KubernetesPlacementError ? error.headline : error.message,
+					rejections: error instanceof KubernetesPlacementError ? error.refusals : [],
+				});
+			throw error;
+		}
 		const production = input.purpose === 'production';
 		const id = this.insertCluster(principal, {
 			name: input.name,

@@ -54,7 +54,7 @@ describe('memory holders', () => {
 		for (const [id, name] of [
 			['prj_a', 'Alpha'],
 			['prj_b', 'Beta'],
-		])
+		] as const)
 			opened.sqlite.run(
 				`INSERT INTO projects (id, org_id, slug, name, runtime, created_by, created_at, updated_at) VALUES (?, 'org_1', ?, ?, 'process', 'user_1', ?, ?)`,
 				[id, id, name, now, now],
