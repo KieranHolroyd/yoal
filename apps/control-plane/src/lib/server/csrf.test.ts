@@ -46,6 +46,10 @@ describe('checkCsrf', () => {
 	test('SAML exemption does not cover the session-authenticated SP-initiated logout or siblings', () => {
 		expect(checkCsrf(...req('POST', '/api/auth/sso/saml2/logout/prov-1', { origin: 'https://evil.example' }), ORIGIN).ok).toBe(false);
 		expect(checkCsrf(...req('POST', '/api/auth/sso/saml2/spx/acs/prov-1', { origin: 'https://evil.example' }), ORIGIN).ok).toBe(false);
+	test('kubernetes log shipper POSTs carry only a bearer token, so they pass without Origin', () => {
+		const headers = { authorization: 'Bearer ingest-token', 'content-type': 'application/x-ndjson' };
+		expect(checkCsrf(...req('POST', '/api/v1/kubernetes-ingest/cluster-1', headers), ORIGIN).ok).toBe(true);
+		expect(checkCsrf(...req('POST', '/api/v1/kubernetes-ingestx/cluster-1', headers), ORIGIN).ok).toBe(false);
 	});
 
 	test('cookieless prefixes cover only their own subtree', () => {

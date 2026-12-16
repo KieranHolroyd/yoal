@@ -45,6 +45,8 @@ const COOKIELESS_PREFIXES = [
 	'/api/webhooks/',
 	// Deploy hooks (D383): the token in the path is the credential, never a cookie.
 	'/api/hooks/',
+	// Kubernetes log shipper (docs/KUBERNETES.md K23): the cluster's ingest token is the credential.
+	'/api/v1/kubernetes-ingest/',
 	'/share/storage/',
 	// SAML SSO (IAM.md): the ACS POST, the callback and IdP-initiated SLO are cross-site form posts
 	// from the IdP's own page, so they carry the IdP's Origin (or `null`). The SAML signature and
