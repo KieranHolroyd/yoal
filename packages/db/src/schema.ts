@@ -783,7 +783,10 @@ export const nodeJoinTokens = sqliteTable(
 		labelsJson: text('labels_json'),
 		taintsJson: text('taints_json'),
 	},
-	(t) => [uniqueIndex('node_join_tokens_hash_idx').on(t.tokenHash)],
+	(t) => [
+		uniqueIndex('node_join_tokens_hash_idx').on(t.tokenHash),
+		index('node_join_tokens_used_by_node_idx').on(t.usedByNodeId),
+	],
 );
 
 /**
@@ -1289,18 +1292,22 @@ export const releases = sqliteTable(
 	],
 );
 
-export const configSnapshots = sqliteTable('config_snapshots', {
-	id: text('id').primaryKey(),
-	orgId: text('org_id').notNull(),
-	hash: text('hash').notNull(),
-	/** Parsed `yoal.json`, `_redirects` and `_headers`. */
-	siteConfigJson: text('site_config_json').notNull(),
-	/** Plain environment variables (readable). Secret references are separate. */
-	envJson: text('env_json').notNull().default('{}'),
-	/** JSON array of `{ name, secretId, version }`; values never live here. */
-	secretRefsJson: text('secret_refs_json').notNull().default('[]'),
-	createdAt: integer('created_at').notNull().$defaultFn(now),
-});
+export const configSnapshots = sqliteTable(
+	'config_snapshots',
+	{
+		id: text('id').primaryKey(),
+		orgId: text('org_id').notNull(),
+		hash: text('hash').notNull(),
+		/** Parsed `yoal.json`, `_redirects` and `_headers`. */
+		siteConfigJson: text('site_config_json').notNull(),
+		/** Plain environment variables (readable). Secret references are separate. */
+		envJson: text('env_json').notNull().default('{}'),
+		/** JSON array of `{ name, secretId, version }`; values never live here. */
+		secretRefsJson: text('secret_refs_json').notNull().default('[]'),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+	},
+	(t) => [index('config_snapshots_created_idx').on(t.createdAt)],
+);
 
 export const deployments = sqliteTable(
 	'deployments',
@@ -1345,6 +1352,9 @@ export const deployments = sqliteTable(
 		index('deployments_project_idx').on(t.projectId),
 		index('deployments_status_idx').on(t.status),
 		index('deployments_promoted_idx').on(t.projectId, t.promotedAt),
+		index('deployments_deleted_idx').on(t.deletedAt),
+		index('deployments_release_idx').on(t.releaseId),
+		index('deployments_config_snapshot_idx').on(t.configSnapshotId),
 	],
 );
 
@@ -1393,7 +1403,11 @@ export const shareLinks = sqliteTable(
 		createdBy: text('created_by').notNull(),
 		createdAt: integer('created_at').notNull().$defaultFn(now),
 	},
-	(t) => [index('share_links_project_idx').on(t.projectId), uniqueIndex('share_links_token_idx').on(t.tokenHash)],
+	(t) => [
+		index('share_links_project_idx').on(t.projectId),
+		uniqueIndex('share_links_token_idx').on(t.tokenHash),
+		index('share_links_revoked_idx').on(t.revokedAt),
+	],
 );
 
 export const shareRedemptions = sqliteTable(
@@ -1409,7 +1423,10 @@ export const shareRedemptions = sqliteTable(
 		/** The project's `site_session_epoch` when this session was minted; older epochs are signed out. */
 		siteEpoch: integer('site_epoch').notNull().default(0),
 	},
-	(t) => [index('redemptions_link_idx').on(t.shareLinkId)],
+	(t) => [
+		index('redemptions_link_idx').on(t.shareLinkId),
+		index('share_redemptions_expires_idx').on(t.expiresAt),
+	],
 );
 
 export const domains = sqliteTable(
@@ -2292,6 +2309,7 @@ export const jobRuns = sqliteTable(
 		index('job_runs_job_idx').on(t.jobId, t.createdAt),
 		index('job_runs_project_idx').on(t.projectId, t.createdAt),
 		index('job_runs_status_idx').on(t.status, t.runAt),
+		index('job_runs_org_created_idx').on(t.orgId, t.createdAt),
 	],
 );
 
@@ -3226,6 +3244,7 @@ export const pipelineTriggers = sqliteTable(
 		index('pipeline_triggers_status_idx').on(t.status, t.createdAt),
 		index('pipeline_triggers_repo_idx').on(t.repositoryId, t.createdAt),
 		uniqueIndex('pipeline_triggers_token_idx').on(t.tokenHash),
+		index('pipeline_triggers_org_created_idx').on(t.orgId, t.createdAt),
 	],
 );
 
