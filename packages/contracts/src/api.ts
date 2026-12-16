@@ -112,7 +112,10 @@ export type SetAccess = z.infer<typeof setAccessSchema>;
 export const shareLinkCreateSchema = z.object({
 	project: slug,
 	deploymentId: z.string().max(64).optional(),
+	/** When the link stops working. Omitted: 7 days from now (D488), unless `neverExpires`. */
 	expiresAt: z.string().datetime().optional(),
+	/** An explicit "Never": the link works until revoked. Ignored when `expiresAt` is set. */
+	neverExpires: z.boolean().optional(),
 	maxVisitors: z.number().int().positive().optional(),
 	maxRedemptions: z.number().int().positive().optional(),
 	sessionTtlSeconds: z.number().int().positive().max(60 * 60 * 24 * 30).optional(),

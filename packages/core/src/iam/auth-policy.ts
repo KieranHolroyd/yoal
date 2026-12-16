@@ -8,14 +8,16 @@
  * - whether everyone in the org must prove a second factor (`require_2fa`). The owner gate in
  *   `second-factor-policy.ts` stays as a floor: turning this off never weakens it;
  * - which sign-in methods are offered (`allowed_methods`);
- * - session limits (`session_max_age`, `idle_timeout`) and an `ip_allowlist`.
+ * - session limits (`session_max_age`, `idle_timeout`) and an `ip_allowlist`;
+ * - how tokens behave (D485–D487): the scope and lifetime of keys minted by `yoal login --web`,
+ *   the per-key daily request limit, and whether MCP clients may get new grants or only read.
  *
  * The service is deliberately small: the enforcement lives in the control plane's request hook
  * (sessions) and Better Auth hooks (sign-in method), so this module only validates and stores the
  * policy. Reads are permission-checked; `forOrg` is the internal, unauthenticated read that the
  * hook needs before a principal exists.
  */
-import type { Principal } from '@yoal/contracts';
+import { isPermission, permissionCatalog, roles, type Permission, type Principal } from '@yoal/contracts';
 import type { CoreContext } from '../context.ts';
 import { ValidationError } from '../errors.ts';
 
@@ -29,6 +31,21 @@ export const DEFAULT_ALLOWED_METHODS: readonly AuthMethod[] = [...AUTH_METHODS];
 export const MAX_SESSION_MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
 export const MAX_IDLE_TIMEOUT_SECONDS = 30 * 24 * 60 * 60;
 export const MIN_SESSION_LIMIT_SECONDS = 5 * 60;
+
+/** CLI-login key scope (D485): the deployer preset, or the person's full current role. */
+export const CLI_KEY_SCOPES = ['deployer', 'role'] as const;
+export type CliKeyScope = (typeof CLI_KEY_SCOPES)[number];
+export const DEFAULT_CLI_KEY_TTL_DAYS = 90;
+export const MAX_CLI_KEY_TTL_DAYS = 365;
+
+/** Requests a day per API key (D486). The default is what every key had before. */
+export const DEFAULT_API_KEY_DAILY_LIMIT = 100_000;
+export const MIN_API_KEY_DAILY_LIMIT = 100;
+export const MAX_API_KEY_DAILY_LIMIT = 10_000_000;
+
+/** MCP OAuth grant policy (D487). */
+export const MCP_GRANT_POLICIES = ['allow', 'read-only', 'block'] as const;
+export type McpGrantPolicy = (typeof MCP_GRANT_POLICIES)[number];
 
 const MAX_ALLOWED_CIDRS = 64;
 const MAX_BREAK_GLASS_USERS = 32;
@@ -46,10 +63,20 @@ export interface OrgAuthPolicy {
 	breakGlassUserIds: string[];
 	/** Disable service accounts unused for 90 days on the daily sweep. Default off. */
 	autoDisableUnusedServiceAccounts: boolean;
+	/** What a `yoal login --web` key may do (D485). */
+	cliKeyScope: CliKeyScope;
+	/** Days a CLI-login key lives; 0 = no expiry (D485). */
+	cliKeyTtlDays: number;
+	/** Requests a day per API key minted in this org (D486). */
+	apiKeyDailyLimit: number;
+	/** New MCP OAuth grants: allowed, read-only, or blocked (D487). */
+	mcpGrants: McpGrantPolicy;
+	/** When `mcpGrants` last changed; a `block` refuses grants made after it. Server-set. */
+	mcpGrantsChangedAt: number | null;
 }
 
 export type OrgAuthPolicyInput = Partial<
-	Omit<OrgAuthPolicy, 'orgId'>
+	Omit<OrgAuthPolicy, 'orgId' | 'mcpGrantsChangedAt'>
 >;
 
 interface AuthPolicyRow {
@@ -63,6 +90,12 @@ interface AuthPolicyRow {
 	break_glass_user_ids_json: string;
 	/** Absent on a database that has not run migration 0104 yet; read as off. */
 	auto_disable_unused_service_accounts?: number;
+	/** Absent before migration 0157; read as the defaults. */
+	cli_key_scope?: string;
+	cli_key_ttl_days?: number;
+	api_key_daily_limit?: number;
+	mcp_grants?: string;
+	mcp_grants_changed_at?: number | null;
 }
 
 /** The defaults: no restrictions, every method. Missing rows read as this. */
@@ -77,7 +110,18 @@ export function defaultAuthPolicy(orgId: string): OrgAuthPolicy {
 		ipAllowlist: [],
 		breakGlassUserIds: [],
 		autoDisableUnusedServiceAccounts: false,
+		cliKeyScope: 'deployer',
+		cliKeyTtlDays: DEFAULT_CLI_KEY_TTL_DAYS,
+		apiKeyDailyLimit: DEFAULT_API_KEY_DAILY_LIMIT,
+		mcpGrants: 'allow',
+		mcpGrantsChangedAt: null,
 	};
+}
+
+function wholeNumberIn(value: number, label: string, min: number, max: number): number {
+	if (!Number.isInteger(value) || value < min || value > max)
+		throw new ValidationError(`${label} must be a whole number from ${min} to ${max}.`);
+	return value;
 }
 
 function isAuthMethod(value: unknown): value is AuthMethod {
@@ -216,6 +260,24 @@ export function normalizeAuthPolicy(
 		);
 	const autoDisableUnusedServiceAccounts =
 		input.autoDisableUnusedServiceAccounts ?? base.autoDisableUnusedServiceAccounts;
+	const cliKeyScope = input.cliKeyScope ?? base.cliKeyScope;
+	if (!(CLI_KEY_SCOPES as readonly string[]).includes(cliKeyScope))
+		throw new ValidationError(`The CLI key scope must be ${CLI_KEY_SCOPES.join(' or ')}.`);
+	const cliKeyTtlDays = wholeNumberIn(
+		input.cliKeyTtlDays ?? base.cliKeyTtlDays,
+		'The CLI key lifetime (days, 0 for no expiry)',
+		0,
+		MAX_CLI_KEY_TTL_DAYS
+	);
+	const apiKeyDailyLimit = wholeNumberIn(
+		input.apiKeyDailyLimit ?? base.apiKeyDailyLimit,
+		'The daily request limit per API key',
+		MIN_API_KEY_DAILY_LIMIT,
+		MAX_API_KEY_DAILY_LIMIT
+	);
+	const mcpGrants = input.mcpGrants ?? base.mcpGrants;
+	if (!(MCP_GRANT_POLICIES as readonly string[]).includes(mcpGrants))
+		throw new ValidationError(`The MCP grant policy must be ${MCP_GRANT_POLICIES.join(', ')}.`);
 
 	return {
 		orgId,
@@ -227,7 +289,86 @@ export function normalizeAuthPolicy(
 		ipAllowlist,
 		breakGlassUserIds,
 		autoDisableUnusedServiceAccounts,
+		cliKeyScope,
+		cliKeyTtlDays,
+		apiKeyDailyLimit,
+		mcpGrants,
+		mcpGrantsChangedAt: base.mcpGrantsChangedAt,
 	};
+}
+
+/**
+ * The scopes a `yoal login --web` key is minted with (D485): the deployer preset, or `undefined`
+ * for "the person's full current role" (the old behaviour). Either way `granted ∩ role` applies on
+ * every request, so a viewer's CLI key never gains deployer rights.
+ */
+export function cliKeyScopes(policy: Pick<OrgAuthPolicy, 'cliKeyScope'>): Permission[] | undefined {
+	return policy.cliKeyScope === 'role' ? undefined : [...roles.deployer];
+}
+
+/** Seconds a CLI-login key lives, or `undefined` for no expiry (D485). */
+export function cliKeyExpiresInSeconds(policy: Pick<OrgAuthPolicy, 'cliKeyTtlDays'>): number | undefined {
+	return policy.cliKeyTtlDays > 0 ? policy.cliKeyTtlDays * 24 * 60 * 60 : undefined;
+}
+
+/**
+ * Narrow an MCP client's scopes by the org's grant policy (D487). `read-only` keeps only
+ * read-risk permissions; identity scopes (`openid`, `email`, …) pass through untouched.
+ */
+export function capMcpScopes<T extends string>(policy: Pick<OrgAuthPolicy, 'mcpGrants'>, scopes: Iterable<T>): T[] {
+	const out: T[] = [];
+	for (const scope of scopes) {
+		if (policy.mcpGrants === 'read-only' && isPermission(scope) && permissionCatalog[scope].risk !== 'read')
+			continue;
+		out.push(scope);
+	}
+	return out;
+}
+
+/** Whether the org's policy refuses an MCP grant made at `grantedAt` (D487). */
+export function mcpGrantRefused(
+	policy: Pick<OrgAuthPolicy, 'mcpGrants' | 'mcpGrantsChangedAt'>,
+	grantedAt: number | null,
+): boolean {
+	if (policy.mcpGrants !== 'block') return false;
+	// Grants that predate the block keep working until someone revokes them in Connected apps.
+	if (policy.mcpGrantsChangedAt !== null && grantedAt !== null && grantedAt < policy.mcpGrantsChangedAt)
+		return false;
+	return true;
+}
+
+/** Better Auth's per-key window for the daily limit (auth.ts uses the same 24 h). */
+export const API_KEY_RATE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Stamp the org's daily request limit onto API keys (D486). Better Auth snapshots the limit into
+ * each `apikey` row at creation, so a key minted through a request (which may not set server-only
+ * fields) and every existing key of the org are updated here. Keys record their org in
+ * `metadata.orgId`, as plain or double-encoded JSON. Returns how many rows changed.
+ */
+export function applyApiKeyDailyLimit(
+	sqlite: { run(sql: string, params: unknown[]): { changes: number } },
+	target: { keyId: string } | { orgId: string },
+	limit: number,
+): number {
+	try {
+		if ('keyId' in target)
+			return sqlite.run(
+				'UPDATE apikey SET rateLimitEnabled = 1, rateLimitMax = ?, rateLimitTimeWindow = ? WHERE id = ?',
+				[limit, API_KEY_RATE_WINDOW_MS, target.keyId],
+			).changes;
+		const plain = `"orgId":${JSON.stringify(target.orgId)}`;
+		const encoded = `\\"orgId\\":\\"${target.orgId}\\"`;
+		return sqlite.run(
+			`UPDATE apikey SET rateLimitEnabled = 1, rateLimitMax = ?, rateLimitTimeWindow = ?
+			 WHERE instr(coalesce(metadata, ''), ?) > 0 OR instr(coalesce(metadata, ''), ?) > 0`,
+			[limit, API_KEY_RATE_WINDOW_MS, plain, encoded],
+		).changes;
+	} catch (error) {
+		// Better Auth's tables are not migrated (unit tests, a half-set-up install).
+		if (String(error).includes('no such table')) return 0;
+		throw error;
+	}
 }
 
 function rowToPolicy(row: AuthPolicyRow): OrgAuthPolicy {
@@ -241,6 +382,16 @@ function rowToPolicy(row: AuthPolicyRow): OrgAuthPolicy {
 		ipAllowlist: parseStringList(row.ip_allowlist_json),
 		breakGlassUserIds: parseStringList(row.break_glass_user_ids_json),
 		autoDisableUnusedServiceAccounts: row.auto_disable_unused_service_accounts === 1,
+		cliKeyScope: row.cli_key_scope === 'role' ? 'role' : 'deployer',
+		cliKeyTtlDays:
+			typeof row.cli_key_ttl_days === 'number' ? row.cli_key_ttl_days : DEFAULT_CLI_KEY_TTL_DAYS,
+		apiKeyDailyLimit:
+			typeof row.api_key_daily_limit === 'number' && row.api_key_daily_limit > 0
+				? row.api_key_daily_limit
+				: DEFAULT_API_KEY_DAILY_LIMIT,
+		mcpGrants:
+			row.mcp_grants === 'read-only' || row.mcp_grants === 'block' ? row.mcp_grants : 'allow',
+		mcpGrantsChangedAt: row.mcp_grants_changed_at ?? null,
 	};
 }
 
@@ -272,6 +423,8 @@ export class AuthPolicyService {
 		this.ctx.iam.require(principal, 'sso:manage', { type: 'org' });
 		const before = this.forOrg(principal.orgId);
 		const policy = normalizeAuthPolicy(principal.orgId, input, before);
+		// Stamp when the MCP grant policy changes: `block` refuses grants made after this (D487).
+		if (policy.mcpGrants !== before.mcpGrants) policy.mcpGrantsChangedAt = this.ctx.now();
 		this.#assertBreakGlassOwners(principal.orgId, policy.breakGlassUserIds);
 
 		try {
@@ -279,8 +432,9 @@ export class AuthPolicyService {
 				`INSERT INTO org_auth_policies
 				   (org_id, require_sso, require_2fa, allowed_methods_json, session_max_age,
 				    idle_timeout, ip_allowlist_json, break_glass_user_ids_json,
-				    auto_disable_unused_service_accounts)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+				    auto_disable_unused_service_accounts, cli_key_scope, cli_key_ttl_days,
+				    api_key_daily_limit, mcp_grants, mcp_grants_changed_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				 ON CONFLICT(org_id) DO UPDATE SET
 				   require_sso = excluded.require_sso,
 				   require_2fa = excluded.require_2fa,
@@ -289,7 +443,12 @@ export class AuthPolicyService {
 				   idle_timeout = excluded.idle_timeout,
 				   ip_allowlist_json = excluded.ip_allowlist_json,
 				   break_glass_user_ids_json = excluded.break_glass_user_ids_json,
-				   auto_disable_unused_service_accounts = excluded.auto_disable_unused_service_accounts`,
+				   auto_disable_unused_service_accounts = excluded.auto_disable_unused_service_accounts,
+				   cli_key_scope = excluded.cli_key_scope,
+				   cli_key_ttl_days = excluded.cli_key_ttl_days,
+				   api_key_daily_limit = excluded.api_key_daily_limit,
+				   mcp_grants = excluded.mcp_grants,
+				   mcp_grants_changed_at = excluded.mcp_grants_changed_at`,
 				[
 					policy.orgId,
 					policy.requireSso ? 1 : 0,
@@ -300,6 +459,11 @@ export class AuthPolicyService {
 					JSON.stringify(policy.ipAllowlist),
 					JSON.stringify(policy.breakGlassUserIds),
 					policy.autoDisableUnusedServiceAccounts ? 1 : 0,
+					policy.cliKeyScope,
+					policy.cliKeyTtlDays,
+					policy.apiKeyDailyLimit,
+					policy.mcpGrants,
+					policy.mcpGrantsChangedAt,
 				]
 			);
 		} catch (cause) {
@@ -309,6 +473,9 @@ export class AuthPolicyService {
 				);
 			throw cause;
 		}
+
+		if (policy.apiKeyDailyLimit !== before.apiKeyDailyLimit)
+			applyApiKeyDailyLimit(this.ctx.sqlite, { orgId: policy.orgId }, policy.apiKeyDailyLimit);
 
 		this.ctx.audit.record({
 			principal,

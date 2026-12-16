@@ -9,6 +9,8 @@ import { featureEnabled, reconcilePlatformDomains, startFailoverLoop } from '@yo
 import { ipInCidr } from '@yoal/contracts';
 import { isAuthenticatedApi, USER_POOL_PUBLIC_API } from '#lib/server/api-auth.js';
 import { checkCsrf } from '#lib/server/csrf.js';
+import { noteAuthRateLimit } from '#lib/server/auth-rate-limits.js';
+import { hashRequestIp } from '#lib/server/password-reset.js';
 import { isSelfUpdateRequest } from '#lib/server/self-update-request.js';
 import { isControlStandby, sqlite } from '#lib/server/db.js';
 import { needsSetup, setupUrl } from '#lib/server/setup.js';
@@ -317,6 +319,9 @@ export const handle: Handle = ({ event, resolve }) =>
 		try {
 			const response = await handleRequest({ event, resolve });
 			if (response.status >= 500) reportErrorResponse(event, response);
+			// D483: a sign-in, magic-link, two-factor or reset limit tripped. Logged with a hashed IP.
+			if (response.status === 429)
+				noteAuthRateLimit(event.url.pathname, response.status, hashRequestIp(event.request) ?? 'unknown');
 			return response;
 		} catch (error) {
 			// `resolve` turns load and endpoint errors into responses; only our own hook code lands here.

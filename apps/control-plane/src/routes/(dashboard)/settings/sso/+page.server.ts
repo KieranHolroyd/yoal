@@ -326,6 +326,29 @@ export const actions: Actions = {
 		}
 	},
 
+	/** Token policy (D485–D487): CLI-login key scope and lifetime, key daily limit, MCP grants. */
+	saveTokenPolicy: async ({ request, locals }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const number = (key: string) => {
+			const raw = formString(data, key);
+			return raw === '' ? undefined : Number(raw);
+		};
+		const cliKeyScope = formString(data, 'cliKeyScope');
+		const mcpGrants = formString(data, 'mcpGrants');
+		try {
+			core.authPolicy.update(principal, {
+				...(cliKeyScope ? { cliKeyScope: cliKeyScope as 'deployer' | 'role' } : {}),
+				...(mcpGrants ? { mcpGrants: mcpGrants as 'allow' | 'read-only' | 'block' } : {}),
+				cliKeyTtlDays: number('cliKeyTtlDays'),
+				apiKeyDailyLimit: number('apiKeyDailyLimit')
+			});
+			return { success: 'Token policy saved.' };
+		} catch (cause) {
+			return failure(cause);
+		}
+	},
+
 	createScimToken: async ({ locals }) => {
 		const principal = locals.principal!;
 		try {

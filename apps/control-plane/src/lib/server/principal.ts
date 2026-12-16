@@ -1,6 +1,6 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import type { AuthInfo } from '@modelcontextprotocol/server';
-import { buildPrincipal, isPlatformAdminUser, mcpGrantOrg, membershipIn, resolveMembership } from '@yoal/core';
+import { buildPrincipal, capMcpScopes, isPlatformAdminUser, mcpGrantOrg, mcpGrantRefused, membershipIn, resolveMembership } from '@yoal/core';
 import type { AccessKeyVerification, Membership, YoalTokenAudiences } from '@yoal/core';
 import { serviceAccountPrincipalFromYoalToken, verifyYoalToken } from '@yoal/core';
 import type { Permission, Principal, Role } from '@yoal/contracts';
@@ -253,7 +253,12 @@ export function principalFromMcp(authInfo: AuthInfo | undefined, request: Reques
 		? membershipIn(sqlite, grantOrg, userId)
 		: resolveMembership(sqlite, userId, { openSignup });
 	if (!membership) return undefined;
-	const granted = new Set<string>(authInfo.scopes ?? []);
+	// D487: the org's MCP grant policy. `block` refuses grants made after it was set; `read-only`
+	// narrows every grant, old or new, to read-risk scopes.
+	const policy = core.authPolicy.forOrg(membership.orgId);
+	if (authInfo.clientId && mcpGrantRefused(policy, mcpConsentCreatedAt(userId, authInfo.clientId)))
+		return undefined;
+	const granted = new Set<string>(capMcpScopes(policy, authInfo.scopes ?? []));
 	const permissions = effectivePermissions(granted, membership.role as Role);
 	return buildPrincipal({
 		userId,
@@ -265,6 +270,22 @@ export function principalFromMcp(authInfo: AuthInfo | undefined, request: Reques
 		ipHash: hashIp(request),
 		platformAdmin: isPlatformAdminUser(sqlite, userId),
 	});
+}
+
+/** When this user consented to the client, in ms; null when unknown (D487). */
+function mcpConsentCreatedAt(userId: string, clientId: string): number | null {
+	try {
+		const row = sqlite
+			.query<{ createdAt: string | number | null }, [string, string]>(
+				'SELECT createdAt FROM oauthConsent WHERE userId = ? AND clientId = ? ORDER BY createdAt DESC LIMIT 1'
+			)
+			.get(userId, clientId);
+		if (!row?.createdAt) return null;
+		const at = typeof row.createdAt === 'number' ? row.createdAt : Date.parse(row.createdAt);
+		return Number.isFinite(at) ? at : null;
+	} catch {
+		return null;
+	}
 }
 
 /** A principal the MCP route already built from a verified workload/STS token. */

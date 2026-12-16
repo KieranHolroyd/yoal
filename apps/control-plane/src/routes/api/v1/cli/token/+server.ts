@@ -1,4 +1,12 @@
 import * as z from 'zod';
+import { roles } from '@yoal/contracts';
+import {
+	API_KEY_RATE_WINDOW_MS,
+	DEFAULT_API_KEY_DAILY_LIMIT,
+	DEFAULT_CLI_KEY_TTL_DAYS,
+	cliKeyExpiresInSeconds,
+	cliKeyScopes,
+} from '@yoal/core';
 import { auth, userHasOrgPermission } from '#lib/server/auth.js';
 import { json, readJson, route } from '#lib/server/api.js';
 import { redeemCliLoginCode } from '#lib/server/cli-login.js';
@@ -50,13 +58,22 @@ export const POST: RequestHandler = ({ request }) =>
 				{ 'cache-control': 'no-store' },
 			);
 
+		// D485: a CLI-login key is a scoped preset (deployer by default) that expires (90 days by
+		// default), both set by the org's access policy; D486: the org's daily request limit.
+		const policy = orgId ? core.authPolicy.forOrg(orgId) : null;
+		const scopes = policy ? cliKeyScopes(policy) : [...roles.deployer];
+		const expiresIn = policy ? cliKeyExpiresInSeconds(policy) : DEFAULT_CLI_KEY_TTL_DAYS * 86_400;
 		const created = await auth.api.createApiKey({
 			body: {
 				userId: redeemed.userId,
-				name: 'Yoal CLI (browser login)',
+				name: scopes ? 'Yoal CLI (browser login, deployer scope)' : 'Yoal CLI (browser login)',
 				// IAM.md I14: still a Better Auth `apikey`; it moves to `access_keys` (org-bound,
 				// expiring) with the service-account work, once spike S1 settles the hash format.
-				metadata: orgId ? { orgId } : undefined,
+				metadata: { ...(orgId ? { orgId } : {}), ...(scopes ? { scopes } : {}), source: 'cli-login' },
+				...(expiresIn ? { expiresIn } : {}),
+				rateLimitEnabled: true,
+				rateLimitTimeWindow: API_KEY_RATE_WINDOW_MS,
+				rateLimitMax: policy?.apiKeyDailyLimit ?? DEFAULT_API_KEY_DAILY_LIMIT,
 			},
 		});
 		if (!created?.key)
@@ -74,7 +91,7 @@ export const POST: RequestHandler = ({ request }) =>
 				resource: 'apiKey',
 				resourceId: created.id,
 				result: 'ok',
-				args: { method: 'browser' },
+				args: { method: 'browser', scope: scopes ? 'deployer' : 'role', expiresInSeconds: expiresIn ?? null },
 			});
 		} catch (error) {
 			// The key is already minted; auditing must not fail the login.
@@ -82,7 +99,14 @@ export const POST: RequestHandler = ({ request }) =>
 		}
 
 		return json(
-			{ token: created.key, keyId: created.id, platform: platformOrigin, contentDomain },
+			{
+				token: created.key,
+				keyId: created.id,
+				platform: platformOrigin,
+				contentDomain,
+				expiresAt: created.expiresAt ? new Date(created.expiresAt).toISOString() : null,
+				scope: scopes ? 'deployer' : 'role',
+			},
 			200,
 			{ 'cache-control': 'no-store' },
 		);

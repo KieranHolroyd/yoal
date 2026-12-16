@@ -22,6 +22,7 @@
 	let orgId = $state(data.defaultOrgId ?? '');
 
 	const selectedCount = $derived(Object.values(selected).filter(Boolean).length);
+	const orgPolicy = $derived(data.orgs.find((org) => org.id === orgId)?.mcpGrants ?? 'allow');
 
 	onMount(async () => {
 		const { data: client } = await authClient.oauth2.publicClient({
@@ -94,6 +95,21 @@
 		</label>
 	{/if}
 
+	{#if orgPolicy === 'block'}
+		<Alert.Root variant="destructive" class="mb-4"
+			><CircleAlertIcon /><Alert.Description
+				>This organisation does not allow new MCP client connections. Ask an admin, or choose
+				another organisation.</Alert.Description
+			></Alert.Root
+		>
+	{:else if orgPolicy === 'read-only'}
+		<Alert.Root class="mb-4"
+			><CircleAlertIcon /><Alert.Description
+				>This organisation allows MCP clients read-only access. Anything else you tick is ignored.</Alert.Description
+			></Alert.Root
+		>
+	{/if}
+
 	<fieldset class="overflow-hidden rounded-xl border bg-card shadow-xs">
 		<legend class="sr-only">Requested permissions</legend>
 		<div class="flex items-center justify-between border-b bg-muted/40 px-3.5 py-2">
@@ -112,7 +128,13 @@
 							: 'cursor-not-allowed opacity-55'}"
 					>
 						<Checkbox id={s.scope} bind:checked={selected[s.scope]} disabled={!s.permission} />
-						<span class="min-w-0 flex-1 truncate font-mono text-xs">{s.scope}</span>
+						<span class="min-w-0 flex-1 truncate text-xs" title={s.scope}
+							>{s.label ?? s.scope}
+							{#if s.label}<span class="font-mono text-muted-foreground"> · {s.scope}</span>{/if}</span
+						>
+						{#if orgPolicy === 'read-only' && s.permission && !s.read}<Badge variant="neutral"
+								>read-only org</Badge
+							>{/if}
 						{#if s.destructive}<Badge variant="danger">destructive</Badge>{/if}
 						{#if !s.permission}<Badge variant="neutral">not in your role</Badge>{/if}
 					</label>
@@ -133,7 +155,7 @@
 			disabled={pending}
 			onclick={() => decide(false)}>Deny</Button
 		>
-		<Button size="lg" class="h-10" disabled={pending} onclick={() => decide(true)}
+		<Button size="lg" class="h-10" disabled={pending || orgPolicy === 'block'} onclick={() => decide(true)}
 			>Allow access</Button
 		>
 	</div>

@@ -150,6 +150,8 @@
 	let shareOpen = $state(false);
 	let shareDeploymentId = $state('');
 	let expiresAtIso = $state('');
+	// D488: new share links expire in 7 days unless someone picks another expiry or "Never".
+	let shareExpiry = $state('7');
 	let shareSecretOpen = $state(false);
 	const nowLocal = $derived(
 		new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
@@ -1353,20 +1355,30 @@
 			</Field.Field>
 			<div class="grid gap-4 sm:grid-cols-2">
 				<Field.Field>
-					<Field.Label for="share-expires">
-						Expires <span class="font-normal text-muted-foreground">optional</span>
-					</Field.Label>
-					<Input
-						id="share-expires"
-						name="expiresAtLocal"
-						type="datetime-local"
-						min={nowLocal}
-						oninput={(event) => {
-							const value = event.currentTarget.value;
-							expiresAtIso = value ? new Date(value).toISOString() : '';
-						}}
-					/>
-					<input type="hidden" name="expiresAt" value={expiresAtIso} />
+					<Field.Label for="share-expiry">Expires</Field.Label>
+					<NativeSelect.Root id="share-expiry" name="expiry" bind:value={shareExpiry} class="w-full">
+						<NativeSelect.Option value="1">In 1 day</NativeSelect.Option>
+						<NativeSelect.Option value="7">In 7 days</NativeSelect.Option>
+						<NativeSelect.Option value="30">In 30 days</NativeSelect.Option>
+						<NativeSelect.Option value="custom">On a date…</NativeSelect.Option>
+						<NativeSelect.Option value="never">Never</NativeSelect.Option>
+					</NativeSelect.Root>
+					{#if shareExpiry === 'custom'}
+						<Input
+							id="share-expires"
+							name="expiresAtLocal"
+							type="datetime-local"
+							min={nowLocal}
+							required
+							oninput={(event) => {
+								const value = event.currentTarget.value;
+								expiresAtIso = value ? new Date(value).toISOString() : '';
+							}}
+						/>
+						<input type="hidden" name="expiresAt" value={expiresAtIso} />
+					{:else if shareExpiry === 'never'}
+						<Field.Description>The link works until you revoke it.</Field.Description>
+					{/if}
 				</Field.Field>
 				<Field.Field>
 					<Field.Label for="share-max">

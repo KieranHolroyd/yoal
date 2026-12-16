@@ -32,7 +32,7 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import EmptyState from '../../_lib/EmptyState.svelte';
-	import { formatDate, formatDateTime, shortId } from '../../_lib/format.js';
+	import { formatDate, formatDateTime, formatRelative, shortId } from '../../_lib/format.js';
 	import type { PageProps } from './$types';
 	import SettingsHeader from '../_lib/SettingsHeader.svelte';
 
@@ -242,7 +242,7 @@
 							<Table.Head class="pl-4">Device</Table.Head>
 							<Table.Head class="hidden sm:table-cell">IP address</Table.Head>
 							<Table.Head class="hidden md:table-cell">Signed in</Table.Head>
-							<Table.Head class="hidden lg:table-cell">Last active</Table.Head>
+							<Table.Head class="hidden lg:table-cell">Last seen</Table.Head>
 							<Table.Head class="w-0 pr-4"><span class="sr-only">Actions</span></Table.Head>
 						</Table.Row>
 					</Table.Header>
@@ -267,6 +267,9 @@
 											>
 												{session.userAgent ?? 'No user agent reported'}
 											</p>
+											<p class="text-xs text-muted-foreground lg:hidden">
+												Last seen {session.lastActiveAt ? formatRelative(session.lastActiveAt) : 'unknown'}
+											</p>
 										</div>
 									</div>
 								</Table.Cell>
@@ -277,7 +280,9 @@
 									{formatDateTime(session.createdAt)}
 								</Table.Cell>
 								<Table.Cell class="hidden text-xs text-muted-foreground lg:table-cell">
-									{formatDateTime(session.lastActiveAt)}
+									<span title={formatDateTime(session.lastActiveAt)}>
+										{session.lastActiveAt ? formatRelative(session.lastActiveAt) : '—'}
+									</span>
 								</Table.Cell>
 								<Table.Cell class="pr-4">
 									{#if !session.current}

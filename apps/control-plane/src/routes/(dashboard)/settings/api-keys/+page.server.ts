@@ -7,7 +7,9 @@ import {
 	statements,
 	type Permission
 } from '@yoal/contracts';
+import { applyApiKeyDailyLimit } from '@yoal/core';
 import { auth } from '#lib/server/auth.js';
+import { core } from '#lib/server/core.js';
 import { authErrorMessage } from '#lib/server/user-settings.js';
 import { formString } from '../../_lib/errors.js';
 import { RESOURCE_LABELS } from '../_lib/resources.js';
@@ -22,8 +24,10 @@ interface ApiKeySummary {
 	expiresAt: string | null;
 	lastRequest: string | null;
 	enabled: boolean;
-	/** Granted scopes; null means the key acts with the owner's full role (CLI browser login). */
+	/** Granted scopes; null means the key acts with the owner's full role (older CLI browser logins). */
 	scopes: string[] | null;
+	/** Requests a day this key may make (D486). */
+	dailyLimit: number | null;
 }
 
 function iso(value: unknown): string | null {
@@ -108,7 +112,8 @@ export const load: PageServerLoad = async ({ locals, request }) => {
 				expiresAt: iso(key.expiresAt),
 				lastRequest: iso(key.lastRequest),
 				enabled: key.enabled !== false,
-				scopes: grantedScopes(key.metadata)
+				scopes: grantedScopes(key.metadata),
+				dailyLimit: typeof key.rateLimitMax === 'number' ? key.rateLimitMax : null
 			}));
 		} catch (cause) {
 			apiKeysError = `API keys are temporarily unavailable: ${authErrorMessage(cause)}`;
@@ -182,6 +187,13 @@ export const actions: Actions = {
 				},
 				headers: request.headers
 			});
+			// D486: a request may not set Better Auth's server-only limit, so stamp the org's
+			// daily limit on the new row.
+			applyApiKeyDailyLimit(
+				core.ctx.sqlite,
+				{ keyId: created.id },
+				core.authPolicy.forOrg(principal.orgId).apiKeyDailyLimit
+			);
 			return {
 				success: 'API key created. Copy it now — this is the only time the full key is shown.',
 				createdKey: created.key,

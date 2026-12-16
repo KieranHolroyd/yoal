@@ -1,5 +1,6 @@
 import * as z from 'zod';
 import { rememberMcpGrantOrg } from '@yoal/core';
+import { core } from '#lib/server/core.js';
 import type { RequestHandler } from './$types';
 import { sqlite } from '#lib/server/db.js';
 import { json, readJson, route } from '#lib/server/api.js';
@@ -25,6 +26,16 @@ export const POST: RequestHandler = (event) =>
 		if (!membershipRoleIn(organizationId, user.id))
 			return json(
 				{ error: 'forbidden', message: 'You are not a member of that organisation.' },
+				403
+			);
+		// D487: the org may block new MCP grants outright.
+		if (core.authPolicy.forOrg(organizationId).mcpGrants === 'block')
+			return json(
+				{
+					error: 'forbidden',
+					message:
+						'This organisation does not allow new MCP client connections. Ask an admin to change Settings → Single sign-on → Token policy.'
+				},
 				403
 			);
 		rememberMcpGrantOrg(sqlite, {
