@@ -97,3 +97,23 @@ describe('yoal storage keys, rotate-root and move', () => {
 		expect(result.stdout).toContain('yoal storage keys reveal media stk_1');
 	});
 });
+
+describe('yoal storage objects rm --prefix', () => {
+	test('reports per-object delete errors and exits 3 instead of claiming success', async () => {
+		serve({
+			'GET /api/v1/storage/media/objects': {
+				objects: [{ key: 'logs/a.txt' }, { key: 'logs/b.txt' }],
+				isTruncated: false,
+				nextToken: null,
+			},
+			'POST /api/v1/storage/media/objects/delete': {
+				deleted: ['logs/a.txt'],
+				errors: [{ key: 'logs/b.txt', code: 'AccessDenied', message: 'permission denied' }],
+			},
+		});
+		const result = await cli('storage', 'objects', 'rm', 'media', '-b', 'uploads', '--prefix', 'logs/', '--yes');
+		expect(result.code).toBe(3);
+		expect(result.stdout).toContain('Deleted 1 object.');
+		expect(result.stderr).toContain('logs/b.txt: permission denied');
+	});
+});
