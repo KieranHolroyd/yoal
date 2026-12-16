@@ -124,10 +124,17 @@ export function parseDateTimeInput(text: string, zone: LogTimeZone): number | nu
 	if (plain) {
 		const [, y, mo, d, h = '0', mi = '0', s = '0'] = plain;
 		const parts = [Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s)] as const;
-		const ms =
+		const date =
 			zone === 'utc'
-				? Date.UTC(parts[0], parts[1], parts[2], parts[3], parts[4], parts[5])
-				: new Date(parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]).getTime();
+				? new Date(Date.UTC(parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]))
+				: new Date(parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]);
+		// Date rolls out-of-range fields over (2026-02-31 -> March 3); reject those instead.
+		const back =
+			zone === 'utc'
+				? [date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), date.getUTCHours(), date.getUTCMinutes(), date.getUTCSeconds()]
+				: [date.getFullYear(), date.getMonth(), date.getDate(), date.getHours(), date.getMinutes(), date.getSeconds()];
+		if (back.some((value, i) => value !== parts[i])) return null;
+		const ms = date.getTime();
 		return Number.isNaN(ms) ? null : ms;
 	}
 	const ms = Date.parse(trimmed);
