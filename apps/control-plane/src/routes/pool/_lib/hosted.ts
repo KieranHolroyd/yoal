@@ -33,12 +33,22 @@ export function allowAttempt(key: string, limit = 10, windowMs = 60_000): boolea
 	return true;
 }
 
-/** The request's client address, or a stable fallback when the adapter cannot provide one. */
+/**
+ * The request's client address. The production listener is a unix socket, which has no peer
+ * address, so fall back to the proxy headers in the same order principal.ts uses; only then use a
+ * shared 'unknown' key.
+ */
 export function clientKey(event: RequestEvent): string {
 	try {
 		return event.getClientAddress();
 	} catch {
-		return 'unknown';
+		const { headers } = event.request;
+		return (
+			headers.get('cf-connecting-ip') ||
+			headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+			headers.get('x-real-ip') ||
+			'unknown'
+		);
 	}
 }
 
