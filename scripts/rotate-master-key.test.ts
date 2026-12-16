@@ -8,7 +8,17 @@ import { createDb } from '../packages/db/src/index.ts';
 import { LocalObjectStore, buildPrincipal, createCore, type Core } from '../packages/core/src/index.ts';
 import { fakeCredsBinary } from './install/fake-systemd-creds.ts';
 import { generateMasterKey, sealMasterKey, writePlainMasterKey } from './install/master-key.ts';
-import { keyBytes, rewrapDatabase, rotateMasterKey, verifyDatabase, type RotateHost } from './rotate-master-key.ts';
+import { decrypt, encrypt } from '../packages/core/src/util.ts';
+import {
+	SEALED_STORES,
+	describeCounts,
+	keyBytes,
+	rewrapDatabase,
+	rotateMasterKey,
+	totalWrapped,
+	verifyDatabase,
+	type RotateHost,
+} from './rotate-master-key.ts';
 import { PRIMARY_UNIT, STANDBY_UNIT } from './systemd/control-plane.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'yoal-rotate-'));
@@ -68,6 +78,9 @@ async function seededHost(options: { sealed?: boolean } = {}) {
 		webhookSecret: WEBHOOK_SECRET,
 		enabled: true,
 	});
+	// Two stores sealed with the master key itself (D489): a token signing key and the node CA.
+	core.signingKeys.ensureSync('oidc');
+	core.nodeCa.issue();
 	close();
 	return {
 		dir,
@@ -83,6 +96,8 @@ async function seededHost(options: { sealed?: boolean } = {}) {
 			try {
 				if (core.secrets.getValue('org_1', 'API_KEY')?.value !== 'org-1-secret') return false;
 				if (core.secrets.open('org_2', sealedCredential) !== 'db-password') return false;
+				if (!core.signingKeys.activePrivateKeyPem('oidc').privateKeyPem.includes('PRIVATE KEY')) return false;
+				if (!core.nodeCa.bundle().includes('CERTIFICATE')) return false;
 				const signature = `sha256=${createHmac('sha256', WEBHOOK_SECRET).update(PUSH).digest('hex')}`;
 				const build = await core.builds.handleGithubWebhook(core.projects.requireRow(owner, 'app'), PUSH, signature, 'push');
 				return build !== null;
@@ -138,6 +153,8 @@ describe('rotateMasterKey', () => {
 		const { host, events } = fakeHost({ active: [PRIMARY_UNIT, STANDBY_UNIT] });
 		const result = await rotateMasterKey({ plainPath: h.plainPath, dbPath: h.dbPath, backupsDir: h.backupsDir }, host);
 		expect(result).toMatchObject({ status: 'rotated', store: { kind: 'plain', path: h.plainPath }, counts: { orgKeys: 2, webhookSecrets: 1 }, resumed: false });
+		expect(result.counts.stores['signing_keys.private_sealed']).toBeGreaterThanOrEqual(1);
+		expect(result.counts.stores['node_ca.key_sealed']).toBe(1);
 
 		const newKey = readFileSync(h.plainPath, 'utf8').trim();
 		expect(newKey).not.toBe(h.key);
@@ -153,8 +170,22 @@ describe('rotateMasterKey', () => {
 		expect(result.snapshot).toStartWith(join(h.backupsDir, 'pre-key-rotation-'));
 		expect(statSync(result.snapshot!).mode & 0o777).toBe(0o600);
 		const snapshot = new Database(result.snapshot!);
-		expect(verifyDatabase(snapshot, keyBytes(h.key))).toEqual({ orgKeys: 2, webhookSecrets: 1 });
+		expect(verifyDatabase(snapshot, keyBytes(h.key))).toMatchObject({ orgKeys: 2, webhookSecrets: 1 });
 		snapshot.close();
+
+		// The rotation is in the audit log: one platform row and one per organisation key.
+		const db = new Database(h.dbPath);
+		const audit = db
+			.query<{ org_id: string | null; actor_type: string; resource: string }, []>(
+				"SELECT org_id, actor_type, resource FROM audit_log WHERE action = 'platform.master_key_rotate' ORDER BY org_id",
+			)
+			.all();
+		db.close();
+		expect(audit).toEqual([
+			{ org_id: null, actor_type: 'system', resource: 'master-key' },
+			{ org_id: 'org_1', actor_type: 'system', resource: 'master-key' },
+			{ org_id: 'org_2', actor_type: 'system', resource: 'master-key' },
+		]);
 	});
 
 	test('a control plane that does not come back rolls the database and the key back', async () => {
@@ -187,5 +218,91 @@ describe('rotateMasterKey', () => {
 		expect(readFileSync(h.plainPath, 'utf8').trim()).toBe(newKey);
 		expect(await h.opensWith(newKey)).toBe(true);
 		expect(h.leftovers()).toEqual([]);
+	});
+});
+
+describe('rewrapDatabase stores (D489)', () => {
+	const oldKey = keyBytes(generateMasterKey());
+	const newKey = keyBytes(generateMasterKey());
+	const text = (value: string) => new TextEncoder().encode(value);
+
+	/** One row per store, written in the exact format each service uses. */
+	function seeded(): Database {
+		const db = new Database(':memory:');
+		db.run('CREATE TABLE org_keys (org_id TEXT PRIMARY KEY, wrapped_key TEXT NOT NULL)');
+		db.run('CREATE TABLE git_sources (id TEXT PRIMARY KEY, webhook_secret TEXT)');
+		db.run('CREATE TABLE pipeline_repositories (id TEXT PRIMARY KEY, webhook_secret TEXT)');
+		db.run('CREATE TABLE ingress_certificates (id TEXT PRIMARY KEY, key_sealed TEXT NOT NULL)');
+		db.run('CREATE TABLE signing_keys (kid TEXT PRIMARY KEY, private_sealed TEXT NOT NULL)');
+		db.run('CREATE TABLE node_ca (id TEXT PRIMARY KEY, key_sealed TEXT NOT NULL)');
+		db.run('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+		const dek = encrypt(oldKey, new Uint8Array(32).fill(7));
+		db.run('INSERT INTO org_keys VALUES (?, ?)', [
+			'org_a',
+			Buffer.concat([Buffer.from(dek.nonce, 'base64'), Buffer.from(dek.ciphertext, 'base64')]).toString('base64'),
+		]);
+		const colon = (value: string) => {
+			const sealed = encrypt(oldKey, text(value));
+			return `${sealed.nonce}:${sealed.ciphertext}`;
+		};
+		db.run('INSERT INTO git_sources VALUES (?, ?), (?, NULL)', ['gs_1', colon('git-secret'), 'gs_2']);
+		db.run('INSERT INTO pipeline_repositories VALUES (?, ?)', ['prp_1', colon('pipeline-secret')]);
+		db.run('INSERT INTO ingress_certificates VALUES (?, ?)', ['cert_1', JSON.stringify(encrypt(oldKey, text('tls-key')))]);
+		const jwk = encrypt(oldKey, text('{"d":"x"}'));
+		db.run('INSERT INTO signing_keys VALUES (?, ?)', ['k_1', JSON.stringify({ nonce: jwk.nonce, ciphertext: jwk.ciphertext })]);
+		db.run('INSERT INTO node_ca VALUES (?, ?)', ['nca_1', JSON.stringify(encrypt(oldKey, text('ca-key')))]);
+		db.run('INSERT INTO settings VALUES (?, ?), (?, ?)', [
+			'pipelines.oidc.signing_key',
+			JSON.stringify({ kid: 'legacy', ...encrypt(oldKey, text('legacy-pem')) }),
+			'something.else',
+			'{"nonce":"not-sealed"}',
+		]);
+		return db;
+	}
+
+	test('every store the master key seals is re-wrapped and still opens to the same bytes', () => {
+		const db = seeded();
+		const before = verifyDatabase(db, oldKey);
+		expect(before.stores).toEqual(Object.fromEntries(SEALED_STORES.map((store) => [store.name, 1])));
+		expect(totalWrapped(before)).toBe(SEALED_STORES.length);
+		expect(describeCounts(before)).toContain('1 pipeline webhook secrets');
+
+		rewrapDatabase(db, oldKey, newKey);
+		expect(verifyDatabase(db, newKey)).toEqual(before);
+		expect(() => verifyDatabase(db, oldKey)).toThrow('does not open with this master key');
+
+		// Other members of a JSON envelope survive, and unrelated settings are left alone.
+		const legacy = db.query<{ value: string }, []>("SELECT value FROM settings WHERE key = 'pipelines.oidc.signing_key'").get()!;
+		const envelope = JSON.parse(legacy.value) as { kid: string; nonce: string; ciphertext: string };
+		expect(envelope.kid).toBe('legacy');
+		expect(new TextDecoder().decode(decrypt(newKey, envelope.ciphertext, envelope.nonce))).toBe('legacy-pem');
+		expect(db.query<{ value: string }, []>("SELECT value FROM settings WHERE key = 'something.else'").get()!.value).toBe('{"nonce":"not-sealed"}');
+		const pipeline = db.query<{ webhook_secret: string }, []>('SELECT webhook_secret FROM pipeline_repositories').get()!;
+		const [nonce, ciphertext] = pipeline.webhook_secret.split(':');
+		expect(new TextDecoder().decode(decrypt(newKey, ciphertext!, nonce!))).toBe('pipeline-secret');
+		db.close();
+	});
+
+	test('one value sealed with another key stops the re-wrap and changes nothing', () => {
+		const db = seeded();
+		const stray = encrypt(keyBytes(generateMasterKey()), text('tls-key'));
+		db.run("UPDATE ingress_certificates SET key_sealed = ? WHERE id = 'cert_1'", [JSON.stringify(stray)]);
+		const snapshot = db.query<{ wrapped_key: string }, []>('SELECT wrapped_key FROM org_keys').get()!.wrapped_key;
+		expect(() => rewrapDatabase(db, oldKey, newKey)).toThrow('ingress_certificates cert_1 (key_sealed) does not open');
+		expect(db.query<{ wrapped_key: string }, []>('SELECT wrapped_key FROM org_keys').get()!.wrapped_key).toBe(snapshot);
+		db.close();
+	});
+
+	test('the audit row commits with the re-wrap and is skipped on databases without the table', () => {
+		const db = seeded();
+		expect(() => rewrapDatabase(db, oldKey, newKey, { action: 'platform.master_key_rotate', now: 1 })).not.toThrow();
+		db.run(`CREATE TABLE audit_log (id TEXT PRIMARY KEY, org_id TEXT, actor_type TEXT NOT NULL, actor_id TEXT, action TEXT NOT NULL,
+			resource TEXT NOT NULL, resource_id TEXT, args_json TEXT, result TEXT NOT NULL, created_at INTEGER NOT NULL)`);
+		rewrapDatabase(db, newKey, oldKey, { action: 'platform.master_key_rotate_rollback', now: 2 });
+		const rows = db.query<{ org_id: string | null; actor_id: string; args_json: string }, []>('SELECT org_id, actor_id, args_json FROM audit_log ORDER BY org_id').all();
+		expect(rows.map((row) => row.org_id)).toEqual([null, 'org_a']);
+		expect(rows[0]!.actor_id).toBe('yoal-rotate-master-key');
+		expect(JSON.parse(rows[0]!.args_json)).toMatchObject({ orgKeys: 1, webhookSecrets: 2, privateKeys: 4 });
+		db.close();
 	});
 });

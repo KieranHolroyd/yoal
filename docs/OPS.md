@@ -125,7 +125,7 @@ root:yoal`.
 | `BETTER_AUTH_SECRET` | installer (48 random bytes, base64) | Better Auth signing/encryption key. Rotating it invalidates sessions. |
 | `YOAL_SITE_COOKIE_SECRET` | installer (32 random bytes) | HMAC key for host-only protected-site cookies. |
 | `YOAL_OBJECT_STORE_SECRET` | installer (32 random bytes) | Server-side encryption/derivation material for the object store layer. |
-| `/etc/yoal/master.key.cred` (or `master.key`) | installer (32 random bytes, base64) | KEK for per-org data keys and GitHub webhook secrets. Sealed with `systemd-creds encrypt --name=master-key` when the host has it (TPM2 without a PCR policy plus the host key `/var/lib/systemd/credential.secret`, else the host key alone), otherwise a root-only plaintext file. Either way the control plane reads it only as the `master-key` systemd credential (`YOAL_MASTER_KEY_FILE=%d/master-key`). Rotate with `yoal-rotate-master-key` (§11). |
+| `/etc/yoal/master.key.cred` (or `master.key`) | installer (32 random bytes, base64) | KEK for per-org data keys, plus the webhook secrets and certificate, signing and node CA keys listed in §11. Sealed with `systemd-creds encrypt --name=master-key` when the host has it (TPM2 without a PCR policy plus the host key `/var/lib/systemd/credential.secret`, else the host key alone), otherwise a root-only plaintext file. Either way the control plane reads it only as the `master-key` systemd credential (`YOAL_MASTER_KEY_FILE=%d/master-key`). Rotate with `yoal-rotate-master-key` (§11). |
 | `R2_ACCESS_KEY_ID` | installer flag / wizard | R2 access key. |
 | `R2_SECRET_ACCESS_KEY` | installer flag / wizard | R2 secret key. |
 
@@ -2514,12 +2514,27 @@ systemd-analyze security caddy.service
 ## 11. Master key rotation
 
 The master key is a key-encryption key (KEK). It does **not** encrypt deployment data
-directly: each org has a data key (DEK), and the master key wraps those DEKs
-(`org_keys.wrapped_key`) plus GitHub webhook secrets (`git_sources.webhook_secret`). Rotation
-therefore re-wraps a small number of values; it does not re-encrypt any secret, database,
-storage, broker, email or backup-target credential, or release. Replacing the key file with a
-new random one **without re-wrapping** makes every existing secret undecryptable: never do that
-by hand, use `yoal-rotate-master-key`.
+directly: each org has a data key (DEK), and the master key wraps those DEKs. It also seals a
+few platform values itself. `SEALED_STORES` in `scripts/rotate-master-key.ts` lists every one,
+and rotation re-wraps all of them (D489):
+
+| Table and column | What it holds |
+|---|---|
+| `org_keys.wrapped_key` | Each org's data key. Every secret, database, storage, broker, email and backup-target credential is sealed with a data key, so none of those change. |
+| `git_sources.webhook_secret` | Git webhook secrets for project builds |
+| `pipeline_repositories.webhook_secret` | Pipeline webhook secrets |
+| `ingress_certificates.key_sealed` | TLS private keys (ACME and uploaded) |
+| `signing_keys.private_sealed` | Token signing keys (OIDC, user pools, registry and the rest of the ring) |
+| `node_ca.key_sealed` | The node CA private key |
+| `settings` row `pipelines.oidc.signing_key` | The legacy pipeline OIDC key, published until old tokens expire |
+
+Rotation therefore re-wraps a small number of values; it does not re-encrypt any secret or
+release. Replacing the key file with a new random one **without re-wrapping** makes every
+existing secret undecryptable: never do that by hand, use `yoal-rotate-master-key`. Before
+D489 the command re-wrapped only the first two rows of the table: a host rotated with an
+older build has unreadable certificate, signing, node CA and pipeline webhook values, and the
+dry run below names them. Restore the previous key from its recovery kit (§6.2), then rotate
+again with the current build.
 
 ### 11.1 Prepare
 
@@ -2532,6 +2547,9 @@ by hand, use `yoal-rotate-master-key`.
    ```sh
    sudo yoal-rotate-master-key --dry-run
    ```
+
+   It prints how many values each store holds and the plan. It refuses, naming the table and
+   row, if any value does not open with the current key.
 
 The control plane stops for a few seconds during the rotation; sites keep serving. The
 command refuses to run while a self-update (`yoal-update-self.service`) is running.
@@ -2552,7 +2570,10 @@ sudo yoal-rotate-master-key          # asks for confirmation (type "rotate"); --
    live key is), then reads it back.
 4. Stops both control-plane slots, since they hold the old key in memory.
 5. Re-wraps in one SQLite transaction, which re-opens every row with the new key before it
-   commits.
+   commits. The same transaction writes the audit entry `platform.master_key_rotate` (actor
+   `system`, `yoal-rotate-master-key`): one platform row with the counts per store, and one row
+   in each org's audit log whose data key was re-wrapped. A rollback writes
+   `platform.master_key_rotate_rollback`.
 6. Copies the live key to `<store>.old` and renames the staged key over the live one.
 7. Starts the control plane, waits for `/readyz` (`YOAL_HEALTH_TIMEOUT`, default 90 s), reads
    the key back the way the unit does and unwraps every row again.
@@ -2574,9 +2595,20 @@ No `daemon-reload` is needed: the unit reads the credential at start.
 3. Keep the previous kit (it holds the old key) until Litestream snapshots, the
    `pre-key-rotation-*.db` snapshot and pre-update bundles from before the rotation have aged
    out.
-4. Expect two derived values to change: storage instances with bucket event rules get a new
-   notification token and restart once on the next reconcile, and open container-console
-   sessions must reconnect.
+4. Expect the values derived from the key (HMAC or HKDF, never stored) to change:
+   - storage instances with bucket event rules get a new notification token and restart once on
+     the next reconcile;
+   - open container-console sessions must reconnect;
+   - workloads that pull from the built-in registry get a new pull password with their next
+     activation, so redeploy before deleting a cached image on a node;
+   - a GitHub App install or manifest flow that was open during the rotation fails its state
+     check: start it again;
+   - the log redaction fingerprints are rebuilt at start (nothing to do).
+5. A warm standby (docs/CLUSTERING.md) still holds the old key, and promotion refuses because
+   the fingerprint no longer matches. Enrol it again from the primary
+   (`yoal ha control enrol <node>`, then `yoal ha control enrol --open … --code …` on the
+   standby) before relying on it.
+6. The audit log shows `platform.master_key_rotate`; check it is there.
 
 Rotating `BETTER_AUTH_SECRET` (sessions) or `YOAL_SITE_COOKIE_SECRET` (protected-site
 cookies) is independent: replace the value in `/etc/yoal/yoal.env`, restart the control

@@ -1,12 +1,21 @@
 #!/usr/bin/env bun
 /**
  * yoal-rotate-master-key: replace the master key (D18, the KEK) without re-encrypting any
- * secret. The master key only wraps values directly in two places, and both are re-wrapped:
+ * secret. The master key wraps values directly in the stores listed in `SEALED_STORES` (D489),
+ * and every one is re-wrapped:
  *
- *   org_keys.wrapped_key        each organisation's data key (DEK); every secret, database,
- *                               storage, broker, email and backup-target credential is sealed
- *                               with a DEK, so none of those change
- *   git_sources.webhook_secret  GitHub webhook secrets (sealed with the KEK itself)
+ *   org_keys.wrapped_key                   each organisation's data key (DEK); every secret,
+ *                                          database, storage, broker, email and backup-target
+ *                                          credential is sealed with a DEK, so none of those change
+ *   git_sources.webhook_secret             git webhook secrets
+ *   pipeline_repositories.webhook_secret   pipeline webhook secrets
+ *   ingress_certificates.key_sealed        TLS private keys
+ *   signing_keys.private_sealed            token signing keys (sessions, OIDC, user pools)
+ *   node_ca.key_sealed                     the node CA private key
+ *   settings 'pipelines.oidc.signing_key'  the legacy pipeline OIDC key
+ *
+ * Values derived from the key (HMACs, HKDF outputs) are not stored, so they simply change: see
+ * docs/OPS.md §11.3. The re-wrap transaction also writes an audit row (`platform.master_key_rotate`).
  *
  *   sudo yoal-rotate-master-key --dry-run      # check the current key opens everything; change nothing
  *   sudo yoal-rotate-master-key [--yes]
@@ -34,7 +43,7 @@
 import { Database } from 'bun:sqlite';
 import { chownSync, copyFileSync, chmodSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { decrypt, encrypt } from '../packages/core/src/util.ts';
+import { decrypt, encrypt, newId } from '../packages/core/src/util.ts';
 import { readEnvFile } from './install/env-file.ts';
 import {
 	defaultCredsRunner,
@@ -55,9 +64,12 @@ import { TRIGGER_SERVICE_UNIT } from './update-self/units.ts';
 // Database: unwrap / re-wrap / verify
 // ---------------------------------------------------------------------------------------------
 
+/** How many values the master key wraps, by kind (`stores` has one entry per table and column). */
 export interface WrappedCounts {
 	orgKeys: number;
 	webhookSecrets: number;
+	privateKeys: number;
+	stores: Record<string, number>;
 }
 
 /** The base64 text in the key file as the 32 bytes the control plane uses. */
@@ -67,59 +79,112 @@ export function keyBytes(key: string): Uint8Array {
 	return new Uint8Array(bytes);
 }
 
+/**
+ * One column that holds values sealed with the master key itself. Everything else (secrets,
+ * database, storage, broker, email and backup-target credentials) is sealed with an org data key,
+ * which `org_keys` wraps, so it never changes. Add a row here whenever a service starts calling
+ * `encrypt(config.masterKey, …)`: a store missing from this list is unreadable after a rotation.
+ */
+export interface SealedStore {
+	/** `table.column`, the key of `WrappedCounts.stores`. */
+	name: string;
+	/** Plural noun for messages, e.g. "pipeline webhook secrets". */
+	label: string;
+	kind: 'orgKeys' | 'webhookSecrets' | 'privateKeys';
+	table: string;
+	id: string;
+	column: string;
+	/** Extra SQL condition. */
+	where?: string;
+	open(master: Uint8Array, stored: string): Uint8Array;
+	seal(master: Uint8Array, value: Uint8Array, stored: string): string;
+}
+
 /** org_keys.wrapped_key: base64(nonce ‖ ciphertext ‖ tag), as SecretService writes it. */
-function unwrapOrgKey(master: Uint8Array, wrapped: string): Uint8Array {
-	const buffer = Buffer.from(wrapped, 'base64');
-	return decrypt(master, buffer.subarray(12).toString('base64'), buffer.subarray(0, 12).toString('base64'));
-}
+const nonceConcat = {
+	open(master: Uint8Array, stored: string): Uint8Array {
+		const buffer = Buffer.from(stored, 'base64');
+		return decrypt(master, buffer.subarray(12).toString('base64'), buffer.subarray(0, 12).toString('base64'));
+	},
+	seal(master: Uint8Array, value: Uint8Array): string {
+		const sealed = encrypt(master, value);
+		return Buffer.concat([Buffer.from(sealed.nonce, 'base64'), Buffer.from(sealed.ciphertext, 'base64')]).toString('base64');
+	},
+};
 
-function wrapOrgKey(master: Uint8Array, dek: Uint8Array): string {
-	const sealed = encrypt(master, dek);
-	return Buffer.concat([Buffer.from(sealed.nonce, 'base64'), Buffer.from(sealed.ciphertext, 'base64')]).toString('base64');
-}
+/** `nonce:ciphertext`, as BuildService and PipelineService write webhook secrets. */
+const colonPair = {
+	open(master: Uint8Array, stored: string): Uint8Array {
+		const [nonce, ciphertext] = stored.split(':');
+		if (!nonce || !ciphertext) throw new Error('malformed');
+		return decrypt(master, ciphertext, nonce);
+	},
+	seal(master: Uint8Array, value: Uint8Array): string {
+		const sealed = encrypt(master, value);
+		return `${sealed.nonce}:${sealed.ciphertext}`;
+	},
+};
 
-/** git_sources.webhook_secret: `nonce:ciphertext`, as BuildService writes it. */
-function openWebhookSecret(master: Uint8Array, sealed: string): Uint8Array {
-	const [nonce, ciphertext] = sealed.split(':');
-	if (!nonce || !ciphertext) throw new Error('malformed');
-	return decrypt(master, ciphertext, nonce);
-}
+/** A JSON object with `nonce` and `ciphertext`; other members (a `kid`) are kept as they are. */
+const jsonEnvelope = {
+	open(master: Uint8Array, stored: string): Uint8Array {
+		const envelope = JSON.parse(stored) as { nonce?: unknown; ciphertext?: unknown };
+		if (typeof envelope.nonce !== 'string' || typeof envelope.ciphertext !== 'string') throw new Error('malformed');
+		return decrypt(master, envelope.ciphertext, envelope.nonce);
+	},
+	seal(master: Uint8Array, value: Uint8Array, stored: string): string {
+		const sealed = encrypt(master, value);
+		return JSON.stringify({ ...(JSON.parse(stored) as Record<string, unknown>), nonce: sealed.nonce, ciphertext: sealed.ciphertext });
+	},
+};
 
-function sealWebhookSecret(master: Uint8Array, value: Uint8Array): string {
-	const sealed = encrypt(master, value);
-	return `${sealed.nonce}:${sealed.ciphertext}`;
-}
+export const SEALED_STORES: readonly SealedStore[] = [
+	{ name: 'org_keys.wrapped_key', label: 'organisation data keys', kind: 'orgKeys', table: 'org_keys', id: 'org_id', column: 'wrapped_key', ...nonceConcat },
+	{ name: 'git_sources.webhook_secret', label: 'git source webhook secrets', kind: 'webhookSecrets', table: 'git_sources', id: 'id', column: 'webhook_secret', ...colonPair },
+	{ name: 'pipeline_repositories.webhook_secret', label: 'pipeline webhook secrets', kind: 'webhookSecrets', table: 'pipeline_repositories', id: 'id', column: 'webhook_secret', ...colonPair },
+	{ name: 'ingress_certificates.key_sealed', label: 'ingress certificate keys', kind: 'privateKeys', table: 'ingress_certificates', id: 'id', column: 'key_sealed', ...jsonEnvelope },
+	{ name: 'signing_keys.private_sealed', label: 'token signing keys', kind: 'privateKeys', table: 'signing_keys', id: 'kid', column: 'private_sealed', ...jsonEnvelope },
+	{ name: 'node_ca.key_sealed', label: 'node CA keys', kind: 'privateKeys', table: 'node_ca', id: 'id', column: 'key_sealed', ...jsonEnvelope },
+	{
+		name: 'settings.value',
+		label: 'legacy pipeline OIDC keys',
+		kind: 'privateKeys',
+		table: 'settings',
+		id: 'key',
+		column: 'value',
+		where: "key = 'pipelines.oidc.signing_key'",
+		...jsonEnvelope,
+	},
+];
 
 function hasTable(db: Database, name: string): boolean {
 	return !!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
 }
 
-interface Unwrapped {
-	orgKeys: Array<{ orgId: string; dek: Uint8Array }>;
-	webhookSecrets: Array<{ id: string; value: Uint8Array }>;
+interface UnwrappedRow {
+	id: string;
+	stored: string;
+	value: Uint8Array;
 }
+
+type Unwrapped = Array<{ store: SealedStore; rows: UnwrappedRow[] }>;
 
 /** Open every value wrapped by `master`. Throws naming the first row that does not open. */
 function unwrapAll(db: Database, master: Uint8Array): Unwrapped {
-	const out: Unwrapped = { orgKeys: [], webhookSecrets: [] };
-	if (hasTable(db, 'org_keys')) {
-		for (const row of db.query<{ org_id: string; wrapped_key: string }, []>('SELECT org_id, wrapped_key FROM org_keys ORDER BY org_id').all()) {
-			try {
-				out.orgKeys.push({ orgId: row.org_id, dek: unwrapOrgKey(master, row.wrapped_key) });
-			} catch {
-				throw new Error(`the data key of organisation ${row.org_id} does not open with this master key`);
-			}
-		}
-	}
-	if (hasTable(db, 'git_sources')) {
-		const rows = db
-			.query<{ id: string; webhook_secret: string }, []>('SELECT id, webhook_secret FROM git_sources WHERE webhook_secret IS NOT NULL ORDER BY id')
+	const out: Unwrapped = [];
+	for (const store of SEALED_STORES) {
+		const rows: UnwrappedRow[] = [];
+		out.push({ store, rows });
+		if (!hasTable(db, store.table)) continue;
+		const where = [`${store.column} IS NOT NULL`, ...(store.where ? [store.where] : [])].join(' AND ');
+		const found = db
+			.query<{ id: string; stored: string }, []>(`SELECT ${store.id} AS id, ${store.column} AS stored FROM ${store.table} WHERE ${where} ORDER BY ${store.id}`)
 			.all();
-		for (const row of rows) {
+		for (const row of found) {
 			try {
-				out.webhookSecrets.push({ id: row.id, value: openWebhookSecret(master, row.webhook_secret) });
+				rows.push({ id: row.id, stored: row.stored, value: store.open(master, row.stored) });
 			} catch {
-				throw new Error(`the webhook secret of git source ${row.id} does not open with this master key`);
+				throw new Error(`${store.table} ${row.id} (${store.column}) does not open with this master key`);
 			}
 		}
 	}
@@ -127,7 +192,23 @@ function unwrapAll(db: Database, master: Uint8Array): Unwrapped {
 }
 
 function counts(unwrapped: Unwrapped): WrappedCounts {
-	return { orgKeys: unwrapped.orgKeys.length, webhookSecrets: unwrapped.webhookSecrets.length };
+	const out: WrappedCounts = { orgKeys: 0, webhookSecrets: 0, privateKeys: 0, stores: {} };
+	for (const { store, rows } of unwrapped) {
+		out[store.kind] += rows.length;
+		out.stores[store.name] = rows.length;
+	}
+	return out;
+}
+
+/** Total values the master key wraps. */
+export function totalWrapped(found: WrappedCounts): number {
+	return found.orgKeys + found.webhookSecrets + found.privateKeys;
+}
+
+/** "2 organisation data keys, 1 git source webhook secret, …" for the stores that hold any. */
+export function describeCounts(found: WrappedCounts): string {
+	const parts = SEALED_STORES.filter((store) => (found.stores[store.name] ?? 0) > 0).map((store) => `${found.stores[store.name]} ${store.label}`);
+	return parts.length ? parts.join(', ') : 'no wrapped values';
 }
 
 /** Every master-key-wrapped value opens with `master`. Throws otherwise. */
@@ -139,26 +220,52 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 	return Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
 }
 
+/** An audit row written inside the re-wrap transaction, so it exists exactly when the re-wrap does. */
+export interface RewrapAudit {
+	action: string;
+	now: number;
+}
+
+const AUDIT_ACTOR = 'yoal-rotate-master-key';
+
+/**
+ * One platform row (org NULL) with the counts, plus one row per organisation whose data key was
+ * re-wrapped, so its owners see the rotation in their own audit log. Old databases without the
+ * table are skipped.
+ */
+function writeAudit(db: Database, audit: RewrapAudit, unwrapped: Unwrapped): void {
+	if (!hasTable(db, 'audit_log')) return;
+	const insert = db.prepare(
+		`INSERT INTO audit_log (id, org_id, actor_type, actor_id, action, resource, resource_id, args_json, result, created_at)
+		 VALUES (?, ?, 'system', ?, ?, 'master-key', ?, ?, 'ok', ?)`,
+	);
+	const found = counts(unwrapped);
+	insert.run(newId('aud_'), null, AUDIT_ACTOR, audit.action, null, JSON.stringify(found), audit.now);
+	const orgs = unwrapped.find((entry) => entry.store.name === 'org_keys.wrapped_key')?.rows ?? [];
+	for (const row of orgs) insert.run(newId('aud_'), row.id, AUDIT_ACTOR, audit.action, row.id, JSON.stringify({ orgKey: 're-wrapped' }), audit.now);
+}
+
 /**
  * Re-wrap every value from `oldKey` to `newKey` in one write transaction, which only commits
  * after every row re-opens with `newKey` to the same bytes. Nothing changes on any error.
  */
-export function rewrapDatabase(db: Database, oldKey: Uint8Array, newKey: Uint8Array): WrappedCounts {
+export function rewrapDatabase(db: Database, oldKey: Uint8Array, newKey: Uint8Array, audit?: RewrapAudit): WrappedCounts {
 	db.run('PRAGMA busy_timeout = 10000');
 	db.run('BEGIN IMMEDIATE');
 	try {
 		const before = unwrapAll(db, oldKey);
-		const updateOrg = db.prepare('UPDATE org_keys SET wrapped_key = ? WHERE org_id = ?');
-		for (const row of before.orgKeys) updateOrg.run(wrapOrgKey(newKey, row.dek), row.orgId);
-		const updateHook = db.prepare('UPDATE git_sources SET webhook_secret = ? WHERE id = ?');
-		for (const row of before.webhookSecrets) updateHook.run(sealWebhookSecret(newKey, row.value), row.id);
+		for (const { store, rows } of before) {
+			if (!rows.length) continue;
+			const update = db.prepare(`UPDATE ${store.table} SET ${store.column} = ? WHERE ${store.id} = ?`);
+			for (const row of rows) update.run(store.seal(newKey, row.value, row.stored), row.id);
+		}
 		const after = unwrapAll(db, newKey);
-		const same =
-			after.orgKeys.length === before.orgKeys.length &&
-			after.webhookSecrets.length === before.webhookSecrets.length &&
-			after.orgKeys.every((row, i) => row.orgId === before.orgKeys[i]!.orgId && sameBytes(row.dek, before.orgKeys[i]!.dek)) &&
-			after.webhookSecrets.every((row, i) => row.id === before.webhookSecrets[i]!.id && sameBytes(row.value, before.webhookSecrets[i]!.value));
+		const same = before.every(({ rows }, i) => {
+			const again = after[i]!.rows;
+			return again.length === rows.length && again.every((row, j) => row.id === rows[j]!.id && sameBytes(row.value, rows[j]!.value));
+		});
 		if (!same) throw new Error('re-wrapped values do not match the originals');
+		if (audit) writeAudit(db, audit, before);
 		db.run('COMMIT');
 		return counts(before);
 	} catch (error) {
@@ -288,7 +395,7 @@ export async function rotateMasterKey(options: RotateOptions, host: RotateHost):
 		host.log(`removing ${previous.path} left by an earlier rotation (the database already uses ${store.path})`);
 		if (!options.dryRun) destroyKeyFile(previous.path);
 	}
-	host.log(`${found.orgKeys} organisation data key(s) and ${found.webhookSecrets} webhook secret(s) open with the current key`);
+	host.log(`${describeCounts(found)} open with the current key`);
 
 	if (options.dryRun) {
 		const plan = resumeKey
@@ -296,7 +403,7 @@ export async function rotateMasterKey(options: RotateOptions, host: RotateHost):
 			: [
 					`would snapshot ${options.dbPath} into ${options.backupsDir}`,
 					`would stage a new key at ${staged.path}${store.kind === 'sealed' ? ' (sealed with systemd-creds)' : ''}`,
-					`would stop ${CONTROL_UNITS.join(' and ')} and re-wrap ${found.orgKeys + found.webhookSecrets} value(s) in one transaction`,
+					`would stop ${CONTROL_UNITS.join(' and ')} and re-wrap ${totalWrapped(found)} value(s) in one transaction, with an audit entry`,
 					`would switch ${store.path}, start the control plane, verify, then destroy the old key file`,
 				];
 		for (const line of plan) host.log(line);
@@ -337,8 +444,10 @@ export async function rotateMasterKey(options: RotateOptions, host: RotateHost):
 	for (const unit of CONTROL_UNITS) if (host.isActive(unit)) host.stop(unit);
 	if (!resumeKey) {
 		try {
-			const rewrapped = withDb(options.dbPath, (db) => rewrapDatabase(db, keyBytes(live), keyBytes(newKey)));
-			host.log(`re-wrapped ${rewrapped.orgKeys} data key(s) and ${rewrapped.webhookSecrets} webhook secret(s)`);
+			const rewrapped = withDb(options.dbPath, (db) =>
+				rewrapDatabase(db, keyBytes(live), keyBytes(newKey), { action: 'platform.master_key_rotate', now: now().getTime() }),
+			);
+			host.log(`re-wrapped ${describeCounts(rewrapped)}`);
 		} catch (error) {
 			destroyKeyFile(staged.path);
 			for (const unit of startAgain) host.start(unit);
@@ -370,7 +479,9 @@ export async function rotateMasterKey(options: RotateOptions, host: RotateHost):
 		for (const unit of CONTROL_UNITS) if (host.isActive(unit)) host.stop(unit);
 		const oldKey = read(previous);
 		try {
-			withDb(options.dbPath, (db) => rewrapDatabase(db, keyBytes(newKey), keyBytes(oldKey)));
+			withDb(options.dbPath, (db) =>
+				rewrapDatabase(db, keyBytes(newKey), keyBytes(oldKey), { action: 'platform.master_key_rotate_rollback', now: now().getTime() }),
+			);
 		} catch (error) {
 			throw new RotationError(
 				`${problem}; rolling the database back also failed (${(error as Error).message}). ` +
@@ -393,8 +504,9 @@ export async function rotateMasterKey(options: RotateOptions, host: RotateHost):
 
 const USAGE = `Usage: yoal-rotate-master-key [--dry-run] [--yes]
 
-Replaces the master key and re-wraps every organisation data key and webhook secret with it in
-one transaction. The control plane restarts once; sites keep serving.
+Replaces the master key and re-wraps every value it seals (organisation data keys, webhook
+secrets, certificate, signing and node CA keys) in one transaction, with an audit entry. The
+control plane restarts once; sites keep serving.
 
   --dry-run  check that the current key opens every wrapped value and print the plan
   --yes      do not ask for confirmation
@@ -483,8 +595,9 @@ export async function main(argv: string[]): Promise<number> {
 				'       sudo yoal-recovery-kit export --include-env',
 				'  2. Keep the previous kit (it holds the old key) until Litestream snapshots and',
 				`     ${result.snapshot ? `${result.snapshot} and ` : ''}pre-update bundles from before today have aged out.`,
-				'  3. Storage instances with bucket event rules get a new notification token and restart',
-				'     once on the next reconcile.',
+				'  3. Values derived from the key change (docs/OPS.md §11.3): storage instances with bucket',
+				'     event rules restart once, open container consoles reconnect, and a warm standby needs',
+				'     a new enrolment bundle (yoal ha control enrol) before it can take over.',
 				'',
 			].join('\n'),
 		);
