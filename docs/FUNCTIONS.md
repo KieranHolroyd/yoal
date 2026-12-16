@@ -431,6 +431,11 @@ process apps as well. It is not a Functions-only feature.
   it is missing (or using an ephemeral runner when there is no package.json). Local development is
   plain Wrangler. Logs use `yoal logs`. `yoal function invoke <slug> [path]` (`-X`, `-H`, `-d`,
   `-i`) sends a test request and `yoal function cron <slug> '<cron>'` runs a cron now (D124).
+  `yoal function init <name> [--binding kind[:NAME]]…` starts a project: `wrangler.jsonc`, a
+  `src/index.ts` that uses each binding, `yoal-env.d.ts` and a strict `tsconfig.json`; `yoal
+  function types` rewrites `yoal-env.d.ts` from `wrangler.jsonc` through the deploy path's own
+  binding mapping (D335). The `env` types are `packages/function-bindings/types/env.d.ts`, a global
+  `Yoal` namespace checked against `functionBindingTypes` by the package's `check` script (D334).
 - **MCP**: `deploy_site` accepts function bundles, alongside `get_function`,
   `list_function_invocations`, `invoke_function` and `run_function_cron` (the dashboard
   assistant asks before both). As with every other surface, MCP tools return no secrets.

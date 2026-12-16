@@ -167,7 +167,7 @@ project's public DSN key (`X-Sentry-Auth` or `?sentry_key=`), never a session co
 | GET/POST | `/log-drains` | `logs:read` / org owner or admin | list `{ drains, canEdit }`, or create (`logDrainCreateSchema`) → `{ drain, signingSecret }` (webhook secret returned once); `allowPrivateNetwork` needs a platform admin **session** (DESIGN §8) |
 | GET/PATCH/DELETE | `/log-drains/:id` | `logs:read` / org owner or admin | read, update (`logDrainUpdateSchema`; `headers` replaces all, `null` clears; `rotateSigningSecret` → new secret once) or delete |
 | POST | `/log-drains/:id/test` | org owner or admin | send one test line → `{ result: { ok, status, message } }`; counters and cursors untouched |
-| GET | `/secrets` | `secret:read-metadata` | values never returned |
+| GET | `/secrets` | `secret:read-metadata` | values never returned; every live version. `?projectId=<id>` lists one project's own secrets (permission checked on that project), `?scope=org` the organisation-wide ones (D333) |
 | POST | `/secrets` | `secret:create` (new name) / `secret:update` (new version of a live name) | `{ name, value, projectId?, type? }`; versions count per scope, a project secret shadows the org's (D88); `projectId` must be in the org. Audited as `secret.create` / `secret.update`, never with the value |
 | DELETE | `/secrets/:id` | `secret:delete` | |
 | POST | `/cli/token` | `apiKey:create` | exchange a one-time CLI login code + PKCE verifier for an API key |

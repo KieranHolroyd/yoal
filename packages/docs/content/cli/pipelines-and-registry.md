@@ -311,6 +311,8 @@ yoal workflow lint --import .github/workflows/ci.yml --out .yoal/workflows/ci.ym
 
 Aliases: `secrets`.
 
+`yoal secret` manages two kinds of secret. With a repository argument it manages **pipeline secrets**, described first below. With `--project <slug>` or `--org` it manages **app secrets** instead: see [app secrets](#app-secrets).
+
 Pipeline secrets are encrypted values that workflows read as `${{ secrets.NAME }}`. Runs from forks never get them. An environment-scoped secret is given only to jobs that name that environment. See [Secrets, variables and environments](/deploying/pipelines#secrets-variables-and-environments). `yoal secret` on its own prints the help.
 
 Names use letters, digits and underscores and don't start with a digit. Names starting with `YOAL_` or `GITHUB_` are reserved. Listing needs `build:read`; setting needs `build:create` and `secret:create`; deleting needs `build:create` and `secret:delete`.
@@ -338,7 +340,7 @@ Creates or replaces a secret, up to 64 KiB. The value comes from `--value`; othe
 | Flag | Description |
 | --- | --- |
 | `--env <environment>` | Scope the secret to jobs in this environment only. |
-| `--value <value>` | The value. Prefer stdin, which keeps it out of your shell history. |
+| `--value <value>` | The value. Prefer stdin, which keeps it out of your shell history; at a terminal the CLI warns when you use `--value`. |
 | `--json` | Print the stored secret's name, environment and update time. |
 
 ```sh
@@ -361,6 +363,41 @@ Deletes a secret. Also `remove` and `delete`. There is no confirmation prompt. P
 
 ```sh
 yoal secret rm shop DEPLOY_KEY --env production
+```
+
+### App secrets
+
+```sh
+yoal secret list --project <slug> | --org [--json]
+yoal secret set <NAME> --project <slug> | --org [--value-stdin | --value <value>] [--type secret|env] [--json]
+yoal secret rm <NAME> --project <slug> | --org [--yes] [--json]
+```
+
+App secrets are the values your apps and functions read as environment variables: the same ones as the **Variables & secrets** tab of a project in the dashboard. `--project <slug>` (or `-p`) works on that project's own secrets, and `--org` on the organisation-wide ones that any project can bind. One of the two is required, and passing either is what tells `yoal secret` you mean app secrets rather than a pipeline repository. See [variables and secrets](/compute/functions#variables-and-secrets) for how functions bind them.
+
+Names are `UPPER_SNAKE_CASE`. A project secret shadows an organisation secret with the same name. Values are write-only: no command prints one back.
+
+- `list` (also `ls`) shows each name once, with its type, its newest version and when that version was stored. `yoal secret --project <slug>` with no command also lists. Needs `secret:read-metadata` on the project, or on the organisation for `--org`.
+- `set` stores the value as a new version. Running workloads that read the name restart with it; a function picks it up on its next deploy. Needs `secret:create` for a new name and `secret:update` for a new version.
+- `rm` (also `remove`, `delete`) deletes every version of the name in that scope, so an older version cannot come back into use. It asks for confirmation; pass `--yes` when stdin is not a terminal. Needs `secret:delete`.
+
+| Flag | Description |
+| --- | --- |
+| `-p`, `--project <slug>` | The project whose own secrets to manage. |
+| `--org` | The organisation-wide secrets. |
+| `--value-stdin` | `set`: read the value from stdin, with one trailing newline removed. At a terminal it is asked for with hidden input. |
+| `--value <value>` | `set`: the value as an argument. It ends up in your shell history, so the CLI warns at a terminal. |
+| `--type <secret\|env>` | `set`: `secret` (the default) is masked in logs; `env` is plain configuration. |
+| `-y`, `--yes` | `rm`: delete without asking. |
+| `--json` | Print JSON: `{ secrets }` for `list`, the stored version's metadata for `set`, and `{ ok, name, deletedVersions }` for `rm`. |
+
+Without `--value-stdin` or `--value`, `set` reads stdin when something is piped in, and otherwise asks with hidden input.
+
+```sh
+echo "$STRIPE_KEY" | yoal secret set STRIPE_KEY --project shop --value-stdin
+yoal secret set LOG_LEVEL --project shop --type env --value debug
+yoal secret list --project shop
+yoal secret rm STRIPE_KEY --project shop --yes
 ```
 
 ## var

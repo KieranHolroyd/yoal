@@ -117,6 +117,29 @@ Yoal's own invocation logs are always on, so there is no tail binding to declare
 
 Bindings that hold data (KV, D1, Cache and Durable Objects) keep a function on one host.
 
+## Typed env
+
+`yoal function init <name>` starts a project whose `env` is typed. Pick the bindings you want with `--binding`:
+
+```sh
+yoal function init api --binding kv,d1,queue
+cd api && yoal deploy
+```
+
+It writes `yoal-env.d.ts`, which declares every binding type in a `Yoal` namespace (`Yoal.KVNamespace`, `Yoal.D1Database`, `Yoal.R2Bucket`, `Yoal.Queue`, `Yoal.Ai`, `Yoal.Auth` and so on) and an `interface Env` with your bindings. The entry module uses them:
+
+```ts
+export default {
+  async fetch(request, env) {
+    const hits = Number((await env.KV.get('hits')) ?? '0') + 1;
+    await env.KV.put('hits', String(hits));
+    return Response.json({ hits });
+  },
+} satisfies Yoal.ExportedHandler<Env>;
+```
+
+After you change the bindings in `wrangler.jsonc`, run `yoal function types` to rewrite `yoal-env.d.ts`. Add `--project <slug>` to include the project's own secrets. The types follow the Workers APIs that Yoal serves, so R2 has no multipart uploads, D1 has no sessions and `env.AI` is Yoal's AI gateway rather than Workers AI. Everything is inside the `Yoal` namespace, so the file works alongside `@cloudflare/workers-types` if you also use those. See [`yoal function init`](/cli/compute#function-init).
+
 ## Deploying
 
 From the project directory, run:
@@ -183,7 +206,7 @@ Custom domains work as they do for other projects. See [domains and environments
 
 Use `vars` for configuration that can be read from the file. Use secrets for anything sensitive.
 
-Create secrets in the **Variables & secrets** tab of the function. Values are write-only, and nobody can read them back from the dashboard. A secret named `STRIPE_KEY` appears in code as `env.STRIPE_KEY`.
+Create secrets in the **Variables & secrets** tab of the function, or from the CLI with `echo "$STRIPE_KEY" | yoal secret set STRIPE_KEY --project <slug> --value-stdin` (see [app secrets](/cli/pipelines-and-registry#app-secrets)). Values are write-only, and nobody can read them back from the dashboard or the CLI. A secret named `STRIPE_KEY` appears in code as `env.STRIPE_KEY`.
 
 A project's own secrets are bound automatically at deploy time. To bind an organisation-wide secret, list its name in `yoal.secrets`. A name that matches no secret fails the deploy.
 

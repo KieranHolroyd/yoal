@@ -406,6 +406,15 @@ records the canonical platform and content domain the server reports in the sele
 domains; `yoal logout --all` removes the file and every profile. `YOAL_URL`, `YOAL_TOKEN` and
 `YOAL_CONTENT_DOMAIN` override the profile for CI and agent use.
 
+Secrets never need to be arguments (D330): `login --token-stdin`, `environments --password-stdin`
+and app `secret set --value-stdin` read the value from stdin, and the argument forms warn at a
+terminal. A failed call prints its `requestId` (body, else `x-request-id`), and a 5xx also prints
+`Reference: <errorId>` to quote to an admin; `--json` errors carry both ids (D331).
+`yoal completion bash|zsh|fish` is generated from the command table, subcommands are read from
+each command's `--help` at completion time, and an unknown command gets a "did you mean" hint
+(D332). `yoal secret --project <slug>` or `--org` manages app secrets; without them `yoal secret`
+is still pipeline repository secrets (D333).
+
 ### 6.4 Protected sites
 - Access modes per project, set separately for production and previews: `public | password | platform`.
   **Defaults: production `public`, previews `platform`.** Each named environment has its own mode too.
