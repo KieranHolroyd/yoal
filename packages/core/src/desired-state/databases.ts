@@ -1,7 +1,7 @@
 import type { DesiredState, ServiceProvider } from '@yoal/contracts';
 import { EndpointState } from './endpoints.ts';
 import { featureEnabled } from '../config.ts';
-import { DesiredStatePart } from './context.ts';
+import { DesiredStatePart, type DesiredStateContext } from './context.ts';
 
 type DatabaseFields =
 	| 'databasePurges'
@@ -20,6 +20,12 @@ type DurabilityFields = 'databaseMembers' | 'databaseSyncTasks' | 'databaseSwitc
 
 /** Databases: purges, backups, PITR, rotations, credentials, pooler restarts and replication (C7). */
 export class DatabaseState extends DesiredStatePart {
+	private readonly endpoints: EndpointState;
+
+	constructor(state: DesiredStateContext, endpoints?: EndpointState) {
+		super(state);
+		this.endpoints = endpoints ?? new EndpointState(state.ctx, state.allNodes);
+	}
 	async tasks(): Promise<
 		Pick<DesiredState, DatabaseFields | DurabilityFields> & Pick<Partial<DesiredState>, 'databaseReplicaRewinds'>
 	> {
@@ -81,7 +87,7 @@ export class DatabaseState extends DesiredStatePart {
 		const providerOn = (primaryNodeId: string, port: number) => {
 			let byPort = providers.get(primaryNodeId);
 			if (!byPort) {
-				byPort = new Map(new EndpointState(this.ctx).serviceProvidersForNode(primaryNodeId).map((provider) => [provider.listenPort, provider]));
+				byPort = new Map(this.endpoints.serviceProvidersForNode(primaryNodeId).map((provider) => [provider.listenPort, provider]));
 				providers.set(primaryNodeId, byPort);
 			}
 			return byPort.get(port);

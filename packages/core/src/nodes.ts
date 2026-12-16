@@ -1695,7 +1695,7 @@ export class NodeService {
 		const ingress = new IngressState(state);
 		const control = new ControlState(state);
 		const releaseState = new ReleaseState(state);
-		const endpoints = new EndpointState(this.ctx);
+		const endpoints = new EndpointState(this.ctx, state.allNodes);
 
 		const deploymentRoutes = routeState.deploymentRoutes();
 		const { routes } = deploymentRoutes;
@@ -1709,7 +1709,7 @@ export class NodeService {
 			releaseState.releaseSpecs(deploymentRoutes.releaseShas),
 			control.desired(),
 			releaseState.appVolumes(),
-			new DatabaseState(state).tasks(),
+			new DatabaseState(state, endpoints).tasks(),
 			this.ctx.kubernetes.backupTasksForNode(node.id),
 		]);
 		const hostRedirects = routeState.hostRedirects();

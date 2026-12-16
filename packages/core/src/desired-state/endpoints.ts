@@ -1,8 +1,8 @@
-import { and, eq, isNull } from 'drizzle-orm';
 import { databaseReplicas, databases, nodeCertificates, nodes, serviceEndpoints, storageInstances } from '@yoal/db';
 import {
 	CONTAINER_GATEWAY_ADDRESS,
 	ENDPOINTS_GATEWAY_CAPABILITY,
+	databaseReplicaReadable,
 	endpointTrustMode,
 	type EndpointTrustMode,
 	type ReadEndpoint,
@@ -11,21 +11,70 @@ import {
 } from '@yoal/contracts';
 import type { CoreContext } from '../context.ts';
 import { featureEnabled } from '../config.ts';
-import { nodeCapabilityList, nodeHasCapability } from '../capability-gate.ts';
+import { nodeCapabilityList } from '../capability-gate.ts';
+import type { FleetNode } from './context.ts';
+
+type NodeSummary = Pick<FleetNode, 'id' | 'privateAddress' | 'capabilitiesJson'>;
+type EndpointRow = typeof serviceEndpoints.$inferSelect;
+type DatabaseSummary = {
+	id: string;
+	engine: typeof databases.$inferSelect.engine;
+	nodeId: string;
+	hostPort: number;
+	poolerPort: number | null;
+	primaryGeneration: number;
+	deletedAt: number | null;
+};
+type ReplicaSummary = {
+	id: string;
+	databaseId: string;
+	nodeId: string;
+	hostPort: number | null;
+	status: typeof databaseReplicas.$inferSelect.status;
+	primaryGeneration: number;
+	removingAt: number | null;
+};
 
 /**
  * Endpoints and attachments (C2, H24): the loopback endpoints a node's apps dial for services on
  * other nodes — or, with the endpoint gateway, on their own — and the overlay listeners a node runs
  * for the services it hosts.
+ *
+ * One instance lives for one desired-state pull (D515), so node metadata, certificates, endpoints,
+ * service ports, replicas, parsed capabilities and provider trust modes are batch-loaded once and
+ * reused across providers, endpoints, read endpoints and replica links instead of issuing N+1 queries.
  */
 export class EndpointState {
-	constructor(private readonly ctx: CoreContext) {}
+	#nodesById: Map<string, NodeSummary> | null = null;
+	readonly #capsByNodeId = new Map<string, string[]>();
+	#certSerialByNodeId: Map<string, string> | null = null;
+	#endpoints: EndpointRow[] | null = null;
+	#endpointsByUpstream: Map<string, EndpointRow[]> | null = null;
+	#endpointsByConsumer: Map<string, EndpointRow[]> | null = null;
+	#databaseConsumersByDbId: Map<string, string[]> | null = null;
+	#databasesById: Map<string, DatabaseSummary> | null = null;
+	#storagePortById: Map<string, number> | null = null;
+	#replicasLoaded = false;
+	#replicaById = new Map<string, ReplicaSummary>();
+	#replicasByDbId = new Map<string, ReplicaSummary[]>();
+	#activeReplicasByNodeId = new Map<string, ReplicaSummary[]>();
+	#replicaConsumersByPrimaryNodeId: Map<string, string[]> | null = null;
+	readonly #trustByProvider = new Map<string, EndpointTrustMode>();
+
+	constructor(
+		private readonly ctx: CoreContext,
+		fleetNodes?: readonly NodeSummary[],
+	) {
+		if (fleetNodes) {
+			this.#nodesById = new Map(fleetNodes.map((node) => [node.id, node]));
+		}
+	}
 
 	/** Whether this node gets H24's same-node and gateway fields. */
 	gatewayAt(nodeId: string): boolean {
 		if (!featureEnabled(this.ctx.config, 'ENDPOINTS_GATEWAY') || !featureEnabled(this.ctx.config, 'SERVICE_ENDPOINTS')) return false;
-		const node = this.ctx.db.select({ capabilitiesJson: nodes.capabilitiesJson }).from(nodes).where(eq(nodes.id, nodeId)).get();
-		return node ? nodeHasCapability(node, ENDPOINTS_GATEWAY_CAPABILITY) : false;
+		const node = this.nodesById().get(nodeId);
+		return node ? this.capabilitiesOf(node).includes(ENDPOINTS_GATEWAY_CAPABILITY) : false;
 	}
 
 	/**
@@ -35,14 +84,10 @@ export class EndpointState {
 	 * consumer used to leave all but the last consumer node refused.
 	 */
 	serviceProvidersForNode(nodeId: string): ServiceProvider[] {
-		const node = this.ctx.db.select().from(nodes).where(eq(nodes.id, nodeId)).get();
+		const node = this.nodesById().get(nodeId);
 		if (!node?.privateAddress) return [];
 		const gateway = this.gatewayAt(nodeId);
-		const rows = this.ctx.db
-			.select()
-			.from(serviceEndpoints)
-			.where(eq(serviceEndpoints.upstreamNodeId, nodeId))
-			.all()
+		const rows = (this.endpointsByUpstream().get(nodeId) ?? [])
 			// A same-node consumer dials the service's loopback port directly; no overlay listener.
 			.filter((row) => row.role !== 'read' && row.consumerNodeId !== nodeId);
 		const byPort = new Map<number, ServiceProvider>();
@@ -58,80 +103,58 @@ export class EndpointState {
 			for (const client of provider.allowedClientNodeIds ?? [])
 				if (!current.allowedClientNodeIds?.includes(client)) current.allowedClientNodeIds?.push(client);
 		};
-		for (const row of rows) {
-			const targetPort =
-				row.serviceKind === 'database'
-					? row.role === 'pool'
-						? this.ctx.db
-								.select({ port: databases.poolerPort })
-								.from(databases)
-								.where(eq(databases.id, row.serviceId))
-								.get()?.port
-						: (this.ctx.databaseReplicas.servicePort(row.serviceId) ??
-							this.ctx.db
-								.select({ port: databases.hostPort })
-								.from(databases)
-								.where(eq(databases.id, row.serviceId))
-								.get()?.port)
-					: this.ctx.db
-							.select({ port: storageInstances.hostPort })
-							.from(storageInstances)
-							.where(eq(storageInstances.id, row.serviceId))
-							.get()?.port;
-			if (!targetPort) continue;
-			const consumerCert = this.ctx.db
-				.select({ serial: nodeCertificates.serial })
-				.from(nodeCertificates)
-				.where(eq(nodeCertificates.nodeId, row.consumerNodeId))
-				.get();
-			const trust = this.trustForProvider(nodeId);
-			// The primary's listener is also the replication listener: a replica on another node is
-			// a client of the same port and must be in the install-ca allowlist (H24, C7).
-			const replicaClients = row.serviceKind === 'database' ? this.replicaClientIds(row.serviceId, nodeId) : [];
-			add({
-				id: `svp_${row.id}`.slice(0, 100),
-				listenAddress: node.privateAddress,
-				listenPort: row.upstreamPort,
-				targetPort,
-				allowedClientFingerprints: consumerCert ? [consumerCert.serial] : [],
-				...(gateway
-					? { clientAuth: trust, allowedClientNodeIds: [...new Set([row.consumerNodeId, ...replicaClients])] }
-					: {}),
-			});
+		if (rows.length > 0) {
+			const certs = this.certSerialByNodeId();
+			const trust = gateway ? this.trustForProvider(nodeId) : undefined;
+			const hasDatabaseRows = rows.some((row) => row.serviceKind === 'database');
+			const hasStorageRows = rows.some((row) => row.serviceKind !== 'database');
+			const dbs = hasDatabaseRows ? this.databasesById() : null;
+			const storagePorts = hasStorageRows ? this.storagePortById() : null;
+			if (hasDatabaseRows) this.ensureReplicasLoaded();
+			for (const row of rows) {
+				const targetPort =
+					row.serviceKind === 'database'
+						? row.role === 'pool'
+							? dbs!.get(row.serviceId)?.poolerPort
+							: (this.#replicaById.get(row.serviceId)?.hostPort ?? dbs!.get(row.serviceId)?.hostPort)
+						: storagePorts!.get(row.serviceId);
+				if (!targetPort) continue;
+				const consumerSerial = certs.get(row.consumerNodeId);
+				// The primary's listener is also the replication listener: a replica on another node is
+				// a client of the same port and must be in the install-ca allowlist (H24, C7).
+				const replicaClients = row.serviceKind === 'database' ? this.replicaClientIds(row.serviceId, nodeId) : [];
+				add({
+					id: `svp_${row.id}`.slice(0, 100),
+					listenAddress: node.privateAddress,
+					listenPort: row.upstreamPort,
+					targetPort,
+					allowedClientFingerprints: consumerSerial ? [consumerSerial] : [],
+					...(gateway
+						? { clientAuth: trust!, allowedClientNodeIds: [...new Set([row.consumerNodeId, ...replicaClients])] }
+						: {}),
+				});
+			}
 		}
 		for (const provider of this.ctx.databaseReplicas.providersForNode(nodeId, node.privateAddress)) add(provider);
 		// HA-PLANES H31 / W11: when automatic failover is enabled, pre-provision standby overlay
 		// providers on replica nodes for every database that has consumer endpoints, so a replica
 		// that promotes itself while the control plane is offline is immediately dialable over mTLS.
 		if (featureEnabled(this.ctx.config, 'DB_AUTO_PROMOTE')) {
-			const replicasHere = this.ctx.db
-				.select({
-					id: databaseReplicas.id,
-					databaseId: databaseReplicas.databaseId,
-					hostPort: databaseReplicas.hostPort,
-				})
-				.from(databaseReplicas)
-				.where(and(eq(databaseReplicas.nodeId, nodeId), isNull(databaseReplicas.removingAt)))
-				.all();
+			this.ensureReplicasLoaded();
+			const replicasHere = this.#activeReplicasByNodeId.get(nodeId) ?? [];
 			if (replicasHere.length > 0) {
-				const trust = this.trustForProvider(nodeId);
+				const trust = gateway ? this.trustForProvider(nodeId) : undefined;
+				const certs = this.certSerialByNodeId();
+				const consumersByDb = this.databaseConsumersByDbId();
 				for (const replica of replicasHere) {
 					if (!replica.hostPort) continue;
-					const consumers = this.ctx.db
-						.select({ consumerNodeId: serviceEndpoints.consumerNodeId })
-						.from(serviceEndpoints)
-						.where(and(eq(serviceEndpoints.serviceKind, 'database'), eq(serviceEndpoints.serviceId, replica.databaseId)))
-						.all();
-					if (consumers.length === 0) continue;
-					const consumerIds = [...new Set(consumers.map((c) => c.consumerNodeId))];
+					const consumers = consumersByDb.get(replica.databaseId);
+					if (!consumers || consumers.length === 0) continue;
+					const consumerIds = [...new Set(consumers)];
 					const fingerprints: string[] = [];
 					for (const cid of consumerIds) {
-						const cert = this.ctx.db
-							.select({ serial: nodeCertificates.serial })
-							.from(nodeCertificates)
-							.where(eq(nodeCertificates.nodeId, cid))
-							.get();
-						if (cert) fingerprints.push(cert.serial);
+						const serial = certs.get(cid);
+						if (serial) fingerprints.push(serial);
 					}
 					add({
 						id: `svp_stby_${replica.id}`.slice(0, 100),
@@ -139,7 +162,7 @@ export class EndpointState {
 						listenPort: replica.hostPort,
 						targetPort: replica.hostPort,
 						allowedClientFingerprints: fingerprints,
-						...(gateway ? { clientAuth: trust, allowedClientNodeIds: consumerIds } : {}),
+						...(gateway ? { clientAuth: trust!, allowedClientNodeIds: consumerIds } : {}),
 					});
 				}
 			}
@@ -156,15 +179,12 @@ export class EndpointState {
 	/** Consumer-side loopback endpoints for this node's attachments (C2, H24). */
 	serviceEndpointsForNode(nodeId: string): ServiceEndpoint[] {
 		const gateway = this.gatewayAt(nodeId);
-		const rows = this.ctx.db
-			.select()
-			.from(serviceEndpoints)
-			.where(eq(serviceEndpoints.consumerNodeId, nodeId))
-			.all()
+		const rows = (this.endpointsByConsumer().get(nodeId) ?? [])
 			// `read` endpoints are a separate desired-state list, so an older agent never sees one.
 			.filter((row) => row.role !== 'read' && (gateway || row.role === 'primary'));
 		if (rows.length === 0) return [];
-		const nodesById = new Map(this.ctx.db.select().from(nodes).all().map((node) => [node.id, node]));
+		const nodesById = this.nodesById();
+		const certs = this.certSerialByNodeId();
 		return rows
 			.map((row) => {
 				const upstream = nodesById.get(row.upstreamNodeId);
@@ -178,19 +198,13 @@ export class EndpointState {
 						nodeId: row.upstreamNodeId,
 						// A same-node endpoint dials the service's loopback directly, so it also works
 						// before the overlay exists (a single node with the flag on).
-						address: row.consumerNodeId === row.upstreamNodeId ? '127.0.0.1' : (upstream?.privateAddress ?? null),
+						address: sameNode ? '127.0.0.1' : (upstream?.privateAddress ?? null),
 						port: row.upstreamPort,
 					},
 					// A same-node endpoint dials the service's own loopback port: that listener
 					// presents the service's certificate, not the node identity, so the forwarder
 					// passes the connection through with no node TLS (and no client certificate).
-					tlsFingerprint: sameNode
-						? null
-						: (this.ctx.db
-								.select({ serial: nodeCertificates.serial })
-								.from(nodeCertificates)
-								.where(eq(nodeCertificates.nodeId, row.upstreamNodeId))
-								.get()?.serial ?? null),
+					tlsFingerprint: sameNode ? null : (certs.get(row.upstreamNodeId) ?? null),
 					...(gateway
 						? {
 								role: row.role === 'pool' ? ('pool' as const) : ('primary' as const),
@@ -207,17 +221,15 @@ export class EndpointState {
 	/** Stable read endpoints (23000–23999) that follow a database's readable replicas (H24, G11). */
 	readEndpointsForNode(nodeId: string): ReadEndpoint[] | undefined {
 		if (!this.gatewayAt(nodeId)) return undefined;
-		const rows = this.ctx.db
-			.select()
-			.from(serviceEndpoints)
-			.where(eq(serviceEndpoints.consumerNodeId, nodeId))
-			.all()
-			.filter((row) => row.role === 'read');
+		const rows = (this.endpointsByConsumer().get(nodeId) ?? []).filter((row) => row.role === 'read');
 		if (rows.length === 0) return undefined;
-		const nodesById = new Map(this.ctx.db.select().from(nodes).all().map((node) => [node.id, node]));
+		const nodesById = this.nodesById();
+		const certs = this.certSerialByNodeId();
+		const dbs = this.databasesById();
+		this.ensureReplicasLoaded();
 		const endpoints: ReadEndpoint[] = [];
 		for (const row of rows) {
-			const database = this.ctx.db.select().from(databases).where(eq(databases.id, row.serviceId)).get();
+			const database = dbs.get(row.serviceId);
 			if (!database || database.deletedAt) continue;
 			const seen = new Set<string>();
 			const upstreams: ReadEndpoint['upstreams'] = [];
@@ -230,16 +242,21 @@ export class EndpointState {
 					address: upstreamNodeId === nodeId ? '127.0.0.1' : (nodesById.get(upstreamNodeId)?.privateAddress ?? null),
 					port,
 					trust: this.trustForProvider(upstreamNodeId),
-					tlsFingerprint:
-						this.ctx.db
-							.select({ serial: nodeCertificates.serial })
-							.from(nodeCertificates)
-							.where(eq(nodeCertificates.nodeId, upstreamNodeId))
-							.get()?.serial ?? null,
+					tlsFingerprint: certs.get(upstreamNodeId) ?? null,
 				});
 			};
-			for (const replica of this.ctx.databaseReplicas.readableUpstreamsFor(database.id))
-				push(replica.nodeId, replica.port);
+			if (database.engine === 'postgres') {
+				const readable = (this.#replicasByDbId.get(database.id) ?? [])
+					.filter(
+						(replica) =>
+							replica.removingAt === null &&
+							replica.hostPort !== null &&
+							replica.primaryGeneration === database.primaryGeneration &&
+							databaseReplicaReadable(replica.status),
+					)
+					.sort((a, b) => a.nodeId.localeCompare(b.nodeId));
+				for (const replica of readable) push(replica.nodeId, replica.hostPort!);
+			}
 			// The primary is the fallback when every replica stops serving between reconciles.
 			push(database.nodeId, database.hostPort);
 			if (upstreams.length === 0) continue;
@@ -263,45 +280,224 @@ export class EndpointState {
 		return this.ctx.nodeCa.trustFor(nodeId) ?? undefined;
 	}
 
+	// ---------------------------------------------------------------- batch loaders
+
+	private nodesById(): Map<string, NodeSummary> {
+		if (!this.#nodesById) {
+			const rows = this.ctx.db
+				.select({
+					id: nodes.id,
+					privateAddress: nodes.privateAddress,
+					capabilitiesJson: nodes.capabilitiesJson,
+				})
+				.from(nodes)
+				.all();
+			this.#nodesById = new Map(rows.map((row) => [row.id, row]));
+		}
+		return this.#nodesById;
+	}
+
+	private capabilitiesOf(node: NodeSummary): string[] {
+		let cached = this.#capsByNodeId.get(node.id);
+		if (!cached) {
+			cached = nodeCapabilityList(node.capabilitiesJson);
+			this.#capsByNodeId.set(node.id, cached);
+		}
+		return cached;
+	}
+
+	private certSerialByNodeId(): Map<string, string> {
+		if (!this.#certSerialByNodeId) {
+			const rows = this.ctx.db
+				.select({ nodeId: nodeCertificates.nodeId, serial: nodeCertificates.serial })
+				.from(nodeCertificates)
+				.all();
+			this.#certSerialByNodeId = new Map(rows.map((row) => [row.nodeId, row.serial]));
+		}
+		return this.#certSerialByNodeId;
+	}
+
+	private ensureEndpointsLoaded(): EndpointRow[] {
+		if (!this.#endpoints) {
+			const rows = this.ctx.db.select().from(serviceEndpoints).all();
+			const byUpstream = new Map<string, EndpointRow[]>();
+			const byConsumer = new Map<string, EndpointRow[]>();
+			const dbConsumers = new Map<string, string[]>();
+			for (const row of rows) {
+				let up = byUpstream.get(row.upstreamNodeId);
+				if (!up) {
+					up = [];
+					byUpstream.set(row.upstreamNodeId, up);
+				}
+				up.push(row);
+
+				let cons = byConsumer.get(row.consumerNodeId);
+				if (!cons) {
+					cons = [];
+					byConsumer.set(row.consumerNodeId, cons);
+				}
+				cons.push(row);
+
+				if (row.serviceKind === 'database') {
+					let list = dbConsumers.get(row.serviceId);
+					if (!list) {
+						list = [];
+						dbConsumers.set(row.serviceId, list);
+					}
+					list.push(row.consumerNodeId);
+				}
+			}
+			this.#endpoints = rows;
+			this.#endpointsByUpstream = byUpstream;
+			this.#endpointsByConsumer = byConsumer;
+			this.#databaseConsumersByDbId = dbConsumers;
+		}
+		return this.#endpoints;
+	}
+
+	private endpointsByUpstream(): Map<string, EndpointRow[]> {
+		this.ensureEndpointsLoaded();
+		return this.#endpointsByUpstream!;
+	}
+
+	private endpointsByConsumer(): Map<string, EndpointRow[]> {
+		this.ensureEndpointsLoaded();
+		return this.#endpointsByConsumer!;
+	}
+
+	private databaseConsumersByDbId(): Map<string, string[]> {
+		this.ensureEndpointsLoaded();
+		return this.#databaseConsumersByDbId!;
+	}
+
+	private databasesById(): Map<string, DatabaseSummary> {
+		if (!this.#databasesById) {
+			const rows = this.ctx.db
+				.select({
+					id: databases.id,
+					engine: databases.engine,
+					nodeId: databases.nodeId,
+					hostPort: databases.hostPort,
+					poolerPort: databases.poolerPort,
+					primaryGeneration: databases.primaryGeneration,
+					deletedAt: databases.deletedAt,
+				})
+				.from(databases)
+				.all();
+			this.#databasesById = new Map(rows.map((row) => [row.id, row]));
+		}
+		return this.#databasesById;
+	}
+
+	private storagePortById(): Map<string, number> {
+		if (!this.#storagePortById) {
+			const rows = this.ctx.db
+				.select({ id: storageInstances.id, hostPort: storageInstances.hostPort })
+				.from(storageInstances)
+				.all();
+			this.#storagePortById = new Map(rows.map((row) => [row.id, row.hostPort]));
+		}
+		return this.#storagePortById;
+	}
+
+	private ensureReplicasLoaded(): void {
+		if (this.#replicasLoaded) return;
+		const rows = this.ctx.db
+			.select({
+				id: databaseReplicas.id,
+				databaseId: databaseReplicas.databaseId,
+				nodeId: databaseReplicas.nodeId,
+				hostPort: databaseReplicas.hostPort,
+				status: databaseReplicas.status,
+				primaryGeneration: databaseReplicas.primaryGeneration,
+				removingAt: databaseReplicas.removingAt,
+			})
+			.from(databaseReplicas)
+			.all();
+		for (const row of rows) {
+			this.#replicaById.set(row.id, row);
+			let byDb = this.#replicasByDbId.get(row.databaseId);
+			if (!byDb) {
+				byDb = [];
+				this.#replicasByDbId.set(row.databaseId, byDb);
+			}
+			byDb.push(row);
+			if (row.removingAt === null) {
+				let byNode = this.#activeReplicasByNodeId.get(row.nodeId);
+				if (!byNode) {
+					byNode = [];
+					this.#activeReplicasByNodeId.set(row.nodeId, byNode);
+				}
+				byNode.push(row);
+			}
+		}
+		this.#replicasLoaded = true;
+	}
+
+	private replicaConsumersByPrimaryNodeId(): Map<string, string[]> {
+		if (!this.#replicaConsumersByPrimaryNodeId) {
+			this.ensureReplicasLoaded();
+			const dbs = this.databasesById();
+			const map = new Map<string, string[]>();
+			for (const replica of this.#replicaById.values()) {
+				if (replica.removingAt !== null) continue;
+				const db = dbs.get(replica.databaseId);
+				if (!db || db.deletedAt !== null) continue;
+				let list = map.get(db.nodeId);
+				if (!list) {
+					list = [];
+					map.set(db.nodeId, list);
+				}
+				list.push(replica.nodeId);
+			}
+			this.#replicaConsumersByPrimaryNodeId = map;
+		}
+		return this.#replicaConsumersByPrimaryNodeId;
+	}
+
+	/** Replica nodes on other hosts that stream from this primary and thus use its listener. */
+	private replicaClientIds(databaseId: string, providerNodeId: string): string[] {
+		const db = this.databasesById().get(databaseId);
+		if (!db || db.deletedAt !== null) return [];
+		this.ensureReplicasLoaded();
+		const replicas = this.#replicasByDbId.get(databaseId) ?? [];
+		const out: string[] = [];
+		for (const replica of replicas) {
+			if (replica.removingAt !== null) continue;
+			if (replica.nodeId !== providerNodeId && replica.primaryGeneration === db.primaryGeneration) {
+				out.push(replica.nodeId);
+			}
+		}
+		return out;
+	}
+
 	/**
 	 * One provider listener has one client-auth mode. `install-ca` only when the provider and every
 	 * remote consumer advertise `endpoints-gateway`; otherwise the listeners stay pinned (C2).
 	 */
-	/** Replica nodes on other hosts that stream from this primary and thus use its listener. */
-	private replicaClientIds(databaseId: string, providerNodeId: string): string[] {
-		return this.ctx.db
-			.select({ nodeId: databaseReplicas.nodeId, replicaGeneration: databaseReplicas.primaryGeneration, generation: databases.primaryGeneration })
-			.from(databaseReplicas)
-			.innerJoin(databases, eq(databases.id, databaseReplicas.databaseId))
-			.where(and(eq(databaseReplicas.databaseId, databaseId), isNull(databaseReplicas.removingAt), isNull(databases.deletedAt)))
-			.all()
-			.filter((row) => row.nodeId !== providerNodeId && row.replicaGeneration === row.generation)
-			.map((row) => row.nodeId);
-	}
-
 	private trustForProvider(providerNodeId: string): EndpointTrustMode {
-		const provider = this.ctx.db.select().from(nodes).where(eq(nodes.id, providerNodeId)).get();
-		if (!provider) return 'pinned';
-		const consumers = this.ctx.db
-			.select({ consumerNodeId: serviceEndpoints.consumerNodeId })
-			.from(serviceEndpoints)
-			.where(eq(serviceEndpoints.upstreamNodeId, providerNodeId))
-			.all()
+		const cached = this.#trustByProvider.get(providerNodeId);
+		if (cached !== undefined) return cached;
+		const nodesById = this.nodesById();
+		const provider = nodesById.get(providerNodeId);
+		if (!provider) {
+			this.#trustByProvider.set(providerNodeId, 'pinned');
+			return 'pinned';
+		}
+		const consumers = (this.endpointsByUpstream().get(providerNodeId) ?? [])
 			.map((row) => row.consumerNodeId)
 			.filter((nodeId) => nodeId !== providerNodeId);
-		const replicaConsumers = this.ctx.db
-			.select({ nodeId: databaseReplicas.nodeId })
-			.from(databaseReplicas)
-			.innerJoin(databases, eq(databases.id, databaseReplicas.databaseId))
-			.where(and(eq(databases.nodeId, providerNodeId), isNull(databaseReplicas.removingAt), isNull(databases.deletedAt)))
-			.all()
-			.map((row) => row.nodeId);
-		const consumerNodes = [...new Set([...consumers, ...replicaConsumers])]
-			.map((nodeId) => this.ctx.db.select().from(nodes).where(eq(nodes.id, nodeId)).get())
-			.filter((node) => node !== undefined);
-		return endpointTrustMode(
-			{ capabilities: nodeCapabilityList(provider.capabilitiesJson) },
-			consumerNodes.map((node) => ({ capabilities: nodeCapabilityList(node.capabilitiesJson) })),
+		const replicaConsumers = this.replicaConsumersByPrimaryNodeId().get(providerNodeId) ?? [];
+		const consumerNodes: NodeSummary[] = [];
+		for (const nodeId of new Set([...consumers, ...replicaConsumers])) {
+			const consumer = nodesById.get(nodeId);
+			if (consumer) consumerNodes.push(consumer);
+		}
+		const trust = endpointTrustMode(
+			{ capabilities: this.capabilitiesOf(provider) },
+			consumerNodes.map((node) => ({ capabilities: this.capabilitiesOf(node) })),
 		);
+		this.#trustByProvider.set(providerNodeId, trust);
+		return trust;
 	}
 }
