@@ -120,3 +120,45 @@ export const nodeStudioDesiredSchema = z.object({
 	sessions: z.array(z.string().regex(studioSessionIdPattern)).max(500),
 });
 export type NodeStudioDesired = z.infer<typeof nodeStudioDesiredSchema>;
+
+// ---------------------------------------------------------------- fingerprints (D411)
+
+/**
+ * One alternation so comments inside strings (and quotes inside comments) are handled in a
+ * single left-to-right pass: strings (single, double, Postgres dollar-quoted), comments, numbers.
+ */
+const STUDIO_FINGERPRINT_TOKENS =
+	/'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|\$([A-Za-z_][A-Za-z0-9_]*)?\$[\s\S]*?\$\1\$|--[^\n]*|\/\*[\s\S]*?\*\/|\b0x[0-9a-f]+\b|\b\d+(?:\.\d+)?(?:e[+-]?\d+)?\b|\.\d+\b/gi;
+
+/**
+ * The normalised text a studio fingerprint hashes: literals become `?`, comments go, whitespace
+ * collapses and case folds. Shared so the browser keys its query history by the same fingerprint
+ * the audit log records (`sha256(normalised).slice(0, 16)`), without the raw input leaving it.
+ */
+export function studioFingerprintText(input: string): string {
+	return input
+		.replace(STUDIO_FINGERPRINT_TOKENS, (token) => (token.startsWith('--') || token.startsWith('/*') ? ' ' : '?'))
+		.replace(/\s+/g, ' ')
+		.trim()
+		.toLowerCase();
+}
+
+// ---------------------------------------------------------------- saved queries (D412)
+
+/** Saved queries per person and database. */
+export const STUDIO_SAVED_QUERY_LIMIT = 100;
+export const STUDIO_SAVED_QUERY_MAX_INPUT = 65_536;
+
+export const studioSavedQuerySaveSchema = z.object({
+	name: z.string().trim().min(1, 'Name the query.').max(120),
+	input: z.string().min(1, 'The query is empty.').max(STUDIO_SAVED_QUERY_MAX_INPUT, 'Saved queries are at most 64 KiB.'),
+});
+export type StudioSavedQuerySave = z.input<typeof studioSavedQuerySaveSchema>;
+
+export interface StudioSavedQueryView {
+	id: string;
+	name: string;
+	input: string;
+	createdAt: string;
+	updatedAt: string;
+}

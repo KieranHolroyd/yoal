@@ -4,14 +4,20 @@
 	import CircleXIcon from '@lucide/svelte/icons/circle-x';
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import HistoryIcon from '@lucide/svelte/icons/history';
+	import BookmarkIcon from '@lucide/svelte/icons/bookmark';
+	import BookmarkPlusIcon from '@lucide/svelte/icons/bookmark-plus';
 	import ListTreeIcon from '@lucide/svelte/icons/list-tree';
+	import Trash2Icon from '@lucide/svelte/icons/trash-2';
+	import type { StudioSavedQueryView } from '@yoal/contracts';
 	import PlayIcon from '@lucide/svelte/icons/play';
 	import SquareIcon from '@lucide/svelte/icons/square';
 	import type { ExplainResult } from '@yoal/studio/protocol';
 	import Notice from '#lib/components/yoal/Notice.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
 	import { Kbd } from '#lib/components/ui/kbd/index.js';
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
@@ -21,10 +27,11 @@
 	import StudioEditor from '../editor/StudioEditor.svelte';
 	import { absolutePosition, type RunTarget } from '../editor/positions.js';
 	import StudioGrid from '../grid/StudioGrid.svelte';
-	import { openHistory, type HistoryEntry } from '../history.js';
+	import { historyFingerprint, openHistory, type HistoryEntry } from '../history.js';
+	import { deleteSaved, listSaved, saveQuery } from '../saved.js';
 	import type { QueryTabProps } from '../ui-types.js';
 	import { download, toCsv, toJson } from './export.js';
-	import PlanTree from './PlanTree.svelte';
+	import PlanView from './PlanView.svelte';
 	import {
 		applyEvent,
 		emptyRun,
@@ -95,6 +102,67 @@
 	async function clearHistory() {
 		await history.clear().catch(() => undefined);
 		await loadHistory();
+	}
+
+	// ---- saved queries (D412) -------------------------------------------------------------------
+
+	let saved = $state.raw<StudioSavedQueryView[]>([]);
+	let savedError = $state<string | null>(null);
+	let saveOpen = $state(false);
+	let saveName = $state('');
+	let saving = $state(false);
+
+	async function loadSaved() {
+		try {
+			saved = await listSaved(database);
+			savedError = null;
+		} catch (caught) {
+			saved = [];
+			savedError = caught instanceof Error ? caught.message : 'Saved queries could not be loaded.';
+		}
+	}
+
+	$effect(() => {
+		void database;
+		untrack(() => void loadSaved());
+	});
+
+	function openSave() {
+		const current = target().text.trim();
+		saveName =
+			saved.find((query) => query.input.trim() === current)?.name ?? firstLine(current).slice(0, 60);
+		savedError = null;
+		saveOpen = true;
+	}
+
+	async function submitSave(event: SubmitEvent) {
+		event.preventDefault();
+		const text = target().text;
+		if (!text.trim() || !saveName.trim()) return;
+		saving = true;
+		try {
+			await saveQuery(database, { name: saveName.trim(), input: text });
+			saveOpen = false;
+			await loadSaved();
+		} catch (caught) {
+			savedError = caught instanceof Error ? caught.message : 'The query could not be saved.';
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function removeSaved(query: StudioSavedQueryView) {
+		try {
+			await deleteSaved(database, query.id);
+		} catch (caught) {
+			savedError = caught instanceof Error ? caught.message : 'The query could not be deleted.';
+		}
+		await loadSaved();
+	}
+
+	function pickSaved(query: StudioSavedQueryView) {
+		input = query.input;
+		editor?.focus();
 	}
 
 	function relativeTime(iso: string): string {
@@ -182,13 +250,15 @@
 				(sum, set) => sum + (set.columns.length > 0 ? set.rows.length : (set.affected ?? 0)),
 				0
 			);
+			const fingerprint = await historyFingerprint(what.text).catch(() => undefined);
 			await history
 				.add({
 					input: what.text,
 					ranAt: new Date(started).toISOString(),
 					ms: outcome.done?.ms ?? Date.now() - started,
 					rows,
-					ok
+					ok,
+					...(fingerprint ? { fingerprint } : {})
 				})
 				.catch(() => undefined);
 			await loadHistory();
@@ -234,6 +304,10 @@
 	onDestroy(stop);
 
 	// ---- export -------------------------------------------------------------------------------
+
+	function formatMb(bytes: number): string {
+		return `${numberFormat.format(Math.round(bytes / 1_048_576))} MB`;
+	}
 
 	function exportResult(format: 'csv' | 'json') {
 		const set = activeResult;
@@ -321,7 +395,7 @@
 								{/if}
 								{relativeTime(entry.ranAt)} · {numberFormat.format(entry.rows)} rows{entry.ms !== null
 									? ` · ${numberFormat.format(entry.ms)} ms`
-									: ''}
+									: ''}{(entry.runs ?? 1) > 1 ? ` · run ${numberFormat.format(entry.runs ?? 1)}×` : ''}
 							</span>
 						</DropdownMenu.Item>
 					{/each}
@@ -329,6 +403,48 @@
 					<DropdownMenu.Item onSelect={() => void clearHistory()} class="text-xs">
 						Clear history
 					</DropdownMenu.Item>
+				{/if}
+			</DropdownMenu.Content>
+		</DropdownMenu.Root>
+		<DropdownMenu.Root>
+			<DropdownMenu.Trigger>
+				{#snippet child({ props })}
+					<Button {...props} variant="ghost" size="sm" aria-label="Saved queries">
+						<BookmarkIcon />Saved{saved.length ? ` (${saved.length})` : ''}
+					</Button>
+				{/snippet}
+			</DropdownMenu.Trigger>
+			<DropdownMenu.Content align="start" class="max-h-96 w-96 overflow-y-auto">
+				<DropdownMenu.Item disabled={!input.trim()} onSelect={openSave}>
+					<BookmarkPlusIcon />Save query…
+				</DropdownMenu.Item>
+				<DropdownMenu.Separator />
+				{#if saved.length === 0}
+					<DropdownMenu.Label class="text-xs font-normal text-muted-foreground">
+						{savedError ?? `Queries you save on ${database} appear here. Only you can see them.`}
+					</DropdownMenu.Label>
+				{:else}
+					{#each saved as query (query.id)}
+						<DropdownMenu.Item onSelect={() => pickSaved(query)} class="group items-start gap-2">
+							<span class="min-w-0 flex-1">
+								<span class="block truncate text-xs font-medium">{query.name}</span>
+								<span class="block truncate font-mono text-[0.6875rem] text-muted-foreground">
+									{firstLine(query.input)}
+								</span>
+							</span>
+							<button
+								type="button"
+								class="rounded p-0.5 text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-destructive focus-visible:opacity-100"
+								aria-label="Delete {query.name}"
+								onclick={(event) => {
+									event.stopPropagation();
+									void removeSaved(query);
+								}}
+							>
+								<Trash2Icon class="size-3.5" />
+							</button>
+						</DropdownMenu.Item>
+					{/each}
 				{/if}
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>
@@ -387,9 +503,16 @@
 									</Button>
 								{/snippet}
 							</DropdownMenu.Trigger>
-							<DropdownMenu.Content align="end">
+							<DropdownMenu.Content align="end" class="w-64">
 								<DropdownMenu.Item onSelect={() => exportResult('csv')}>CSV</DropdownMenu.Item>
 								<DropdownMenu.Item onSelect={() => exportResult('json')}>JSON</DropdownMenu.Item>
+								<DropdownMenu.Separator />
+								<DropdownMenu.Label class="text-[0.6875rem] font-normal text-muted-foreground">
+									The {numberFormat.format(activeResult.rows.length)} rows loaded here{outcome.done
+										?.truncated
+										? `, cut at ${numberFormat.format(ranWithCap)} rows or ${formatMb(info.limits.maxBytes)}`
+										: ''}. Built in your browser; nothing runs again.
+								</DropdownMenu.Label>
 							</DropdownMenu.Content>
 						</DropdownMenu.Root>
 					{/if}
@@ -452,13 +575,7 @@
 					{/each}
 					{#if plan}
 						<Tabs.Content value="plan" class="min-h-0 flex-1 overflow-auto rounded-md border p-2">
-							{#if plan.format === 'json'}
-								<PlanTree value={plan.plan} />
-							{:else}
-								<pre class="font-mono text-xs whitespace-pre">{typeof plan.plan === 'string'
-										? plan.plan
-										: JSON.stringify(plan.plan, null, 2)}</pre>
-							{/if}
+							<PlanView {plan} />
 						</Tabs.Content>
 					{/if}
 				</Tabs.Root>
@@ -471,3 +588,24 @@
 		</section>
 	</div>
 </div>
+
+<Dialog.Root bind:open={saveOpen}>
+	<Dialog.Content class="sm:max-w-md">
+		<Dialog.Header>
+			<Dialog.Title>Save query</Dialog.Title>
+			<Dialog.Description>
+				Saved on {database} for you only. Saving under an existing name replaces it.
+			</Dialog.Description>
+		</Dialog.Header>
+		<form class="space-y-3" onsubmit={submitSave}>
+			<Input bind:value={saveName} maxlength={120} placeholder="Orders by day" aria-label="Name" required />
+			<pre class="max-h-32 overflow-auto rounded-md border bg-muted/50 p-2 font-mono text-xs">{target()
+					.text}</pre>
+			{#if savedError}<p class="text-xs text-destructive" role="alert">{savedError}</p>{/if}
+			<Dialog.Footer>
+				<Button type="button" variant="outline" onclick={() => (saveOpen = false)}>Cancel</Button>
+				<Button type="submit" disabled={saving || !saveName.trim()}>Save</Button>
+			</Dialog.Footer>
+		</form>
+	</Dialog.Content>
+</Dialog.Root>

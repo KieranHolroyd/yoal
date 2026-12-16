@@ -1538,6 +1538,18 @@ export const databases = sqliteTable(
 		lastVerifiedAt: integer('last_verified_at'),
 		/** Backup being restored into this database; cleared when the node reports success. */
 		pendingRestoreId: text('pending_restore_id'),
+		/** Scheduled backup verification (0157, D414): days between runs, 0 off. */
+		verifyIntervalDays: integer('verify_interval_days').notNull().default(7),
+		nextVerifyAt: integer('next_verify_at'),
+		/** The scratch copy a running verification restored into, and the backup it restored. */
+		verifyScratchId: text('verify_scratch_id'),
+		verifyBackupId: text('verify_backup_id'),
+		verifyStartedAt: integer('verify_started_at'),
+		lastVerifyAt: integer('last_verify_at'),
+		lastVerifyStatus: text('last_verify_status', { enum: ['ok', 'failed', 'skipped'] }),
+		lastVerifyError: text('last_verify_error'),
+		/** Set on a verification's scratch copy: the database it verifies. */
+		verifySourceId: text('verify_source_id'),
 		createdBy: text('created_by').notNull(),
 		createdAt: integer('created_at').notNull().$defaultFn(now),
 		updatedAt: integer('updated_at').notNull().$defaultFn(now),
@@ -1917,6 +1929,28 @@ export const brokers = sqliteTable(
 		index('brokers_node_idx').on(t.nodeId),
 		index('brokers_deleted_idx').on(t.deletedAt),
 	],
+);
+
+/** Per-stream backlog alerts (0157, D416). */
+export const brokerBacklogAlerts = sqliteTable(
+	'broker_backlog_alerts',
+	{
+		id: text('id').primaryKey(),
+		orgId: text('org_id').notNull(),
+		brokerId: text('broker_id').notNull(),
+		stream: text('stream').notNull(),
+		threshold: integer('threshold').notNull(),
+		forMinutes: integer('for_minutes').notNull(),
+		enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+		breachSince: integer('breach_since'),
+		firingSince: integer('firing_since'),
+		lastValue: integer('last_value'),
+		lastEvaluatedAt: integer('last_evaluated_at'),
+		createdBy: text('created_by').notNull(),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [uniqueIndex('broker_backlog_alerts_stream_idx').on(t.brokerId, t.stream)],
 );
 
 export const brokerAttachments = sqliteTable(
@@ -2792,6 +2826,22 @@ export const databaseStudioSessions = sqliteTable(
 	],
 );
 
+/** Saved studio queries per person and database (0157, D412). */
+export const studioSavedQueries = sqliteTable(
+	'studio_saved_queries',
+	{
+		id: text('id').primaryKey(),
+		databaseId: text('database_id').notNull(),
+		orgId: text('org_id').notNull(),
+		userId: text('user_id').notNull(),
+		name: text('name').notNull(),
+		input: text('input').notNull(),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [uniqueIndex('studio_saved_queries_name_idx').on(t.databaseId, t.userId, t.name)],
+);
+
 /**
  * A managed database moving to another node (D97). The database row is re-pointed at the target
  * once the final dump is in the ObjectStore; this row keeps the source placement for rollback and
@@ -2870,6 +2920,10 @@ export const emailDomains = sqliteTable(
 		lastCheckedAt: integer('last_checked_at'),
 		verifiedAt: integer('verified_at'),
 		failingSince: integer('failing_since'),
+		/** Staged DMARC ramp (0157, D418): index into `dmarcRampStages`, null off. */
+		dmarcRampStage: integer('dmarc_ramp_stage'),
+		dmarcRampStageAt: integer('dmarc_ramp_stage_at'),
+		dmarcRampDays: integer('dmarc_ramp_days').notNull().default(7),
 		createdBy: text('created_by').notNull(),
 		createdAt: integer('created_at').notNull().$defaultFn(now),
 		updatedAt: integer('updated_at').notNull().$defaultFn(now),
