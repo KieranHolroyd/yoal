@@ -433,6 +433,19 @@ const handleRequest: Handle = async ({ event, resolve }) => {
 		if (rejection) return withFrameProtection(rejection);
 	}
 
+	// The org IP allowlist also binds user API keys (IAM.md §8.5). A key has no session to delete,
+	// so a refused key is answered 403 and the request goes no further.
+	if (!session && event.locals.principal?.kind === 'apiKey' && policy && policy.ipAllowlist.length > 0) {
+		const ip = clientIp(event.request);
+		if (!ip || !policy.ipAllowlist.some((cidr) => ipInCidr(ip, cidr)))
+			return withFrameProtection(
+				Response.json(
+					{ error: 'ip_not_allowed', message: 'Your network is not allowed by this organisation’s sign-in policy.' },
+					{ status: 403 },
+				),
+			);
+	}
+
 	// The REST API is bearer/session authenticated throughout; answer 401 here, as JSON, so no handler
 	// can turn a missing principal into a 500 (a `Response` thrown outside `route()` would).
 	if (!event.locals.principal && isAuthenticatedApi(event.url.pathname))
