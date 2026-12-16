@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { verifyWebhookSignature } from '../../webhook-signature.ts';
 import { describeSteeringConformance, steeringContext, steeringNode } from '../conformance.ts';
 import type { SteeringDriverContext, SteeringNode } from '../types.ts';
-import { WebhookDriver, type WebhookConfig } from './driver.ts';
+import { WebhookDriver, webhookConfigFindings, type WebhookConfig } from './driver.ts';
 
 const NOW = Date.parse('2026-11-20T12:00:00Z');
 const SECRET = 'whsec_test_only_never_returned';
@@ -73,5 +73,31 @@ describe('webhook driver (H18)', () => {
 		expect(payload.ingress.nodes).toHaveLength(3);
 		expect(verifyWebhookSignature(SECRET, call.body, call.headers['x-yoal-signature'], { nowMs: NOW })).toBe(true);
 		expect(verifyWebhookSignature('a-different-secret', call.body, call.headers['x-yoal-signature'], { nowMs: NOW })).toBe(false);
+	});
+});
+
+describe('webhook private-network guard (bug #40)', () => {
+	const findingsFor = (url: string) => webhookConfigFindings({ url, allowHosts: [], allowPrivateNetwork: false });
+	const isBlocked = (url: string) => findingsFor(url).some((finding) => finding.includes('loopback or private'));
+
+	test.each([
+		'https://[::ffff:127.0.0.1]/',
+		'https://[::ffff:a9fe:a9fe]/',
+		'https://[::]/',
+		'https://100.64.0.1/',
+		'https://192.0.0.1/',
+		'https://198.18.0.1/',
+		'https://224.0.0.1/',
+		'https://[ff02::1]/',
+		'https://127.0.0.1/',
+		'https://169.254.169.254/',
+	])('blocks %s', (url) => {
+		expect(isBlocked(url)).toBe(true);
+	});
+
+	test('still allows public hosts and IP literals', () => {
+		expect(isBlocked('https://hooks.example.com/')).toBe(false);
+		expect(isBlocked('https://8.8.8.8/')).toBe(false);
+		expect(isBlocked('https://[2606:4700:4700::1111]/')).toBe(false);
 	});
 });
