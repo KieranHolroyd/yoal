@@ -35,7 +35,7 @@ yoal deploy ./dist --project my-site --json
 | `logout [--all]` | Forget the API key; `--all` removes the whole config file |
 | `config [list\|get\|set\|unset\|path]` | Inspect or change persistent settings |
 | `profile [list\|add\|use\|remove\|show\|current]` | Manage profiles for multiple deployments |
-| `deploy [dir]` | Zip a directory and deploy it (`--project`, `--name`, `--no-promote`, `--message`, `--spa`, `--no-create`) |
+| `deploy [dir]` | Zip a directory and deploy it (`--project`, `--name`, `--no-promote`, `--message`, `--spa`, `--include-node-modules`, `--no-create`); execute bits are kept |
 | `status [project]` | Fleet health, or one project's status |
 | `docs [list\|search\|read\|context]` | Search and read the Yoal docs offline (bundled, no login); `--json` and help written for AI agents |
 | `projects` | List projects |

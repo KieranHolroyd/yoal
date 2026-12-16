@@ -66,6 +66,7 @@ const flags: FlagSpec = {
 	promote: { type: 'boolean', default: true },
 	message: { type: 'string', short: 'm' },
 	spa: { type: 'boolean' },
+	'include-node-modules': { type: 'boolean' },
 	json: { type: 'boolean' },
 	create: { type: 'boolean', default: true },
 	wrangler: { type: 'string' },
@@ -91,6 +92,9 @@ Options:
       --no-promote       Create a preview only, do not move production
   -m, --message <text>   Deployment message
       --spa              Set "spa": true in the deployed yoal.json (static sites)
+      --include-node-modules
+                         Keep node_modules directories (for a process app's standalone
+                         build, such as Next.js output: "standalone"); skipped by default
       --no-create        Fail if the project does not exist
       --wrangler <path>  Use this wrangler config instead of auto-detecting one
       --no-wrangler      Deploy the plain directory even if a wrangler config exists
@@ -261,7 +265,9 @@ export async function deployCommand(
 				? `Zipping ${dirInput === '.' ? 'current directory' : dirInput}...`
 				: 'Zipping the generated bundle...',
 		);
-		const collected = await collectFiles(sourceDir);
+		const collected = await collectFiles(sourceDir, {
+			includeNodeModules: !wranglerConfig && args.boolean('include-node-modules'),
+		});
 		for (const warning of collected.warnings.slice(0, 5)) log(`Note: ${warning}`);
 		if (collected.warnings.length > 5)
 			log(`Note: ${collected.warnings.length - 5} more skipped entries.`);

@@ -14,6 +14,11 @@ import { sha256Hex } from './util.ts';
 export interface FileEntry {
 	path: string;
 	data: Uint8Array;
+	/**
+	 * The upload marked it executable (a Unix mode with any execute bit, D324). The release zip
+	 * then carries mode 0755 and the node extracts it runnable, so a process app can ship a binary.
+	 */
+	executable?: boolean;
 }
 
 export interface ManifestFile {
@@ -21,6 +26,8 @@ export interface ManifestFile {
 	size: number;
 	sha256: string;
 	precompressed: boolean;
+	/** Only present when true, so a release without executables hashes exactly as before (D324). */
+	executable?: true;
 }
 
 export interface ReleaseArtifact {
@@ -71,6 +78,7 @@ interface PreparedZipRecord {
 	uncompressedSize: number;
 	payload: Buffer;
 	offset: number;
+	executable: boolean;
 }
 
 /**
@@ -78,7 +86,13 @@ interface PreparedZipRecord {
  * SIMD CRC32 so building a large release never blocks the control-plane event loop.
  */
 async function buildZipAsync(
-	items: ReadonlyArray<{ path: string; data: Uint8Array; rawDeflate?: Uint8Array | null; store?: boolean }>,
+	items: ReadonlyArray<{
+		path: string;
+		data: Uint8Array;
+		rawDeflate?: Uint8Array | null;
+		store?: boolean;
+		executable?: boolean;
+	}>,
 ): Promise<Uint8Array> {
 	const results = new Array<PreparedZipRecord>(items.length);
 	let next = 0;
@@ -110,6 +124,7 @@ async function buildZipAsync(
 					uncompressedSize: data.byteLength,
 					payload,
 					offset: 0,
+					executable: item.executable === true,
 				};
 			}
 		}),
@@ -157,7 +172,7 @@ async function buildZipAsync(
 		out.writeUInt16LE(0, pos + 32);
 		out.writeUInt16LE(0, pos + 34);
 		out.writeUInt16LE(0, pos + 36);
-		out.writeUInt32LE((0o100644 << 16) >>> 0, pos + 38);
+		out.writeUInt32LE(((r.executable ? 0o100755 : 0o100644) << 16) >>> 0, pos + 38);
 		out.writeUInt32LE(r.offset, pos + 42);
 		pos += 46;
 		r.name.copy(out, pos);
@@ -249,9 +264,50 @@ export function entriesFromZip(zip: Uint8Array): FileEntry[] {
 		throw rejection ?? new ValidationError('Upload is not a valid zip archive.');
 	}
 	if (rejection) throw rejection;
-	const entries = Object.entries(unzipped).map(([path, data]) => ({ path: normalizePath(path), data }));
+	const executables = zipExecutableNames(zip);
+	const entries = Object.entries(unzipped).map(([path, data]) => ({
+		path: normalizePath(path),
+		data,
+		...(executables.has(path) ? { executable: true } : {}),
+	}));
 	if (entries.length === 0) throw new ValidationError('The archive contains no files.');
 	return entries;
+}
+
+/**
+ * Names of the archive's regular files that a Unix zipper marked executable (D324). fflate does not
+ * expose the external attributes, so read them from the central directory: an entry made on Unix
+ * (version-made-by host 3) keeps its `st_mode` in the high 16 bits. Anything unexpected yields no
+ * names; fflate has already rejected a malformed archive.
+ */
+export function zipExecutableNames(zip: Uint8Array): Set<string> {
+	const names = new Set<string>();
+	const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+	// The end-of-central-directory record is the last 22 bytes plus a comment of up to 64 KiB.
+	let eocd = -1;
+	for (let at = zip.byteLength - 22; at >= Math.max(0, zip.byteLength - 22 - 0xffff); at--) {
+		if (view.getUint32(at, true) === 0x06054b50) {
+			eocd = at;
+			break;
+		}
+	}
+	if (eocd < 0) return names;
+	const count = view.getUint16(eocd + 10, true);
+	let cursor = view.getUint32(eocd + 16, true);
+	const decoder = new TextDecoder();
+	for (let i = 0; i < count; i++) {
+		if (cursor + 46 > zip.byteLength || view.getUint32(cursor, true) !== 0x02014b50) break;
+		const madeBy = view.getUint16(cursor + 4, true) >> 8;
+		const nameLength = view.getUint16(cursor + 28, true);
+		const extraLength = view.getUint16(cursor + 30, true);
+		const commentLength = view.getUint16(cursor + 32, true);
+		const mode = (view.getUint32(cursor + 38, true) >>> 16) & 0xffff;
+		if (madeBy === 3 && (mode & 0o170000) === 0o100000 && (mode & 0o111) !== 0) {
+			names.add(decoder.decode(zip.subarray(cursor + 46, cursor + 46 + nameLength)));
+		}
+		cursor += 46 + nameLength + extraLength + commentLength;
+	}
+	return names;
 }
 
 /**
@@ -320,7 +376,13 @@ export async function buildArtifact(
 	}
 
 	const manifest: ManifestFile[] = new Array(entries.length);
-	const zipItems: Array<{ path: string; data: Uint8Array; rawDeflate?: Uint8Array | null; store?: boolean }> = [];
+	const zipItems: Array<{
+		path: string;
+		data: Uint8Array;
+		rawDeflate?: Uint8Array | null;
+		store?: boolean;
+		executable?: boolean;
+	}> = [];
 
 	for (let i = 0; i < entries.length; i++) {
 		const entry = entries[i]!;
@@ -331,12 +393,14 @@ export async function buildArtifact(
 			size: entry.data.byteLength,
 			sha256: sha256Hex(entry.data),
 			precompressed: br !== undefined,
+			...(entry.executable ? { executable: true as const } : {}),
 		};
 		zipItems.push({
 			path: entry.path,
 			data: entry.data,
 			rawDeflate: gz ? rawDeflateFromGzip(gz) : null,
 			store: STORED_EXTENSIONS.has(extensionOf(entry.path).toLowerCase()),
+			executable: entry.executable === true,
 		});
 		if (br) zipItems.push({ path: `${entry.path}.br`, data: br, store: true });
 		if (gz) zipItems.push({ path: `${entry.path}.gz`, data: gz, store: true });

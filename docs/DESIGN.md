@@ -218,7 +218,9 @@ create_upload → presigned PUT ─┼─► Upload session ─► finalize ─�
 - **The server never builds in v1.** Artifacts only.
 - **Presigned uploads go directly to R2.** Large uploads never touch the VPS disk or bandwidth.
 - **Finalize:**
-  1. Validate limits (500 MB/artifact, 20k files, 25 MB/file).
+  1. Validate limits (500 MB/artifact, 20k files, 25 MB/file). A file whose upload carries a Unix
+     execute bit stays executable in the release zip and on the node (D324); everything else is
+     0644. The CLI skips `node_modules` unless `--include-node-modules` (D325).
   2. Parse and validate `_redirects`, `_headers` and `yoal.json` (fail with a precise error).
   3. Compute the sha256 for content addressing.
   4. Precompress (brotli + gzip) as a low-priority background job.

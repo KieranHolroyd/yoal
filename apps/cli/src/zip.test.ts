@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { collectFiles } from './zip.ts';
+import { buildZip, collectFiles, readEntries } from './zip.ts';
 
 let dir = '';
 
@@ -51,5 +51,43 @@ describe('collectFiles', () => {
 		]);
 		expect(collected.files.every((file) => !file.path.includes('node_modules'))).toBe(true);
 		expect(collected.totalBytes).toBeGreaterThan(0);
+	});
+});
+
+describe('file modes (D324)', () => {
+	/** The Unix mode of each central-directory entry, by name. */
+	function modes(zip: Uint8Array): Record<string, number> {
+		const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+		const eocd = zip.byteLength - 22;
+		let cursor = view.getUint32(eocd + 16, true);
+		const out: Record<string, number> = {};
+		for (let i = 0; i < view.getUint16(eocd + 10, true); i++) {
+			const nameLength = view.getUint16(cursor + 28, true);
+			const name = new TextDecoder().decode(zip.subarray(cursor + 46, cursor + 46 + nameLength));
+			out[name] = (view.getUint32(cursor + 38, true) >>> 16) & 0o7777;
+			cursor += 46 + nameLength + view.getUint16(cursor + 30, true) + view.getUint16(cursor + 32, true);
+		}
+		return out;
+	}
+
+	test('an executable file is zipped as 0755, everything else as 0644', async () => {
+		await writeFile(join(dir, 'server'), 'binary');
+		await chmod(join(dir, 'server'), 0o755);
+		const collected = await collectFiles(dir);
+		expect(collected.files.find((file) => file.path === 'server')?.executable).toBe(true);
+		expect(collected.files.find((file) => file.path === 'keep.txt')?.executable).toBeUndefined();
+		const zip = buildZip(await readEntries(collected.files));
+		expect(modes(zip)).toMatchObject({ server: 0o755, 'keep.txt': 0o644 });
+	});
+});
+
+describe('node_modules (D325)', () => {
+	test('skipped by default, kept with includeNodeModules; .git and .DS_Store still skipped', async () => {
+		const without = await collectFiles(dir);
+		expect(without.files.some((file) => file.path.includes('node_modules'))).toBe(false);
+		const withModules = await collectFiles(dir, { includeNodeModules: true });
+		const paths = withModules.files.map((file) => file.path);
+		expect(paths).toContain('node_modules/pkg/index.js');
+		expect(paths.some((path) => path.startsWith('.git/') || path.endsWith('.DS_Store'))).toBe(false);
 	});
 });
