@@ -154,6 +154,8 @@ export const USER_POOL_OTP_EMAIL_LIMIT = 5;
 export const USER_POOL_LOCKOUT_THRESHOLD = 5;
 export const USER_POOL_LOCKOUT_BASE_SECONDS = 60;
 export const USER_POOL_LOCKOUT_MAX_SECONDS = 60 * 60;
+/** A lockout row untouched for this long has also outlived its lock; the sweep deletes it. */
+export const USER_POOL_LOCKOUT_RETENTION_MS = 24 * 60 * 60_000;
 
 /** Have I Been Pwned's range API is best-effort: never wait longer than this and never block. */
 export const USER_POOL_BREACH_CHECK_TIMEOUT_MS = 3000;
@@ -3640,6 +3642,20 @@ export class UserPoolEngineService {
 
 	private clearPasswordFailures(poolId: string, address: string): void {
 		this.ctx.sqlite.run('DELETE FROM settings WHERE key = ?', [lockoutKey(poolId, address)]);
+	}
+
+	/**
+	 * Deletes lockout rows nobody has touched for the retention window. Unknown addresses get a row
+	 * too (no account oracle), and only a successful sign-in clears one, so without this sweep
+	 * random addresses would grow the settings table forever. Returns the number removed.
+	 */
+	pruneLockouts(): number {
+		const cutoff = this.ctx.now() - USER_POOL_LOCKOUT_RETENTION_MS;
+		const result = this.ctx.sqlite.run(
+			"DELETE FROM settings WHERE key GLOB 'user_pool.*.lockout.*' AND updated_at < ?",
+			[cutoff]
+		);
+		return Number(result.changes);
 	}
 
 	/**

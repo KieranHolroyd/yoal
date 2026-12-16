@@ -10,6 +10,7 @@ import { createCore, type Core } from './index.ts';
 import { LocalObjectStore } from './object-store.ts';
 import { buildPrincipal } from './orgs.ts';
 import {
+	USER_POOL_LOCKOUT_RETENTION_MS,
 	USER_POOL_LOCKOUT_THRESHOLD,
 	USER_POOL_OTP_MAX_ATTEMPTS,
 	setUserPoolBreachCheckFetch,
@@ -174,6 +175,25 @@ describe('password lockout', () => {
 		await expect(
 			core.userPoolEngine.signIn(pool.id, 'nobody@example.com', 'wrong password')
 		).rejects.toBeInstanceOf(RateLimitError);
+	});
+
+	test('the maintenance prune deletes lockout rows that have been idle past the retention window', async () => {
+		const pool = await createPool();
+		await expect(
+			core.userPoolEngine.signIn(pool.id, 'drifter@example.com', 'wrong password')
+		).rejects.toBeInstanceOf(UnauthorizedError);
+		now += USER_POOL_LOCKOUT_RETENTION_MS + 1;
+		await expect(
+			core.userPoolEngine.signIn(pool.id, 'fresh@example.com', 'wrong password')
+		).rejects.toBeInstanceOf(UnauthorizedError);
+		const lockoutRows = () =>
+			opened.sqlite
+				.query<{ key: string }, []>("SELECT key FROM settings WHERE key GLOB 'user_pool.*.lockout.*'")
+				.all();
+		expect(lockoutRows()).toHaveLength(2);
+
+		expect(core.userPoolEngine.pruneLockouts()).toBe(1);
+		expect(lockoutRows()).toHaveLength(1);
 	});
 });
 
