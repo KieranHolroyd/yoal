@@ -214,6 +214,20 @@ duplicated.
   `pendingRestoreId`; the node streams the artifact into `pg_restore --clean --if-exists
   --no-owner --exit-on-error` and runs `SELECT 1` before reporting success. Only then is the
   backup marked verified (`verified_at`, `restored_database_id`) and scheduled backups resume.
+- **Scheduled restore checks (D414).** A backup only counts once it has been restored. Every
+  `verify_interval_days` (default 7, 0 turns it off, set in the backup policy) the maintenance
+  sweep restores the newest good backup into a scratch database (`<name>-verify-<id>`, the
+  source's storage size, the engine's smallest memory, same placement rules as any restore, never
+  attached and never backed up), waits for the restore to report `ok`, the copy to run and the
+  agent's table sample (the sanity query) to answer, then deletes and purges the copy. A pass sets
+  the source's `last_verified_at`; a failure (restore error, no tables when the source has some,
+  no answer within 2 hours) records the error and publishes a `backup.failed` notification to
+  people who can read the database. A run that cannot start (no node fits, no good backup)
+  records `skipped` and retries a day later. At most two checks run at once across the platform,
+  and the first run lands at a stable random point inside the interval so databases do not all
+  check together. The system principal `system:backup-verify` (database read, create and delete)
+  does the work, and the audit log records `database.backup-verify-*`. **Check restore** on the
+  Backups tab runs one now. The databases list and header show "verified N days ago".
 - Retention deletes expired artifacts and their objects, but never a pinned backup or the newest
   good backup. `yoal db backups|backup|restore-backup|backup-policy` and the dashboard Backups panel
   expose the same service methods as REST/MCP.

@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, isNotNull, isNull, lte } from 'drizzle-orm';
 import {
 	databaseAttachments,
 	databaseBackups,
+	studioSavedQueries,
 	databasePitr,
 	databasePitrTasks,
 	databaseCredentials,
@@ -3513,6 +3514,7 @@ export class DatabaseService {
 				this.ctx.db.delete(databaseAttachments).where(eq(databaseAttachments.databaseId, id)).run();
 				this.ctx.db.delete(databaseRotations).where(eq(databaseRotations.databaseId, id)).run();
 				this.ctx.db.delete(databaseBackups).where(eq(databaseBackups.databaseId, id)).run();
+				this.ctx.db.delete(studioSavedQueries).where(eq(studioSavedQueries.databaseId, id)).run();
 				this.ctx.db.delete(databases).where(eq(databases.id, id)).run();
 			})();
 			// Its replicas have nothing left to follow; their nodes purge them next (C7).
