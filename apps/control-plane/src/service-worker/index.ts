@@ -1,7 +1,13 @@
 /**
  * The dashboard's service worker: it makes the dashboard installable as an app and shows Web Push
- * alerts (D108). It deliberately has no `fetch` handler and caches nothing, so the dashboard is
- * never served stale after an update.
+ * alerts (D108). It caches nothing the dashboard is built from, so the dashboard is never served
+ * stale after an update.
+ *
+ * Its one cached file is a static offline page (D367). The `fetch` handler answers only page
+ * navigations, always goes to the network first, and uses that page only when the network fails:
+ * every other request (scripts, data, API calls, uploads) gets no `respondWith` and goes to the
+ * network exactly as if there were no service worker. A navigation the server answers, an error
+ * page included, is passed through untouched.
  *
  * Payload (packages/core/src/web-push.ts `PushPayload`): { title, body, tag?, url?, severity?, timestamp? }.
  */
@@ -16,12 +22,50 @@ interface Payload {
 	timestamp?: number;
 }
 
-self.addEventListener('install', () => {
-	void self.skipWaiting();
+/** Bump to drop the old copy when `static/offline.html` changes. */
+const OFFLINE_CACHE = 'yoal-offline-1';
+const OFFLINE_PAGE = '/offline.html';
+
+self.addEventListener('install', (event) => {
+	event.waitUntil(
+		(async () => {
+			const cache = await self.caches.open(OFFLINE_CACHE);
+			// Straight from the server, not the HTTP cache: an older copy may be sitting there.
+			await cache.add(new Request(OFFLINE_PAGE, { cache: 'reload' }));
+			await self.skipWaiting();
+		})()
+	);
 });
 
 self.addEventListener('activate', (event) => {
-	event.waitUntil(self.clients.claim());
+	event.waitUntil(
+		(async () => {
+			for (const name of await self.caches.keys())
+				if (name.startsWith('yoal-offline-') && name !== OFFLINE_CACHE)
+					await self.caches.delete(name);
+			// The handler below would otherwise hold every navigation until the worker has started.
+			await self.registration.navigationPreload?.enable().catch(() => undefined);
+			await self.clients.claim();
+		})()
+	);
+});
+
+self.addEventListener('fetch', (event) => {
+	// Everything but a page navigation is left to the browser: no `respondWith`, no cache.
+	if (event.request.mode !== 'navigate' || event.request.method !== 'GET') return;
+	event.respondWith(
+		(async () => {
+			try {
+				const preloaded = (await event.preloadResponse) as Response | undefined;
+				return preloaded ?? (await fetch(event.request));
+			} catch {
+				// The network failed (offline, DNS, connection refused), not the server: an HTTP error
+				// is a response and is returned above.
+				const offline = await self.caches.match(OFFLINE_PAGE, { cacheName: OFFLINE_CACHE });
+				return offline ?? Response.error();
+			}
+		})()
+	);
 });
 
 self.addEventListener('push', (event) => {
