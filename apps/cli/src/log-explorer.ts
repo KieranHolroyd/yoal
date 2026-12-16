@@ -224,7 +224,8 @@ export function parseTimeArg(value: string, now: number, flag: string): number {
 	if (text === 'now') return now;
 	const duration = parseDuration(text);
 	if (duration !== null) return now - duration;
-	if (/^\d{10,15}$/.test(text)) return Number(text);
+	if (/^\d{10}$/.test(text)) return Number(text) * 1_000;
+	if (/^\d{11,15}$/.test(text)) return Number(text);
 	const parsed = Date.parse(text);
 	if (!Number.isNaN(parsed)) return parsed;
 	throw new UsageError(`${flag} takes a duration (15m, 1h, 7d), "now", epoch ms or an ISO time; got "${value}".`);
