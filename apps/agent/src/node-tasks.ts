@@ -125,6 +125,8 @@ export class NodeTaskRunner {
 	private readonly connectDatabase: CallConnector | undefined;
 	private readonly maxInFlight: number;
 	private readonly brokers = new Map<string, BrokerHandle>();
+	/** Broker connections being opened now, by broker id, so concurrent tasks share one connect. */
+	private readonly opening = new Map<string, { activationVersion: string; connection: Promise<NatsConnection> }>();
 	private readonly handlers: Handlers;
 	/** Tasks running now, by id; each settles itself and reports its own result. */
 	private readonly inFlight = new Map<string, Promise<void>>();
@@ -455,14 +457,34 @@ export class NodeTaskRunner {
 	private async connectionFor(broker: WorkloadDesired, signal: AbortSignal): Promise<NatsConnection> {
 		const cached = this.brokers.get(broker.id);
 		if (cached && cached.activationVersion === broker.activationVersion) return cached.connection;
+		// Tasks run side by side (D288): share one in-flight open per broker instead of connecting twice.
+		const pending = this.opening.get(broker.id);
+		if (pending && pending.activationVersion === broker.activationVersion) return pending.connection;
 		this.drop(broker.id);
+		const opening = { activationVersion: broker.activationVersion, connection: this.openBroker(broker, signal) };
+		this.opening.set(broker.id, opening);
+		try {
+			const opened = await opening.connection;
+			// Another open for a newer activation may have stored its handle meanwhile; keep that one.
+			const stored = this.brokers.get(broker.id);
+			if (stored && stored.activationVersion === broker.activationVersion) {
+				void Promise.resolve().then(() => opened.close()).catch(() => undefined);
+				return stored.connection;
+			}
+			this.drop(broker.id);
+			this.brokers.set(broker.id, { activationVersion: broker.activationVersion, connection: opened });
+			return opened;
+		} finally {
+			if (this.opening.get(broker.id) === opening) this.opening.delete(broker.id);
+		}
+	}
+
+	private async openBroker(broker: WorkloadDesired, signal: AbortSignal): Promise<NatsConnection> {
 		const activation = await this.fetchActivation(broker.id, signal);
 		const user = activation.env.YOAL_BROKER_USER;
 		const pass = activation.env.YOAL_BROKER_PASSWORD;
 		if (!user || !pass) throw new Error(`Broker ${broker.id} has no credentials in its activation`);
-		const connection = await this.connect({ host: '127.0.0.1', port: broker.port, user, pass, name: 'yoal-tasks' });
-		this.brokers.set(broker.id, { activationVersion: broker.activationVersion, connection });
-		return connection;
+		return this.connect({ host: '127.0.0.1', port: broker.port, user, pass, name: 'yoal-tasks' });
 	}
 
 	private drop(brokerId: string): void {
