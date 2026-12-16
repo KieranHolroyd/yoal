@@ -164,6 +164,9 @@ describe('CacheObject cf.cacheKey namespacing', () => {
 		const overrideHit = await cache.fetch(withCacheKey(URL_ONE, 'named:app:' + URL_ONE));
 		expect(overrideHit.headers.get('CF-Cache-Status')).toBe('HIT');
 		expect(await overrideHit.text()).toBe('default-only');
+	});
+});
+
 describe('CacheObject conditional requests', () => {
 	test('If-None-Match matches an ETag that contains a comma', async () => {
 		const { cache } = harness();

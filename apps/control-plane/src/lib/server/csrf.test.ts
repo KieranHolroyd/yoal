@@ -29,6 +29,8 @@ describe('checkCsrf', () => {
 
 	test('edge service-token touch accepts the agent POST with no Origin', () => {
 		expect(checkCsrf(...req('POST', '/api/v1/access/service-tokens/touch'), ORIGIN).ok).toBe(true);
+	});
+
 	test('STS token exchange accepts non-browser callers without Origin', () => {
 		expect(checkCsrf(...req('POST', '/api/iam/token'), ORIGIN).ok).toBe(true);
 	});
@@ -48,6 +50,8 @@ describe('checkCsrf', () => {
 	test('SAML exemption does not cover the session-authenticated SP-initiated logout or siblings', () => {
 		expect(checkCsrf(...req('POST', '/api/auth/sso/saml2/logout/prov-1', { origin: 'https://evil.example' }), ORIGIN).ok).toBe(false);
 		expect(checkCsrf(...req('POST', '/api/auth/sso/saml2/spx/acs/prov-1', { origin: 'https://evil.example' }), ORIGIN).ok).toBe(false);
+	});
+
 	test('kubernetes log shipper POSTs carry only a bearer token, so they pass without Origin', () => {
 		const headers = { authorization: 'Bearer ingest-token', 'content-type': 'application/x-ndjson' };
 		expect(checkCsrf(...req('POST', '/api/v1/kubernetes-ingest/cluster-1', headers), ORIGIN).ok).toBe(true);

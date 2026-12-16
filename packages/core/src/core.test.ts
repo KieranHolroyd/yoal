@@ -150,6 +150,8 @@ describe('site access tokens and share-link sessions', () => {
 		expect(core.access.shareAccess(raw, { ...visitor, email: 'alice@example.com' }).token).toEqual(expect.any(String));
 		expect(core.access.shareAccess(raw, { ...visitor, email: 'ALICE@example.com' }).token).toEqual(expect.any(String));
 		expect(() => core.access.shareAccess(raw, { ...visitor, email: 'bob@example.com' })).toThrow(/restricted to specific email/);
+	});
+
 	test('revoking an already-revoked link keeps its original revoked_at', async () => {
 		const project = core.projects.requireRow(principal, 'blog');
 		const link = await core.access.createShareLink(principal, project, { neverExpires: true });

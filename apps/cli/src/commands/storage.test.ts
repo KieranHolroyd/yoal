@@ -116,6 +116,9 @@ describe('yoal storage objects rm --prefix', () => {
 		expect(result.code).toBe(3);
 		expect(result.stdout).toContain('Deleted 1 object.');
 		expect(result.stderr).toContain('logs/b.txt: permission denied');
+	});
+});
+
 describe('parseExpiry', () => {
 	const now = Date.parse('2026-12-16T10:00:00Z');
 
