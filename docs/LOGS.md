@@ -284,7 +284,9 @@ with the sampled-out count as `dropped`, and a host no project serves lands in t
 sentinel org. Only a node that serves the host may post its lines: a node in the ingress set (every site), or a
 worker holding the project's workload, spread copy or mid-move copy, or the project pinned to it, the same rule the
 desired state uses for routes. Any other node gets a 403 and nothing is stored or counted. Aggregates are still
-computed from 100% of lines, so traffic charts stay exact.
+computed from 100% of lines, so traffic charts stay exact. Without ClickHouse the traffic views fall back to
+these records, scaling sampled 2xx/3xx lines by `1 / edgeSampleRate`, and say the figures are estimates (D438,
+[DESIGN.md](./DESIGN.md) §8).
 
 **OTLP logs (D249).** The agent listens on loopback (`127.0.0.1:8085`, the same listener as the `/tail` sink) for
 OTLP/HTTP logs in JSON (gzip accepted). Protobuf is a 415 until spike S4. Process, container and compose apps get

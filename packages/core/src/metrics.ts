@@ -1,9 +1,10 @@
 import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import { deployments, nodes, projects, releases } from '@yoal/db';
-import { resolveHaPlanes, type AgentPlaneReport, type Principal, type TelemetrySpoolGap } from '@yoal/contracts';
+import { DEFAULT_LOG_EDGE_SAMPLE_RATE, resolveHaPlanes, type AgentPlaneReport, type Principal, type TelemetrySpoolGap } from '@yoal/contracts';
 import type { CoreContext } from './context.ts';
 import { ValidationError } from './errors.ts';
 import { parseJson } from './util.ts';
+import { trafficFromAccessLogs } from './traffic-from-logs.ts';
 import {
 	TELEMETRY_NOT_INSTALLED,
 	emptyTrafficReport,
@@ -40,6 +41,11 @@ export interface TrafficView {
 	reason?: string;
 	/** False when the optional telemetry store is not installed (a normal state, D101). */
 	installed?: boolean;
+	/**
+	 * Set when the report was estimated from sampled edge access lines because telemetry is not
+	 * available (D438). `reason` and `installed` still say why.
+	 */
+	estimated?: { source: 'access-logs'; lines: number; truncated: boolean };
 }
 
 function unavailableReason(telemetry: { error: Error | null } | undefined): string {
@@ -105,7 +111,7 @@ export class MetricsService {
 		this.ctx.iam.require(principal, 'project:read', { type: 'project', id: project.id });
 		const telemetry = this.ctx.telemetry;
 		if (!telemetry || !(await telemetry.ready())) {
-			return { permitted: true, available: false, report: emptyTrafficReport(), reason: unavailableReason(telemetry), installed: telemetry?.installed ?? false };
+			return this.#fromAccessLogs(telemetry, project.orgId, { projectIds: [project.id] }, window);
 		}
 		const report = await telemetry.report({ ...window, projectId: project.id });
 		return { permitted: true, available: true, report, gaps: this.#gaps(report, window, report.hosts.map((host) => host.key)) };
@@ -138,7 +144,7 @@ export class MetricsService {
 		if (!hosts.includes(host)) throw new ValidationError('That host does not serve this deployment.');
 		const telemetry = this.ctx.telemetry;
 		if (!telemetry || !(await telemetry.ready())) {
-			return { permitted: true, available: false, report: emptyTrafficReport(), reason: unavailableReason(telemetry), installed: telemetry?.installed ?? false };
+			return this.#fromAccessLogs(telemetry, project.orgId, { projectIds: [project.id], host }, window);
 		}
 		const report = await telemetry.report({ ...window, host });
 		return { permitted: true, available: true, report, gaps: this.#gaps(report, window, [host]) };
@@ -157,13 +163,13 @@ export class MetricsService {
 			return { permitted: false, available: false, report: emptyTrafficReport() };
 		}
 		const telemetry = this.ctx.telemetry;
-		if (!telemetry || !(await telemetry.ready())) {
-			return { permitted: true, available: false, report: emptyTrafficReport(), reason: unavailableReason(telemetry), installed: telemetry?.installed ?? false };
-		}
 		const projectIds = this.ctx.projects
 			.list(principal, { includeDeleted: true })
 			.map((project) => project.id)
 			.filter((id) => scope === 'all' || scope.has(id));
+		if (!telemetry || !(await telemetry.ready())) {
+			return this.#fromAccessLogs(telemetry, principal.orgId, { projectIds }, window);
+		}
 		if (projectIds.length === 0) {
 			return { permitted: true, available: true, report: emptyTrafficReport() };
 		}
@@ -174,6 +180,45 @@ export class MetricsService {
 			report,
 			gaps: this.#gaps(report, window, scope === 'all' ? null : report.hosts.map((host) => host.key)),
 		};
+	}
+
+	/**
+	 * Without telemetry, estimate traffic from the edge's sampled access lines (D438). Falls back to
+	 * the plain "telemetry unavailable" payload when there are none, so the dashboard keeps its
+	 * install prompt on a quiet or brand-new install.
+	 */
+	#fromAccessLogs(
+		telemetry: { error: Error | null; installed: boolean } | undefined,
+		orgId: string,
+		target: { projectIds: string[]; host?: string },
+		window: TrafficWindow,
+	): TrafficView {
+		const unavailable: TrafficView = {
+			permitted: true,
+			available: false,
+			report: emptyTrafficReport(),
+			reason: unavailableReason(telemetry),
+			installed: telemetry?.installed ?? false,
+		};
+		try {
+			const estimate = trafficFromAccessLogs(this.ctx.sqlite, { ...target, ...window }, (projectId) => {
+				try {
+					return this.ctx.logSettings?.effective(orgId, projectId).edgeSampleRate ?? DEFAULT_LOG_EDGE_SAMPLE_RATE;
+				} catch {
+					return DEFAULT_LOG_EDGE_SAMPLE_RATE;
+				}
+			});
+			if (estimate.lines === 0) return unavailable;
+			return {
+				...unavailable,
+				available: true,
+				report: estimate.report,
+				estimated: { source: 'access-logs', lines: estimate.lines, truncated: estimate.truncated },
+			};
+		} catch (error) {
+			console.error('[metrics] access-log traffic estimate failed:', (error as Error).message);
+			return unavailable;
+		}
 	}
 
 	/**

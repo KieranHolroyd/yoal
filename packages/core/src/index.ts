@@ -204,6 +204,7 @@ export * from './platform-policies.ts';
 export * from './observability.ts';
 export * from './observability-query.ts';
 export * from './observability-snapshots.ts';
+export * from './traffic-from-logs.ts';
 export * from './observability-sqlite.ts';
 export * from './alerts.ts';
 export * from './clickhouse.ts';

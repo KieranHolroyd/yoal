@@ -462,6 +462,12 @@ domains; `yoal logout --all` removes the file and every profile. `YOAL_URL`, `YO
 - **OTel-conformant.** Agents emit OTLP with semantic conventions (`service.name` = project slug,
   `deployment.id`, `host.name`, `http.*`). Each agent runs an **OTLP/HTTP logs receiver** on loopback for its
   workloads (D249); receiving OTLP metrics and traces is not built. The OTel Collector binary is not run.
+- **Traffic without ClickHouse (D438).** When the telemetry store is not installed or not answering, the
+  project, deployment and fleet traffic views are estimated from the edge's `access` records in `log_records`
+  (docs/LOGS.md §5): a 2xx/3xx line counts `1 / edgeSampleRate` requests (today's effective rate per project),
+  every other line once, and p50/p95 are weighted the same way. At most 200 000 lines are read per view, newest
+  first. Referrers are not in access records. The view carries `estimated: { source: 'access-logs', lines,
+  truncated }` and the dashboard says so; with no access lines it keeps the "telemetry is not installed" state.
 - **The agent sends pre-aggregated 1-minute buckets only.** Raw requests never reach the telemetry store; it stays
   small and its memory bounded.
 - **Tables** (database `yoal`): `traffic_1m/1h`, `db_metrics_1m/1h`, `storage_metrics_1m/1h` (ReplacingMergeTree,

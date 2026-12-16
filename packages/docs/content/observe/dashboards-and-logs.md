@@ -49,7 +49,8 @@ A periodic maintenance job runs every 60 seconds. It rolls minute data up into h
 
 The telemetry store is a small ClickHouse server on the control-plane host. It is off by default because it is the heaviest part of a host: about 240 MB to download, capped at 1 GB of memory, and typically 300 to 800 MB in use. Without it, Yoal runs as normal, with these differences:
 
-- Traffic charts, the database and storage stats tabs and dashboards show that telemetry is not installed. The Overview traffic panel shows the reason instead of data.
+- The traffic views on Overview, a project and a deployment are estimated from the edge's access log lines instead. Successful responses are only sampled at the edge (10% by default, set in log settings), so they are scaled up, and the page says the figures are estimates. Referrers are not shown. A site with no access log lines yet shows that telemetry is not installed.
+- The database and storage stats tabs and the ClickHouse dashboard datasets show that telemetry is not installed.
 - Agents keep working. While the control plane is unreachable, an agent holds up to 5,000 one-minute buckets in memory and then drops the oldest.
 - Deploys, logs, the audit log and every other page are unaffected.
 
