@@ -120,6 +120,29 @@ describe('quiet hours hold email', () => {
 	});
 });
 
+describe('digest topics during quiet hours', () => {
+	test('a digest-only notification held by quiet hours still reaches the daily digest', async () => {
+		clock = Date.parse('2026-12-16T23:00:00Z');
+		notifications.setPreferences(owner, {
+			topics: {},
+			quietHours: { enabled: true, start: '22:00', end: '07:00', timezone: 'UTC' },
+			digest: { enabled: true, hour: 8, timezone: 'UTC' },
+			desktop: true,
+			followOwn: true,
+		});
+		// activity.succeeded is in-app only by default, so it is a digest topic.
+		publish('activity.succeeded', 'Backup finished in quiet hours');
+		await Bun.sleep(10);
+		expect(mail).toHaveLength(0);
+
+		clock = Date.parse('2026-12-17T08:05:00Z');
+		expect((await notifications.digestTick()).digests).toBe(1);
+		expect(mail).toHaveLength(1);
+		expect(mail[0]!.subject).toBe('Yoal digest for 2026-12-17: 1 unread');
+		expect(mail[0]!.text).toContain('Backup finished in quiet hours');
+	});
+});
+
 describe('daily digest', () => {
 	test('topics with no live channel go into one email at the chosen local hour, once a day', async () => {
 		clock = Date.parse('2026-12-14T09:00:00Z');

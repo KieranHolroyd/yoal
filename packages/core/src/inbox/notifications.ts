@@ -539,13 +539,15 @@ export class NotificationService {
 			const preferences = this.preferences(person.userId);
 			const wantsMail = Boolean(email && person.email && topicChannelEnabled(preferences, row.topic, 'email'));
 			// Quiet hours (D437): push is skipped, email is held and sent as one message when they end.
+			const toDigest = Boolean(email && person.email && topicInDigest(preferences, row.topic));
 			if (row.severity !== 'critical' && inQuietHours(preferences, now)) {
 				if (wantsMail) this.#queue(person.userId, row.id, 'quiet');
+				else if (toDigest) this.#queue(person.userId, row.id, 'digest');
 				continue;
 			}
 			if (push && topicChannelEnabled(preferences, row.topic, 'push')) pushTo.push(person.userId);
 			if (wantsMail) mailTo.push(person.email!);
-			else if (email && person.email && topicInDigest(preferences, row.topic)) this.#queue(person.userId, row.id, 'digest');
+			else if (toDigest) this.#queue(person.userId, row.id, 'digest');
 		}
 		const url = row.href ?? '/notifications';
 		const text = row.body ? `${row.title}\n\n${row.body}` : row.title;
