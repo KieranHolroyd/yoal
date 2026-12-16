@@ -13,6 +13,7 @@ import {
 	type EnvScope,
 	type EnvScopeView,
 	environmentCreateSchema,
+	environmentSlugSchema,
 	type EnvironmentCreateInput,
 	type EnvironmentUpdateInput,
 	type EnvironmentView,
@@ -155,8 +156,10 @@ export class EnvironmentService {
 		this.ctx.iam.require(principal, 'project:update', { type: 'project', id: project.id });
 		this.ensureProduction(project);
 		const parsed = environmentCreateSchema.parse(input);
-		const slug = parsed.slug ?? slugify(parsed.name);
-		if (!slug) throw new ValidationError('Environment names need at least one letter or digit.');
+		const derived = parsed.slug ?? slugify(parsed.name);
+		if (!derived) throw new ValidationError('Environment names need at least one letter or digit.');
+		// Derived slugs get the same reserved-name and format checks as an explicit slug (e.g. `S3` → `s3`).
+		const slug = environmentSlugSchema.parse(derived);
 		if (slug === 'production') throw new ConflictError('The production environment is built in.');
 		const clash = this.rows(project.id).find((row) => row.slug === slug);
 		if (clash) throw new ConflictError(`An environment named "${slug}" already exists.`);
