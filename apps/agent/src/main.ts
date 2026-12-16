@@ -462,6 +462,7 @@ class AgentRuntime {
 			helper: this.helper,
 			controlUrl: config.controlUrl,
 			nodeToken: config.nodeToken,
+			statePath: join(config.dataDir, 'workload-log-cursors.json'),
 			intervalMs: config.logDrainIntervalMs,
 			log,
 		});

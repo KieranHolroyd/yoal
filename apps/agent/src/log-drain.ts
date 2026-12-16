@@ -1,3 +1,5 @@
+import { promises as fs } from 'node:fs';
+import { dirname } from 'node:path';
 import {
 	levelForPriority,
 	parseLogLine,
@@ -10,11 +12,16 @@ import type { HelperApi, HelperLogEntry } from './helper-client.ts';
 const DEFAULT_INTERVAL_MS = 2_000;
 const LINES_PER_READ = 200;
 const LINES_PER_POST = 400;
+const STATE_VERSION = 1;
+/** Keep cursors for recently absent workloads (e.g. scaled-to-zero AI servers) without growing unboundedly. */
+const MAX_CURSORS = 512;
 
 export interface LogDrainOptions {
 	helper: HelperApi;
 	controlUrl: string;
 	nodeToken: string;
+	/** Optional JSON file persisting journald cursors across agent restarts. */
+	statePath?: string;
 	intervalMs?: number;
 	log?: (level: 'info' | 'warn' | 'error', message: string) => void;
 	/** Test seam. */
@@ -26,17 +33,19 @@ export interface LogDrainOptions {
  * Runtime log drain (DESIGN §8). The agent does not run as root and never talks to journald
  * directly: it asks the helper for new entries after a cursor and forwards ordered batches to the
  * control plane. Cursors are only advanced after a successful POST, so a flaky link retries
- * instead of losing lines. The cursor map is in memory; a restart re-reads the last page and may
- * duplicate a few lines, which is preferable to a gap.
+ * instead of losing lines. When `statePath` is set, cursors are persisted atomically as an LRU
+ * list so restarts and scaled-to-zero workloads resume after their last shipped line.
  */
 export class WorkloadLogDrain {
 	private readonly cursors = new Map<string, string>();
 	private readonly warned = new Set<string>();
+	private loaded = false;
 	private lastDesiredState: DesiredState | null = null;
 	private cachedDesiredWorkloads: WorkloadDesired[] = [];
 	private readonly helper: HelperApi;
 	private readonly controlUrl: string;
 	private readonly nodeToken: string;
+	private readonly statePath: string | null;
 	private readonly intervalMs: number;
 	private readonly log: NonNullable<LogDrainOptions['log']>;
 	private readonly doFetch: typeof fetch;
@@ -46,10 +55,16 @@ export class WorkloadLogDrain {
 		this.helper = options.helper;
 		this.controlUrl = options.controlUrl.replace(/\/+$/, '');
 		this.nodeToken = options.nodeToken;
+		this.statePath = options.statePath ?? null;
 		this.intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
 		this.log = options.log ?? (() => undefined);
 		this.doFetch = options.fetch ?? fetch;
 		this.doSleep = options.sleep ?? sleep;
+	}
+
+	/** The current cursor for a workload (tests and diagnostics). */
+	cursorFor(workloadId: string): string | null {
+		return this.cursors.get(workloadId) ?? null;
 	}
 
 	async run(
@@ -67,6 +82,7 @@ export class WorkloadLogDrain {
 	/** Drain every workload currently placed on this node. Returns the number of lines stored. */
 	async drain(state: DesiredState | null): Promise<number> {
 		if (!state) return 0;
+		await this.load();
 		let desired: WorkloadDesired[];
 		if (state === this.lastDesiredState) {
 			desired = this.cachedDesiredWorkloads;
@@ -74,18 +90,82 @@ export class WorkloadLogDrain {
 			desired = state.workloads.filter((workload) => workload.status !== 'stopped');
 			this.lastDesiredState = state;
 			this.cachedDesiredWorkloads = desired;
-			if (this.cursors.size > 0) {
-				const ids = new Set(desired.map((workload) => workload.id));
-				for (const id of this.cursors.keys()) if (!ids.has(id)) this.cursors.delete(id);
-			}
 		}
 
 		let stored = 0;
-		for (const workload of desired) stored += await this.drainOne(workload);
+		let dirty = false;
+		try {
+			for (const workload of desired) {
+				const result = await this.drainOne(workload);
+				stored += result.sent;
+				if (result.cursorChanged) dirty = true;
+			}
+		} finally {
+			if (dirty) await this.save();
+		}
 		return stored;
 	}
 
-	private async drainOne(workload: WorkloadDesired): Promise<number> {
+	private setCursor(workloadId: string, cursor: string): boolean {
+		const previous = this.cursors.get(workloadId);
+		if (previous === cursor) return false;
+		// Refresh recency in insertion order and cap total retained cursors.
+		this.cursors.delete(workloadId);
+		this.cursors.set(workloadId, cursor);
+		while (this.cursors.size > MAX_CURSORS) {
+			const oldest = this.cursors.keys().next().value;
+			if (oldest === undefined) break;
+			this.cursors.delete(oldest);
+		}
+		return true;
+	}
+
+	private async load(): Promise<void> {
+		if (this.loaded) return;
+		this.loaded = true;
+		if (!this.statePath) return;
+		try {
+			const parsed = JSON.parse(await fs.readFile(this.statePath, 'utf8')) as {
+				version?: unknown;
+				cursors?: unknown;
+			};
+			if (parsed && parsed.version === STATE_VERSION && Array.isArray(parsed.cursors)) {
+				for (const entry of parsed.cursors) {
+					if (
+						Array.isArray(entry) &&
+						entry.length === 2 &&
+						typeof entry[0] === 'string' &&
+						entry[0].length > 0 &&
+						entry[0].length <= 256 &&
+						typeof entry[1] === 'string' &&
+						entry[1].length > 0 &&
+						entry[1].length <= 512
+					) {
+						this.setCursor(entry[0], entry[1]);
+					}
+				}
+			}
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+				this.log('warn', `Workload log cursors unreadable, starting from the journal tail: ${errorText(error)}`);
+			}
+		}
+	}
+
+	/** Write-then-rename so a crash mid-write never leaves a torn cursor file. */
+	private async save(): Promise<void> {
+		if (!this.statePath) return;
+		await fs.mkdir(dirname(this.statePath), { recursive: true });
+		const temp = `${this.statePath}.${process.pid}.tmp`;
+		const payload = JSON.stringify({
+			version: STATE_VERSION,
+			cursors: Array.from(this.cursors.entries()),
+		});
+		await fs.writeFile(temp, `${payload}\n`, { mode: 0o600 });
+		await fs.rename(temp, this.statePath);
+	}
+
+	private async drainOne(workload: WorkloadDesired): Promise<{ sent: number; cursorChanged: boolean }> {
 		const cursor = this.cursors.get(workload.id);
 		let result;
 		try {
@@ -102,12 +182,12 @@ export class WorkloadLogDrain {
 					`Could not read logs for ${workload.projectSlug}: ${errorText(error)}`,
 				);
 			}
-			return 0;
+			return { sent: 0, cursorChanged: false };
 		}
 		this.warned.delete(workload.id);
 		if (result.entries.length === 0) {
-			if (result.nextCursor) this.cursors.set(workload.id, result.nextCursor);
-			return 0;
+			const cursorChanged = result.nextCursor ? this.setCursor(workload.id, result.nextCursor) : false;
+			return { sent: 0, cursorChanged };
 		}
 
 		// Stack traces and other multi-line output become one record (docs/LOGS.md §4.3 step 1).
@@ -135,8 +215,8 @@ export class WorkloadLogDrain {
 			await this.post(batch);
 			sent += batch.lines.length;
 		}
-		if (result.nextCursor) this.cursors.set(workload.id, result.nextCursor);
-		return sent;
+		const cursorChanged = result.nextCursor ? this.setCursor(workload.id, result.nextCursor) : false;
+		return { sent, cursorChanged };
 	}
 
 	private async post(batch: RuntimeLogBatch): Promise<void> {

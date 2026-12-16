@@ -383,8 +383,11 @@ export async function runDataplaneProcess(): Promise<void> {
 	const shutdown = () => {
 		void runtime.stop().finally(() => resolveStop?.());
 	};
-	process.on('SIGTERM', shutdown);
-	process.on('SIGINT', shutdown);
+	const signals = process as unknown as {
+		once(event: 'SIGTERM' | 'SIGINT', listener: () => void): void;
+	};
+	signals.once('SIGTERM', shutdown);
+	signals.once('SIGINT', shutdown);
 
 	await runtime.start();
 	await stopped;
