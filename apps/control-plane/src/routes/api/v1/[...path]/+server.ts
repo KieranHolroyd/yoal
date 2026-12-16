@@ -192,7 +192,9 @@ const api: RequestHandler = async (event) => {
 				// `?cursor=` (opaque, D341) continues in the direction the previous page read: older
 				// from a newest page, newer from an `after` tail. `after` keeps working as before.
 				const position = logPosition(params.get('cursor'));
-				const afterRaw = position?.direction === 'newer' ? position.seq : Number(params.get('after') ?? '');
+				// A missing or empty `after` is "no tail", not 0: Number('') is 0 and would read the log from the start.
+				const afterParam = params.get('after')?.trim() ?? '';
+				const afterRaw = position?.direction === 'newer' ? position.seq : afterParam ? Number(afterParam) : Number.NaN;
 				const limitRaw = Number(params.get('limit') ?? '');
 				const source = params.get('source');
 				const level = params.get('level');
