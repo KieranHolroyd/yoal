@@ -844,8 +844,25 @@ writes need a platform administrator **session** (D129), and platform guardrail 
 
 "Please verify it's you" before a sensitive action ([STEP-UP.md](./STEP-UP.md); D186). These are
 Better Auth endpoints under `/api/auth`, not `/api/v1`, and need the dashboard session cookie. A
-guarded action answers `403 { error: "step_up_required", permission, level }`; the client opens the
-dialog and retries the original request once. Enforcement is off unless `YOAL_STEP_UP=1`.
+guarded action answers `403 { error: "step_up_required", permission, level, verifyAgain: true, hint }`;
+the client opens the dialog and retries the original request once. Enforcement is on by default;
+`YOAL_STEP_UP=0` turns it off (D481). With it on, an API key or MCP token calling a permission
+the catalog marks session-only gets `403 forbidden` with `reason: "session-only"`,
+`sessionOnly: true` and a hint to use the dashboard.
+
+### Forbidden responses
+
+Every IAM 403 keeps `error` and `message` and adds what the caller needs to fix it (D480):
+
+| Field | Meaning |
+|---|---|
+| `label` | The permission in words, e.g. "read secret values" |
+| `grantedBy` | Built-in roles that include it, narrowest first |
+| `role` | The caller's role in the org, when known |
+| `reason` | `guardrail`, `restricted` (a token narrower than its owner), `step-up`, `session-only`, or a sentence |
+| `hint` | One sentence to show the person |
+| `verifyAgain` / `sessionOnly` | Set for step-up and session-only refusals |
+| `requestAccess` | `{ roleId, scope, durationSeconds, reason }`, a ready body for `POST /iam/access-requests`, when a narrower built-in role would allow it and no guardrail blocks it |
 
 | Method | Path | Notes |
 |---|---|---|

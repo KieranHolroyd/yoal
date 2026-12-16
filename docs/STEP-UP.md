@@ -1,6 +1,6 @@
 # Step-up verification ("Please verify it's you")
 
-Status: **Agreed and built (2026-11-09) → D186.** Enforcement ships behind `YOAL_STEP_UP=1`; the
+Status: **Agreed and built (2026-11-09) → D186; on by default since D481** (`YOAL_STEP_UP=0` turns it off). The
 policy, plugin, API error mapping and VerifyDialog are in `apps/control-plane/src/lib/server/step-up/`
 and the catalog. Remaining work is listed in [IAM.md](./IAM.md) §13.
 
@@ -176,13 +176,25 @@ API keys, CLI tokens and MCP tokens can't show a dialog, so:
 - `tokens: deny`: session only, the same idea as `canAdministerPlatform` today. Account security,
   minting new access, members, live shells.
 
+With step-up enforcement on (the default, D481), `iam.require` applies this rule for API keys
+and MCP tokens: a permission whose rule is `deny` or `session-only` answers `403 forbidden` with
+`reason: "session-only"`, `sessionOnly: true` and the hint "Sign in to the dashboard to …",
+because a token cannot prove someone is present. MCP confirmed writes (`mcpConfirmedWrites`) are
+the exception: the human confirms the exact call in the client. Service accounts, workloads and
+jobs never reach this rule; their roles are already narrow.
+
 External MCP clients follow the token rules. The in-dashboard assistant runs as the user's session,
 so it gets the dialog.
 
 ## 8. Dev and tests
 
-- `YOAL_STEP_UP=0|1`, defaulting to off in dev password-login mode the way `YOAL_OWNER_2FA` does,
-  so headless e2e keeps working. One e2e suite turns it on.
+- `YOAL_STEP_UP=0|1`. Unset means **on**, except with `YOAL_DEV_PASSWORD_LOGIN=1` (dev
+  password-login mode, the way `YOAL_OWNER_2FA` does) and under `NODE_ENV=test`, so headless e2e
+  keeps working. One e2e suite turns it on. Settings → Environment → Switches shows it as on
+  unless the env file says `0`.
+- The dialog opens for `fetch` callers (via `runAction`/the query helpers) and for SvelteKit form
+  actions: a form that fails with `step_up_required` opens it, and after verifying the person
+  submits the form again.
 - Unit tests: `chooseMethods` (every enrolment combination, and no downgrade), freshness (window
   edge, class upgrade and downgrade, clearing events), the registry vs. token rules, email-code
   attempt and resend limits, TOTP replay.

@@ -99,7 +99,7 @@ A share link gives one person temporary access to a protected site without an ac
 In the dashboard, open **Projects → my-site** and choose **Create share link**. You can also choose **Share this deployment** from a deployment's menu to pin the link to that deployment. The dialog offers these fields:
 
 - **Deployment**: the production site (the default) or a specific deployment.
-- **Expires**: an optional date and time. It must be in the future.
+- **Expires**: in 1, 7 (the default) or 30 days, on a date you pick, or **Never**.
 - **Max visits**: an optional cap on redemptions.
 - **Note**: an optional internal note of up to 500 characters, shown only to your organisation.
 
@@ -110,7 +110,8 @@ The REST API and MCP accept more options than the dashboard. These are the field
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `deploymentId` | string | Production | Pins the link to one deployment of this project. Omit it to follow the production site at the time of each visit. |
-| `expiresAt` | ISO 8601 datetime | None | After this time, no new visits are accepted. |
+| `expiresAt` | ISO 8601 datetime | 7 days from now | After this time, no new visits are accepted. |
+| `neverExpires` | boolean | `false` | Set to `true`, without `expiresAt`, for a link that never expires. |
 | `maxRedemptions` | positive integer | Unlimited | Total number of visits that start a session. Returning visitors use up this count too. |
 | `maxVisitors` | positive integer | Unlimited | Number of distinct visitors. A visitor is identified by IP address and browser user agent. |
 | `sessionTtlSeconds` | integer, 1 to 2,592,000 | 3600 | How long each session started by the link lasts. The maximum is 30 days. |
