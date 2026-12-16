@@ -1,14 +1,12 @@
 import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
-import { deploymentCanaries, deployments, nodes, projects, releases, workloadReplicas, workloads } from '@yoal/db';
+import { deployments, nodes, projects, releases, workloadReplicas, workloads } from '@yoal/db';
 import {
 	RUN_LEASES_CAPABILITY,
 	resolvedSpread,
 	DEFAULT_REGION,
-	ENDPOINTS_GATEWAY_CAPABILITY,
 	orgNetworkName,
 	parseWorkloadReplicaId,
 	idleStopApplies,
-	functionIsPython,
 	STORAGE_STS_CAPABILITY,
 	WORKLOAD_IDENTITY_AUDIENCE,
 	WORKLOAD_IDENTITY_CAPABILITY,
@@ -17,13 +15,9 @@ import {
 	WORKLOAD_IDENTITY_URL_ENV,
 	workloadIdentityUrl,
 	workloadReplicaId,
-	workloadSpecSchema,
-	workloadVariablesSchema,
-	type CanarySample,
 	type ImagePrePull,
 	type UpstreamCounter,
 	type ScalingMode,
-	type ComposeSpec,
 	type GithubRunnerPoolView,
 	type NodeCapacityView,
 	type CapacityOverviewView,
@@ -36,76 +30,48 @@ import {
 	type WorkloadStatus,
 	type WorkloadVariables,
 	type WorkloadView,
-	type WorkloadReplica,
 	type EnvScope,
 } from '@yoal/contracts';
 import { featureEnabled } from './config.ts';
-import { assertReleasePhaseSpec } from './release-phase-gate.ts';
-import { judgeCanary } from './canary-judge.ts';
 import type { CoreContext } from './context.ts';
-import { ConflictError, CoreError, NotFoundError, ValidationError } from './errors.ts';
+import { CoreError, NotFoundError, ValidationError } from './errors.ts';
 import { resolvePlacement, schedulingBlocker, type PlacementCandidate } from './placement.ts';
-import { appSpecPortProblem, laterPortProblem, nodeAppPortClaims, nodePortConflict } from './host-ports.ts';
 import { planReplicas } from './replicas.ts';
 import type { BalanceNode, BalanceUnit } from './rebalance.ts';
 import { effectiveRuntime } from './runtime-tier.ts';
 import { workloadGetsIdentity } from './iam/workload-identity.ts';
-import { parseJson, newId } from './util.ts';
 import type { ProjectRow } from './projects.ts';
 import { PlacementRefusalLog } from './placement-refusals.ts';
 import {
 	ACTIVE_STATUSES,
 	RUN_LEASE_MARGIN_SECONDS,
 	type WorkloadRow,
-	type ReplicaRow,
 	type ReplicaCopy,
 	type MoveReason,
 	type ResolvedWorkload,
 } from './workloads/types.ts';
-import {
-	reservedMemoryMb,
-	aggregateReplicaReports,
-	upstreamFor,
-	primaryComposeRoute,
-	composeMemoryMb,
-	composeCpus,
-	activationVersion,
-	desiredImage,
-	withEngineCommand,
-	storedWorkloadRuntime,
-	placementSpecFor,
-} from './workloads/pure.ts';
+import { reservedMemoryMb, upstreamFor, activationVersion, desiredImage, placementSpecFor } from './workloads/pure.ts';
+import type { UpstreamCounterWindow } from './workloads/rollouts.ts';
 import {
 	attachmentNode,
 	hasAttachments,
 	gatewayCrossNode as canGatewayCrossNode,
 	attachmentsVersion,
 } from './workloads/attachments.ts';
-import {
-	copyCandidates,
-	copyCandidateSet,
-	scalingMode,
-	effectiveSpread,
-	replicaCandidates,
-	withPortConflicts,
-} from './workloads/candidates.ts';
+import { copyCandidates, scalingMode, effectiveSpread, replicaCandidates } from './workloads/candidates.ts';
 import { capacity, capacityInternal, capacityOverview, candidates as nodeCandidates } from './workloads/capacity.ts';
+import { setSpec, setVariables, refreshLiveEnv, remove } from './workloads/configure.ts';
 import {
-	writeCopies,
 	copyPlacements,
 	copyRelease,
 	reconcileEndpoints,
 	awaitingRelease as isAwaitingRelease,
 } from './workloads/copies.ts';
-import {
-	nodeName,
-	nodeHasCapability,
-	edgeNodeId,
-	nearNodeIds,
-	assertFunctionTarget,
-	assertNodeEngineTarget,
-	canHost,
-} from './workloads/nodes.ts';
+import { plan, syncDeployment, record } from './workloads/deploy.ts';
+import { applyHeartbeat } from './workloads/heartbeat.ts';
+import { nodeHasCapability, edgeNodeId, nearNodeIds, canHost } from './workloads/nodes.ts';
+import { recordUpstreamCounters, rolloutTick, resumeRollout } from './workloads/rollouts.ts';
+import { scaleCopies, scaleCapacity } from './workloads/scaling.ts';
 import {
 	projectSpec,
 	defaultSpec,
@@ -113,7 +79,6 @@ import {
 	withEnvScope,
 	liveEnvScope,
 	assertEnvResolvable,
-	assertRunnerResolvable,
 	runnerPool,
 	view,
 	requireProject,
@@ -134,23 +99,6 @@ export {
 } from './workloads/pure.ts';
 
 /**
- * How long the edge's per-upstream counter windows are kept in memory for a canary judge. A soak is
- * at most an hour (`rolloutSpecSchema`), and the judge only reads a window that begins at the
- * canary's settle time; the control plane losing a window makes it wait for the next heartbeat.
- */
-const UPSTREAM_COUNTER_RETENTION_MS = 2 * 60 * 60 * 1000;
-/** Most windows kept across all projects, so a large fleet cannot grow this without bound. */
-const UPSTREAM_COUNTER_LIMIT = 20_000;
-
-/**
- * Loopback ports Yoal assigns to compose services (Caddy dials one per exposed service). The
- * range is deliberately above the managed-service ranges so a stack never steals a database,
- * broker or storage port. Ports are stable for a service until the stack changes.
- */
-const COMPOSE_PORT_MIN = 30_000;
-const COMPOSE_PORT_MAX = 39_999;
-
-/**
  * Tier 2/3 runtime state (DESIGN §3.4). Placement is resolved once per deploy, admission is
  * checked against the target node's `yoal-workloads.slice` budget, and the agent receives only
  * public spec fields plus secret *references*. Values are fetched at activation time.
@@ -162,7 +110,7 @@ export class WorkloadService {
 	 * runs, a lost window makes the judge wait for the next heartbeat, and the counters never
 	 * leave the control plane (H28: the canary does not depend on ClickHouse).
 	 */
-	private readonly upstreamCounters: Array<UpstreamCounter & { nodeId: string }> = [];
+	private readonly upstreamCounters: UpstreamCounterWindow[] = [];
 
 	/**
 	 * Recent placement refusals for the Capacity page (D473). In memory, like the counters above:
@@ -193,300 +141,12 @@ export class WorkloadService {
 		/** D384: whose variable overrides the deployment gets; absent = the base (production). */
 		options: { envScope?: EnvScope } = {},
 	): ResolvedWorkload {
-		this.ctx.iam.require(principal, 'deployment:create', { type: 'project', id: project.id });
-		const runtime = effectiveRuntime(project);
-		let spec = withEngineCommand(
-			workloadSpecSchema.parse({
-				...(projectSpec(this.ctx, project) ?? defaultSpec(this.ctx, project)),
-				...input,
-				runtime: runtime === 'static' ? (input?.runtime ?? 'process') : runtime,
-			}),
-		);
-		if (options.envScope) spec = withEnvScope(this.ctx, project, spec, options.envScope);
-		if (runtime === 'static')
-			throw new ValidationError(
-				`Project "${project.slug}" is static. Create it with runtime "process", "container", "function" or "compose" to run a workload.`,
-			);
-		if (runtime === 'function' && !featureEnabled(this.ctx.config, 'FUNCTIONS'))
-			throw new ValidationError('Functions are not enabled on this platform (YOAL_FEATURE_FUNCTIONS).');
-		if (input) assertReleasePhaseSpec(this.ctx.config, input, projectSpec(this.ctx, project));
-		if (runtime === 'compose') {
-			if (!featureEnabled(this.ctx.config, 'COMPOSE'))
-				throw new ValidationError('Compose stacks are not enabled on this platform (YOAL_FEATURE_COMPOSE).');
-			if (!spec.compose) throw new ValidationError('A compose project needs a parsed compose spec.');
-			// Admission is the whole stack: every service reserves its own memory and CPU share.
-			spec = {
-				...spec,
-				memoryMb: composeMemoryMb(spec.compose),
-				cpus: composeCpus(spec.compose),
-				// Set after placement assigns the loopback ports; a stale stored value is replaced.
-				port: spec.port,
-				healthPath: primaryComposeRoute(spec.compose)?.healthPath ?? '/',
-				// Services are containers; the helper rejects socket activation for a stack.
-				socketActivation: false,
-				// A stack with no exposed port is a worker: no route and no health probe.
-				ingress: spec.compose.routes.length === 0 ? ('none' as const) : ('http' as const),
-			};
-		}
-		// An app never takes a port the platform holds on every node (D225), nor newly one it has
-		// reserved for later (HA-PLAN F2).
-		const reservedPort = appSpecPortProblem(this.ctx, spec) ?? laterPortProblem(this.ctx, project.id, spec);
-		if (reservedPort) throw new ValidationError(reservedPort);
-		if (this.ctx.relocations.isRelocating(project.id))
-			throw new ConflictError(`"${project.slug}" is stopped while it moves to another node with its data. Deploy again once the move finishes.`);
-		if (this.ctx.moves.quiescedProjectIds().has(project.id))
-			throw new ConflictError(
-				`"${project.slug}" is stopped while a database it uses moves to another node. Deploy again once the move finishes.`,
-			);
-		// A project with attached databases or private storage normally runs next to them (D56, S5).
-		// With C2 endpoints enabled, a process app may run elsewhere: the consumer gets a loopback
-		// endpoint and the provider listens on the overlay. H24 extends that to containers when
-		// ENDPOINTS_GATEWAY is on and the node's agent advertises the capability; private storage and
-		// brokers still pin, because they have no gateway endpoint yet.
-		const processCrossNode = featureEnabled(this.ctx.config, 'SERVICE_ENDPOINTS') && runtime === 'process';
-		let gatewayCrossNode = canGatewayCrossNode(this.ctx, project, spec);
-		let crossNode = processCrossNode || gatewayCrossNode;
-		let pinned = crossNode
-			? gatewayCrossNode
-				? (this.ctx.storage.requiredNode(project.id) ?? this.ctx.brokers.requiredNode(project.id))
-				: this.ctx.brokers.requiredNode(project.id)
-			: attachmentNode(this.ctx, project.id);
-		// A node without the capability cannot run a container off its provider's node. Fall back to
-		// today's same-node placement for that node instead of handing it fields it would ignore.
-		if (gatewayCrossNode && pinned && !nodeHasCapability(this.ctx, pinned, ENDPOINTS_GATEWAY_CAPABILITY)) {
-			gatewayCrossNode = false;
-			crossNode = processCrossNode;
-			pinned = attachmentNode(this.ctx, project.id);
-		}
-		if (pinned) {
-			const conflict = crossNode
-				? gatewayCrossNode
-					? (this.ctx.storage.placementConflict(project, pinned) ?? this.ctx.brokers.placementConflict(project, pinned))
-					: this.ctx.brokers.placementConflict(project, pinned)
-				: (this.ctx.databases.placementConflict(project, pinned) ??
-					this.ctx.storage.placementConflict(project, pinned) ??
-					this.ctx.brokers.placementConflict(project, pinned));
-			if (conflict) throw new ValidationError(conflict);
-		}
-		const placementSpec = placementSpecFor(project);
-		const clusterConfig = this.ctx.cluster.get().replicas;
-		const scheduling = this.ctx.cluster.get().scheduling;
-		if (featureEnabled(this.ctx.config, 'MULTI_NODE_REPLICAS') && spec.replicas > clusterConfig.max)
-			throw new ValidationError(`This install allows at most ${clusterConfig.max} replicas per workload.`);
-		// A redeploy must not be refused for the room its own running copies already hold.
-		const existing = this.ctx.db.select().from(workloads).where(eq(workloads.projectId, project.id)).get() ?? null;
-		const { mode, blocker } = scalingMode(this.ctx, project, spec, existing);
-		if (spec.replicas > 1 && mode === 'single')
-			throw new ValidationError(`"${project.slug}" cannot run ${spec.replicas} copies: ${blocker}.`);
-		let replicas: WorkloadReplica[] | undefined;
-		let decision: ReturnType<typeof resolvePlacement>;
-		if (spec.replicas > 1 && (mode === 'spread' || mode === 'stack')) {
-			// Copies that already run keep their node, so a deploy updates a set in place instead of
-			// reshuffling it; only missing copies are placed (SCALING §3).
-			const planned = planReplicas({
-				regions: featureEnabled(this.ctx.config, 'REGIONS'),
-				count: spec.replicas,
-				memoryMb: spec.memoryMb,
-				spread: effectiveSpread(this.ctx, resolvedSpread(spec.placement, placementSpec, clusterConfig.spread)),
-				cpuMillis: Math.round((spec.cpus ?? 1) * 1000),
-				strategy: scheduling.strategy,
-				stack: mode === 'stack',
-				reason: 'deploy',
-				existing: existing ? copyPlacements(this.ctx, existing) : [],
-				...copyCandidateSet(this.ctx, project, spec, existing?.id),
-			});
-			if (!planned.ok) throw new ValidationError(planned.message, planned.refusals);
-			replicas = planned.plan.assignments;
-			decision = { ok: true, nodeId: replicas[0]!.nodeId, mode: 'worker', reason: 'Spread replica placement.' };
-		} else {
-			const baseCandidates = withPortConflicts(this.ctx, nodeCandidates(this.ctx, { excludeWorkloadId: existing?.id }), project.id, spec);
-			let candidates = gatewayCrossNode && !pinned
-				? baseCandidates.filter((candidate) => nodeHasCapability(this.ctx, candidate.id, ENDPOINTS_GATEWAY_CAPABILITY))
-				: baseCandidates;
-			// No node can take the container off its database's node: place it next to the database,
-			// which is exactly today's behaviour and needs no gateway.
-			if (gatewayCrossNode && !pinned && candidates.length === 0) {
-				gatewayCrossNode = false;
-				crossNode = processCrossNode;
-				pinned = attachmentNode(this.ctx, project.id);
-				candidates = baseCandidates;
-			}
-			const request = {
-				runtime,
-				memoryMb: reservedMemoryMb(spec),
-				cpuMillis: (spec.cpus ?? 1) * 1000 * (spec.replicas ?? 1),
-				edgeNodeId: edgeNodeId(this.ctx),
-				candidates,
-				spec: placementSpec,
-				nearNodeIds: placementSpec?.near ? nearNodeIds(this.ctx, placementSpec.near) : undefined,
-				strategy: scheduling.strategy,
-			};
-			// An app placed by `auto` stays on its node while that node can still take it: a redeploy
-			// is not a reason to move, and Rebalance is the tool that is (D214).
-			const stay =
-				!pinned && project.placement === 'auto' && existing?.nodeId && !existing.movingFromNodeId
-					? resolvePlacement({ ...request, requested: existing.nodeId, stayNodeId: existing.nodeId })
-					: null;
-			decision = stay?.ok
-				? { ...stay, reason: 'Auto: staying on its current node.' }
-				: resolvePlacement({ ...request, requested: pinned ?? project.placement });
-			if (!decision.ok) {
-				this.placementRefusals.record({
-					at: this.ctx.now(),
-					kind: 'app',
-					name: project.name,
-					orgId: project.orgId,
-					memoryMb: request.memoryMb,
-					message: decision.message,
-					rejections: decision.rejections,
-				});
-				throw new ValidationError(decision.message, decision.rejections?.length ? decision.rejections : decision.freeByNode);
-			}
-		}
-		// The last word on ports, whichever path chose the node (stay, pinned, spread copies): no two
-		// apps hold one loopback port on a node, or one project's host would reach the other (D225).
-		for (const nodeId of new Set([decision.nodeId, ...(replicas ?? []).map((replica) => replica.nodeId)])) {
-			const conflict = nodePortConflict(this.ctx, project.id, spec, nodeId, nodeName(this.ctx, nodeId));
-			if (conflict) throw new ConflictError(conflict);
-		}
-		if (featureEnabled(this.ctx.config, 'SERVICE_ENDPOINTS')) this.ctx.endpoints.reconcile(project.id, decision.nodeId);
-		if (runtime === 'function') assertFunctionTarget(this.ctx, decision.nodeId, Boolean(spec.function && functionIsPython(spec.function)));
-		if (featureEnabled(this.ctx.config, 'SERVICE_ENDPOINTS'))
-			for (const replica of replicas ?? []) this.ctx.endpoints.reconcile(project.id, replica.nodeId);
-		if (spec.runtime === 'process' && spec.engine === 'node')
-			for (const nodeId of new Set([decision.nodeId, ...(replicas ?? []).map((replica) => replica.nodeId)]))
-				assertNodeEngineTarget(this.ctx, nodeId);
-		if (spec.compose) spec = { ...spec, compose: this.assignComposePorts(project, spec.compose, decision.nodeId) };
-		if (spec.compose) {
-			const primary = primaryComposeRoute(spec.compose);
-			spec = { ...spec, port: primary?.hostPort ?? spec.port, healthPath: primary?.healthPath ?? spec.healthPath };
-		}
-		this.ctx.quota.assertCanAdmitMemory(
-			project.orgId,
-			project.id,
-			Math.max(0, reservedMemoryMb(spec) - (existing?.memoryMb ?? 0)),
-		);
-		assertRunnerResolvable(this.ctx, project, spec);
-		const upstream = upstreamFor(project.id, spec);
-		return {
-			spec,
-			nodeId: decision.nodeId,
-			upstream,
-			activationVersion: activationVersion(spec, attachmentsVersion(this.ctx, project.id, decision.nodeId, spec.runtime, project.orgId, spec)),
-			...(replicas ? { replicas } : {}),
-		};
-	}
-
-	/**
-	 * Give every exposed compose service a stable loopback port on its node. Yoal assigns these
-	 * (never the compose file): a host port is host-global, so two stacks on one node must not
-	 * collide. An existing port is kept when it is still free, which keeps redeploys quiet.
-	 */
-	private assignComposePorts(project: ProjectRow, spec: ComposeSpec, nodeId: string): ComposeSpec {
-		// Every app port on the node counts, copies and process apps included (D225).
-		const used = new Set<number>(nodeAppPortClaims(this.ctx, nodeId, project.id).keys());
-		const next = { ...spec, routes: spec.routes.map((route) => ({ ...route })) };
-		for (const route of next.routes) {
-			let port = route.hostPort;
-			if (!port || used.has(port)) {
-				port = undefined;
-				for (let candidate = COMPOSE_PORT_MIN; candidate <= COMPOSE_PORT_MAX; candidate++)
-					if (!used.has(candidate)) {
-						port = candidate;
-						break;
-					}
-				if (port === undefined) throw new ValidationError('This node has no free ports left for compose services.');
-			}
-			route.hostPort = port;
-			used.add(port);
-		}
-		return next;
+		return plan(this.ctx, this.placementRefusals, principal, project, input, options);
 	}
 
 	/** Persist the project-level spec (validated); placement is still resolved at deploy time. */
 	setSpec(principal: Principal, project: ProjectRow, input: WorkloadSpecInput): WorkloadView | null {
-		this.ctx.iam.require(principal, 'project:update', { type: 'project', id: project.id });
-		const runtime = effectiveRuntime(project);
-		if (runtime === 'static')
-			throw new ValidationError(
-				`Project "${project.slug}" is static. Create it with runtime "process", "container", "function" or "compose" to run a workload.`,
-			);
-		if (runtime === 'compose' && !featureEnabled(this.ctx.config, 'COMPOSE'))
-			throw new ValidationError('Compose stacks are not enabled on this platform (YOAL_FEATURE_COMPOSE).');
-		// The digest is Yoal's to set at deploy time (R1); an input never carries one.
-		const { imageDigest: _ignored, ...specInput } = input as WorkloadSpecInput & { imageDigest?: string };
-		assertReleasePhaseSpec(this.ctx.config, specInput as Partial<WorkloadSpec>, projectSpec(this.ctx, project));
-		let spec = workloadSpecSchema.parse({ ...specInput, runtime });
-		if (spec.compose)
-			spec = {
-				...spec,
-				memoryMb: composeMemoryMb(spec.compose),
-				cpus: composeCpus(spec.compose),
-				socketActivation: false,
-			};
-		assertEnvResolvable(this.ctx, project, spec);
-		assertRunnerResolvable(this.ctx, project, spec);
-		const reservedPort = appSpecPortProblem(this.ctx, spec) ?? laterPortProblem(this.ctx, project.id, spec);
-		if (reservedPort) throw new ValidationError(reservedPort);
-		const existing = this.ctx.db.select().from(workloads).where(eq(workloads.projectId, project.id)).get();
-		// A port change applies on the app's current node(s) at once (the row below is re-applied),
-		// so it must be free there now, not only at the next deploy (D225).
-		if (existing) {
-			const here = new Set([existing.nodeId, ...copyPlacements(this.ctx, existing).map((copy) => copy.nodeId)]);
-			for (const nodeId of here) {
-				if (!nodeId) continue;
-				const conflict = nodePortConflict(this.ctx, project.id, spec, nodeId, nodeName(this.ctx, nodeId));
-				if (conflict) throw new ConflictError(conflict);
-			}
-		}
-		// The running workload keeps its pinned digest while the image is unchanged, so saving other
-		// fields neither restarts it on a moved tag nor drops the pin. A new image runs by tag until
-		// the next deploy pins it.
-		const runningDigest = existing
-			? workloadSpecSchema.safeParse(parseJson<unknown>(existing.specJson, null)).data
-			: undefined;
-		// The number of copies of a deployed app changes through `scaleCopies`, which places or
-		// removes them; writing a new count into the spec alone would leave the rows behind it.
-		const wantedReplicas = spec.replicas;
-		if (runningDigest && runningDigest.replicas !== wantedReplicas) {
-			const kept = workloadSpecSchema.safeParse({ ...spec, replicas: runningDigest.replicas });
-			if (kept.success) spec = kept.data;
-		}
-		const pinnedSpec: WorkloadSpec =
-			runningDigest?.imageDigest && runningDigest.image === spec.image
-				? { ...spec, imageDigest: runningDigest.imageDigest }
-				: spec;
-		// The running copy keeps the variable overrides of the environment it was deployed to (D384).
-		const liveSpec = existing ? withEnvScope(this.ctx, project, pinnedSpec, liveEnvScope(this.ctx, existing)) : pinnedSpec;
-		this.ctx.quota.assertCanAdmitMemory(
-			project.orgId,
-			project.id,
-			Math.max(0, reservedMemoryMb(spec) - (existing?.memoryMb ?? 0)),
-		);
-		this.ctx.db
-			.update(projects)
-			.set({ workloadJson: JSON.stringify(spec), updatedAt: this.ctx.now() })
-			.where(eq(projects.id, project.id))
-			.run();
-		if (existing)
-			this.ctx.db
-				.update(workloads)
-				.set({
-					specJson: JSON.stringify(liveSpec),
-					runtime: storedWorkloadRuntime(spec.runtime),
-					runtimeName: spec.runtime,
-					memoryMb: reservedMemoryMb(spec),
-					cpus: Math.round(spec.cpus),
-					// A function's socket is named after the workload id (phase 4), not the project.
-					upstream: spec.runtime === 'function' ? upstreamFor(existing.id, spec) : upstreamFor(project.id, spec),
-					status: 'pending',
-					updatedAt: this.ctx.now(),
-				})
-				.where(eq(workloads.id, existing.id))
-				.run();
-		this.ctx.projects.bump(project.orgId);
-		if (existing && wantedReplicas !== spec.replicas) this.scaleCopies(requireProject(this.ctx, project.id), wantedReplicas);
-		return view(this.ctx, project);
+		return setSpec(this.ctx, principal, project, input);
 	}
 
 	/**
@@ -496,32 +156,7 @@ export class WorkloadService {
 	 * the result on its next reconcile.
 	 */
 	async setVariables(principal: Principal, project: ProjectRow, input: WorkloadVariables): Promise<WorkloadView | null> {
-		this.ctx.iam.require(principal, 'project:update', { type: 'project', id: project.id });
-		const variables = workloadVariablesSchema.parse(input);
-		// Adding a name needs `secret:create`, a new value for a live one `secret:update`; all are
-		// checked before anything is written.
-		for (const secret of variables.newSecrets) this.ctx.secrets.requireWrite(principal, { name: secret.name, projectId: project.id });
-		const runtime = effectiveRuntime(project);
-		if (runtime === 'static')
-			throw new ValidationError(`Project "${project.slug}" is static and has no environment variables.`);
-		const current = projectSpec(this.ctx, project);
-		if (!current && runtime === 'container')
-			throw new ValidationError('Set the container image under Runtime before adding variables.');
-		const spec = workloadSpecSchema.parse({
-			...(current ?? defaultSpec(this.ctx, project)),
-			env: variables.env,
-			secrets: variables.secrets,
-		});
-		const pending = new Set<string>();
-		for (const secret of variables.newSecrets) {
-			if (pending.has(secret.name)) throw new ValidationError(`Secret ${secret.name} is set more than once.`);
-			pending.add(secret.name);
-		}
-		assertEnvResolvable(this.ctx, project, spec, pending);
-		for (const secret of variables.newSecrets) {
-			await this.ctx.secrets.set(principal, { name: secret.name, value: secret.value, projectId: project.id });
-		}
-		return this.setSpec(principal, project, spec);
+		return setVariables(this.ctx, principal, project, input);
 	}
 
 	/**
@@ -543,19 +178,7 @@ export class WorkloadService {
 	 * secret references are replaced; the rest of the live spec stays.
 	 */
 	refreshLiveEnv(project: ProjectRow, scope: EnvScope): boolean {
-		const existing = this.ctx.db.select().from(workloads).where(eq(workloads.projectId, project.id)).get();
-		if (!existing || liveEnvScope(this.ctx, existing) !== scope) return false;
-		const base = projectSpec(this.ctx, project);
-		if (!base) return false;
-		const live = specOf(this.ctx, project, existing);
-		const next = withEnvScope(this.ctx, project, { ...live, env: base.env, secrets: base.secrets }, scope);
-		this.ctx.db
-			.update(workloads)
-			.set({ specJson: JSON.stringify(next), status: 'pending', updatedAt: this.ctx.now() })
-			.where(eq(workloads.id, existing.id))
-			.run();
-		this.ctx.projects.bump(project.orgId);
-		return true;
+		return refreshLiveEnv(this.ctx, project, scope);
 	}
 
 	/** `assertEnvResolvable` for callers outside this service (environment overrides, D384). */
@@ -565,30 +188,7 @@ export class WorkloadService {
 
 	/** Re-point the workload at an existing deployment (promote/rollback); placement is preserved. */
 	syncDeployment(project: ProjectRow, deploymentId: string, options: { auto?: boolean; holdCopies?: boolean } = {}): void {
-		const deployment = this.ctx.db.select().from(deployments).where(eq(deployments.id, deploymentId)).get();
-		if (!deployment || !deployment.workloadJson || !deployment.nodeId) return;
-		const parsed = workloadSpecSchema.safeParse(parseJson<unknown>(deployment.workloadJson, null));
-		if (!parsed.success) return;
-		// A promote or rollback restores a release, not a scale: the number of copies is whatever
-		// the app runs now, so rolling back never drops capacity that was added since (SCALING §2).
-		const live = this.ctx.db.select().from(workloads).where(eq(workloads.projectId, project.id)).get();
-		const liveSpec = live ? workloadSpecSchema.safeParse(parseJson<unknown>(live.specJson, null)).data : undefined;
-		const scaled = liveSpec ? workloadSpecSchema.safeParse({ ...parsed.data, replicas: liveSpec.replicas }) : null;
-		const spec = scaled?.success ? scaled.data : parsed.data;
-		this.record(
-			project,
-			deploymentId,
-			{
-				spec,
-				nodeId: deployment.nodeId,
-				upstream: upstreamFor(project.id, spec),
-				activationVersion: activationVersion(
-					spec,
-					attachmentsVersion(this.ctx, project.id, deployment.nodeId, spec.runtime, project.orgId, spec),
-				),
-			},
-			{ keepSpread: true, auto: options.auto, holdCopies: options.holdCopies },
-		);
+		syncDeployment(this.ctx, project, deploymentId, options);
 	}
 
 	/** Record the resolved workload for a new deployment (called from DeploymentService). */
@@ -599,198 +199,7 @@ export class WorkloadService {
 		/** `auto` marks an automatic rollback: its own failure pauses instead of rolling back again. */
 		options: { keepSpread?: boolean; auto?: boolean; holdCopies?: boolean } = {},
 	): void {
-		const now = this.ctx.now();
-		const existing = this.ctx.db.select().from(workloads).where(eq(workloads.projectId, project.id)).get();
-		const id = existing?.id ?? newId('wld_');
-		let priorRows = existing
-			? this.ctx.db.select().from(workloadReplicas).where(eq(workloadReplicas.workloadId, id)).all()
-			: [];
-		const nodesBefore = new Set([...(existing?.nodeId ? [existing.nodeId] : []), ...priorRows.map((row) => row.nodeId)]);
-		// The deployment the app actually runs. A surge deploy that is being replaced is undone first:
-		// its temporary copy goes, and what counts is what the app's own copy is still on.
-		let running = existing?.deploymentId ?? null;
-		if (existing?.rolloutSurge) {
-			const own = priorRows.find((row) => row.replicaIndex === 0);
-			if (own?.deploymentId) running = own.deploymentId;
-			this.ctx.db.delete(workloadReplicas).where(eq(workloadReplicas.workloadId, id)).run();
-			priorRows = [];
-		}
-		// A release still held behind its release command never ran (H25): the copies run what its
-		// rollout came from, or nothing on a first deploy. A deploy on top must hold that, never
-		// promote the held release to "what runs", whose migration may still be going or failed.
-		if (existing && running === existing.deploymentId && isAwaitingRelease(this.ctx, existing, specOf(this.ctx, project, existing)))
-			running = existing.rolloutFromDeploymentId;
-		// A promote or rollback keeps the copies where they are; the workload's node is copy 0's.
-		const keptFirst = options.keepSpread && !resolved.replicas ? [...priorRows].sort((a, b) => a.replicaIndex - b.replicaIndex)[0] : undefined;
-		const values = {
-			orgId: project.orgId,
-			projectId: project.id,
-			deploymentId,
-			nodeId: keptFirst?.nodeId ?? resolved.nodeId,
-			runtime: storedWorkloadRuntime(resolved.spec.runtime),
-			runtimeName: resolved.spec.runtime,
-			status: 'pending' as const,
-			specJson: JSON.stringify(resolved.spec),
-			memoryMb: reservedMemoryMb(resolved.spec),
-			cpus: Math.round(resolved.spec.cpus),
-			// A function dials a socket named after its workload (phase 4), not after the project, so
-			// recompute it once the row id exists. Every other tier keeps the project socket.
-			upstream: resolved.spec.runtime === 'function' ? upstreamFor(id, resolved.spec) : resolved.upstream,
-			message: null,
-			// A deploy decides placement afresh, so it ends any move that was in flight.
-			movingFromNodeId: null,
-			placementReason: 'deploy',
-			rolloutStatus: null as string | null,
-			rolloutMessage: null as string | null,
-			rolloutStartedAt: null as number | null,
-			rolloutFromDeploymentId: null as string | null,
-			rolloutSurge: false,
-			rolloutAuto: Boolean(options.auto),
-			// A person's deploy, promote or rollback supersedes the note an automatic rollback left.
-			...(options.auto ? {} : { rollbackNote: null, rollbackAt: null }),
-			updatedAt: now,
-		};
-		if (existing) this.ctx.db.update(workloads).set(values).where(eq(workloads.id, existing.id)).run();
-		else
-			this.ctx.db
-				.insert(workloads)
-				.values({ ...values, id, createdAt: now })
-				.run();
-
-		// Copies. A fresh plan names every copy (kept ones included); a plan with none means one
-		// copy on the workload's node. A promote or rollback (`keepSpread`) leaves them alone.
-		let kept = priorRows;
-		if (resolved.replicas) kept = writeCopies(this.ctx, id, project.id, priorRows, resolved.replicas, now).kept;
-		else if (!options.keepSpread) {
-			this.ctx.db.delete(workloadReplicas).where(eq(workloadReplicas.workloadId, id)).run();
-			kept = [];
-		}
-
-		// A new release reaches a set of copies one at a time (SCALING §4): every copy that stays
-		// where it is keeps running the previous deployment until the rollout controller reaches it.
-		const scheduling = this.ctx.cluster.get().scheduling;
-		const changed = running !== null && running !== deploymentId;
-		const total = this.ctx.db.select({ id: workloadReplicas.id }).from(workloadReplicas).where(eq(workloadReplicas.workloadId, id)).all().length;
-		// A release command gates the rollout (H25, I16): every copy stays on the old release until
-		// it succeeds, whichever the scheduling settings say. No surge either: the temporary copy
-		// would be the first thing to run the new release.
-		const releaseSpec = featureEnabled(this.ctx.config, 'RELEASE_PHASE') ? resolved.spec.release : undefined;
-		const gated = Boolean(releaseSpec) && changed && running !== null && kept.length > 0 && copyRelease(this.ctx, running) !== null;
-		const rolling = !options.holdCopies && (gated || (changed && total >= 2 && kept.length > 0 && scheduling.rollingDeploys && copyRelease(this.ctx, running) !== null));
-		let waiting = 0;
-		// A release command that failed before any copy moved reverts the pointers only: its copies
-		// are already where they belong, and re-writing them would be a rollout of its own.
-		if (!options.holdCopies) {
-			for (const row of kept) {
-				// Mid-rollout, a copy not yet reached still runs the release before that one.
-				const runs = row.deploymentId ?? running;
-				const previous = rolling && runs && runs !== deploymentId && copyRelease(this.ctx, runs) !== null ? runs : null;
-				if (previous) waiting += 1;
-				this.ctx.db
-					.update(workloadReplicas)
-					.set({
-						deploymentId: previous,
-						appliedVersion: null,
-						...(changed && !previous && runs !== deploymentId ? { status: 'pending' as const } : {}),
-						updatedAt: now,
-					})
-					.where(eq(workloadReplicas.id, row.id))
-					.run();
-			}
-		}
-		if (waiting > 0 || (releaseSpec && (changed || running === null) && !options.holdCopies))
-			this.ctx.db
-				.update(workloads)
-				.set({ rolloutStatus: 'rolling', rolloutStartedAt: now, rolloutFromDeploymentId: running })
-				.where(eq(workloads.id, id))
-				.run();
-		else if (!options.holdCopies && changed && total === 0 && existing && scheduling.rollingDeploys && scheduling.surgeDeploys && !releaseSpec)
-			this.startSurge(project, { ...existing, ...values, id }, resolved.spec, running!, existing.status === 'running', now);
-		// Moving off a release (deploy, promote or rollback) cancels its unstarted command, whether or
-		// not the new release has one and whether or not the copies change: a rollback onto the
-		// release a held one came from leaves `changed` false, and its migration must still never run
-		// after the fact (I16/H25).
-		if (existing && existing.deploymentId !== deploymentId && !options.holdCopies)
-			this.ctx.releaseCommands.cancelSuperseded(id, deploymentId);
-		// Queue the release command (idempotent: the I16 index is the lease). A superseded deploy's
-		// unstarted attempt is cancelled so its migrations never run after the fact. A first deploy
-		// has no previous release to hold, so its copies are withheld by desired state instead.
-		if (releaseSpec && (changed || running === null) && !options.holdCopies) {
-			this.ctx.releaseCommands.cancelSuperseded(id, deploymentId);
-			this.ctx.releaseCommands.schedule({
-				releaseId: deploymentId,
-				orgId: project.orgId,
-				projectId: project.id,
-				workloadId: id,
-				spec: releaseSpec,
-				createdBy: null,
-			});
-		}
-		// The project's own deploy decides whether it uses the endpoint gateway (HA-PLAN §9).
-		if (featureEnabled(this.ctx.config, 'SERVICE_ENDPOINTS')) this.ctx.endpoints.recordGatewayMarker(project.id);
-		reconcileEndpoints(this.ctx, project.id, nodesBefore);
-	}
-
-	/**
-	 * Deploy a single-copy HTTP app without a gap (SCALING §4): a temporary second copy starts on
-	 * another node on the new release, takes the traffic once it is healthy, and only then is the
-	 * app's own copy restarted. The extra copy is removed when the rollout ends. Skipped, leaving
-	 * the plain restart in place, when the app is not serving, must stay on its node, or no other
-	 * node has room.
-	 */
-	private startSurge(project: ProjectRow, workload: WorkloadRow, spec: WorkloadSpec, running: string, serving: boolean, now: number): boolean {
-		if (!serving || !workload.nodeId || spec.replicas !== 1 || spec.ingress === 'none') return false;
-		if (scalingMode(this.ctx, project, { ...spec, replicas: 2 }, workload).mode !== 'spread') return false;
-		if (copyRelease(this.ctx, running) === null) return false;
-		const planned = planReplicas({
-			regions: featureEnabled(this.ctx.config, 'REGIONS'),
-			count: 2,
-			memoryMb: spec.memoryMb,
-			cpuMillis: Math.round((spec.cpus ?? 1) * 1000),
-			spread: effectiveSpread(this.ctx, resolvedSpread(spec.placement, placementSpecFor(project), this.ctx.cluster.get().replicas.spread)),
-			strategy: this.ctx.cluster.get().scheduling.strategy,
-			reason: 'surge',
-			existing: [{ index: 0, nodeId: workload.nodeId }],
-			candidates: copyCandidates(this.ctx, project, spec, workload.id),
-		});
-		if (!planned.ok || planned.kept.length !== 1) return false;
-		const extra = planned.plan.assignments.find((copy) => copy.index !== 0)!;
-		const row = { workloadId: workload.id, projectId: project.id, appliedVersion: null, rolledAt: null, createdAt: now, updatedAt: now };
-		this.ctx.db
-			.insert(workloadReplicas)
-			.values([
-				// The app's own copy: still serving, still on the release it was.
-				{ ...row, id: newId('wrl_'), nodeId: workload.nodeId, replicaIndex: 0, status: 'running', placementReason: 'deploy', deploymentId: running },
-				{ ...row, id: newId('wrl_'), nodeId: extra.nodeId, replicaIndex: extra.index, status: 'pending', placementReason: extra.reason, deploymentId: null },
-			])
-			.run();
-		this.ctx.db
-			.update(workloads)
-			.set({
-				rolloutStatus: 'rolling',
-				rolloutStartedAt: now,
-				rolloutFromDeploymentId: running,
-				rolloutSurge: true,
-				// Two copies exist for the length of the rollout, and both nodes must account for theirs.
-				memoryMb: spec.memoryMb * 2,
-			})
-			.where(eq(workloads.id, workload.id))
-			.run();
-		return true;
-	}
-
-	/** A surge deploy is over: the temporary copy goes and the app is one copy on its node again. */
-	private endSurge(workload: WorkloadRow, now: number): void {
-		const rows = this.ctx.db.select().from(workloadReplicas).where(eq(workloadReplicas.workloadId, workload.id)).all();
-		const project = requireProject(this.ctx, workload.projectId);
-		this.ctx.db.delete(workloadReplicas).where(eq(workloadReplicas.workloadId, workload.id)).run();
-		this.ctx.db
-			.update(workloads)
-			.set({ rolloutSurge: false, memoryMb: reservedMemoryMb(specOf(this.ctx, project, workload)), updatedAt: now })
-			.where(eq(workloads.id, workload.id))
-			.run();
-		reconcileEndpoints(this.ctx, workload.projectId, rows.map((row) => row.nodeId));
-		this.ctx.projects.bump(workload.orgId);
+		record(this.ctx, project, deploymentId, resolved, options);
 	}
 
 	/**
@@ -812,23 +221,7 @@ export class WorkloadService {
 	}
 
 	remove(principal: Principal, project: ProjectRow): void {
-		this.ctx.iam.require(principal, 'project:update', { type: 'project', id: project.id });
-		const row = this.ctx.db.select().from(workloads).where(eq(workloads.projectId, project.id)).get();
-		if (!row) throw new NotFoundError('Workload');
-		const runner = workloadSpecSchema.safeParse(parseJson<unknown>(row.specJson, null)).data?.runner;
-		this.ctx.db.delete(workloads).where(eq(workloads.id, row.id)).run();
-		// Registrations are removed from GitHub in the background; the units stop on reconcile.
-		void this.ctx.githubRunners.deregisterProject(project, runner);
-		this.ctx.db.update(projects).set({ workloadJson: null, updatedAt: this.ctx.now() }).where(eq(projects.id, project.id)).run();
-		this.ctx.audit.record({
-			principal,
-			action: 'workload.remove',
-			resource: 'workload',
-			resourceId: row.id,
-			args: { project: project.slug },
-			result: 'ok',
-		});
-		this.ctx.projects.bump(project.orgId);
+		remove(this.ctx, principal, project);
 	}
 
 	capacity(principal: Principal): NodeCapacityView[] {
@@ -1234,7 +627,8 @@ export class WorkloadService {
 		// The siblings still hold their own shares; only this copy's room was given back above.
 		const share = Math.ceil(workload.memoryMb / Math.max(1, siblings.length + 1));
 		for (const candidate of all) if (keptNodes.has(candidate.id)) candidate.reservedMemoryMb += share;
-		const candidates = replicaCandidates(this.ctx, 
+		const candidates = replicaCandidates(
+			this.ctx,
 			all
 				.filter((candidate) => candidate.id !== row.nodeId && !exclude.has(candidate.id))
 				.filter((candidate) => to === undefined || candidate.id === to)
@@ -1740,31 +1134,7 @@ export class WorkloadService {
 		/** The desired-state version the node has converged to, when it reports one. */
 		actualStateVersion?: number,
 	): void {
-		this.applyReplicaReports(nodeId, reports, actualStateVersion);
-		for (const report of aggregateReplicaReports(reports)) {
-			const row = this.ctx.db.select().from(workloads).where(eq(workloads.id, report.id)).get();
-			if (!row || row.nodeId !== nodeId) continue;
-			const status: WorkloadStatus =
-				report.status === 'running' && report.restarts >= 5 ? 'failed' : report.status;
-			// A surge move ends here: the new copy is up, so the route follows it and the old node
-			// drops its copy on the next pull.
-			const arrived = status === 'running' && row.movingFromNodeId !== null;
-			if (status === row.status && !arrived) continue;
-			// Only a finished move changes what desired state renders (the route follows the copy).
-			// The workload's own status is never rendered, so a status step or a health flap is not a
-			// new version for every node; copy readiness, which the edge does render, bumps below.
-			if (arrived) this.ctx.projects.bump(row.orgId);
-			this.ctx.db
-				.update(workloads)
-				.set({
-					...(arrived ? { movingFromNodeId: null } : {}),
-					status,
-					message: report.restarts >= 5 ? `Restart loop (${report.restarts} restarts)` : row.message,
-					updatedAt: this.ctx.now(),
-				})
-				.where(eq(workloads.id, row.id))
-				.run();
-		}
+		applyHeartbeat(this.ctx, nodeId, reports, actualStateVersion);
 	}
 
 	/**
@@ -1772,178 +1142,10 @@ export class WorkloadService {
 	 * the release phase is on; sorted by `to` so old windows leave cheaply.
 	 */
 	recordUpstreamCounters(nodeId: string, counters: readonly UpstreamCounter[]): void {
-		if (!featureEnabled(this.ctx.config, 'RELEASE_PHASE')) return;
-		for (const counter of counters) this.upstreamCounters.push({ ...counter, nodeId });
-		const horizon = this.ctx.now() - UPSTREAM_COUNTER_RETENTION_MS;
-		let drop = 0;
-		while (drop < this.upstreamCounters.length && this.upstreamCounters[drop]!.to < horizon) drop++;
-		if (drop > 0) this.upstreamCounters.splice(0, drop);
-		const excess = this.upstreamCounters.length - UPSTREAM_COUNTER_LIMIT;
-		if (excess > 0) this.upstreamCounters.splice(0, excess);
-	}
-
-	/**
-	 * Per-copy status for spread replicas (C4): the failover controller completes a move when the
-	 * copy reports `running` from its new node. Only rows placed on the reporting node change.
-	 */
-	private applyReplicaReports(
-		nodeId: string,
-		reports: Array<{ id: string; status: WorkloadStatus; restarts: number }>,
-		actualStateVersion?: number,
-	): void {
-		if (!featureEnabled(this.ctx.config, 'MULTI_NODE_REPLICAS')) return;
-		const rows = this.ctx.db.select().from(workloadReplicas).where(eq(workloadReplicas.nodeId, nodeId)).all();
-		if (rows.length === 0) return;
-		const byCopy = new Map(rows.map((row) => [workloadReplicaId(row.workloadId, row.replicaIndex), row]));
-		const now = this.ctx.now();
-		for (const report of reports) {
-			const row = byCopy.get(report.id);
-			if (!row) continue;
-			// A copy a rollout just restarted: until the node has converged to that change, its report
-			// still describes the old unit, and `running` would let the rollout race ahead.
-			const awaiting = row.appliedVersion !== null;
-			if (awaiting && (actualStateVersion === undefined || actualStateVersion < row.appliedVersion!)) continue;
-			const status = report.status === 'running' && report.restarts >= 5 ? 'failed' : report.status;
-			// Up or definitely failed: either way the node has answered for the restarted copy.
-			const confirmed = awaiting && (status === 'running' || status === 'failed');
-			if (status === row.status && !confirmed) continue;
-			this.ctx.db
-				.update(workloadReplicas)
-				.set({ status, ...(confirmed ? { appliedVersion: null } : {}), updatedAt: now })
-				.where(eq(workloadReplicas.id, row.id))
-				.run();
-			// The edge's upstream list holds exactly the copies that are running with nothing pending
-			// (desired-state/context.ts). When that flips, every ingress must re-render now, not on the
-			// next unrelated change (the M1 kill-node edge bug). Any other status step is not a version.
-			const wasReady = row.status === 'running' && row.appliedVersion === null;
-			const isReady = status === 'running' && (confirmed || row.appliedVersion === null);
-			if (wasReady !== isReady) this.ctx.projects.bump();
-		}
+		recordUpstreamCounters(this.ctx, this.upstreamCounters, nodeId, counters);
 	}
 
 	// ------------------------------------------------------------------ rolling deploys (SCALING §4)
-
-	/**
-	 * Pause, or roll back, a rollout that never touched a copy (a failed release command) or whose
-	 * canary failed. The previous release is known to work, so it comes back by itself once, as a
-	 * failed copy does; otherwise every copy stays where it is and a person decides.
-	 */
-	private failRolloutBeforeOrDuring(
-		workload: WorkloadRow,
-		project: ProjectRow | null | undefined,
-		rows: ReplicaRow[],
-		waiting: ReplicaRow[],
-		slug: string,
-		what: string,
-		now: number,
-		alerts: Array<{ key: string; title: string; detail: string; severity: 'warning' | 'info' }>,
-		someCopiesMoved = true,
-	): void {
-		const from = workload.rolloutFromDeploymentId;
-		if (project && from && !workload.rolloutAuto && this.ctx.cluster.get().scheduling.autoRollback && copyRelease(this.ctx, from)) {
-			const serving = waiting.length > 0 ? 'The app kept serving on the previous release throughout.' : '';
-			const detail = `${what} ${slug} was rolled back to its previous release automatically. ${serving}`.trim();
-			// Nothing rolled (a failed release command): the copies are already the previous release,
-			// so only the pointers move. Otherwise the copies that did roll are brought back by tick.
-			if (someCopiesMoved) this.ctx.deployments.revertFailedRelease(project, workload.deploymentId, from, what);
-			else this.ctx.deployments.abandonFailedRelease(project, workload.deploymentId, from, what);
-			this.ctx.db.update(workloads).set({ rollbackNote: detail, rollbackAt: now }).where(eq(workloads.id, workload.id)).run();
-			alerts.push({ key: `rollout:${workload.id}`, title: `${slug}: a failed release was rolled back`, detail, severity: 'warning' });
-			return;
-		}
-		const rest =
-			waiting.length > 0
-				? `The rollout is paused: ${waiting.length} of ${rows.length} ${waiting.length === 1 ? 'copy still runs' : 'copies still run'} the previous release and ${waiting.length === 1 ? 'keeps' : 'keep'} serving.`
-				: 'Every other copy is on the new release.';
-		const detail = `${what} ${rest} Roll back, or deploy a fix.`;
-		this.ctx.db.update(workloads).set({ rolloutStatus: 'paused', rolloutMessage: detail, updatedAt: now }).where(eq(workloads.id, workload.id)).run();
-		alerts.push({ key: `rollout:${workload.id}`, title: `Rollout of ${slug} paused`, detail, severity: 'warning' });
-	}
-
-	/** A deployment's canary state, created when its rollout first reaches the canary step. */
-	private ensureCanary(
-		workload: WorkloadRow,
-		spec: WorkloadSpec,
-		waiting: ReplicaRow[],
-		rows: ReplicaRow[],
-		now: number,
-	): typeof deploymentCanaries.$inferSelect | null {
-		const count = spec.rollout?.canary ?? 0;
-		if (count <= 0) return null;
-		const existing = this.ctx.db
-			.select()
-			.from(deploymentCanaries)
-			.where(eq(deploymentCanaries.deploymentId, workload.deploymentId))
-			.get();
-		if (existing) return existing;
-		const copies = [...(waiting.length > 0 ? waiting : rows)].sort((a, b) => a.replicaIndex - b.replicaIndex).slice(0, count);
-		if (copies.length === 0) return null;
-		this.ctx.db
-			.insert(deploymentCanaries)
-			.values({
-				deploymentId: workload.deploymentId,
-				workloadId: workload.id,
-				state: 'soaking',
-				canaryCopies: copies.length,
-				soakSeconds: spec.rollout!.soakSeconds,
-				copiesJson: JSON.stringify(copies.map((copy) => copy.id)),
-				startedAt: now,
-				updatedAt: now,
-			})
-			.run();
-		return this.ctx.db
-			.select()
-			.from(deploymentCanaries)
-			.where(eq(deploymentCanaries.deploymentId, workload.deploymentId))
-			.get()!;
-	}
-
-	/**
-	 * The edge's own counters for the canary copies and the copies still on the previous release,
-	 * over the soak window (H25, H28). A window belongs to a copy's node: a remote copy is dialled
-	 * as `http://<node address>`, a local one as a socket or loopback address the reporting node
-	 * itself serves. p95 across windows is request-weighted: an approximation, chosen so a short
-	 * quiet window cannot move it and it never needs ClickHouse.
-	 */
-	private canarySample(
-		project: ProjectRow,
-		rows: ReplicaRow[],
-		canaryIds: string[],
-		from: number,
-		now: number,
-	): { canary: CanarySample; baseline: CanarySample } {
-		const canary = new Set(canaryIds);
-		const canaryNodes = new Set(rows.filter((row) => canary.has(row.id)).map((row) => row.nodeId));
-		const addressOf = new Map(
-			this.ctx.db
-				.select({ id: nodes.id, address: nodes.publicAddress })
-				.from(nodes)
-				.all()
-				.flatMap((node) => (node.address ? [[node.address, node.id] as const] : [])),
-		);
-		const nodeOf = (counter: UpstreamCounter & { nodeId: string }): string => {
-			const remote = /^http:\/\/(.+)$/.exec(counter.upstream);
-			return (remote ? addressOf.get(remote[1]!) : counter.nodeId) ?? counter.nodeId;
-		};
-		const windows = this.upstreamCounters.filter(
-			(counter) => counter.projectId === project.id && counter.to > from && counter.from < now,
-		);
-		const aggregate = (selected: typeof windows): CanarySample => {
-			let requests = 0;
-			let status5xx = 0;
-			let weighted = 0;
-			for (const window of selected) {
-				requests += window.requests;
-				status5xx += window.status5xx;
-				weighted += window.durationP95Ms * window.requests;
-			}
-			return { requests, status5xx, durationP95Ms: requests > 0 ? weighted / requests : 0 };
-		};
-		return {
-			canary: aggregate(windows.filter((counter) => canaryNodes.has(nodeOf(counter)))),
-			baseline: aggregate(windows.filter((counter) => !canaryNodes.has(nodeOf(counter)))),
-		};
-	}
 
 	/**
 	 * Advance every rollout by at most one copy. A copy is restarted on the new release only when
@@ -1955,188 +1157,12 @@ export class WorkloadService {
 	 * Called by the controller that holds the failover lease.
 	 */
 	rolloutTick(now: number = this.ctx.now()): Array<{ key: string; title: string; detail: string; severity: 'warning' | 'info' }> {
-		const alerts: Array<{ key: string; title: string; detail: string; severity: 'warning' | 'info' }> = [];
-		const timeoutMs = this.ctx.cluster.get().scheduling.rolloutTimeoutSeconds * 1000;
-		const rolling = this.ctx.db.select().from(workloads).where(eq(workloads.rolloutStatus, 'rolling')).all();
-		for (const workload of rolling) {
-			const rows = this.ctx.db
-				.select()
-				.from(workloadReplicas)
-				.where(eq(workloadReplicas.workloadId, workload.id))
-				.all()
-				.sort((a, b) => a.replicaIndex - b.replicaIndex);
-			const project = this.ctx.db.select().from(projects).where(eq(projects.id, workload.projectId)).get();
-			// Copies that are not serving anyway go first, so a rollout never takes a healthy copy
-			// down while a broken one is still waiting for the fix.
-			const waiting = rows
-				.filter((row) => row.deploymentId !== null && row.deploymentId !== workload.deploymentId)
-				.sort((a, b) => Number(a.status === 'running') - Number(b.status === 'running') || a.replicaIndex - b.replicaIndex);
-			const updated = rows.filter((row) => !waiting.includes(row));
-			const slug = project?.slug ?? workload.projectId;
-			const spec = project ? specOf(this.ctx, project, workload) : null;
-			// The release command gates the whole rollout (H25, I16): a failed or expired run fails
-			// the deployment before any copy moves; a live one keeps waiting, never starts a copy.
-			const gate = spec?.release && featureEnabled(this.ctx.config, 'RELEASE_PHASE') ? this.ctx.releaseCommands.gate(workload.deploymentId) : null;
-			if (gate && gate.state !== 'succeeded') {
-				if (gate.state === 'failed') {
-					const what =
-						gate.run.status === 'timeout'
-							? `The release command for ${slug} timed out with an unknown outcome, so it is not run again automatically.`
-							: `The release command for ${slug} failed${gate.run.exitCode !== null ? ` (exit ${gate.run.exitCode})` : ''}${gate.run.error ? `: ${gate.run.error}` : '.'}`;
-					this.failRolloutBeforeOrDuring(workload, project, rows, waiting, slug, what, now, alerts, false);
-				}
-				continue;
-			}
-			const overdue = (row: ReplicaRow) => now - (row.rolledAt ?? row.updatedAt) >= timeoutMs;
-			// Restarted and not yet confirmed by its node, or placed and not yet up.
-			const unsettled = updated.filter((row) => row.appliedVersion !== null || row.status !== 'running');
-			const failed = unsettled.find((row) => (row.appliedVersion === null && row.status === 'failed') || overdue(row));
-			if (failed) {
-				const node = this.ctx.db.select({ name: nodes.name }).from(nodes).where(eq(nodes.id, failed.nodeId)).get()?.name ?? failed.nodeId;
-				const what =
-					failed.status === 'failed' && failed.appliedVersion === null
-						? `Copy r${failed.replicaIndex} failed on ${node} with the new release.`
-						: `Copy r${failed.replicaIndex} on ${node} did not become healthy within ${Math.round(timeoutMs / 1000)} s.`;
-				// The previous release is known to work, so it goes back by itself; once. If the
-				// rollback fails too, the problem is not the release, and a person has to look.
-				const from = workload.rolloutFromDeploymentId;
-				if (project && from && !workload.rolloutAuto && this.ctx.cluster.get().scheduling.autoRollback && copyRelease(this.ctx, from)) {
-					const serving = waiting.length > 0 ? 'The app kept serving on the previous release throughout.' : '';
-					const detail = `${what} ${slug} was rolled back to its previous release automatically. ${serving}`.trim();
-					this.ctx.deployments.revertFailedRelease(project as ProjectRow, workload.deploymentId, from, what);
-					this.ctx.db
-						.update(workloads)
-						.set({ rollbackNote: detail, rollbackAt: now })
-						.where(eq(workloads.id, workload.id))
-						.run();
-					alerts.push({ key: `rollout:${workload.id}`, title: `${slug}: a failed release was rolled back`, detail, severity: 'warning' });
-					continue;
-				}
-				const rest =
-					waiting.length > 0
-						? `The rollout is paused: ${waiting.length} of ${rows.length} ${waiting.length === 1 ? 'copy still runs' : 'copies still run'} the previous release and ${waiting.length === 1 ? 'keeps' : 'keep'} serving.`
-						: 'Every other copy is on the new release.';
-				const detail = `${what} ${rest} Roll back, or deploy a fix.`;
-				this.ctx.db
-					.update(workloads)
-					.set({ rolloutStatus: 'paused', rolloutMessage: detail, updatedAt: now })
-					.where(eq(workloads.id, workload.id))
-					.run();
-				alerts.push({ key: `rollout:${workload.id}`, title: `Rollout of ${slug} paused`, detail, severity: 'warning' });
-				continue;
-			}
-			// One at a time: every copy on the new release is confirmed before the next is touched.
-			if (unsettled.length > 0) continue;
-			// Canary (H25): the first copies roll and soak, judged on the edge's own counters, before
-			// any other copy is touched. The soak clock only starts once every canary copy is up.
-			const canary = spec ? this.ensureCanary(workload, spec, waiting, rows, now) : null;
-			let next: ReplicaRow | undefined = waiting[0];
-			if (canary && canary.state === 'soaking') {
-				const canaryIds = parseJson<string[]>(canary.copiesJson, []);
-				const canaryIdsSet = new Set(canaryIds);
-				const canaryRows = rows.filter((row) => canaryIdsSet.has(row.id));
-				const canaryWaiting = waiting.filter((row) => canaryIdsSet.has(row.id));
-				const canaryUp = canaryRows.length > 0 && canaryRows.every((row) => !waiting.includes(row));
-				if (!canaryUp) {
-					// Until the last canary copy is serving, every tick restarts the soak clock.
-					if (canary.startedAt !== now)
-						this.ctx.db
-							.update(deploymentCanaries)
-							.set({ startedAt: now, updatedAt: now })
-							.where(eq(deploymentCanaries.deploymentId, workload.deploymentId))
-							.run();
-					next = canaryWaiting[0];
-					if (!next) continue;
-				} else if (project && spec?.rollout) {
-					const sample = this.canarySample(project, rows, canaryIds, canary.startedAt, now);
-					const verdict = judgeCanary({
-						rollout: spec.rollout,
-						elapsedSeconds: (now - canary.startedAt) / 1000,
-						canary: sample.canary,
-						baseline: sample.baseline,
-					});
-					this.ctx.db
-						.update(deploymentCanaries)
-						.set({
-							state: verdict.verdict === 'wait' ? 'soaking' : verdict.verdict === 'pass' ? 'passed' : 'failed',
-							sampleJson: JSON.stringify(sample),
-							reason: verdict.reason,
-							...(verdict.verdict === 'wait' ? {} : { judgedAt: now }),
-							updatedAt: now,
-						})
-						.where(eq(deploymentCanaries.deploymentId, workload.deploymentId))
-						.run();
-					if (verdict.verdict === 'wait') continue;
-					if (verdict.verdict === 'fail') {
-						this.ctx.projects.bump(workload.orgId);
-						// Only the canary copies are on the new release, and they are the ones the judge
-						// failed: move the pointers back. Every copy then renders the previous release at
-						// once, instead of a second tick still serving the bad canary.
-						this.failRolloutBeforeOrDuring(workload, project, rows, waiting, slug, `The canary failed: ${verdict.reason}`, now, alerts, false);
-						continue;
-					}
-					this.ctx.projects.bump(workload.orgId);
-					next = waiting[0];
-				}
-			}
-			if (!next) {
-				this.ctx.db
-					.update(workloads)
-					.set({ rolloutStatus: null, rolloutMessage: null, rolloutFromDeploymentId: null, rolloutAuto: false, updatedAt: now })
-					.where(eq(workloads.id, workload.id))
-					.run();
-				if (workload.rolloutSurge) this.endSurge(workload, now);
-				continue;
-			}
-			this.ctx.projects.bump(workload.orgId);
-			this.ctx.db
-				.update(workloadReplicas)
-				.set({
-					deploymentId: null,
-					status: 'pending',
-					// The node must be seen converged to this change before `running` counts.
-					appliedVersion: this.ctx.projects.stateVersion(),
-					rolledAt: now,
-					updatedAt: now,
-				})
-				.where(eq(workloadReplicas.id, next.id))
-				.run();
-		}
-		return alerts;
+		return rolloutTick(this.ctx, this.upstreamCounters, now);
 	}
 
 	/** Carry on with a paused rollout: the failed copy is retried, then the rest follow. */
 	resumeRollout(principal: Principal, project: ProjectRow): void {
-		this.ctx.iam.require(principal, 'deployment:create', { type: 'project', id: project.id });
-		const workload = this.ctx.db.select().from(workloads).where(eq(workloads.projectId, project.id)).get();
-		if (!workload || workload.rolloutStatus !== 'paused') throw new ConflictError(`"${project.slug}" has no paused rollout.`);
-		const now = this.ctx.now();
-		this.ctx.projects.bump(project.orgId);
-		const version = this.ctx.projects.stateVersion();
-		for (const row of this.ctx.db.select().from(workloadReplicas).where(eq(workloadReplicas.workloadId, workload.id)).all()) {
-			if (row.deploymentId !== null && row.deploymentId !== workload.deploymentId) continue;
-			if (row.status === 'running' && row.appliedVersion === null) continue;
-			this.ctx.db
-				.update(workloadReplicas)
-				.set({ status: 'pending', appliedVersion: version, rolledAt: now, updatedAt: now })
-				.where(eq(workloadReplicas.id, row.id))
-				.run();
-		}
-		this.ctx.db
-			.update(workloads)
-			.set({ rolloutStatus: 'rolling', rolloutMessage: null, updatedAt: now })
-			.where(eq(workloads.id, workload.id))
-			.run();
-		// A resumed rollout judges its canary again: a person chose to try it once more.
-		this.ctx.db.delete(deploymentCanaries).where(eq(deploymentCanaries.deploymentId, workload.deploymentId)).run();
-		this.ctx.audit.record({
-			principal,
-			action: 'workload.rollout_resume',
-			resource: 'workload',
-			resourceId: workload.id,
-			args: { project: project.slug },
-			result: 'ok',
-		});
+		resumeRollout(this.ctx, principal, project);
 	}
 
 	// ------------------------------------------------------------------ scaling (SCALING §2–§3)
@@ -2151,120 +1177,12 @@ export class WorkloadService {
 		replicas: number,
 		options: { partial?: boolean } = {},
 	): { from: number; to: number; added: Array<{ index: number; nodeId: string }>; removed: Array<{ index: number; nodeId: string }> } {
-		if (effectiveRuntime(project) === 'static') throw new ValidationError(`"${project.slug}" is a static site; the edge serves it, so it has no copies to scale.`);
-		const workload = this.ctx.db.select().from(workloads).where(eq(workloads.projectId, project.id)).get() ?? null;
-		const current = workload ? specOf(this.ctx, project, workload) : (projectSpec(this.ctx, project) ?? defaultSpec(this.ctx, project));
-		const from = current.replicas;
-		const limit = this.ctx.cluster.get().replicas.max;
-		if (replicas > limit) throw new ValidationError(`This install allows at most ${limit} replicas per workload.`);
-		const check = (count: number): WorkloadSpec => {
-			const parsed = workloadSpecSchema.safeParse({ ...current, replicas: count });
-			if (!parsed.success) throw new ValidationError(parsed.error.issues[0]?.message ?? 'That number of copies is not valid for this app.', parsed.error.issues);
-			return parsed.data;
-		};
-		let next = check(replicas);
-		const { mode, blocker } = scalingMode(this.ctx, project, next, workload);
-		if (replicas > 1 && mode === 'single') throw new ValidationError(`"${project.slug}" cannot run ${replicas} copies: ${blocker}.`);
-
-		if (workload?.rolloutSurge)
-			throw new ConflictError(`"${project.slug}" is in the middle of a deploy. Scale it once the new release is up.`);
-		const now = this.ctx.now();
-		let added: ReplicaRow[] = [];
-		let removed: ReplicaRow[] = [];
-		const nodesBefore = new Set(workload ? copyPlacements(this.ctx, workload).map((copy) => copy.nodeId) : []);
-		if (workload) {
-			const prior = this.ctx.db.select().from(workloadReplicas).where(eq(workloadReplicas.workloadId, workload.id)).all();
-			if (mode === 'spread' || mode === 'stack') {
-				const plan = (count: number) =>
-					planReplicas({
-						regions: featureEnabled(this.ctx.config, 'REGIONS'),
-						count,
-						memoryMb: next.memoryMb,
-						cpuMillis: Math.round((next.cpus ?? 1) * 1000),
-						spread: effectiveSpread(this.ctx, resolvedSpread(next.placement, placementSpecFor(project), this.ctx.cluster.get().replicas.spread)),
-						strategy: this.ctx.cluster.get().scheduling.strategy,
-						stack: mode === 'stack',
-						reason: 'scale',
-						existing: copyPlacements(this.ctx, workload),
-						...copyCandidateSet(this.ctx, project, next, workload.id),
-					});
-				let planned = plan(replicas);
-				if (!planned.ok && options.partial && planned.placeable > from) {
-					next = check(planned.placeable);
-					planned = plan(planned.placeable);
-				}
-				if (!planned.ok) throw new ValidationError(planned.message, planned.refusals);
-				this.ctx.quota.assertCanAdmitMemory(project.orgId, project.id, Math.max(0, reservedMemoryMb(next) - workload.memoryMb));
-				const assignments = planned.plan.assignments;
-				// One copy left on the workload's own node needs no row: it is the plain single-copy shape.
-				const collapse = assignments.length === 1 && assignments[0]!.index === 0 && assignments[0]!.nodeId === workload.nodeId;
-				if (collapse) {
-					removed = prior.filter((row) => row.replicaIndex !== 0);
-					this.ctx.db.delete(workloadReplicas).where(eq(workloadReplicas.workloadId, workload.id)).run();
-				} else {
-					// A single copy becoming a set keeps running as copy 0: same id, same unit, no restart.
-					const seed =
-						prior.length === 0
-							? copyPlacements(this.ctx, workload).map((copy) => ({ id: newId('wrl_'), workloadId: workload.id, projectId: project.id, nodeId: copy.nodeId, replicaIndex: copy.index, status: workload.status, placementReason: 'deploy', deploymentId: null, appliedVersion: null, rolledAt: null, createdAt: now, updatedAt: now }))
-							: [];
-					for (const row of seed) this.ctx.db.insert(workloadReplicas).values(row).run();
-					const written = writeCopies(this.ctx, workload.id, project.id, [...prior, ...seed], assignments, now);
-					added = written.added;
-					removed = written.removed;
-					const first = assignments[0]!;
-					if (first.nodeId !== workload.nodeId)
-						this.ctx.db.update(workloads).set({ nodeId: first.nodeId }).where(eq(workloads.id, workload.id)).run();
-				}
-			} else if (replicas > from) {
-				// Every copy shares the app's node, so that node must hold the extra reservation.
-				const node = nodeCandidates(this.ctx, { excludeWorkloadId: workload.id }).find((candidate) => candidate.id === workload.nodeId);
-				const free = node ? node.sliceMemoryMb - node.reservedMemoryMb : 0;
-				if (free < reservedMemoryMb(next))
-					throw new ValidationError(
-						`${node?.name ?? 'Its node'} has ${Math.max(0, free)} MB free, but ${replicas} copies reserve ${reservedMemoryMb(next)} MB${blocker ? `. They cannot use another node because ${blocker}` : ''}.`,
-					);
-				this.ctx.quota.assertCanAdmitMemory(project.orgId, project.id, Math.max(0, reservedMemoryMb(next) - workload.memoryMb));
-			}
-			this.ctx.db
-				.update(workloads)
-				.set({ specJson: JSON.stringify(next), memoryMb: reservedMemoryMb(next), updatedAt: now })
-				.where(eq(workloads.id, workload.id))
-				.run();
-		}
-		// The configured spec too, so the next deploy plans the same number of copies.
-		const configured = projectSpec(this.ctx, project);
-		if (configured) {
-			const saved = workloadSpecSchema.safeParse({ ...configured, replicas: next.replicas });
-			if (saved.success)
-				this.ctx.db.update(projects).set({ workloadJson: JSON.stringify(saved.data), updatedAt: now }).where(eq(projects.id, project.id)).run();
-		}
-		if (workload) reconcileEndpoints(this.ctx, project.id, nodesBefore);
-		this.ctx.projects.bump(project.orgId);
-		const brief = (row: ReplicaRow) => ({ index: row.replicaIndex, nodeId: row.nodeId });
-		return { from, to: next.replicas, added: added.map(brief), removed: removed.map(brief) };
+		return scaleCopies(this.ctx, project, replicas, options);
 	}
 
 	/** How many copies this fleet could run right now, counting the ones that already do. */
 	scaleCapacity(project: ProjectRow, workload: WorkloadRow | null, spec: WorkloadSpec): number {
-		const limit = this.ctx.cluster.get().replicas.max;
-		const { mode } = scalingMode(this.ctx, project, { ...spec, replicas: 2 }, workload);
-		if (mode === 'single') return 1;
-		if (mode === 'node') {
-			const node = nodeCandidates(this.ctx, { excludeWorkloadId: workload?.id }).find((candidate) => candidate.id === workload?.nodeId);
-			if (!node || spec.memoryMb <= 0) return limit;
-			return Math.max(1, Math.min(limit, Math.floor((node.sliceMemoryMb - node.reservedMemoryMb) / spec.memoryMb)));
-		}
-		const planned = planReplicas({
-			regions: featureEnabled(this.ctx.config, 'REGIONS'),
-			count: limit,
-			memoryMb: spec.memoryMb,
-			cpuMillis: Math.round((spec.cpus ?? 1) * 1000),
-			spread: effectiveSpread(this.ctx, resolvedSpread(spec.placement, placementSpecFor(project), this.ctx.cluster.get().replicas.spread)),
-			stack: mode === 'stack',
-			existing: workload ? copyPlacements(this.ctx, workload) : [],
-			candidates: copyCandidates(this.ctx, project, spec, workload?.id),
-		});
-		return Math.max(1, planned.ok ? limit : planned.placeable);
+		return scaleCapacity(this.ctx, project, workload, spec);
 	}
 
 	/** The runner pool as GitHub reports it, for the dashboard and `GET .../runners`. */
