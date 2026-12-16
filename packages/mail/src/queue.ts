@@ -157,6 +157,10 @@ export class DeliveryQueue {
 			const outcome: ReplyOutcome = { kind: 'transient', bounceClass: 'other' };
 			results = items.map((item) => ({ key: item.key, outcome, response: String(error).slice(0, 1000), remoteHost: null, tls: null }));
 		}
+		// One throttle reply from the provider is one back-off event, however many recipients in the batch
+		// it answered; a reply that lands while the provider is already blocked adds nothing new.
+		const throttledReply = results.some((result) => isThrottle(result.outcome));
+		if (throttledReply && this.options.shaper.blockedUntil(providerKey) <= this.now()) this.options.shaper.throttled(providerKey);
 		for (const result of results) {
 			const recipient = byKey.get(result.key);
 			if (!recipient) continue;
@@ -202,11 +206,9 @@ export class DeliveryQueue {
 			return;
 		}
 		let next = now + retryDelaySeconds(recipient.attempts) * 1000;
-		// A throttle or a temporary spam block is about our IP, not the recipient: back off the provider.
-		if (outcome.bounceClass === 'throttled' || outcome.bounceClass === 'spam-block') {
-			this.options.shaper.throttled(providerKey);
-			next = Math.max(next, this.options.shaper.blockedUntil(providerKey));
-		}
+		// A throttle or a temporary spam block is about our IP, not the recipient: `run` backed the provider off
+		// once for the batch, and the retry waits until that block ends.
+		if (isThrottle(outcome)) next = Math.max(next, this.options.shaper.blockedUntil(providerKey));
 		if (next - message.createdAt > EMAIL_EXPIRY_SECONDS * 1000) {
 			this.options.spool.settle(
 				recipient,
@@ -221,6 +223,10 @@ export class DeliveryQueue {
 			{ ...base, kind: 'deferred', severity: 'soft', bounceClass: outcome.bounceClass },
 		);
 	}
+}
+
+function isThrottle(outcome: ReplyOutcome): boolean {
+	return outcome.kind === 'transient' && (outcome.bounceClass === 'throttled' || outcome.bounceClass === 'spam-block');
 }
 
 function keyOf(recipient: { messageId: string; index: number }): string {
