@@ -180,6 +180,34 @@ function ipv6Groups(ip: string): number[] | null {
 	return groups.every((g) => Number.isInteger(g)) ? groups : null;
 }
 
+/**
+ * Read a response body chunk by chunk, cancelling the stream as soon as the running total
+ * exceeds `maxBytes`. Chunked responses without Content-Length would otherwise be buffered whole.
+ */
+async function readBodyCapped(res: Response, maxBytes: number): Promise<Uint8Array> {
+	if (!res.body) return new Uint8Array(0);
+	const reader = res.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		total += value.byteLength;
+		if (total > maxBytes) {
+			await reader.cancel();
+			throw new Error(`External media exceeds ${maxBytes} bytes.`);
+		}
+		chunks.push(value);
+	}
+	const out = new Uint8Array(total);
+	let offset = 0;
+	for (const chunk of chunks) {
+		out.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return out;
+}
+
 /** Decode a `data:<mime>;base64,...` URI or fetch an egress-guarded external URL into raw bytes. */
 export async function resolveMediaBytes(
 	input: { url?: string; data?: string; mime?: string },
@@ -207,8 +235,7 @@ export async function resolveMediaBytes(
 		if (!res.ok) throw new Error(`External media fetch failed with HTTP ${res.status}.`);
 		const contentLen = Number(res.headers.get('content-length') ?? '0');
 		if (contentLen > maxBytes) throw new Error(`External media exceeds ${maxBytes} bytes.`);
-		const arr = new Uint8Array(await res.arrayBuffer());
-		if (arr.byteLength > maxBytes) throw new Error(`External media exceeds ${maxBytes} bytes.`);
+		const arr = await readBodyCapped(res, maxBytes);
 		return {
 			bytes: arr,
 			mime: input.mime ?? res.headers.get('content-type')?.split(';')[0]?.trim() ?? 'application/octet-stream',
