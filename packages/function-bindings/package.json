@@ -4,6 +4,13 @@
 	"version": "0.1.0",
 	"type": "module",
 	"scripts": {
+		"check": "tsc -p . --noEmit",
 		"test": "bun test"
+	},
+	"types": "./types/env.d.ts",
+	"exports": {
+		"./env": {
+			"types": "./types/env.d.ts"
+		}
 	}
 }

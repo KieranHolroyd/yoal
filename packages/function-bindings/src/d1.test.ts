@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { Database } from 'bun:sqlite';
+import { Database, type SQLQueryBindings } from 'bun:sqlite';
 import { D1DatabaseObject } from './d1.js';
 
 const BASE = 'https://d1.internal';
@@ -59,7 +59,7 @@ class FakeSqlStorage {
 	exec(sql: string, ...params: unknown[]) {
 		const before = this.totalChanges();
 		const statement = this.db.query(sql);
-		const rows = (statement.values(...params.map(toBunValue)) as unknown[][] | null) ?? [];
+		const rows = (statement.values(...(params.map(toBunValue) as SQLQueryBindings[])) as unknown[][] | null) ?? [];
 		const after = this.totalChanges();
 		return new FakeSqlCursor([...statement.columnNames], rows, after - before);
 	}

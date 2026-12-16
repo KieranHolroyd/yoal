@@ -6,21 +6,21 @@ const ORIGINAL_NOW = Date.now;
 
 /** Minimal Durable Object storage: one Map, list with prefix/limit/startAfter, sorted like workerd. */
 class FakeStorage {
-	map = new Map();
+	map = new Map<string, unknown>();
 
-	async get(key) {
+	async get(key: string) {
 		return this.map.get(key);
 	}
 
-	async put(key, value) {
+	async put(key: string, value: unknown) {
 		this.map.set(key, value);
 	}
 
-	async delete(key) {
+	async delete(key: string) {
 		this.map.delete(key);
 	}
 
-	async list(options = {}) {
+	async list(options: { prefix?: string; startAfter?: string; limit?: number } = {}) {
 		const prefix = options.prefix ?? '';
 		const startAfter = options.startAfter ?? '';
 		const limit = options.limit ?? 1000;
@@ -38,15 +38,19 @@ function makeObject() {
 	return { object: new KVNamespaceObject(state, {}), storage, state };
 }
 
-function url(path, params = {}) {
+function url(path: string, params: Record<string, string | number> = {}) {
 	const search = new URLSearchParams();
 	for (const [name, value] of Object.entries(params)) search.set(name, String(value));
 	const query = search.toString();
 	return `${BASE}${path}${query ? `?${query}` : ''}`;
 }
 
-function putRequest(key, body = '', options = {}) {
-	const params = { urlencoded: 'true' };
+function putRequest(
+	key: string,
+	body: string | Uint8Array = '',
+	options: { ttl?: number; expiration?: number; contentType?: string; metadata?: unknown } = {},
+) {
+	const params: Record<string, string | number> = { urlencoded: 'true' };
 	if (options.ttl !== undefined) params.expiration_ttl = options.ttl;
 	if (options.expiration !== undefined) params.expiration = options.expiration;
 	const headers = new Headers();
@@ -61,7 +65,7 @@ function putRequest(key, body = '', options = {}) {
 	});
 }
 
-function fakeNow(milliseconds) {
+function fakeNow(milliseconds: number) {
 	Date.now = () => milliseconds;
 }
 
