@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto';
 import {
 	FLOW_ID_PREFIX,
 	flowLimits,
+	type FlowKindView,
+	type FlowRunActions,
 	isTerminalFlow,
 	type FlowRunView,
 	type FlowStatus,
@@ -92,7 +94,15 @@ export interface FlowListFilter {
 	status?: FlowStatus;
 	subject?: { kind: string; id: string };
 	limit?: number;
+	/** Every organisation's runs, not only the caller's. Honoured for platform admins only. */
+	allOrgs?: boolean;
 }
+
+/**
+ * Where a user-started run keeps the form values it was started with (D466), so a retry can call
+ * `prepare` again with the same values. Steps see it in their state; they should ignore it.
+ */
+export const FLOW_START_VALUES_KEY = '$startValues';
 
 export class FlowService {
 	/** Identifies this process's leases; a restarted control plane gets a new one. */
@@ -112,6 +122,89 @@ export class FlowService {
 
 	kinds(): string[] {
 		return [...this.definitions.keys()].sort();
+	}
+
+	/** Every registered kind with its title and, for user-startable ones, the Start form (D466). */
+	kindViews(): FlowKindView[] {
+		return this.kinds().map((kind) => kindView(this.definitions.get(kind)!));
+	}
+
+	/** The kinds this principal may start from the dashboard: opted in, and the start permission held. */
+	startableKinds(principal: Principal): FlowKindView[] {
+		return this.kindViews().filter((view) => {
+			const startable = this.definitions.get(view.kind)?.startable;
+			return Boolean(startable) && this.ctx.iam.can(principal, startable!.permission, { type: 'org' });
+		});
+	}
+
+	/**
+	 * Start a user-startable kind with form values (D466): the definition validates them and names
+	 * the key and input. The run belongs to the caller's org. An active run with the same key is
+	 * returned instead of a second one.
+	 */
+	startAs(principal: Principal, kind: string, values: Record<string, unknown>): FlowRunView {
+		const definition = this.definitions.get(kind);
+		const startable = definition?.startable;
+		if (!definition || !startable) throw new ValidationError(`Flow "${kind}" cannot be started by hand.`);
+		this.ctx.iam.require(principal, startable.permission, { type: 'org' });
+		const clean: Record<string, string> = {};
+		for (const field of startable.fields ?? []) {
+			const raw = values[field.name];
+			const value = typeof raw === 'string' ? raw.trim() : raw === undefined || raw === null ? '' : String(raw).trim();
+			if (field.required && !value) throw new ValidationError(`${field.label} is required.`);
+			if (value.length > 2_000) throw new ValidationError(`${field.label} is too long.`);
+			clean[field.name] = value;
+		}
+		const prepared = startable.prepare(clean, { ctx: this.ctx, principal });
+		const input = prepared.input as Record<string, unknown>;
+		if (!input || typeof input !== 'object' || Array.isArray(input))
+			throw new ValidationError('A flow input must be a JSON object.');
+		const started = this.start({
+			kind,
+			key: prepared.key,
+			input: { ...input, [FLOW_START_VALUES_KEY]: clean },
+			orgId: principal.orgId,
+			subject: prepared.subject ?? null,
+			readPermission: startable.readPermission,
+			cancelPermission: startable.cancelPermission ?? startable.permission,
+			createdBy: principal.userId,
+			detail: prepared.detail ?? `Started by ${principal.userId}.`,
+		});
+		void started.settled.catch((error: unknown) => console.error('[flows] start', error));
+		return this.view(this.requireRow(started.id));
+	}
+
+	/**
+	 * Start a finished run of a user-startable kind again (D466): a new run with the values the old
+	 * one was started with, so the same key and input. Only a failed or cancelled run of the
+	 * caller's own org, started from the dashboard, and only with the start permission. The engine
+	 * never rewinds a run in place: a failed run has already compensated.
+	 */
+	retry(principal: Principal, id: string): FlowRunView {
+		const row = this.requireReadable(principal, id);
+		const refusal = this.retryRefusal(principal, row);
+		if (refusal) throw new ConflictError(refusal);
+		return this.startAs(principal, row.kind, startValues(row) ?? {});
+	}
+
+	/** What the caller may do to this run, for the dashboard's buttons (D466). */
+	actions(principal: Principal, id: string): FlowRunActions {
+		const row = this.requireReadable(principal, id);
+		return { cancel: this.canCancel(principal, row), retry: this.retryRefusal(principal, row) === null };
+	}
+
+	/**
+	 * The newest run the caller can read for a subject (a database, a storage instance), optionally
+	 * of one kind. For "what is happening to this database?".
+	 */
+	latestFor(principal: Principal, subject: { kind: string; id: string }, kind?: string): FlowRunView | null {
+		return this.list(principal, { subject, kind, limit: 20 })[0] ?? null;
+	}
+
+	/** A run's subject as people name it, and the page that shows it in full (when there is one). */
+	subjectLink(run: FlowRunView): { label: string | null; href: string | null } {
+		const label = this.subjectLabel(run.subject?.kind ?? null, run.subject?.id ?? null);
+		return { label, href: flowHref(run.kind, run.subject?.kind ?? null, label) };
 	}
 
 	// ----------------------------------------------------------------- start
@@ -200,14 +293,7 @@ export class FlowService {
 
 	cancel(principal: Principal, id: string): FlowRunView {
 		const row = this.requireReadable(principal, id);
-		// The run's subject names the resource; a run without one falls back to the org.
-		this.ctx.iam.require(
-			principal,
-			(row.cancel_permission ?? row.read_permission ?? 'project:update') as Permission,
-			row.subject_kind && row.subject_id
-				? ({ type: row.subject_kind, id: row.subject_id } as ResourceRef)
-				: { type: 'org' },
-		);
+		this.ctx.iam.require(principal, cancelPermission(row), cancelResource(row));
 		const definition = this.definitions.get(row.kind);
 		const title = definition?.title ?? row.kind;
 		if (!definition?.cancel) throw new ConflictError(`A ${title.toLowerCase()} cannot be cancelled.`);
@@ -339,7 +425,7 @@ export class FlowService {
 		const rows = this.ctx.sqlite
 			.query<FlowRunRow, (string | number | null)[]>(
 				`SELECT * FROM flow_runs
-				 WHERE (org_id = ? OR (org_id IS NULL AND ? = 1))
+				 WHERE (org_id = ? OR (org_id IS NULL AND ? = 1) OR ? = 1)
 				   AND (? IS NULL OR kind = ?) AND (? IS NULL OR status = ?)
 				   AND (? IS NULL OR (subject_kind = ? AND subject_id = ?))
 				 ORDER BY created_at DESC, rowid DESC
@@ -348,6 +434,7 @@ export class FlowService {
 			.all(
 				principal.orgId,
 				principal.platformAdmin ? 1 : 0,
+				filter.allOrgs && principal.platformAdmin ? 1 : 0,
 				filter.kind ?? null,
 				filter.kind ?? null,
 				filter.status ?? null,
@@ -760,6 +847,25 @@ export class FlowService {
 		return principal.permissions.has(row.read_permission as Permission) || principal.platformAdmin === true;
 	}
 
+	private canCancel(principal: Principal, row: FlowRunRow): boolean {
+		if (isTerminalFlow(row.status) || row.cancel_requested === 1) return false;
+		if (!this.definitions.get(row.kind)?.cancel) return false;
+		return this.ctx.iam.can(principal, cancelPermission(row), cancelResource(row));
+	}
+
+	/** Why this run cannot be retried by this principal, or null when it can. */
+	private retryRefusal(principal: Principal, row: FlowRunRow): string | null {
+		const definition = this.definitions.get(row.kind);
+		const title = (definition?.title ?? row.kind).toLowerCase();
+		if (!definition?.startable) return `A ${title} is started by Yoal, not by hand, so it cannot be retried here.`;
+		if (row.status !== 'failed' && row.status !== 'cancelled') return `Only a failed or cancelled ${title} can be retried.`;
+		if (row.org_id === null || row.org_id !== principal.orgId) return `This ${title} belongs to another organisation.`;
+		if (!startValues(row)) return `This ${title} was not started from the dashboard, so there is nothing to start again.`;
+		if (!this.ctx.iam.can(principal, definition.startable.permission, { type: 'org' }))
+			return `You may not start a ${title}.`;
+		return null;
+	}
+
 	private requireReadable(principal: Principal, id: string): FlowRunRow {
 		const row = this.getRow(id);
 		// An unreadable run looks missing, so ids of other orgs' work never leak.
@@ -804,11 +910,15 @@ export class FlowService {
 			subject: row.subject_kind && row.subject_id ? { kind: row.subject_kind, id: row.subject_id } : null,
 			waitingFor: row.status === 'waiting' ? row.waiting_for : null,
 			waitDeadline: row.status === 'waiting' && row.wait_deadline !== null ? iso(row.wait_deadline) : null,
+			wakeAt: !isTerminalFlow(row.status) && row.wake_at !== null ? iso(row.wake_at) : null,
+			deadlineAt: row.deadline_at === null ? null : iso(row.deadline_at),
+			orgId: row.org_id,
 			attempt: row.attempt,
 			detail: row.detail,
 			error: row.error,
 			result: parseJson<unknown>(row.result_json, null),
 			cancelRequested: row.cancel_requested === 1,
+			cancellable: Boolean(definition?.cancel) && !isTerminalFlow(row.status) && row.cancel_requested !== 1,
 			createdBy: row.created_by,
 			createdAt: iso(row.created_at),
 			updatedAt: iso(row.updated_at),
@@ -924,6 +1034,40 @@ export class FlowService {
 			set.add(done);
 		});
 	}
+}
+
+/** The permission cancelling a run needs; a run without one falls back to its read permission. */
+function cancelPermission(row: FlowRunRow): Permission {
+	return (row.cancel_permission ?? row.read_permission ?? 'project:update') as Permission;
+}
+
+/** The run's subject names the resource a cancel is checked on; a run without one uses the org. */
+function cancelResource(row: FlowRunRow): ResourceRef {
+	return row.subject_kind && row.subject_id ? ({ type: row.subject_kind, id: row.subject_id } as ResourceRef) : { type: 'org' };
+}
+
+/** The form values a user-started run was started with, or null for a run started by Yoal. */
+function startValues(row: FlowRunRow): Record<string, string> | null {
+	const value = parseJson<Record<string, unknown>>(row.state_json, {})[FLOW_START_VALUES_KEY];
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+	return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, String(entry ?? '')]));
+}
+
+function kindView(definition: AnyDefinition): FlowKindView {
+	const startable = definition.startable;
+	return {
+		kind: definition.kind,
+		title: definition.title,
+		startable: Boolean(startable),
+		description: startable?.description ?? null,
+		fields: (startable?.fields ?? []).map((field) => ({
+			name: field.name,
+			label: field.label,
+			description: field.description ?? null,
+			placeholder: field.placeholder ?? null,
+			required: field.required === true,
+		})),
+	};
 }
 
 /** Exponential backoff for a step whose handler threw, capped. */

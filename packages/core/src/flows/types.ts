@@ -1,4 +1,4 @@
-import type { Permission } from '@yoal/contracts';
+import type { Permission, Principal } from '@yoal/contracts';
 import type { CoreContext } from '../context.ts';
 
 /**
@@ -86,6 +86,44 @@ export interface FlowDefinition<S = Record<string, unknown>> {
 	 * already compensated). Errors here are logged in the step log, never rethrown.
 	 */
 	onFailure?(step: FlowStepContext<S>, error: string): MaybePromise<void>;
+	/**
+	 * Let people start this flow from the dashboard's Runs page (D466). Absent (the default), the
+	 * kind is internal: only its own domain code starts runs. Opt in only for a flow whose input a
+	 * person can sensibly type and whose steps are safe to run again from the start (a retry starts
+	 * a new run with the same values).
+	 */
+	startable?: FlowStartable<S>;
+}
+
+export interface FlowStartField {
+	/** Key in the values passed to `prepare`. */
+	name: string;
+	label: string;
+	description?: string;
+	placeholder?: string;
+	required?: boolean;
+}
+
+export interface FlowStartable<S> {
+	/** One line for the Start list. */
+	description: string;
+	/** Needed on the org to start (and retry) a run. */
+	permission: Permission;
+	/** Needed to read a started run (`readPermission` of the run). */
+	readPermission: Permission;
+	/** Needed to cancel a started run; defaults to `permission`. */
+	cancelPermission?: Permission;
+	/** The form's fields, in order. Values reach `prepare` as trimmed strings. */
+	fields?: FlowStartField[];
+	/**
+	 * Validate the form values and turn them into the run's idempotency key and input. Throw a
+	 * `ValidationError` to refuse. Must be deterministic: a retry calls it again with the same
+	 * values and expects the same key and input.
+	 */
+	prepare(
+		values: Record<string, string>,
+		context: { ctx: CoreContext; principal: Principal },
+	): { key: string; input: S; subject?: { kind: string; id: string } | null; detail?: string };
 }
 
 export interface FlowStartInput<S> {

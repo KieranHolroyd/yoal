@@ -1,4 +1,4 @@
-export { FlowService, flowRetryDelayMs, type FlowListFilter } from './service.ts';
+export { FLOW_START_VALUES_KEY, FlowService, flowRetryDelayMs, type FlowListFilter } from './service.ts';
 export {
 	flow,
 	type FlowDefinition,
@@ -6,6 +6,8 @@ export {
 	type FlowOutcome,
 	type FlowRunRef,
 	type FlowSignal,
+	type FlowStartable,
+	type FlowStartField,
 	type FlowStartInput,
 	type FlowStartResult,
 	type FlowStepContext,

@@ -12,13 +12,15 @@ import {
 	runCloudShellCommand
 } from './cloud-shell-tool';
 import { needsConfirmation, validateToolArgs } from './confirm-policy';
+import { flowTools } from './flow-tools';
 import type { ProviderTool } from './provider';
 
 /**
  * The bridge between Yoal's MCP tool catalog and the assistant's model. Tool names, schemas and
- * behaviour are the MCP ones; only the transport differs. Two tools are assistant-only:
- * `guide_user` drives the dashboard tour, and `run_in_cloud_shell` runs one confirmed command in
- * the person's own cloud shell (D237). MCP clients never get the second.
+ * behaviour are the MCP ones; only the transport differs. A few tools are assistant-only:
+ * `guide_user` drives the dashboard tour, `run_in_cloud_shell` runs one confirmed command in the
+ * person's own cloud shell (D237), and `get_flow_run`, `list_flow_runs` and the confirmed
+ * `cancel_flow` explain and stop durable multi-step changes (D465). MCP clients never get them.
  */
 
 export interface AssistantTool {
@@ -102,6 +104,26 @@ export function assistantTools(principal: Principal): AssistantTool[] {
 			};
 		}
 	});
+
+	// Flow runs (D465): every read and the cancel are checked per run in core.flows (org, read and
+	// cancel permissions, platform runs for platform admins only), so the tools are offered to all.
+	tools.push(
+		...flowTools(principal, {
+			get: (who, id, options) => core.flows.get(who, id, options),
+			list: (who, filter) => core.flows.list(who, filter),
+			latestFor: (who, subject, kind) => core.flows.latestFor(who, subject, kind),
+			cancel: (who, id) => core.flows.cancel(who, id),
+			audit: (who, id, ok, error) =>
+				core.audit.record({
+					principal: who,
+					action: 'flow.assistant.cancel',
+					resource: 'flow',
+					resourceId: id,
+					result: ok ? 'ok' : 'error',
+					error
+				})
+		})
+	);
 
 	if (cloudShellToolAvailable(principal))
 		tools.push({

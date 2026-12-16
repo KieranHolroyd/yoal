@@ -137,6 +137,25 @@ picks the kind.
 
 Resources that start a flow return its id: a database move's view carries `operationId`.
 
+**Dashboard (D466).** Activity → **Runs** (`/runs`, a tab beside Jobs and Audit log, D317) lists the runs the
+viewer may read, newest first, filtered by status (including "active") and kind in the URL; platform admins
+can tick "Every organisation". A run's page shows its status, what it waits for and until when, the retry
+backoff (`wakeAt`), the deadline, the subject with a link to its page, and the step timeline from
+`flow_steps`. **Cancel** shows when the kind can cancel and the viewer holds the run's cancel permission.
+**Retry** starts a *new* run with the values a failed or cancelled run was started with; the engine never
+rewinds a run in place (a failed run has already compensated), so it is offered only for user-startable kinds
+started from the dashboard, in the caller's own org.
+
+**User-startable kinds (D466).** A definition may opt in with `startable: { description, permission,
+readPermission, cancelPermission?, fields?, prepare(values) → { key, input, subject?, detail? } }`. The Runs
+page's **Start a run** panel lists such kinds the viewer may start, with a form built from `fields`;
+`FlowService.startAs` validates the values, calls `prepare` (which must be deterministic, so a retry gets the
+same key and input) and starts the run in the caller's org, keeping the values in the run state under
+`$startValues`. No built-in kind opts in yet: database moves and rollouts start from their own pages.
+
+**Assistant (D465).** `get_flow_run` (by run id, or the newest run of a subject such as a database), and
+`list_flow_runs` read runs; `cancel_flow` cancels after a Confirm card. See [ASSISTANT.md](./ASSISTANT.md#flow-runs).
+
 ---
 
 ## 6. First consumer: database moves (D97)
@@ -211,8 +230,7 @@ tests, the way §6 did.
 
 ## 9. Not built
 
-- Dashboard pages for runs (a run timeline on the database page, an activity list). The REST, SSE
-  and MCP surfaces are complete.
+- A run timeline on the database page itself (Activity → Runs has every run, D466).
 - CLI commands (`yoal ops get <id> --wait` works through `GET /api/v1/operations/<id>`, but the
   CLI does not render flows specially yet).
 - Fencing tokens across control planes. Leases fence processes sharing one SQLite. The HA epoch

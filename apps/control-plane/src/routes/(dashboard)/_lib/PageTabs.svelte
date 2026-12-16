@@ -9,6 +9,7 @@
 		| '/(dashboard)/fleet'
 		| '/(dashboard)/topology'
 		| '/(dashboard)/activity'
+		| '/(dashboard)/runs'
 		| '/(dashboard)/audit'
 		| '/(dashboard)/settings/platform'
 		| '/(dashboard)/settings/system'
