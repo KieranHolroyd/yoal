@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance, type SubmitFunction } from '$app/forms';
+	import FileCheckIcon from '@lucide/svelte/icons/file-check';
 	import FolderKanbanIcon from '@lucide/svelte/icons/folder-kanban';
 	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
@@ -28,7 +29,21 @@
 	import RepoTabs from '../../_lib/RepoTabs.svelte';
 	import type { PageProps } from './$types';
 
-	let { data }: PageProps = $props();
+	let { data, form }: PageProps = $props();
+
+	// D394: "Check workflows" keeps its last result on the page.
+	const check = $derived(form && 'check' in form ? form.check : null);
+	let checking = $state(false);
+	let pasted = $state(false);
+	const checkSubmit: SubmitFunction = () => {
+		checking = true;
+		return async ({ result, update }) => {
+			checking = false;
+			await update({ reset: false });
+			if (result.type !== 'success') notify(result);
+		};
+	};
+	const usesTone = (kind: string): 'destructive' | 'outline' | 'secondary' => (kind === 'invalid' ? 'destructive' : kind === 'remote' ? 'outline' : 'secondary');
 
 	const repo = $derived(data.repository.name);
 	const manage = $derived(data.can.manage);
@@ -120,6 +135,73 @@
 			</div>
 		</Panel>
 	</form>
+
+	<Panel
+		title="Check workflows"
+		icon={FileCheckIcon}
+		description="Runs the same parser a push uses over .yoal/workflows at a ref, and lists every uses: so an unknown action shows before a run fails. Nothing is saved or run."
+	>
+		<form method="POST" action="?/check" use:enhance={checkSubmit} class="grid gap-4">
+			<div class="flex flex-wrap items-end gap-3">
+				<Field.Field class="w-64">
+					<Field.Label for="check-ref">Ref</Field.Label>
+					<Input id="check-ref" name="ref" placeholder={data.repository.defaultBranch} spellcheck="false" class="font-mono text-sm" />
+				</Field.Field>
+				<Button type="submit" disabled={checking}>{checking ? 'Checking…' : 'Check workflows'}</Button>
+				<Button type="button" variant="ghost" onclick={() => (pasted = !pasted)}>
+					{pasted ? 'Read the repository instead' : 'Paste a workflow'}
+				</Button>
+			</div>
+			{#if pasted}
+				<Field.Field>
+					<Field.Label for="check-text">Workflow YAML</Field.Label>
+					<Textarea id="check-text" name="text" rows={10} spellcheck="false" class="font-mono text-xs" placeholder="on: push&#10;jobs:&#10;  test:&#10;    runs-on: yoal" />
+				</Field.Field>
+			{/if}
+		</form>
+		{#if check}
+			<div class="mt-5 grid gap-4" aria-live="polite">
+				{#if check.error}
+					<p class="flex items-start gap-2 text-sm text-destructive">
+						<TriangleAlertIcon class="mt-0.5 size-4 shrink-0" />{check.error}
+					</p>
+				{/if}
+				{#if check.files.length === 0 && !check.error}
+					<p class="text-sm text-muted-foreground">No workflow files in .yoal/workflows at <code class="font-mono">{check.ref}</code>.</p>
+				{/if}
+				{#each check.files as file (file.file)}
+					<div class="rounded-md border p-3">
+						<div class="flex flex-wrap items-center gap-2">
+							<code class="font-mono text-sm">{file.file}</code>
+							{#if file.ok}<Badge variant="secondary">OK</Badge>{:else}<Badge variant="destructive">{file.issues.length} {file.issues.length === 1 ? 'problem' : 'problems'}</Badge>{/if}
+							{#if file.implicit}<Badge variant="outline">Made by Yoal</Badge>{/if}
+							{#if file.name && file.name !== file.file}<span class="text-sm text-muted-foreground">{file.name}</span>{/if}
+						</div>
+						{#if file.issues.length > 0}
+							<ul class="mt-2 grid gap-1 text-sm">
+								{#each file.issues as issue, index (index)}
+									<li class="text-destructive">
+										{#if issue.path}<code class="font-mono text-xs">{issue.path}</code> — {/if}{issue.message}
+									</li>
+								{/each}
+							</ul>
+						{/if}
+						{#if file.uses.length > 0}
+							<ul class="mt-2 grid gap-1 text-sm">
+								{#each file.uses as entry (entry.path)}
+									<li class="flex flex-wrap items-center gap-2">
+										<Badge variant={usesTone(entry.kind)}>{entry.kind}</Badge>
+										<code class="font-mono text-xs">{entry.uses}</code>
+										{#if entry.message}<span class={entry.kind === 'invalid' ? 'text-destructive' : 'text-muted-foreground'}>{entry.message}</span>{/if}
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					</div>
+				{/each}
+			</div>
+		{/if}
+	</Panel>
 
 	<Panel
 		title="Webhook"

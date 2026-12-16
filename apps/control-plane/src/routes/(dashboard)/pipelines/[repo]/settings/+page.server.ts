@@ -55,6 +55,17 @@ export const load: PageServerLoad = ({ locals, params }) => {
 };
 
 export const actions: Actions = {
+	/** D394: run the trigger's parser over the repository's workflow files, or a pasted one. Saves nothing. */
+	check: async ({ request, locals, params }) => {
+		const data = await request.formData();
+		const text = formRawString(data, 'text');
+		const result = await attempt(() =>
+			core.pipelines.checkWorkflows(locals.principal!, params.repo, { ref: formString(data, 'ref') || null, text: text.trim() ? text : null })
+		);
+		if (!result.ok) return result.failure;
+		return { check: result.value };
+	},
+
 	update: async ({ request, locals, params }) => {
 		const data = await request.formData();
 		const defaultImage = formString(data, 'defaultImage');

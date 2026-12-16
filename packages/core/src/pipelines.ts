@@ -18,6 +18,9 @@ import {
 	settings,
 } from '@yoal/db';
 import {
+	lintWorkflowText,
+	PIPELINE_WORKFLOW_DIR,
+	type WorkflowLintResult,
 	pipelineAutoSetupSchema,
 	pipelineDispatchSchema,
 	pipelineEnvironmentSetSchema,
@@ -76,6 +79,16 @@ import {
 	type WebhookSource,
 } from './forges/events.ts';
 import type { RepositoryIdentity } from './forges/router.ts';
+import { implicitImageWorkflows } from './image-builds.ts';
+
+/** D394: what "Check workflows" found. */
+export interface PipelineWorkflowCheck {
+	ref: string;
+	source: 'repository' | 'pasted';
+	/** The repository could not be read; `files` then holds only Yoal's implicit workflows. */
+	error: string | null;
+	files: WorkflowLintResult[];
+}
 
 const iso = (value: number | null | undefined): string | null => (value ? new Date(value).toISOString() : null);
 
@@ -332,6 +345,66 @@ export class PipelineService {
 			.get();
 		if (!row) throw new NotFoundError('Repository');
 		return row;
+	}
+
+	/**
+	 * D394: run the trigger's parser over the repository's `.yoal/workflows` at `ref` (default
+	 * branch when omitted), read through the GitHub App or the forge connection, plus Yoal's implicit
+	 * image workflows (D392) that no committed file replaces. `text` checks a pasted workflow instead
+	 * of reading the repository. Nothing is saved or run.
+	 */
+	async checkWorkflows(principal: Principal, name: string, input: { ref?: string | null; text?: string | null } = {}): Promise<PipelineWorkflowCheck> {
+		const row = this.requireRepository(principal, name);
+		this.ctx.iam.require(principal, 'build:read', { type: 'pipelineRepository', id: row.id });
+		const parseYaml = (text: string) => Bun.YAML.parse(text);
+		const ref = input.ref?.trim() || row.defaultBranch;
+		if (input.text?.trim()) {
+			if (input.text.length > 512 * 1024) throw new ValidationError('The workflow is larger than 512 KB.');
+			return { ref, source: 'pasted', error: null, files: [lintWorkflowText(input.text, `${PIPELINE_WORKFLOW_DIR}/pasted.yml`, parseYaml)] };
+		}
+		if (!/^[A-Za-z0-9._/-]{1,255}$/.test(ref) || ref.includes('..')) throw new ValidationError('Use a branch, tag or commit for the ref.');
+		const at = this.ctx.git.refFor(row.orgId, row.cloneUrl);
+		const implicit = implicitImageWorkflows(this.ctx, row.id);
+		const implicitResults = (committed: Set<string>) =>
+			implicit
+				.filter((file) => !committed.has(file.path))
+				.map((file) => ({ ...lintWorkflowText(file.content, file.path, parseYaml), implicit: true }));
+		if (!at)
+			return {
+				ref,
+				source: 'repository',
+				error: 'Yoal reads workflow files through the GitHub App or a forge connection, and neither serves this clone URL. Run `yoal workflow lint` in a checkout instead, or paste a workflow below.',
+				files: implicitResults(new Set()),
+			};
+		let entries: string[];
+		try {
+			const listing = await this.ctx.git.readPath(row.orgId, at, PIPELINE_WORKFLOW_DIR, ref);
+			entries =
+				listing?.kind === 'dir'
+					? listing.entries
+							.filter((entry) => entry.type === 'file' && /\.ya?ml$/i.test(entry.name))
+							.map((entry) => entry.path)
+							.sort((a, b) => a.localeCompare(b))
+							.slice(0, 100)
+					: [];
+		} catch (error) {
+			return { ref, source: 'repository', error: error instanceof Error ? error.message : String(error), files: implicitResults(new Set()) };
+		}
+		const files: WorkflowLintResult[] = [];
+		for (const path of entries) {
+			let reason = 'it could not be read (files over 1 MB are not returned)';
+			try {
+				const file = await this.ctx.git.readPath(row.orgId, at, path, ref);
+				if (file?.kind === 'file' && file.text !== null) {
+					files.push(lintWorkflowText(file.text, path, parseYaml));
+					continue;
+				}
+			} catch (error) {
+				reason = error instanceof Error ? error.message : String(error);
+			}
+			files.push({ file: path, ok: false, issues: [{ path: '', message: `${path}: ${reason}` }], name: null, jobs: [], uses: [] });
+		}
+		return { ref, source: 'repository', error: null, files: [...files, ...implicitResults(new Set(entries))] };
 	}
 
 	// --- triggers ------------------------------------------------------------------------

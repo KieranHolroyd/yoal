@@ -1,0 +1,11 @@
+name: CI
+on: [push]
+jobs:
+  test:
+    runs-on: yoal
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@4bc047ad259df6fc24a6c9b0f9a0cb08cf17fbe5
+      - uses: someone/thing@main
+      - uses: ./.github/actions/setup
+      - run: bun test

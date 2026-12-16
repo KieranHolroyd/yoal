@@ -468,14 +468,10 @@ export function bunYaml(command: string): { parse(text: string): unknown } {
 
 /** `lintWorkflow` for an already-parsed YAML document. */
 export async function lintDocument(doc: unknown, path: string): Promise<LintResult> {
-	const { parseWorkflow, PipelineWorkflowError } = await import('../../../packages/contracts/src/pipeline-workflow.ts');
-	try {
-		const workflow = parseWorkflow(doc, path);
-		return { ok: true, issues: [], name: workflow.name, jobs: Object.keys(workflow.jobs) };
-	} catch (error) {
-		if (error instanceof PipelineWorkflowError) return { ok: false, issues: error.issues };
-		throw error;
-	}
+	// D394: the same check as the dashboard's "Check workflows": the parser plus every invalid `uses:`.
+	const { lintWorkflowDocument } = await import('../../../packages/contracts/src/pipeline-lint.ts');
+	const result = lintWorkflowDocument(doc, path);
+	return result.ok ? { ok: true, issues: [], name: result.name ?? path, jobs: result.jobs } : { ok: false, issues: result.issues };
 }
 
 // ---------------------------------------------------------------- import (.github → .yoal)

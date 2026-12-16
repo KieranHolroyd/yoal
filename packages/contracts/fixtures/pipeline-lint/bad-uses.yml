@@ -1,0 +1,8 @@
+on: push
+jobs:
+  build:
+    runs-on: yoal
+    steps:
+      - uses: yoal/teleport
+      - uses: docker://alpine:3
+      - uses: owner/repo
