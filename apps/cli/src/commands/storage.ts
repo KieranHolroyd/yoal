@@ -713,7 +713,9 @@ export function parseExpiry(value: string, now = Date.now()): string {
 	if (duration) {
 		const units = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 } as const;
 		const unit = units[duration[2]!.toLowerCase() as keyof typeof units];
-		return new Date(now + Number(duration[1]) * unit).toISOString();
+		const at = now + Number(duration[1]) * unit;
+		if (at <= now) throw new UsageError('--expires must be in the future.');
+		return new Date(at).toISOString();
 	}
 	const parsed = Date.parse(value);
 	if (!Number.isFinite(parsed)) throw new UsageError(`--expires "${value}" is not a time or a duration like 30d.`);
