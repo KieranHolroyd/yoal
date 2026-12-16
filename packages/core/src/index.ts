@@ -67,6 +67,7 @@ import { STEERING_DRIVER_FACTORIES } from './steering/registry.ts';
 import { WorkloadService } from './workloads.ts';
 import { DatabaseService } from './databases.ts';
 import { DatabaseStudioService } from './database-studio.ts';
+import { DatabaseBackupVerifier } from './database-backup-verify.ts';
 import { ContainerConsoleService } from './container-console.ts';
 import { CloudShellService } from './cloud-shells.ts';
 import { StorageService } from './storage-instances.ts';
@@ -216,6 +217,7 @@ export * from './forges/index.ts';
 export * from './templates.ts';
 export * from './databases.ts';
 export * from './database-studio.ts';
+export * from './database-backup-verify.ts';
 export * from './container-console.ts';
 export * from './cloud-shells.ts';
 export * from './storage-instances.ts';
@@ -336,6 +338,7 @@ export interface Core {
 	workloads: WorkloadService;
 	databases: DatabaseService;
 	databaseStudio: DatabaseStudioService;
+	backupVerify: DatabaseBackupVerifier;
 	containerConsole: ContainerConsoleService;
 	cloudShells: CloudShellService;
 	storage: StorageService;
@@ -561,6 +564,7 @@ export function createCore(options: CoreOptions): Core {
 	ctx.workloads = new WorkloadService(ctx);
 	ctx.databases = new DatabaseService(ctx);
 	ctx.databaseStudio = new DatabaseStudioService(ctx);
+	ctx.backupVerify = new DatabaseBackupVerifier(ctx);
 	ctx.containerConsole = new ContainerConsoleService(ctx);
 	ctx.cloudShells = new CloudShellService(ctx);
 	ctx.storage = new StorageService(ctx);
@@ -705,6 +709,7 @@ export function createCore(options: CoreOptions): Core {
 		workloads: ctx.workloads,
 		databases: ctx.databases,
 		databaseStudio: ctx.databaseStudio,
+		backupVerify: ctx.backupVerify,
 		containerConsole: ctx.containerConsole,
 		cloudShells: ctx.cloudShells,
 		storage: ctx.storage,

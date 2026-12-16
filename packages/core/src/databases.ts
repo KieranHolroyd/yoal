@@ -1658,6 +1658,15 @@ export class DatabaseService {
 			lastBackupError: row.lastBackupError,
 			lastVerifiedAt: row.lastVerifiedAt ? new Date(row.lastVerifiedAt).toISOString() : null,
 			pendingRestoreId: row.pendingRestoreId,
+			verify: {
+				intervalDays: row.verifyIntervalDays,
+				nextAt: row.nextVerifyAt ? new Date(row.nextVerifyAt).toISOString() : null,
+				runningSince: row.verifyStartedAt ? new Date(row.verifyStartedAt).toISOString() : null,
+				runningBackupId: row.verifyBackupId,
+				lastAt: row.lastVerifyAt ? new Date(row.lastVerifyAt).toISOString() : null,
+				lastStatus: row.lastVerifyStatus ?? null,
+				lastError: row.lastVerifyError,
+			},
 			target: this.ctx.backupTargets.choiceFor(row.orgId, 'databases', row.backupTargetId),
 			targetIsOwn: row.backupTargetId !== null,
 		};
@@ -1691,6 +1700,13 @@ export class DatabaseService {
 				backupSchedule: schedule,
 				...(patch.retentionDays !== undefined ? { backupRetentionDays: patch.retentionDays } : {}),
 				...(target !== undefined ? { backupTargetId: target?.id ?? null } : {}),
+				...(patch.verifyIntervalDays !== undefined
+					? {
+							verifyIntervalDays: patch.verifyIntervalDays,
+							// A new interval reschedules from now; 0 clears the schedule (D414).
+							nextVerifyAt: patch.verifyIntervalDays > 0 ? now + patch.verifyIntervalDays * 86_400_000 : null,
+						}
+					: {}),
 				nextBackupAt: enabled ? nextCronTime(schedule, now) : null,
 				updatedAt: now,
 			})
@@ -2181,8 +2197,9 @@ export class DatabaseService {
 					pendingRestoreId: null,
 					message: ok ? null : `Restore failed: ${result.error ?? 'unknown error'}`,
 					status: ok ? db.status : 'running',
-					backupEnabled: ok,
-					nextBackupAt: ok ? nextCronTime(db.backupSchedule, now) : null,
+					// A verification's scratch copy (D414) never takes backups of its own.
+					backupEnabled: ok && !db.verifySourceId,
+					nextBackupAt: ok && !db.verifySourceId ? nextCronTime(db.backupSchedule, now) : null,
 					lastVerifiedAt: ok ? now : db.lastVerifiedAt,
 					updatedAt: now,
 				})
@@ -2194,6 +2211,14 @@ export class DatabaseService {
 					.set({ verifiedAt: now, restoredDatabaseId: db.id })
 					.where(eq(databaseBackups.id, backup.id))
 					.run();
+				// The database the backup came from is what "verified N days ago" describes (D414).
+				// A scheduled verification sets it only once its sanity check passes.
+				if (!db.verifySourceId)
+					this.ctx.db
+						.update(databases)
+						.set({ lastVerifiedAt: now })
+						.where(eq(databases.id, backup.databaseId))
+						.run();
 			}
 			this.ctx.inbox?.activities.update('restore', `${db.id}:${backup.id}`, {
 				status: ok ? 'succeeded' : 'failed',

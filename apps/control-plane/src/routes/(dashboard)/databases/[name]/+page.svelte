@@ -1086,10 +1086,20 @@
 					{
 						label: 'Verified restore',
 						icon: ShieldCheckIcon,
-						value: policy.lastVerifiedAt ? ago(policy.lastVerifiedAt) : 'Never',
-						caption: policy.lastVerifiedAt
-							? formatDateTime(policy.lastVerifiedAt)
-							: 'An unrestored dump is not yet proven'
+						value: policy.verify?.runningSince
+							? 'Checking…'
+							: policy.lastVerifiedAt
+								? ago(policy.lastVerifiedAt)
+								: 'Never',
+						caption: policy.verify && policy.verify.intervalDays > 0
+							? `Checked every ${policy.verify.intervalDays} day${policy.verify.intervalDays === 1 ? '' : 's'}${
+									policy.verify.nextAt && !policy.verify.runningSince
+										? ` · next ${formatDateTime(policy.verify.nextAt)}`
+										: ''
+								}`
+							: policy.lastVerifiedAt
+								? formatDateTime(policy.lastVerifiedAt)
+								: 'An unrestored dump is not yet proven'
 					}
 				]}
 			/>
@@ -1103,6 +1113,17 @@
 			{#if policy.lastBackupError}
 				<Notice tone="danger" title="The last backup failed">{policy.lastBackupError}</Notice>
 			{/if}
+			{#if policy.verify?.lastStatus === 'failed'}
+				<Notice tone="danger" title="The last restore check failed">
+					{policy.verify.lastError}
+					{#if policy.verify.lastAt}({formatDateTime(policy.verify.lastAt)}){/if} Take a fresh backup and
+					check it again.
+				</Notice>
+			{:else if policy.verify?.lastStatus === 'skipped'}
+				<Notice tone="warning" title="The last restore check was skipped">
+					{policy.verify.lastError} It is tried again within a day.
+				</Notice>
+			{/if}
 		{/if}
 
 		<Panel
@@ -1114,6 +1135,16 @@
 		>
 			{#snippet actions()}
 				{#if editable && policy}
+					{#if lastGood && !policy.verify?.runningSince}
+						<Button
+							size="sm"
+							variant="ghost"
+							onclick={() => void runAction('?/backup-verify', {})}
+							title="Restore the newest backup into a scratch copy, check it and remove it"
+						>
+							<ShieldCheckIcon />Check restore
+						</Button>
+					{/if}
 					<Button size="sm" variant="outline" onclick={openPolicy}>
 						<CalendarClockIcon />Schedule
 					</Button>
@@ -1929,6 +1960,31 @@
 						{#if errors.retentionDays}<Field.Error>{errors.retentionDays}</Field.Error>{/if}
 					</Field.Field>
 				</div>
+				<Field.Field data-invalid={errors.verifyIntervalDays ? true : undefined}>
+					<Field.Label for="policy-verify">Restore check</Field.Label>
+					<InputGroup.Root>
+						<InputGroup.Addon>
+							<InputGroup.Text class="text-xs">every</InputGroup.Text>
+						</InputGroup.Addon>
+						<InputGroup.Input
+							id="policy-verify"
+							name="verifyIntervalDays"
+							type="number"
+							min={0}
+							max={90}
+							value={String(policy.verify?.intervalDays ?? 7)}
+							class="font-mono text-sm"
+						/>
+						<InputGroup.Addon align="inline-end">
+							<InputGroup.Text class="font-mono text-xs">days</InputGroup.Text>
+						</InputGroup.Addon>
+					</InputGroup.Root>
+					<Field.Description>
+						Restores the newest backup into a scratch copy, runs a sanity query and removes it. Needs
+						room for one more copy of this database on a node. 0 turns it off.
+					</Field.Description>
+					{#if errors.verifyIntervalDays}<Field.Error>{errors.verifyIntervalDays}</Field.Error>{/if}
+				</Field.Field>
 				{#if data.backupTargets.length > 0}
 					<Field.Field>
 						<Field.Label for="policy-target">Backup target</Field.Label>
