@@ -11,7 +11,7 @@
  * have been running. Before flipping, the manifest is downloaded and verified against the release
  * keys compiled into the updater, so a release no host would accept is never promoted.
  */
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { compareSemver } from '../../packages/contracts/src/semver.ts';
@@ -120,18 +120,14 @@ function verifyRelease(repo: string, tag: string, version: string): string {
 	}
 }
 
-function summary(markdown: string): void {
+/**
+ * Append to the job summary synchronously: the failure path exits right after, and an
+ * un-awaited async write would be killed by `process.exit`, losing the reason.
+ */
+export function summary(markdown: string): void {
 	const path = process.env.GITHUB_STEP_SUMMARY;
-	if (path) Bun.write(path, `${readFileSafe(path)}${markdown}\n`);
+	if (path) appendFileSync(path, `${markdown}\n`);
 	console.log(markdown);
-}
-
-function readFileSafe(path: string): string {
-	try {
-		return readFileSync(path, 'utf8');
-	} catch {
-		return '';
-	}
 }
 
 function argument(name: string): string | null {

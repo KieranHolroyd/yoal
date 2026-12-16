@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { choosePromotion, type ListedRelease } from './promote.ts';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { choosePromotion, type ListedRelease, summary } from './promote.ts';
 
 const SIGNED = ['manifest.json', 'manifest.json.sig', 'yoal-x-linux-amd64.tar.gz'];
 const release = (tag: string, prerelease: boolean, assets = SIGNED): ListedRelease => ({
@@ -35,5 +38,29 @@ describe('choosePromotion', () => {
 		expect(choosePromotion(releases, '0.7.9')).toMatchObject({ ok: false, reason: expect.stringMatching(/already stable/) });
 		expect(choosePromotion(releases, '0.9.0')).toMatchObject({ ok: false, reason: expect.stringMatching(/not a published/) });
 		expect(choosePromotion(releases, 'latest')).toMatchObject({ ok: false, reason: expect.stringMatching(/not a platform version/) });
+	});
+});
+
+describe('summary', () => {
+	test('is still written in full when the script exits straight after, as on the failure path', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'promote-summary-'));
+		const path = join(dir, 'summary.md');
+		try {
+			writeFileSync(path, 'earlier step\n');
+			const child = join(dir, 'child.ts');
+			writeFileSync(
+				child,
+				`import { summary } from ${JSON.stringify(join(import.meta.dir, 'promote.ts'))};\nconsole.log = () => {};\nsummary('### Not promoted\\n\\n' + 'x'.repeat(1_000_000));\nprocess.exit(1);\n`,
+			);
+			const run = Bun.spawnSync([process.execPath, child], {
+				env: { ...process.env, GITHUB_STEP_SUMMARY: path },
+				stdout: 'ignore',
+				stderr: 'ignore',
+			});
+			expect(run.exitCode).toBe(1);
+			expect(readFileSync(path, 'utf8')).toBe(`earlier step\n### Not promoted\n\n${'x'.repeat(1_000_000)}\n`);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });
