@@ -6,6 +6,7 @@
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
+	import LockIcon from '@lucide/svelte/icons/lock';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import RocketIcon from '@lucide/svelte/icons/rocket';
 	import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
@@ -27,6 +28,8 @@
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import CodeBlock from '../_lib/CodeBlock.svelte';
+	import EmptyState from '../_lib/EmptyState.svelte';
+	import EmptySteps from '../_lib/EmptySteps.svelte';
 	import RowMenu from '../_lib/RowMenu.svelte';
 	import Sparkline from '../dashboards/_lib/viz/Sparkline.svelte';
 	import { displayUrl, formatDateTime, formatRelative } from '../_lib/format.js';
@@ -233,23 +236,25 @@
 	{/if}
 
 	{#if !data.enabled}
-		<div class="rounded-xl border border-dashed px-6 py-12 text-center">
-			<ZapIcon class="mx-auto size-6 text-muted-foreground" />
-			<h2 class="mt-3 font-semibold">Functions are switched off</h2>
-			<p class="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
-				They stay off until a node passes the phase-1 checks. A platform operator turns them on and
-				restarts the control plane.
-			</p>
-			<code class="mt-4 inline-block rounded-md border bg-card px-2.5 py-1.5 font-mono text-xs"
-				>YOAL_FEATURE_FUNCTIONS=1</code
-			>
-		</div>
-	{:else if data.denied}
-		<div
-			class="rounded-xl border border-dashed px-6 py-12 text-center text-sm text-muted-foreground"
+		<EmptyState
+			icon={ZapIcon}
+			title="Functions are switched off"
+			description="They stay off until a node passes the phase-1 checks. A platform operator turns them on and restarts the control plane."
 		>
-			Your role cannot list functions in this organisation.
-		</div>
+			{#snippet steps()}
+				<p class="text-center">
+					<code class="inline-block rounded-md border bg-card px-2.5 py-1.5 font-mono text-xs"
+						>YOAL_FEATURE_FUNCTIONS=1</code
+					>
+				</p>
+			{/snippet}
+		</EmptyState>
+	{:else if data.denied}
+		<EmptyState
+			icon={LockIcon}
+			title="No access to functions"
+			description="Your role cannot list functions in this organisation."
+		/>
 	{:else if items.length === 0}
 		{@render getStarted()}
 	{:else}
@@ -398,20 +403,21 @@
 						>, and deploy the same bundle here. Hosts start on the first request and stop when idle.
 					</p>
 				</div>
-				<ol class="space-y-3 text-sm">
-					{#each [{ n: 1, title: 'Create a function', body: 'Pick a name, placement and who may call it.' }, { n: 2, title: 'Develop locally', body: 'yoal wrangler dev runs the same workerd runtime on your machine.' }, { n: 3, title: 'Deploy', body: 'yoal deploy bundles with Wrangler and ships it. Every deploy gets a preview URL.' }] as step (step.n)}
-						<li class="flex gap-3">
-							<span
-								class="flex size-6 shrink-0 items-center justify-center rounded-full border font-mono text-xs"
-								>{step.n}</span
-							>
-							<span>
-								<span class="font-medium">{step.title}</span>
-								<span class="block text-muted-foreground">{step.body}</span>
-							</span>
-						</li>
-					{/each}
-				</ol>
+				<div class="text-sm">
+					<EmptySteps
+						steps={[
+							{ title: 'Create a function', body: 'Pick a name, placement and who may call it.' },
+							{
+								title: 'Develop locally',
+								body: 'yoal wrangler dev runs the same workerd runtime on your machine.'
+							},
+							{
+								title: 'Deploy',
+								body: 'yoal deploy bundles with Wrangler and ships it. Every deploy gets a preview URL.'
+							}
+						]}
+					/>
+				</div>
 				{#if data.can.createProject}
 					<Button href={newHref}><PlusIcon />Create function</Button>
 				{/if}

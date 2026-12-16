@@ -121,6 +121,8 @@
 	}
 </script>
 
+<svelte:head><title>Network shares · Platform · Yoal</title></svelte:head>
+
 <SettingsHeader
 	id="shares"
 	description="Define an NFS export or SMB share once and mount it on the nodes that need it. A read-write share becomes a disk under Platform → Disks. Looking for a link that lets someone view a protected site? Share links live on each project's Share links tab."

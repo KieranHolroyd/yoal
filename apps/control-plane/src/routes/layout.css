@@ -27,7 +27,9 @@
 	--secondary: oklch(0.97 0 0);
 	--secondary-foreground: oklch(0.205 0 0);
 	--muted: oklch(0.97 0 0);
-	--muted-foreground: oklch(0.556 0 0);
+	/* 0.53, not shadcn's 0.556: 4.8:1 on --muted and --accent (0.97), 5.3:1 on white; 0.556 gave
+	   4.3:1 on --muted, under WCAG AA for body text (D365). */
+	--muted-foreground: oklch(0.53 0 0);
 	--accent: oklch(0.97 0 0);
 	--accent-foreground: oklch(0.205 0 0);
 	--destructive: oklch(0.577 0.245 27.325);

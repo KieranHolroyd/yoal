@@ -17,6 +17,7 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Kbd } from '#lib/components/ui/kbd/index.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
+	import { confirmLeave } from '#lib/confirm.svelte.js';
 	import EmptyState from '../../_lib/EmptyState.svelte';
 	import ConfigProgress from '../ConfigProgress.svelte';
 	import EnvironmentHeader from '../platform/_EnvironmentHeader.svelte';
@@ -157,13 +158,12 @@
 
 	// Unsaved switches are easy to lose: ask before leaving the page.
 	beforeNavigate((navigation) => {
-		if (!changes.length || navigation.type === 'leave') return;
-		if (
-			!confirm(
-				`Leave without saving ${changes.length} ${changes.length === 1 ? 'change' : 'changes'}?`
-			)
-		)
-			navigation.cancel();
+		if (!changes.length) return;
+		confirmLeave(navigation, {
+			title: `Leave without saving ${changes.length} ${changes.length === 1 ? 'change' : 'changes'}?`,
+			description: 'The switches you changed here are not saved and will be lost.',
+			confirmLabel: 'Leave without saving'
+		});
 	});
 
 	function onbeforeunload(event: BeforeUnloadEvent) {

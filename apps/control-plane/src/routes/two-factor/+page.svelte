@@ -13,6 +13,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import { TOTP_HINT, TOTP_PATTERN } from '#lib/totp.js';
 	import type { PageProps } from './$types';
 
 	interface TwoFactorFormResult {
@@ -110,7 +111,7 @@
 </script>
 
 <svelte:head>
-	<title>Two-factor verification</title>
+	<title>Two-factor verification · Yoal</title>
 </svelte:head>
 
 <AuthSplitShell eyebrow="Second factor" title={heading} description={intro}>
@@ -146,6 +147,8 @@
 								inputmode="numeric"
 								autocomplete="one-time-code"
 								maxlength={7}
+								pattern={TOTP_PATTERN}
+								title={TOTP_HINT}
 								placeholder="123 456"
 								class="{fieldInput} h-12 text-center font-mono text-lg tracking-[0.3em]"
 								required

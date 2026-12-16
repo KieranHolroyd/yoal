@@ -155,6 +155,8 @@
 	}
 </script>
 
+<svelte:head><title>Yoal Access · Settings · Yoal</title></svelte:head>
+
 <SettingsHeader
 	id="access-policies"
 	description="Yoal Access puts an identity-aware proxy in front of a site: Caddy asks the edge, and only a matching policy lets the visitor through. Rules are evaluated in order and a deny always wins."

@@ -21,6 +21,7 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { errorText } from '#lib/query.js';
 	import PageHeader from '../../_lib/PageHeader.svelte';
+	import EmptyState from '../../_lib/EmptyState.svelte';
 	import Panel from '../../_lib/Panel.svelte';
 	import { formatDateTime, formatRelative, shortSha } from '../../_lib/format.js';
 	import { listRuns, listTriggers, pipelineKeys } from '../_lib/api.js';
@@ -202,25 +203,31 @@
 	{/if}
 
 	{#if rows.length === 0 && !filtered}
-		<Panel title="Set up" icon={WorkflowIcon} description="No runs yet. Three steps to the first one.">
-			<SetupSteps
-				hasRepository
-				webhookUrl={data.webhookUrl}
-				defaultBranch={data.repository.defaultBranch}
-				viaGithubApp={data.coverage
-					? data.coverage.status === 'covered'
-					: Boolean(data.repository.githubAppInstallationId)}
-				viaForge={data.repository.provider !== 'github' && data.repository.gitProvider?.delivered
-					? (data.repository.gitProvider.via ?? 'the forge')
-					: null}
-				forgeMissing={data.forgeCoverage?.status === 'not-hooked'
-					? { name: data.forgeCoverage.connectionName ?? 'the forge', error: data.forgeCoverage.error, canCreate: data.can.manage }
-					: null}
-				coverage={data.coverage?.status ?? null}
-				manageUrl={data.coverage?.manageUrl ?? null}
-				owner={data.coverage?.fullName?.split('/')[0] ?? null}
-			/>
-		</Panel>
+		<EmptyState
+			icon={WorkflowIcon}
+			title="No runs yet"
+			description="Three steps to the first one."
+		>
+			{#snippet steps()}
+				<SetupSteps
+					hasRepository
+					webhookUrl={data.webhookUrl}
+					defaultBranch={data.repository.defaultBranch}
+					viaGithubApp={data.coverage
+						? data.coverage.status === 'covered'
+						: Boolean(data.repository.githubAppInstallationId)}
+					viaForge={data.repository.provider !== 'github' && data.repository.gitProvider?.delivered
+						? (data.repository.gitProvider.via ?? 'the forge')
+						: null}
+					forgeMissing={data.forgeCoverage?.status === 'not-hooked'
+						? { name: data.forgeCoverage.connectionName ?? 'the forge', error: data.forgeCoverage.error, canCreate: data.can.manage }
+						: null}
+					coverage={data.coverage?.status ?? null}
+					manageUrl={data.coverage?.manageUrl ?? null}
+					owner={data.coverage?.fullName?.split('/')[0] ?? null}
+				/>
+			{/snippet}
+		</EmptyState>
 	{:else}
 		<div class="flex flex-wrap items-center gap-3">
 			<NativeSelect.Root

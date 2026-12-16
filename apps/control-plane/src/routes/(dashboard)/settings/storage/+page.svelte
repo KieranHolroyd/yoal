@@ -132,6 +132,8 @@
 	}
 </script>
 
+<svelte:head><title>Disks · Platform · Yoal</title></svelte:head>
+
 <SettingsHeader
 	id="storage"
 	description="Where services keep their data. Every node has its system disk; add more disks below and mark each one fast or bulk. The defaults decide which one each kind of service uses. Nothing already created moves."
