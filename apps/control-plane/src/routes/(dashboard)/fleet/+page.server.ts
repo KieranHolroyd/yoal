@@ -11,12 +11,23 @@ export const load: PageServerLoad = ({ locals, depends }) => {
 	const principal = locals.principal!;
 	// Counts and status dots for the Platform pane, which this page opens (D317).
 	const hints = navHints(principal);
+	// The doctor needs `platform:ha` and the role map `platform:read`; each is null without it (D440, D444).
+	const doctor = readOrNull(() => core.fleetDoctor.report(principal));
+	const roles = readOrNull(() => core.haRoles.view(principal));
 	try {
-		return { hints, scheduling: core.scheduling.view(principal), links: core.links.view(principal), denied: false };
+		return { hints, scheduling: core.scheduling.view(principal), links: core.links.view(principal), doctor, roles, denied: false };
 	} catch {
-		return { hints, scheduling: null, links: null, denied: true };
+		return { hints, scheduling: null, links: null, doctor, roles, denied: true };
 	}
 };
+
+function readOrNull<T>(read: () => T): T | null {
+	try {
+		return read();
+	} catch {
+		return null;
+	}
+}
 
 export const actions: Actions = {
 	rebalance: async ({ request, locals }) => {

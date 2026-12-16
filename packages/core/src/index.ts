@@ -142,6 +142,7 @@ export * from './util.ts';
 export * from './cron.ts';
 export { FleetDoctorService, FLEET_DOCTOR_HREF, fleetAreaForHaCheck } from './fleet-doctor.ts';
 export { HaRolesService, HA_ROLES_SETTING, haRoleChanges, type HaRoleChange, type HaRoleSnapshot } from './ha-roles.ts';
+export type { MeshSummary } from './overlay-mesh-service.ts';
 export * from './artifact.ts';
 export * from './object-store.ts';
 export * from './object-store-factory.ts';

@@ -1,5 +1,5 @@
 import { fail } from '@sveltejs/kit';
-import type { NodeView } from '@yoal/core';
+import type { MeshSummary, NodeView } from '@yoal/core';
 import { core } from '#lib/server/core.js';
 import { updateSource } from '#lib/server/self-update.js';
 import { platformVersion } from '#lib/server/version.js';
@@ -28,8 +28,22 @@ export const load: PageServerLoad = ({ locals }) => {
 		// Bootstrap origins are always URLs; fall back to the raw value if not.
 	}
 
+	// Mesh mode's pairs with the last probe error (CLUSTERING §4.7, D446); null in hub mode or without access.
+	let mesh: MeshSummary | null = null;
+	try {
+		const summary = core.overlayMesh.view(principal);
+		if (summary.mode === 'mesh') mesh = summary;
+	} catch {
+		// Same audience as the node list; denied already covers it.
+	}
+
 	return {
 		denied,
+		mesh,
+		nodeNames: Object.fromEntries(nodes.map((node) => [node.id, node.name])) as Record<
+			string,
+			string
+		>,
 		hasEdge: nodes.some((node) => node.mode === 'edge'),
 		workers: nodes
 			.filter((node) => node.mode === 'worker')

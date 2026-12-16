@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { invalidate } from '$app/navigation';
-	import type { LinkMapView, SchedulingView } from '@yoal/contracts';
+	import type { FleetDoctorReport, HaRolesView, LinkMapView, SchedulingView } from '@yoal/contracts';
 	import ActivityIcon from '@lucide/svelte/icons/activity';
 	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 	import GaugeIcon from '@lucide/svelte/icons/gauge';
@@ -11,6 +11,8 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import EmptyState from '../_lib/EmptyState.svelte';
+	import FleetDoctorCard from '../_lib/FleetDoctorCard.svelte';
+	import HaRolesCard from '../_lib/HaRolesCard.svelte';
 	import InfraTabs from '../_lib/InfraTabs.svelte';
 	import PageHeader from '../_lib/PageHeader.svelte';
 	import { formatBps, formatRtt, layoutNodes, pairEdges, pathLabels, sparkline, type MapEdge } from './_links.js';
@@ -20,6 +22,8 @@
 
 	const scheduling = $derived(data.scheduling as SchedulingView | null);
 	const links = $derived(data.links as LinkMapView | null);
+	const doctor = $derived((data.doctor ?? null) as FleetDoctorReport | null);
+	const roles = $derived((data.roles ?? null) as HaRolesView | null);
 
 	// ------------------------------------------------------------------ capacity
 
@@ -119,6 +123,8 @@
 	/>
 {:else if scheduling && links}
 	<div class="flex flex-col gap-6">
+		<FleetDoctorCard report={doctor} />
+		<HaRolesCard {roles} />
 		<Card.Root>
 			<Card.Header>
 				<Card.Title>Capacity</Card.Title>

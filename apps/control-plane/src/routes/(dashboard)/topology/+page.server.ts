@@ -12,8 +12,15 @@ export const load: PageServerLoad = ({ locals }) => {
 		const blast: Record<string, BlastRadiusView> = {};
 		for (const node of view.nodes)
 			blast[node.id] = core.topology.blastRadius(principal, { kind: 'node', id: node.id });
-		return { hints, view, blast, denied: false };
+		// HA roles (D444): control plane, arbiter, database primaries and replicas, last change.
+		let roles = null;
+		try {
+			roles = core.haRoles.view(principal);
+		} catch {
+			// Read alongside the topology; a failure leaves the card empty, not the page.
+		}
+		return { hints, view, blast, roles, denied: false };
 	} catch {
-		return { hints, view: null, blast: {}, denied: true };
+		return { hints, view: null, blast: {}, roles: null, denied: true };
 	}
 };

@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import type { BlastRadiusView, TopologyNodeView, TopologyView } from '@yoal/contracts';
+	import type { BlastRadiusView, HaRolesView, TopologyNodeView, TopologyView } from '@yoal/contracts';
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import EmptyState from '../_lib/EmptyState.svelte';
+	import HaRolesCard from '../_lib/HaRolesCard.svelte';
 	import InfraTabs from '../_lib/InfraTabs.svelte';
 	import { nodeRoleCopy } from '../_lib/node-roles.js';
 	import PageHeader from '../_lib/PageHeader.svelte';
@@ -15,6 +16,8 @@
 
 	const view = $derived(data.view as TopologyView | null);
 	const blast = $derived(data.blast as Record<string, BlastRadiusView>);
+	const roles = $derived((data.roles ?? null) as HaRolesView | null);
+	const haRolesByNode = $derived(new Map((roles?.nodes ?? []).map((node) => [node.nodeId, node])));
 
 	function hardwareSummary(node: TopologyNodeView): string {
 		const hw = node.hardware;
@@ -123,6 +126,18 @@
 												{nodeRoleCopy[role].label}
 											</Badge>
 										{/each}
+										{#if haRolesByNode.get(node.id)?.control}
+											<Badge variant="info" class="text-[11px] font-normal"
+												>control {haRolesByNode.get(node.id)?.control}</Badge
+											>
+										{/if}
+										{#if haRolesByNode.get(node.id)?.changed}
+											<Badge
+												variant="warning"
+												class="text-[11px] font-normal"
+												title="Took or gave up an HA role in the last failover">changed</Badge
+											>
+										{/if}
 									</div>
 								</td>
 								<td class="px-2 py-3">
@@ -152,6 +167,8 @@
 				</table>
 			</Card.Content>
 		</Card.Root>
+
+		<HaRolesCard {roles} />
 
 		<p class="text-xs text-muted-foreground">
 			This page only reads. Change a machine's zone, roles and labels under
