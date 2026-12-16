@@ -83,7 +83,9 @@ impl Dur {
             "d" => n * 86400.0,
             u => bail!("bad duration unit {u:?} in {s:?}"),
         };
-        Ok(Dur(Duration::from_secs_f64(secs)))
+        let d = Duration::try_from_secs_f64(secs)
+            .with_context(|| format!("duration {s:?} is out of range"))?;
+        Ok(Dur(d))
     }
 }
 
@@ -96,7 +98,9 @@ impl<'de> Deserialize<'de> for Dur {
             S(String),
         }
         match Raw::deserialize(d)? {
-            Raw::N(n) => Ok(Dur(Duration::from_secs_f64(n))),
+            Raw::N(n) => Duration::try_from_secs_f64(n)
+                .map(Dur)
+                .map_err(|e| serde::de::Error::custom(format!("duration {n}: {e}"))),
             Raw::S(s) => Dur::parse(&s).map_err(serde::de::Error::custom),
         }
     }
@@ -361,6 +365,9 @@ impl Config {
             if c.token.is_empty() && c.token_file.is_none() {
                 bail!("cluster: set token or token_file");
             }
+            if c.lease.0.is_zero() {
+                bail!("cluster: lease must be greater than 0");
+            }
         }
         Ok(())
     }
@@ -418,5 +425,41 @@ mod tests {
         let mut wm = cfg;
         wm.tiering.fast_low_watermark = 0.9;
         assert!(wm.validate().is_err());
+    }
+
+    #[test]
+    fn rejects_negative_and_overflowing_durations() {
+        #[derive(Deserialize)]
+        struct W {
+            d: Dur,
+        }
+        assert!(toml::from_str::<W>("d = -1").is_err());
+        assert!(toml::from_str::<W>("d = -10.5").is_err());
+        assert!(toml::from_str::<W>("d = inf").is_err());
+        assert!(toml::from_str::<W>("d = 1.5").is_ok());
+        assert!(Dur::parse(&format!("{}9s", "9".repeat(400))).is_err());
+        assert!(Dur::parse("-5s").is_err());
+    }
+
+    #[test]
+    fn rejects_zero_lease() {
+        let mut cfg: Config = toml::from_str(
+            r#"
+            mount = "/mnt/pool"
+            [[branch]]
+            name = "nvme"
+            path = "/srv/d1/pool"
+            tier = "fast"
+            [cluster]
+            node = "a"
+            listen = "127.0.0.1:7000"
+            token = "x"
+            lease = 0
+            "#,
+        )
+        .unwrap();
+        assert!(cfg.validate().is_err());
+        cfg.cluster.as_mut().unwrap().lease = Dur(Duration::from_secs(5));
+        cfg.validate().unwrap();
     }
 }
