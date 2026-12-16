@@ -456,6 +456,12 @@ export class StorageObjectsService {
 		};
 	}
 
+	private releaseShareDownload(linkId: string): void {
+		this.ctx.sqlite.run('UPDATE storage_share_links SET downloads = downloads - 1 WHERE id = ? AND downloads > 0', [
+			linkId,
+		]);
+	}
+
 	/**
 	 * Redeem a platform share token. Only GET and PUT are proxied, only to the signed key/bucket,
 	 * and GET download limits are enforced atomically before the object is read. No key crosses
@@ -475,14 +481,6 @@ export class StorageObjectsService {
 			throw new CoreError('share_expired', 'This share link has expired or was revoked.', 410);
 		if (link.method !== method)
 			throw new CoreError('method_not_allowed', `This share link is for ${link.method} requests only.`, 405);
-		if (method === 'GET' && link.maxDownloads !== null) {
-			const result = this.ctx.sqlite.run(
-				'UPDATE storage_share_links SET downloads = downloads + 1 WHERE id = ? AND downloads < max_downloads',
-				[link.id],
-			);
-			if (result.changes === 0)
-				throw new CoreError('share_limit', 'This share link reached its download limit.', 410);
-		}
 		const row = this.ctx.db
 			.select()
 			.from(storageInstances)
@@ -497,7 +495,25 @@ export class StorageObjectsService {
 		if (!bucket || bucket.deleteRequestedAt) throw new NotFoundError('Share link bucket');
 		const client = this.client(row);
 		if (method === 'GET') {
-			const response = await client.getObject(link.bucket, link.key);
+			// Reserve the download slot only once the object is about to be fetched, and give it back
+			// when the fetch fails, so a one-time link is not spent on an error the recipient never got a file for.
+			const counted = link.maxDownloads !== null;
+			if (counted) {
+				const result = this.ctx.sqlite.run(
+					'UPDATE storage_share_links SET downloads = downloads + 1 WHERE id = ? AND downloads < max_downloads',
+					[link.id],
+				);
+				if (result.changes === 0)
+					throw new CoreError('share_limit', 'This share link reached its download limit.', 410);
+			}
+			let response: Response;
+			try {
+				response = await client.getObject(link.bucket, link.key);
+			} catch (error) {
+				if (counted) this.releaseShareDownload(link.id);
+				throw error;
+			}
+			if (!response.ok && counted) this.releaseShareDownload(link.id);
 			return new Response(response.body, { status: response.status, headers: shareDownloadHeaders(link.key, response.headers) });
 		}
 		const declared = Number(request.headers.get('content-length') ?? '');
