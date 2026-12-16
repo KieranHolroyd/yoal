@@ -118,13 +118,29 @@ export interface PackageManagerChoice {
 	from: string;
 	/** Yarn 2+ ("berry"): `--immutable` and a different CLI package. */
 	berry?: boolean;
+	/** The lockfile present, so a preset picked later in the dashboard keeps a frozen install. */
+	lockfile?: string | null;
 }
+
+const LOCKFILES: Record<PackageManager, readonly string[]> = {
+	bun: ['bun.lock', 'bun.lockb'],
+	pnpm: ['pnpm-lock.yaml'],
+	yarn: ['yarn.lock'],
+	npm: ['package-lock.json', 'npm-shrinkwrap.json'],
+};
 
 /**
  * The package manager a repository uses: the `packageManager` field first (Corepack's own rule),
  * then the lockfile, else Bun (which every Builder has).
  */
 export function detectPackageManager(files: Iterable<string>, packageJson: unknown): PackageManagerChoice {
+	const list = [...files];
+	const lower = new Set(list.map((name) => name.toLowerCase()));
+	const choice = choosePackageManager(list, packageJson);
+	return { ...choice, lockfile: LOCKFILES[choice.name]?.find((name) => lower.has(name)) ?? null };
+}
+
+function choosePackageManager(files: Iterable<string>, packageJson: unknown): PackageManagerChoice {
 	const names = new Set([...files].map((name) => name.toLowerCase()));
 	const pkg = (packageJson && typeof packageJson === 'object' ? packageJson : null) as PackageJsonLike | null;
 	const field = packageManagerField(pkg?.packageManager);
@@ -156,6 +172,7 @@ export interface PackageManagerCommands {
  */
 export function packageManagerCommands(choice: PackageManagerChoice, files: Iterable<string> = []): PackageManagerCommands {
 	const names = new Set([...files].map((name) => name.toLowerCase()));
+	if (choice.lockfile) names.add(choice.lockfile.toLowerCase());
 	switch (choice.name) {
 		case 'npm': {
 			const locked = names.has('package-lock.json') || names.has('npm-shrinkwrap.json');

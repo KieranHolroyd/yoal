@@ -19,9 +19,12 @@
 	import SparklesIcon from '@lucide/svelte/icons/sparkles';
 	import WorkflowIcon from '@lucide/svelte/icons/workflow';
 	import {
+		FRAMEWORK_GROUPS,
 		FRAMEWORK_PRESETS,
-		frameworkIds,
+		presetFor,
 		type FrameworkId,
+		type FrameworkPreset,
+		type ImportRuntime,
 		FORGE_LABELS,
 		type GitProviderKind,
 		type GitRepositoryList,
@@ -101,7 +104,8 @@
 
 	function importHref(repo: GitRepositoryView): string {
 		const connection = repo.connectionId ? `&connection=${encodeURIComponent(repo.connectionId)}` : '';
-		return `${resolve('/(dashboard)/new/github')}?repo=${encodeURIComponent(repo.fullName)}${connection}`;
+		const kind = data.kind ? `&kind=${data.kind}` : '';
+		return `${resolve('/(dashboard)/new/github')}?repo=${encodeURIComponent(repo.fullName)}${connection}${kind}`;
 	}
 
 
@@ -155,7 +159,23 @@
 	let name = $state(kept?.name ?? '');
 	let slug = $state(kept?.slug ?? '');
 	let framework = $state<FrameworkId>((kept?.framework as FrameworkId) || 'other');
-	let runtime = $state<'static' | 'process'>(kept?.runtime === 'process' ? 'process' : 'static');
+	const RUNTIMES: Record<ImportRuntime, string> = {
+		static: 'Static files',
+		process: 'Process app',
+		container: 'Container (Dockerfile)',
+		compose: 'Compose file',
+		function: 'Function (Worker)'
+	};
+	const keptRuntime = (kept?.runtime ?? 'static') as ImportRuntime;
+	let runtime = $state<ImportRuntime>(keptRuntime in RUNTIMES ? keptRuntime : 'static');
+	let dockerfile = $state(kept?.dockerfile ?? 'Dockerfile');
+	let composeFile = $state(kept?.composeFile ?? '');
+	/** Process apps: adopt the activated socket on fd 3 (D121); Go and Rust presets listen on PORT. */
+	let socketActivation = $state(kept?.socketActivation !== 'off');
+	/** The variables the last preset put in the env field, so the next preset can replace them. */
+	let presetEnv = '';
+	/** D390: when nothing matched, the person picks a preset before deploying. */
+	let picked = $state(Boolean(kept));
 	let buildCommand = $state(kept?.buildCommand ?? '');
 	let outputDir = $state(kept?.outputDir ?? '');
 	let command = $state(kept?.command ?? '');
@@ -171,8 +191,9 @@
 	let applied: string | null = kept ? 'kept' : null;
 	let suggested = '';
 
-	function applyPreset(id: FrameworkId) {
-		const preset = FRAMEWORK_PRESETS[id];
+	/** Fill the fields from a preset; JavaScript presets use the detected package manager (D390). */
+	function applyPreset(id: FrameworkId, given?: FrameworkPreset) {
+		const preset = given ?? presetFor(id, detection.data?.detection?.packageManager ?? null);
 		framework = id;
 		runtime = preset.runtime;
 		buildCommand = preset.buildCommand;
@@ -180,6 +201,21 @@
 		command = preset.command?.join(' ') ?? '';
 		engine = preset.engine ?? '';
 		port = preset.port ? String(preset.port) : '';
+		socketActivation = preset.socketActivation !== false;
+		const env = Object.entries(preset.env ?? {})
+			.map(([key, value]) => `${key}=${value}`)
+			.join('\n');
+		if (!envText.trim() || envText === presetEnv) envText = env;
+		presetEnv = env;
+		const found = detection.data;
+		if (preset.runtime === 'container') dockerfile = found?.detection?.dockerfile ?? 'Dockerfile';
+		if (preset.runtime === 'compose')
+			composeFile = found?.detection?.composeFile ?? found?.compose?.path.split('/').pop() ?? '';
+	}
+
+	function pickPreset(id: FrameworkId) {
+		picked = true;
+		applyPreset(id);
 	}
 
 	$effect(() => {
@@ -192,7 +228,13 @@
 			applied = key;
 			// After a refused submit the typed values stay; only later detections refill them.
 			if (restoring) return;
-			applyPreset(found.preset.id);
+			applyPreset(found.preset.id, found.preset);
+			picked = found.detection?.matched !== false;
+			// From Functions → New → "From a repository": start from the function preset (D393).
+			if (data.kind === 'function' && found.preset.id !== 'function') {
+				applyPreset('function');
+				picked = true;
+			}
 			// A name the person typed is kept; one Yoal suggested follows the root directory.
 			if (!name || name === suggested) name = found.suggestedName;
 			suggested = found.suggestedName;
@@ -201,7 +243,22 @@
 	});
 
 	const found = $derived(detection.data);
-	const detectedId = $derived(found?.preset.id ?? null);
+	const detectedId = $derived(found?.detection?.matched === false ? null : (found?.preset.id ?? null));
+	const needsPick = $derived(found?.detection?.matched === false && !picked);
+	const builds = $derived(runtime === 'static' || runtime === 'process' || runtime === 'function');
+	const composeProblem = $derived.by(() => {
+		if (runtime !== 'compose') return null;
+		if (!found?.compose) return 'No compose file at this root directory.';
+		if (found.compose.error) return found.compose.error;
+		const count = found.compose.unsupported.length;
+		return count ? `${count} unsupported ${count === 1 ? 'entry' : 'entries'} in ${found.compose.path}; remove ${count === 1 ? 'it' : 'them'} first.` : null;
+	});
+	const containerProblem = $derived(
+		runtime === 'container' && found?.imageBuilds && !found.imageBuilds.available
+			? (found.imageBuilds.reason ?? 'Image builds are not available here.')
+			: null
+	);
+	const packageManager = $derived(found?.detection?.packageManager ?? null);
 	const parentDir = $derived(
 		rootDir === '.' ? null : rootDir.split('/').slice(0, -1).join('/') || '.'
 	);
@@ -217,16 +274,23 @@
 
 	const ENV_PLACEHOLDER = 'DATABASE_URL=postgres://…\nLOG_LEVEL=info';
 
+	const firstStep = $derived(
+		runtime === 'container'
+			? { title: 'Image build', detail: 'A pipeline builds the Dockerfile, pushes it to the registry and deploys it' }
+			: runtime === 'compose'
+				? { title: 'Compose deploy', detail: 'Deployed once now; redeploy after pushes' }
+				: { title: 'First build', detail: 'Queued now, promoted when it succeeds' }
+	);
 	const steps = $derived([
 		{
 			title: 'Project',
-			detail: `${slugPreview} · ${runtime === 'static' ? 'static files' : 'process app'}`
+			detail: `${slugPreview} · ${RUNTIMES[runtime].toLowerCase()}`
 		},
 		{
-			title: 'Git source',
+			title: runtime === 'container' ? 'Image pipeline' : 'Git source',
 			detail: `${branch || found?.branch || '…'} · ${rootDir === '.' ? 'repository root' : rootDir}`
 		},
-		{ title: 'First build', detail: 'Queued now, promoted when it succeeds' },
+		firstStep,
 		...(found && found.workflows.length > 0 && pipelines
 			? [
 					{
@@ -443,6 +507,8 @@
 			<input type="hidden" name="repository" value={found?.repository.fullName ?? repository} />
 			<input type="hidden" name="connectionId" value={data.connection ?? ''} />
 			<input type="hidden" name="framework" value={framework} />
+			<input type="hidden" name="socketActivation" value={socketActivation ? 'on' : 'off'} />
+			{#if runtime === 'compose'}<input type="hidden" name="composeFile" value={composeFile} />{/if}
 
 			{#if result?.message}
 				<Notice tone="danger" title="Not deployed">{result.message}</Notice>
@@ -481,6 +547,13 @@
 				{#if detection.isError}
 					<Notice tone="danger" title="Yoal could not read this repository">
 						{errorText(detection.error)}
+					</Notice>
+				{/if}
+				{#if needsPick}
+					<Notice tone="warning" title="Pick how to build this repository">
+						Yoal found no package.json, Dockerfile, compose file or language manifest it knows at
+						{rootDir === '.' ? 'the repository root' : rootDir}, so it will not guess. Choose a preset
+						below, or a root directory with the app.
 					</Notice>
 				{/if}
 
@@ -536,21 +609,34 @@
 							<Field.Label for="import-framework">Framework preset</Field.Label>
 							<NativeSelect.Root
 								id="import-framework"
-								value={framework}
+								value={needsPick ? '' : framework}
 								onchange={(event) =>
-									applyPreset((event.currentTarget as HTMLSelectElement).value as FrameworkId)}
+									pickPreset((event.currentTarget as HTMLSelectElement).value as FrameworkId)}
 								class="w-full"
 							>
-								{#each frameworkIds as id (id)}
-									<NativeSelect.Option value={id}
-										>{FRAMEWORK_PRESETS[id].label}{id === detectedId
-											? ' (detected)'
-											: ''}</NativeSelect.Option
-									>
+								{#if needsPick}<NativeSelect.Option value="" disabled>Choose a preset…</NativeSelect.Option>{/if}
+								{#each FRAMEWORK_GROUPS as group (group.label)}
+									<NativeSelect.OptGroup label={group.label}>
+										{#each group.ids as id (id)}
+											<NativeSelect.Option value={id}
+												>{FRAMEWORK_PRESETS[id].label}{id === detectedId
+													? ' (detected)'
+													: ''}</NativeSelect.Option
+											>
+										{/each}
+									</NativeSelect.OptGroup>
 								{/each}
 							</NativeSelect.Root>
 							<Field.Description>
-								{#if found && framework === detectedId}
+								{#if found && framework === detectedId && found.detection}
+									<span class="inline-flex items-center gap-1"
+										><SparklesIcon class="size-3 shrink-0" />{found.detection.reason}{packageManager &&
+										FRAMEWORK_PRESETS[framework].runtime !== 'container' &&
+										FRAMEWORK_PRESETS[framework].runtime !== 'compose'
+											? ` · ${packageManager.name}${packageManager.version ? `@${packageManager.version}` : ''} (${packageManager.from === 'default' ? 'no lockfile' : packageManager.from})`
+											: ''}.</span
+									>
+								{:else if found && framework === detectedId}
 									<span class="inline-flex items-center gap-1"
 										><SparklesIcon class="size-3" />Detected from {found.rootDir === '.'
 											? 'the repository root'
@@ -558,6 +644,19 @@
 									>
 								{:else}
 									Sets the build command, output directory and runtime below.
+								{/if}
+								{#if FRAMEWORK_PRESETS[framework]?.note}
+									<span class="block">{FRAMEWORK_PRESETS[framework].note}</span>
+								{/if}
+								{#if found?.detection?.alternatives.length}
+									<span class="block">
+										Also fits:
+										{#each found.detection.alternatives as alt, index (alt)}{index ? ', ' : ''}<button
+												type="button"
+												class="underline underline-offset-2 hover:text-foreground"
+												onclick={() => pickPreset(alt)}>{FRAMEWORK_PRESETS[alt].label}</button
+											>{/each}
+									</span>
 								{/if}
 							</Field.Description>
 						</Field.Field>
@@ -643,15 +742,42 @@
 									bind:value={runtime}
 									class="w-full"
 								>
-									<NativeSelect.Option value="static">Static files</NativeSelect.Option>
-									<NativeSelect.Option value="process">Process app (Bun/Node)</NativeSelect.Option>
+									{#each Object.entries(RUNTIMES) as [value, label] (value)}
+										<NativeSelect.Option {value}>{label}</NativeSelect.Option>
+									{/each}
 								</NativeSelect.Root>
 								<Field.Description>
 									{runtime === 'static'
 										? 'The output directory is served by Caddy.'
-										: 'The output directory is the release; the start command runs in it.'}
+										: runtime === 'process'
+											? 'The output directory is the release; the start command runs in it.'
+											: runtime === 'container'
+												? 'A pipeline job builds the Dockerfile with BuildKit, pushes it to the registry and deploys the image.'
+												: runtime === 'compose'
+													? 'Yoal deploys the compose file’s services as one stack.'
+													: 'The build runs yoal functions bundle; the bundle deploys like yoal deploy.'}
 								</Field.Description>
 							</Field.Field>
+							{#if runtime === 'container'}
+								<Field.Field data-invalid={errors.dockerfile ? true : undefined}>
+									<Field.Label for="import-dockerfile">Dockerfile</Field.Label>
+									<Input
+										id="import-dockerfile"
+										name="dockerfile"
+										bind:value={dockerfile}
+										spellcheck="false"
+										class="font-mono text-sm"
+										aria-invalid={errors.dockerfile ? 'true' : undefined}
+									/>
+									<Field.Description>Relative to the root directory, which is the build context.</Field.Description>
+									{#if errors.dockerfile}<Field.Error>{errors.dockerfile}</Field.Error>{/if}
+								</Field.Field>
+							{:else if runtime === 'compose'}
+								<Field.Field>
+									<Field.Label>Compose file</Field.Label>
+									<p class="font-mono text-sm">{found?.compose?.path ?? (composeFile || '—')}</p>
+								</Field.Field>
+							{:else}
 							<Field.Field data-invalid={errors.outputDir ? true : undefined}>
 								<Field.Label for="import-output">Output directory</Field.Label>
 								<Input
@@ -665,7 +791,12 @@
 								<Field.Description>Relative to the root directory.</Field.Description>
 								{#if errors.outputDir}<Field.Error>{errors.outputDir}</Field.Error>{/if}
 							</Field.Field>
+							{/if}
 						</div>
+						{#if runtime === 'compose' && found?.compose}
+							{@render composePreview(found.compose)}
+						{/if}
+						{#if builds}
 						<Field.Field data-invalid={errors.buildCommand ? true : undefined}>
 							<Field.Label for="import-build">Build command</Field.Label>
 							<Input
@@ -678,12 +809,14 @@
 								aria-invalid={errors.buildCommand ? 'true' : undefined}
 							/>
 							<Field.Description>
-								Runs on a Builder node with Bun. Bun reads npm, Yarn and pnpm lockfiles.
+								Runs on a Builder node, in its sandbox, with the repository's package manager.
 							</Field.Description>
 							{#if errors.buildCommand}<Field.Error>{errors.buildCommand}</Field.Error>{/if}
 						</Field.Field>
-						{#if runtime === 'process'}
-							<div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_7rem_7rem]">
+						{/if}
+						{#if runtime === 'process' || runtime === 'container'}
+							<div class="grid gap-4 {runtime === 'process' ? 'sm:grid-cols-[minmax(0,1fr)_7rem_7rem]' : 'sm:grid-cols-[7rem]'}">
+								{#if runtime === 'process'}
 								<Field.Field data-invalid={errors.command ? true : undefined}>
 									<Field.Label for="import-command">
 										Start command <span class="font-normal text-muted-foreground">optional</span>
@@ -711,6 +844,7 @@
 										<NativeSelect.Option value="node">Node.js</NativeSelect.Option>
 									</NativeSelect.Root>
 								</Field.Field>
+								{/if}
 								<Field.Field data-invalid={errors.port ? true : undefined}>
 									<Field.Label for="import-port">Port</Field.Label>
 									<Input
@@ -720,11 +854,23 @@
 										min={1}
 										max={65535}
 										bind:value={port}
-										placeholder="3000"
+										placeholder={runtime === 'container' ? '8080' : '3000'}
 										class="font-mono text-sm"
 									/>
 								</Field.Field>
 							</div>
+							{#if runtime === 'process'}
+								<Field.Field orientation="horizontal">
+									<Checkbox id="import-socket" bind:checked={socketActivation} />
+									<div class="space-y-0.5">
+										<Field.Label for="import-socket" class="font-normal">Adopt the activated socket (fd 3)</Field.Label>
+										<Field.Description>
+											Zero-downtime restarts. Turn off for servers that only listen on <code class="font-mono">PORT</code>
+											(Yoal then sets <code class="font-mono">PORT</code> and <code class="font-mono">HOST=127.0.0.1</code>).
+										</Field.Description>
+									</div>
+								</Field.Field>
+							{/if}
 							<Field.Field data-invalid={errors.env ? true : undefined}>
 								<Field.Label for="import-env">
 									Environment variables <span class="font-normal text-muted-foreground"
@@ -798,11 +944,24 @@
 				</Field.Field>
 			{/if}
 
+			{#if composeProblem && found}
+				<Notice tone="warning" title="This compose file cannot be deployed yet">{composeProblem}</Notice>
+			{/if}
+			{#if containerProblem}
+				<Notice tone="warning" title="Image builds are not available">{containerProblem}</Notice>
+			{/if}
+
 			<div class="flex flex-wrap items-center gap-3">
 				<Button
 					type="submit"
 					size="lg"
-					disabled={pending || !data.canImport || !buildCommand || (!found && !result)}
+					disabled={pending ||
+						!data.canImport ||
+						needsPick ||
+						Boolean(composeProblem) ||
+						Boolean(containerProblem) ||
+						(builds && !buildCommand) ||
+						(!found && !result)}
 				>
 					{#if pending}<Spinner />{:else}<RocketIcon />{/if}
 					Deploy
@@ -851,10 +1010,16 @@
 							: ''}.
 					{/if}
 				</p>
-				{#if found?.hasDockerfile}
+				{#if found?.hasDockerfile && runtime !== 'container'}
 					<p class="text-pretty">
-						This repository has a Dockerfile. To run it as a container, build the image in a
-						pipeline and deploy it to a container project.
+						This repository has a Dockerfile.
+						{#if found.imageBuilds?.available === false}
+							{found.imageBuilds.reason}
+						{:else}
+							<button type="button" class="underline underline-offset-2 hover:text-foreground" onclick={() => pickPreset('dockerfile')}
+								>Run it as a container</button
+							>: a pipeline builds the image, pushes it to the registry and deploys it.
+						{/if}
 					</p>
 				{/if}
 			</div>
@@ -865,12 +1030,47 @@
 			{/if}
 			{#if found}
 				<p class="flex items-center gap-1 text-xs text-muted-foreground">
-					<Badge variant="neutral">{found.preset.label}</Badge>
-					detected
-					<ArrowRightIcon class="size-3" />
-					<span class="font-mono">{found.preset.outputDir}</span>
+					{#if found.detection?.matched === false}
+						Nothing detected; pick a preset
+					{:else}
+						<Badge variant="neutral">{found.preset.label}</Badge>
+						detected
+						{#if found.preset.runtime !== 'container' && found.preset.runtime !== 'compose'}
+							<ArrowRightIcon class="size-3" />
+							<span class="font-mono">{found.preset.outputDir}</span>
+						{/if}
+					{/if}
 				</p>
 			{/if}
 		</aside>
+	</div>
+{/snippet}
+
+{#snippet composePreview(compose: NonNullable<GithubImportDetection['compose']>)}
+	<div class="space-y-2 rounded-lg border p-3 text-sm">
+		<p class="flex flex-wrap items-center gap-1.5">
+			<span class="font-mono">{compose.path}</span>
+			{#each compose.services as service (service)}<Badge variant="neutral">{service}</Badge>{/each}
+		</p>
+		{#if compose.error}
+			<p class="text-destructive">{compose.error}</p>
+		{/if}
+		{#if compose.unsupported.length}
+			<div>
+				<p class="font-medium text-destructive">Not supported by Yoal</p>
+				<ul class="mt-1 space-y-0.5">
+					{#each compose.unsupported as entry (entry.path)}
+						<li><code class="font-mono text-xs">{entry.path}</code> — {entry.reason}</li>
+					{/each}
+				</ul>
+			</div>
+		{/if}
+		{#if compose.warnings.length}
+			<ul class="space-y-0.5 text-muted-foreground">
+				{#each compose.warnings as entry (entry.path + entry.message)}
+					<li><code class="font-mono text-xs">{entry.path}</code> — {entry.message}</li>
+				{/each}
+			</ul>
+		{/if}
 	</div>
 {/snippet}

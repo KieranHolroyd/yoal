@@ -1,5 +1,5 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { githubImportSchema, hasPermission, repoKey } from '@yoal/contracts';
+import { githubImportSchema, hasPermission, importRuntimes, repoKey, type ImportRuntime } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
 import { fieldErrorsFrom } from '../../databases/_lib/forms.server.js';
 import { failStatus, formString, toFormFailure } from '../../_lib/errors.js';
@@ -54,6 +54,8 @@ export const load: PageServerLoad = ({ locals, url }) => {
 		repo: repo && /^[A-Za-z0-9_.~-]+(?:\/[A-Za-z0-9_.~-]+)+$/.test(repo) && repo.length <= 512 ? repo : null,
 		/** The forge connection the repository comes through; null for the GitHub App. */
 		connection: connection && connections.some((entry) => entry.id === connection) ? connection : null,
+		/** `function`: opened from Functions → New → "From a repository" (D393). */
+		kind: url.searchParams.get('kind') === 'function' ? ('function' as const) : null,
 		imported
 	};
 };
@@ -74,7 +76,8 @@ export const actions: Actions = {
 	import: async ({ request, locals }) => {
 		const principal = locals.principal!;
 		const data = await request.formData();
-		const runtime = formString(data, 'runtime') === 'process' ? 'process' : 'static';
+		const rawRuntime = formString(data, 'runtime');
+		const runtime: ImportRuntime = (importRuntimes as readonly string[]).includes(rawRuntime) ? (rawRuntime as ImportRuntime) : 'static';
 		const values = {
 			repository: formString(data, 'repository'),
 			connectionId: formString(data, 'connectionId'),
@@ -90,6 +93,9 @@ export const actions: Actions = {
 			engine: formString(data, 'engine'),
 			port: formString(data, 'port'),
 			env: String(data.get('env') ?? ''),
+			dockerfile: formString(data, 'dockerfile'),
+			composeFile: formString(data, 'composeFile'),
+			socketActivation: formString(data, 'socketActivation') === 'off' ? 'off' : 'on',
 			productionAccess: formString(data, 'productionAccess') || 'public',
 			previewAccess: formString(data, 'previewAccess') || 'platform',
 			pipelines: data.get('pipelines') !== null
@@ -104,16 +110,28 @@ export const actions: Actions = {
 			framework: values.framework || undefined,
 			runtime,
 			rootDir: values.rootDir,
-			buildCommand: values.buildCommand,
-			outputDir: values.outputDir,
+			...(runtime === 'container' || runtime === 'compose'
+				? {}
+				: { buildCommand: values.buildCommand, outputDir: values.outputDir }),
 			...(runtime === 'process'
 				? {
 						command: command.length ? command : undefined,
 						engine: values.engine === 'node' ? 'node' : values.engine === 'bun' ? 'bun' : undefined,
 						port: values.port ? Number(values.port) : undefined,
+						socketActivation: values.socketActivation !== 'off',
 						env: lines(values.env)
 					}
 				: {}),
+			// D392: the Dockerfile builds in a pipeline job and deploys as a container.
+			...(runtime === 'container'
+				? {
+						dockerfile: values.dockerfile || 'Dockerfile',
+						port: values.port ? Number(values.port) : undefined,
+						env: lines(values.env)
+					}
+				: {}),
+			// D391: the compose file deploys as a stack.
+			...(runtime === 'compose' ? { composeFile: values.composeFile || undefined } : {}),
 			productionAccess: values.productionAccess,
 			previewAccess: values.previewAccess,
 			pipelines: values.pipelines
@@ -131,6 +149,12 @@ export const actions: Actions = {
 		} catch (error) {
 			return fail(failStatus(error), { ...toFormFailure(error), values });
 		}
-		redirect(303, `/projects/${encodeURIComponent(slug)}?tab=builds`);
+		// Container and compose imports have no Builder build to watch.
+		redirect(
+			303,
+			runtime === 'container' || runtime === 'compose'
+				? `/projects/${encodeURIComponent(slug)}`
+				: `/projects/${encodeURIComponent(slug)}?tab=builds`
+		);
 	}
 };

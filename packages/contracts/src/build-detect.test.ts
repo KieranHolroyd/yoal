@@ -37,7 +37,7 @@ describe('package managers (D390)', () => {
 		expect(detectPackageManager(['package-lock.json'], {}).name).toBe('npm');
 		expect(detectPackageManager(['bun.lock'], {}).name).toBe('bun');
 		expect(detectPackageManager(['bun.lockb'], {}).name).toBe('bun');
-		expect(detectPackageManager([], {})).toEqual({ name: 'bun', version: null, from: 'default' });
+		expect(detectPackageManager([], {})).toEqual({ name: 'bun', version: null, from: 'default', lockfile: null });
 	});
 
 	test('packageManager wins over the lockfile and pins the version', () => {
@@ -45,7 +45,12 @@ describe('package managers (D390)', () => {
 			name: 'pnpm',
 			version: '9.15.0',
 			from: 'packageManager',
+			lockfile: null,
 		});
+		// The lockfile is remembered so a preset picked later in the dashboard keeps a frozen install.
+		const pinned = detectPackageManager(['yarn.lock'], { packageManager: 'yarn@1.22.22' });
+		expect(pinned.lockfile).toBe('yarn.lock');
+		expect(presetFor('vite', pinned).buildCommand).toContain('install --frozen-lockfile');
 		expect(detectPackageManager(['yarn.lock'], { packageManager: 'yarn@4.5.1' })).toMatchObject({ name: 'yarn', berry: true });
 		expect(detectPackageManager(['yarn.lock'], { packageManager: 'yarn@1.22.22' })).toMatchObject({ name: 'yarn', berry: false });
 		// A malformed field is ignored, not trusted into a shell command.
