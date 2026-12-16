@@ -84,7 +84,6 @@ export const dataPathMethods = {
 				},
 				...(consumerDiscovery.length > 0 ? { consumerDiscovery } : {}),
 			});
-			this.lastDataplaneStatus = status;
 			if (status) {
 				this.dataplaneActive = true;
 			} else {
@@ -102,7 +101,7 @@ export const dataPathMethods = {
 					helperOutdated: this.publicDbHelperOutdated,
 					certificates: this.publicDbCertificates,
 				});
-				await this.replicaLinks.converge(state.databaseReplicaLinks ?? []);
+				await this.replicaLinks.converge(state.databaseReplicaLinks ?? [], { trust: trustMaterial });
 			}
 		} catch (error) {
 			log('error', `Dataplane sync failed: ${errorText(error)}`);

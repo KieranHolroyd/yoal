@@ -174,7 +174,6 @@ export const heartbeatMethods = {
 			this.dataplaneActive || this.desired?.agentPlane?.dataplane
 				? await this.dataplaneSync.probeStatus()
 				: null;
-		if (dataplaneStatus) this.lastDataplaneStatus = dataplaneStatus;
 		const agentPlane = {
 			dataplaneActive: Boolean(dataplaneStatus?.ok),
 			dataplaneVersion: dataplaneStatus?.version ?? null,

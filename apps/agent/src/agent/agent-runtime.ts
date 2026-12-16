@@ -34,7 +34,6 @@ import { DatabaseReplicationRunner } from '../database-replication.ts';
 import { DatabaseRotationRunner } from '../database-rotations.ts';
 import { DatabaseStatsSampler } from '../database-stats.ts';
 import { DataplaneSync } from '../dataplane-sync.ts';
-import type { DataplaneStatus } from '../dataplane.ts';
 import { DiskMountRunner } from '../disk-mounts.ts';
 import { EdgeRequestLogs } from '../edge-request-logs.ts';
 import { EdgeStatusTracker } from '../edge-status.ts';
@@ -140,7 +139,6 @@ export class AgentRuntime {
 	/** Isolated `yoal-dataplane.service` synchroniser (HA-PLANES H30). */
 	readonly dataplaneSync: DataplaneSync;
 	dataplaneActive = false;
-	lastDataplaneStatus: DataplaneStatus | null = null;
 	watchdog: { enabled: boolean; stop(): void } = { enabled: false, stop: () => undefined };
 	readonly nodeCertificate: NodeCertificateManager;
 	/** The install-CA key, CSR and leaf (HA-PLAN H24 "Trust"); idle until desired state has `nodeTrust`. */
@@ -369,10 +367,11 @@ export class AgentRuntime {
 		this.stats = new StatsCollector(config.dataDir);
 		this.hardware = new HardwareCollector();
 		this.nodeCertificate = new NodeCertificateManager(config.dataDir, config.nodeId);
+		const nodeCertificate = this.nodeCertificate.ensure();
 		this.nodeCa = new NodeCaIdentity(config.dataDir, config.nodeId, { log: (level, message) => log(level, message) });
 		this.serviceForwarder = new ServiceForwarder({
 			log: (level, message) => log(level, message),
-			...(this.nodeCertificate.ensure() ? { certificate: this.nodeCertificate.ensure()! } : {}),
+			...(nodeCertificate ? { certificate: nodeCertificate } : {}),
 		});
 		this.certificateDelivery = new CertificateDelivery({
 			controlUrl: config.controlUrl,
@@ -629,7 +628,7 @@ export class AgentRuntime {
 		this.replicaLinks = new ReplicaLinkForwarder({
 			root: join(config.dataDir, 'replication'),
 			log: (level, message) => log(level, message),
-			...(this.nodeCertificate.ensure() ? { certificate: this.nodeCertificate.ensure()! } : {}),
+			...(nodeCertificate ? { certificate: nodeCertificate } : {}),
 		});
 		this.nodeUpdate = new NodeUpdateRunner({
 			helper: this.helper,

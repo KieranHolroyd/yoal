@@ -228,8 +228,14 @@ export function imagePrePullsForNode(ctx: CoreContext, nodeId: string): ImagePre
 		const here = copies.find((copy) => copy.nodeId === nodeId);
 		const rolling = workload.rolloutStatus === 'rolling';
 		if (here) {
-			// Already on this image: nothing to pull.
-			const hereDeployment = (here as { deploymentId?: string | null }).deploymentId ?? null;
+			// Already on this image: nothing to pull. The release a copy runs is on its replica row;
+			// a workload without rows has a single copy on the workload's own deployment.
+			const hereDeployment =
+				ctx.db
+					.select({ deploymentId: workloadReplicas.deploymentId })
+					.from(workloadReplicas)
+					.where(and(eq(workloadReplicas.workloadId, workload.id), eq(workloadReplicas.nodeId, nodeId)))
+					.get()?.deploymentId ?? null;
 			const running = hereDeployment && hereDeployment !== workload.deploymentId ? copyRelease(ctx, hereDeployment) : null;
 			if (running && desiredImage(running.spec) === image) continue;
 			pulls.push({ workloadId: workload.id, image });

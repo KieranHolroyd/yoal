@@ -64,8 +64,7 @@ export function upstreamFor(id: string, spec: WorkloadSpec): string {
 	return `127.0.0.1:${spec.port}`;
 }
 
-/** The route the project's own host serves (the first one when the file marked none). */
-/** The route the project's own host serves; null for a fully private stack. */
+/** The route the project's own host serves (the first one when the file marked none); null for a fully private stack. */
 export function primaryComposeRoute(spec: Pick<ComposeSpec, 'routes'>): ComposeRoute | null {
 	return spec.routes.find((route) => route.primary) ?? spec.routes[0] ?? null;
 }

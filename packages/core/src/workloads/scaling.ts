@@ -139,6 +139,7 @@ export function scaleCapacity(ctx: CoreContext, project: ProjectRow, workload: W
 		memoryMb: spec.memoryMb,
 		cpuMillis: Math.round((spec.cpus ?? 1) * 1000),
 		spread: effectiveSpread(ctx, resolvedSpread(spec.placement, placementSpecFor(project), ctx.cluster.get().replicas.spread)),
+		strategy: ctx.cluster.get().scheduling.strategy,
 		stack: mode === 'stack',
 		existing: workload ? copyPlacements(ctx, workload) : [],
 		candidates: copyCandidates(ctx, project, spec, workload?.id),

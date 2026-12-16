@@ -54,13 +54,13 @@ export function writeCopies(
 	return { kept, added, removed };
 }
 
-/** Where a workload's copies are now: its rows, or its one node when it has none. */
 /** The nodes a workload's copies hold now, by id; empty when it is gone. */
 export function copyPlacementsById(ctx: CoreContext, workloadId: string): string[] {
 	const row = ctx.db.select().from(workloads).where(eq(workloads.id, workloadId)).get();
 	return row ? copyPlacements(ctx, row).map((copy) => copy.nodeId) : [];
 }
 
+/** Where a workload's copies are now: its rows, or its one node when it has none. */
 export function copyPlacements(ctx: CoreContext, workload: WorkloadRow): Array<{ index: number; nodeId: string }> {
 	const rows = ctx.db.select().from(workloadReplicas).where(eq(workloadReplicas.workloadId, workload.id)).all();
 	if (rows.length > 0) return rows.map((row) => ({ index: row.replicaIndex, nodeId: row.nodeId }));

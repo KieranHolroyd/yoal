@@ -223,30 +223,7 @@ export function rolloutTick(ctx: CoreContext, counters: readonly UpstreamCounter
 					: `Copy r${failed.replicaIndex} on ${node} did not become healthy within ${Math.round(timeoutMs / 1000)} s.`;
 			// The previous release is known to work, so it goes back by itself; once. If the
 			// rollback fails too, the problem is not the release, and a person has to look.
-			const from = workload.rolloutFromDeploymentId;
-			if (project && from && !workload.rolloutAuto && ctx.cluster.get().scheduling.autoRollback && copyRelease(ctx, from)) {
-				const serving = waiting.length > 0 ? 'The app kept serving on the previous release throughout.' : '';
-				const detail = `${what} ${slug} was rolled back to its previous release automatically. ${serving}`.trim();
-				ctx.deployments.revertFailedRelease(project as ProjectRow, workload.deploymentId, from, what);
-				ctx.db
-					.update(workloads)
-					.set({ rollbackNote: detail, rollbackAt: now })
-					.where(eq(workloads.id, workload.id))
-					.run();
-				alerts.push({ key: `rollout:${workload.id}`, title: `${slug}: a failed release was rolled back`, detail, severity: 'warning' });
-				continue;
-			}
-			const rest =
-				waiting.length > 0
-					? `The rollout is paused: ${waiting.length} of ${rows.length} ${waiting.length === 1 ? 'copy still runs' : 'copies still run'} the previous release and ${waiting.length === 1 ? 'keeps' : 'keep'} serving.`
-					: 'Every other copy is on the new release.';
-			const detail = `${what} ${rest} Roll back, or deploy a fix.`;
-			ctx.db
-				.update(workloads)
-				.set({ rolloutStatus: 'paused', rolloutMessage: detail, updatedAt: now })
-				.where(eq(workloads.id, workload.id))
-				.run();
-			alerts.push({ key: `rollout:${workload.id}`, title: `Rollout of ${slug} paused`, detail, severity: 'warning' });
+			failRolloutBeforeOrDuring(ctx, workload, project, rows, waiting, slug, what, now, alerts);
 			continue;
 		}
 		// One at a time: every copy on the new release is confirmed before the next is touched.

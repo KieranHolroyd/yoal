@@ -1892,7 +1892,6 @@ export class AlertService {
 	}
 }
 
-/** Uptime and log rules evaluate without the telemetry store. */
 function recurrenceOf(row: Pick<SilenceRow, 'recurrence_json'>): AlertSilenceRecurrence | null {
 	if (!row.recurrence_json) return null;
 	return parseJson<AlertSilenceRecurrence | null>(row.recurrence_json, null);

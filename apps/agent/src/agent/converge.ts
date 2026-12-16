@@ -102,7 +102,6 @@ export const convergeMethods = {
 			if (this.dataplaneActive) {
 				await this.dataplaneSync.disable();
 				this.dataplaneActive = false;
-				this.lastDataplaneStatus = null;
 			}
 			try {
 				this.serviceForwarder.converge(state.serviceEndpoints, state.serviceProviders, {

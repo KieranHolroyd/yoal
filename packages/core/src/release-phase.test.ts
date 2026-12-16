@@ -147,3 +147,30 @@ describe('release command gates the rollout (I16, H25)', () => {
 		expect(f.run(second.id)).toHaveLength(1);
 	});
 });
+
+describe('image pre-pulls (H25)', () => {
+	test('a copy still on an older release with the same image is not asked to pull again', async () => {
+		const f = fleet(['a', 'b']);
+		const containerSpec = { runtime: 'container' as const, image: 'nginx:1', port: 8080, memoryMb: 256, cpus: 1, healthPath: '/', env: {}, secrets: [], replicas: 2 };
+		await f.core.projects.create(principal, { name: 'box', slug: 'box', runtime: 'container', placement: 'auto', productionAccess: 'public', previewAccess: 'platform' });
+		f.core.workloads.setSpec(principal, f.project('box'), containerSpec);
+		const first = await f.deploy('box', '1');
+		await f.settle('box');
+		expect(f.copies('box')).toHaveLength(2);
+		const pullsFor = (name: string) => f.core.workloads.imagePrePullsForNode(f.node[name]!.id).map((pull) => pull.image);
+
+		// A redeploy on the same image: each copy still runs the first release, which already
+		// has this image, so no node is asked to pull it.
+		f.core.workloads.setSpec(principal, f.project('box'), { ...containerSpec, release: { command: ['bin/migrate'] } });
+		await f.deploy('box', '2');
+		expect(f.copies('box').map((copy) => copy.deploymentId)).toEqual([first.id, first.id]);
+		expect(pullsFor('a')).toEqual([]);
+		expect(pullsFor('b')).toEqual([]);
+
+		// A new image: every node holding a copy pulls it ahead of the rollout.
+		f.core.workloads.setSpec(principal, f.project('box'), { ...containerSpec, image: 'nginx:2', release: { command: ['bin/migrate'] } });
+		await f.deploy('box', '3');
+		expect(pullsFor('a')).toEqual(['nginx:2']);
+		expect(pullsFor('b')).toEqual(['nginx:2']);
+	});
+});
