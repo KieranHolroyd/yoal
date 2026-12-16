@@ -846,25 +846,26 @@ export class AiGatewayApp {
 			release: (actualTokens: number) => reservation.release(actualTokens),
 			headers: mergedHeaders,
 		};
+		const signal = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
 
 		try {
 			let res: Response;
 			if (path === '/v1/chat/completions' || path === '/v1/completions' || path === '/v1/responses') {
-				res = await this.proxyOpenAiText(path, body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy);
+				res = await this.proxyOpenAiText(path, body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy, signal);
 			} else if (path === '/v1/embeddings') {
-				res = await this.handleEmbeddings(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy);
+				res = await this.handleEmbeddings(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy, signal);
 			} else if (path === '/v1/rerank') {
-				res = await this.handleRerank(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy);
+				res = await this.handleRerank(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy, signal);
 			} else if (path === '/v1/moderations') {
-				res = await this.handleModerations(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy);
+				res = await this.handleModerations(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy, signal);
 			} else if (path === '/v1/images/detect') {
-				res = await this.handleImageDetect(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy);
+				res = await this.handleImageDetect(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy, signal);
 			} else if (path === '/v1/images/redact') {
-				res = await this.handleImageRedact(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy);
+				res = await this.handleImageRedact(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy, signal);
 			} else if (path === '/v1/read') {
-				res = await this.handleRead(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy);
+				res = await this.handleRead(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy, signal);
 			} else if (path === '/v1/audio/speech') {
-				res = await this.handleSpeak(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy);
+				res = await this.handleSpeak(body, caller, route, copy, requestId, taggedReservation, startedAt, decCopy, signal);
 			} else {
 				decCopy();
 				reservation.release(0);
@@ -1231,6 +1232,7 @@ export class AiGatewayApp {
 		reservation: { release(actualTokens: number): void; headers: Record<string, string> },
 		startedAt: number,
 		decCopy: () => void,
+		signal?: AbortSignal,
 	): Promise<Response> {
 		const isStream = body.stream === true;
 		const clientAskedUsage =
@@ -1253,6 +1255,7 @@ export class AiGatewayApp {
 
 		const upstreamRes = await this.fetchFn(`${copy.upstreamUrl}${path}`, {
 			method: 'POST',
+			signal,
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify(upstreamBody),
 		});
@@ -1349,12 +1352,14 @@ export class AiGatewayApp {
 		reservation: { release(actualTokens: number): void; headers: Record<string, string> },
 		startedAt: number,
 		decCopy: () => void,
+		signal?: AbortSignal,
 	): Promise<Response> {
 		if (route.protocol === 'tei') {
 			const rawInput = body.input;
 			const inputs = Array.isArray(rawInput) ? rawInput : [rawInput];
 			const res = await this.fetchFn(`${copy.upstreamUrl}/embed`, {
 				method: 'POST',
+				signal,
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({ inputs }),
 			});
@@ -1398,6 +1403,7 @@ export class AiGatewayApp {
 		// OpenAI-native embedding upstream (llama.cpp / vLLM)
 		const res = await this.fetchFn(`${copy.upstreamUrl}/v1/embeddings`, {
 			method: 'POST',
+			signal,
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ ...body, model: route.modelName }),
 		});
@@ -1439,6 +1445,7 @@ export class AiGatewayApp {
 		reservation: { release(actualTokens: number): void; headers: Record<string, string> },
 		startedAt: number,
 		decCopy: () => void,
+		signal?: AbortSignal,
 	): Promise<Response> {
 		const query = String(body.query ?? '');
 		const docs = Array.isArray(body.documents) ? body.documents.map((d) => (typeof d === 'string' ? d : String((d as { text?: string })?.text ?? ''))) : [];
@@ -1452,6 +1459,7 @@ export class AiGatewayApp {
 
 		const res = await this.fetchFn(upstreamUrl, {
 			method: 'POST',
+			signal,
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify(upstreamBody),
 		});
@@ -1502,6 +1510,7 @@ export class AiGatewayApp {
 		reservation: { release(actualTokens: number): void; headers: Record<string, string> },
 		startedAt: number,
 		decCopy: () => void,
+		signal?: AbortSignal,
 	): Promise<Response> {
 		// OpenAI `/v1/moderations` multimodal input shape: `{ model, input: [{ type: 'image_url', image_url: { url } }] }`
 		const rawInputs = Array.isArray(body.input) ? body.input : [body.input];
@@ -1537,6 +1546,7 @@ export class AiGatewayApp {
 			const media = await resolveMediaBytes({ url: imgUrl }, caller.limits.maxRequestBytes, this.fetchFn);
 			const res = await this.fetchFn(`${copy.upstreamUrl}/tasks/classify-image`, {
 				method: 'POST',
+				signal,
 				headers: { 'content-type': media.mime },
 				body: media.bytes,
 			});
@@ -1606,6 +1616,7 @@ export class AiGatewayApp {
 		reservation: { release(actualTokens: number): void; headers: Record<string, string> },
 		startedAt: number,
 		decCopy: () => void,
+		signal?: AbortSignal,
 	): Promise<Response> {
 		const input = (body.input ?? {}) as { url?: string; data?: string; mime?: string };
 		const media = await resolveMediaBytes(input, caller.limits.maxRequestBytes, this.fetchFn);
@@ -1614,6 +1625,7 @@ export class AiGatewayApp {
 
 		const res = await this.fetchFn(`${copy.upstreamUrl}/tasks/ocr`, {
 			method: 'POST',
+			signal,
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({
 				data: Buffer.from(media.bytes).toString('base64'),
@@ -1659,6 +1671,7 @@ export class AiGatewayApp {
 		reservation: { release(actualTokens: number): void; headers: Record<string, string> },
 		startedAt: number,
 		decCopy: () => void,
+		signal?: AbortSignal,
 	): Promise<Response> {
 		const rawInput = (body.input ?? {
 			url: typeof body.image_url === 'string' ? body.image_url : undefined,
@@ -1667,6 +1680,7 @@ export class AiGatewayApp {
 		const media = await resolveMediaBytes(rawInput, caller.limits.maxRequestBytes, this.fetchFn);
 		const res = await this.fetchFn(`${copy.upstreamUrl}/tasks/detect-image`, {
 			method: 'POST',
+			signal,
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({
 				data: Buffer.from(media.bytes).toString('base64'),
@@ -1711,6 +1725,7 @@ export class AiGatewayApp {
 		reservation: { release(actualTokens: number): void; headers: Record<string, string> },
 		startedAt: number,
 		decCopy: () => void,
+		signal?: AbortSignal,
 	): Promise<Response> {
 		const rawInput = (body.input ?? {
 			url: typeof body.image_url === 'string' ? body.image_url : undefined,
@@ -1720,6 +1735,7 @@ export class AiGatewayApp {
 		// Image redaction runs strictly inside the sandboxed `yoal-tasks` container, never in the gateway (Q5).
 		const res = await this.fetchFn(`${copy.upstreamUrl}/tasks/redact-image`, {
 			method: 'POST',
+			signal,
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({
 				data: Buffer.from(media.bytes).toString('base64'),
@@ -1868,9 +1884,11 @@ export class AiGatewayApp {
 		reservation: { release(actualTokens: number): void; headers: Record<string, string> },
 		startedAt: number,
 		decCopy: () => void,
+		signal?: AbortSignal,
 	): Promise<Response> {
 		const res = await this.fetchFn(`${copy.upstreamUrl}/tasks/speak`, {
 			method: 'POST',
+			signal,
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({
 				input: String(body.input ?? ''),
