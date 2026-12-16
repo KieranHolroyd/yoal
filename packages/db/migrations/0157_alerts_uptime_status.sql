@@ -1,4 +1,4 @@
--- Outside-in monitoring and alert routing (docs/ALERTS.md §8–§12, D420–D428). Additive only.
+-- Outside-in monitoring and alert routing (docs/ALERTS.md §8–§12, D420–D426). Additive only.
 --
 -- `alert_silences.recurrence_json`: a recurring maintenance window (D420) as
 -- `{ schedule, durationMinutes, timeZone }`. `starts_at`/`ends_at` then bound the whole series;

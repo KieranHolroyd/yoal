@@ -3,7 +3,7 @@ import { cronScheduleExpressionSchema, cronTimeZoneSchema } from './cron-schedul
 import { nextScheduleTime } from './cron.ts';
 
 /**
- * Outside-in monitoring and alert routing (docs/ALERTS.md §8–§12, D420–D428):
+ * Outside-in monitoring and alert routing (docs/ALERTS.md §8–§12, D420–D426):
  *
  * - recurring maintenance windows on the alert silences model (D420);
  * - recommended alerts offered after a project's first successful deploy (D421);

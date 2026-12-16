@@ -12,7 +12,7 @@ import { createCore, type Core } from './index.ts';
 import { LocalObjectStore } from './object-store.ts';
 import { renderStatusPage } from './status-pages.ts';
 
-/** Recurring silences, uptime checks, org channels, recommended alerts and status pages (D420–D428). */
+/** Recurring silences, uptime checks, org channels, recommended alerts and status pages (D420–D426). */
 const dir = mkdtempSync(join(tmpdir(), 'yoal-uptime-'));
 const opened = createDb({ path: ':memory:' });
 const store = new LocalObjectStore(join(dir, 'objects'), 'https://control.test', 'object-secret-123');
