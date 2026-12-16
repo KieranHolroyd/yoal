@@ -46,6 +46,7 @@ jobs:
   release:
     name: Release @yoal/cli
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Require main
         if: github.ref != 'refs/heads/main'

@@ -28,6 +28,7 @@ jobs:
   image:
     name: yoal-postgres ${{ matrix.variant }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
