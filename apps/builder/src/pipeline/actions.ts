@@ -236,9 +236,13 @@ async function cache(inputs: Record<string, string>, host: ActionHost): Promise<
 	const version = cacheVersion(paths);
 	const members = cacheMembers(paths, host.workspace, host.home);
 
+	const lookupOnly = truthyInput(inputs['lookup-only']);
 	let exactHit = false;
 	const hit = await host.api.cacheLookup({ key, restoreKeys, version });
-	if (hit) {
+	if (hit && lookupOnly) {
+		exactHit = hit.key === key;
+		host.log(`Cache found for key: ${hit.key} (lookup-only; not restored)`);
+	} else if (hit) {
 		const archive = join(host.temp, `cache-${randomUUID()}.tgz`);
 		try {
 			await host.api.download(hit.downloadUrl, archive);
@@ -252,7 +256,7 @@ async function cache(inputs: Record<string, string>, host: ActionHost): Promise<
 		host.log(`Cache not found for input keys: ${[key, ...restoreKeys].join(', ')}`);
 	}
 
-	if (!exactHit && !inputs['lookup-only']) {
+	if (!exactHit && !lookupOnly) {
 		host.addPost(async () => {
 			const existing: string[] = [];
 			for (const member of members) {
