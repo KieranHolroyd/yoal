@@ -88,7 +88,6 @@ const projectFlags: FlagSpec = {
 const createFlags: FlagSpec = {
 	...projectFlags,
 	size: { type: 'string' },
-	backing: { type: 'string' },
 	disk: { type: 'string' },
 	'single-writer': { type: 'boolean' },
 };
