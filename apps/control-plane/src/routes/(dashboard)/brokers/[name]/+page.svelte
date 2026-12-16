@@ -3,6 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import ActivityIcon from '@lucide/svelte/icons/activity';
+	import BellRingIcon from '@lucide/svelte/icons/bell-ring';
 	import CableIcon from '@lucide/svelte/icons/cable';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
@@ -253,6 +254,38 @@
 			action: '?/deleteStream',
 			fields: { stream: stream.stream }
 		});
+	}
+
+	// --- backlog alerts (D416) ------------------------------------------------------------------
+
+	const backlogAlerts = $derived(data.backlogAlerts);
+	const alertByStream = $derived(new Map(backlogAlerts.map((alert) => [alert.stream, alert])));
+	let alertOpen = $state(false);
+	let alertStream = $state('');
+	let alertThreshold = $state(1000);
+	let alertMinutes = $state(5);
+
+	function openAlert(stream: string) {
+		const existing = alertByStream.get(stream);
+		alertStream = stream;
+		alertThreshold = existing?.threshold ?? 1000;
+		alertMinutes = existing?.forMinutes ?? 5;
+		alertOpen = true;
+	}
+
+	function removeAlert(stream: string) {
+		askConfirm({
+			title: `Remove the backlog alert on ${stream}?`,
+			description: 'No one is notified about this stream backing up any more. A firing alert stops without a resolved notice.',
+			confirmLabel: 'Remove alert',
+			tone: 'danger',
+			action: '?/deleteBacklogAlert',
+			fields: { stream }
+		});
+	}
+
+	function streamLabel(name: string): string {
+		return streams.find((stream) => stream.stream === name)?.queue ?? name;
 	}
 
 	// --- settings --------------------------------------------------------------------------------
@@ -532,6 +565,11 @@
 										{/if}
 										<div class="min-w-0">
 											<span class="font-mono text-sm font-medium">{stream.queue ?? stream.stream}</span>
+											{#if alertByStream.get(stream.stream)?.firingSince}
+												<Badge variant="destructive" class="ml-1 align-middle">Backed up</Badge>
+											{:else if alertByStream.has(stream.stream)}
+												<span title="Backlog alert above {alertByStream.get(stream.stream)?.threshold}"><BellRingIcon class="ml-1 inline size-3.5 align-middle text-muted-foreground" /></span>
+											{/if}
 											<p class="truncate text-xs text-muted-foreground">
 												{#if stream.queue}queue · {stream.stream}{:else}{stream.subjects.join(', ') || 'no subjects'}{/if}
 												· {stream.retention}{stream.storage === 'memory' ? ' · memory' : ''}
@@ -566,6 +604,9 @@
 														<Undo2Icon />Move messages to…
 													</DropdownMenu.Item>
 												{/if}
+												<DropdownMenu.Item onSelect={() => openAlert(stream.stream)}>
+													<BellRingIcon />{alertByStream.has(stream.stream) ? 'Edit backlog alert…' : 'Backlog alert…'}
+												</DropdownMenu.Item>
 												{#if can.delete}
 													<DropdownMenu.Separator />
 													<DropdownMenu.Item variant="destructive" onSelect={() => purge(stream)} disabled={stream.messages === 0}>
@@ -612,6 +653,58 @@
 				so changes show here straight away; the rest of the listing refreshes once a minute.
 			{/snippet}
 		</Panel>
+
+		{#if backlogAlerts.length > 0}
+			<Panel
+				title="Backlog alerts"
+				icon={BellRingIcon}
+				count={backlogAlerts.length}
+				description="Pending plus awaiting ack, checked against each minute's listing. A firing alert notifies everyone who can read this broker, and again when it clears."
+				flush
+			>
+				<Table.Root>
+					<Table.Header>
+						<Table.Row>
+							<Table.Head class="pl-4">Stream</Table.Head>
+							<Table.Head class="text-right">Above</Table.Head>
+							<Table.Head class="text-right">For</Table.Head>
+							<Table.Head class="text-right">Now</Table.Head>
+							<Table.Head>State</Table.Head>
+							<Table.Head class="w-0 pr-4"><span class="sr-only">Actions</span></Table.Head>
+						</Table.Row>
+					</Table.Header>
+					<Table.Body>
+						{#each backlogAlerts as alert (alert.id)}
+							<Table.Row>
+								<Table.Cell class="pl-4 font-mono text-sm">{streamLabel(alert.stream)}</Table.Cell>
+								<Table.Cell class="text-right font-mono text-xs tabular-nums">{count(alert.threshold)}</Table.Cell>
+								<Table.Cell class="text-right font-mono text-xs tabular-nums">{alert.forMinutes} min</Table.Cell>
+								<Table.Cell class="text-right font-mono text-xs tabular-nums">{alert.lastValue === null ? '—' : count(alert.lastValue)}</Table.Cell>
+								<Table.Cell class="text-xs">
+									{#if alert.firingSince}
+										<Badge variant="destructive">Firing since {formatRelative(alert.firingSince)}</Badge>
+									{:else if alert.breachSince}
+										<span class="text-warning">Above since {formatRelative(alert.breachSince)}</span>
+									{:else}
+										<span class="text-muted-foreground">OK</span>
+									{/if}
+								</Table.Cell>
+								<Table.Cell class="pr-4">
+									{#if can.update && !deleted}
+										<div class="flex justify-end gap-1">
+											<Button variant="ghost" size="sm" onclick={() => openAlert(alert.stream)}>Edit</Button>
+											<Button variant="ghost" size="icon" class="size-7" aria-label="Remove the alert on {alert.stream}" onclick={() => removeAlert(alert.stream)}>
+												<TrashIcon class="size-4" />
+											</Button>
+										</div>
+									{/if}
+								</Table.Cell>
+							</Table.Row>
+						{/each}
+					</Table.Body>
+				</Table.Root>
+			</Panel>
+		{/if}
 	{:else if tab === 'metrics'}
 		<!-- Metrics ------------------------------------------------------------------------------- -->
 		<div class="flex flex-wrap items-end justify-between gap-3">
@@ -1041,6 +1134,43 @@
 				<Field.Label for="redrive-limit">At most</Field.Label>
 				<Input id="redrive-limit" name="limit" type="number" min={1} max={1000} value="1000" class="font-mono text-sm" />
 			</Field.Field>
+		</Field.Group>
+	</FormDialog>
+{/if}
+
+{#if can.update && !deleted}
+	<FormDialog
+		bind:open={alertOpen}
+		icon={BellRingIcon}
+		title="Backlog alert on {streamLabel(alertStream)}"
+		description="Notifies everyone who can read this broker when messages waiting on consumers (pending plus awaiting ack) stay above the threshold, and again when the backlog clears."
+		action="?/setBacklogAlert"
+		submitLabel={alertByStream.has(alertStream) ? 'Save alert' : 'Set alert'}
+	>
+		<input type="hidden" name="stream" value={alertStream} />
+		<Field.Group>
+			<div class="grid gap-4 sm:grid-cols-2">
+				<Field.Field data-invalid={errors.threshold ? true : undefined}>
+					<Field.Label for="alert-threshold">Above</Field.Label>
+					<InputGroup.Root>
+						<InputGroup.Input id="alert-threshold" name="threshold" type="number" min={1} max={1000000000} required bind:value={alertThreshold} class="font-mono text-sm" />
+						<InputGroup.Addon align="inline-end"><InputGroup.Text class="text-xs">messages</InputGroup.Text></InputGroup.Addon>
+					</InputGroup.Root>
+					{#if errors.threshold}<Field.Error>{errors.threshold}</Field.Error>{/if}
+				</Field.Field>
+				<Field.Field data-invalid={errors.forMinutes ? true : undefined}>
+					<Field.Label for="alert-minutes">For at least</Field.Label>
+					<InputGroup.Root>
+						<InputGroup.Input id="alert-minutes" name="forMinutes" type="number" min={1} max={1440} required bind:value={alertMinutes} class="font-mono text-sm" />
+						<InputGroup.Addon align="inline-end"><InputGroup.Text class="text-xs">min</InputGroup.Text></InputGroup.Addon>
+					</InputGroup.Root>
+					{#if errors.forMinutes}<Field.Error>{errors.forMinutes}</Field.Error>{/if}
+				</Field.Field>
+			</div>
+			<Field.Description>
+				The node lists streams once a minute, so an alert fires on the first listing after the backlog has been
+				above the threshold for this long. A stream the listing no longer shows resolves its alert.
+			</Field.Description>
 		</Field.Group>
 	</FormDialog>
 {/if}

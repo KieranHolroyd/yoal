@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNotNull, isNull, lte } from 'drizzle-orm';
-import { brokerAttachments, brokerLogEvents, brokers, nodes, projects, workloads } from '@yoal/db';
+import { brokerAttachments, brokerBacklogAlerts, brokerLogEvents, brokers, nodes, projects, workloads } from '@yoal/db';
 import {
 	BROKER_ID_PREFIX,
 	BROKER_PORT_MAX,
@@ -15,6 +15,11 @@ import {
 	brokerImage,
 	brokerUpdateSchema,
 	brokerUpgradeVersions,
+	BROKER_BACKLOG_ALERT_LIMIT,
+	brokerBacklogAlertSchema,
+	evaluateBacklog,
+	streamBacklog,
+	type BrokerBacklogAlertView,
 	orgNetworkName,
 	type BrokerAttach,
 	brokerStreamStatsSchema,
@@ -176,10 +181,142 @@ export class BrokerService {
 				})
 				.where(eq(brokers.id, snapshot.brokerId))
 				.run();
+			try {
+				this.evaluateBacklogAlerts(snapshot);
+			} catch (error) {
+				console.error('[brokers] backlog alerts:', (error as Error).message);
+			}
 		}
 		if (accepted.length === 0 || !this.ctx.telemetry) return { stored: 0 };
 		const result = await this.ctx.telemetry.ingestBrokerMetrics(accepted);
 		return { stored: result.inserted };
+	}
+
+	// ---------------------------------------------------------------- backlog alerts (D416)
+
+	listBacklogAlerts(principal: Principal, name: string): BrokerBacklogAlertView[] {
+		const row = this.requireRow(principal, name, { includeDeleted: true });
+		this.requireBrokerPermission(principal, 'broker:read', row);
+		return this.ctx.db
+			.select()
+			.from(brokerBacklogAlerts)
+			.where(eq(brokerBacklogAlerts.brokerId, row.id))
+			.all()
+			.sort((a, b) => a.stream.localeCompare(b.stream))
+			.map(backlogView);
+	}
+
+	/** Create or replace the alert for one stream (`broker:update`). */
+	setBacklogAlert(principal: Principal, name: string, raw: unknown): BrokerBacklogAlertView {
+		const row = this.requireRow(principal, name);
+		this.requireBrokerPermission(principal, 'broker:update', row);
+		const input = brokerBacklogAlertSchema.parse(raw);
+		const now = this.ctx.now();
+		const existing = this.ctx.db
+			.select()
+			.from(brokerBacklogAlerts)
+			.where(and(eq(brokerBacklogAlerts.brokerId, row.id), eq(brokerBacklogAlerts.stream, input.stream)))
+			.get();
+		if (existing) {
+			// A changed rule starts a fresh breach window; a firing alert keeps firing until the next
+			// listing says otherwise.
+			this.ctx.db
+				.update(brokerBacklogAlerts)
+				.set({ threshold: input.threshold, forMinutes: input.forMinutes, enabled: input.enabled, breachSince: null, updatedAt: now })
+				.where(eq(brokerBacklogAlerts.id, existing.id))
+				.run();
+		} else {
+			const count = this.ctx.db.select({ id: brokerBacklogAlerts.id }).from(brokerBacklogAlerts).where(eq(brokerBacklogAlerts.brokerId, row.id)).all().length;
+			if (count >= BROKER_BACKLOG_ALERT_LIMIT) throw new ConflictError(`A broker has at most ${BROKER_BACKLOG_ALERT_LIMIT} backlog alerts.`);
+			this.ctx.db
+				.insert(brokerBacklogAlerts)
+				.values({
+					id: newId('bba_'),
+					orgId: row.orgId,
+					brokerId: row.id,
+					stream: input.stream,
+					threshold: input.threshold,
+					forMinutes: input.forMinutes,
+					enabled: input.enabled,
+					createdBy: principal.userId,
+					createdAt: now,
+					updatedAt: now,
+				})
+				.run();
+		}
+		this.ctx.audit.record({ principal, action: 'broker.backlog-alert.set', resource: 'broker', resourceId: row.id, args: { name, ...input }, result: 'ok' });
+		return backlogView(
+			this.ctx.db
+				.select()
+				.from(brokerBacklogAlerts)
+				.where(and(eq(brokerBacklogAlerts.brokerId, row.id), eq(brokerBacklogAlerts.stream, input.stream)))
+				.get()!,
+		);
+	}
+
+	deleteBacklogAlert(principal: Principal, name: string, stream: string): void {
+		const row = this.requireRow(principal, name, { includeDeleted: true });
+		this.requireBrokerPermission(principal, 'broker:update', row);
+		const where = and(eq(brokerBacklogAlerts.brokerId, row.id), eq(brokerBacklogAlerts.stream, stream));
+		if (!this.ctx.db.select({ id: brokerBacklogAlerts.id }).from(brokerBacklogAlerts).where(where).get())
+			throw new NotFoundError(`Backlog alert for "${stream}"`);
+		this.ctx.db.delete(brokerBacklogAlerts).where(where).run();
+		this.ctx.audit.record({ principal, action: 'broker.backlog-alert.delete', resource: 'broker', resourceId: row.id, args: { name, stream }, result: 'ok' });
+	}
+
+	/**
+	 * Evaluate a broker's backlog alerts against the stream listing its node just reported. A
+	 * stream missing from a truncated listing is unknown, so its alert keeps its state.
+	 */
+	private evaluateBacklogAlerts(snapshot: BrokerQueueSnapshot): void {
+		const rules = this.ctx.db.select().from(brokerBacklogAlerts).where(eq(brokerBacklogAlerts.brokerId, snapshot.brokerId)).all();
+		if (rules.length === 0) return;
+		const broker = this.ctx.db.select().from(brokers).where(eq(brokers.id, snapshot.brokerId)).get();
+		if (!broker) return;
+		const parsed = Date.parse(snapshot.at);
+		const now = Number.isFinite(parsed) ? Math.min(parsed, this.ctx.now()) : this.ctx.now();
+		const byName = new Map(snapshot.streams.map((stream) => [stream.stream, stream]));
+		for (const rule of rules) {
+			const stream = byName.get(rule.stream) ?? [...byName.values()].find((item) => item.queue === rule.stream);
+			if (!stream && snapshot.truncated) continue;
+			const value = stream ? streamBacklog(stream) : null;
+			const result = evaluateBacklog(rule, { breachSince: rule.breachSince, firingSince: rule.firingSince }, value, now);
+			this.ctx.db
+				.update(brokerBacklogAlerts)
+				.set({ ...result.state, lastValue: value, lastEvaluatedAt: now })
+				.where(eq(brokerBacklogAlerts.id, rule.id))
+				.run();
+			if (result.event) this.notifyBacklog(broker, rule, value, result.event);
+		}
+	}
+
+	private notifyBacklog(
+		broker: BrokerRow,
+		rule: typeof brokerBacklogAlerts.$inferSelect,
+		value: number | null,
+		event: 'fire' | 'resolve',
+	): void {
+		const firing = event === 'fire';
+		const label = rule.stream;
+		try {
+			this.ctx.inbox?.notifications.publish({
+				topic: firing ? 'alert.firing' : 'alert.resolved',
+				severity: firing ? 'warning' : 'success',
+				title: firing
+					? `${label} on ${broker.name} is backed up: ${value ?? 0} messages waiting`
+					: `${label} on ${broker.name} caught up`,
+				body: firing
+					? `Pending plus awaiting-ack has been above ${rule.threshold} for ${rule.forMinutes} minute${rule.forMinutes === 1 ? '' : 's'}. Check that its consumers are running and keeping up.`
+					: `The backlog is back to ${value ?? 0}, at or below ${rule.threshold}.`,
+				audience: { type: 'org', orgId: broker.orgId, permission: 'broker:read' },
+				orgId: broker.orgId,
+				href: `/brokers/${encodeURIComponent(broker.name)}`,
+				subject: { kind: 'broker', id: broker.id, label: broker.name },
+				groupKey: `broker-backlog:${rule.id}:${event}`,
+			});
+		} catch (error) {
+			console.error('[brokers] backlog notification failed:', (error as Error).message);
+		}
 	}
 
 	/** Live brokers whose JetStream store is at or above `threshold` of the budget (system alert). */
@@ -765,6 +902,7 @@ export class BrokerService {
 			this.ctx.sqlite.transaction(() => {
 				this.ctx.db.delete(brokerAttachments).where(eq(brokerAttachments.brokerId, id)).run();
 				this.ctx.db.delete(brokerLogEvents).where(eq(brokerLogEvents.brokerId, id)).run();
+				this.ctx.db.delete(brokerBacklogAlerts).where(eq(brokerBacklogAlerts.brokerId, id)).run();
 				this.ctx.db.delete(brokers).where(eq(brokers.id, id)).run();
 			})();
 			this.ctx.audit.record({
@@ -1105,4 +1243,18 @@ function brokerActivationVersion(row: BrokerRow): string {
 			secret: sha256Hex(row.ownerSecret),
 		}),
 	);
+}
+
+function backlogView(row: typeof brokerBacklogAlerts.$inferSelect): BrokerBacklogAlertView {
+	const iso = (value: number | null) => (value === null ? null : new Date(value).toISOString());
+	return {
+		id: row.id,
+		stream: row.stream,
+		threshold: row.threshold,
+		forMinutes: row.forMinutes,
+		enabled: row.enabled,
+		breachSince: iso(row.breachSince),
+		firingSince: iso(row.firingSince),
+		lastValue: row.lastValue,
+	};
 }

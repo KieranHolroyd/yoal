@@ -396,3 +396,67 @@ export interface BrokerQueuesView {
 	truncated: boolean;
 	streams: BrokerStreamStats[];
 }
+
+// ---------------------------------------------------------------- backlog alerts (D416)
+
+/** A per-stream backlog alert: pending + ack-pending above `threshold` for `forMinutes`. */
+export const brokerBacklogAlertSchema = z.object({
+	stream: z.string().trim().min(1).max(256),
+	threshold: z.number().int().min(1).max(1_000_000_000),
+	forMinutes: z.number().int().min(1).max(1_440).default(5),
+	enabled: z.boolean().default(true),
+});
+export type BrokerBacklogAlertInput = z.input<typeof brokerBacklogAlertSchema>;
+
+/** At most this many backlog alerts per broker. */
+export const BROKER_BACKLOG_ALERT_LIMIT = 50;
+
+export interface BrokerBacklogAlertView {
+	id: string;
+	stream: string;
+	threshold: number;
+	forMinutes: number;
+	enabled: boolean;
+	/** When the backlog first went above the threshold in the current breach, or null. */
+	breachSince: string | null;
+	/** When it fired (the breach outlasted `forMinutes`), or null while it is not firing. */
+	firingSince: string | null;
+	/** The newest backlog seen: pending + ack-pending. */
+	lastValue: number | null;
+}
+
+export interface BacklogState {
+	breachSince: number | null;
+	firingSince: number | null;
+}
+
+export type BacklogEvent = 'fire' | 'resolve' | null;
+
+/**
+ * One evaluation of a backlog alert against the newest stream listing. `value` is null when the
+ * stream is missing from the listing (deleted, or past the listing cap): a firing alert resolves,
+ * since there is no backlog left to measure.
+ */
+export function evaluateBacklog(
+	rule: { threshold: number; forMinutes: number; enabled: boolean },
+	state: BacklogState,
+	value: number | null,
+	now: number,
+): { state: BacklogState; event: BacklogEvent } {
+	const above = rule.enabled && value !== null && value > rule.threshold;
+	if (!above) {
+		return {
+			state: { breachSince: null, firingSince: null },
+			event: state.firingSince !== null ? 'resolve' : null,
+		};
+	}
+	const breachSince = state.breachSince ?? now;
+	if (state.firingSince !== null) return { state: { breachSince, firingSince: state.firingSince }, event: null };
+	if (now - breachSince >= rule.forMinutes * 60_000) return { state: { breachSince, firingSince: now }, event: 'fire' };
+	return { state: { breachSince, firingSince: null }, event: null };
+}
+
+/** The backlog of one stream as the alert measures it. */
+export function streamBacklog(stream: Pick<BrokerStreamStats, 'pending' | 'ackPending'>): number {
+	return stream.pending + stream.ackPending;
+}
