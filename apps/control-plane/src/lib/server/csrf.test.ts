@@ -27,6 +27,10 @@ describe('checkCsrf', () => {
 			expect(checkCsrf(...req('POST', path, { origin: 'https://claude.ai' }), ORIGIN).ok).toBe(true);
 	});
 
+	test('edge service-token touch accepts the agent POST with no Origin', () => {
+		expect(checkCsrf(...req('POST', '/api/v1/access/service-tokens/touch'), ORIGIN).ok).toBe(true);
+	});
+
 	test('allowlist is exact, not a prefix', () => {
 		expect(checkCsrf(...req('POST', '/api/auth/oauth2/token-evil'), ORIGIN).ok).toBe(false);
 		expect(checkCsrf(...req('POST', '/mcp/admin'), ORIGIN).ok).toBe(false);

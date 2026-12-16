@@ -22,6 +22,8 @@ const COOKIELESS_ENDPOINTS = new Set([
 	'/api/domains/ask',
 	// W15 external prober: authenticated by its registration token, never a cookie.
 	'/api/v1/ha/prober/report',
+	// Edge service-token last-used reporting (IAM.md I25): sent by the agent with no Origin.
+	'/api/v1/access/service-tokens/touch',
 	'/mcp',
 	'/_yoal/site-login',
 ]);
