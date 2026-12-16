@@ -1,5 +1,11 @@
 import * as z from 'zod';
 import { bucketNameSchema } from './object-storage.ts';
+import {
+	REGISTRY_RETENTION_MAX_RULES,
+	registryRetentionRuleSchema,
+	type RegistryRepositoryRetention,
+	type RegistryRetentionRule,
+} from './registry-retention.ts';
 
 /**
  * Container images and registries (docs/REGISTRY.md).
@@ -175,6 +181,23 @@ export const workloadRegistrySchema = z.object({
 	/** The control plane's token endpoint. */
 	realm: z.string().url().max(512),
 	keepTags: z.number().int().min(1).max(1000).default(20),
+	/**
+	 * D395: extra zot keep criteria (`zotRetentionFloor`): tags pushed within `keepDays`, and tags
+	 * matching a keep rule's regex (for `days`, or forever). Absent on registries without rules.
+	 */
+	retention: z
+		.object({
+			keepDays: z.number().int().min(1).max(3650).nullable(),
+			keep: z
+				.array(
+					z.object({
+						pattern: z.string().regex(/^\^[A-Za-z0-9_.*?\\-]{1,300}\$$/),
+						days: z.number().int().min(1).max(3650).nullable(),
+					}),
+				)
+				.max(40),
+		})
+		.optional(),
 	/** G4: upstreams synced on demand into `<upstream>/…` repositories. */
 	mirrors: z.array(z.enum(REGISTRY_MIRROR_UPSTREAMS)).max(3).default([]),
 	/** G5: cosign/notation signature verification (keys uploaded by Yoal as the zot admin). */
@@ -198,6 +221,10 @@ export const registrySettingsUpdateSchema = z
 		host: registryHostSchema.optional(),
 		/** Tags kept per repository by push time; deployment pins are always kept. */
 		keepTags: z.number().int().min(1).max(1000).optional(),
+		/** D395: also keep tags younger than this; null uses the platform registry retention policy. */
+		keepDays: z.number().int().min(1).max(3650).nullable().optional(),
+		/** D395: ordered keep/expire tag rules; the first match decides. Replaces the list. */
+		retentionRules: z.array(registryRetentionRuleSchema).max(REGISTRY_RETENTION_MAX_RULES).optional(),
 		memoryMb: z.number().int().min(128).max(4096).optional(),
 		/** G4: pull-through cache for these upstreams; nodes pull them through the registry. */
 		mirrors: z.array(z.enum(REGISTRY_MIRROR_UPSTREAMS)).max(3).optional(),
@@ -269,6 +296,9 @@ export interface RegistryView {
 	engine: string;
 	version: string;
 	keepTags: number;
+	/** D395: null uses the platform registry retention policy (`registryRetentionDays`). */
+	keepDays: number | null;
+	retentionRules: RegistryRetentionRule[];
 	memoryMb: number;
 	/** The token endpoint (`WWW-Authenticate` realm). */
 	realm: string;
@@ -302,6 +332,8 @@ export interface RegistryRepositoryView {
 	bytes: number;
 	/** Deploy on push: a push of `tag` deploys to `project`. */
 	deploy: { project: string | null; tag: string } | null;
+	/** D396: this repository's retention override; null follows the platform settings. */
+	retention: RegistryRepositoryRetention | null;
 }
 
 export const registryAutoDeploySchema = z

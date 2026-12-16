@@ -23,6 +23,7 @@ import { entriesFromZip } from './artifact.ts';
 import { buildSystemPrincipal } from './iam/system.ts';
 import { decrypt, encrypt, newId } from './util.ts';
 import type { ProjectRow } from './projects.ts';
+import { effectiveRuntime } from './runtime-tier.ts';
 import type { GithubPushEvent } from './github-app.ts';
 import {
 	normaliseForgeEvent,
@@ -325,7 +326,23 @@ export class BuildService {
 			auth: access ? { username: access.username, password: access.token, host: access.host } : null,
 			trust: classifyBuildTrust(row.ref, source.branch),
 			cacheEpoch: cache.epoch,
+			...this.functionBuildEnv(row.orgId, row.projectId),
 		};
+	}
+
+	/**
+	 * A function project's build binds its own secrets by name, as `yoal deploy` does (D393): the
+	 * Builder hands the names to `yoal functions bundle` as `YOAL_PROJECT_SECRETS`. Never values.
+	 */
+	private functionBuildEnv(orgId: string, projectId: string): { env?: Record<string, string> } {
+		const project = this.ctx.db.select().from(projects).where(eq(projects.id, projectId)).get();
+		if (!project || effectiveRuntime(project) !== 'function') return {};
+		const names = this.ctx.sqlite
+			.query<{ name: string }, [string, string]>('SELECT DISTINCT name FROM secrets WHERE org_id = ? AND project_id = ? ORDER BY name')
+			.all(orgId, projectId)
+			.map((row) => row.name)
+			.filter((name) => /^[A-Z][A-Z0-9_]*$/.test(name));
+		return names.length ? { env: { YOAL_PROJECT_SECRETS: names.join(',') } } : {};
 	}
 
 	/** Builder progress/completion. `succeeded` finalizes the uploaded artifact into a deployment. */

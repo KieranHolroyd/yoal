@@ -1,0 +1,7 @@
+on: push
+jobs:
+  build:
+    runs-on: yoal
+    timeout-minutes: banana
+    steps:
+      - run: echo hi

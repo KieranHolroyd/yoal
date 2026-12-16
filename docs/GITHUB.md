@@ -180,6 +180,69 @@ step after the project exists is returned in `warnings` rather than thrown. Pass
 Access modes are set on the project afterwards (the import refuses them so no secret travels in the
 import form).
 
+**Detection order (D390).** `detectBuild` (`packages/contracts/src/build-detect.ts`, tested on
+fixture repositories in `packages/contracts/fixtures/build-detect`) reads the root directory's
+listing, `package.json` and a few small manifests (`requirements.txt`, `pyproject.toml`,
+`manage.py`, `Gemfile`, `Cargo.toml`, `go.mod`), then picks, in order: a compose file without
+`build:` (D391), a Wrangler config (function, D393), a Dockerfile when image builds are available
+(D392), a JavaScript framework, Python (Django, FastAPI, Flask/WSGI), Go, Ruby (Rails, Rack), Rust,
+Hugo, plain HTML. Other presets that also fit are returned as `alternatives`. When nothing matches
+the detection says `matched: false`: the page asks for a preset and keeps Deploy disabled rather
+than guessing static. JavaScript commands use the package manager the repository uses
+(`packageManager`, then the lockfile, else Bun), run through `npx` for pnpm and Yarn with frozen
+installs when a lockfile exists. Language presets are process apps on the activated socket
+(Gunicorn `--bind fd://3`, Uvicorn `--fd 3`, Puma); Go and Rust turn socket activation off and
+listen on `PORT` (Yoal sets `PORT` and `HOST=127.0.0.1`). Python dependencies install into
+`.python` with `PYTHONPATH` set by the preset.
+
+### 9.1 Dockerfile imports (D392)
+
+Choosing **Container (Dockerfile)** (offered while the platform registry is on) creates a
+container project whose image is `<registry host>/<org slug>/<project>:latest`, finds or creates the
+pipeline repository for the git repository, links the project with an image build
+(`pipeline_project_links.image_build_json`: branch, root directory, Dockerfile, registry
+repository), and dispatches the first run. The engine adds this workflow to the files it resolves
+for the repository, unless a committed file has the same path:
+
+```yaml
+# .yoal/workflows/yoal-image-shop.yml, rendered (never committed) for project shop in org acme
+name: "Image for shop"
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch: {}
+concurrency:
+  group: "yoal-image-shop"
+  cancel-in-progress: true
+jobs:
+  image:
+    name: Build and deploy the image
+    runs-on: [linux]
+    steps:
+      - uses: yoal/checkout@v1
+      - id: image
+        uses: yoal/build-image@v1
+        with:
+          context: "."
+          file: "Dockerfile"
+          tags: "registry/acme/shop:${{ yoal.sha }}"
+          cache: "true"
+      - uses: yoal/deploy@v1
+        with:
+          project: "shop"
+          image: "${{ steps.image.outputs.image }}"
+          promote: "true"
+          message: "Built main from Dockerfile"
+```
+
+It runs as a trusted push job like any other workflow (rootless BuildKit, the repository's registry
+token), so every push to the branch rebuilds and deploys a digest-pinned image. "Check workflows"
+on the pipeline repository shows it, marked "Made by Yoal".
+
+**Functions (D393).** The function preset builds with the repository's install command and
+`yoal functions bundle --out .yoal/function`; the output directory is the bundle `yoal deploy` would
+upload. Functions → New → "From a repository" opens this page with `?kind=function`.
+
 ## 10. Pipelines set themselves up (D172)
 
 With the App, adding a repository to Pipelines is optional. When `PipelineService.handleAppEvent`

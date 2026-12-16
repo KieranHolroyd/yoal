@@ -58,6 +58,8 @@ export interface WorkloadRegistry {
 	realm: string;
 	/** Retention: tags kept per repository by push time; `yoal-d-*` deployment pins are always kept. */
 	keepTags: number;
+	/** D395: also keep tags pushed within `keepDays`, and tags matching a keep rule's regex. */
+	retention?: { keepDays: number | null; keep: Array<{ pattern: string; days: number | null }> };
 	/** G4: upstreams mirrored on demand under `<upstream>/…`. */
 	mirrors: RegistryMirrorUpstream[];
 	/** G5: signature verification (trust extension + an htpasswd admin for key uploads). */
@@ -109,6 +111,7 @@ export function parseRegistryProfile(value: unknown, label = 'workload.registry'
 	const keepTags = raw.keepTags === undefined ? 20 : raw.keepTags;
 	if (typeof keepTags !== 'number' || !Number.isInteger(keepTags) || keepTags < 1 || keepTags > 1000)
 		throw new RegistryValidationError(`${label}.keepTags must be an integer from 1 to 1000`);
+	const retention = raw.retention === undefined || raw.retention === null ? undefined : parseRetention(raw.retention, `${label}.retention`);
 	const mirrors = raw.mirrors === undefined ? [] : raw.mirrors;
 	if (!Array.isArray(mirrors) || mirrors.some((m) => !(REGISTRY_MIRROR_UPSTREAMS as readonly string[]).includes(m)) || new Set(mirrors).size !== mirrors.length)
 		throw new RegistryValidationError(`${label}.mirrors must be distinct values of ${REGISTRY_MIRROR_UPSTREAMS.join(', ')}`);
@@ -132,7 +135,38 @@ export function parseRegistryProfile(value: unknown, label = 'workload.registry'
 	}
 	const cve = flag('cve');
 	if (cve && s3) throw new RegistryValidationError('zot cannot scan for CVEs with S3 storage');
-	return { engine, version, service, realm: url.toString(), keepTags, mirrors: mirrors as RegistryMirrorUpstream[], trust: flag('trust'), cve, s3 };
+	return {
+		engine,
+		version,
+		service,
+		realm: url.toString(),
+		keepTags,
+		...(retention ? { retention } : {}),
+		mirrors: mirrors as RegistryMirrorUpstream[],
+		trust: flag('trust'),
+		cve,
+		s3,
+	};
+}
+
+/** Days are 1–3650 or null; patterns are the anchored tag regexes `registryGlobToRegExp` makes. */
+function parseRetention(value: unknown, label: string): NonNullable<WorkloadRegistry['retention']> {
+	const raw = record(value, label);
+	const days = (input: unknown, at: string): number | null => {
+		if (input === null || input === undefined) return null;
+		if (typeof input !== 'number' || !Number.isInteger(input) || input < 1 || input > 3650)
+			throw new RegistryValidationError(`${at} must be an integer from 1 to 3650, or null`);
+		return input;
+	};
+	if (!Array.isArray(raw.keep) || raw.keep.length > 40) throw new RegistryValidationError(`${label}.keep must be a list of at most 40 rules`);
+	const keep = raw.keep.map((entry, index) => {
+		const rule = record(entry, `${label}.keep[${index}]`);
+		const pattern = rule.pattern;
+		if (typeof pattern !== 'string' || !/^\^[A-Za-z0-9_.*?\\-]{1,300}\$$/.test(pattern))
+			throw new RegistryValidationError(`${label}.keep[${index}].pattern is not a tag pattern`);
+		return { pattern, days: days(rule.days, `${label}.keep[${index}].days`) };
+	});
+	return { keepDays: days(raw.keepDays, `${label}.keepDays`), keep };
 }
 
 export function registryImage(registry: Pick<WorkloadRegistry, 'engine' | 'version'>): string {
@@ -230,7 +264,15 @@ export function renderZotConfig(registry: WorkloadRegistry, secretsOrEventsUrl: 
 						repositories: ['**'],
 						deleteReferrers: false,
 						deleteUntagged: true,
-						keepTags: [{ patterns: ['^yoal-d-.*'] }, { mostRecentlyPushedCount: registry.keepTags }],
+						// zot keeps a tag matching any entry (a union): Yoal's prune (D395) decides the rest.
+						keepTags: [
+							{ patterns: ['^yoal-d-.*'] },
+							{ mostRecentlyPushedCount: registry.keepTags },
+							...(registry.retention?.keepDays ? [{ pushedWithinLastNrDays: registry.retention.keepDays }] : []),
+							...(registry.retention?.keep ?? []).map((rule) =>
+								rule.days === null ? { patterns: [rule.pattern] } : { patterns: [rule.pattern], pushedWithinLastNrDays: rule.days },
+							),
+						],
 					},
 				],
 			},

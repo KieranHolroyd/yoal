@@ -172,4 +172,9 @@ export interface BuildJob {
 	 * discard cached directories from earlier epochs before running the build.
 	 */
 	cacheEpoch?: number;
+	/**
+	 * Build variables the Builder passes into the sandbox when it knows them (D393): today only
+	 * `YOAL_PROJECT_SECRETS`, the project's secret names a function bundle binds. Never values.
+	 */
+	env?: Record<string, string>;
 }

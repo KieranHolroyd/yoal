@@ -79,6 +79,17 @@ export class GitProviders {
 		return { kind: 'generic', connectionId: null, via: null, delivered: false };
 	}
 
+	/**
+	 * The repository a clone URL names, for reading files over the provider's API (D394): GitHub
+	 * URLs go to the App, others to the forge connection serving them; generic servers get null.
+	 */
+	refFor(orgId: string, url: string): GitRepositoryRef | null {
+		const github = parseGithubRepoUrl(url);
+		if (github) return { connectionId: null, fullName: `${github.owner}/${github.repo}` };
+		const forge = this.ctx.forges.connectionFor(orgId, url);
+		return forge ? { connectionId: forge.row.id, fullName: forge.fullName } : null;
+	}
+
 	/** The provider a pipeline repository should record for a clone URL. */
 	providerKind(orgId: string, url: string): GitProviderKind {
 		return this.link(orgId, url).kind;

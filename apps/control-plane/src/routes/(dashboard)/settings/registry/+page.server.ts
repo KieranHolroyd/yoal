@@ -2,6 +2,7 @@ import { error, fail } from '@sveltejs/kit';
 import {
 	REGISTRY_MIRROR_UPSTREAMS,
 	hasPermission,
+	parseRetentionRules,
 	type RegistryMirrorUpstream,
 	type RegistrySettingsUpdate
 } from '@yoal/contracts';
@@ -36,6 +37,12 @@ function string(data: FormData, name: string): string {
 }
 
 const SIGNATURE_POLICIES = ['off', 'warn', 'enforce'] as const;
+
+function retentionRules(text: string) {
+	const parsed = parseRetentionRules(text);
+	if (parsed.error) throw new Error(parsed.error);
+	return parsed.rules;
+}
 
 /** The registry dialog's form → a settings update; blank optional fields keep what is stored. */
 function registryUpdate(data: FormData): RegistrySettingsUpdate {
@@ -82,6 +89,13 @@ function registryUpdate(data: FormData): RegistrySettingsUpdate {
 		...(string(data, 'node') ? { node: string(data, 'node') } : {}),
 		...(string(data, 'host') ? { host: string(data, 'host') } : {}),
 		...(Number.isInteger(keepTags) && keepTags > 0 ? { keepTags } : {}),
+		// D395: a blank keepDays follows the platform's registry retention policy.
+		...(data.has('keepDays')
+			? { keepDays: string(data, 'keepDays') ? Number(string(data, 'keepDays')) : null }
+			: {}),
+		...(data.has('retentionRules')
+			? { retentionRules: retentionRules(String(data.get('retentionRules') ?? '')) }
+			: {}),
 		mirrors,
 		...((SIGNATURE_POLICIES as readonly string[]).includes(signatures)
 			? { signatures: signatures as (typeof SIGNATURE_POLICIES)[number] }

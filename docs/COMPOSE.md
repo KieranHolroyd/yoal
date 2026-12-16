@@ -34,6 +34,16 @@ message, environment }`. The CLI and REST both call the same core service. A dep
 deployment: it gets a preview URL, can be promoted, and rollback restores the whole stack (the
 workload snapshot contains every service).
 
+## Importing from git
+
+Deploy from Git (`/new/github`, D391) pre-selects the compose runtime when the root directory has
+`compose.yaml`, `compose.yml`, `docker-compose.yaml` or `docker-compose.yml` and none of its services
+use `build:` (with `build:` it offers the Dockerfile path instead). Detection parses the file with
+the deploy parser (`inspectCompose`) and shows its path, its services, warnings, and every
+unsupported key with where it is (`services.db.privileged`); Deploy stays disabled while any
+unsupported key remains, and the import refuses before creating the project. The import deploys the
+file once; pushes do not redeploy it yet.
+
 ## Supported subset
 
 A compose file is a deployment input, not a general escape hatch. The parser maps this subset and

@@ -3,10 +3,11 @@ import {
 	hasPermission,
 	operationActions,
 	operationLimits,
-	parseImageReference,
+	planRegistryRetention,
 	pruneCategoryInfo,
 	type Principal,
 	type PruneCategory,
+	type RetentionDecision,
 } from '@yoal/contracts';
 import { CoreError, ForbiddenError } from '../errors.ts';
 import { projectOwnedTables } from '../projects.ts';
@@ -324,12 +325,7 @@ const categories: Category[] = [
 				};
 				return;
 			}
-			const retention = run.params.olderThanDays
-				? run.params.olderThanDays * DAY_MS
-				: run.ctx.policies.registryRetentionMs();
-			const cutoff = run.ctx.now() - retention;
-			const keepTags = run.params.keepTags ?? registry.keepTagCount();
-			const inUse = registryTagsInUse(run, scope);
+			const inUse = registry.imagesInUse(scope.orgId);
 			const repositories = run.ctx.sqlite
 				.query<{ name: string }, string[]>(`SELECT name FROM registry_repositories WHERE 1 = 1${scope.where()}`)
 				.all(...scope.args());
@@ -350,22 +346,17 @@ const categories: Category[] = [
 					};
 					continue;
 				}
-				const used = inUse.get(repository.name) ?? new Set<string>();
-				const keep = newestRegistryTags(tags, keepTags, used);
-				const keptDigests = new Set(tags.filter((tag) => keep.has(tag.tag) && tag.digest).map((tag) => tag.digest!));
-				for (const tag of tags) {
-					if (keep.has(tag.tag) || tag.createdAt === null || tag.createdAt >= cutoff) continue;
-					// A tag shares its manifest with a kept tag (e.g. `latest`): deleting it could
-					// remove the kept tag too, so leave the shared manifest alone.
-					if (!tag.digest || keptDigests.has(tag.digest)) continue;
+				// D395/D396: the same planner as the dashboard's dry-run preview.
+				for (const decision of registryRetentionPlan(run, repository.name, tags, inUse.get(repository.name))) {
+					if (!decision.delete || decision.createdAt === null) continue;
 					yield {
 						category: 'registry_images',
 						targetKind: 'registryTag',
-						targetId: `${repository.name}:${tag.tag}`,
-						label: `${repository.name}:${tag.tag} (${new Date(tag.createdAt).toISOString().slice(0, 10)})`,
+						targetId: `${repository.name}:${decision.tag}`,
+						label: `${repository.name}:${decision.tag} (${new Date(decision.createdAt).toISOString().slice(0, 10)}${decision.rule ? `, ${decision.rule}` : ''})`,
 						verdict: 'ok',
-						bytes: tag.bytes,
-						data: { repository: repository.name, tag: tag.tag, cutoff, keepTags },
+						bytes: decision.bytes,
+						data: { repository: repository.name, tag: decision.tag, reason: decision.reason },
 					};
 				}
 			}
@@ -373,17 +364,13 @@ const categories: Category[] = [
 		async apply(run, item) {
 			const repository = String(item.data?.repository ?? '');
 			const tag = String(item.data?.tag ?? '');
-			const cutoff = Number(item.data?.cutoff ?? 0);
-			const keepTags = Number(item.data?.keepTags ?? 0);
 			const tags = await run.ctx.registry.describeTags(repository);
-			const current = tags.find((entry) => entry.tag === tag);
-			if (!current) return changed('already_removed');
-			if (current.createdAt === null) return changed('creation_time_unknown');
-			if (current.createdAt >= cutoff) return changed('younger_than_retention');
-			const keep = newestRegistryTags(tags, keepTags, registryTagsInUse(run, scopeFor(run)).get(repository) ?? new Set());
-			if (keep.has(tag)) return changed('still_kept');
-			if (!current.digest || tags.some((entry) => keep.has(entry.tag) && entry.digest === current.digest))
-				return changed('shared_manifest');
+			if (!tags.some((entry) => entry.tag === tag)) return changed('already_removed');
+			// Re-plan against the registry as it is now: a new push, pin or rule may keep it.
+			const decision = registryRetentionPlan(run, repository, tags, run.ctx.registry.imagesInUse(scopeFor(run).orgId).get(repository)).find(
+				(entry) => entry.tag === tag,
+			);
+			if (!decision?.delete) return changed(decision?.reason === 'shared_manifest' ? 'shared_manifest' : 'still_kept');
 			const deleted = await run.ctx.registry.deleteTagAsSystem(repository, tag);
 			return deleted ? { status: 'succeeded', bytes: item.bytes ?? 0 } : changed('already_removed');
 		},
@@ -577,43 +564,29 @@ export const pruneAction: ActionDefinition = {
 	},
 };
 
-/** Repository → tags a live workload names, so a prune never removes an image still in use. */
-function registryTagsInUse(run: RunContext, scope: Scope): Map<string, Set<string>> {
-	const used = new Map<string, Set<string>>();
-	const rows = run.ctx.sqlite
-		.query<{ spec_json: string | null }, string[]>(
-			`SELECT w.spec_json FROM workloads w JOIN projects p ON p.id = w.project_id
-			 WHERE p.deleted_at IS NULL${scope.where('w.org_id')}`,
-		)
-		.all(...scope.args());
-	for (const row of rows) {
-		let image: unknown;
-		try {
-			image = (JSON.parse(row.spec_json ?? '{}') as { image?: unknown }).image;
-		} catch {
-			continue;
-		}
-		if (typeof image !== 'string' || !run.ctx.registry.isOwnImage(image)) continue;
-		const ref = parseImageReference(image);
-		if (!ref?.tag) continue;
-		const tags = used.get(ref.repository) ?? new Set<string>();
-		tags.add(ref.tag);
-		used.set(ref.repository, tags);
-	}
-	return used;
-}
-
-/** The tags a registry prune always keeps: the newest N by creation time, `latest`, and in-use tags. */
-function newestRegistryTags(
-	tags: ReadonlyArray<{ tag: string; createdAt: number | null }>,
-	keepTags: number,
-	inUse: ReadonlySet<string>,
-): Set<string> {
-	const keep = new Set(inUse);
-	keep.add('latest');
-	const sorted = [...tags].sort((a, b) => (b.createdAt ?? Number.NEGATIVE_INFINITY) - (a.createdAt ?? Number.NEGATIVE_INFINITY));
-	for (const tag of sorted.slice(0, Math.max(0, keepTags))) keep.add(tag.tag);
-	return keep;
+/**
+ * One repository's retention plan (D395, D396): its policy (override over platform settings), with
+ * the operation's `keepTags`/`olderThanDays` taking precedence, in-use images and deployment pins
+ * protected.
+ */
+function registryRetentionPlan(
+	run: RunContext,
+	repository: string,
+	tags: ReadonlyArray<{ tag: string; digest: string | null; createdAt: number | null; bytes: number }>,
+	inUse: { tags: Set<string>; digests: Set<string> } | undefined,
+): RetentionDecision[] {
+	const registry = run.ctx.registry;
+	const retention = registry.retentionFor(repository);
+	if (run.params.keepTags !== undefined) retention.keepTags = run.params.keepTags;
+	if (run.params.olderThanDays) retention.keepDays = run.params.olderThanDays;
+	return planRegistryRetention({
+		tags,
+		retention,
+		now: run.ctx.now(),
+		defaultKeepDays: Math.round(run.ctx.policies.registryRetentionMs() / DAY_MS),
+		inUseTags: inUse?.tags,
+		protectedDigests: new Set([...registry.deployedDigests(repository), ...(inUse?.digests ?? [])]),
+	});
 }
 
 interface RunnerRegistrationRow {

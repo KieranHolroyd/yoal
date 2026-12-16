@@ -3,6 +3,7 @@
 	import { resolve } from '$app/paths';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
+	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
 	import ZapIcon from '@lucide/svelte/icons/zap';
 	import { WORKERD_MAX_COMPATIBILITY_DATE, WORKERD_PINNED_VERSION } from '@yoal/contracts';
 	import FormFeedback from '#lib/components/yoal/FormFeedback.svelte';
@@ -259,6 +260,24 @@ yoal deploy            # creates the function if it does not exist`;
 		</form>
 
 		<div class="space-y-5">
+			{#if data.canDeploy}
+				<Card.Root class="gap-0 py-0">
+					<Card.Header class="py-4">
+						<Card.Title>From a repository</Card.Title>
+						<Card.Description>
+							Build the Worker from GitHub, GitLab, Gitea or Forgejo instead of uploading a bundle.
+							A Builder runs your install and <code class="font-mono">yoal functions bundle</code>,
+							producing the same bundle as <code class="font-mono">yoal deploy</code>, and every push
+							deploys again.
+						</Card.Description>
+					</Card.Header>
+					<Card.Footer class="border-t py-3">
+						<Button variant="outline" href={`${resolve('/(dashboard)/new/github')}?kind=function`}>
+							<GitBranchIcon />Choose a repository
+						</Button>
+					</Card.Footer>
+				</Card.Root>
+			{/if}
 			<Card.Root class="gap-0 py-0">
 				<Card.Header class="border-b py-4">
 					<Card.Title>What you get</Card.Title>

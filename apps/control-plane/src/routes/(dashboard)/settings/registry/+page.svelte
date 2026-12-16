@@ -26,7 +26,9 @@
 	import type { PageProps } from './$types';
 	import SettingsHeader from '../_lib/SettingsHeader.svelte';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
-	import { REGISTRY_MIRROR_UPSTREAMS } from '@yoal/contracts';
+	import { REGISTRY_MIRROR_UPSTREAMS, formatRetentionRules } from '@yoal/contracts';
+
+	const RULES_PLACEHOLDER = 'expire pr-* 14\nkeep release-*';
 
 	let { data }: PageProps = $props();
 
@@ -84,7 +86,11 @@
 				<dd class="font-mono text-xs">{data.registry.engine} {data.registry.version}</dd>
 				<dt>Retention</dt>
 				<dd class="text-sm">
-					newest {data.registry.keepTags} tags per repository, plus every deployed digest.
+					newest {data.registry.keepTags} tags per repository{data.registry.keepDays
+						? `, and tags younger than ${data.registry.keepDays} days`
+						: ''}{data.registry.retentionRules.length
+						? `, ${data.registry.retentionRules.length} tag ${data.registry.retentionRules.length === 1 ? 'rule' : 'rules'}`
+						: ''}, plus every deployed digest. Repositories can override this; preview a prune on a repository's page.
 					<a
 						href={resolve('/(dashboard)/settings/maintenance')}
 						class="underline underline-offset-4">Prune old tags</a
@@ -262,6 +268,42 @@
 					<p class="text-xs text-muted-foreground">
 						zot's own retention keeps these. A prune in Settings → Maintenance can also remove older
 						tags beyond them; deployment pins and images a workload still uses are always kept.
+					</p>
+				</Field.Field>
+				<Field.Field>
+					<Field.Label for="registry-keep-days">
+						Keep tags younger than (days) <span class="font-normal text-muted-foreground">optional</span>
+					</Field.Label>
+					<Input
+						id="registry-keep-days"
+						name="keepDays"
+						type="number"
+						min={1}
+						max={3650}
+						value={data.registry.keepDays ?? ''}
+						placeholder="platform policy"
+					/>
+					<p class="text-xs text-muted-foreground">
+						Blank uses the platform's registry retention policy for prunes, and zot keeps by count only.
+					</p>
+				</Field.Field>
+				<Field.Field class="sm:col-span-2">
+					<Field.Label for="registry-rules">
+						Tag rules <span class="font-normal text-muted-foreground">optional</span>
+					</Field.Label>
+					<Textarea
+						id="registry-rules"
+						name="retentionRules"
+						rows={3}
+						value={formatRetentionRules(data.registry.retentionRules)}
+						placeholder={RULES_PLACEHOLDER}
+						spellcheck="false"
+						class="font-mono text-xs"
+					/>
+					<p class="text-xs text-muted-foreground">
+						One per line, first match wins. <code>expire pr-* 14</code> deletes matching tags older than
+						14 days even among the newest; <code>keep release-*</code> keeps them (add days to keep them
+						that long). Deployed digests are never deleted.
 					</p>
 				</Field.Field>
 				<Field.Field class="sm:col-span-2">

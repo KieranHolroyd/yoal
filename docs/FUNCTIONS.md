@@ -436,6 +436,12 @@ process apps as well. It is not a Functions-only feature.
   function types` rewrites `yoal-env.d.ts` from `wrangler.jsonc` through the deploy path's own
   binding mapping (D335). The `env` types are `packages/function-bindings/types/env.d.ts`, a global
   `Yoal` namespace checked against `functionBindingTypes` by the package's `check` script (D334).
+- **Git (D393)**: `yoal functions bundle [dir] --out <dir> [--secret NAME]…` writes the same
+  bundle and manifest `yoal deploy` uploads, without uploading it. A function project imported from
+  a repository (Deploy from Git, or Functions → New → "From a repository") builds on a Builder with
+  the repository's install command and `yoal functions bundle --out .yoal/function`; the Builder
+  passes the project's secret names (never values) as `YOAL_PROJECT_SECRETS` so the manifest
+  declares their bindings. Each push builds and deploys like any git source.
 - **MCP**: `deploy_site` accepts function bundles, alongside `get_function`,
   `list_function_invocations`, `invoke_function` and `run_function_cron` (the dashboard
   assistant asks before both). As with every other surface, MCP tools return no secrets.

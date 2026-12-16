@@ -16,6 +16,8 @@ import { requirePrincipal } from '#lib/server/principal.js';
 
 const approveSchema = z.object({ approve: z.boolean().default(true) });
 const notAllowed = () => methodNotAllowed();
+/** D394: check a pasted workflow, or the repository's at `ref` (default branch). */
+const checkSchema = z.object({ ref: z.string().max(255).nullish(), text: z.string().max(512 * 1024).nullish() });
 
 function intParam(url: URL, name: string): number | undefined {
 	const raw = url.searchParams.get(name);
@@ -26,7 +28,7 @@ function intParam(url: URL, name: string): number | undefined {
 
 /**
  * Pipelines REST (docs/PIPELINES.md §8): `/api/v1/repositories[/:name/{runs,triggers,secrets,
- * variables,environments,projects}]`. Same service layer as the dashboard, CLI and MCP.
+ * variables,environments,projects,check}]`. Same service layer as the dashboard, CLI and MCP.
  */
 const handler: RequestHandler = async (event) => {
 	const { request, url } = event;
@@ -140,6 +142,12 @@ const handler: RequestHandler = async (event) => {
 					pipelines.unlinkProject(principal, name, id);
 					return { ok: true };
 				}
+				return notAllowed();
+			case 'check':
+				// D394: GET checks the repository at ?ref=; POST also takes a pasted workflow.
+				if (id) return json({ error: 'not_found' }, 404);
+				if (method === 'GET') return { check: await pipelines.checkWorkflows(principal, name, { ref: url.searchParams.get('ref') }) };
+				if (method === 'POST') return { check: await pipelines.checkWorkflows(principal, name, await readJson(request, checkSchema)) };
 				return notAllowed();
 			default:
 				return json({ error: 'not_found', section }, 404);

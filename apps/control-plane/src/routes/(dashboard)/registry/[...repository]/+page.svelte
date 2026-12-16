@@ -1,5 +1,7 @@
 <script lang="ts">
+	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
+	import ArchiveRestoreIcon from '@lucide/svelte/icons/archive-restore';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import PackageIcon from '@lucide/svelte/icons/package';
@@ -10,7 +12,9 @@
 	import TagIcon from '@lucide/svelte/icons/tag';
 	import TrashIcon from '@lucide/svelte/icons/trash';
 	import { toast } from '#lib/inbox/toast.js';
-	import type { RegistryTagView } from '@yoal/contracts';
+	import { formatRetentionRules, type RegistryTagView } from '@yoal/contracts';
+	import { notify } from '#lib/actions.js';
+	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { askConfirm } from '#lib/confirm.svelte.js';
 	import CopyButton from '#lib/components/yoal/CopyButton.svelte';
 	import DetailList from '#lib/components/yoal/DetailList.svelte';
@@ -33,7 +37,23 @@
 	import { formatBytes, formatDateTime, formatRelative } from '../../_lib/format.js';
 	import type { PageProps } from './$types';
 
-	let { data }: PageProps = $props();
+	let { data, form }: PageProps = $props();
+
+	// D396: retention override and the dry-run preview.
+	const preview = $derived(form && 'preview' in form ? form.preview : null);
+	let retentionOpen = $state(false);
+	const RULES_PLACEHOLDER = 'expire pr-* 14\nkeep release-*';
+	let previewing = $state(false);
+	const REASONS: Record<string, string> = {
+		protected: 'deployed, in use or latest',
+		shared_manifest: 'same image as a kept tag',
+		unknown_age: 'age unknown',
+		keep_rule: 'keep rule',
+		newest: 'among the newest',
+		younger: 'younger than the age limit',
+		expire_rule: 'expire rule',
+		older: 'older than the age limit'
+	};
 
 	const repo = $derived(data.repository);
 	const host = $derived(data.registry.host);
@@ -401,6 +421,66 @@
 					</p>
 				{/if}
 			</Panel>
+
+			<Panel title="Retention" icon={ArchiveRestoreIcon}>
+				{#snippet actions()}
+					{#if data.canDeleteTags}
+						<Button size="sm" variant="outline" onclick={() => (retentionOpen = true)}>
+							<PencilIcon />{repo.retention ? 'Change' : 'Override'}
+						</Button>
+					{/if}
+				{/snippet}
+				<p class="text-sm">
+					Keeps the newest {data.retention.keepTags} tags{data.retention.keepDays
+						? ` and tags younger than ${data.retention.keepDays} days`
+						: ''}{repo.retention ? ' (this repository’s override)' : ' (registry settings)'}. Deployed
+					digests and tags a workload uses are never deleted.
+				</p>
+				{#if data.retention.rules.length}
+					<pre class="mt-2 rounded-md bg-muted px-2 py-1.5 font-mono text-xs">{formatRetentionRules(
+							data.retention.rules
+						)}</pre>
+				{/if}
+				<form
+					method="POST"
+					action="?/preview"
+					class="mt-3"
+					use:enhance={() => {
+						previewing = true;
+						return async ({ result, update }) => {
+							previewing = false;
+							await update({ reset: false });
+							if (result.type !== 'success') notify(result);
+						};
+					}}
+				>
+					<Button type="submit" size="sm" variant="outline" disabled={previewing}>
+						{#if previewing}<Spinner />{/if}Preview prune
+					</Button>
+				</form>
+				{#if preview}
+					<div class="mt-3 space-y-2 text-sm" aria-live="polite">
+						<p class="font-medium">
+							{preview.deleteCount === 0
+								? 'A prune would delete nothing here.'
+								: `A prune would delete ${preview.deleteCount} ${preview.deleteCount === 1 ? 'tag' : 'tags'} (${formatBytes(preview.deleteBytes)}).`}
+						</p>
+						<ul class="space-y-1">
+							{#each preview.decisions as entry (entry.tag)}
+								<li class="flex flex-wrap items-center gap-2">
+									<Badge variant={entry.delete ? 'danger' : 'neutral'}>{entry.delete ? 'delete' : 'keep'}</Badge>
+									<span class="font-mono text-xs">{entry.tag}</span>
+									<span class="text-xs text-muted-foreground"
+										>{entry.rule ?? REASONS[entry.reason] ?? entry.reason}{entry.createdAt
+											? ` · ${formatRelative(entry.createdAt)}`
+											: ''}</span
+									>
+								</li>
+							{/each}
+						</ul>
+					</div>
+				{/if}
+			</Panel>
 		</div>
 	</div>
 </div>
@@ -508,6 +588,66 @@
 				class="justify-self-start"
 			>
 				Turn off
+			</Button>
+		{/if}
+	</FormDialog>
+{/if}
+
+{#if data.canDeleteTags}
+	<FormDialog
+		bind:open={retentionOpen}
+		icon={ArchiveRestoreIcon}
+		title="Retention for {repo.name}"
+		description="Blank fields follow the registry settings. This repository's rules are checked before the registry's. Deployed digests are never deleted."
+		action="?/retention"
+		submitLabel="Save"
+	>
+		<Field.Group>
+			<div class="grid gap-4 sm:grid-cols-2">
+				<Field.Field>
+					<Field.Label for="retention-keep">Tags kept</Field.Label>
+					<Input
+						id="retention-keep"
+						name="keepTags"
+						type="number"
+						min={1}
+						max={1000}
+						value={repo.retention?.keepTags ?? ''}
+						placeholder={String(data.registry.keepTags)}
+					/>
+				</Field.Field>
+				<Field.Field>
+					<Field.Label for="retention-days">Keep younger than (days)</Field.Label>
+					<Input
+						id="retention-days"
+						name="keepDays"
+						type="number"
+						min={1}
+						max={3650}
+						value={repo.retention?.keepDays ?? ''}
+						placeholder={data.registry.keepDays ? String(data.registry.keepDays) : 'registry setting'}
+					/>
+				</Field.Field>
+			</div>
+			<Field.Field>
+				<Field.Label for="retention-rules">Tag rules</Field.Label>
+				<Textarea
+					id="retention-rules"
+					name="rules"
+					rows={3}
+					value={formatRetentionRules(repo.retention?.rules ?? [])}
+					placeholder={RULES_PLACEHOLDER}
+					spellcheck="false"
+					class="font-mono text-xs"
+				/>
+				<Field.Description
+					>One per line: <code>expire pr-* 14</code>, <code>keep release-*</code>, <code>keep nightly-* 7</code>.</Field.Description
+				>
+			</Field.Field>
+		</Field.Group>
+		{#if repo.retention}
+			<Button type="submit" name="clear" value="1" variant="outline" formnovalidate class="justify-self-start">
+				Use the registry settings
 			</Button>
 		{/if}
 	</FormDialog>

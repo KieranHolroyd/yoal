@@ -1,0 +1,1 @@
+{"name":"api","scripts":{"start":"bun index.ts"},"devDependencies":{"@types/bun":"latest"}}
