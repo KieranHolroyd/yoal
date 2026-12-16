@@ -96,9 +96,14 @@ export class WorkloadLogDrain {
 		let dirty = false;
 		try {
 			for (const workload of desired) {
-				const result = await this.drainOne(workload);
-				stored += result.sent;
-				if (result.cursorChanged) dirty = true;
+				try {
+					const result = await this.drainOne(workload);
+					stored += result.sent;
+					if (result.cursorChanged) dirty = true;
+				} catch (error) {
+					// A transient failure keeps this workload's cursor; the others still ship this round.
+					this.log('warn', `Log drain failed for ${workload.projectSlug}: ${errorText(error)}`);
+				}
 			}
 		} finally {
 			if (dirty) await this.save();
@@ -204,6 +209,7 @@ export class WorkloadLogDrain {
 		});
 
 		let sent = 0;
+		let dropped = 0;
 		for (let index = 0; index < lines.length; index += LINES_PER_POST) {
 			const batch: RuntimeLogBatch = {
 				workloadId: workload.id,
@@ -212,8 +218,19 @@ export class WorkloadLogDrain {
 					? { cursor: result.nextCursor }
 					: {}),
 			};
-			await this.post(batch);
+			try {
+				await this.post(batch);
+			} catch (error) {
+				// The control plane will never accept this batch (400/404/413...): drop it so it
+				// cannot block the cursor forever. Transient failures still throw and retry.
+				if (!isPermanentRejection(error)) throw error;
+				dropped += batch.lines.length;
+				continue;
+			}
 			sent += batch.lines.length;
+		}
+		if (dropped > 0) {
+			this.log('warn', `Dropped ${dropped} log lines for ${workload.projectSlug}: rejected by the control plane`);
 		}
 		const cursorChanged = result.nextCursor ? this.setCursor(workload.id, result.nextCursor) : false;
 		return { sent, cursorChanged };
@@ -230,11 +247,28 @@ export class WorkloadLogDrain {
 		});
 		if (!response.ok) {
 			const text = await response.text().catch(() => '');
-			throw new Error(
+			throw new LogPostError(
+				response.status,
 				`log drain -> ${response.status}${text ? `: ${text.slice(0, 300)}` : ''}`,
 			);
 		}
 	}
+}
+
+class LogPostError extends Error {
+	readonly status: number;
+
+	constructor(status: number, message: string) {
+		super(message);
+		this.status = status;
+	}
+}
+
+/** A 4xx the control plane will keep returning for this batch. Auth, timeout and rate limits are retried. */
+function isPermanentRejection(error: unknown): boolean {
+	if (!(error instanceof LogPostError)) return false;
+	const { status } = error;
+	return status >= 400 && status < 500 && status !== 401 && status !== 403 && status !== 408 && status !== 429;
 }
 
 /** A joined record never exceeds the 16 KiB line cap the control plane stores. */

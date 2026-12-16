@@ -88,4 +88,47 @@ describe('workload log drain cursors', () => {
 		const posted: RuntimeLogBatch[] = [];
 		expect(await drainWith(helper, statePath, posted).drain(state(['ais_x']))).toBe(1);
 	});
+
+	test('a batch the control plane permanently rejects is dropped and does not block other workloads', async () => {
+		const { helper, write } = fakeJournal();
+		write('bad', 'line the control plane refuses');
+		write('good', 'shipped');
+		const posted: RuntimeLogBatch[] = [];
+		const drain = new WorkloadLogDrain({
+			helper,
+			controlUrl: 'http://control.test',
+			nodeToken: 'node-token',
+			fetch: (async (_url: string, init?: RequestInit) => {
+				const batch = JSON.parse(String(init?.body)) as RuntimeLogBatch;
+				if (batch.workloadId === 'bad') return new Response('unknown workload', { status: 404 });
+				posted.push(batch);
+				return Response.json({ ok: true });
+			}) as unknown as typeof fetch,
+		});
+		expect(await drain.drain(state(['bad', 'good']))).toBe(1);
+		expect(messages(posted)).toEqual(['shipped']);
+		// The rejected batch is not retried forever: its cursor moved past it.
+		expect(drain.cursorFor('bad')).toBe('bad:0');
+	});
+
+	test('a transient control-plane failure keeps its cursor and does not stop other workloads', async () => {
+		const { helper, write } = fakeJournal();
+		write('flaky', 'retry me');
+		write('good', 'shipped');
+		const posted: RuntimeLogBatch[] = [];
+		const drain = new WorkloadLogDrain({
+			helper,
+			controlUrl: 'http://control.test',
+			nodeToken: 'node-token',
+			fetch: (async (_url: string, init?: RequestInit) => {
+				const batch = JSON.parse(String(init?.body)) as RuntimeLogBatch;
+				if (batch.workloadId === 'flaky') return new Response('busy', { status: 503 });
+				posted.push(batch);
+				return Response.json({ ok: true });
+			}) as unknown as typeof fetch,
+		});
+		expect(await drain.drain(state(['flaky', 'good']))).toBe(1);
+		expect(messages(posted)).toEqual(['shipped']);
+		expect(drain.cursorFor('flaky')).toBeNull();
+	});
 });
