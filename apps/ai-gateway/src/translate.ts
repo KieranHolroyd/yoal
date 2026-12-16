@@ -142,8 +142,42 @@ function isPrivateIpv4(ip: string): boolean {
 }
 
 function isPrivateIpv6(ip: string): boolean {
-	const low = ip.toLowerCase();
-	return low === '::1' || low === '::' || low.startsWith('fc') || low.startsWith('fd') || low.startsWith('fe80');
+	const groups = ipv6Groups(ip);
+	// Fail closed on anything we cannot parse.
+	if (!groups) return true;
+	const [g0, g1, g2, g3, g4, g5, g6, g7] = groups as [number, number, number, number, number, number, number, number];
+	const v4Tail = (hi: number, lo: number) => `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
+	// ::/96 (incl. ::1 and ::), IPv4-mapped ::ffff:0:0/96 and deprecated IPv4-compatible ::a.b.c.d.
+	if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && (g5 === 0 || g5 === 0xffff)) {
+		return isPrivateIpv4(v4Tail(g6, g7));
+	}
+	// NAT64 well-known prefix 64:ff9b::/96 can reach embedded IPv4 hosts.
+	if (g0 === 0x64 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+		return isPrivateIpv4(v4Tail(g6, g7));
+	}
+	if ((g0 & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
+	if ((g0 & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+	return false;
+}
+
+/** Expand an IPv6 literal (possibly `::`-compressed) into its eight 16-bit groups. */
+function ipv6Groups(ip: string): number[] | null {
+	let s = ip.toLowerCase();
+	const dotted = /:(\d+\.\d+\.\d+\.\d+)$/.exec(s);
+	if (dotted) {
+		const [a, b, c, d] = dotted[1]!.split('.').map(Number) as [number, number, number, number];
+		s = `${s.slice(0, -dotted[1]!.length)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+	}
+	const halves = s.split('::');
+	if (halves.length > 2) return null;
+	const head = halves[0] ? halves[0].split(':') : [];
+	const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+	const fill = halves.length === 2 ? 8 - head.length - tail.length : 0;
+	if (fill < 0 || (halves.length === 1 && head.length !== 8)) return null;
+	const parts = [...head, ...Array<string>(fill).fill('0'), ...tail];
+	if (parts.length !== 8) return null;
+	const groups = parts.map((p) => (/^[0-9a-f]{1,4}$/.test(p) ? parseInt(p, 16) : NaN));
+	return groups.every((g) => Number.isInteger(g)) ? groups : null;
 }
 
 /** Decode a `data:<mime>;base64,...` URI or fetch an egress-guarded external URL into raw bytes. */
