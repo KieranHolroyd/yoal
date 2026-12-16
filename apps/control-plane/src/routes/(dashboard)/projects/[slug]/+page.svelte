@@ -157,9 +157,12 @@
 	// D488: new share links expire in 7 days unless someone picks another expiry or "Never".
 	let shareExpiry = $state('7');
 	let shareSecretOpen = $state(false);
-	const nowLocal = $derived(
-		new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
-	);
+	// Read at the moment the custom date input is rendered, not once at component creation (bug #105).
+	function localNow(): string {
+		return new Date(Date.now() - new Date().getTimezoneOffset() * 60_000)
+			.toISOString()
+			.slice(0, 16);
+	}
 
 	// Access dialog
 	let accessOpen = $state(false);
@@ -1425,7 +1428,7 @@
 							id="share-expires"
 							name="expiresAtLocal"
 							type="datetime-local"
-							min={nowLocal}
+							min={localNow()}
 							required
 							oninput={(event) => {
 								const value = event.currentTarget.value;
