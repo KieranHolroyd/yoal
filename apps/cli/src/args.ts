@@ -91,7 +91,8 @@ export function parseArgs(argv: string[], spec: FlagSpec): ParsedArgs {
 
 			if (def.type === 'boolean') {
 				if (inlineValue !== undefined) {
-					values.set(name, parseBoolean(inlineValue, `--${namePart}`));
+					const parsed = parseBoolean(inlineValue, `--${namePart}`);
+					values.set(name, negated ? !parsed : parsed);
 				} else {
 					values.set(name, !negated);
 				}
