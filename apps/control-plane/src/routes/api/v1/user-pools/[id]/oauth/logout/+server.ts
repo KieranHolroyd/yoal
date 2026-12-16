@@ -19,12 +19,16 @@ function logout(event: Parameters<RequestHandler>[0]) {
 		event.cookies.delete(cookie, { path: '/' });
 
 		const target = new URL(event.url).searchParams.get('post_logout_redirect_uri');
-		const safe = target && sameOrigin(target) ? target : `/pool/${poolId}/login`;
+		const safe = target && allowedTarget(poolId, target) ? target : `/pool/${poolId}/login`;
 		return new Response(null, {
 			status: 303,
 			headers: { location: safe, 'cache-control': 'no-store' }
 		});
 	});
+}
+
+function allowedTarget(poolId: string, value: string): boolean {
+	return sameOrigin(value) || core.userPoolEngine.registeredRedirectUris(poolId).includes(value);
 }
 
 function sameOrigin(value: string): boolean {

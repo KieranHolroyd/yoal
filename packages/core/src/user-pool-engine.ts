@@ -2983,6 +2983,14 @@ export class UserPoolEngineService {
 		return this.signOut(poolId, token);
 	}
 
+	/** Every redirect URI registered on the pool's clients: the exact allowlist for RP-initiated logout. */
+	registeredRedirectUris(poolId: string): string[] {
+		return this.ctx.sqlite
+			.query<ClientRow, [string]>('SELECT * FROM user_pool_clients WHERE pool_id = ?')
+			.all(poolId)
+			.flatMap((client) => parseRedirectUris(client));
+	}
+
 	// ---------------------------------------------------------------- internals
 
 	private authorizeError(
