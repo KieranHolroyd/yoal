@@ -90,7 +90,8 @@ export function parseConcurrency(value: string): (typeof JOB_CONCURRENCY)[number
 }
 
 export function parseRetries(value: string): number {
-	const retries = Number(value);
+	// Number('') and Number('  ') are 0, so an empty value must not pass as "no retries".
+	const retries = value.trim() === '' ? Number.NaN : Number(value);
 	if (!Number.isInteger(retries) || retries < 0 || retries > 10) throw new UsageError('--retries must be a whole number from 0 to 10.');
 	return retries;
 }

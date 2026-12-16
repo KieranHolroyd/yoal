@@ -189,7 +189,8 @@ function oneOf<T extends readonly string[]>(value: string, allowed: T, flag: str
 }
 
 function wholeNumber(value: string, flag: string, min: number, max: number): number {
-	const parsed = Number(value);
+	// Number('') and Number('  ') are 0, so an empty value must not pass as a valid number.
+	const parsed = value.trim() === '' ? Number.NaN : Number(value);
 	if (!Number.isInteger(parsed) || parsed < min || parsed > max) throw new UsageError(`${flag} must be a whole number from ${min} to ${max}.`);
 	return parsed;
 }
