@@ -118,19 +118,38 @@ export class DeliveryQueue {
 		const byKey = new Map<string, SpoolRecipient>();
 		for (const recipient of batch) {
 			const message = messages.get(recipient.messageId) ?? spool.message(recipient.messageId);
-			if (!message) continue;
+			if (!message) {
+				// Unreachable with foreign keys on (a recipient cannot outlive its message), but never leave it due.
+				spool.settle(recipient, { status: 'bounced', response: 'spool message missing' }, null);
+				continue;
+			}
 			messages.set(message.id, message);
 			let raw: Buffer;
 			try {
 				raw = spool.body(message.id);
 			} catch (error) {
 				this.options.log?.(`spool body missing for ${message.id}: ${String(error)}`);
+				// Settle as a permanent failure: a lost body is not retryable, and leaving the recipient
+				// pending would make `due()` re-select it every tick.
+				this.settle(
+					message,
+					recipient,
+					{
+						key: keyOf(recipient),
+						outcome: { kind: 'permanent', bounceClass: 'other' },
+						response: `spool body missing: ${String(error)}`.slice(0, 1000),
+						remoteHost: null,
+						tls: null,
+					},
+					providerKey,
+				);
 				continue;
 			}
 			const key = keyOf(recipient);
 			byKey.set(key, recipient);
 			items.push({ key, envelopeFrom: verpAddress(message.id, recipient.index, hostnames.bounce), recipient: recipient.address, raw });
 		}
+		if (items.length === 0) return;
 		let results: DeliveryResult[];
 		try {
 			results = await this.deliver(domain, items, { ...this.options.delivery, helo: hostnames.helo });
