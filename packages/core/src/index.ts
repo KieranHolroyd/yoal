@@ -226,6 +226,7 @@ export * from './ai/index.ts';
 export * from './kubernetes.ts';
 export * from './kubernetes-manifests.ts';
 export * from './kubernetes-api.ts';
+export * from './kubernetes-removed-apis.ts';
 export * from './email.ts';
 export * from './events.ts';
 export * from './node-tasks.ts';

@@ -814,3 +814,28 @@ export interface KubernetesGenerateResult {
 	model: string;
 	dryRun: KubernetesApplyResult | null;
 }
+
+/**
+ * What an upgrade to the next minor would break (D471): objects still written through an API that
+ * minor removes, found by listing the cluster before the snapshot and the rollout. `checked` is
+ * false when the cluster could not be scanned (private API, not running); `notes` says why, or which
+ * kinds the caller's access could not list.
+ */
+export interface KubernetesUpgradeCheck {
+	from: string;
+	to: string;
+	checked: boolean;
+	/** APIs the target minor removes, from Yoal's table. */
+	removedApis: Array<{ apiVersion: string; kind: string; replacement: string | null }>;
+	offending: Array<{
+		apiVersion: string;
+		kind: string;
+		name: string;
+		namespace: string | null;
+		replacement: string | null;
+		removedIn: string;
+	}>;
+	/** Deprecated APIs clients called recently, as the server node last sampled them. */
+	deprecatedInUse: string[];
+	notes: string[];
+}

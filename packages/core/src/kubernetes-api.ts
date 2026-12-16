@@ -1,5 +1,27 @@
 import type { KubernetesApplyOutcome } from '@yoal/contracts';
 import type { Manifest } from './kubernetes-manifests.ts';
+import type { RemovedApi } from './kubernetes-removed-apis.ts';
+
+/** An object last written through an API the target minor removes (D471). */
+export interface RemovedApiUsage {
+	apiVersion: string;
+	kind: string;
+	name: string;
+	namespace: string | null;
+	replacement: string | null;
+	removedIn: string;
+}
+
+interface ListedObject {
+	metadata?: {
+		name?: string;
+		namespace?: string;
+		annotations?: Record<string, string>;
+		managedFields?: Array<{ apiVersion?: string }>;
+	};
+}
+
+const LAST_APPLIED = 'kubectl.kubernetes.io/last-applied-configuration';
 
 /**
  * A minimal Kubernetes API client for server-side apply (docs/KUBERNETES.md §18). It speaks to a
@@ -100,6 +122,86 @@ export class KubernetesApiClient {
 		}
 	}
 
+	/**
+	 * Objects whose writers still use an API the upgrade removes (D471). The API server serves an
+	 * object through every version it supports, so listing through the old version would match
+	 * everything; instead each kind is listed once (through the replacement when served) and an
+	 * object counts when a field manager or `kubectl apply`'s last-applied annotation used the old
+	 * apiVersion: the same signal the community scanners use. Lists stop at `maxObjects` per kind.
+	 */
+	async findRemovedApiUsage(
+		removed: readonly RemovedApi[],
+		options: { maxObjects?: number } = {},
+	): Promise<{ offending: RemovedApiUsage[]; notes: string[] }> {
+		const maxObjects = options.maxObjects ?? 2_000;
+		const offending: RemovedApiUsage[] = [];
+		const notes: string[] = [];
+		const lists = new Map<string, Promise<ListedObject[] | string>>();
+		for (const row of removed) {
+			let listVersion: string | null = null;
+			let resource: ApiResource | null = null;
+			for (const version of [row.replacement, row.apiVersion]) {
+				if (!version) continue;
+				resource = await this.resourceFor(version, row.kind).catch(() => null);
+				if (resource) {
+					listVersion = version;
+					break;
+				}
+			}
+			// Neither version is served: nothing of this kind can be stored through it.
+			if (!resource || !listVersion) continue;
+			const prefix = listVersion.includes('/') ? `/apis/${listVersion}` : `/api/${listVersion}`;
+			const path = `${prefix}/${resource.name}`;
+			let pending = lists.get(path);
+			if (!pending) {
+				pending = this.listAll(path, maxObjects);
+				lists.set(path, pending);
+			}
+			const items = await pending;
+			if (typeof items === 'string') {
+				if (!notes.includes(items)) notes.push(items);
+				continue;
+			}
+			for (const item of items) {
+				const metadata = item.metadata ?? {};
+				if (!usesApiVersion(metadata, row.apiVersion)) continue;
+				offending.push({
+					apiVersion: row.apiVersion,
+					kind: row.kind,
+					name: String(metadata.name ?? ''),
+					namespace: metadata.namespace ?? null,
+					replacement: row.replacement,
+					removedIn: row.removedIn,
+				});
+			}
+		}
+		return { offending, notes };
+	}
+
+	/** Every object at a list path, page by page; a refusal comes back as a note. */
+	private async listAll(path: string, maxObjects: number): Promise<ListedObject[] | string> {
+		const items: ListedObject[] = [];
+		let cont: string | null = null;
+		try {
+			do {
+				const query = new URLSearchParams({ limit: '500' });
+				if (cont) query.set('continue', cont);
+				const response = await this.request(`${path}?${query}`, { method: 'GET' });
+				if (!response.ok) {
+					await response.body?.cancel().catch(() => undefined);
+					return `Could not list ${path} (HTTP ${response.status}${response.status === 403 ? ': your access key cannot read it' : ''}).`;
+				}
+				const body = (await response.json()) as { items?: ListedObject[]; metadata?: { continue?: string } };
+				items.push(...(body.items ?? []));
+				cont = body.metadata?.continue || null;
+			} while (cont && items.length < maxObjects);
+		} catch (error) {
+			return `Could not list ${path}: ${error instanceof Error ? error.message : String(error)}.`;
+		}
+		if (cont) return items.slice(0, maxObjects);
+		return items;
+	}
+
 	private async exists(path: string): Promise<boolean> {
 		const response = await this.request(path, { method: 'GET' });
 		await response.body?.cancel().catch(() => undefined);
@@ -127,5 +229,17 @@ export class KubernetesApiClient {
 			headers: { accept: 'application/json', ...(init.headers as Record<string, string> | undefined), authorization: `Bearer ${this.token}` },
 			signal: AbortSignal.timeout(30_000),
 		});
+	}
+}
+
+/** Whether a field manager, or `kubectl apply`'s last-applied copy, wrote the object through `apiVersion`. */
+export function usesApiVersion(metadata: NonNullable<ListedObject['metadata']>, apiVersion: string): boolean {
+	if ((metadata.managedFields ?? []).some((field) => field.apiVersion === apiVersion)) return true;
+	const lastApplied = metadata.annotations?.[LAST_APPLIED];
+	if (!lastApplied) return false;
+	try {
+		return (JSON.parse(lastApplied) as { apiVersion?: unknown }).apiVersion === apiVersion;
+	} catch {
+		return false;
 	}
 }

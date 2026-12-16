@@ -14,6 +14,7 @@ import {
 	nodes,
 } from '@yoal/db';
 import {
+	type KubernetesUpgradeCheck,
 	DEFAULT_KUBERNETES_MINOR,
 	KUBERNETES_DEFAULT_CPUS,
 	KUBERNETES_DEFAULT_MEMORY_MB,
@@ -101,6 +102,7 @@ import type { DiskRow } from './disks.ts';
 import { newId, parseJson, randomBytes, safeEqual, sha256Hex } from './util.ts';
 import { lintManifests, type Manifest, type ManifestContext } from './kubernetes-manifests.ts';
 import { KubernetesApiClient, type KubernetesFetch } from './kubernetes-api.ts';
+import { removedApisBetween } from './kubernetes-removed-apis.ts';
 
 export type KubernetesClusterRow = typeof k8sClusters.$inferSelect;
 export type KubernetesMachineRow = typeof k8sMachines.$inferSelect;
@@ -926,6 +928,58 @@ export class KubernetesService {
 		});
 		this.ctx.projects.bump(principal.orgId);
 		return this.toView(this.requireRow(principal, name));
+	}
+
+	/**
+	 * Before an upgrade (and its snapshot): which objects still use an API the next minor removes
+	 * (D471). Read-only, as the caller: Yoal mints the caller's own token and lists through the
+	 * cluster's public API, so what they cannot read is named in `notes` instead of guessed.
+	 */
+	async upgradeCheck(principal: Principal, name: string, version: string): Promise<KubernetesUpgradeCheck> {
+		const row = this.requireRow(principal, name);
+		this.require(principal, 'kubernetes:update', row);
+		const next = nextKubernetesMinor(row.minor);
+		if (version !== next)
+			throw new ConflictError(
+				next
+					? `Kubernetes moves one minor at a time: ${row.minor} → ${next}. Downgrades are not possible.`
+					: `Kubernetes ${row.minor} is the newest supported minor.`,
+			);
+		const removed = removedApisBetween(row.minor, version);
+		const result: KubernetesUpgradeCheck = {
+			from: row.minor,
+			to: version,
+			checked: false,
+			removedApis: removed.map(({ apiVersion, kind, replacement }) => ({ apiVersion, kind, replacement })),
+			offending: [],
+			deprecatedInUse: parseJson<string[]>(row.deprecatedApis, []),
+			notes: [],
+		};
+		if (removed.length === 0) {
+			result.checked = true;
+			result.notes.push(`Yoal knows of no API that Kubernetes ${version} removes.`);
+			return result;
+		}
+		const api = this.apiUrl(row);
+		if (!api) {
+			result.notes.push('The cluster has a private API, so Yoal cannot list its objects. Check your manifests against the APIs below.');
+			return result;
+		}
+		if (row.status !== 'running' && row.status !== 'degraded') {
+			result.notes.push(`The cluster is ${row.status}; it can be scanned once it runs.`);
+			return result;
+		}
+		try {
+			const { token } = await this.token(principal, name);
+			const scan = await new KubernetesApiClient(api, token, this.apiFetch).findRemovedApiUsage(removed);
+			result.offending = scan.offending.slice(0, 200);
+			result.notes.push(...scan.notes);
+			if (scan.offending.length > 200) result.notes.push(`${scan.offending.length - 200} more objects not shown.`);
+			result.checked = true;
+		} catch (error) {
+			result.notes.push(`Could not scan the cluster: ${error instanceof Error ? error.message : String(error)}`);
+		}
+		return result;
 	}
 
 	// ---------------------------------------------------------------- access (K8, K9, K19)
