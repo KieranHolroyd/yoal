@@ -123,7 +123,56 @@ const commands: Record<string, CommandLoader> = {
 	scale: () => import('./commands/scale.ts').then((m) => m.scaleCommand),
 	upgrade: () => import('./commands/upgrade.ts').then((m) => m.upgradeCommand),
 	wrangler: () => import('./commands/wrangler.ts').then((m) => m.wranglerCommand),
+	completion: () => import('./completion.ts').then((m) => (argv: string[]) => completionCommand(m, argv)),
 };
+
+/** `yoal completion bash|zsh|fish`: generated from the command table above (D332). */
+async function completionCommand(m: typeof import('./completion.ts'), argv: string[]): Promise<void> {
+	const shell = argv.find((arg) => !arg.startsWith('-'));
+	if (argv.includes('--help') || argv.includes('-h') || !shell) {
+		console.log(`Usage: ${invokedAs} completion <${m.COMPLETION_SHELLS.join('|')}>
+
+Print a shell completion script. Commands and their aliases complete at the first word;
+subcommands complete at the second word, read from each command's own --help.
+
+  bash   source <(${invokedAs} completion bash)          # add to ~/.bashrc
+  zsh    source <(${invokedAs} completion zsh)           # add to ~/.zshrc, after compinit
+  fish   ${invokedAs} completion fish > ~/.config/fish/completions/${invokedAs}.fish`);
+		if (!shell && !argv.includes('--help') && !argv.includes('-h')) process.exitCode = 1;
+		return;
+	}
+	if (!(m.COMPLETION_SHELLS as readonly string[]).includes(shell))
+		throw new UsageError(`Unknown shell "${shell}". Use one of: ${m.COMPLETION_SHELLS.join(', ')}.`);
+	process.stdout.write(
+		m.completionScript(shell as (typeof m.COMPLETION_SHELLS)[number], {
+			commands: Object.keys(commands),
+			descriptions: m.descriptionsFromHelp(help),
+			program: invokedAs,
+		}),
+	);
+}
+
+/** Hidden: the subcommands of one command, one per line, for the completion scripts. */
+async function completeWords(word: string | undefined): Promise<void> {
+	const { PASSTHROUGH_COMMANDS, captureUsage, subcommandsFromUsage } = await import('./completion.ts');
+	if (!word) {
+		console.log(Object.keys(commands).sort().join('\n'));
+		return;
+	}
+	if (word === 'completion') {
+		const { COMPLETION_SHELLS } = await import('./completion.ts');
+		console.log(COMPLETION_SHELLS.join('\n'));
+		return;
+	}
+	const loadHandler = commands[word];
+	if (!loadHandler || PASSTHROUGH_COMMANDS.has(word)) return;
+	try {
+		const names = subcommandsFromUsage(await captureUsage(await loadHandler()));
+		if (names.length) console.log(names.join('\n'));
+	} catch {
+		// Completion never prints errors.
+	}
+}
 
 const help = `${invokedAs} ${pkg.version} — deploy to your own Yoal cloud
 
@@ -136,6 +185,7 @@ Commands:
   profile [list|add|use|remove|show|current] Manage profiles for multiple deployments
   deploy [dir] [options]                     Zip and deploy a directory (wrangler-aware)
   wrangler <args…>                           Run wrangler locally (installs it if needed)
+  completion <bash|zsh|fish>                 Print a shell completion script
   docs [list|search|read|context]            Search and read the Yoal docs offline; built for AI agents (\`yoal docs --help\`)
   status [project]                           Fleet health, or one project's status
   usage [project]                            Usage and quota percentages (showback)
@@ -251,6 +301,10 @@ async function run(): Promise<void> {
 		console.log(pkg.version);
 		return;
 	}
+	if (command === '__complete') {
+		await completeWords(rest[0]);
+		return;
+	}
 
 	const loadHandler = commands[command];
 	if (!loadHandler) {
@@ -259,7 +313,10 @@ async function run(): Promise<void> {
 				`${invokedAs}: 'agent join' is handled by the Yoal agent installer, not the CLI.`,
 			);
 		} else {
+			const { BUILTIN_WORDS, suggestCommand } = await import('./completion.ts');
+			const suggestion = suggestCommand(command, [...Object.keys(commands), ...BUILTIN_WORDS]);
 			console.error(`${invokedAs}: '${command}' is not a command. Run \`${invokedAs} --help\`.`);
+			if (suggestion) console.error(`Did you mean \`${invokedAs} ${suggestion}\`?`);
 		}
 		process.exitCode = 1;
 		return;
@@ -282,13 +339,21 @@ async function run(): Promise<void> {
 				payload.error = {
 					...(payload.error as Record<string, unknown>),
 					status: cliError.status,
-					requestId: cliError.requestId,
+					...(cliError.requestId ? { requestId: cliError.requestId } : {}),
+					...(cliError.errorId ? { errorId: cliError.errorId } : {}),
+					...(cliError.reference ? { reference: cliError.reference } : {}),
 				};
 			}
 			console.error(JSON.stringify(payload, null, 2));
 		} else {
 			console.error(`${invokedAs}: ${cliError.message}`);
 			for (const suggestion of cliError.suggestions) console.error(`  ${suggestion}`);
+			if (cliError instanceof ApiError) {
+				// D331: the request id on every failure; a 5xx also gets the id to quote to an admin.
+				if (cliError.requestId) console.error(`Request ID: ${cliError.requestId}`);
+				if (cliError.status >= 500 && cliError.reference)
+					console.error(`Reference: ${cliError.reference} (quote it to your platform admin)`);
+			}
 		}
 		if (process.env.YOAL_DEBUG === '1') console.error(cliError);
 		process.exitCode = cliError.exitCode;
