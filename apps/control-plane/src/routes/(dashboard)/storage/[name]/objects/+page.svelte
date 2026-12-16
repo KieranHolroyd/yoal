@@ -29,7 +29,7 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import type { StorageObject } from '@yoal/contracts';
 	import { previewOf, THUMBNAIL_MAX_BYTES } from '#lib/storage-preview.js';
-	import { askConfirm } from '#lib/confirm.svelte.js';
+	import { askConfirm, confirmLeave } from '#lib/confirm.svelte.js';
 	import FormDialog from '#lib/components/yoal/FormDialog.svelte';
 	import Notice from '#lib/components/yoal/Notice.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -348,9 +348,12 @@
 			navigation.cancel();
 			return;
 		}
-		if (window.confirm('Uploads are still running. Leave this page and cancel them?'))
-			queue.cancelAll();
-		else navigation.cancel();
+		confirmLeave(navigation, {
+			title: 'Leave and cancel uploads?',
+			description: 'Uploads are still running. Leaving this page cancels them.',
+			confirmLabel: 'Leave and cancel',
+			leave: () => queue.cancelAll()
+		});
 	});
 
 	// --- folders -------------------------------------------------------------------------------

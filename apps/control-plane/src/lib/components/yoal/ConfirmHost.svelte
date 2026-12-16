@@ -15,13 +15,26 @@
 
 	function close() {
 		if (pending) return;
+		const cancelled = confirmState.request;
 		confirmState.request = null;
 		typed = '';
+		cancelled?.onCancel?.();
 	}
 
 	async function confirm() {
 		if (!request || blocked) return;
 		pending = true;
+		if (!request.action) {
+			// A choice that stays in the browser: nothing to post.
+			confirmState.request = null;
+			typed = '';
+			try {
+				await request.run?.();
+			} finally {
+				pending = false;
+			}
+			return;
+		}
 		const result = await runAction(request.action, request.fields, { apply: request.apply });
 		pending = false;
 		await request.onResult?.(result);

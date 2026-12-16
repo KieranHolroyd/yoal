@@ -34,8 +34,26 @@ export default defineConfig(
 		}
 	},
 	{
-		// Override or add rule settings here, such as:
-		// 'svelte/button-has-type': 'error'
-		rules: {}
+		// The browser's own dialogs block the page and cannot be styled or read as Yoal's (D363):
+		// ask with `askConfirm` / `confirmLeave` (#lib/confirm.svelte.js) and report with a toast.
+		rules: {
+			'no-restricted-globals': [
+				'error',
+				...['confirm', 'alert', 'prompt'].map((name) => ({
+					name,
+					message: `Use askConfirm or confirmLeave (#lib/confirm.svelte.js) or a toast, not the browser's ${name}().`
+				}))
+			],
+			'no-restricted-properties': [
+				'error',
+				...['window', 'globalThis', 'self'].flatMap((object) =>
+					['confirm', 'alert', 'prompt'].map((property) => ({
+						object,
+						property,
+						message: `Use askConfirm or confirmLeave (#lib/confirm.svelte.js) or a toast, not the browser's ${property}().`
+					}))
+				)
+			]
+		}
 	}
 );
