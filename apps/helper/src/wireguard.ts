@@ -118,7 +118,10 @@ export class WireguardManager {
 		let privateKey: string;
 		try {
 			privateKey = (await fs.readFile(this.paths.privateKeyPath, 'utf8')).trim();
-		} catch {
+		} catch (error) {
+			// Only a missing key file means "generate one". Any other read error (EIO, EACCES, EMFILE)
+			// must not look like "no key", or the existing identity would be overwritten.
+			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
 			privateKey = '';
 		}
 		if (!privateKey && this.legacyKeyPath && this.legacyKeyPath !== this.paths.privateKeyPath) {
