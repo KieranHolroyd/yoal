@@ -6,6 +6,7 @@
   "scripts": {
     "check": "bun run --filter '*' check && bun scripts/lint-iam.ts",
     "check:migrations": "bun scripts/check-migrations.ts",
+    "openapi:snapshot": "bun packages/contracts/scripts/openapi-snapshot.ts",
     "dev:clickhouse": "bun scripts/dev/clickhouse.ts",
     "docs:dev": "bun run --cwd apps/docs dev",
     "docs:build": "bun run --cwd apps/docs build",
