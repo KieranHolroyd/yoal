@@ -31,6 +31,9 @@ const TOKEN_TOUCH_INTERVAL_MS = 60_000;
 /** The role a SCIM-provisioned user gets when they become an org member. */
 export const SCIM_DEFAULT_ROLE = 'viewer';
 
+/** The `user.banReason` written when SCIM deactivates someone. Only this reason is lifted by SCIM. */
+const SCIM_DEACTIVATION_REASON = 'Deactivated by SCIM';
+
 export interface ScimTokenView {
 	id: string;
 	orgId: string;
@@ -301,8 +304,8 @@ export class ScimTokenService {
 
 	#activateUser(userId: string, orgId: string): number {
 		const user = this.#sqlite
-			.query<{ id: string; banned: number | null }, [string]>(
-				'SELECT id, banned FROM user WHERE id = ?'
+			.query<{ id: string; banned: number | null; banReason: string | null }, [string]>(
+				'SELECT id, banned, banReason FROM user WHERE id = ?'
 			)
 			.get(userId);
 		if (!user) return 0;
@@ -326,7 +329,9 @@ export class ScimTokenService {
 			});
 			changed += 1;
 		}
-		if (user.banned === 1) {
+		// Only lift a ban this reconciler placed. A ban set by a platform admin (any other reason)
+		// must survive every SCIM request, including ones for unrelated users.
+		if (user.banned === 1 && user.banReason === SCIM_DEACTIVATION_REASON) {
 			this.#sqlite.run('UPDATE user SET banned = 0, banReason = NULL WHERE id = ?', [userId]);
 			this.#auditSystem(orgId, 'scim.user.reactivate', userId, {});
 			changed += 1;
@@ -363,8 +368,8 @@ export class ScimTokenService {
 				[userId]
 			);
 			this.#sqlite.run(
-				"UPDATE user SET banned = 1, banReason = 'Deactivated by SCIM' WHERE id = ?",
-				[userId]
+				'UPDATE user SET banned = 1, banReason = ? WHERE id = ?',
+				[SCIM_DEACTIVATION_REASON, userId]
 			);
 		})();
 

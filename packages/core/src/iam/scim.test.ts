@@ -131,4 +131,44 @@ describe('SCIM reconciliation', () => {
 				.get('ak_1')?.revoked_at
 		).not.toBeNull();
 	});
+
+	test('an active SCIM user banned by an admin stays banned after a sync', () => {
+		const core = open();
+		opened.sqlite.run(
+			`INSERT INTO "user" (id, banned, banReason) VALUES ('user_compromised', 1, 'Compromised account')`
+		);
+		opened.sqlite.run(
+			`INSERT INTO "scimUser" (id, connectionId, provisioningDomainId, userId, active)
+			 VALUES ('scimu_2', 'org_1', 'org_1', 'user_compromised', 1)`
+		);
+
+		core.scim.syncFromScim();
+		const row = opened.sqlite
+			.query<{ banned: number; banReason: string | null }, [string]>(
+				'SELECT banned, banReason FROM "user" WHERE id = ?'
+			)
+			.get('user_compromised');
+		expect(row?.banned).toBe(1);
+		expect(row?.banReason).toBe('Compromised account');
+	});
+
+	test('a SCIM-deactivated user is reactivated when the IdP marks them active again', () => {
+		const core = open();
+		opened.sqlite.run(
+			`INSERT INTO "user" (id, banned, banReason) VALUES ('user_returner', 1, 'Deactivated by SCIM')`
+		);
+		opened.sqlite.run(
+			`INSERT INTO "scimUser" (id, connectionId, provisioningDomainId, userId, active)
+			 VALUES ('scimu_3', 'org_1', 'org_1', 'user_returner', 1)`
+		);
+
+		core.scim.syncFromScim();
+		const row = opened.sqlite
+			.query<{ banned: number; banReason: string | null }, [string]>(
+				'SELECT banned, banReason FROM "user" WHERE id = ?'
+			)
+			.get('user_returner');
+		expect(row?.banned).toBe(0);
+		expect(row?.banReason).toBeNull();
+	});
 });
