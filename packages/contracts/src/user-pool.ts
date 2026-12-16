@@ -82,7 +82,13 @@ export const userPoolNameSchema = z
 
 /** Hosted UI theme. Every field is optional; `{}` is the platform default. */
 export const userPoolThemeSchema = z.object({
-	logoUrl: z.string().trim().max(2048).optional(),
+	/** Shown above the hosted forms; https only, so the page never loads mixed content (D419). */
+	logoUrl: z
+		.string()
+		.trim()
+		.max(2048)
+		.regex(/^https:\/\/[^\s"'<>]+$/, 'Use an https:// image URL.')
+		.optional(),
 	displayName: z.string().trim().max(80).optional(),
 	primaryColor: z
 		.string()

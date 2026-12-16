@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from 'node:crypto';
-import { resolveMx } from 'node:dns/promises';
+import { resolveMx, reverse } from 'node:dns/promises';
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import MailComposer from 'nodemailer/lib/mail-composer';
 import {
@@ -53,7 +53,15 @@ import {
 	spfInclude,
 	spfIncludes,
 	suggestedDmarc,
+	DMARC_RAMP_LAST_STAGE,
+	deliverabilityChecks,
+	dmarcRampStages,
+	dmarcRampStep,
+	emailDmarcRampSchema,
+	parseDmarc,
 	type EmailAccessRequestStatus,
+	type EmailDeliverabilityView,
+	type EmailDmarcRampView,
 	type EmailAccessRequestView,
 	type EmailCredentialSecret,
 	type EmailCredentialView,
@@ -105,9 +113,11 @@ type EmailAccessRequestRow = typeof emailAccessRequests.$inferSelect;
 export interface EmailDnsResolver {
 	resolveTxt(name: string): Promise<string[][]>;
 	resolveMx(name: string): Promise<Array<{ exchange: string; priority: number }>>;
+	/** PTR names for an IP (D417); optional so older fakes keep working. */
+	reverse?(ip: string): Promise<string[]>;
 }
 
-export const nodeEmailDnsResolver: EmailDnsResolver = { resolveTxt: resolveTxtRecords, resolveMx };
+export const nodeEmailDnsResolver: EmailDnsResolver = { resolveTxt: resolveTxtRecords, resolveMx, reverse };
 
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
@@ -756,12 +766,12 @@ export class EmailService {
 	}
 
 	/** Records a domain needs (EMAIL.md §4.2), without check results. */
-	expectedRecords(row: Pick<EmailDomainRow, 'name' | 'dkimSelector' | 'dkimPublic' | 'receiving'>): EmailDnsRecord[] {
+	expectedRecords(row: Pick<EmailDomainRow, 'name' | 'dkimSelector' | 'dkimPublic' | 'receiving'> & { dmarcRampStage?: number | null }): EmailDnsRecord[] {
 		const include = spfInclude(this.mailDomain());
 		const records: EmailDnsRecord[] = [
 			{ purpose: 'dkim', type: 'TXT', name: dkimRecordName(row.dkimSelector, row.name), value: dkimRecordValue(row.dkimPublic), required: true },
 			{ purpose: 'spf', type: 'TXT', name: row.name, value: `v=spf1 ${include} ~all`, required: false },
-			{ purpose: 'dmarc', type: 'TXT', name: `_dmarc.${row.name}`, value: suggestedDmarc(row.name), required: false },
+			{ purpose: 'dmarc', type: 'TXT', name: `_dmarc.${row.name}`, value: suggestedDmarc(row.name, row.dmarcRampStage ?? null), required: false },
 		];
 		if (row.receiving)
 			records.push({ purpose: 'mx', type: 'MX', name: row.name, value: this.hostnames().mx, priority: 10, required: true });
@@ -792,7 +802,160 @@ export class EmailService {
 			verifiedAt: iso(row.verifiedAt),
 			failingSince: iso(row.failingSince),
 			createdAt: iso(row.createdAt)!,
+			dmarcRamp: this.rampView(row),
 		};
+	}
+
+	private rampView(row: EmailDomainRow): EmailDmarcRampView | null {
+		if (row.dmarcRampStage === null) return null;
+		const stage = Math.min(Math.max(row.dmarcRampStage, 0), DMARC_RAMP_LAST_STAGE);
+		const complete = stage >= DMARC_RAMP_LAST_STAGE;
+		return {
+			stage,
+			label: dmarcRampStages[stage]!.label,
+			stageAt: iso(row.dmarcRampStageAt),
+			days: row.dmarcRampDays,
+			nextStageAt: complete || row.dmarcRampStageAt === null ? null : iso(row.dmarcRampStageAt + row.dmarcRampDays * DAY_MS),
+			record: suggestedDmarc(row.name, stage),
+			complete,
+		};
+	}
+
+	// ------------------------------------------------------------ deliverability (D417, D418)
+
+	/** SPF, DKIM, DMARC, PTR and MX looked up in public DNS now, each with its exact fix. */
+	async deliverability(principal: Principal, name: string): Promise<EmailDeliverabilityView> {
+		const row = this.domainRow(principal, name);
+		this.ctx.iam.require(principal, 'email:read', { type: 'emailDomain', id: row.id });
+		const { ip, nodeId } = this.settings();
+		const names = this.hostnames();
+		const dkimName = dkimRecordName(row.dkimSelector, row.name);
+		const mailIp = nodeId ? ip : null;
+		// A resolver that hangs must not hang the page: each lookup gives up after 3 s as "none".
+		const bounded = <T,>(lookup: Promise<T>, fallback: T): Promise<T> => {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			return Promise.race([
+				lookup.catch(() => fallback),
+				new Promise<T>((done) => {
+					timer = setTimeout(() => done(fallback), 3000);
+				}),
+			]).finally(() => clearTimeout(timer));
+		};
+		const [apexTxt, dkimFound, dmarcTxt, mx, ptrNames] = await Promise.all([
+			bounded(this.txtValues(row.name), []),
+			bounded(this.txtValues(dkimName), []),
+			bounded(this.txtValues(`_dmarc.${row.name}`), []),
+			bounded(this.dns.resolveMx(row.name), []),
+			mailIp && this.dns.reverse ? bounded(this.dns.reverse(mailIp), []) : Promise.resolve([] as string[]),
+		]);
+		const checks = deliverabilityChecks({
+			domain: row.name,
+			include: spfInclude(this.mailDomain()),
+			dkim: { name: dkimName, value: dkimRecordValue(row.dkimPublic), publicKey: row.dkimPublic, found: dkimFound },
+			apexTxt,
+			dmarcTxt,
+			mx,
+			receiving: row.receiving,
+			mxHost: names.mx,
+			ptr: { ip: mailIp, names: ptrNames, expected: names.helo },
+			rampStage: row.dmarcRampStage,
+		});
+		const ramp = this.rampView(row);
+		const waiting =
+			ramp && !ramp.complete
+				? dmarcRampStep({
+						stage: ramp.stage,
+						stageAt: row.dmarcRampStageAt ?? this.ctx.now(),
+						days: row.dmarcRampDays,
+						now: this.ctx.now(),
+						published: dmarcTxt,
+						spfOk: checks.find((check) => check.key === 'spf')?.state !== 'fail',
+						dkimOk: checks.find((check) => check.key === 'dkim')?.state === 'pass',
+					}).waiting
+				: null;
+		return { domain: row.name, checkedAt: new Date(this.ctx.now()).toISOString(), checks, ramp, rampWaiting: waiting };
+	}
+
+	/**
+	 * Start the staged DMARC ramp (D418) at monitoring. A domain already enforcing has nothing to
+	 * ramp. When Yoal wrote the domain's DMARC record (or there is none and the zone is ours) it
+	 * publishes each stage itself; otherwise the dashboard shows the record to set.
+	 */
+	async startDmarcRamp(principal: Principal, name: string, raw: unknown = {}): Promise<EmailDomainView> {
+		const row = this.domainRow(principal, name);
+		this.ctx.iam.require(principal, 'email:update', { type: 'emailDomain', id: row.id });
+		const input = emailDmarcRampSchema.parse(raw);
+		const published = (await this.txtValues(`_dmarc.${row.name}`)).map(parseDmarc).filter((tags) => tags !== null);
+		if (published.length === 1 && ['quarantine', 'reject'].includes((published[0]!.p ?? '').toLowerCase()) && (published[0]!.pct ?? '100') === '100')
+			throw new ValidationError(`${row.name} already enforces DMARC (p=${published[0]!.p}); there is nothing to ramp.`);
+		const now = this.ctx.now();
+		this.ctx.db
+			.update(emailDomains)
+			.set({ dmarcRampStage: 0, dmarcRampStageAt: now, dmarcRampDays: input.days, updatedAt: now })
+			.where(eq(emailDomains.id, row.id))
+			.run();
+		const started = this.domainRow(principal, name);
+		if (published.length === 0) await this.publishDomainRecords(started).catch(() => undefined);
+		else await this.publishRampRecord(started).catch(() => undefined);
+		this.ctx.audit.record({ principal, action: 'email.domain.dmarc-ramp.start', resource: 'email', resourceId: row.id, args: { name: row.name, days: input.days }, result: 'ok' });
+		return this.toDomainView(await this.runCheck(this.domainRow(principal, name)));
+	}
+
+	/** Stop the ramp where it is. The published record stays as it is. */
+	stopDmarcRamp(principal: Principal, name: string): EmailDomainView {
+		const row = this.domainRow(principal, name);
+		this.ctx.iam.require(principal, 'email:update', { type: 'emailDomain', id: row.id });
+		this.ctx.db
+			.update(emailDomains)
+			.set({ dmarcRampStage: null, dmarcRampStageAt: null, updatedAt: this.ctx.now() })
+			.where(eq(emailDomains.id, row.id))
+			.run();
+		this.ctx.audit.record({ principal, action: 'email.domain.dmarc-ramp.stop', resource: 'email', resourceId: row.id, args: { name: row.name, stage: row.dmarcRampStage }, result: 'ok' });
+		return this.toDomainView(this.domainRow(principal, name));
+	}
+
+	/** Rewrite the DMARC record for the ramp's stage, only when Yoal created it. */
+	private async publishRampRecord(row: EmailDomainRow): Promise<boolean> {
+		const managed = parseJson<Record<string, string>>(row.managedJson, {});
+		if (!managed.dmarc || row.dmarcRampStage === null) return false;
+		const id = await this.upsertRecord({ type: 'TXT', name: `_dmarc.${row.name}`, content: suggestedDmarc(row.name, row.dmarcRampStage) });
+		if (id && id !== managed.dmarc) {
+			managed.dmarc = id;
+			this.ctx.db.update(emailDomains).set({ managedJson: JSON.stringify(managed) }).where(eq(emailDomains.id, row.id)).run();
+		}
+		return id !== null;
+	}
+
+	/** Called from each check: move the ramp on when its stage is published, SPF and DKIM pass, and the time is up. */
+	private async advanceRamp(row: EmailDomainRow, dmarcFound: string[], spfOk: boolean, dkimOk: boolean): Promise<void> {
+		if (row.dmarcRampStage === null || row.dmarcRampStageAt === null) return;
+		const now = this.ctx.now();
+		const step = dmarcRampStep({ stage: row.dmarcRampStage, stageAt: row.dmarcRampStageAt, days: row.dmarcRampDays, now, published: dmarcFound, spfOk, dkimOk });
+		if (!step.advance) return;
+		const stage = row.dmarcRampStage + 1;
+		this.ctx.db.update(emailDomains).set({ dmarcRampStage: stage, dmarcRampStageAt: now, updatedAt: now }).where(eq(emailDomains.id, row.id)).run();
+		const published = await this.publishRampRecord({ ...row, dmarcRampStage: stage }).catch(() => false);
+		this.ctx.audit.record({
+			principal: buildSystemPrincipal('system:email-delivery', row.orgId),
+			action: 'email.domain.dmarc-ramp.advance',
+			resource: 'email',
+			resourceId: row.id,
+			args: { name: row.name, stage, label: dmarcRampStages[stage]!.label, published },
+			result: 'ok',
+		});
+		this.ctx.inbox?.notifications.publish({
+			topic: 'system',
+			severity: 'info',
+			title: `DMARC for ${row.name} moved to ${dmarcRampStages[stage]!.label}`,
+			body: published
+				? 'Yoal updated the record in Cloudflare.'
+				: `Publish this record at your DNS host: _dmarc.${row.name} TXT "${suggestedDmarc(row.name, stage)}". The ramp waits until it is live.`,
+			audience: { type: 'org', orgId: row.orgId, permission: 'email:update' },
+			orgId: row.orgId,
+			href: `/email/domains/${row.name}`,
+			subject: { kind: 'emailDomain', id: row.id, label: row.name },
+			groupKey: `email-dmarc-ramp:${row.id}`,
+		});
 	}
 
 	listDomains(principal: Principal): EmailDomainView[] {
@@ -844,6 +1007,9 @@ export class EmailService {
 			lastCheckedAt: null,
 			verifiedAt: null,
 			failingSince: null,
+			dmarcRampStage: null,
+			dmarcRampStageAt: null,
+			dmarcRampDays: 7,
 			createdBy: principal.userId,
 			createdAt: now,
 			updatedAt: now,
@@ -953,6 +1119,8 @@ export class EmailService {
 			checks.push({ ...record, ok, found, managed: !!managed[record.purpose], note });
 		}
 		const dkimOk = checks.find((check) => check.purpose === 'dkim')?.ok ?? false;
+		const spfOk = checks.find((check) => check.purpose === 'spf')?.ok ?? false;
+		await this.advanceRamp(row, checks.find((check) => check.purpose === 'dmarc')?.found ?? [], spfOk, dkimOk).catch(() => undefined);
 		const now = this.ctx.now();
 		const wasVerified = row.status === 'verified';
 		let status = row.status;

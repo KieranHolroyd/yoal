@@ -214,6 +214,20 @@ duplicated.
   `pendingRestoreId`; the node streams the artifact into `pg_restore --clean --if-exists
   --no-owner --exit-on-error` and runs `SELECT 1` before reporting success. Only then is the
   backup marked verified (`verified_at`, `restored_database_id`) and scheduled backups resume.
+- **Scheduled restore checks (D414).** A backup only counts once it has been restored. Every
+  `verify_interval_days` (default 7, 0 turns it off, set in the backup policy) the maintenance
+  sweep restores the newest good backup into a scratch database (`<name>-verify-<id>`, the
+  source's storage size, the engine's smallest memory, same placement rules as any restore, never
+  attached and never backed up), waits for the restore to report `ok`, the copy to run and the
+  agent's table sample (the sanity query) to answer, then deletes and purges the copy. A pass sets
+  the source's `last_verified_at`; a failure (restore error, no tables when the source has some,
+  no answer within 2 hours) records the error and publishes a `backup.failed` notification to
+  people who can read the database. A run that cannot start (no node fits, no good backup)
+  records `skipped` and retries a day later. At most two checks run at once across the platform,
+  and the first run lands at a stable random point inside the interval so databases do not all
+  check together. The system principal `system:backup-verify` (database read, create and delete)
+  does the work, and the audit log records `database.backup-verify-*`. **Check restore** on the
+  Backups tab runs one now. The databases list and header show "verified N days ago".
 - Retention deletes expired artifacts and their objects, but never a pinned backup or the newest
   good backup. `yoal db backups|backup|restore-backup|backup-policy` and the dashboard Backups panel
   expose the same service methods as REST/MCP.
@@ -333,7 +347,10 @@ with `ssl=on`, `ssl_cert_file`, `ssl_key_file` and `ssl_min_protocol_version=TLS
   Container env files cannot carry multi-line values, so container apps use `sslmode=require` or
   read the CA from the credentials response (the PEM is public).
 - `GET /credentials` returns `sslmode`, `caPem` (not a secret), `directUrl`, `poolerUrl` and
-  snippets. Use `sslmode=verify-full` with `sslrootcert=ca.pem` when the client supports hostname
+  snippets. The dashboard's **Connect** tabs (D410) are built in the browser from a revealed
+  credential, owner or named: the engine's CLI, the URI, a `.env` block with the variables an
+  attached app gets, and Bun, Node, Python and Go snippets, with a secret warning and a link to
+  attach the database to a project instead. Use `sslmode=verify-full` with `sslrootcert=ca.pem` when the client supports hostname
   verification; `require` is the compatible default because clients reach the database by loopback
   or the container alias.
 - If certificate generation fails, the helper logs the error in `tls/error`, starts Postgres without
@@ -472,7 +489,14 @@ replaced D60's per-database sidecar studio, which was deleted at the cutover.
 Surfaces: `GET/POST/DELETE /api/v1/databases/:name/studio` (the caller's session), the
 session-only `/databases/:name/studio/api/:op` calls the workspace makes (not part of the public
 API), and the **Studio** tab on the database pages. Query history lives in the browser
-(IndexedDB, last 200 runs per database).
+(IndexedDB, last 200 queries per database), keyed by the same fingerprint the audit log records,
+so a rerun with other literals replaces its entry and counts the run (D411). Saved queries are
+per person and database on the server (`GET/POST/DELETE /databases/:name/studio/saved`, at most
+100 of 64 KiB each, private to the person; D412). **Explain** sends the statement as written and
+never adds `ANALYZE` (MySQL and MariaDB run `EXPLAIN FORMAT=JSON`); the plan renders as a tree with
+cost and row estimates, and the raw JSON is one click away. A result exports to CSV or JSON in the
+browser from the rows already loaded, so an export is bounded by the run's row and byte limits
+(D413).
 
 ## 15. Follow-ups (on the roadmap)
 

@@ -432,8 +432,226 @@ export function spfIncludes(record: string, include: string): boolean {
 		.some((term) => term.toLowerCase() === include.toLowerCase() || term.toLowerCase() === `+${include.toLowerCase()}`);
 }
 
-export function suggestedDmarc(domain: string): string {
-	return `v=DMARC1; p=none; rua=mailto:dmarc@${domain}`;
+/**
+ * The DMARC record Yoal suggests. With a ramp stage (D418) it is that stage's policy; without
+ * one it is monitoring only (`p=none`).
+ */
+export function suggestedDmarc(domain: string, stage: number | null = null): string {
+	const step = dmarcRampStages[Math.min(Math.max(stage ?? 0, 0), DMARC_RAMP_LAST_STAGE)]!;
+	return `v=DMARC1; p=${step.policy}${step.pct < 100 ? `; pct=${step.pct}` : ''}; rua=mailto:dmarc@${domain}`;
+}
+
+// --- staged DMARC ramp (D418) -----------------------------------------------------------------
+
+/**
+ * From monitoring to full quarantine in four steps. A stage lasts `days` (default 7) and moves on
+ * only while SPF and DKIM pass and public DNS shows the stage's record, so a domain whose own mail
+ * would fail DMARC never reaches quarantine. The ramp stops at `p=quarantine`; `reject` is left
+ * to the owner.
+ */
+export const dmarcRampStages = [
+	{ policy: 'none', pct: 100, label: 'Monitor (p=none)' },
+	{ policy: 'quarantine', pct: 25, label: 'Quarantine 25%' },
+	{ policy: 'quarantine', pct: 50, label: 'Quarantine 50%' },
+	{ policy: 'quarantine', pct: 100, label: 'Quarantine 100%' },
+] as const;
+export const DMARC_RAMP_LAST_STAGE = dmarcRampStages.length - 1;
+
+export const emailDmarcRampSchema = z.object({
+	/** Days each stage lasts before the next. */
+	days: z.number().int().min(1).max(60).default(7),
+});
+export type EmailDmarcRampInput = z.input<typeof emailDmarcRampSchema>;
+
+export interface EmailDmarcRampView {
+	stage: number;
+	label: string;
+	/** When the current stage began. */
+	stageAt: string | null;
+	days: number;
+	/** When the next stage is due, or null on the last stage. */
+	nextStageAt: string | null;
+	/** The record this stage needs, exactly. */
+	record: string;
+	complete: boolean;
+}
+
+/** DMARC tags, lower-cased keys; null when the record is not DMARC. */
+export function parseDmarc(record: string): Record<string, string> | null {
+	if (!/^v=DMARC1\s*(;|$)/i.test(record.trim())) return null;
+	const tags: Record<string, string> = {};
+	for (const part of record.split(';')) {
+		const index = part.indexOf('=');
+		if (index <= 0) continue;
+		tags[part.slice(0, index).trim().toLowerCase()] = part.slice(index + 1).trim();
+	}
+	return tags;
+}
+
+/** Whether a published DMARC record carries a ramp stage's policy and percentage. */
+export function dmarcMatchesStage(record: string, stage: number): boolean {
+	const tags = parseDmarc(record);
+	const step = dmarcRampStages[stage];
+	if (!tags || !step) return false;
+	const pct = tags.pct === undefined ? 100 : Number(tags.pct);
+	return (tags.p ?? '').toLowerCase() === step.policy && pct === step.pct;
+}
+
+/**
+ * Whether a ramp moves to its next stage now. Returns the reason it waits, for the dashboard.
+ */
+export function dmarcRampStep(input: {
+	stage: number;
+	stageAt: number;
+	days: number;
+	now: number;
+	/** The DMARC TXT values public DNS returned. */
+	published: string[];
+	spfOk: boolean;
+	dkimOk: boolean;
+}): { advance: boolean; waiting: string | null } {
+	if (input.stage >= DMARC_RAMP_LAST_STAGE) return { advance: false, waiting: null };
+	const records = input.published.filter((value) => parseDmarc(value) !== null);
+	if (records.length !== 1 || !dmarcMatchesStage(records[0]!, input.stage))
+		return { advance: false, waiting: 'Public DNS does not show this stage\'s DMARC record yet.' };
+	if (!input.dkimOk) return { advance: false, waiting: 'DKIM is not passing, so quarantine would hold back your own mail.' };
+	if (!input.spfOk) return { advance: false, waiting: 'SPF is not passing, so quarantine would hold back your own mail.' };
+	if (input.now - input.stageAt < input.days * 86_400_000) return { advance: false, waiting: null };
+	return { advance: true, waiting: null };
+}
+
+// --- deliverability (D417) ---------------------------------------------------------------------
+
+export const deliverabilityKeys = ['spf', 'dkim', 'dmarc', 'ptr', 'mx'] as const;
+export type DeliverabilityKey = (typeof deliverabilityKeys)[number];
+export type DeliverabilityState = 'pass' | 'warn' | 'fail';
+
+export interface DeliverabilityCheck {
+	key: DeliverabilityKey;
+	label: string;
+	state: DeliverabilityState;
+	/** One sentence: what is wrong or right. */
+	summary: string;
+	/** What public DNS returned. */
+	found: string[];
+	/** The exact record that fixes it, or null when nothing to publish fixes it. */
+	fix: { type: 'TXT' | 'MX' | 'PTR'; name: string; value: string; priority?: number } | null;
+	/** Where or how to apply the fix, when it is not the domain's own DNS. */
+	fixNote: string | null;
+}
+
+export interface EmailDeliverabilityView {
+	domain: string;
+	checkedAt: string;
+	checks: DeliverabilityCheck[];
+	ramp: EmailDmarcRampView | null;
+	/** Why the ramp is holding, when it is. */
+	rampWaiting: string | null;
+}
+
+export interface DeliverabilityInput {
+	domain: string;
+	/** `include:_spf.<mail domain>`. */
+	include: string;
+	dkim: { name: string; value: string; publicKey: string; found: string[] };
+	/** Every TXT value at the domain apex. */
+	apexTxt: string[];
+	/** Every TXT value at `_dmarc.<domain>`. */
+	dmarcTxt: string[];
+	mx: Array<{ exchange: string; priority: number }>;
+	receiving: boolean;
+	/** The platform MX host a receiving domain points at. */
+	mxHost: string;
+	/** The mail node's IPv4, its PTR names, and the HELO name they should match. */
+	ptr: { ip: string | null; names: string[]; expected: string };
+	rampStage: number | null;
+}
+
+const dnsName = (value: string) => value.trim().replace(/\.$/, '').toLowerCase();
+
+/** SPF, DKIM, DMARC, PTR and MX as pass, warn or fail, each with the exact fix (D417). */
+export function deliverabilityChecks(input: DeliverabilityInput): DeliverabilityCheck[] {
+	const checks: DeliverabilityCheck[] = [];
+
+	const spf = input.apexTxt.filter((value) => /^v=spf1(\s|$)/i.test(value.trim()));
+	const spfFix = (value: string) => ({ type: 'TXT' as const, name: input.domain, value });
+	if (spf.length === 0)
+		checks.push({ key: 'spf', label: 'SPF', state: 'fail', summary: 'No SPF record, so receivers cannot tell Yoal may send for this domain.', found: [], fix: spfFix(mergeSpf(null, input.include)), fixNote: null });
+	else if (spf.length > 1)
+		checks.push({ key: 'spf', label: 'SPF', state: 'fail', summary: 'More than one SPF record: receivers treat that as a permanent error.', found: spf, fix: spfFix(mergeSpf(spf[0]!, input.include)), fixNote: 'Replace them all with this one record.' });
+	else if (!spfIncludes(spf[0]!, input.include))
+		checks.push({ key: 'spf', label: 'SPF', state: 'fail', summary: `The SPF record does not include ${input.include.replace(/^include:/, '')}.`, found: spf, fix: spfFix(mergeSpf(spf[0]!, input.include)), fixNote: 'Replace the existing record with this one.' });
+	else if (/(^|\s)\+?all$/i.test(spf[0]!.trim()))
+		checks.push({ key: 'spf', label: 'SPF', state: 'warn', summary: 'The SPF record ends in +all, which lets any server send as this domain.', found: spf, fix: spfFix(spf[0]!.trim().replace(/\+?all$/i, '~all')), fixNote: null });
+	else checks.push({ key: 'spf', label: 'SPF', state: 'pass', summary: 'SPF authorises Yoal\'s mail node.', found: spf, fix: null, fixNote: null });
+
+	const dkimFix = { type: 'TXT' as const, name: input.dkim.name, value: input.dkim.value };
+	if (input.dkim.found.some((value) => value.replace(/\s+/g, '').includes(`p=${input.dkim.publicKey}`)))
+		checks.push({ key: 'dkim', label: 'DKIM', state: 'pass', summary: 'Messages are signed and the public key is published.', found: input.dkim.found, fix: null, fixNote: null });
+	else
+		checks.push({
+			key: 'dkim',
+			label: 'DKIM',
+			state: 'fail',
+			summary: input.dkim.found.length ? 'A DKIM record exists but carries a different key.' : 'The DKIM key is not published, so sending is refused.',
+			found: input.dkim.found,
+			fix: dkimFix,
+			fixNote: null,
+		});
+
+	const dmarc = input.dmarcTxt.filter((value) => parseDmarc(value) !== null);
+	const target = suggestedDmarc(input.domain, input.rampStage);
+	const dmarcFix = { type: 'TXT' as const, name: `_dmarc.${input.domain}`, value: target };
+	if (dmarc.length === 0)
+		checks.push({ key: 'dmarc', label: 'DMARC', state: 'fail', summary: 'No DMARC record. Gmail and Yahoo expect one from bulk senders.', found: [], fix: dmarcFix, fixNote: null });
+	else if (dmarc.length > 1)
+		checks.push({ key: 'dmarc', label: 'DMARC', state: 'fail', summary: 'More than one DMARC record: receivers ignore them all.', found: dmarc, fix: dmarcFix, fixNote: 'Replace them all with this one record.' });
+	else if (input.rampStage !== null && !dmarcMatchesStage(dmarc[0]!, input.rampStage))
+		checks.push({ key: 'dmarc', label: 'DMARC', state: 'warn', summary: `The ramp is at "${dmarcRampStages[input.rampStage]?.label}", but the published record says otherwise.`, found: dmarc, fix: dmarcFix, fixNote: 'The ramp waits until this record is published.' });
+	else {
+		const tags = parseDmarc(dmarc[0]!)!;
+		const policy = (tags.p ?? '').toLowerCase();
+		const pct = tags.pct === undefined ? 100 : Number(tags.pct);
+		if (policy === 'none')
+			checks.push({ key: 'dmarc', label: 'DMARC', state: 'warn', summary: 'Monitoring only (p=none): receivers still deliver mail that fails DMARC. The staged ramp moves to quarantine safely.', found: dmarc, fix: null, fixNote: null });
+		else if (policy === 'quarantine' && pct < 100)
+			checks.push({ key: 'dmarc', label: 'DMARC', state: 'warn', summary: `Quarantine applies to ${pct}% of failing mail.`, found: dmarc, fix: input.rampStage === null ? { ...dmarcFix, value: suggestedDmarc(input.domain, DMARC_RAMP_LAST_STAGE) } : null, fixNote: input.rampStage === null ? null : 'The ramp raises it on schedule.' });
+		else if (policy === 'quarantine' || policy === 'reject')
+			checks.push({ key: 'dmarc', label: 'DMARC', state: 'pass', summary: `Enforced (p=${policy}).`, found: dmarc, fix: null, fixNote: null });
+		else
+			checks.push({ key: 'dmarc', label: 'DMARC', state: 'fail', summary: 'The DMARC record has no valid p= policy.', found: dmarc, fix: dmarcFix, fixNote: null });
+	}
+
+	const ptrNote = 'Set reverse DNS where the address is hosted (the server provider\'s panel), not at the domain\'s DNS host. One PTR serves every domain on this platform.';
+	if (!input.ptr.ip)
+		checks.push({ key: 'ptr', label: 'Reverse DNS (PTR)', state: 'warn', summary: 'The mail node has no public IPv4 recorded yet, so reverse DNS cannot be checked.', found: [], fix: null, fixNote: 'A platform admin sets the mail node in Platform → Email.' });
+	else if (input.ptr.names.map(dnsName).includes(dnsName(input.ptr.expected)))
+		checks.push({ key: 'ptr', label: 'Reverse DNS (PTR)', state: 'pass', summary: `${input.ptr.ip} points back at ${input.ptr.expected}.`, found: input.ptr.names, fix: null, fixNote: null });
+	else
+		checks.push({
+			key: 'ptr',
+			label: 'Reverse DNS (PTR)',
+			state: 'fail',
+			summary: input.ptr.names.length
+				? `${input.ptr.ip} points at ${input.ptr.names.map(dnsName).join(', ')}, not the mail node's name. Many receivers reject or junk that.`
+				: `${input.ptr.ip} has no reverse DNS. Many receivers reject or junk mail from it.`,
+			found: input.ptr.names,
+			fix: { type: 'PTR', name: input.ptr.ip, value: input.ptr.expected },
+			fixNote: ptrNote,
+		});
+
+	const exchanges = input.mx.map((entry) => `${entry.priority} ${dnsName(entry.exchange)}`);
+	if (input.receiving) {
+		if (input.mx.some((entry) => dnsName(entry.exchange) === dnsName(input.mxHost)))
+			checks.push({ key: 'mx', label: 'MX', state: 'pass', summary: 'Mail for this domain reaches Yoal.', found: exchanges, fix: null, fixNote: null });
+		else
+			checks.push({ key: 'mx', label: 'MX', state: 'fail', summary: 'Receiving is on, but the MX does not point at Yoal.', found: exchanges, fix: { type: 'MX', name: input.domain, value: input.mxHost, priority: 10 }, fixNote: null });
+	} else if (input.mx.length > 0)
+		checks.push({ key: 'mx', label: 'MX', state: 'pass', summary: 'The domain accepts mail, so replies and bounces to people reach someone.', found: exchanges, fix: null, fixNote: null });
+	else
+		checks.push({ key: 'mx', label: 'MX', state: 'warn', summary: 'No MX record. Some receivers distrust mail from a domain that cannot receive any.', found: [], fix: null, fixNote: 'Add an MX for the mailbox provider that should get replies to this domain.' });
+
+	return checks;
 }
 
 /** Platform hostnames the mail node answers for (EMAIL.md §3.3). */
@@ -676,6 +894,8 @@ export interface EmailDomainView {
 	verifiedAt: string | null;
 	failingSince: string | null;
 	createdAt: string;
+	/** The staged DMARC ramp (D418), or null when it is off. */
+	dmarcRamp: EmailDmarcRampView | null;
 }
 
 export const emailCredentialCreateSchema = z.object({

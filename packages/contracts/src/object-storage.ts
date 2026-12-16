@@ -736,6 +736,65 @@ export const storagePresignSchema = z.object({
 });
 export type StoragePresign = z.infer<typeof storagePresignSchema>;
 
+// ---------------------------------------------------------------- direct uploads (D415)
+
+/** S3 limits a direct upload plans around. */
+export const STORAGE_MULTIPART_MIN_PART_BYTES = 16 * 1024 * 1024;
+export const STORAGE_MULTIPART_MAX_PARTS = 10_000;
+/** Above this a direct upload is multipart; below it one presigned PUT. */
+export const STORAGE_SINGLE_PUT_MAX_BYTES = 100 * 1024 * 1024;
+/** S3's object size ceiling. */
+export const STORAGE_DIRECT_UPLOAD_MAX_BYTES = 5 * 1024 ** 4;
+/** Presigned part URLs a browser asks for at once. */
+export const STORAGE_MULTIPART_URL_BATCH = 50;
+
+/** The part size for a multipart upload: 16 MiB, or larger (whole MiB) to stay within 10 000 parts. */
+export function storageMultipartPartSize(sizeBytes: number): number {
+	const mib = 1024 * 1024;
+	const needed = Math.ceil(sizeBytes / STORAGE_MULTIPART_MAX_PARTS / mib) * mib;
+	return Math.max(STORAGE_MULTIPART_MIN_PART_BYTES, needed);
+}
+
+export function storageMultipartPartCount(sizeBytes: number, partSize: number): number {
+	return Math.max(1, Math.ceil(sizeBytes / partSize));
+}
+
+/** Does any CORS rule let `origin` PUT to the bucket from a browser? */
+export function corsAllowsBrowserPut(rules: BucketCorsRule[], origin: string): boolean {
+	return rules.some(
+		(rule) =>
+			rule.method.includes('PUT') && rule.origin.some((allowed) => allowed === '*' || allowed === origin),
+	);
+}
+
+export const storageDirectUploadSchema = z.object({
+	key: storageObjectKeySchema,
+	sizeBytes: z.number().int().min(0).max(STORAGE_DIRECT_UPLOAD_MAX_BYTES, 'S3 objects are at most 5 TiB.'),
+	contentType: z.string().trim().max(255).optional(),
+	/** The dashboard's origin, to say up front whether the bucket's CORS rules let it PUT. */
+	origin: z.string().max(255).optional(),
+});
+export type StorageDirectUpload = z.input<typeof storageDirectUploadSchema>;
+
+export type StorageDirectUploadPlan =
+	| { mode: 'single'; url: string; expiresIn: number; corsReady: boolean }
+	| { mode: 'multipart'; uploadId: string; partSize: number; partCount: number; expiresIn: number; corsReady: boolean };
+
+export const storageMultipartPartsSchema = z.object({
+	key: storageObjectKeySchema,
+	uploadId: z.string().min(1).max(1024),
+	partNumbers: z.array(z.number().int().min(1).max(STORAGE_MULTIPART_MAX_PARTS)).min(1).max(STORAGE_MULTIPART_URL_BATCH),
+});
+export type StorageMultipartParts = z.input<typeof storageMultipartPartsSchema>;
+
+export const storageMultipartFinishSchema = z.object({
+	key: storageObjectKeySchema,
+	uploadId: z.string().min(1).max(1024),
+	/** Complete needs the part count it planned; abort ignores it. */
+	partCount: z.number().int().min(1).max(STORAGE_MULTIPART_MAX_PARTS).optional(),
+});
+export type StorageMultipartFinish = z.input<typeof storageMultipartFinishSchema>;
+
 /**
  * A share link. GET and PUT are presigned server-side with the instance's root key; the browser
  * only ever sees the signature, never a key. `maxDownloads` is enforced by the platform gateway.

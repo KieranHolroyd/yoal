@@ -53,6 +53,7 @@ export * from './cron-schedule.ts';
 export * from './function.ts';
 export * from './env.ts';
 export * from './database.ts';
+export * from './database-connect.ts';
 export * from './database-public-access.ts';
 export * from './database-replica.ts';
 export * from './database-replica-input.ts';

@@ -865,9 +865,9 @@ export class MysqlSession implements StudioSession {
 			const refusal = readOnlyRefusal(statement);
 			if (refusal) throw new StudioError('read_only', refusal);
 		}
-		// MariaDB's ANALYZE executes the statement, so only write sessions get it, and both run
-		// inside a transaction that is always rolled back.
-		const prefix = this.dialect === 'mariadb' && !this.readOnly ? 'ANALYZE FORMAT=JSON' : 'EXPLAIN FORMAT=JSON';
+		// Explain never executes the statement (D413): MariaDB's ANALYZE would, so both dialects get
+		// plain EXPLAIN, still inside a transaction that is always rolled back.
+		const prefix = 'EXPLAIN FORMAT=JSON';
 		const pooled = await this.pool.getConnection();
 		let healthy = true;
 		try {

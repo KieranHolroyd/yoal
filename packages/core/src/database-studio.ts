@@ -1,13 +1,17 @@
 import { and, desc, eq, isNull } from 'drizzle-orm';
-import { databases, databaseStudioSessions } from '@yoal/db';
+import { databases, databaseStudioSessions, studioSavedQueries } from '@yoal/db';
 import {
 	DATABASE_CONSOLE_DEFAULT_IDLE_MINUTES,
 	DATABASE_STUDIO_READONLY_USER,
 	DEFAULT_STUDIO_LIMITS,
+	STUDIO_SAVED_QUERY_LIMIT,
+	studioSavedQuerySaveSchema,
+	type StudioSavedQueryView,
 	STUDIO_DEFAULT_PORT,
 	STUDIO_PROTOCOL_VERSION,
 	databaseStudioHost,
 	databaseStudioOpenSchema,
+	studioFingerprintText,
 	studioSessionIdPattern,
 	type DatabaseEngine,
 	type DatabaseStudioActivation,
@@ -20,7 +24,7 @@ import type { CoreContext } from './context.ts';
 import type { DatabaseRow } from './databases.ts';
 import { DatabaseStudioPrincipals } from './database-studio-principal.ts';
 import { ConflictError, CoreError, NotFoundError, ValidationError } from './errors.ts';
-import { randomBytes, randomToken, safeEqual, sha256Hex } from './util.ts';
+import { newId, randomBytes, randomToken, safeEqual, sha256Hex } from './util.ts';
 
 export type DatabaseStudioSessionRow = typeof databaseStudioSessions.$inferSelect;
 
@@ -61,25 +65,13 @@ const FINGERPRINT_PATTERN = /^[0-9a-f]{16}$/;
 const TOUCH_INTERVAL_MS = 60_000;
 
 /**
- * One alternation so comments inside strings (and quotes inside comments) are handled in a
- * single left-to-right pass: strings (single, double, Postgres dollar-quoted), comments, numbers.
- */
-const FINGERPRINT_TOKENS =
-	/'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|\$([A-Za-z_][A-Za-z0-9_]*)?\$[\s\S]*?\$\1\$|--[^\n]*|\/\*[\s\S]*?\*\/|\b0x[0-9a-f]+\b|\b\d+(?:\.\d+)?(?:e[+-]?\d+)?\b|\.\d+\b/gi;
-
-/**
  * A normalised hash of an editor input for the audit log (plan 22 "Audit", as plan 20 does):
  * literals become `?`, comments go, whitespace collapses and case folds. Raw input and values are
  * never stored. Double-quoted SQL identifiers fold to `?` too; that is coarser but never leaks a
- * Mongo or Redis value.
+ * Mongo or Redis value. The browser keys its query history by the same value (D411).
  */
 export function studioFingerprint(input: string): string {
-	const normalised = input
-		.replace(FINGERPRINT_TOKENS, (token) => (token.startsWith('--') || token.startsWith('/*') ? ' ' : '?'))
-		.replace(/\s+/g, ' ')
-		.trim()
-		.toLowerCase();
-	return sha256Hex(normalised).slice(0, 16);
+	return sha256Hex(studioFingerprintText(input)).slice(0, 16);
 }
 
 function newSessionId(): string {
@@ -117,6 +109,80 @@ export class DatabaseStudioService {
 		this.ctx.iam.require(principal, 'database:read', { type: 'database', id: row.id });
 		this.ctx.iam.require(principal, 'database:console', { type: 'database', id: row.id });
 		return this.toView(row, this.openSessionOf(row.id, principal.userId));
+	}
+
+	// ---------------------------------------------------------------- saved queries (D412)
+
+	/**
+	 * The caller's saved queries on one database, newest first. Saved queries belong to the
+	 * person, not the database: nobody else (an owner included) can list them, and they are not
+	 * audited as data access because they hold only text the person typed.
+	 */
+	listSaved(principal: Principal, name: string): StudioSavedQueryView[] {
+		const row = this.savedRow(principal, name);
+		return this.ctx.db
+			.select()
+			.from(studioSavedQueries)
+			.where(and(eq(studioSavedQueries.databaseId, row.id), eq(studioSavedQueries.userId, principal.userId)))
+			.orderBy(desc(studioSavedQueries.updatedAt))
+			.all()
+			.map(savedView);
+	}
+
+	/** Save under a name; the same name replaces that query's text. */
+	saveQuery(principal: Principal, name: string, raw: unknown): StudioSavedQueryView {
+		const row = this.savedRow(principal, name);
+		const input = studioSavedQuerySaveSchema.parse(raw);
+		const now = this.ctx.now();
+		const mine = and(eq(studioSavedQueries.databaseId, row.id), eq(studioSavedQueries.userId, principal.userId));
+		const existing = this.ctx.db
+			.select()
+			.from(studioSavedQueries)
+			.where(and(mine, eq(studioSavedQueries.name, input.name)))
+			.get();
+		if (existing) {
+			this.ctx.db
+				.update(studioSavedQueries)
+				.set({ input: input.input, updatedAt: now })
+				.where(eq(studioSavedQueries.id, existing.id))
+				.run();
+			return savedView({ ...existing, input: input.input, updatedAt: now });
+		}
+		const count = this.ctx.db.select({ id: studioSavedQueries.id }).from(studioSavedQueries).where(mine).all().length;
+		if (count >= STUDIO_SAVED_QUERY_LIMIT)
+			throw new ConflictError(`You have ${STUDIO_SAVED_QUERY_LIMIT} saved queries on "${name}"; delete one first.`);
+		const created = {
+			id: newId('ssq_'),
+			databaseId: row.id,
+			orgId: row.orgId,
+			userId: principal.userId,
+			name: input.name,
+			input: input.input,
+			createdAt: now,
+			updatedAt: now,
+		};
+		this.ctx.db.insert(studioSavedQueries).values(created).run();
+		return savedView(created);
+	}
+
+	deleteSaved(principal: Principal, name: string, id: string): void {
+		const row = this.savedRow(principal, name);
+		const mine = and(
+			eq(studioSavedQueries.id, id),
+			eq(studioSavedQueries.databaseId, row.id),
+			eq(studioSavedQueries.userId, principal.userId),
+		);
+		if (!this.ctx.db.select({ id: studioSavedQueries.id }).from(studioSavedQueries).where(mine).get())
+			throw new NotFoundError('Saved query');
+		this.ctx.db.delete(studioSavedQueries).where(mine).run();
+	}
+
+	/** Saved queries need what the studio needs: an interactive user with console access. */
+	private savedRow(principal: Principal, name: string): DatabaseRow {
+		requireInteractive(principal);
+		const row = this.ctx.databases.requireRow(principal, name, { includeDeleted: true });
+		this.ctx.iam.require(principal, 'database:console', { type: 'database', id: row.id });
+		return row;
 	}
 
 	/**
@@ -525,4 +591,14 @@ export class DatabaseStudioService {
 			principalError: principalStatus.error,
 		};
 	}
+}
+
+function savedView(row: typeof studioSavedQueries.$inferSelect): StudioSavedQueryView {
+	return {
+		id: row.id,
+		name: row.name,
+		input: row.input,
+		createdAt: iso(row.createdAt),
+		updatedAt: iso(row.updatedAt),
+	};
 }

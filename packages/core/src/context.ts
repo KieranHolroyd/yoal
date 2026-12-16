@@ -22,6 +22,7 @@ import type { SecretService } from './secrets.ts';
 import type { WorkloadService } from './workloads.ts';
 import type { DatabaseService } from './databases.ts';
 import type { DatabaseStudioService } from './database-studio.ts';
+import type { DatabaseBackupVerifier } from './database-backup-verify.ts';
 import type { ContainerConsoleService } from './container-console.ts';
 import type { CloudShellService } from './cloud-shells.ts';
 import type { StorageService } from './storage-instances.ts';
@@ -168,6 +169,8 @@ export interface CoreContext {
 	workloads: WorkloadService;
 	databases: DatabaseService;
 	databaseStudio: DatabaseStudioService;
+	/** Scheduled backup restore checks (D414). */
+	backupVerify: DatabaseBackupVerifier;
 	/** Container console: inspect, files and shells (D127). */
 	containerConsole: ContainerConsoleService;
 	/** Per-person cloud shells with the CLI signed in and a 1 GiB home disk (D236). */

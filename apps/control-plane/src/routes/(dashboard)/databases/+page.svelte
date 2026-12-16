@@ -18,6 +18,7 @@
 	import TrashIcon from '@lucide/svelte/icons/trash';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import FormDialog from '#lib/components/yoal/FormDialog.svelte';
+	import VerifiedBadge from './_lib/VerifiedBadge.svelte';
 	import StatusBadge from '#lib/components/yoal/StatusBadge.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -117,6 +118,16 @@
 			descFirst: true,
 			cell: memoryCell,
 			class: 'hidden font-mono text-xs tabular-nums md:table-cell'
+		},
+		{
+			id: 'backups',
+			header: 'Backups',
+			// Sorted by the last clean restore, newest first; never-verified sorts last.
+			value: (row) => (row.backup.lastVerifiedAt ? Date.parse(row.backup.lastVerifiedAt) : 0),
+			searchable: false,
+			descFirst: true,
+			cell: backupsCell,
+			class: 'hidden xl:table-cell'
 		},
 		{
 			id: 'attached',
@@ -655,6 +666,16 @@
 
 {#snippet storageCell(database: Row)}
 	<StorageMeter sizeBytes={database.sizeBytes} storageMb={database.storageMb} compact />
+{/snippet}
+
+{#snippet backupsCell(database: Row)}
+	{#if !database.capabilities.backups}
+		<span class="text-xs text-muted-foreground">—</span>
+	{:else if !database.backup.enabled && !database.backup.lastVerifiedAt}
+		<span class="text-xs text-muted-foreground">Off</span>
+	{:else}
+		<VerifiedBadge backup={database.backup} />
+	{/if}
 {/snippet}
 
 {#snippet memoryCell(database: Row)}

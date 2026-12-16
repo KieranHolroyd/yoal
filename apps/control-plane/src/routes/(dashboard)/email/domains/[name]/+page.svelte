@@ -19,6 +19,8 @@
 	import DangerZone from '../../../_lib/service/DangerZone.svelte';
 	import ServiceHeader from '../../../_lib/service/ServiceHeader.svelte';
 	import { formatDate, formatRelative } from '../../../_lib/format.js';
+	import DeliverabilityCard from '../../_lib/DeliverabilityCard.svelte';
+	import DmarcRampPanel from '../../_lib/DmarcRampPanel.svelte';
 	import DomainRecords from '../../_lib/DomainRecords.svelte';
 	import NotSetUp from '../../_lib/NotSetUp.svelte';
 	import { recordState } from '../../_lib/email-ui.js';
@@ -138,6 +140,15 @@
 				<time datetime={domain.verifiedAt}>{formatDate(domain.verifiedAt)}</time>{/if}.
 		{/snippet}
 	</Panel>
+
+	<DeliverabilityCard report={data.deliverability} />
+
+	<DmarcRampPanel
+		domain={domain.name}
+		ramp={domain.dmarcRamp}
+		report={data.deliverability}
+		canUpdate={area.can.update}
+	/>
 
 	<Panel title="Sending" icon={SendIcon}>
 		<Field.Field orientation="horizontal">

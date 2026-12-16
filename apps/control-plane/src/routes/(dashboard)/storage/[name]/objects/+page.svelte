@@ -238,6 +238,7 @@
 	const queue = new UploadQueue({
 		storage: () => data.storage.name,
 		maxBytes: () => data.maxUploadBytes,
+		direct: () => data.storage.public,
 		onProgress: () => void invalidateAll(),
 		onDrained: ({ done, failed }) => {
 			void invalidateAll();

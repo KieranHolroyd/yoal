@@ -1,4 +1,5 @@
 <script lang="ts">
+	import VerifiedBadge from './VerifiedBadge.svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import CloudUploadIcon from '@lucide/svelte/icons/cloud-upload';
@@ -111,6 +112,10 @@
 		<span class="text-xs"
 			>Created <time datetime={db.createdAt}>{formatDate(db.createdAt)}</time></span
 		>
+		{#if caps.backups && !deleted && (db.backup.enabled || db.backup.lastVerifiedAt)}
+			<span aria-hidden="true">·</span>
+			<VerifiedBadge backup={db.backup} />
+		{/if}
 	{/snippet}
 
 	{#if deleted}

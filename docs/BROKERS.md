@@ -217,6 +217,14 @@ config.
 - The `brokers` query-builder dataset, for dashboards and alert rules. It adds a derived
   `store_utilization`. Alert templates: **Queue broker down**, **store nearly full** (> 85%)
   and **backlog not draining** (oldest message > 15 min for 10 min).
+- **Backlog alerts (D416).** Per stream: "pending plus awaiting ack above N for M minutes"
+  (`broker_backlog_alerts`, migration 0157, at most 50 per broker). Each stream listing the node
+  reports is checked against the rules; a breach that outlasts the window fires once, and the
+  alert resolves when the backlog drops to N or below or the stream leaves the listing (a stream
+  missing from a truncated listing keeps its state). Firing and resolving publish `alert.firing`
+  and `alert.resolved` notifications to people with `broker:read` in the org. Set them from a
+  stream's menu on the Queues tab (`broker:update`); the tab lists them with their state. Unlike a
+  query-builder rule this needs no ClickHouse. A purge removes them.
 - Built-in system alert `broker_store` (Alerts → System alerts). It reads the SQLite totals, so
   it needs no ClickHouse. Its threshold is the `brokerStoreAlertPercent` policy (default 85%,
   critical at 95%). A full store refuses publishes (`discard: new`).

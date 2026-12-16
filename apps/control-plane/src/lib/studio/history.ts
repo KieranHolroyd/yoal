@@ -1,8 +1,13 @@
+import { studioFingerprintText } from '@yoal/contracts';
+
 /**
  * Query history per database (plan 22), kept in the browser's IndexedDB (`yoal-studio-history`)
  * with an in-memory fallback when IndexedDB is missing or refuses (private windows, SSR, tests).
  * Only the input and run metadata are stored, never results. Every call is best effort: history
  * must never break running a query.
+ *
+ * Entries are keyed by the studio fingerprint (D411), the same value the audit log records: a
+ * query run again with other literals or whitespace replaces its older entry and counts the run.
  */
 
 export interface HistoryEntry {
@@ -12,6 +17,19 @@ export interface HistoryEntry {
 	ms: number | null;
 	rows: number;
 	ok: boolean;
+	/** `studioFingerprint(input)`; absent on entries written before D411. */
+	fingerprint?: string;
+	/** Runs of this fingerprint, this one included. */
+	runs?: number;
+}
+
+/** The audit fingerprint of an input, computed in the browser: `sha256(normalised)[0..16]`. */
+export async function historyFingerprint(input: string): Promise<string> {
+	const bytes = new TextEncoder().encode(studioFingerprintText(input));
+	const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+	let hex = '';
+	for (const byte of digest) hex += byte.toString(16).padStart(2, '0');
+	return hex.slice(0, 16);
 }
 
 export interface QueryHistory {
@@ -28,8 +46,15 @@ const STORE = 'history';
 /** Memory fallback, shared per page so every tab of one database sees the same list. */
 const memory = new Map<string, HistoryEntry[]>();
 
-function prepend(entries: HistoryEntry[], entry: HistoryEntry): HistoryEntry[] {
-	return [entry, ...entries].slice(0, HISTORY_LIMIT);
+/** Newest first; an entry with the same fingerprint is replaced and its run count carried. */
+export function prepend(entries: HistoryEntry[], entry: HistoryEntry): HistoryEntry[] {
+	if (!entry.fingerprint) return [entry, ...entries].slice(0, HISTORY_LIMIT);
+	const previous = entries.find((item) => item.fingerprint === entry.fingerprint);
+	const merged = { ...entry, runs: (previous?.runs ?? (previous ? 1 : 0)) + 1 };
+	return [merged, ...entries.filter((item) => item.fingerprint !== entry.fingerprint)].slice(
+		0,
+		HISTORY_LIMIT
+	);
 }
 
 function memoryHistory(database: string): QueryHistory {

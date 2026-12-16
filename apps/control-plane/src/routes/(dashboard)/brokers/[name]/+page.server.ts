@@ -2,8 +2,10 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import { CoreError } from '@yoal/core';
 import {
 	brokerAttachSchema,
+	brokerBacklogAlertSchema,
 	brokerUpdateSchema,
 	hasPermission,
+	type BrokerBacklogAlertView,
 	type BrokerMetricPoint,
 	type BrokerQueuesView,
 	type BrokerView
@@ -67,9 +69,18 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		queues = null;
 	}
 
+	// Backlog alerts (D416) are optional on the page: a failure leaves the list empty.
+	let backlogAlerts: BrokerBacklogAlertView[] = [];
+	try {
+		backlogAlerts = core.brokers.listBacklogAlerts(principal, params.name);
+	} catch {
+		backlogAlerts = [];
+	}
+
 	return {
 		broker,
 		projects,
+		backlogAlerts,
 		brokerCan: brokerCan(principal),
 		metrics,
 		queues,
@@ -188,6 +199,40 @@ export const actions: Actions = {
 			(task) =>
 				`Moved ${plural(task.result?.moved ?? 0, 'message')} to ${to}${task.result?.remaining ? `; ${task.result.remaining} still waiting` : ''}.`
 		);
+	},
+
+	// --- backlog alerts (D416) ----------------------------------------------------------------------
+
+	setBacklogAlert: async ({ request, locals, params }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const parsed = brokerBacklogAlertSchema.safeParse({
+			stream: streamField(data),
+			threshold: optionalNumber(formString(data, 'threshold')),
+			forMinutes: optionalNumber(formString(data, 'forMinutes')),
+			enabled: formString(data, 'enabled') !== 'false'
+		});
+		if (!parsed.success)
+			return fail(400, { message: 'Check the highlighted fields.', fieldErrors: fieldErrorsFrom(parsed.error.issues) });
+		try {
+			const alert = core.brokers.setBacklogAlert(principal, params.name, parsed.data);
+			return {
+				success: `Alert set: ${alert.stream} above ${alert.threshold} waiting for ${alert.forMinutes} min notifies people who can read this broker.`
+			};
+		} catch (caught) {
+			return fail(failStatus(caught), toFormFailure(caught));
+		}
+	},
+
+	deleteBacklogAlert: async ({ request, locals, params }) => {
+		const principal = locals.principal!;
+		const stream = streamField(await request.formData());
+		try {
+			core.brokers.deleteBacklogAlert(principal, params.name, stream);
+		} catch (caught) {
+			return fail(failStatus(caught), toFormFailure(caught));
+		}
+		return { success: `Backlog alert for ${stream} removed.` };
 	},
 
 	/** Revealed on demand and audited; never part of page data (as D58). */

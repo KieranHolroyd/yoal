@@ -137,6 +137,13 @@ export const systemPrincipals = {
 		// The ping path reads counts directly and calls no permissioned service.
 		permissions: [],
 	},
+	'system:backup-verify': {
+		name: 'system:backup-verify',
+		description: "Proves database backups restore (D414): restores the newest good backup into a scratch copy, checks it, then deletes and purges the copy.",
+		// `restoreBackup` checks `database:create` and reads the source; the scratch copy is removed
+		// with `delete` + `purgeNow`.
+		permissions: ['database:read', 'database:create', 'database:delete'],
+	},
 	'system:org-purge': {
 		name: 'system:org-purge',
 		description: "Tears down a deleted organisation once its grace period ends: every project, then each org resource through its own service (docs/ORGANISATIONS.md O9).",

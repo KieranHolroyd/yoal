@@ -60,18 +60,29 @@ export const cronSchema = z
 	.refine((value) => value.split(/\s+/).length === 5, 'Use a five-field cron expression (minute hour day month weekday).')
 	.refine((value) => /^[\d*,\-/ ]+$/.test(value), 'Cron fields may only contain digits, *, ,, - and /.');
 
+/**
+ * A patch over the stored policy: only the fields given change. No field has a default, because
+ * Zod still applies defaults under `.partial()`, which used to reset the schedule and `enabled`
+ * whenever a caller changed only the retention. A new database starts with the column defaults
+ * (every day at 03:00 UTC, kept 7 days, a restore check every 7 days).
+ */
 export const databaseBackupPolicySchema = z
 	.object({
-		enabled: z.boolean().default(true),
-		/** Default: every day at 03:00 UTC. */
-		schedule: cronSchema.default('0 3 * * *'),
-		/** Backups older than this are deleted; the newest backup is never pruned. */
-		retentionDays: z.number().int().min(1).max(365).default(7),
+		enabled: z.boolean(),
+		/** Cron in UTC; a new database starts at `0 3 * * *` (every day at 03:00). */
+		schedule: cronSchema,
+		/** Backups older than this are deleted; the newest backup is never pruned. New databases keep 7. */
+		retentionDays: z.number().int().min(1).max(365),
 		/**
 		 * Where this database's dumps go (D255): a backup target id or name, or null to follow the
 		 * org's database default again. Existing backups stay where they were written.
 		 */
 		target: backupTargetChoiceSchema,
+		/**
+		 * Scheduled restore verification (D414): days between runs, 0 turns it off. Each run
+		 * restores the newest good backup into a scratch copy, checks it and purges it.
+		 */
+		verifyIntervalDays: z.number().int().min(0).max(90),
 	})
 	.partial()
 	.refine((input) => Object.keys(input).length > 0, 'Nothing to update.');
@@ -138,6 +149,21 @@ export interface DatabaseBackupLocation {
 	unavailableReason: string | null;
 }
 
+export const databaseVerifyStatuses = ['ok', 'failed', 'skipped'] as const;
+export type DatabaseVerifyStatus = (typeof databaseVerifyStatuses)[number];
+
+export interface DatabaseBackupVerifySummary {
+	/** Days between runs; 0 is off. */
+	intervalDays: number;
+	nextAt: string | null;
+	/** A run in flight: when it started and the backup it restores. */
+	runningSince: string | null;
+	runningBackupId: string | null;
+	lastAt: string | null;
+	lastStatus: DatabaseVerifyStatus | null;
+	lastError: string | null;
+}
+
 export interface DatabaseBackupSummary {
 	enabled: boolean;
 	schedule: string;
@@ -148,6 +174,8 @@ export interface DatabaseBackupSummary {
 	lastBackupError: string | null;
 	lastVerifiedAt: string | null;
 	pendingRestoreId: string | null;
+	/** Scheduled restore verification (D414). */
+	verify?: DatabaseBackupVerifySummary;
 	/** Where the next dump goes and why (D255). */
 	target?: BackupTargetChoiceView;
 	/** True when the database chose its own target; false when it follows the defaults. */

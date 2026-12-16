@@ -504,6 +504,14 @@ export const actions: Actions = {
 		const data = await request.formData();
 		const retentionRaw = formString(data, 'retentionDays');
 		const retentionDays = retentionRaw ? Number(retentionRaw) : undefined;
+		// D414: days between scheduled restore checks; 0 turns them off.
+		const verifyRaw = formString(data, 'verifyIntervalDays');
+		const verifyIntervalDays = verifyRaw === '' ? undefined : Number(verifyRaw);
+		if (verifyIntervalDays !== undefined && (!Number.isInteger(verifyIntervalDays) || verifyIntervalDays < 0 || verifyIntervalDays > 90))
+			return fail(400, {
+				message: 'Restore checks run every 0–90 days (0 turns them off).',
+				fieldErrors: { verifyIntervalDays: '0–90 days.' }
+			});
 		if (retentionDays !== undefined && (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 365))
 			return fail(400, {
 				message: 'Retention must be a whole number of days between 1 and 365.',
@@ -516,9 +524,22 @@ export const actions: Actions = {
 				enabled: formString(data, 'enabled') === 'on',
 				schedule: formString(data, 'schedule') || undefined,
 				...(retentionDays === undefined ? {} : { retentionDays }),
+				...(verifyIntervalDays === undefined ? {} : { verifyIntervalDays }),
 				...(target === undefined ? {} : { target })
 			});
 			return { success: 'Backup policy saved.' };
+		} catch (caught) {
+			return fail(failStatus(caught), toFormFailure(caught));
+		}
+	},
+
+	'backup-verify': async ({ locals, params }) => {
+		try {
+			core.backupVerify.verifyNow(locals.principal!, params.name);
+			return {
+				success:
+					'A restore check starts within a minute: the newest backup is restored into a scratch copy, checked and removed.'
+			};
 		} catch (caught) {
 			return fail(failStatus(caught), toFormFailure(caught));
 		}

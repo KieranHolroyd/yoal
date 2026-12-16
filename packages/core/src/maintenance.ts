@@ -92,6 +92,12 @@ export class MaintenanceService {
 		this.ctx.databases.requestExpiredPurges();
 		this.ctx.databases.tickBackups();
 		this.ctx.databases.tickPitr();
+		// Scheduled restore checks (D414): restore the newest backup into a scratch copy, check, purge.
+		try {
+			this.ctx.backupVerify.tick();
+		} catch (error) {
+			console.error('[maintenance] backup verification:', error);
+		}
 		// Database moves (D97) run as flows; this adopts moves from before flows and times out
 		// steps whose node never answered.
 		this.ctx.moves.tick();

@@ -3,6 +3,7 @@
 	import FingerprintIcon from '@lucide/svelte/icons/fingerprint';
 	import GlobeIcon from '@lucide/svelte/icons/globe';
 	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
+	import PaletteIcon from '@lucide/svelte/icons/palette';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import PowerIcon from '@lucide/svelte/icons/power';
 	import TrashIcon from '@lucide/svelte/icons/trash';
@@ -29,6 +30,7 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import EmptyState from '../_lib/EmptyState.svelte';
 	import PageHeader from '../_lib/PageHeader.svelte';
+	import BrandingDialog from './_lib/BrandingDialog.svelte';
 	import Panel from '../_lib/Panel.svelte';
 	import { formatDateTime } from '../_lib/format.js';
 	import type { PageProps } from './$types';
@@ -52,6 +54,12 @@
 		expiresAt: number;
 		impersonatedBy: string;
 	}>(null);
+	let brandingOpen = $state(false);
+	let brandingPool = $state<UserPoolView | null>(null);
+	function openBranding(pool: UserPoolView) {
+		brandingPool = pool;
+		brandingOpen = true;
+	}
 	let importOpen = $state(false);
 	let importTarget = $state<UserPoolView | null>(null);
 	let importText = $state('');
@@ -298,6 +306,9 @@
 								</Button>
 								<Button size="sm" variant="outline" onclick={() => toggleBreachCheck(pool)}>
 									{pool.breachCheckEnabled ? 'Stop breach checks' : 'Check breached passwords'}
+								</Button>
+								<Button size="sm" variant="outline" onclick={() => openBranding(pool)}>
+									<PaletteIcon />Branding
 								</Button>
 							{/if}
 						</div>
@@ -851,6 +862,10 @@
 		</div>
 	</Panel>
 </div>
+
+{#if brandingPool}
+	<BrandingDialog pool={brandingPool} bind:open={brandingOpen} />
+{/if}
 
 <Dialog.Root bind:open={importOpen}>
 	<Dialog.Content class="sm:max-w-2xl">

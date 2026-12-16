@@ -107,6 +107,24 @@ host-matched routes on its WireGuard-only app port, and the control plane signs 
 root key stays in the control plane; uploads are capped at 100 MiB by default, mutations are
 audited, and presigned links are offered only for public instances.
 
+**Large dashboard uploads (D415).** A file over the gateway cap goes from the browser straight
+to the bucket instead, so the control plane never buffers it. This needs a public instance (the
+browser must reach the S3 endpoint) and a bucket CORS rule that allows `PUT` from the dashboard's
+origin; the start call says up front when CORS will refuse it. `POST
+/api/v1/storage/:name/objects/direct` takes `{ bucket, action }`:
+
+- `start` `{ key, sizeBytes, contentType? }` checks `storage:update`, a writable bucket and the
+  bucket quota, records `storage.object.direct-upload`, and returns either one presigned `PUT`
+  (up to 100 MiB) or a multipart plan (`uploadId`, part size of at least 16 MiB, at most 10,000
+  parts, objects up to 5 TiB).
+- `parts` `{ key, uploadId, partNumbers }` signs up to 50 part URLs at a time.
+- `complete` `{ key, uploadId, partCount }` reads the ETags from `ListParts` (the browser
+  cannot read them without an `ExposeHeaders` rule) and refuses a short upload.
+- `abort` drops an unfinished upload; the dashboard aborts on cancel or failure.
+
+The dashboard uploads parts one at a time with one retry each and shows progress. On a private
+instance an oversized file fails with the reason and points to the CLI.
+
 ## 4. Buckets, keys and attachments
 
 **Buckets are desired state.** Creating a bucket in Yoal writes a row; the instance's desired

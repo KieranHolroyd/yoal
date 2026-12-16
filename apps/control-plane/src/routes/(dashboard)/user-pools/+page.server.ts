@@ -3,7 +3,8 @@ import type {
 	UserPoolClientView,
 	UserPoolGroupMemberView,
 	UserPoolGroupView,
-	UserPoolOAuthProviderView
+	UserPoolOAuthProviderView,
+	UserPoolUpdate
 } from '@yoal/contracts';
 import type { UserPoolUserView } from '@yoal/core';
 import { core } from '#lib/server/core.js';
@@ -92,6 +93,26 @@ export const actions: Actions = {
 				signupMode: formString(data, 'signupMode') === 'open' ? 'open' : 'invite'
 			});
 			return { success: `Created the ${pool.name} user pool.` };
+		} catch (cause) {
+			return failure(cause);
+		}
+	},
+
+	/** Hosted page branding (D419): the whole theme, validated by `userPoolThemeSchema` in core. */
+	setPoolBranding: async ({ request, locals }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const poolId = formString(data, 'poolId');
+		if (!poolId) return fail(400, { message: 'Missing user pool id.' });
+		let theme: unknown;
+		try {
+			theme = JSON.parse(formString(data, 'theme') || '{}');
+		} catch {
+			return fail(400, { message: 'The branding could not be read. Try again.' });
+		}
+		try {
+			await core.userPools.update(principal, poolId, { theme: theme as UserPoolUpdate['theme'] });
+			return { success: 'Branding saved. The hosted pages use it on their next load.' };
 		} catch (cause) {
 			return failure(cause);
 		}

@@ -126,6 +126,9 @@ it. Renaming a target updates the recorded names on all four tables.
 Views carry the effective choice: a database's `backup.target`, a volume's `backupTarget`, a
 cluster's `backup.target` and PITR status `target`.
 
+Databases also check their own backups: a scheduled restore into a scratch copy, weekly by
+default ([DATABASES.md](./DATABASES.md) §8, D414). Volumes and clusters do not yet.
+
 ## 7. Not covered
 
 - Managed object storage has no backups yet (D70); bucket replication is its redundancy path.

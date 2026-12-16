@@ -101,3 +101,30 @@ describe('native database studio sessions', () => {
 		expect(core.databaseStudio.tick()).toBe(0);
 	});
 });
+
+describe('saved studio queries (D412)', () => {
+	const other = buildPrincipal({ kind: 'user', userId: 'user_2', orgId: 'org_1', role: 'owner' });
+
+	test('save, replace by name, list newest first and delete; private to the person', () => {
+		const first = core.databaseStudio.saveQuery(owner, 'studio-db', { name: 'Orders', input: 'select * from orders' });
+		clock += 1_000;
+		core.databaseStudio.saveQuery(owner, 'studio-db', { name: 'Users', input: 'select * from users' });
+		clock += 1_000;
+		const replaced = core.databaseStudio.saveQuery(owner, 'studio-db', { name: 'Orders', input: 'select id from orders' });
+		expect(replaced.id).toBe(first.id);
+		expect(core.databaseStudio.listSaved(owner, 'studio-db').map((query) => [query.name, query.input])).toEqual([
+			['Orders', 'select id from orders'],
+			['Users', 'select * from users'],
+		]);
+		expect(core.databaseStudio.listSaved(other, 'studio-db')).toEqual([]);
+		expect(() => core.databaseStudio.deleteSaved(other, 'studio-db', first.id)).toThrow();
+		core.databaseStudio.deleteSaved(owner, 'studio-db', first.id);
+		expect(core.databaseStudio.listSaved(owner, 'studio-db').map((query) => query.name)).toEqual(['Users']);
+	});
+
+	test('rejects an empty query and a system principal', () => {
+		expect(() => core.databaseStudio.saveQuery(owner, 'studio-db', { name: 'x', input: '' })).toThrow();
+		const system = { ...owner, kind: 'system' as const };
+		expect(() => core.databaseStudio.listSaved(system, 'studio-db')).toThrow('interactive');
+	});
+});

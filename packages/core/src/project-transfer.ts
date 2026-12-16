@@ -122,6 +122,7 @@ export const RESOURCE_MOVED_TABLES: Readonly<Record<'databases' | 'storage_insta
 		{ table: 'database_replication', column: 'database_id' },
 		{ table: 'database_rotations', column: 'database_id' },
 		{ table: 'database_studio_sessions', column: 'database_id' },
+		{ table: 'studio_saved_queries', column: 'database_id' },
 	],
 	storage_instances: [
 		{ table: 'storage_instances', column: 'id' },
@@ -132,6 +133,7 @@ export const RESOURCE_MOVED_TABLES: Readonly<Record<'databases' | 'storage_insta
 	brokers: [
 		{ table: 'brokers', column: 'id' },
 		{ table: 'broker_log_events', column: 'broker_id', scan: false },
+		{ table: 'broker_backlog_alerts', column: 'broker_id' },
 	],
 	app_volumes: [{ table: 'app_volume_snapshots', column: 'volume_id' }],
 	workloads: [
