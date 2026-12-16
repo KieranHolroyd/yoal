@@ -313,6 +313,20 @@ describe('status pages (D425)', () => {
 		core.alerts.deleteRule(owner, rule.id);
 	});
 
+	test('component sources list uptime rules and projects, not status page projects', async () => {
+		const rule = core.alerts.createRule(owner, uptimeRule({ name: 'Docs uptime' }));
+		const metric = core.alerts.createRule(owner, { ...alertRuleTemplate('site_down')!.rule, name: 'Not uptime' });
+		await core.alerts.statusPages.create(owner, { slug: 'sources', title: 'Sources' });
+		const sources = core.alerts.statusPages.sources(owner);
+		expect(sources.uptime.map((item) => item.id)).toContain(rule.id);
+		expect(sources.uptime.map((item) => item.id)).not.toContain(metric.id);
+		expect(sources.projects.some((project) => project.slug === 'status-sources')).toBe(false);
+		expect(core.alerts.statusPages.sources(viewer).uptime.map((item) => item.id)).toContain(rule.id);
+		core.alerts.statusPages.delete(owner, 'sources');
+		core.alerts.deleteRule(owner, rule.id);
+		core.alerts.deleteRule(owner, metric.id);
+	});
+
 	test('the page escapes text and shows 90 bars per component', () => {
 		const html = renderStatusPage(
 			{

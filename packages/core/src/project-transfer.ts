@@ -85,6 +85,8 @@ export const PROJECT_DROPPED_TABLES = [
 	'share_links',
 	'email_credentials',
 	'pipeline_project_links',
+	// The source org's answer to its recommended-alerts offer (D421); the target asks afresh.
+	'alert_recommendations',
 ] as const;
 
 /** `project_id` tables that block the move while they hold a row for the project. */
@@ -93,6 +95,8 @@ export const PROJECT_BLOCKING_TABLES = [
 	'ai_servers',
 	'user_pool_attachments',
 	'github_runner_registrations',
+	// A status page's own project (D425) stays with the page's org.
+	'status_pages',
 ] as const;
 
 /** `project_id` tables handled by hand: the registry namespace is the org slug. */
@@ -343,6 +347,8 @@ export class ProjectTransferService {
 			blockers.push(`It uses the user pool "${pool.name}", which belongs to ${fromOrg.name}; detach it first.`);
 		if (this.count('SELECT COUNT(*) AS n FROM github_runner_registrations WHERE project_id = ?', project.id) > 0)
 			blockers.push('It runs GitHub Actions runners registered through this organisation; remove the runner first.');
+		if (this.count('SELECT COUNT(*) AS n FROM status_pages WHERE project_id = ?', project.id) > 0)
+			blockers.push('It serves one of this organisation’s status pages; delete the status page first.');
 		if (resources.brokers.length > 0)
 			for (const rule of this.ctx.sqlite
 				.query<{ source: string; queue: string }, string[]>(

@@ -329,4 +329,6 @@ of their critical rules since the first deploy.
 `private` limits it to signed-in platform members. A custom domain is added on the backing
 project's Domains tab, like any site. Deleting a status page stops publishing but keeps the
 project and its last release until the project is deleted too. Alerts → Status pages also
-previews the page and republishes it on demand.
+previews the page and republishes it on demand. A status page's project cannot be transferred to another
+organisation while the page exists; a transferred project's recommended-alerts answer is
+dropped, so the new org is offered them afresh.
