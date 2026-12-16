@@ -48,6 +48,7 @@ import {
 	FUNCTION_DEFAULT_TAB,
 	functionTabFromProjectTab
 } from '../../functions/_lib/function-tabs.js';
+import { MAX_SHARE_PRESET_DAYS, sharePresetExpiry } from './_lib/share-expiry.js';
 import type { Actions, PageServerLoad } from './$types';
 import { listMemberships } from '#lib/server/org-membership.js';
 import { switchSessionTo } from '#lib/server/orgs.js';
@@ -829,7 +830,14 @@ export const actions: Actions = {
 		const neverExpires = expiry === 'never';
 		let expiresAt: string | undefined;
 		if (/^\d+$/.test(expiry)) {
-			expiresAt = new Date(Date.now() + Number(expiry) * 86_400_000).toISOString();
+			const presetExpiresAt = sharePresetExpiry(expiry, Date.now());
+			if (!presetExpiresAt) {
+				return fail(400, {
+					message: 'Choose a share link expiry between 1 and 3650 days.',
+					fieldErrors: { expiresAt: `Choose between 1 and ${MAX_SHARE_PRESET_DAYS} days.` }
+				});
+			}
+			expiresAt = presetExpiresAt;
 		} else if (expiresRaw && !neverExpires) {
 			const timestamp = Date.parse(expiresRaw);
 			if (!Number.isFinite(timestamp)) {
