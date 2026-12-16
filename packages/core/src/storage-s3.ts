@@ -205,6 +205,74 @@ export class S3Client {
 			})),
 		};
 	}
+
+	// ------------------------------------------------------------ multipart (D415)
+
+	async createMultipartUpload(bucket: string, key: string, contentType = 'application/octet-stream'): Promise<string> {
+		const response = await this.send('POST', this.path(bucket, key), {
+			query: { uploads: '' },
+			headers: { 'content-type': contentType },
+		});
+		if (!response.ok) await this.fail(response);
+		const uploadId = xmlTag(await response.text(), 'UploadId');
+		if (!uploadId) throw new CoreError('s3_invalid_response', 'The store did not return an upload id.', 502);
+		return unescapeXml(uploadId);
+	}
+
+	/** Every uploaded part, in part order (ListParts, followed across pages). */
+	async listParts(bucket: string, key: string, uploadId: string): Promise<Array<{ partNumber: number; etag: string; sizeBytes: number }>> {
+		const parts: Array<{ partNumber: number; etag: string; sizeBytes: number }> = [];
+		let marker: string | undefined;
+		for (let page = 0; page < 20; page++) {
+			const response = await this.send('GET', this.path(bucket, key), {
+				query: { uploadId, 'max-parts': 1000, 'part-number-marker': marker },
+			});
+			if (!response.ok) await this.fail(response);
+			const xml = await response.text();
+			for (const block of xmlBlocks(xml, 'Part'))
+				parts.push({
+					partNumber: Number(xmlTag(block, 'PartNumber') ?? 0),
+					etag: unescapeXml(xmlTag(block, 'ETag') ?? ''),
+					sizeBytes: Number(xmlTag(block, 'Size') ?? 0),
+				});
+			if (xmlTag(xml, 'IsTruncated') !== 'true') break;
+			marker = xmlTag(xml, 'NextPartNumberMarker') ?? undefined;
+			if (!marker) break;
+		}
+		return parts.sort((a, b) => a.partNumber - b.partNumber);
+	}
+
+	async completeMultipartUpload(
+		bucket: string,
+		key: string,
+		uploadId: string,
+		parts: Array<{ partNumber: number; etag: string }>,
+	): Promise<{ etag: string | null }> {
+		const xml =
+			'<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUpload>' +
+			parts.map((part) => `<Part><PartNumber>${part.partNumber}</PartNumber><ETag>${escapeXml(part.etag)}</ETag></Part>`).join('') +
+			'</CompleteMultipartUpload>';
+		const response = await this.send('POST', this.path(bucket, key), {
+			query: { uploadId },
+			headers: { 'content-type': 'application/xml' },
+			body: new TextEncoder().encode(xml),
+		});
+		if (!response.ok) await this.fail(response);
+		// S3 can answer 200 with an <Error> body when the assembly fails part-way.
+		const text = await response.text();
+		if (/<Error>/.test(text)) {
+			const code = xmlTag(text, 'Code') ?? 'InternalError';
+			throw new CoreError(code.toLowerCase(), `${code}: ${xmlTag(text, 'Message') ?? 'Completing the upload failed.'}`, 502);
+		}
+		const etag = xmlTag(text, 'ETag');
+		return { etag: trimEtag(etag ? unescapeXml(etag) : null) };
+	}
+
+	async abortMultipartUpload(bucket: string, key: string, uploadId: string): Promise<void> {
+		const response = await this.send('DELETE', this.path(bucket, key), { query: { uploadId } });
+		// 404 NoSuchUpload: already completed or aborted, which is what the caller wanted.
+		if (!response.ok && response.status !== 404) await this.fail(response);
+	}
 }
 
 /** Sign a browser-facing URL for a public instance. Private instances have no reachable host. */
@@ -217,11 +285,14 @@ export async function presignPublicUrl(options: {
 	accessKeyId: string;
 	secretAccessKey: string;
 	region?: string;
+	/** Extra query parameters to sign, e.g. `partNumber` and `uploadId` for a multipart part. */
+	query?: Record<string, string>;
 }): Promise<string> {
 	const url = new URL(`${options.endpoint.replace(/\/+$/, '')}/${encodeURIComponent(options.bucket)}/${options.key
 		.split('/')
 		.map(encodeURIComponent)
 		.join('/')}`);
+	for (const [name, value] of Object.entries(options.query ?? {})) url.searchParams.set(name, value);
 	url.searchParams.set('X-Amz-Expires', String(options.expiresIn));
 	const client = new AwsClient({
 		accessKeyId: options.accessKeyId,

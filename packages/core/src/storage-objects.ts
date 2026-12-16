@@ -10,6 +10,15 @@ import {
 	type StorageObjectList,
 	type StorageObjectStat,
 	type StoragePresign,
+	type StorageDirectUploadPlan,
+	STORAGE_SINGLE_PUT_MAX_BYTES,
+	corsAllowsBrowserPut,
+	storageDirectUploadSchema,
+	storageMultipartFinishSchema,
+	storageMultipartPartCount,
+	storageMultipartPartSize,
+	storageMultipartPartsSchema,
+	type BucketCorsRule,
 	type StorageShareLink,
 	type StorageShareLinkRequest,
 } from '@yoal/contracts';
@@ -18,7 +27,7 @@ import type { CoreContext } from './context.ts';
 import { ConflictError, CoreError, NotFoundError } from './errors.ts';
 import type { StorageRow } from './storage-instances.ts';
 import { S3Client, presignPublicUrl } from './storage-s3.ts';
-import { newId, randomToken, sha256Hex } from './util.ts';
+import { newId, parseJson, randomToken, sha256Hex } from './util.ts';
 
 type BucketRow = typeof storageBuckets.$inferSelect;
 
@@ -263,6 +272,106 @@ export class StorageObjectsService {
 			secretAccessKey: this.ctx.secrets.open(row.orgId, row.rootSecret),
 		});
 		return { url, method: input.method, expiresIn: input.expiresIn };
+	}
+
+	// ---------------------------------------------------------------- direct uploads (D415)
+
+	/** Direct uploads go browser → the instance's public host, so they need a public instance. */
+	private directTarget(principal: Principal, name: string, bucket: string): { row: StorageRow; bucketRow: BucketRow; host: string } {
+		const row = this.ctx.storage.requireRow(principal, name);
+		this.ctx.storage.requireStoragePermission(principal, 'storage:update', row);
+		const bucketRow = this.bucket(row, bucket);
+		this.writable(bucketRow);
+		if (!row.public || !row.publicHost)
+			throw new ConflictError(
+				`Files over ${formatLimit(this.limit())} upload straight to the store, which needs a public instance. Make the instance public, or use the CLI.`,
+			);
+		return { row, bucketRow, host: row.publicHost };
+	}
+
+	private signPublic(row: StorageRow, host: string, bucket: string, key: string, expiresIn: number, query?: Record<string, string>): Promise<string> {
+		return presignPublicUrl({
+			endpoint: `https://${host}`,
+			bucket,
+			key,
+			method: 'PUT',
+			expiresIn,
+			accessKeyId: row.rootAccessKey,
+			secretAccessKey: this.ctx.secrets.open(row.orgId, row.rootSecret),
+			...(query ? { query } : {}),
+		});
+	}
+
+	/**
+	 * Plan an upload too large for the control plane: one presigned PUT up to 100 MiB, else a
+	 * multipart upload whose part URLs the browser asks for in batches. The quota is checked for
+	 * the whole size up front. `corsReady` says whether the bucket's CORS rules let the dashboard's
+	 * origin PUT; without that the browser cannot reach the store.
+	 */
+	async directUpload(principal: Principal, name: string, bucket: string, raw: unknown): Promise<StorageDirectUploadPlan> {
+		const input = storageDirectUploadSchema.parse(raw);
+		const { row, bucketRow, host } = this.directTarget(principal, name, bucket);
+		this.ctx.quota.assertCanCreateObject(row.orgId, null, 1, input.sizeBytes);
+		const corsReady = input.origin ? corsAllowsBrowserPut(parseJson<BucketCorsRule[]>(bucketRow.corsJson, []), input.origin) : true;
+		const expiresIn = 3600;
+		this.ctx.audit.record({
+			principal,
+			action: 'storage.object.direct-upload',
+			resource: 'storage',
+			resourceId: row.id,
+			args: { name, bucket, key: input.key, bytes: input.sizeBytes },
+			result: 'ok',
+		});
+		if (input.sizeBytes <= STORAGE_SINGLE_PUT_MAX_BYTES)
+			return { mode: 'single', url: await this.signPublic(row, host, bucket, input.key, expiresIn), expiresIn, corsReady };
+		const uploadId = await this.client(row).createMultipartUpload(bucket, input.key, input.contentType || 'application/octet-stream');
+		const partSize = storageMultipartPartSize(input.sizeBytes);
+		return { mode: 'multipart', uploadId, partSize, partCount: storageMultipartPartCount(input.sizeBytes, partSize), expiresIn, corsReady };
+	}
+
+	/** Presigned URLs for a batch of a multipart upload's parts. */
+	async multipartParts(principal: Principal, name: string, bucket: string, raw: unknown): Promise<{ parts: Array<{ partNumber: number; url: string }>; expiresIn: number }> {
+		const input = storageMultipartPartsSchema.parse(raw);
+		const { row, host } = this.directTarget(principal, name, bucket);
+		const expiresIn = 3600;
+		const parts = await Promise.all(
+			input.partNumbers.map(async (partNumber) => ({
+				partNumber,
+				url: await this.signPublic(row, host, bucket, input.key, expiresIn, { partNumber: String(partNumber), uploadId: input.uploadId }),
+			})),
+		);
+		return { parts, expiresIn };
+	}
+
+	/**
+	 * Finish a multipart upload. The store's own part list supplies the ETags (ListParts), so the
+	 * browser never needs to read a response header the bucket's CORS rules may not expose.
+	 */
+	async multipartComplete(principal: Principal, name: string, bucket: string, raw: unknown): Promise<{ key: string; etag: string | null; parts: number }> {
+		const input = storageMultipartFinishSchema.parse(raw);
+		const { row } = this.directTarget(principal, name, bucket);
+		const client = this.client(row);
+		const parts = await client.listParts(bucket, input.key, input.uploadId);
+		if (input.partCount !== undefined && parts.length !== input.partCount)
+			throw new ConflictError(`The store has ${parts.length} of ${input.partCount} parts; upload the missing parts before completing.`);
+		if (parts.length === 0) throw new ConflictError('No parts were uploaded.');
+		const result = await client.completeMultipartUpload(bucket, input.key, input.uploadId, parts);
+		this.ctx.audit.record({
+			principal,
+			action: 'storage.object.upload',
+			resource: 'storage',
+			resourceId: row.id,
+			args: { name, bucket, key: input.key, bytes: parts.reduce((sum, part) => sum + part.sizeBytes, 0), parts: parts.length },
+			result: 'ok',
+		});
+		return { key: input.key, etag: result.etag, parts: parts.length };
+	}
+
+	/** Abandon a multipart upload so its parts stop taking space. */
+	async multipartAbort(principal: Principal, name: string, bucket: string, raw: unknown): Promise<void> {
+		const input = storageMultipartFinishSchema.parse(raw);
+		const { row } = this.directTarget(principal, name, bucket);
+		await this.client(row).abortMultipartUpload(bucket, input.key, input.uploadId);
 	}
 
 	/**
