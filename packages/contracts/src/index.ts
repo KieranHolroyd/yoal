@@ -81,6 +81,7 @@ export * from './node-task.ts';
 export * from './node-drill.ts';
 export * from './node-drain.ts';
 export * from './build.ts';
+export * from './pr-previews.ts';
 export * from './pipeline.ts';
 export * from './pipeline-workflow.ts';
 export * from './pipeline-expr.ts';

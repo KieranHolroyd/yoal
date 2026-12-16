@@ -177,6 +177,7 @@ export class BuildService {
 			claimedAt: null,
 			startedAt: null,
 			finishedAt: null,
+			previewId: null,
 		};
 		this.ctx.db.insert(builds).values(row).run();
 		this.mirror(row.id);
@@ -280,6 +281,7 @@ export class BuildService {
 		});
 		if (!row) return null;
 		this.mirror(row.id);
+		if (row.previewId) void this.ctx.previews.onBuildUpdate({ ...row, status: 'building', nodeId, claimedAt: now, startedAt: now });
 
 		const source = this.ctx.db.select().from(gitSources).where(eq(gitSources.id, row.gitSourceId)).get();
 		if (!source) {
@@ -357,7 +359,14 @@ export class BuildService {
 			finishedAt: input.status === 'building' ? null : now,
 		};
 
-		if (input.status === 'succeeded') {
+		// A preview build (D400) deploys into its preview: the `pr-<n>` environment, or the preview
+		// app (a project of its own). A preview closed while it built takes nothing.
+		const previewTarget = row.previewId ? this.ctx.previews.buildTarget(row.previewId) : null;
+		if (input.status === 'succeeded' && row.previewId && !previewTarget) {
+			patch.status = 'cancelled';
+			patch.error = 'The pull request was closed before the build finished.';
+			await this.cleanupObject(objectKey);
+		} else if (input.status === 'succeeded') {
 			try {
 				const zip = await this.ctx.objectStore.get(objectKey);
 				const entries = entriesFromZip(zip);
@@ -365,6 +374,7 @@ export class BuildService {
 					promote: row.promote,
 					precompress: true,
 					message: row.commitMessage ?? `Git build ${row.ref}`,
+					...(previewTarget?.environment ? { environment: previewTarget.environment } : {}),
 				});
 				// `deployment.releaseId` points at the release row; keep both ids on the build.
 				const deploymentRow = this.ctx.db.select().from(deployments).where(eq(deployments.id, deployment.id)).get();
@@ -419,7 +429,8 @@ export class BuildService {
 		this.ctx.db.update(builds).set(patch).where(eq(builds.id, buildId)).run();
 		this.mirror(buildId);
 		const source = this.ctx.db.select().from(gitSources).where(eq(gitSources.id, row.gitSourceId)).get();
-		if (source) void this.reportGit(project, source, { ...row, ...patch } as BuildRow);
+		if (row.previewId) void this.ctx.previews.onBuildUpdate({ ...row, ...patch } as BuildRow);
+		else if (source) void this.reportGit(project, source, { ...row, ...patch } as BuildRow);
 		if (patch.status === 'failed')
 			this.ctx.events.emitDeployment(row.orgId, row.projectId, 'failed', {
 				project: project.slug,
@@ -839,6 +850,7 @@ export class BuildService {
 			claimedAt: null,
 			startedAt: null,
 			finishedAt: null,
+			previewId: null,
 		};
 		this.ctx.db.insert(builds).values(row).run();
 		this.mirror(row.id);
@@ -852,6 +864,88 @@ export class BuildService {
 			result: 'ok',
 		});
 		return this.view(project, row);
+	}
+
+	/**
+	 * Queue a pull request preview's build (D400): `project` is the parent (static previews deploy
+	 * into its `pr-<n>` environment) or the preview app, `source` the parent's git source. Builds
+	 * of the same preview still waiting in the queue are superseded. Reported by the preview, never
+	 * as `yoal-build/<project>`.
+	 */
+	queuePreview(
+		project: ProjectRow,
+		source: GitSourceRow,
+		input: { previewId: string; ref: string; commitSha: string; message: string | null },
+	): BuildRow {
+		this.ctx.quota.assertCanCreateBuild(project.orgId, project.id);
+		const now = this.ctx.now();
+		const superseded = this.ctx.db
+			.select({ id: builds.id })
+			.from(builds)
+			.where(and(eq(builds.previewId, input.previewId), eq(builds.status, 'queued')))
+			.all();
+		for (const { id } of superseded) {
+			this.ctx.db
+				.update(builds)
+				.set({ status: 'cancelled', error: 'Superseded by a newer push to the pull request.', finishedAt: now })
+				.where(and(eq(builds.id, id), eq(builds.status, 'queued')))
+				.run();
+			this.mirror(id);
+		}
+		const row: BuildRow = {
+			id: newId('bld_'),
+			orgId: project.orgId,
+			projectId: project.id,
+			gitSourceId: source.id,
+			status: 'queued',
+			ref: input.ref,
+			commitSha: input.commitSha,
+			commitMessage: input.message?.slice(0, 2000) ?? null,
+			releaseId: null,
+			deploymentId: null,
+			nodeId: null,
+			// Moves the preview's own pointer: the `pr-<n>` environment, or the preview app's production.
+			promote: true,
+			logTail: null,
+			log: null,
+			error: null,
+			createdBy: source.createdBy,
+			createdAt: now,
+			claimedAt: null,
+			startedAt: null,
+			finishedAt: null,
+			previewId: input.previewId,
+		};
+		this.ctx.db.insert(builds).values(row).run();
+		this.mirror(row.id);
+		this.ctx.audit.record({
+			action: 'build.preview',
+			resource: 'build',
+			resourceId: row.id,
+			orgId: project.orgId,
+			args: { project: project.slug, ref: input.ref, commit: input.commitSha, previewId: input.previewId },
+			result: 'ok',
+		});
+		return row;
+	}
+
+	/** Cancel a preview's queued and running builds (its pull request closed). Returns how many. */
+	cancelForPreview(previewId: string): number {
+		const active = this.ctx.db
+			.select({ id: builds.id })
+			.from(builds)
+			.where(and(eq(builds.previewId, previewId), inArray(builds.status, ACTIVE)))
+			.all();
+		const now = this.ctx.now();
+		for (const { id } of active) {
+			this.ctx.db
+				.update(builds)
+				.set({ status: 'cancelled', error: 'The pull request was closed.', finishedAt: now })
+				.where(eq(builds.id, id))
+				.run();
+			this.mirror(id);
+		}
+		return active.length;
 	}
 
 	/**

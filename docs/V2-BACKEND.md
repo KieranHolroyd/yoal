@@ -141,6 +141,8 @@ targeted `bun test` green.
 - **Per-preview app runtimes**: v2 runs one workload per project, so only the latest deployment is
   active (a production promote or rollback re-points the workload). Running every preview would need
   per-deployment units; deferred.
+  Pull request previews of process and container apps sidestep it with a hidden preview app per
+  pull request (D401).
 - **Builder placement**: settled in D47. Any node (edge included) can have the `nodes.can_build` role, one job per Builder at a time, via `yoal-builder.service` on every node.
 - **Secret rotation**: activation version is a hash of refs + public spec; rotating a secret bumps
   the version at activation without a redeploy.

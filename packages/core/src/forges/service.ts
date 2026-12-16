@@ -77,6 +77,8 @@ export interface ForgeWebhookResult {
 	reason?: string;
 	builds?: string[];
 	triggers?: string[];
+	/** Pull request previews the delivery created, updated or tore down (D400). */
+	previews?: string[];
 }
 
 export class ForgeService {
@@ -465,6 +467,34 @@ export class ForgeService {
 		}
 	}
 
+	/** Best-effort preview comment on a pull/merge request (D403). Returns the comment id or null. */
+	async pullRequestComment(orgId: string, url: string, number: number, body: string, commentId: string | null): Promise<string | null> {
+		const match = this.connectionFor(orgId, url);
+		if (!match) return null;
+		const client = this.client(match.row);
+		if (!client.pullRequestComment) return null;
+		try {
+			return await client.pullRequestComment(match.fullName, number, body, commentId);
+		} catch (error) {
+			console.warn(`[forges] comment on ${match.fullName}!${number} failed: ${(error as Error).message}`);
+			return null;
+		}
+	}
+
+	/** A pull/merge request's changed paths; null when unknown (never a wrong skip, D404). */
+	async pullRequestFiles(orgId: string, url: string, number: number): Promise<string[] | null> {
+		const match = this.connectionFor(orgId, url);
+		if (!match) return null;
+		const client = this.client(match.row);
+		if (!client.pullRequestFiles) return null;
+		try {
+			return await client.pullRequestFiles(match.fullName, number);
+		} catch (error) {
+			console.warn(`[forges] files of ${match.fullName}!${number}: ${(error as Error).message}`);
+			return null;
+		}
+	}
+
 	/** Best-effort deployment (GitLab only). Returns the forge's id or null. */
 	async deployment(orgId: string, url: string, input: ForgeDeploymentInput): Promise<string | null> {
 		if (!/^[a-f0-9]{40}$/i.test(input.sha)) return null;
@@ -648,7 +678,8 @@ export class ForgeService {
 			createdBy: row.createdBy,
 			mayAutoRegister: this.namespaceCovers(row.id, event.fullName),
 		});
-		result.accepted = (result.builds?.length ?? 0) + (result.triggers?.length ?? 0) > 0;
+		if (event.kind === 'pull_request') result.previews = await this.ctx.previews.handlePullRequest(row.orgId, identity, row.kind, event);
+		result.accepted = (result.builds?.length ?? 0) + (result.triggers?.length ?? 0) + (result.previews?.length ?? 0) > 0;
 		if (!result.accepted) result.reason = `nothing in this organisation builds ${event.fullName} for this event`;
 		return result;
 	}

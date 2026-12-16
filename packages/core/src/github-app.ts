@@ -22,6 +22,7 @@ import {
 import type { CoreContext } from './context.ts';
 import { ConflictError, CoreError, NotFoundError, ValidationError } from './errors.ts';
 import { githubAppJwt } from './github-runners.ts';
+import { normaliseForgeEvent } from './forges/events.ts';
 
 /**
  * Yoal's GitHub App (docs/GITHUB.md, D163–D166).
@@ -156,6 +157,8 @@ export interface GithubWebhookResult {
 	reason?: string;
 	builds?: string[];
 	triggers?: string[];
+	/** Pull request previews this delivery created, updated or tore down (D400). */
+	previews?: string[];
 }
 
 /** The subset of a `push` payload builds and pipelines read. */
@@ -862,7 +865,17 @@ export class GithubAppService {
 	async deployment(
 		orgId: string,
 		repoUrl: string,
-		input: { sha: string; environment: string; production: boolean; description: string; environmentUrl: string; logUrl: string; state: 'success' | 'failure' | 'error' },
+		input: {
+			sha: string;
+			environment: string;
+			production: boolean;
+			description: string;
+			environmentUrl: string;
+			logUrl: string;
+			state: 'success' | 'failure' | 'error';
+			/** Mark older deployments to this environment inactive (production always does; previews too, D403). */
+			autoInactive?: boolean;
+		},
 	): Promise<number | null> {
 		if (!/^[a-f0-9]{40}$/i.test(input.sha)) return null;
 		const access = await this.repoToken(orgId, repoUrl, { deployments: 'write' });
@@ -883,11 +896,74 @@ export class GithubAppService {
 				environment_url: input.environmentUrl,
 				log_url: input.logUrl,
 				description: input.description.slice(0, 140),
-				auto_inactive: input.production,
+				auto_inactive: input.autoInactive ?? input.production,
 			});
 			return created.id;
 		} catch (error) {
 			console.warn(`[github] deployment on ${access.owner}/${access.repo} failed: ${(error as Error).message}`);
+			return null;
+		}
+	}
+
+	/** Mark a deployment inactive (a closed pull request's preview, D403). Never throws. */
+	async deploymentInactive(orgId: string, repoUrl: string, deploymentId: number, description: string): Promise<boolean> {
+		const access = await this.repoToken(orgId, repoUrl, { deployments: 'write' });
+		if (!access) return false;
+		try {
+			await this.request(access.token, 'POST', `${repoPath(access)}/deployments/${deploymentId}/statuses`, {
+				state: 'inactive',
+				description: description.slice(0, 140),
+			});
+			return true;
+		} catch (error) {
+			console.warn(`[github] deployment ${deploymentId} on ${access.owner}/${access.repo} not marked inactive: ${(error as Error).message}`);
+			return false;
+		}
+	}
+
+	/**
+	 * Create (no `commentId`) or edit Yoal's one preview comment on a pull request (D403), with a
+	 * token narrowed to `pull_requests: write` on the one repository. Returns the comment id, or null.
+	 * Never throws: an installation that has not accepted the permission yet just gets no comment.
+	 */
+	async pullRequestComment(orgId: string, repoUrl: string, number: number, body: string, commentId: string | null): Promise<string | null> {
+		const access = await this.repoToken(orgId, repoUrl, { pull_requests: 'write' });
+		if (!access) return null;
+		try {
+			if (commentId && /^\d+$/.test(commentId)) {
+				const edited = await this.request<{ id: number }>(access.token, 'PATCH', `${repoPath(access)}/issues/comments/${commentId}`, { body }).catch(() => null);
+				if (edited?.id) return String(edited.id);
+			}
+			const created = await this.request<{ id: number }>(access.token, 'POST', `${repoPath(access)}/issues/${number}/comments`, { body });
+			return created?.id ? String(created.id) : null;
+		} catch (error) {
+			console.warn(`[github] comment on ${access.owner}/${access.repo}#${number} failed: ${(error as Error).message}`);
+			return null;
+		}
+	}
+
+	/** A pull request's changed paths (up to 500); null when unknown, so a filter never wrongly skips (D404). */
+	async pullRequestFiles(orgId: string, repoUrl: string, number: number): Promise<string[] | null> {
+		const access = await this.repoToken(orgId, repoUrl, { pull_requests: 'read' });
+		if (!access) return null;
+		try {
+			const files: string[] = [];
+			for (let page = 1; page <= 5; page++) {
+				const listed = await this.request<Array<{ filename: string; previous_filename?: string }>>(
+					access.token,
+					'GET',
+					`${repoPath(access)}/pulls/${number}/files?per_page=100&page=${page}`,
+				);
+				if (!listed) return null;
+				for (const file of listed) {
+					files.push(file.filename);
+					if (file.previous_filename) files.push(file.previous_filename);
+				}
+				if (listed.length < 100) return files;
+			}
+			return null;
+		} catch (error) {
+			console.warn(`[github] files of ${access.owner}/${access.repo}#${number}: ${(error as Error).message}`);
 			return null;
 		}
 	}
@@ -940,7 +1016,12 @@ export class GithubAppService {
 			result.builds = await this.ctx.builds.handleAppPush(row.orgId, fullName, payload as GithubPushEvent);
 		}
 		result.triggers = await this.ctx.pipelines.handleAppEvent(row.orgId, fullName, event, payload);
-		result.accepted = (result.builds?.length ?? 0) + (result.triggers?.length ?? 0) > 0;
+		if (event === 'pull_request') {
+			const pullRequest = normaliseForgeEvent('github', event, payload);
+			if (pullRequest.kind === 'pull_request')
+				result.previews = await this.ctx.previews.handlePullRequest(row.orgId, this.ctx.git.githubIdentity(fullName), 'github', pullRequest);
+		}
+		result.accepted = (result.builds?.length ?? 0) + (result.triggers?.length ?? 0) + (result.previews?.length ?? 0) > 0;
 		if (!result.accepted) result.reason = `nothing in this organisation builds ${fullName} for this event`;
 		return result;
 	}

@@ -8,6 +8,7 @@ export const PROJECT_TABS = [
 	'deployments',
 	'environments',
 	'builds',
+	'pulls',
 	'jobs',
 	'source',
 	'domains',

@@ -10,6 +10,7 @@ import DatabaseIcon from '@lucide/svelte/icons/database';
 import FolderKanbanIcon from '@lucide/svelte/icons/folder-kanban';
 import FolderTreeIcon from '@lucide/svelte/icons/folder-tree';
 import GitBranchIcon from '@lucide/svelte/icons/git-branch';
+import GitPullRequestIcon from '@lucide/svelte/icons/git-pull-request';
 import GlobeIcon from '@lucide/svelte/icons/globe';
 import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 import LayersIcon from '@lucide/svelte/icons/layers';
@@ -105,6 +106,7 @@ export function projectSubnav(data: ProjectSubnavData, url: RouteUrl): Subnav {
 					item('deployments', 'Deployments', RocketIcon, data.deployments.length),
 					item('environments', 'Environments', LayersIcon, data.environments.length),
 					{ ...item('builds', 'Builds', GitBranchIcon, data.builds.length), live },
+					item('pulls', 'Pull requests', GitPullRequestIcon),
 					// Jobs (plan 09) run in an app's sandbox; a static site has none.
 					...(data.jobsEnabled === true && (data.project.runtime === 'process' || data.project.runtime === 'container')
 						? [item('jobs', 'Jobs', ClockIcon)]

@@ -23,8 +23,8 @@ export const GITHUB_APP_PERMISSIONS = {
 	/** Clone repositories and read workflow files. */
 	contents: 'read',
 	metadata: 'read',
-	/** `pull_request` events for pipelines. */
-	pull_requests: 'read',
+	/** `pull_request` events for pipelines; the preview comment on each pull request (D403). */
+	pull_requests: 'write',
 	/** Commit statuses for builds and pipeline runs. */
 	statuses: 'write',
 	/** GitHub deployments for promoted git builds. */
@@ -47,6 +47,7 @@ export const GITHUB_FEATURE_PERMISSIONS: Record<string, Partial<Record<GithubApp
 	statuses: { statuses: 'write' },
 	deployments: { deployments: 'write' },
 	pullRequests: { pull_requests: 'read' },
+	previewComments: { pull_requests: 'write' },
 	repoRunners: { administration: 'write' },
 	orgRunners: { organization_self_hosted_runners: 'write' },
 };

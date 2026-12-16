@@ -103,6 +103,9 @@ export const projectOwnedTables = [
 	'github_runner_registrations',
 	// W15 service-level objectives belong to the project and go with it.
 	'slo_objects',
+	// Pull request previews (D400); preview apps and branch databases are torn down first.
+	'preview_settings',
+	'pull_request_previews',
 ] as const;
 
 export class ProjectService {
@@ -275,7 +278,9 @@ export class ProjectService {
 			)
 			.orderBy(desc(projects.createdAt))
 			.all() as ProjectRow[];
-		return rows.map((row) => this.view(row));
+		// Preview apps for pull requests (D401) belong to their project's "Pull requests" list.
+		const previewApps = this.ctx.previews?.previewAppIds(principal.orgId);
+		return rows.filter((row) => !previewApps?.has(row.id)).map((row) => this.view(row));
 	}
 
 	async update(principal: Principal, slug: string, input: ProjectUpdate & { slug?: string }): Promise<ProjectView> {
@@ -497,6 +502,8 @@ export class ProjectService {
 	async purgeRow(row: ProjectRow): Promise<void> {
 		// Builds that slipped past the soft-delete cancel must not outlive their project.
 		this.ctx.builds.cancelForProject(row.id);
+		// Its pull request previews' preview apps and branch databases go first (D400).
+		await this.ctx.previews?.purgeForProject(row).catch((error: Error) => console.warn(`[previews] ${row.slug}: ${error.message}`));
 		// Outside the transaction: Cloudflare is a network call. A failure is audited by the domain
 		// service and the row is still removed; prune reports any record it could not clean up.
 		await this.ctx.domains.removeForProject(row);

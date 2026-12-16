@@ -38,7 +38,8 @@ export const SECTIONS: DocsSection[] = [
 			'deploying/git-builds',
 			'deploying/pipelines',
 			'deploying/github',
-			'deploying/git-providers'
+			'deploying/git-providers',
+			'deploying/pull-request-previews'
 		]
 	},
 	{

@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { isBotAuthor } from '@yoal/contracts';
 
 /**
  * Webhook deliveries from GitHub, GitLab, Gitea and Forgejo, turned into one shape that git builds
@@ -45,6 +46,14 @@ export interface ForgePullRequestEvent {
 	fetchRef: string;
 	actor: string | null;
 	fullName: string | null;
+	/** Who opened the pull request (not who sent this event). */
+	author?: string | null;
+	/** The author is a bot account (GitHub `type: Bot`, GitLab `bot`, `[bot]` logins). */
+	authorIsBot?: boolean;
+	/** The pull request's page on the forge. */
+	url?: string | null;
+	/** `closed` by merging. */
+	merged?: boolean;
 }
 
 export type ForgeEvent =
@@ -167,6 +176,8 @@ function githubLikePullRequest(payload: Json, source: WebhookSource): ForgeEvent
 	const action = str(payload.action) ?? '';
 	const headRepo = str(obj(head.repo).full_name);
 	const baseRepo = str(obj(base.repo).full_name);
+	const user = obj(pr.user);
+	const author = str(user.login) ?? str(user.username);
 	return {
 		kind: 'pull_request',
 		action: source === 'github' ? action : (GITEA_ACTIONS[action] ?? action),
@@ -179,6 +190,10 @@ function githubLikePullRequest(payload: Json, source: WebhookSource): ForgeEvent
 		fetchRef: `refs/pull/${number}/head`,
 		actor: str(obj(payload.sender).login),
 		fullName: baseRepo ?? str(obj(payload.repository).full_name),
+		author,
+		authorIsBot: isBotAuthor(author, str(user.type)),
+		url: str(pr.html_url),
+		merged: pr.merged === true,
 	};
 }
 
@@ -219,6 +234,8 @@ function gitlabMergeRequest(payload: Json): ForgeEvent {
 	let action = raw;
 	if (raw === 'open') action = 'opened';
 	else if (raw === 'reopen') action = 'reopened';
+	// GitHub's names, so previews and pipelines read one vocabulary.
+	else if (raw === 'close' || raw === 'merge') action = 'closed';
 	else if (raw === 'update') {
 		const draft = obj(changes.draft ?? changes.work_in_progress);
 		if (str(attributes.oldrev)) action = 'synchronize';
@@ -240,6 +257,11 @@ function gitlabMergeRequest(payload: Json): ForgeEvent {
 		fetchRef: `refs/merge-requests/${iid}/head`,
 		actor: str(obj(payload.user).username),
 		fullName: str(project.path_with_namespace) ?? str(obj(attributes.target).path_with_namespace),
+		// GitLab names the author by id only; the sender of `open` is the author.
+		author: raw === 'open' ? str(obj(payload.user).username) : null,
+		authorIsBot: obj(payload.user).bot === true || isBotAuthor(raw === 'open' ? str(obj(payload.user).username) : null, null),
+		url: str(attributes.url),
+		merged: raw === 'merge' || attributes.state === 'merged',
 	};
 }
 

@@ -17,6 +17,7 @@ Each feature applies to every repository the installation can see. Repositories 
 | Events | Pushes and pull requests reach every git build and pipeline repository that names the repository. You don't add a webhook or a webhook secret. |
 | Commit statuses | Git builds report `yoal-build/<project>` and pipeline runs report `yoal/<workflow>` on the commit, linking back to Yoal. |
 | Deployments | A promoted git build appears under the repository's **Deployments** as environment `<project>` with the production URL. A preview build appears as `<project>-preview`. |
+| Pull request previews | With [pull request previews](/deploying/pull-request-previews) on, each pull request gets a preview URL, a `yoal-preview/<project>` status, one comment that updates on every push, and a `<project>-pr-<n>` deployment. The comment needs the App's *Pull requests: write* permission; accept it on GitHub if your installation asks. |
 | `GITHUB_TOKEN` | Trusted pipeline jobs get `secrets.GITHUB_TOKEN`: a token for that repository only, with *Contents: read*, *Commit statuses: write* and *Pull requests: read*. |
 | Runners | A [GitHub Actions runner](/deploying/git-builds#github-actions-runners) pool can authenticate with **Yoal's GitHub App** instead of a personal access token or a pasted App key. |
 | Pickers | The git source, pipeline repository and registry trust forms list your repositories, so you pick one instead of typing a URL. |

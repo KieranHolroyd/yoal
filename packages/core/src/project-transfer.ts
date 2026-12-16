@@ -54,8 +54,11 @@ export const PROJECT_MOVED_TABLES: readonly MovedTable[] = [
 	{ table: 'log_ingest_daily', column: 'project_id', scan: false },
 	{ table: 'log_records', column: 'project_id', scan: false },
 	{ table: 'log_rules', column: 'project_id' },
+	{ table: 'preview_settings', column: 'project_id' },
 	{ table: 'project_quotas', column: 'project_id' },
 	{ table: 'project_relocations', column: 'project_id' },
+	// Closed previews are the project's history; open ones block the move (below).
+	{ table: 'pull_request_previews', column: 'project_id' },
 	{ table: 'release_command_runs', column: 'project_id' },
 	// `secrets` keeps ciphertext and nonce in two columns; it is re-encrypted separately.
 	{ table: 'secrets', column: 'project_id', scan: false },
@@ -343,6 +346,10 @@ export class ProjectTransferService {
 			blockers.push(`It uses the user pool "${pool.name}", which belongs to ${fromOrg.name}; detach it first.`);
 		if (this.count('SELECT COUNT(*) AS n FROM github_runner_registrations WHERE project_id = ?', project.id) > 0)
 			blockers.push('It runs GitHub Actions runners registered through this organisation; remove the runner first.');
+		if (this.count("SELECT COUNT(*) AS n FROM pull_request_previews WHERE project_id = ? AND state != 'closed'", project.id) > 0)
+			blockers.push('It has open pull request previews; tear them down first.');
+		if (this.count('SELECT COUNT(*) AS n FROM pull_request_previews WHERE preview_project_id = ?', project.id) > 0)
+			blockers.push('It is a pull request preview; it moves with its project.');
 		if (resources.brokers.length > 0)
 			for (const rule of this.ctx.sqlite
 				.query<{ source: string; queue: string }, string[]>(

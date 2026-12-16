@@ -140,6 +140,45 @@ export class GitProviders {
 		});
 	}
 
+	/**
+	 * A pull request preview's deployment (D403): GitHub with `transient_environment` and
+	 * `auto_inactive`, GitLab's deployments API, nothing on Gitea/Forgejo. Returns the forge's id.
+	 */
+	async previewDeployment(orgId: string, url: string, input: Omit<GitDeploymentInput, 'production'>): Promise<string | null> {
+		if (parseGithubRepoUrl(url)) {
+			const id = await this.ctx.githubApp.deployment(orgId, url, {
+				sha: input.sha,
+				environment: input.environment,
+				production: false,
+				autoInactive: true,
+				description: input.description,
+				environmentUrl: input.environmentUrl,
+				logUrl: input.logUrl,
+				state: 'success',
+			});
+			return id === null ? null : String(id);
+		}
+		return this.ctx.forges.deployment(orgId, url, { sha: input.sha, ref: input.ref, environment: input.environment, environmentUrl: input.environmentUrl, production: false });
+	}
+
+	/** Mark a preview deployment inactive when its pull request closes (GitHub only). Never throws. */
+	async previewDeploymentInactive(orgId: string, url: string, deploymentId: string, description: string): Promise<void> {
+		if (!parseGithubRepoUrl(url) || !/^\d+$/.test(deploymentId)) return;
+		await this.ctx.githubApp.deploymentInactive(orgId, url, Number(deploymentId), description);
+	}
+
+	/** Create or edit the one preview comment on a pull/merge request (D403). Never throws. */
+	async pullRequestComment(orgId: string, url: string, number: number, body: string, commentId: string | null): Promise<string | null> {
+		if (parseGithubRepoUrl(url)) return this.ctx.githubApp.pullRequestComment(orgId, url, number, body, commentId);
+		return this.ctx.forges.pullRequestComment(orgId, url, number, body, commentId);
+	}
+
+	/** A pull/merge request's changed paths, or null when unknown (D404). Never throws. */
+	async pullRequestFiles(orgId: string, url: string, number: number): Promise<string[] | null> {
+		if (parseGithubRepoUrl(url)) return this.ctx.githubApp.pullRequestFiles(orgId, url, number);
+		return this.ctx.forges.pullRequestFiles(orgId, url, number);
+	}
+
 	/** Create the forge webhook for a repository a git source or pipeline uses (D174). Fire and forget. */
 	ensureWebhook(orgId: string, url: string): void {
 		if (parseGithubRepoUrl(url)) return;

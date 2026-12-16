@@ -2061,6 +2061,8 @@ export const builds = sqliteTable(
 		claimedAt: integer('claimed_at'),
 		startedAt: integer('started_at'),
 		finishedAt: integer('finished_at'),
+		/** Set when the build deploys into a pull request preview (D400). */
+		previewId: text('preview_id'),
 	},
 	(t) => [
 		index('builds_project_idx').on(t.projectId),
@@ -4330,5 +4332,66 @@ export const aiUploadRuns = sqliteTable(
 	(t) => [
 		uniqueIndex('ai_upload_runs_dedupe_idx').on(t.ruleId, t.objectKey, t.etag),
 		index('ai_upload_runs_org_idx').on(t.orgId, t.createdAt),
+	],
+);
+
+/** "Preview pull requests" per project (D400). No row means off. */
+export const previewSettings = sqliteTable(
+	'preview_settings',
+	{
+		projectId: text('project_id').primaryKey(),
+		orgId: text('org_id').notNull(),
+		enabled: integer('enabled', { mode: 'boolean' }).notNull().default(false),
+		watchPathsJson: text('watch_paths_json').notNull().default('[]'),
+		allowBots: integer('allow_bots', { mode: 'boolean' }).notNull().default(false),
+		allowForks: integer('allow_forks', { mode: 'boolean' }).notNull().default(false),
+		branchDatabases: integer('branch_databases', { mode: 'boolean' }).notNull().default(false),
+		maxBranchDatabases: integer('max_branch_databases').notNull().default(3),
+		idleStopSeconds: integer('idle_stop_seconds').notNull().default(900),
+		updatedBy: text('updated_by'),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [index('preview_settings_org_idx').on(t.orgId)],
+);
+
+/** One pull request (or merge request) a project previews (D400–D409). */
+export const pullRequestPreviews = sqliteTable(
+	'pull_request_previews',
+	{
+		id: text('id').primaryKey(),
+		orgId: text('org_id').notNull(),
+		projectId: text('project_id').notNull(),
+		provider: text('provider', { enum: ['github', 'gitlab', 'gitea', 'forgejo'] }).notNull(),
+		repoUrl: text('repo_url').notNull(),
+		fullName: text('full_name'),
+		number: integer('number').notNull(),
+		title: text('title'),
+		pullRequestUrl: text('pull_request_url'),
+		headRef: text('head_ref'),
+		baseRef: text('base_ref'),
+		headSha: text('head_sha').notNull(),
+		author: text('author'),
+		trusted: integer('trusted', { mode: 'boolean' }).notNull().default(false),
+		strategy: text('strategy', { enum: ['environment', 'app', 'unsupported'] }).notNull(),
+		state: text('state', { enum: ['queued', 'building', 'ready', 'failed', 'skipped', 'refused', 'closed'] })
+			.notNull()
+			.default('queued'),
+		message: text('message'),
+		environmentId: text('environment_id'),
+		previewProjectId: text('preview_project_id'),
+		databaseIdsJson: text('database_ids_json').notNull().default('[]'),
+		buildId: text('build_id'),
+		deploymentId: text('deployment_id'),
+		previewUrl: text('preview_url'),
+		commentId: text('comment_id'),
+		forgeDeploymentId: text('forge_deployment_id'),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+		closedAt: integer('closed_at'),
+	},
+	(t) => [
+		uniqueIndex('pull_request_previews_number_idx').on(t.projectId, t.number),
+		index('pull_request_previews_org_idx').on(t.orgId, t.state),
+		index('pull_request_previews_app_idx').on(t.previewProjectId),
 	],
 );
