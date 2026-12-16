@@ -57,6 +57,16 @@ export class CaddyAdmin {
 		return response;
 	}
 
+	/**
+	 * Requests Caddy is proxying right now, per upstream address (`GET /reverse_proxy/upstreams`).
+	 * A WebSocket counts for as long as it is open, so the idle sweep can tell a quiet app from one
+	 * holding live connections (D476).
+	 */
+	async upstreamRequests(signal?: AbortSignal): Promise<Map<string, number>> {
+		const response = await this.request('GET', '/reverse_proxy/upstreams', undefined, signal, HEALTH_TIMEOUT_MS);
+		return parseUpstreamRequests(await response.json().catch(() => null));
+	}
+
 	/** GET /config/ — used as the liveness probe before every heartbeat. */
 	async health(signal?: AbortSignal): Promise<void> {
 		const response = await this.request('GET', '/config/', undefined, signal, HEALTH_TIMEOUT_MS);
@@ -96,4 +106,17 @@ export class CaddyAdmin {
 		const response = await this.request('GET', '/config/', undefined, signal, HEALTH_TIMEOUT_MS);
 		return response.json();
 	}
+}
+
+/** `[{ address, num_requests }]` → address → in-flight requests; anything malformed is skipped. */
+export function parseUpstreamRequests(body: unknown): Map<string, number> {
+	const out = new Map<string, number>();
+	if (!Array.isArray(body)) return out;
+	for (const row of body) {
+		if (typeof row !== 'object' || row === null) continue;
+		const { address, num_requests: count } = row as { address?: unknown; num_requests?: unknown };
+		if (typeof address !== 'string' || typeof count !== 'number' || !Number.isFinite(count)) continue;
+		out.set(address, (out.get(address) ?? 0) + Math.max(0, count));
+	}
+	return out;
 }

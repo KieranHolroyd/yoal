@@ -673,6 +673,8 @@ class AgentRuntime {
 			statePath: join(config.dataDir, 'function-cron-state.json'),
 			// Without the access log there is no request signal; never idle-stop a serving host.
 			activityEnabled: Boolean(config.caddyAccessLog),
+			// Open requests and WebSockets keep a host up (D476).
+			inFlight: (signal) => this.caddy.upstreamRequests(signal),
 			log,
 		});
 		this.kubernetes = new KubernetesSync({
