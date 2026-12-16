@@ -1158,7 +1158,7 @@ export function tagValue(xml: string, tag: string): string | null {
 }
 
 export function unescapeXml(value: string): string {
-	return value.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/g, (_, entity: string) => {
+	return value.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/g, (reference: string, entity: string) => {
 		switch (entity) {
 			case 'amp':
 				return '&';
@@ -1172,7 +1172,9 @@ export function unescapeXml(value: string): string {
 				return "'";
 			default: {
 				const code = entity.startsWith('#x') ? Number.parseInt(entity.slice(2), 16) : Number.parseInt(entity.slice(1), 10);
-				return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+				// String.fromCodePoint throws RangeError above U+10FFFF; keep such references verbatim.
+				if (!Number.isFinite(code)) return '';
+				return code <= 0x10ffff ? String.fromCodePoint(code) : reference;
 			}
 		}
 	});
