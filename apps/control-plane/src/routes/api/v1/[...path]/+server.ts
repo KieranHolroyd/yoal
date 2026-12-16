@@ -502,7 +502,8 @@ const api: RequestHandler = async (event) => {
 			if (segments.length === 1 && method === 'GET') return { nodes: core.nodes.list(principal) };
 			if (segments.length === 2 && segments[1] === 'join-token' && method === 'POST') {
 				// `roles`: the roles a join with this token may request (HA Wave 5); none by default.
-				const body = (await request.json().catch(() => ({}))) as { name?: string; roles?: unknown };
+				// `?? {}`: a valid JSON `null` body parses without throwing, so `.catch` alone does not cover it.
+				const body = ((await request.json().catch(() => null)) ?? {}) as { name?: string; roles?: unknown };
 				if (body.roles !== undefined && !(Array.isArray(body.roles) && body.roles.every((role) => typeof role === 'string')))
 					return validationError('roles must be an array of role names.');
 				return json(core.nodes.createJoinToken(principal, body.name, { roles: body.roles as NodeRole[] | undefined }), 201);
@@ -548,7 +549,7 @@ const api: RequestHandler = async (event) => {
 			if (segments[2] === 'edge' && method === 'POST') return core.nodes.setEdge(principal, nodeId);
 			if (segments[2] === 'overlay' && method === 'POST') {
 				// Move a host-networked node onto the managed overlay (docs/CLUSTERING.md §4.1, C1).
-				const body = (await request.json().catch(() => ({}))) as { endpoint?: string | null };
+				const body = ((await request.json().catch(() => null)) ?? {}) as { endpoint?: string | null };
 				return core.nodes.adoptOverlay(principal, nodeId, { endpoint: body.endpoint ?? null });
 			}
 			return notFound();
