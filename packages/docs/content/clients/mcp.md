@@ -212,7 +212,7 @@ You don't need to name tools. Ask in plain language and the agent picks them. Th
 
 ## Tool catalogue
 
-There are 279 tools. The permission column lists every scope a call checks, and a note in parentheses says when a second one applies. Tools that ask you to confirm are marked as such. Some tools appear only while their feature is on: AI, Email, Jobs, Cron, point-in-time recovery, Blueprints, the container console and Kubernetes are on by default, and SLOs are off by default (see [configuration](/self-hosting/configuration)).
+There are 281 tools. The permission column lists every scope a call checks, and a note in parentheses says when a second one applies. Tools that ask you to confirm are marked as such. Some tools appear only while their feature is on: AI, Email, Jobs, Cron, point-in-time recovery, Blueprints, the container console and Kubernetes are on by default, and SLOs are off by default (see [configuration](/self-hosting/configuration)).
 
 ### Documentation
 
@@ -269,6 +269,7 @@ See [Pipelines](/deploying/pipelines). There are no tools for pipeline secrets, 
 | `deploy_from_git` | `deploy_from_github` for any provider; pass `connectionId` for a GitLab, Gitea or Forgejo repository | `project:create`, `build:create` |
 | `list_pipeline_runs` | List a repository's runs, newest first, with status and conclusion | `build:read` |
 | `get_pipeline_run` | Show a run's jobs and steps, plus the last 200 log lines of the first failed job | `build:read` |
+| `check_workflows` | Parse a repository's workflows at a ref, or one pasted file, and report parse errors and every `uses:` step as built-in, local, remote or invalid. Runs nothing | `build:read` |
 | `dispatch_workflow` | Start a workflow from `.yoal/workflows` (`workflow`) or inline YAML (`workflow_text`, always untrusted: no secrets, environments or deploys). The dashboard assistant asks to confirm | `build:create` |
 | `rerun_pipeline_run` | Re-run a completed run, or only its failed jobs. The dashboard assistant asks to confirm | `build:create` |
 | `cancel_pipeline_run` | Cancel a queued or running run | `build:cancel` |
@@ -301,6 +302,7 @@ See [Pipelines](/deploying/pipelines). There are no tools for pipeline secrets, 
 | `restart_container` | Restart every replica from the same image and configuration | `project:update` |
 | `list_images` | List the org's repositories in the platform registry, with the last tag, digest, size and deploy-on-push target | `image:pull` |
 | `image_tags` | List one repository's tags with their digests. Deployment pins are hidden | `image:pull` |
+| `preview_image_retention` | Dry run of registry retention for one repository: each tag, whether the next prune deletes it and why, and the bytes freed. Deletes nothing | `image:pull` |
 
 There is no shell or command tool for containers. An agent reads untrusted text (logs, file contents), so running commands inside production stays with people: the dashboard's Shell section and `yoal shell`.
 

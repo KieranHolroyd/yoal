@@ -42,4 +42,21 @@ export function registerImageTools({ tool, principal }: McpToolContext): void {
 		},
 		async ({ repository }) => run(async () => ({ repository, tags: await core.registry.tags(principal, repository) })),
 	);
+
+	tool(
+		'preview_image_retention',
+		{
+			title: 'Preview image retention',
+			description:
+				'Dry run of registry retention for one repository (D395, D396): every tag with whether the next prune would delete it and why ' +
+				'(protected, newest, a keep rule, deployed, used by a workload, or older than keepDays), the policy in force and how many bytes would be freed. ' +
+				'Deletes nothing. Changing the policy is a dashboard, REST and CLI action.',
+			inputSchema: z.object({
+				repository: z.string().min(3).max(255).describe('Repository as listed by list_images, e.g. acme/api'),
+			}),
+			annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+			scopeChallenge: requires('image:pull'),
+		},
+		async ({ repository }) => run(() => core.registry.retentionPreview(principal, repository)),
+	);
 }

@@ -374,6 +374,27 @@ export function pipelineTools(principal: Principal): PipelineToolSpec[] {
 			},
 		},
 		{
+			name: 'check_workflows',
+			config: {
+				title: 'Check workflows',
+				description:
+					'Check a repository\'s workflows without running them (D394): parse every file in .yoal/workflows at `ref` (default: the default ' +
+					'branch), or one pasted `workflow_text`, and report parse errors and every `uses:` step as built-in, local, remote or invalid. ' +
+					'Yoal\'s own hidden image-build workflows are included. Runs nothing. Use it before dispatch_workflow or a commit.',
+				inputSchema: z.object({
+					repo,
+					ref: z.string().min(1).max(255).optional().describe('Branch, tag or sha (default: the default branch)'),
+					workflow_text: z.string().min(1).max(512_000).optional().describe('One workflow file to check instead of the repository\'s'),
+				}),
+				annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+			},
+			permissions: ['build:read'],
+			handler: async (args) => {
+				const { repo: name, ref, workflow_text } = args as { repo: string; ref?: string; workflow_text?: string };
+				return core.pipelines.checkWorkflows(principal, name, { ref: ref ?? null, text: workflow_text ?? null });
+			},
+		},
+		{
 			name: 'dispatch_workflow',
 			config: {
 				title: 'Dispatch workflow',
