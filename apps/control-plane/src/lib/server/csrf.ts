@@ -19,6 +19,8 @@ const COOKIELESS_ENDPOINTS = new Set([
 	'/api/auth/oauth2/revoke',
 	'/api/auth/oauth2/introspect',
 	'/api/v1/cli/token',
+	// RFC 8693 token exchange (docs/IAM.md §7.3): the subject token is the credential, for CI/workloads.
+	'/api/iam/token',
 	'/api/domains/ask',
 	// W15 external prober: authenticated by its registration token, never a cookie.
 	'/api/v1/ha/prober/report',

@@ -29,6 +29,8 @@ describe('checkCsrf', () => {
 
 	test('edge service-token touch accepts the agent POST with no Origin', () => {
 		expect(checkCsrf(...req('POST', '/api/v1/access/service-tokens/touch'), ORIGIN).ok).toBe(true);
+	test('STS token exchange accepts non-browser callers without Origin', () => {
+		expect(checkCsrf(...req('POST', '/api/iam/token'), ORIGIN).ok).toBe(true);
 	});
 
 	test('allowlist is exact, not a prefix', () => {
