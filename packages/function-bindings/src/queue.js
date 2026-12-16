@@ -139,7 +139,7 @@ function brokerError(error) {
 	if (error instanceof QueueHttpError) return error;
 	const message = error?.message ?? String(error);
 	// JetStream refuses with "insufficient resources" / "maximum bytes exceeded" when the store is full.
-	if (error?.code === 'jetstream' && /resources|maximum (bytes|messages)|store/i.test(message))
+	if (error?.code === 'jetstream' && /resources|maximum (bytes|messages)/i.test(message))
 		return new QueueHttpError(429, `queue is full: ${message}`);
 	if (error?.code === 'jetstream' && /message size/i.test(message)) return new QueueHttpError(413, message);
 	return new QueueHttpError(503, `the queue broker is unavailable: ${message}`);
