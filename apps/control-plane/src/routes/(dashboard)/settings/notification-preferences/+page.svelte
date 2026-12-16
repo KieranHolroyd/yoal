@@ -3,6 +3,7 @@
 	import MailIcon from '@lucide/svelte/icons/mail';
 	import MonitorIcon from '@lucide/svelte/icons/monitor';
 	import MoonIcon from '@lucide/svelte/icons/moon';
+	import NewspaperIcon from '@lucide/svelte/icons/newspaper';
 	import SmartphoneIcon from '@lucide/svelte/icons/smartphone';
 	import {
 		notificationTopicGroups,
@@ -15,6 +16,7 @@
 	} from '@yoal/contracts';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { inbox } from '#lib/inbox/store.svelte.js';
 	import { toast } from '#lib/inbox/toast.js';
@@ -65,6 +67,29 @@
 	]);
 	const topics = notificationTopics as readonly NotificationTopicInfo[];
 
+	// Time zones for quiet hours and the digest (D437); the server refuses unknown ones.
+	const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+	const supportedZones =
+		(Intl as unknown as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.(
+			'timeZone'
+		) ?? [];
+	const zones = $derived.by(() => {
+		const list = ['UTC', ...supportedZones.filter((zone) => zone !== 'UTC')];
+		for (const zone of [browserZone, prefs.quietHours?.timezone, prefs.digest?.timezone])
+			if (zone && !list.includes(zone)) list.push(zone);
+		return list;
+	});
+	const hours = Array.from({ length: 24 }, (_, hour) => hour);
+	const digestAvailable = $derived(data.channels.email && data.hasEmail);
+	const digestTopics = $derived(
+		topics.filter(
+			(topic) =>
+				topicChannelEnabled(prefs, topic.id, 'inApp') &&
+				!topicChannelEnabled(prefs, topic.id, 'push') &&
+				!topicChannelEnabled(prefs, topic.id, 'email')
+		).length
+	);
+
 	async function save(message = 'Saved') {
 		saving = true;
 		try {
@@ -100,11 +125,27 @@
 					enabled: true,
 					start: prefs.quietHours?.start ?? '22:00',
 					end: prefs.quietHours?.end ?? '07:00',
-					timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
+					timezone: prefs.quietHours?.timezone ?? browserZone
 				}
 			: prefs.quietHours
 				? { ...prefs.quietHours, enabled: false }
 				: null;
+		void save();
+	}
+
+	function setQuietZone(zone: string) {
+		if (!prefs.quietHours) return;
+		prefs.quietHours = { ...prefs.quietHours, timezone: zone };
+		void save();
+	}
+
+	function setDigest(change: Partial<NonNullable<NotificationPreferences['digest']>>) {
+		prefs.digest = {
+			enabled: prefs.digest?.enabled ?? false,
+			hour: prefs.digest?.hour ?? 8,
+			timezone: prefs.digest?.timezone ?? prefs.quietHours?.timezone ?? browserZone,
+			...change
+		};
 		void save();
 	}
 
@@ -237,7 +278,8 @@
 					<span>
 						<span class="block text-sm font-medium">Hold push and email</span>
 						<span class="block text-xs text-muted-foreground"
-							>They still land in the bell. Critical notifications always go through.</span
+							>Push is skipped and email waits, then goes as one message when they end. Everything
+							still lands in the bell, and critical notifications always go through.</span
 						>
 					</span>
 					<Switch checked={prefs.quietHours?.enabled ?? false} onCheckedChange={setQuiet} />
@@ -262,7 +304,71 @@
 								onchange={() => save()}
 							/>
 						</label>
-						<span class="pb-1.5 text-xs text-muted-foreground">{prefs.quietHours.timezone}</span>
+						<label class="space-y-1">
+							<span class="block text-xs text-muted-foreground">Time zone</span>
+							<NativeSelect.Root
+								class="h-8 w-56"
+								value={prefs.quietHours.timezone}
+								onchange={(event) => setQuietZone((event.currentTarget as HTMLSelectElement).value)}
+							>
+								{#each zones as zone (zone)}
+									<NativeSelect.Option value={zone}>{zone}</NativeSelect.Option>
+								{/each}
+							</NativeSelect.Root>
+						</label>
+					</div>
+				{/if}
+			</div>
+		</Panel>
+
+		<Panel title="Daily digest" icon={NewspaperIcon}>
+			<div class="space-y-4">
+				<label class="flex items-start justify-between gap-4">
+					<span>
+						<span class="block text-sm font-medium">Email me a daily digest</span>
+						<span class="block text-xs text-muted-foreground"
+							>{#if digestAvailable}One email a day listing what is still unread from topics you get
+								neither by push nor email ({digestTopics} of {topics.length} topics now). Nothing to list,
+								no email.{:else if data.hasEmail}Email is not set up on this install.{:else}Your
+								account has no email address.{/if}</span
+						>
+					</span>
+					<Switch
+						checked={digestAvailable && (prefs.digest?.enabled ?? false)}
+						disabled={!digestAvailable}
+						onCheckedChange={(on) => setDigest({ enabled: on })}
+					/>
+				</label>
+				{#if digestAvailable && prefs.digest?.enabled}
+					<div class="flex flex-wrap items-end gap-3 text-sm">
+						<label class="space-y-1">
+							<span class="block text-xs text-muted-foreground">At</span>
+							<NativeSelect.Root
+								class="h-8 w-28"
+								value={String(prefs.digest.hour)}
+								onchange={(event) =>
+									setDigest({ hour: Number((event.currentTarget as HTMLSelectElement).value) })}
+							>
+								{#each hours as hour (hour)}
+									<NativeSelect.Option value={String(hour)}
+										>{String(hour).padStart(2, '0')}:00</NativeSelect.Option
+									>
+								{/each}
+							</NativeSelect.Root>
+						</label>
+						<label class="space-y-1">
+							<span class="block text-xs text-muted-foreground">Time zone</span>
+							<NativeSelect.Root
+								class="h-8 w-56"
+								value={prefs.digest.timezone}
+								onchange={(event) =>
+									setDigest({ timezone: (event.currentTarget as HTMLSelectElement).value })}
+							>
+								{#each zones as zone (zone)}
+									<NativeSelect.Option value={zone}>{zone}</NativeSelect.Option>
+								{/each}
+							</NativeSelect.Root>
+						</label>
 					</div>
 				{/if}
 			</div>

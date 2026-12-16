@@ -199,6 +199,20 @@ notifications" shows a system notification from an open dashboard tab when it is
 background. Channels the install cannot deliver (no VAPID keys, no mail route, no email on the
 account) are shown disabled.
 
+**Quiet hours and the daily digest (D437).** Quiet hours are two `HH:MM` times in an IANA time zone
+the person picks (default: the browser's); the server refuses unknown zones. Inside them push is
+skipped and email is *held*: each held notification is queued in `notification_digest_queue`
+(reason `quiet`), and the first maintenance tick after the quiet hours end sends one email listing
+the held items that are still unread and not archived. Critical severity is never held. The
+optional **daily digest** (`digest: { enabled, hour, timezone }` in the preferences) collects
+notifications whose topic reaches the person in the bell but by neither push nor email
+(`topicInDigest`): they are queued with reason `digest`, and at the first tick on or after `hour`
+local time (once per local date, tracked in `notification_digest_state`) one email lists the still
+unread ones. An empty digest sends nothing. Both use the platform mail path (D238) through the
+same `InboxDelivery.email` hook as live email; a person without an email address gets neither, and
+turning the digest off drops what was queued for it. Queued rows older than 7 days, or whose
+notification is gone, are swept. Lists stop at 50 lines.
+
 ### 3.5 Who publishes
 
 - `EventService` emitters, the existing seam every domain event already passes through: production
@@ -294,6 +308,7 @@ the page's data once it ends; the person who asked is notified even if they left
   activities fail after 6 hours.
 - Notifications and their receipts: 30 days.
 - Notice dismissals: until the notice's version changes.
+- Held quiet-hours email and digest entries (D437): until sent, or 7 days.
 - The maintenance sweep runs both.
 
 An org purge deletes its activities and notifications (and their followers and receipts) with the

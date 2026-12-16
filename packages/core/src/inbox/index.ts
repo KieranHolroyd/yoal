@@ -8,7 +8,7 @@ import { NotificationService } from './notifications.ts';
 export { ActivityService, type ActivityBroadcast, type ActivitySourceHandler } from './activities.ts';
 export { InboxBus, type InboxBusEvent, type InboxBusMessage } from './bus.ts';
 export { NoticeService, type NoticeProvider } from './notices.ts';
-export { NotificationService, inQuietHours, safeHref, type InboxDelivery } from './notifications.ts';
+export { NotificationService, inQuietHours, localClock, safeHref, type InboxDelivery } from './notifications.ts';
 
 /**
  * The notification centre's facade (docs/NOTIFICATIONS.md). `ctx.inbox.activities`,

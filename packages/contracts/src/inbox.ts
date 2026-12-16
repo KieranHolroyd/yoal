@@ -370,6 +370,18 @@ export const notificationPreferencesSchema = z.object({
 		})
 		.nullable()
 		.default(null),
+	/**
+	 * A daily email, at `hour` local time, of what reached you only in the bell: topics with both push
+	 * and email off, and still unread (D437). Off when null or missing.
+	 */
+	digest: z
+		.object({
+			enabled: z.boolean(),
+			hour: z.number().int().min(0).max(23),
+			timezone: z.string().max(64),
+		})
+		.nullable()
+		.optional(),
 	/** Show a desktop notification from an open dashboard tab when it is in the background. */
 	desktop: z.boolean().default(true),
 	/** Follow every activity you start (default) so you hear when it ends. */
@@ -383,6 +395,16 @@ export const defaultNotificationPreferences: NotificationPreferences = {
 	desktop: true,
 	followOwn: true,
 };
+
+/** Does this topic go into a person's daily digest? Only when it reaches them nowhere live (D437). */
+export function topicInDigest(preferences: NotificationPreferences, topic: string): boolean {
+	if (!preferences.digest?.enabled) return false;
+	return (
+		topicChannelEnabled(preferences, topic, 'inApp') &&
+		!topicChannelEnabled(preferences, topic, 'push') &&
+		!topicChannelEnabled(preferences, topic, 'email')
+	);
+}
 
 /** Resolve whether one topic reaches one channel for a person. */
 export function topicChannelEnabled(

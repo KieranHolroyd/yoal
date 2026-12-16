@@ -142,6 +142,8 @@ export class MaintenanceService {
 		this.ctx.events.sweep();
 		// The notification centre: fail activities whose source went quiet, apply retention (docs/NOTIFICATIONS.md §7).
 		this.ctx.inbox?.sweep();
+		// Held quiet-hours email and daily digests (D437).
+		await this.ctx.inbox?.notifications.digestTick().catch((error: unknown) => console.error('[maintenance] notification digests:', error));
 		// Queue and function tools: fail tasks no node ran, drop results after an hour (D124).
 		this.ctx.nodeTasks.sweep();
 		// Jobs (plan 09): fire due crons (the control plane also ticks every 10 s), then fail runs no

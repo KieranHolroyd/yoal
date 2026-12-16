@@ -429,7 +429,7 @@ preferences. Not exposed over MCP.
 | GET | `/notifications` | addressed to the caller | `?filter=inbox\|unread\|archived\|all&topic&severity&before&limit` → `{ notifications, unread, next }` |
 | POST | `/notifications/read`, `/unread`, `/archive`, `/unarchive` | same | `{ ids }` (≤500) or `{ all: true }` → `{ unread }` |
 | POST | `/notifications/snooze` | same | `{ ids (≤100), until (ISO, ≤30 days) }` → `{ unread }` |
-| GET, PUT | `/notifications/preferences` | own | `{ topics: { <topic>: { inApp?, push?, email? } }, quietHours: { enabled, start, end, timezone } \| null, desktop, followOwn }`; required topics keep `inApp` → `{ preferences }` |
+| GET, PUT | `/notifications/preferences` | own | `{ topics: { <topic>: { inApp?, push?, email? } }, quietHours: { enabled, start, end, timezone } \| null, digest?: { enabled, hour, timezone } \| null, desktop, followOwn }`; required topics keep `inApp`; unknown time zones are refused (D437) → `{ preferences }` |
 | POST | `/notices/:id` | own | `{ version }` hides a dismissible notice until its version changes → `{ ok: true }`; a non-dismissible one → 409 |
 | DELETE | `/notices/:id` | own | shows a hidden notice again → `{ ok: true }` |
 
