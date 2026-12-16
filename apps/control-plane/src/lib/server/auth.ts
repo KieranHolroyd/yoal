@@ -614,6 +614,14 @@ export const auth = betterAuth({
 				// A reduced role ends the member's sessions in this org (D484); any role change clears
 				// their step-up window (STEP-UP.md §3).
 				afterUpdateMemberRole: async ({ organization, user, previousRole, member }) => {
+					// The engine authorises from iam bindings, not `member.role`: re-mirror the built-in
+					// binding for any path that changes the role (the dashboard action also syncs; this
+					// covers a direct POST to /api/auth/organization/update-member-role).
+					try {
+						core.ctx.iam.syncMemberRole(organization.id, user.id);
+					} catch (error) {
+						console.error('[auth] could not re-mirror the member role binding:', error);
+					}
 					try {
 						clearStepUpForUser(user.id);
 						if (isRoleReduction(previousRole, member.role)) {
