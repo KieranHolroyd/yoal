@@ -11,6 +11,7 @@ import {
 	type KubernetesClusterView,
 	type KubernetesTier
 } from '@yoal/contracts';
+import { KubernetesPlacementError } from '@yoal/core';
 import { core } from '#lib/server/core.js';
 import { features } from '#lib/server/config.js';
 import { failStatus, formString, toFormFailure } from '../_lib/errors.js';
@@ -120,6 +121,9 @@ export const actions: Actions = {
 		try {
 			created = core.kubernetes.create(principal, parsed.data);
 		} catch (error) {
+			// A placement refusal lists every node and why (D470); the headline stays short.
+			if (error instanceof KubernetesPlacementError)
+				return fail(failStatus(error), { ...toFormFailure(error), message: error.headline, refusals: error.refusals, values });
 			return fail(failStatus(error), { ...toFormFailure(error), values });
 		}
 		redirect(303, `/kubernetes/${created.name}?created=1`);

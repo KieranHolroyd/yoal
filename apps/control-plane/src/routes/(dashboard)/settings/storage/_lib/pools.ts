@@ -1,6 +1,7 @@
 import type {
 	PoolBenchView,
 	PoolMemberRole,
+	PoolMemberView,
 	PoolNetwork,
 	PoolOverview,
 	PoolReplicationMode,
@@ -140,4 +141,82 @@ export function memberHints(rows: MemberDraft[], candidates: Candidate[]): strin
 			'A pool on two nodes should have a witness. Without one, losing either node stops writes, because neither can win the lease alone.'
 		);
 	return hints;
+}
+
+// ------------------------------------------------------------------ pool health (D478)
+
+export type PoolHealthState = 'healthy' | 'degraded' | 'rebuilding' | 'draining';
+
+export interface PoolHealthReason {
+	/** The member the reason is about; the header links to it. */
+	nodeId: string;
+	nodeName: string;
+	state: Exclude<PoolHealthState, 'healthy'>;
+	text: string;
+}
+
+export interface PoolHealth {
+	state: PoolHealthState;
+	reasons: PoolHealthReason[];
+}
+
+/** The DOM id of a member row, so a health reason can link to it. */
+export function poolMemberAnchor(poolId: string, nodeId: string): string {
+	return `pool-${poolId}-member-${nodeId}`;
+}
+
+export const poolHealthBadge: Record<PoolHealthState, { label: string; tone: 'success' | 'warning' | 'info' | 'neutral' }> = {
+	healthy: { label: 'Healthy', tone: 'success' },
+	degraded: { label: 'Degraded', tone: 'warning' },
+	rebuilding: { label: 'Rebuilding', tone: 'info' },
+	draining: { label: 'Draining', tone: 'neutral' }
+};
+
+const healthRank: Record<PoolHealthState, number> = { healthy: 0, draining: 1, rebuilding: 2, degraded: 3 };
+
+/**
+ * One line for the whole pool, from what each member last reported: degraded (a member silent,
+ * failed, fenced, or a sync replica demoted) outranks rebuilding (a replica resyncing from the
+ * primary), which outranks draining (a disk leaving). Every reason names its member.
+ */
+export function poolHealth(
+	members: Array<Pick<PoolMemberView, 'nodeId' | 'nodeName' | 'role' | 'disks' | 'status' | 'statusAt'>>,
+	nodeName: (id: string) => string,
+	now: number = Date.now()
+): PoolHealth {
+	const reasons: PoolHealthReason[] = [];
+	const add = (member: { nodeId: string; nodeName: string }, state: PoolHealthReason['state'], text: string) =>
+		reasons.push({ nodeId: member.nodeId, nodeName: member.nodeName, state, text });
+	for (const member of members) {
+		const status = member.status;
+		const silent = member.statusAt === null || now - new Date(member.statusAt).getTime() > STALE_MS;
+		if (!status) add(member, 'degraded', 'has not reported yet');
+		else if (silent) add(member, 'degraded', 'has not reported for over 2 minutes');
+		else if (status.state !== 'running') add(member, 'degraded', `daemon is ${status.state}${status.error ? `: ${status.error}` : ''}`);
+		else if (status.role === 'fenced') add(member, 'degraded', 'is fenced and refuses writes');
+		if (status && !silent) {
+			for (const id of status.degraded)
+				add(
+					members.find((other) => other.nodeId === id) ?? { nodeId: id, nodeName: nodeName(id) },
+					'degraded',
+					'fell behind and replicates asynchronously'
+				);
+			if (status.resync) {
+				const left =
+					status.resync.entriesRemaining !== null
+						? `, ${status.resync.entriesRemaining.toLocaleString('en-GB')} entries left`
+						: '';
+				add(member, 'rebuilding', `is rebuilding from the primary${left}`);
+			}
+		}
+		const draining = member.disks.filter((disk) => disk.draining && !disk.drain?.done);
+		if (draining.length > 0)
+			add(member, 'draining', `is draining ${draining.map((disk) => disk.name).join(', ')}`);
+	}
+	const state = reasons.reduce<PoolHealthState>(
+		(worst, reason) => (healthRank[reason.state] > healthRank[worst] ? reason.state : worst),
+		'healthy'
+	);
+	reasons.sort((a, b) => healthRank[b.state] - healthRank[a.state]);
+	return { state, reasons };
 }

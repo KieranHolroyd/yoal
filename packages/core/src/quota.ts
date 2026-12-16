@@ -237,13 +237,14 @@ export class QuotaService {
 		const quota = this.effective(orgId, projectId);
 		const countRows = this.databaseRows(orgId, this.metricScope(orgId, projectId, 'databases'));
 		const storageRows = this.databaseRows(orgId, this.metricScope(orgId, projectId, 'databaseStorageBytes'));
-		this.assertLimit('Databases', 'databases', countRows.length + 1, quota.databases, 'count');
+		this.assertLimit('Databases', 'databases', countRows.length + 1, quota.databases, 'count', 1);
 		this.assertLimit(
 			'Database storage',
 			'databaseStorageBytes',
 			this.reservedDatabaseBytes(storageRows) + storageMb * MB,
 			quota.databaseStorageBytes,
 			'bytes',
+			storageMb * MB,
 		);
 		this.assertCanAdmitMemory(orgId, projectId, memoryMb);
 	}
@@ -259,8 +260,9 @@ export class QuotaService {
 		const quota = this.effective(orgId, projectId);
 		if (next.storageMb !== undefined && next.storageMb > current.storageMb) {
 			const rows = this.databaseRows(orgId, this.metricScope(orgId, projectId, 'databaseStorageBytes'));
-			const used = this.reservedDatabaseBytes(rows) + (next.storageMb - current.storageMb) * MB;
-			this.assertLimit('Database storage', 'databaseStorageBytes', used, quota.databaseStorageBytes, 'bytes');
+			const growth = (next.storageMb - current.storageMb) * MB;
+			const used = this.reservedDatabaseBytes(rows) + growth;
+			this.assertLimit('Database storage', 'databaseStorageBytes', used, quota.databaseStorageBytes, 'bytes', growth);
 		}
 		if (next.memoryMb !== undefined && next.memoryMb > current.memoryMb)
 			this.assertCanAdmitMemory(orgId, projectId, next.memoryMb - current.memoryMb);
@@ -278,13 +280,14 @@ export class QuotaService {
 		const quota = this.effective(orgId, projectId);
 		const countRows = this.storageRows(orgId, this.metricScope(orgId, projectId, 'storageInstances'));
 		const storageRows = this.storageRows(orgId, this.metricScope(orgId, projectId, 'storageBytes'));
-		this.assertLimit('Object storage instances', 'storageInstances', countRows.length + 1, quota.storageInstances, 'count');
+		this.assertLimit('Object storage instances', 'storageInstances', countRows.length + 1, quota.storageInstances, 'count', 1);
 		this.assertLimit(
 			'Object storage',
 			'storageBytes',
 			this.reservedStorageBytes(storageRows) + storageMb * MB,
 			quota.storageBytes,
 			'bytes',
+			storageMb * MB,
 		);
 		this.assertCanAdmitMemory(orgId, projectId, memoryMb);
 	}
@@ -299,8 +302,9 @@ export class QuotaService {
 		const quota = this.effective(orgId, projectId);
 		if (next.storageMb !== undefined && next.storageMb > current.storageMb) {
 			const rows = this.storageRows(orgId, this.metricScope(orgId, projectId, 'storageBytes'));
-			const used = this.reservedStorageBytes(rows) + (next.storageMb - current.storageMb) * MB;
-			this.assertLimit('Object storage', 'storageBytes', used, quota.storageBytes, 'bytes');
+			const growth = (next.storageMb - current.storageMb) * MB;
+			const used = this.reservedStorageBytes(rows) + growth;
+			this.assertLimit('Object storage', 'storageBytes', used, quota.storageBytes, 'bytes', growth);
 		}
 		if (next.memoryMb !== undefined && next.memoryMb > current.memoryMb)
 			this.assertCanAdmitMemory(orgId, projectId, next.memoryMb - current.memoryMb);
@@ -319,8 +323,8 @@ export class QuotaService {
 		const byteRows = this.storageRows(orgId, this.metricScope(orgId, projectId, 'storageBytes'));
 		const objects = this.actualStorageObjects(objectRows) + additionalObjects;
 		const bytes = this.actualStorageBytes(byteRows) + additionalBytes;
-		this.assertLimit('Object count', 'storageObjects', objects, quota.storageObjects, 'count');
-		this.assertLimit('Object storage usage', 'storageBytes', bytes, quota.storageBytes, 'bytes');
+		this.assertLimit('Object count', 'storageObjects', objects, quota.storageObjects, 'count', additionalObjects);
+		this.assertLimit('Object storage usage', 'storageBytes', bytes, quota.storageBytes, 'bytes', additionalBytes);
 	}
 
 	// ---------------------------------------------------------------- volumes
@@ -334,13 +338,14 @@ export class QuotaService {
 		const quota = this.effective(orgId, projectId);
 		const countRows = this.volumeRows(orgId, this.metricScope(orgId, projectId, 'appVolumes'));
 		const byteRows = this.volumeRows(orgId, this.metricScope(orgId, projectId, 'appVolumeBytes'));
-		this.assertLimit('App volumes', 'appVolumes', countRows.length + 1, quota.appVolumes, 'count');
+		this.assertLimit('App volumes', 'appVolumes', countRows.length + 1, quota.appVolumes, 'count', 1);
 		this.assertLimit(
 			'App volume storage',
 			'appVolumeBytes',
 			reservedVolumeBytes(byteRows) + sizeMb * MB,
 			quota.appVolumeBytes,
 			'bytes',
+			sizeMb * MB,
 		);
 	}
 
@@ -355,7 +360,7 @@ export class QuotaService {
 		const quota = this.effective(orgId, projectId);
 		const rows = this.volumeRows(orgId, this.metricScope(orgId, projectId, 'appVolumeBytes'));
 		const used = reservedVolumeBytes(rows) + (nextMb - currentMb) * MB;
-		this.assertLimit('App volume storage', 'appVolumeBytes', used, quota.appVolumeBytes, 'bytes');
+		this.assertLimit('App volume storage', 'appVolumeBytes', used, quota.appVolumeBytes, 'bytes', (nextMb - currentMb) * MB);
 	}
 
 	// ---------------------------------------------------------------- jobs and previews
@@ -365,7 +370,7 @@ export class QuotaService {
 		if (!this.enforced()) return;
 		const quota = this.effective(orgId, projectId);
 		const used = this.counted('jobs', orgId, this.metricScope(orgId, projectId, 'jobs')) + 1;
-		this.assertLimit('Jobs', 'jobs', used, quota.jobs, 'count');
+		this.assertLimit('Jobs', 'jobs', used, quota.jobs, 'count', 1);
 	}
 
 	/**
@@ -377,7 +382,7 @@ export class QuotaService {
 		if (!this.enforced()) return;
 		const quota = this.effective(orgId, projectId);
 		const used = this.counted('jobRunsPerDay', orgId, this.metricScope(orgId, projectId, 'jobRunsPerDay')) + 1;
-		this.assertLimit('Job runs today', 'jobRunsPerDay', used, quota.jobRunsPerDay, 'count');
+		this.assertLimit('Job runs today', 'jobRunsPerDay', used, quota.jobRunsPerDay, 'count', 1);
 	}
 
 	/** Cron schedules (docs/CRON.md). Org-wide: a schedule belongs to no project. */
@@ -385,7 +390,7 @@ export class QuotaService {
 		if (!this.enforced()) return;
 		const quota = this.effective(orgId);
 		const used = this.counted('cronSchedules', orgId, null) + 1;
-		this.assertLimit('Cron schedules', 'cronSchedules', used, quota.cronSchedules, 'count');
+		this.assertLimit('Cron schedules', 'cronSchedules', used, quota.cronSchedules, 'count', 1);
 	}
 
 	/** One cron run in the rolling 24 hours. The dispatcher records a refused run as skipped. */
@@ -394,7 +399,7 @@ export class QuotaService {
 		if (!this.enforced()) return;
 		const quota = this.effective(orgId);
 		const used = this.counted('cronRunsPerDay', orgId, null) + 1;
-		this.assertLimit('Cron runs today', 'cronRunsPerDay', used, quota.cronRunsPerDay, 'count');
+		this.assertLimit('Cron runs today', 'cronRunsPerDay', used, quota.cronRunsPerDay, 'count', 1);
 	}
 
 	/**
@@ -408,7 +413,7 @@ export class QuotaService {
 		const used = this.previewCount(orgId, this.metricScope(orgId, projectId, 'previews')) + 1;
 		if (quota.previews < 0 || used <= quota.previews) return;
 		throw new QuotaError(
-			`Previews quota (previews) exceeded: ${used} used of ${quota.previews}. Delete or promote a preview deployment, or raise the quota.`,
+			`Previews quota (previews) exceeded: this needs 1, ${Math.max(0, quota.previews - (used - 1))} of ${quota.previews} free. Delete or promote a preview deployment, or raise the quota.`,
 		);
 	}
 
@@ -431,7 +436,7 @@ export class QuotaService {
 			: (this.ctx.sqlite
 					.query<{ n: number }, [string, number]>('SELECT COUNT(*) AS n FROM pipeline_triggers WHERE org_id = ? AND created_at >= ?')
 					.get(orgId, since)?.n ?? 0);
-		this.assertLimit('Builds today', 'buildsPerDay', (row?.count ?? 0) + pipelineTriggers + 1, quota.buildsPerDay, 'count');
+		this.assertLimit('Builds today', 'buildsPerDay', (row?.count ?? 0) + pipelineTriggers + 1, quota.buildsPerDay, 'count', 1);
 	}
 
 	/**
@@ -461,7 +466,7 @@ export class QuotaService {
 	): void {
 		if (!this.enforced()) return;
 		const quota = this.effective(orgId, projectId);
-		this.assertLimit('Egress (30 days)', 'egressBytes', usedBytes + additionalBytes, quota.egressBytes, 'bytes');
+		this.assertLimit('Egress (30 days)', 'egressBytes', usedBytes + additionalBytes, quota.egressBytes, 'bytes', additionalBytes);
 	}
 
 	/** Platform registry pushes (docs/REGISTRY.md §6.3): refused while sampled usage is at the limit. */
@@ -479,8 +484,12 @@ export class QuotaService {
 	assertCanAdmitMemory(orgId: string, projectId: string | null | undefined, additionalMb: number): void {
 		if (!this.enforced() || additionalMb <= 0) return;
 		const quota = this.effective(orgId, projectId);
-		const used = this.reservedMemoryMb(orgId, this.metricScope(orgId, projectId, 'workloadMemoryMb')) + additionalMb;
-		this.assertLimit('Workload memory', 'workloadMemoryMb', used, quota.workloadMemoryMb, 'megabytes');
+		const scope = this.metricScope(orgId, projectId, 'workloadMemoryMb');
+		const used = this.reservedMemoryMb(orgId, scope) + additionalMb;
+		this.assertLimit('Workload memory', 'workloadMemoryMb', used, quota.workloadMemoryMb, 'megabytes', additionalMb, () => {
+			const holders = this.memoryHolders(orgId, scope);
+			return holders.length > 0 ? `Largest: ${holders.map((row) => `${row.name} ${row.memoryMb} MB`).join(', ')}.` : null;
+		});
 	}
 
 	assertCanUpload(orgId: string, bytes: number): void {
@@ -739,20 +748,63 @@ export class QuotaService {
 		return (row?.count ?? 0) > 0;
 	}
 
+	/**
+	 * Refuse when `used` (which already includes `request`) passes `limit`. With a request the
+	 * message says what this request needs and how much is free (D472); `extra` adds one short line.
+	 */
 	private assertLimit(
 		label: string,
 		field: string,
 		used: number,
 		limit: number,
 		unit: 'count' | 'bytes' | 'megabytes',
+		request?: number,
+		extra?: () => string | null,
 	): void {
 		if (limit < 0) return;
 		if (used <= limit) return;
-		const shown = unit === 'bytes' ? formatBytes(used) : `${used}${unit === 'megabytes' ? ' MB' : ''}`;
-		const allowed = unit === 'bytes' ? formatBytes(limit) : `${limit}${unit === 'megabytes' ? ' MB' : ''}`;
-		throw new QuotaError(
-			`${label} quota (${field}) exceeded: ${shown} used of ${allowed}. Delete unused resources or raise the quota.`,
-		);
+		throw new QuotaError(quotaExceededMessage(label, field, used, limit, unit, request, extra?.() ?? null));
+	}
+
+	/**
+	 * The org's (or project's) largest memory reservations, biggest first: app workloads grouped by
+	 * project, then each database and storage instance, then brokers, AI and clusters as totals.
+	 */
+	memoryHolders(orgId: string, projectId?: string | null, limit = 3): Array<{ name: string; memoryMb: number }> {
+		const rows: Array<{ name: string; memoryMb: number }> = [];
+		const filters = [eq(workloads.orgId, orgId)];
+		if (projectId) filters.push(eq(workloads.projectId, projectId));
+		const apps = this.ctx.db
+			.select({ name: projects.name, total: sql<number>`coalesce(sum(${workloads.memoryMb}), 0)` })
+			.from(workloads)
+			.leftJoin(projects, eq(projects.id, workloads.projectId))
+			.where(and(...filters))
+			.groupBy(workloads.projectId)
+			.all();
+		for (const row of apps) rows.push({ name: `app ${row.name ?? 'unknown'}`, memoryMb: row.total ?? 0 });
+		const dbIds = this.databaseRows(orgId, projectId).map((row) => row.id);
+		if (dbIds.length > 0)
+			for (const row of this.ctx.db
+				.select({ name: databases.name, memoryMb: databases.memoryMb })
+				.from(databases)
+				.where(inArray(databases.id, dbIds))
+				.all())
+				rows.push({ name: `database ${row.name}`, memoryMb: row.memoryMb });
+		const stIds = this.storageRows(orgId, projectId).map((row) => row.id);
+		if (stIds.length > 0)
+			for (const row of this.ctx.db
+				.select({ name: storageInstances.name, memoryMb: storageInstances.memoryMb })
+				.from(storageInstances)
+				.where(inArray(storageInstances.id, stIds))
+				.all())
+				rows.push({ name: `storage ${row.name}`, memoryMb: row.memoryMb });
+		rows.push({ name: 'brokers', memoryMb: this.ctx.brokers?.reservedMemoryForOrg(orgId, projectId) ?? 0 });
+		rows.push({ name: 'AI models', memoryMb: this.ctx.ai?.reservedMemoryForOrg(orgId, projectId) ?? 0 });
+		if (!projectId) rows.push({ name: 'Kubernetes clusters', memoryMb: this.ctx.kubernetes?.reservedMemoryForOrg(orgId) ?? 0 });
+		return rows
+			.filter((row) => row.memoryMb > 0)
+			.sort((a, b) => b.memoryMb - a.memoryMb || a.name.localeCompare(b.name))
+			.slice(0, limit);
 	}
 }
 
@@ -789,6 +841,32 @@ function formatBytes(bytes: number): string {
 	if (bytes < MB) return `${(bytes / 1024).toFixed(1)} KB`;
 	if (bytes < 1024 * MB) return `${(bytes / MB).toFixed(1)} MB`;
 	return `${(bytes / (1024 * MB)).toFixed(2)} GB`;
+}
+
+function formatQuotaAmount(value: number, unit: 'count' | 'bytes' | 'megabytes'): string {
+	if (unit === 'bytes') return formatBytes(value);
+	return `${value}${unit === 'megabytes' ? ' MB' : ''}`;
+}
+
+/**
+ * "X quota (field) exceeded: this needs N, F of L free." when the request is known, else the
+ * older "U used of L". Kept to one or two short sentences (D472).
+ */
+export function quotaExceededMessage(
+	label: string,
+	field: string,
+	used: number,
+	limit: number,
+	unit: 'count' | 'bytes' | 'megabytes',
+	request?: number,
+	extra?: string | null,
+): string {
+	const fmt = (value: number) => formatQuotaAmount(value, unit);
+	const head =
+		request !== undefined && request > 0
+			? `${label} quota (${field}) exceeded: this needs ${fmt(request)}, ${fmt(Math.max(0, limit - (used - request)))} of ${fmt(limit)} free.`
+			: `${label} quota (${field}) exceeded: ${fmt(used)} used of ${fmt(limit)}.`;
+	return `${head}${extra ? ` ${extra}` : ''} Delete unused resources or raise the quota.`;
 }
 
 export const _deploymentTable = deployments;

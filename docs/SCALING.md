@@ -174,6 +174,29 @@ change an activation version.
 Scale events (`workload_scale_events`) record every change with its reason and, for the autoscaler,
 the measurement that caused it.
 
+### 5.2 Scale to zero (D474–D476)
+
+An autoscaling minimum of **0** is scale to zero for process apps. It is allowed only where idle stop
+already works (D121): a socket-activated HTTP process app with `idleStopSeconds` set
+(`scaleToZeroIssue` names what is missing). The autoscaler itself never goes below one copy
+(`copyFloor`): it scales down to one copy in the usual way. Idle stop is sent to the node only while
+the app runs one copy (`idleStopApplies`; process copies share the project socket), so that last
+copy stops after its idle window. The socket keeps listening, and the next request starts the unit
+again. The autoscaler then sees the load and adds copies as usual. A spec may keep `idleStopSeconds`
+at any number of copies; it is inert above one.
+
+Before an idle stop, the agent asks Caddy for in-flight requests per upstream
+(`GET /reverse_proxy/upstreams`). An open request or WebSocket counts as activity, so the unit is
+never stopped under a live connection. If Caddy cannot answer, the stop waits for the next pass
+(D476). The access log alone cannot show this: it writes a WebSocket only when it closes. Yoal
+cannot send a WebSocket close frame for the app. A stop that does happen (a manual stop, or a copy
+removed on scale-down) sends SIGTERM, and the app should close its sockets with 1001 "going away".
+
+Containers keep a minimum of 1 (D475). Socket activation needs the server inside the image to take
+an inherited listener, and most images don't. A proxy that holds the port and starts the container
+on demand would work for any image, but the first request would wait for a container start
+(seconds, plus an image pull on a new node) with no bound Yoal could promise.
+
 ### 5.1 Right-sizing and memory pressure (D222)
 
 Reservations admit work; measurements advise and guard.
@@ -260,7 +283,7 @@ control plane ignores the new heartbeat fields.
   validated ids and has snapshot and restore only for app volumes; a data directory has a different
   layout and ownership, and that root-side code needs a real Linux host to prove. Until then the
   way to make such an app movable is to keep its data in an app volume.
-- Scale to zero for a set (a single process app already has `idleStopSeconds`, D121).
+- Scale to zero for containers (D475); for process apps it goes through one copy (§5.2).
 - A surge for a single-copy app that must stay on its node: there is nowhere else to run the
   second copy, so it restarts in place.
 - Admission by measured usage. Measurements advise and guard (§5.1); they do not replace

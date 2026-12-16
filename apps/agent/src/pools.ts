@@ -200,6 +200,7 @@ function failed(pool: PoolDesired, message: string): PoolStatus {
 		following: null,
 		behindOps: null,
 		lastHeardAt: null,
+		resync: null,
 	};
 }
 

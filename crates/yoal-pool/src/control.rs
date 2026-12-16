@@ -139,6 +139,16 @@ fn cluster_status(pool: &Pool) -> Value {
         "flushes": st.flushes,
         "voters": st.voters,
         "last_heard": st.last_heard,
+        // A replica rebuilding its copy from the primary, and how much is left (D477).
+        "resyncing": st.resync.is_some(),
+        "resync": st.resync.map(|r| json!({
+            "entries_total": r.entries_total,
+            "entries_done": r.entries_done,
+            "entries_remaining": r.entries_remaining(),
+            "bytes_total": r.bytes_total,
+            "bytes_done": r.bytes_done,
+            "bytes_remaining": r.bytes_remaining(),
+        })),
     })
 }
 

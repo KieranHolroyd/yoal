@@ -50,6 +50,12 @@ export interface FunctionSchedulerOptions {
 	 * host that is actually serving). Defaults true; `main.ts` passes whether telemetry is on.
 	 */
 	activityEnabled?: boolean;
+	/**
+	 * Requests Caddy is proxying right now, per upstream address (D476). A host with any in flight
+	 * (an open WebSocket included) is not idle, whatever the access log says: the log only writes a
+	 * WebSocket when it closes. Absent in tests that do not exercise it.
+	 */
+	inFlight?: (signal: AbortSignal) => Promise<Map<string, number>>;
 }
 
 const DEFAULT_WATCHDOG_INTERVAL_MS = 5_000;
@@ -100,6 +106,7 @@ export class FunctionScheduler {
 	private readonly restartCooldownMs: number;
 	private readonly cronIntervalMs: number;
 	private readonly activityEnabled: boolean;
+	private readonly inFlight: FunctionSchedulerOptions['inFlight'] | null;
 	/** How often `run` takes a pass: the faster of the two cadences (5 s with the defaults). */
 	private readonly loopIntervalMs: number;
 
@@ -136,6 +143,7 @@ export class FunctionScheduler {
 		this.restartCooldownMs = options.restartCooldownMs ?? DEFAULT_RESTART_COOLDOWN_MS;
 		this.cronIntervalMs = options.cronIntervalMs ?? DEFAULT_CRON_INTERVAL_MS;
 		this.activityEnabled = options.activityEnabled ?? true;
+		this.inFlight = options.inFlight ?? null;
 		this.loopIntervalMs = Math.max(1, Math.min(this.watchdogIntervalMs, this.cronIntervalMs));
 	}
 
@@ -197,9 +205,20 @@ export class FunctionScheduler {
 		}
 
 		const statuses = await this.readStatuses(idleTargets.map((target) => target.workload));
-		await this.sweepIdle(idleTargets, statuses, now);
+		await this.sweepIdle(idleTargets, statuses, now, () => this.readInFlight(signal));
 		await this.runWatchdog(functions, statuses, now, signal);
 		await this.runCron(functions, now, signal);
+	}
+
+	/** Caddy's in-flight requests per upstream, or null when they cannot be read (D476). */
+	private async readInFlight(signal: AbortSignal): Promise<Map<string, number> | null> {
+		if (!this.inFlight) return new Map();
+		try {
+			return await this.inFlight(signal);
+		} catch (error) {
+			this.log('warn', `Idle stop skipped: could not read Caddy's open requests: ${errorText(error)}`);
+			return null;
+		}
 	}
 
 	/** Helper state per workload; a failure is logged and leaves the workload "unknown". */
@@ -225,8 +244,11 @@ export class FunctionScheduler {
 		targets: IdleTarget[],
 		statuses: Map<string, WorkloadStatus>,
 		now: number,
+		readInFlight: () => Promise<Map<string, number> | null> = async () => new Map(),
 	): Promise<void> {
 		const liveIds = new Set<string>();
+		// Read once per pass, and only when something is due to stop.
+		let inFlight: Map<string, number> | null | undefined;
 		const liveProjects = new Set<string>();
 		for (const { workload, idleStopSeconds } of targets) {
 			liveIds.add(workload.id);
@@ -248,6 +270,15 @@ export class FunctionScheduler {
 			const lastActivity = this.lastActivityByProject.get(workload.projectId)!;
 			const idleMs = now - lastActivity;
 			if (idleMs < idleStopSeconds * 1_000) continue;
+			// Never cut live connections (D476): an open request or WebSocket keeps the host up and
+			// counts as activity. If Caddy cannot say, wait for the next pass.
+			if (inFlight === undefined) inFlight = await readInFlight();
+			if (inFlight === null) continue;
+			const open = workload.upstream ? (inFlight.get(workload.upstream) ?? 0) : 0;
+			if (open > 0) {
+				this.lastActivityByProject.set(workload.projectId, now);
+				continue;
+			}
 			try {
 				await this.helper.stop(workload.id);
 				// The watchdog in this same pass must not probe the host we just stopped.

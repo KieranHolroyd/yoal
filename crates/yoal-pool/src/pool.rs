@@ -344,6 +344,8 @@ pub struct ClusterState {
     pub flushes: u64,
     /// Lease voters this node polled: when each last answered, and the last error.
     pub voters: std::collections::BTreeMap<String, VoterContact>,
+    /// Replica: set while a full resync from the primary is under way (D477).
+    pub resync: Option<crate::repl::ResyncProgress>,
 }
 
 #[derive(Debug, Default, Clone, Serialize)]

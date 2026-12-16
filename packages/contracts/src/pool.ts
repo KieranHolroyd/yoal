@@ -285,6 +285,19 @@ export const poolStatusSchema = z.object({
 	following: z.string().max(100).nullable().default(null),
 	behindOps: count.nullable().default(null),
 	lastHeardAt: z.string().max(40).nullable().default(null),
+	/**
+	 * On a replica: a full resync from the primary under way ("Rebuilding from primary", D477).
+	 * Remaining counts are null when the primary is too old to send its totals.
+	 */
+	resync: z
+		.object({
+			entriesDone: count,
+			bytesDone: count,
+			entriesRemaining: count.nullable(),
+			bytesRemaining: count.nullable(),
+		})
+		.nullable()
+		.default(null),
 });
 export type PoolStatus = z.infer<typeof poolStatusSchema>;
 

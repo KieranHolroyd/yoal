@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { enhance, type SubmitFunction } from '$app/forms';
 	import { replaceState } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import ArchiveIcon from '@lucide/svelte/icons/archive';
 	import CircleArrowUpIcon from '@lucide/svelte/icons/circle-arrow-up';
@@ -44,6 +45,7 @@
 	import ClusterHeader from '../_lib/ClusterHeader.svelte';
 	import LogExplorer from '#lib/logs/LogExplorer.svelte';
 	import WriteConfig from '../_lib/WriteConfig.svelte';
+	import { upgradeCheckText } from '../_lib/upgrade-check.js';
 	import { clusterSubnavKey } from '../_lib/subnav.js';
 	import { useSubnavLocal } from '#lib/nav/subnav-local.svelte.js';
 	import {
@@ -51,6 +53,7 @@
 		KUBERNETES_TABS,
 		type KubernetesTab
 	} from '../_lib/kubernetes-tabs.js';
+	import type { KubernetesUpgradeCheck } from '@yoal/contracts';
 	import type { PageProps } from './$types';
 
 	interface ClusterFormResult {
@@ -195,12 +198,31 @@
 		});
 	}
 
-	function upgrade(version: string) {
+	let checkingUpgrade = $state(false);
+
+	/** Scan for APIs the next minor removes, then confirm with what was found (D471). */
+	async function upgrade(version: string) {
+		if (checkingUpgrade) return;
+		checkingUpgrade = true;
+		let check: KubernetesUpgradeCheck | null = null;
+		try {
+			const response = await fetch(
+				`${resolve('/(dashboard)/kubernetes')}/${encodeURIComponent(cluster.name)}/upgrade-check?version=${encodeURIComponent(version)}`,
+				{ cache: 'no-store' }
+			);
+			if (response.ok) check = (await response.json()) as KubernetesUpgradeCheck;
+		} catch {
+			check = null;
+		} finally {
+			checkingUpgrade = false;
+		}
 		askConfirm({
-			title: `Upgrade ${cluster.name} to ${version}?`,
-			description:
-				'Servers upgrade first, then agents, one at a time; each is drained and rolled back if its API does not come ready. A new minor can remove deprecated APIs: check your manifests first. Downgrades are refused.',
-			confirmLabel: `Upgrade to ${version}`,
+			title: check?.offending.length
+				? `Upgrade ${cluster.name} to ${version}? ${check.offending.length} object${check.offending.length === 1 ? '' : 's'} will break`
+				: `Upgrade ${cluster.name} to ${version}?`,
+			description: upgradeCheckText(check),
+			confirmLabel: check?.offending.length ? `Upgrade anyway` : `Upgrade to ${version}`,
+			tone: check?.offending.length ? 'danger' : 'default',
 			action: '?/upgrade',
 			fields: { version }
 		});
@@ -733,9 +755,10 @@
 					class="mt-3"
 					size="sm"
 					variant="outline"
+					disabled={checkingUpgrade}
 					onclick={() => upgrade(cluster.upgradeTo!)}
 				>
-					<CircleArrowUpIcon />Upgrade to {cluster.upgradeTo}
+					<CircleArrowUpIcon />{checkingUpgrade ? 'Checking for removed APIs…' : `Upgrade to ${cluster.upgradeTo}`}
 				</Button>
 			{/if}
 		</Panel>

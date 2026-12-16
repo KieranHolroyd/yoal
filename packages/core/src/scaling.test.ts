@@ -192,3 +192,45 @@ describe('placement refusals', () => {
 		await expect(refused).rejects.not.toThrow('no node is online');
 	});
 });
+
+describe('scale to zero for autoscaled process apps (D474)', () => {
+	const policy = { enabled: true, min: 0, max: 3, metric: 'cpu', target: 70, scaleDownMinutes: 5 };
+
+	test('a minimum of 0 needs idle stop, and keeps one copy that the node idle-stops', async () => {
+		const f = fleet(['a', 'b', 'c']);
+		await f.app('plain');
+		expect(() => f.core.scaling.setPolicy(principal, f.project('plain'), policy)).toThrow(/needs idle stop/);
+
+		await f.app('sleepy', { idleStopSeconds: 300 });
+		f.core.scaling.setPolicy(principal, f.project('sleepy'), policy);
+		expect(f.core.scaling.policy(principal, f.project('sleepy')).min).toBe(0);
+		// One copy is the floor; desired state carries idle stop so the node can take it to zero.
+		expect(f.core.workloads.view(f.project('sleepy'))!.replicas).toBe(1);
+		const one = (await Promise.all(f.names.map((name) => f.desired(name, 'sleepy')))).flat();
+		expect(one).toHaveLength(1);
+		expect(one[0]!.idleStopSeconds).toBe(300);
+
+		// Scaled up, the copies share no idle stop: it applies again once the app is back to one.
+		f.core.scaling.scale(principal, f.project('sleepy'), { replicas: 2 });
+		await f.settle('sleepy');
+		const two = (await Promise.all(f.names.map((name) => f.desired(name, 'sleepy')))).flat();
+		expect(two.length).toBeGreaterThanOrEqual(2);
+		expect(two.every((entry) => entry.idleStopSeconds === undefined)).toBe(true);
+	});
+
+	test('containers cannot have a minimum of 0', async () => {
+		const f = fleet(['a']);
+		await f.core.projects.create(principal, { name: 'box', slug: 'box', runtime: 'container', placement: 'auto', productionAccess: 'public', previewAccess: 'platform' });
+		f.core.workloads.setSpec(principal, f.project('box'), {
+			runtime: 'container',
+			image: 'nginx:1',
+			port: 8080,
+			memoryMb: 256,
+			cpus: 1,
+			healthPath: '/',
+			env: {},
+			secrets: [],
+		});
+		expect(() => f.core.scaling.setPolicy(principal, f.project('box'), { ...policy, max: 1 })).toThrow(/Containers cannot scale to zero/);
+	});
+});

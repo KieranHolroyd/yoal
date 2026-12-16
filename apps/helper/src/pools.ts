@@ -165,6 +165,7 @@ export interface PoolStatus {
 	following: string | null;
 	behindOps: number | null;
 	lastHeardAt: string | null;
+	resync: { entriesDone: number; bytesDone: number; entriesRemaining: number | null; bytesRemaining: number | null } | null;
 }
 export interface PoolBenchResult {
 	taskId: string;
@@ -981,6 +982,7 @@ function blankStatus(poolId: string, generation: number, state: PoolStatus['stat
 		following: null,
 		behindOps: null,
 		lastHeardAt: null,
+		resync: null,
 	};
 }
 
@@ -1074,6 +1076,19 @@ export function parseDaemonStatus(stdout: string, pool: Pick<PoolDesired, 'branc
 		following: typeof cluster?.following === 'string' ? cluster.following.slice(0, 100) : null,
 		behindOps: role === 'replica' ? nonNegative(cluster?.behind_ops) : null,
 		lastHeardAt: role === 'replica' ? isoFromSeconds(cluster?.last_heard) : null,
+		resync: parseResync(cluster),
+	};
+}
+
+/** The replica's full-resync progress (D477): `resyncing` plus the counts, when the daemon has them. */
+function parseResync(cluster: Record<string, unknown> | null): PoolStatus['resync'] {
+	if (cluster?.resyncing !== true) return null;
+	const resync = (cluster.resync && typeof cluster.resync === 'object' ? cluster.resync : {}) as Record<string, unknown>;
+	return {
+		entriesDone: nonNegative(resync.entries_done) ?? 0,
+		bytesDone: nonNegative(resync.bytes_done) ?? 0,
+		entriesRemaining: nonNegative(resync.entries_remaining),
+		bytesRemaining: nonNegative(resync.bytes_remaining),
 	};
 }
 

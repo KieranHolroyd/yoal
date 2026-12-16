@@ -7,14 +7,18 @@
 	import { formatBytes, formatRelative } from '../../../_lib/format.js';
 	import UsageBar from './UsageBar.svelte';
 	import { daemonStateTone, modeHint, roleBadge, STALE_MS, tierTone } from './pools.js';
+	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 
 	/** One node's part in a pool: its role, address, disks and the daemon's last report. */
 	let {
 		member,
 		nodeName,
-		clustered
+		clustered,
+		anchor
 	}: {
 		member: PoolMemberView;
+		/** DOM id, so the pool's health line can link here. */
+		anchor?: string;
 		/** Node id → name, for replica and primary ids in the status. */
 		nodeName: (id: string) => string;
 		/** More than one member, so addresses and modes matter. */
@@ -59,7 +63,7 @@
 	);
 </script>
 
-<div class="space-y-2 rounded-md border px-3 py-2.5 text-sm">
+<div id={anchor} class="scroll-mt-20 space-y-2 rounded-md border px-3 py-2.5 text-sm target:ring-2 target:ring-ring">
 	<div class="flex flex-wrap items-center gap-2">
 		<ServerIcon class="size-3.5 text-muted-foreground" />
 		<span class="font-medium">{member.nodeName}</span>
@@ -163,6 +167,23 @@
 		{#if status.degraded.length > 0}
 			<p class="flex items-start gap-1 text-xs text-warning">
 				<TriangleAlertIcon class="mt-0.5 size-3 shrink-0" />{degradedText}
+			</p>
+		{/if}
+		{#if status.resync}
+			{@const resync = status.resync}
+			<p class="flex items-center gap-1 text-xs text-info">
+				<RefreshCwIcon class="size-3 shrink-0 animate-spin [animation-duration:3s]" />
+				<span>
+					<span class="font-medium">Rebuilding from primary.</span>
+					{#if resync.entriesRemaining !== null}
+						{resync.entriesRemaining.toLocaleString('en-GB')}
+						{resync.entriesRemaining === 1 ? 'entry' : 'entries'}
+						{#if resync.bytesRemaining !== null}({formatBytes(resync.bytesRemaining)}){/if} left.
+					{:else}
+						{resync.entriesDone.toLocaleString('en-GB')} entries ({formatBytes(resync.bytesDone)}) copied so far.
+					{/if}
+					Its copy is incomplete until this finishes.
+				</span>
 			</p>
 		{/if}
 		{#if status.role === 'replica' || status.following}

@@ -16,7 +16,7 @@ import {
 	orgNetworkName,
 	parseWorkloadReplicaId,
 	pinnedImageReference,
-	processIdleStopIssue,
+	idleStopApplies,
 	functionIsPython,
 	FUNCTIONS_PYTHON_CAPABILITY,
 	BUN_DEFAULT_COMMAND,
@@ -38,6 +38,8 @@ import {
 	placementSpecSchema,
 	workloadVariablesSchema,
 	type NodeCapacityView,
+	type CapacityConsumerView,
+	type CapacityOverviewView,
 	type Principal,
 	type WorkloadActivation,
 	type WorkloadDesired,
@@ -67,6 +69,8 @@ import { workloadGetsIdentity } from './iam/workload-identity.ts';
 import { parseJson, newId, sha256Hex } from './util.ts';
 import { nodeDiskFreeBytes } from './app-volumes.ts';
 import type { ProjectRow } from './projects.ts';
+import { PlacementRefusalLog } from './placement-refusals.ts';
+import { capacityConsumers, capacityFleet } from './capacity-overview.ts';
 
 export type WorkloadRow = typeof workloads.$inferSelect;
 export type ReplicaRow = typeof workloadReplicas.$inferSelect;
@@ -141,6 +145,12 @@ export class WorkloadService {
 	 * leave the control plane (H28: the canary does not depend on ClickHouse).
 	 */
 	private readonly upstreamCounters: Array<UpstreamCounter & { nodeId: string }> = [];
+
+	/**
+	 * Recent placement refusals for the Capacity page (D473). In memory, like the counters above:
+	 * a recent-history aid, empty after a restart.
+	 */
+	readonly placementRefusals = new PlacementRefusalLog();
 
 	constructor(private readonly ctx: CoreContext) {}
 
@@ -325,7 +335,18 @@ export class WorkloadService {
 			decision = stay?.ok
 				? { ...stay, reason: 'Auto: staying on its current node.' }
 				: resolvePlacement({ ...request, requested: pinned ?? project.placement });
-			if (!decision.ok) throw new ValidationError(decision.message, decision.rejections?.length ? decision.rejections : decision.freeByNode);
+			if (!decision.ok) {
+				this.placementRefusals.record({
+					at: this.ctx.now(),
+					kind: 'app',
+					name: project.name,
+					orgId: project.orgId,
+					memoryMb: request.memoryMb,
+					message: decision.message,
+					rejections: decision.rejections,
+				});
+				throw new ValidationError(decision.message, decision.rejections?.length ? decision.rejections : decision.freeByNode);
+			}
 		}
 		// The last word on ports, whichever path chose the node (stay, pinned, spread copies): no two
 		// apps hold one loopback port on a node, or one project's host would reach the other (D225).
@@ -1075,6 +1096,7 @@ export class WorkloadService {
 
 	capacityInternal(): NodeCapacityView[] {
 		const reserved = this.reservedByNode();
+		const reservedCpu = this.reservedCpuByNode();
 		const reservedDisk = this.ctx.appVolumes.reservedDiskByNode();
 		const workloadCounts = this.countByNode();
 		const databaseCounts = this.ctx.databases.countByNode();
@@ -1104,8 +1126,39 @@ export class WorkloadService {
 					diskTotalBytes:
 						typeof total === 'number' && Number.isFinite(total) ? Math.max(0, Math.floor(total)) : null,
 					reservedDiskBytes: reservedDisk.get(node.id) ?? 0,
+					reservedCpuMillis: reservedCpu.get(node.id) ?? 0,
+					cpuBudgetMillis: this.ctx.nodes.view(node).cpuBudgetMillis ?? null,
 				};
 			});
+	}
+
+	/**
+	 * The read-only Capacity page (D473): each node's and the fleet's memory, disk and CPU, the
+	 * largest holders, and recent placement refusals. Platform viewers only.
+	 */
+	capacityOverview(principal: Principal, options: { consumers?: number; perNode?: number; refusals?: number } = {}): CapacityOverviewView {
+		const nodesView = this.capacity(principal);
+		const all = capacityConsumers(this.ctx);
+		const perNode = options.perNode ?? 5;
+		const consumersByNode: Record<string, CapacityConsumerView[]> = {};
+		for (const consumer of all) {
+			const list = (consumersByNode[consumer.nodeId] ??= []);
+			if (list.length < perNode) list.push(consumer);
+		}
+		return {
+			nodes: nodesView,
+			fleet: capacityFleet(nodesView),
+			consumers: all.slice(0, options.consumers ?? 10),
+			consumersByNode,
+			refusals: this.placementRefusals.recent(options.refusals ?? 20).map((row) => ({
+				at: new Date(row.at).toISOString(),
+				kind: row.kind,
+				name: row.name,
+				memoryMb: row.memoryMb,
+				message: row.message,
+				rejections: row.rejections,
+			})),
+		};
 	}
 
 	/** Desired state for one node, including only public spec fields and secret references. */
@@ -1202,9 +1255,8 @@ export class WorkloadService {
 					socketActivation: worker || spec.runtime === 'compose' ? false : spec.socketActivation,
 					// Scale to zero for process apps (D121); only sent when it applies, so every other
 					// workload's desired state is byte-for-byte what it was.
-					...(spec.idleStopSeconds && processIdleStopIssue(spec) === null
-						? { idleStopSeconds: spec.idleStopSeconds }
-						: {}),
+					// Only while the app runs one copy (D474): an autoscaled app scales down to one first.
+					...(spec.idleStopSeconds && idleStopApplies(spec) ? { idleStopSeconds: spec.idleStopSeconds } : {}),
 					// Rendered for the node that asks: attachments resolve to that node's loopback
 					// endpoints, and a copy still running on the node it is leaving keeps its version.
 					activationVersion: activationVersion(

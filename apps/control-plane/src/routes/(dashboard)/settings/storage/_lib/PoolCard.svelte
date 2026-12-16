@@ -16,7 +16,7 @@
 	import { formatRelative } from '../../../_lib/format.js';
 	import PoolBenches from './PoolBenches.svelte';
 	import PoolMember from './PoolMember.svelte';
-	import { stateBadge, tierTone } from './pools.js';
+	import { poolHealth, poolHealthBadge, poolMemberAnchor, stateBadge, tierTone } from './pools.js';
 
 	/** One disk pool: state, version, members and speed tests. */
 	let {
@@ -35,6 +35,8 @@
 	const primary = $derived(pool.members.find((member) => member.role === 'primary') ?? null);
 	const clustered = $derived(pool.members.length > 1);
 	const removing = $derived(pool.state === 'removing');
+	/** One health line from the members' reports (D478); each reason links to its member. */
+	const health = $derived(poolHealth(pool.members, nodeName));
 	/** The node the pool's disk row is on: the primary, or after a failover the lease holder. */
 	const diskNode = $derived(pool.diskNodeId ? nodeName(pool.diskNodeId) : (primary?.nodeName ?? 'its primary'));
 
@@ -116,6 +118,26 @@
 		</div>
 	</div>
 
+	{#if !removing && pool.state !== 'pending'}
+		<div class="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs" aria-label="Pool health">
+			<Badge variant={poolHealthBadge[health.state].tone}>{poolHealthBadge[health.state].label}</Badge>
+			{#if health.reasons.length === 0}
+				<span class="text-muted-foreground">Every member is running and reporting.</span>
+			{:else}
+				<ul class="flex flex-wrap gap-x-3 gap-y-0.5 text-muted-foreground">
+					{#each health.reasons as reason, index (`${reason.nodeId}:${reason.state}:${index}`)}
+						<li>
+							<a class="font-medium text-foreground underline-offset-2 hover:underline" href="#{poolMemberAnchor(pool.id, reason.nodeId)}"
+								>{reason.nodeName}</a
+							>
+							{reason.text}
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		</div>
+	{/if}
+
 	{#if pool.failover}
 		<div class="flex flex-wrap items-center gap-2 rounded-md border border-warning/40 bg-warning/5 px-3 py-2 text-xs">
 			<TriangleAlertIcon class="size-3.5 shrink-0 text-warning" />
@@ -170,7 +192,7 @@
 
 	<div class="space-y-2">
 		{#each pool.members as member (member.nodeId)}
-			<PoolMember {member} {nodeName} {clustered} />
+			<PoolMember {member} {nodeName} {clustered} anchor={poolMemberAnchor(pool.id, member.nodeId)} />
 		{/each}
 		{#if pool.externalWitness}
 			{@const witness = pool.externalWitness}

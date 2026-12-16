@@ -30,8 +30,12 @@ null column inherits the org value.
 
 Enforcement is in `QuotaService` (`packages/core/src/quota.ts`), so REST, CLI, MCP, the dashboard and
 webhooks all hit the same check. Hard limits use **reserved** values (a database's configured
-`storageMb`) rather than lagging metrics. A failed check is a 409 `quota_exceeded` naming the metric,
-the current value and the limit.
+`storageMb`) rather than lagging metrics. A failed check is a 409 `quota_exceeded` naming the metric.
+When the size of the request is known, it says what the request needs and how much is free
+("this needs 512 MB, 256 MB of 2048 MB free"). Otherwise it gives the current value and the limit.
+A memory refusal also names the three largest holders in scope (apps by project, then each
+database and storage instance, then brokers, AI models and clusters as totals), so the fix is
+visible in the message (D472).
 
 ### Previews
 

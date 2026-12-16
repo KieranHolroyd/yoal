@@ -42,6 +42,8 @@ export interface PoolMemberView {
 		lastHeardAt: string | null;
 		replicas: Array<{ nodeId: string; ackedOps: number; behindOps: number; durableOps: number | null }>;
 		degraded: string[];
+		/** Absent from older control planes. */
+		resync?: { entriesDone: number; bytesDone: number; entriesRemaining: number | null; bytesRemaining: number | null } | null;
 	} | null;
 	statusAt: string | null;
 	acting: boolean;
@@ -216,6 +218,10 @@ export function poolDetails(pool: PoolView): string {
 		if (status) {
 			const bits = [status.state, status.role && `daemon: ${status.role}`, status.epoch !== null && `epoch ${status.epoch}`].filter(Boolean);
 			if (status.behindOps !== null) bits.push(`${status.behindOps} ops behind`);
+			if (status.resync)
+				bits.push(
+					`rebuilding from primary${status.resync.entriesRemaining !== null ? ` (${status.resync.entriesRemaining} entries, ${formatBytes(status.resync.bytesRemaining ?? 0)} left)` : ''}`,
+				);
 			lines.push(`  ${bits.join(', ')}${member.statusAt ? ` (reported ${formatTime(member.statusAt)})` : ''}`);
 			if (status.error) lines.push(`  error: ${status.error}`);
 			for (const replica of status.replicas)

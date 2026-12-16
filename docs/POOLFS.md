@@ -294,7 +294,13 @@ role = "witness"                    # `yoal-pool witness 10.0.0.9:19941 --token-
 
 `yoal-pool status` adds a `cluster` block: role, epoch, log head, each replica's acknowledged
 sequence and ops behind, degraded sync replicas, and on a replica the primary it follows, the
-sequence applied and how far behind it is.
+sequence applied and how far behind it is. A replica in a full resync also reports
+`resyncing: true` and `resync` with the entries and bytes done and left. The primary counts its
+tree before it sends `SnapBegin { entries, bytes }`. Both fields are optional on the wire, so mixed
+versions still resync; an older primary's resync shows only what has been copied (D477). The
+dashboard shows "Rebuilding from primary" on that member. Each pool gets one health line
+(healthy, degraded, rebuilding, draining), derived from what its members last reported. Every
+reason links to its member (D478).
 
 ### 4.5 What the tests cover (2026-11-27)
 

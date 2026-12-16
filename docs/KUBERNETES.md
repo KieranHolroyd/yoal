@@ -151,6 +151,12 @@ building generically (one allowlist of component names).
   the Kubernetes component on <node> first" (or "update its agent first" for an old agent).
 - Nodes with the `ingress` or `control` role are excluded unless the placement names them
   explicitly. A k3s server would push the edge past DESIGN's 250 MB platform budget.
+- A refusal names **every** refused node and its reason, like the workload placer
+  (`KubernetesPlacementError`: a short headline, plus one `{ nodeId, name, reason }` row per node in
+  `ValidationError.issues`). Reasons: no component, dedicated to another organisation, tier not
+  offered or not granted, an ingress or control node that was not named, and (multi-node) no
+  machine-subnet route. Named nodes are all judged before the refusal. The create form lists the
+  rows, and the refusal also shows on Platform → Nodes → Capacity (D470, D473).
 
 ---
 
@@ -423,7 +429,14 @@ cluster that loses quorum falls back to (a) or (b).
   cluster's minor. Opt-out per cluster.
 - **Minors**: `PATCH { version }` moves forward one minor at a time. Downgrades and skips are
   refused. The agent reads `apiserver_requested_deprecated_apis` and the cluster page lists APIs
-  still in use that the next minor removes. Warnings go out 60 and 30 days before the minor leaves
+  still in use that the next minor removes. Before the dialog confirms (and so before the
+  snapshot), `upgradeCheck` lists the cluster's objects for each API in a static table of removals
+  per minor (`kubernetes-removed-apis.ts`). It uses the caller's own token, so it sees what they
+  can read. An object counts when a field manager or `kubectl apply`'s last-applied annotation used
+  the removed apiVersion: the server serves every object through every served version, so listing
+  through the old version alone would match everything. The dialog names each object and its
+  replacement, and says which kinds it could not list. A private API or a cluster that is not
+  running is not scanned, and the dialog says so (D471). Warnings go out 60 and 30 days before the minor leaves
   the support window. At end of support the cluster is upgraded one minor automatically in its
   window. Releases drop versions that leave the window, so the pinned set stays bounded.
 - Both run as a `kubernetes.upgrade` flow (FLOWS.md), so a control-plane restart resumes it. For
