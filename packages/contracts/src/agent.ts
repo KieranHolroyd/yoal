@@ -15,7 +15,8 @@ import { OFFLINE_DRILL_CAPABILITY, nodeOfflineDrillDesiredSchema } from './node-
 import { nodeContainerConsoleDesiredSchema } from './container-console.ts';
 import { CLOUD_SHELL_CAPABILITY, CLOUD_SHELL_RESIZE_CAPABILITY } from './cloud-shell.ts';
 import { nodeStudioDesiredSchema } from './database-studio.ts';
-import { nodeHardwareSchema, nodeRoleSchema, nodeRoles, nodeZoneSchema } from './cluster.ts';
+import { nodeHardwareSchema, nodeLabelsSchema, nodeRoleSchema, nodeRoles, nodeTaintsSchema, nodeZoneSchema } from './cluster.ts';
+import { CONTROL_ROLLBACK_CAPABILITY, controlRollbackResultSchema, controlRollbackTaskSchema } from './fleet-ops.ts';
 import { wireguardPublicKeySchema, wireguardStateSchema, wireguardStatusSchema } from './overlay.ts';
 import {
 	ENDPOINTS_GATEWAY_CAPABILITY,
@@ -373,6 +374,12 @@ export const desiredStateSchema = z.object({
 	 */
 	nodeUpdate: nodeUpdateTaskSchema.nullable().default(null),
 	/**
+	 * Roll this control-plane host back to its previous release (D450). Only on the node the
+	 * control plane runs on, only to an agent that declares `control-rollback`, and only while the
+	 * request is open; the agent hands it to its helper once per generation.
+	 */
+	controlRollback: controlRollbackTaskSchema.optional(),
+	/**
 	 * A running offline drill for this node (D235, `./node-drill.ts`): go dark until `endsAt`. Only
 	 * present while one runs and only to an agent that declares `offline-drill`.
 	 */
@@ -631,6 +638,8 @@ export const nodeCapabilities = [
 	'wg-mesh',
 	// Goes dark for a node offline drill (D235): no heartbeats or pulls, failing ingress probe.
 	OFFLINE_DRILL_CAPABILITY,
+	// Hands `controlRollback` to the helper's `control/rollback` verb on a control-plane host (D450).
+	CONTROL_ROLLBACK_CAPABILITY,
 	// Runs `cloudShell` workloads with their loop-mounted home disk, purges `cloudShellPurges`
 	// and opens console shells in `csh_` containers (D236).
 	CLOUD_SHELL_CAPABILITY,
@@ -823,6 +832,8 @@ export const heartbeatSchema = z.object({
 		generation: z.number().int().positive(),
 		error: z.string().max(2_000),
 	}).optional(),
+	/** A `controlRollback` generation handed to the helper (`started`) or refused (D450). */
+	controlRollbackResult: controlRollbackResultSchema.optional(),
 	/** Database ids whose pooler restart the node completed. */
 	databasePoolerRestarted: z.array(z.string()).max(50).optional(),
 	/** Latest configure outcome and slot sample per `databaseReplication` task (C7). */
@@ -1014,6 +1025,9 @@ export const nodeJoinSchema = z.object({
 	 */
 	zone: nodeZoneSchema.optional(),
 	roles: z.array(nodeRoleSchema).min(1).max(nodeRoles.length).optional(),
+	/** `--labels` / `--taints` at join (D454); merged over what the join token carries. */
+	labels: nodeLabelsSchema.optional(),
+	taints: nodeTaintsSchema.optional(),
 });
 export type NodeJoin = z.infer<typeof nodeJoinSchema>;
 

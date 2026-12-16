@@ -1,7 +1,7 @@
 import * as z from 'zod';
 import type { DatabasePublicAccessSummary } from './database-public-access.ts';
 import { SLUG_PATTERN } from './slugs.ts';
-import { nodeZoneSchema } from './cluster.ts';
+import { nodeLabelsSchema, nodeZoneSchema, placementTolerationsSchema } from './cluster.ts';
 import { databaseReplicaSpreads } from './database-replica-input.ts';
 import type { DatabaseBackupSummary } from './database-backup.ts';
 import { storageTargetSchema, type DiskSummary } from './disk.ts';
@@ -762,6 +762,10 @@ export const databaseCreateSchema = z
 		storage: storageTargetSchema.optional(),
 		/** Attach to this project right away (placement then follows the project's workload node). */
 		project: z.string().min(1).max(64).optional(),
+		/** Only nodes carrying every one of these labels (D454); resolved once, at create time. */
+		nodeSelector: nodeLabelsSchema.optional(),
+		/** Node taints this database accepts (D454). */
+		tolerations: placementTolerationsSchema.optional(),
 		envPrefix: databaseEnvPrefixSchema.optional(),
 		/** Extensions to create on first start (allowlist only). */
 		extensions: z.array(databaseExtensionSchema).max(databaseExtensionAllowlist.length).default([]),

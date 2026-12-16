@@ -172,6 +172,8 @@ export type SelfUpdateOutcome =
 export interface SelfUpdateStatus {
 	running: boolean;
 	trigger: 'dashboard' | 'cli';
+	/** `rollback` for a dashboard rollback to the previous release (D450); absent = an update. */
+	kind?: 'update' | 'rollback';
 	/** How this run obtains the release; absent on status files from older updaters. */
 	method?: SelfUpdateMethod;
 	/** The channel this run followed; absent on status files from older updaters. */

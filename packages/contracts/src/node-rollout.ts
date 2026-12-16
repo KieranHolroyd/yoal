@@ -151,6 +151,8 @@ export interface NodeRolloutView {
 	phase: NodeRolloutPhase | null;
 	/** What the rollout is doing or waiting for, in a sentence. */
 	detail: string | null;
+	/** Set while a hold (D450) will pause it before its next wave. */
+	holdReason?: string | null;
 	targetVersion: string;
 	options: Required<NodeRolloutOptions>;
 	/** Zero-based index of the wave in progress (equal to `waves` once finished). */

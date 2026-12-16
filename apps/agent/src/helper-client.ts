@@ -542,6 +542,19 @@ export class HelperClient
 	}
 
 	/**
+	 * Start `yoal-update-self rollback` on this control-plane host (D450). The helper answers once the
+	 * transient unit is started; the rollback itself restarts the control plane and this agent.
+	 */
+	async rollbackControlPlane(
+		input: { toVersion: string; database: 'keep' | 'restore' },
+		signal?: AbortSignal,
+	): Promise<{ unit: string }> {
+		const body = asRecord(await this.request('POST', '/v1/control/rollback', input, NODE_UPDATE_GUARD_TIMEOUT_MS, signal));
+		if (typeof body.unit !== 'string') throw new HelperError('helper control rollback returned no unit');
+		return { unit: body.unit };
+	}
+
+	/**
 	 * Tell the helper this release runs and reached the control plane, disarming its rollback guard.
 	 * A 404 (a helper process still on the old release) throws, so the caller retries.
 	 */

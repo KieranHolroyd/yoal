@@ -56,7 +56,7 @@ import { assertReleasePhaseSpec } from './release-phase-gate.ts';
 import { judgeCanary, CANARY_MIN_REQUESTS } from './canary-judge.ts';
 import type { CoreContext } from './context.ts';
 import { ConflictError, CoreError, NotFoundError, ValidationError } from './errors.ts';
-import { matchingPlacementSpec, resolvePlacement, type PlacementCandidate } from './placement.ts';
+import { matchingPlacementSpec, resolvePlacement, schedulingBlocker, type PlacementCandidate } from './placement.ts';
 import { appSpecPortProblem, laterPortProblem, nodeAppPortClaims, nodePortConflict } from './host-ports.ts';
 import { planReplicas } from './replicas.ts';
 import type { BalanceNode, BalanceUnit } from './rebalance.ts';
@@ -311,7 +311,7 @@ export class WorkloadService {
 			// is not a reason to move, and Rebalance is the tool that is (D214).
 			const stay =
 				!pinned && project.placement === 'auto' && existing?.nodeId && !existing.movingFromNodeId
-					? resolvePlacement({ ...request, requested: existing.nodeId })
+					? resolvePlacement({ ...request, requested: existing.nodeId, stayNodeId: existing.nodeId })
 					: null;
 			decision = stay?.ok
 				? { ...stay, reason: 'Auto: staying on its current node.' }
@@ -854,6 +854,12 @@ export class WorkloadService {
 	}
 
 	/** Where a workload's copies are now: its rows, or its one node when it has none. */
+	/** The nodes a workload's copies hold now, by id; empty when it is gone. */
+	private copyPlacementsById(workloadId: string): string[] {
+		const row = this.ctx.db.select().from(workloads).where(eq(workloads.id, workloadId)).get();
+		return row ? this.copyPlacements(row).map((copy) => copy.nodeId) : [];
+	}
+
 	private copyPlacements(workload: WorkloadRow): Array<{ index: number; nodeId: string }> {
 		const rows = this.ctx.db.select().from(workloadReplicas).where(eq(workloadReplicas.workloadId, workload.id)).all();
 		if (rows.length > 0) return rows.map((row) => ({ index: row.replicaIndex, nodeId: row.nodeId }));
@@ -892,8 +898,12 @@ export class WorkloadService {
 			if (reportable.has(candidate.id)) excluded.push({ nodeId: candidate.id, name: candidate.name, reason });
 		};
 		for (const candidate of all) if (!matched.has(candidate.id)) refuse(candidate, "outside the project's placement rule");
+		// Maintenance and untolerated NoSchedule taints take no new copy (D452, D454); a copy that
+		// already runs there keeps its node through `existing`.
+		const keepNodes = new Set(excludeWorkloadId ? this.copyPlacementsById(excludeWorkloadId) : []);
 		const kept = matching.filter((candidate) => {
 			const blocker =
+				(keepNodes.has(candidate.id) ? null : schedulingBlocker(candidate, placementSpec?.tolerations)) ??
 				this.hostBlocker(candidate.id, spec, project.id, candidate.name) ??
 				(gateway && !this.nodeHasCapability(candidate.id, ENDPOINTS_GATEWAY_CAPABILITY) ? 'its agent has no endpoint gateway' : null);
 			if (blocker) refuse(candidate, blocker);
@@ -1485,6 +1495,7 @@ export class WorkloadService {
 				.filter((candidate) => !keptNodes.has(candidate.id))
 				.filter((candidate) => spread !== 'zone' || !keptZones.has(candidate.zone ?? 'default'))
 				.filter((candidate) => spread !== 'region' || !keptRegions.has(candidate.region ?? DEFAULT_REGION))
+				.filter((candidate) => schedulingBlocker(candidate, placementSpecFor(project)?.tolerations) === null)
 				.filter((candidate) => this.canHost(candidate.id, spec, workload.projectId)),
 		);
 		if (candidates.length === 0)
@@ -2757,6 +2768,8 @@ export class WorkloadService {
 					region: facts.region,
 					roles: facts.roles,
 					labels: facts.derivedLabels,
+					taints: facts.taints,
+					maintenance: facts.maintenance?.reason ?? null,
 					volumeClasses: volume?.classes ?? [],
 					volumeIds: volume?.ids ?? [],
 					cpuBudgetMillis:

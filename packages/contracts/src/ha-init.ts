@@ -572,4 +572,6 @@ export interface HaInitApplyView {
 	planes: HaPlanes;
 	applied: HaInitSettingChange[];
 	auditId: string | null;
+	/** The post-apply smoke test this apply started (D451); poll `GET /api/v1/ha/verify`. */
+	verificationId?: string;
 }

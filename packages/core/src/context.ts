@@ -78,6 +78,8 @@ import type { FailoverService } from './failover-service.ts';
 import type { NodeDrillService } from './node-drills.ts';
 import type { SchedulingService } from './scheduling-service.ts';
 import type { NodeRolloutService } from './node-rollouts.ts';
+import type { PlatformRollbackService } from './platform-rollback.ts';
+import type { HaVerifyService } from './ha-verify.ts';
 import type { NodeLinkService } from './link-service.ts';
 import type { OverlayMeshService } from './overlay-mesh-service.ts';
 import type { ScalingService } from './scaling-service.ts';
@@ -292,6 +294,10 @@ export interface CoreContext {
 	scheduling: SchedulingService;
 	/** Fleet node updates in waves (CLUSTERING §3.11, D217). */
 	nodeRollouts: NodeRolloutService;
+	/** One-click platform rollback through the control node's agent (D450). */
+	platformRollbacks: PlatformRollbackService;
+	/** HA post-apply smoke test and revert (D451). */
+	haVerify: HaVerifyService;
 	/** Measured links between nodes: passive samples and link tests (CLUSTERING §4.6). */
 	links: NodeLinkService;
 	/** Mesh mode's direct node pairs (CLUSTERING §4.7, D240). */

@@ -4,6 +4,7 @@ import { startHelperServer, type RunningHelper } from './server.ts';
 import { spawnRunner, SystemdDriver } from './systemd.ts';
 import { JournalTail } from './journal-tail.ts';
 import { NodeUpdater } from './node-update.ts';
+import { ControlRollbacker } from './control-rollback.ts';
 import { WireguardManager } from './wireguard.ts';
 import { NetworkManager } from './network.ts';
 import { localAccount, ShareMounter } from './shares.ts';
@@ -134,6 +135,11 @@ export async function runHelper(options: RunHelperOptions = {}): Promise<void> {
 			runner: (argv) => keepalivedRunner.run(argv),
 		}),
 		nodeUpdate,
+		// The dashboard's platform rollback (D450): refuses on any host without a release layout.
+		controlRollback: new ControlRollbacker({
+			systemctlPath: config.systemctlPath,
+			log: (level, message) => log(level, `control rollback: ${message}`),
+		}),
 		wireguard,
 		endpointGuard: { apply: () => firewall.applyEndpointGuard() },
 		// Public database access (D241): the per-port allowlist table and the `*.db` certificate copy.

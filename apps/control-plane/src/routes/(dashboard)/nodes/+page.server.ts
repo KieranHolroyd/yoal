@@ -1,7 +1,7 @@
 import { fail } from '@sveltejs/kit';
 import type { NodeView } from '@yoal/core';
 import type { DiskView, NodeCapacityView, NodeDrainReport, NodeRole, NodeRolloutView } from '@yoal/contracts';
-import { canViewPlatform } from '@yoal/contracts';
+import { canViewPlatform, parseTaintList } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
 import { createJoinCommand, parseRoles } from './_join.server.js';
 import { navHints } from '../settings/_lib/hints.server.js';
@@ -98,7 +98,10 @@ export const actions: Actions = {
 				networkMode: formString(data, 'networkMode') === 'external' ? 'external' : 'yoal',
 				roles: parseRoles(data.getAll('roles')),
 				zone: formString(data, 'zone'),
-				name: formString(data, 'name')
+				name: formString(data, 'name'),
+				address: formString(data, 'address'),
+				labels: formString(data, 'labels'),
+				taints: formString(data, 'taints')
 			});
 			return {
 				success: 'Join token created. It is single-use and expires in one hour.',
@@ -158,6 +161,12 @@ export const actions: Actions = {
 			if (at <= 0) return fail(400, { message: `Label "${trimmed}" needs the form key=value.` });
 			labels[trimmed.slice(0, at).trim()] = trimmed.slice(at + 1).trim();
 		}
+		// Taints (D454): one per line or comma, `key=value:NoSchedule`. Only sent when the field is.
+		const taints = data.has('taints') ? parseTaintList(formString(data, 'taints')) : undefined;
+		if (taints === null)
+			return fail(400, {
+				message: 'Taints are key=value:NoSchedule (or :PreferNoSchedule), one per line.'
+			});
 
 		try {
 			core.nodes.update(principal, nodeId, {
@@ -171,6 +180,7 @@ export const actions: Actions = {
 				...(data.has('region') ? { region: formString(data, 'region') || 'default' } : {}),
 				roles,
 				labels,
+				...(taints ? { taints } : {}),
 				lanEndpoint: formString(data, 'lanEndpoint') || null,
 				privateNetwork: formString(data, 'privateNetwork') || null,
 				cpuBudgetMillis,
@@ -183,6 +193,38 @@ export const actions: Actions = {
 		}
 
 		return { success: 'Node updated. The agent applies the change on its next pull.' };
+	},
+
+	/** Maintenance mode (D452): no new placements, alerts quiet, rollouts skip it; nothing moves. */
+	setMaintenance: async ({ request, locals }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const nodeId = formString(data, 'nodeId');
+		if (!nodeId) return fail(400, { message: 'Missing node id.' });
+		const on = formBoolean(data, 'maintenance');
+		try {
+			if (!on) {
+				const node = core.nodes.clearMaintenance(principal, nodeId);
+				return { success: `${node.name} is out of maintenance and takes new placements again.` };
+			}
+			const reason = formString(data, 'reason');
+			if (!reason) return fail(400, { message: 'Say why the node is in maintenance.' });
+			// `datetime-local` posts local wall time with no zone; the page sends the offset it used.
+			const untilLocal = formString(data, 'until');
+			const offset = Number(formString(data, 'tzOffset') || '0');
+			let until: string | undefined;
+			if (untilLocal) {
+				const parsed = Date.parse(`${untilLocal}:00Z`);
+				if (!Number.isFinite(parsed)) return fail(400, { message: 'The end time is not a date.' });
+				until = new Date(parsed + (Number.isFinite(offset) ? offset : 0) * 60_000).toISOString();
+			}
+			const node = core.nodes.setMaintenance(principal, nodeId, { reason, ...(until ? { until } : {}) });
+			return {
+				success: `${node.name} is in maintenance: no new placements and its alerts are quiet. Nothing on it moves.`
+			};
+		} catch (error) {
+			return fail(failStatus(error), toFormFailure(error));
+		}
 	},
 
 	setBuilder: async ({ request, locals }) => {

@@ -1,3 +1,5 @@
+import { STEP_UP_WINDOW_MS, StepUpRequiredError, type Permission, type PlatformPermission, type Principal } from '@yoal/contracts';
+
 /**
  * Step-up enforcement wiring (STEP-UP.md §8).
  *
@@ -20,4 +22,26 @@ export function stepUpEnabled(env: Record<string, string | undefined> = process.
  */
 export function stepUpAppliesTo(principal: { kind: string }): boolean {
 	return principal.kind === 'user';
+}
+
+/**
+ * Step-up for a platform action (D450, STEP-UP.md §4 "Platform admin: … self-update"). Platform
+ * permissions are not in the org catalog, so `requireStepUp` cannot name them; this applies the
+ * same window rule and throws the same `StepUpRequiredError` (its `permission` is the platform
+ * permission's name), so the dashboard's VerifyDialog opens and retries. Off unless `YOAL_STEP_UP=1`,
+ * like every other step-up check; machine principals are refused by the caller's session rule.
+ */
+export function requirePlatformStepUp(
+	principal: Principal,
+	permission: PlatformPermission,
+	now: number = Date.now(),
+	env: Record<string, string | undefined> = process.env,
+): void {
+	if (!stepUpEnabled(env) || !stepUpAppliesTo(principal)) return;
+	const verification = principal.verification;
+	const stale =
+		!verification ||
+		now - verification.at >= STEP_UP_WINDOW_MS ||
+		(verification.strongest === 'strong' && verification.class !== 'strong');
+	if (stale) throw new StepUpRequiredError(permission as unknown as Permission, 'window');
 }

@@ -23,6 +23,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
+	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
@@ -482,6 +483,39 @@
 					{#if errors.placement}<Field.Error>{errors.placement}</Field.Error>{/if}
 				</Field.Field>
 			</div>
+
+			<!-- D454: which labelled nodes it may use, and the taints it accepts. -->
+			<details class="rounded-md border px-3 py-2 text-sm">
+				<summary class="cursor-pointer text-xs font-medium text-muted-foreground">
+					Node selector and tolerations
+				</summary>
+				<div class="mt-3 grid gap-4 sm:grid-cols-2">
+					<Field.Field data-invalid={errors.nodeSelector ? true : undefined}>
+						<Field.Label for="database-node-selector">Node selector</Field.Label>
+						<Textarea
+							id="database-node-selector"
+							name="nodeSelector"
+							rows={2}
+							placeholder="disk=nvme"
+							class="font-mono text-sm"
+						/>
+						<Field.Description>key=value per line: only nodes with every label.</Field.Description>
+						{#if errors.nodeSelector}<Field.Error>{errors.nodeSelector}</Field.Error>{/if}
+					</Field.Field>
+					<Field.Field data-invalid={errors.tolerations ? true : undefined}>
+						<Field.Label for="database-tolerations">Tolerations</Field.Label>
+						<Textarea
+							id="database-tolerations"
+							name="tolerations"
+							rows={2}
+							placeholder="dedicated=databases"
+							class="font-mono text-sm"
+						/>
+						<Field.Description>Taints this database accepts, key[=value][:NoSchedule] per line.</Field.Description>
+						{#if errors.tolerations}<Field.Error>{errors.tolerations}</Field.Error>{/if}
+					</Field.Field>
+				</div>
+			</details>
 
 			<div class="grid gap-4 sm:grid-cols-2">
 				<Field.Field data-invalid={errors.memoryMb ? true : undefined}>

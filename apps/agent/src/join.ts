@@ -1,6 +1,19 @@
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BUILD_VERSION } from './build-version.ts';
-import { nodeJoinSchema, nodeRoleSchema, nodeZoneSchema, wireguardPublicKeySchema, wireguardStateSchema, type NodeJoin, type NodeRole, type WireguardState } from '@yoal/contracts';
+import {
+	nodeJoinSchema,
+	nodeRoleSchema,
+	nodeZoneSchema,
+	parseLabelList,
+	parseTaintList,
+	wireguardPublicKeySchema,
+	wireguardStateSchema,
+	type NodeJoin,
+	type NodeRole,
+	type NodeTaint,
+	type WireguardState,
+} from '@yoal/contracts';
 import { atomicWriteFile } from './state.ts';
 
 /**
@@ -8,7 +21,7 @@ import { atomicWriteFile } from './state.ts';
  * identity, writes `${dataDir}/node.json` and prints the systemd EnvironmentFile lines.
  */
 
-export const JOIN_USAGE = `Usage: yoal-agent join <controlUrl> --token <joinToken> --name <name> [--data-dir <dir>] [--public-address <address>] [--network-mode yoal|external] [--wireguard-public-key <key>] [--zone <zone>] [--roles <role,...>]\n(--token may come from YOAL_JOIN_TOKEN instead, so it is not on the command line)`;
+export const JOIN_USAGE = `Usage: yoal-agent join <controlUrl> (--token <joinToken> | --token-file <path|->) --name <name> [--data-dir <dir>] [--public-address <address>] [--network-mode yoal|external] [--wireguard-public-key <key>] [--zone <zone>] [--roles <role,...>] [--labels <key=value,...>] [--taints <key=value:NoSchedule,...>]\n(--token-file - reads the token from stdin; --token may also come from YOAL_JOIN_TOKEN, so it is not on the command line)`;
 
 export class JoinError extends Error {
 	constructor(message: string) {
@@ -29,6 +42,9 @@ export interface JoinOptions {
 	/** HA Wave 5: sent with the join, as Nodes → Edit node would set them. */
 	zone?: string;
 	roles?: NodeRole[];
+	/** D454: labels and taints the node starts with, over the join token's. */
+	labels?: Record<string, string>;
+	taints?: NodeTaint[];
 }
 
 export interface JoinedNode {
@@ -66,8 +82,24 @@ function takeValue(args: string[], index: number, flag: string): string {
 	return value;
 }
 
+/** Read `--token-file`: `-` is stdin. */
+function readTokenSource(path: string): string {
+	return readFileSync(path === '-' ? 0 : path, 'utf8');
+}
+
+/**
+ * The token in a `--token-file`: its first non-empty line, either the bare token or the
+ * `YOAL_JOIN_TOKEN=<token>` line of an env file.
+ */
+export function tokenFromFile(text: string): string | undefined {
+	const line = text.split(/\r?\n/).map((entry) => entry.trim()).find(Boolean);
+	if (!line) return undefined;
+	const env = /^(?:export\s+)?YOAL_JOIN_TOKEN=(.*)$/.exec(line);
+	return (env ? env[1]!.replace(/^['"]|['"]$/g, '') : line).trim() || undefined;
+}
+
 /** Parse the arguments after the `join` subcommand. */
-export function parseJoinArgs(args: string[], env: Env = process.env): JoinOptions {
+export function parseJoinArgs(args: string[], env: Env = process.env, readText: (path: string) => string = readTokenSource): JoinOptions {
 	const positionals: string[] = [];
 	let token: string | undefined;
 	let name: string | undefined;
@@ -76,6 +108,9 @@ export function parseJoinArgs(args: string[], env: Env = process.env): JoinOptio
 	let wireguardPublicKey: string | undefined;
 	let zone: string | undefined;
 	let roles: string[] | undefined;
+	let tokenFile: string | undefined;
+	let labels: Record<string, string> | undefined;
+	let taints: NodeTaint[] | undefined;
 	let dataDir = env.YOAL_DATA_DIR?.trim() || '/var/lib/yoal-agent';
 
 	for (let index = 0; index < args.length; index++) {
@@ -91,12 +126,25 @@ export function parseJoinArgs(args: string[], env: Env = process.env): JoinOptio
 			flag === '--network-mode' ||
 			flag === '--wireguard-public-key' ||
 			flag === '--zone' ||
-			flag === '--roles'
+			flag === '--roles' ||
+			flag === '--token-file' ||
+			flag === '--labels' ||
+			flag === '--taints'
 		) {
 			const value = equals > 0 ? arg.slice(equals + 1) : takeValue(args, index, flag);
 			if (equals < 0) index += 1;
 			if (!value) throw new JoinError(`${flag} requires a value\n${JOIN_USAGE}`);
 			if (flag === '--token') token = value;
+			else if (flag === '--token-file') tokenFile = value;
+			else if (flag === '--labels') {
+				const parsed = parseLabelList(value);
+				if (!parsed) throw new JoinError('--labels must be key=value pairs separated by commas (lowercase keys; yoal.io/ is reserved)');
+				labels = { ...(labels ?? {}), ...parsed };
+			} else if (flag === '--taints') {
+				const parsed = parseTaintList(value);
+				if (!parsed) throw new JoinError('--taints must be key[=value][:NoSchedule|PreferNoSchedule] entries separated by commas');
+				taints = [...(taints ?? []), ...parsed];
+			}
 			else if (flag === '--name') name = value;
 			else if (flag === '--data-dir') dataDir = value;
 			else if (flag === '--network-mode') {
@@ -115,6 +163,17 @@ export function parseJoinArgs(args: string[], env: Env = process.env): JoinOptio
 	}
 
 	if (positionals.length !== 1) throw new JoinError(`Expected one control URL\n${JOIN_USAGE}`);
+	if (tokenFile !== undefined) {
+		if (token !== undefined) throw new JoinError('Use --token or --token-file, not both');
+		let text: string;
+		try {
+			text = readText(tokenFile);
+		} catch (error) {
+			throw new JoinError(`Cannot read ${tokenFile === '-' ? 'the token from stdin' : tokenFile}: ${error instanceof Error ? error.message : String(error)}`);
+		}
+		token = tokenFromFile(text);
+		if (!token) throw new JoinError(`${tokenFile === '-' ? 'stdin' : tokenFile} holds no join token`);
+	}
 	token ??= env.YOAL_JOIN_TOKEN?.trim() || undefined;
 	if (!token) throw new JoinError(`--token is required\n${JOIN_USAGE}`);
 	if (!name) throw new JoinError(`--name is required\n${JOIN_USAGE}`);
@@ -139,6 +198,8 @@ export function parseJoinArgs(args: string[], env: Env = process.env): JoinOptio
 		...(networkMode === 'yoal' ? { networkMode, ...(wireguardPublicKey ? { wireguardPublicKey } : {}) } : {}),
 		...(zone ? { zone } : {}),
 		...(roles ? { roles: [...new Set(roles)] as NodeRole[] } : {}),
+		...(labels && Object.keys(labels).length > 0 ? { labels } : {}),
+		...(taints && taints.length > 0 ? { taints } : {}),
 	};
 }
 
@@ -155,6 +216,9 @@ export async function joinNode(options: JoinOptions, fetchImpl: FetchLike = fetc
 			: {}),
 		...(options.zone ? { zone: options.zone } : {}),
 		...(options.roles ? { roles: options.roles } : {}),
+		// Only sent when given, so a join against an older control plane looks as it always did.
+		...(options.labels ? { labels: options.labels } : {}),
+		...(options.taints ? { taints: options.taints } : {}),
 	};
 	const parsedBody = nodeJoinSchema.safeParse(body);
 	if (!parsedBody.success)

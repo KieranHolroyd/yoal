@@ -1,6 +1,9 @@
 import { fail, redirect } from '@sveltejs/kit';
 import {
 	databaseCreateSchema,
+	parseLabelList,
+	parseToleration,
+	type PlacementToleration,
 	databaseEngineRegistry,
 	databaseEngines,
 	databaseVariants,
@@ -83,8 +86,29 @@ export const actions: Actions = {
 			project: formString(data, 'project'),
 			envPrefix: formString(data, 'envPrefix').toUpperCase(),
 			replicas: formString(data, 'replicas'),
-			spread: formString(data, 'spread')
+			spread: formString(data, 'spread'),
+			nodeSelector: formString(data, 'nodeSelector'),
+			tolerations: formString(data, 'tolerations')
 		};
+		// D454: a node selector (key=value) and tolerations (key[=value][:Effect]), one per line.
+		const nodeSelector = values.nodeSelector ? parseLabelList(values.nodeSelector) : undefined;
+		const tolerations = values.tolerations
+			? values.tolerations
+					.split(/[,\n]/)
+					.filter((line) => line.trim())
+					.map((line) => parseToleration(line))
+			: undefined;
+		if (nodeSelector === null || tolerations?.some((entry) => entry === null))
+			return fail(400, {
+				message: 'Check the highlighted fields.',
+				fieldErrors: {
+					...(nodeSelector === null ? { nodeSelector: 'Use key=value, one per line.' } : {}),
+					...(tolerations?.some((entry) => entry === null)
+						? { tolerations: 'Use key, key=value or key=value:NoSchedule, one per line.' }
+						: {})
+				},
+				values
+			});
 
 		const engine = (databaseEngines as readonly string[]).includes(values.engine)
 			? (values.engine as DatabaseEngine)
@@ -103,6 +127,8 @@ export const actions: Actions = {
 			project: values.project || undefined,
 			// Empty: the engine's default prefix (DATABASE, MONGODB or REDIS).
 			envPrefix: values.project ? values.envPrefix || databaseEngineRegistry[engine].defaultEnvPrefix : undefined,
+			...(nodeSelector && Object.keys(nodeSelector).length > 0 ? { nodeSelector } : {}),
+			...(tolerations?.length ? { tolerations: tolerations as PlacementToleration[] } : {}),
 			// D256: read replicas placed with the database (PostgreSQL only; the form hides them otherwise).
 			...(engine === 'postgres' && values.replicas && values.replicas !== '0'
 				? {

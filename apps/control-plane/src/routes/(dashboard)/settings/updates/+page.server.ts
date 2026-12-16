@@ -9,6 +9,7 @@ import {
 	readUpdateLog,
 	readUpdateStatus,
 	requestUpdate,
+	rollbackFacts,
 	selfUpdateAvailability,
 	updateChannelFromForm,
 	updateInFlight,
@@ -17,6 +18,7 @@ import {
 	updateSource
 } from '#lib/server/self-update.js';
 import { rolloutActions } from '../../nodes/_rollout.server.js';
+import { failStatus, toFormFailure } from '../../_lib/errors.js';
 import { fleetView } from './fleet.server.js';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -63,10 +65,21 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		preflight,
 		snapshots,
 		defaultMethod: defaultUpdateMethod(),
+		/** One-click rollback to the previous release, run by the control node's agent (D450). */
+		rollback: rollbackView(locals.principal),
 		/** Step two: the nodes against this control plane's release (CLUSTERING §3.11). */
 		fleet: fleetView(locals.principal)
 	};
 };
+
+function rollbackView(principal: NonNullable<App.Locals['principal']>) {
+	const facts = rollbackFacts();
+	return {
+		previousVersion: facts.previousVersion,
+		current: core.platformRollbacks.current(principal, facts),
+		target: core.platformRollbacks.target()
+	};
+}
 
 export const actions: Actions = {
 	// Start, resume and cancel a fleet rollout; the same actions the Nodes page uses.
@@ -93,6 +106,29 @@ export const actions: Actions = {
 				? `Version ${latest.version} is available on ${channel}.`
 				: `You're on the latest ${channel} version (${comparison.current}).`
 		};
+	},
+
+	// Roll the control plane back to the previous release (D450): the request is handed to the
+	// agent on the control-plane host, which starts the root updater through its helper.
+	rollback: async ({ locals, request }) => {
+		const principal = locals.principal;
+		if (!principal || !core.ctx.platformIam.can(principal, 'platform:updates'))
+			return fail(403, {
+				message: 'Only platform owners, admins and operators can roll the platform back.'
+			});
+		const data = await request.formData();
+		const toVersion = String(data.get('toVersion') ?? '');
+		const database = data.get('database') === 'restore' ? 'restore' : 'keep';
+		if (updateInFlight())
+			return fail(409, { message: 'An update is queued or running. Wait for it to finish first.' });
+		try {
+			const view = core.platformRollbacks.request(principal, { toVersion, database }, rollbackFacts());
+			return {
+				success: `Rolling back to ${view.toVersion} on ${view.nodeName}. The dashboard restarts on the previous release; this page reconnects on its own.${view.pausedRolloutId ? ' The fleet rollout in progress is paused.' : ''}`
+			};
+		} catch (caught) {
+			return fail(failStatus(caught), toFormFailure(caught));
+		}
 	},
 
 	update: async ({ locals, request }) => {

@@ -66,6 +66,7 @@ import { MailBridge } from './mail-bridge.ts';
 import { IdentityBridge } from './identity-bridge.ts';
 import { AiGatewayConfigSync } from './ai-gateway-sync.ts';
 import { NodeUpdateRunner } from './node-update.ts';
+import { ControlRollbackRunner } from './control-rollback.ts';
 import { DatabasePoolerRestartRunner } from './database-pooler-restarts.ts';
 import { DatabaseReplicationRunner } from './database-replication.ts';
 import { DatabaseDurabilityRunner } from './database-durability.ts';
@@ -232,6 +233,8 @@ class AgentRuntime {
 	private readonly databaseCredentials: DatabaseCredentialRunner;
 	private readonly studioPrincipals: StudioPrincipalRunner;
 	private readonly nodeUpdate: NodeUpdateRunner;
+	/** The dashboard's platform rollback on a control-plane host (D450). */
+	private readonly controlRollback: ControlRollbackRunner;
 	private readonly databasePoolerRestarts: DatabasePoolerRestartRunner;
 	/** Primary-side configure/sample and replica promotion (C7). */
 	private readonly databaseReplication: DatabaseReplicationRunner;
@@ -646,6 +649,11 @@ class AgentRuntime {
 			helper: this.helper,
 			currentVersion: config.agentVersion,
 			statePath: join(config.dataDir, 'node-update.json'),
+			log,
+		});
+		this.controlRollback = new ControlRollbackRunner({
+			helper: this.helper,
+			statePath: join(config.dataDir, 'control-rollback.json'),
 			log,
 		});
 		// Buckets and scoped keys are desired state converged over the loopback S3/admin API; the
@@ -1936,6 +1944,11 @@ class AgentRuntime {
 			} catch (error) {
 				log('warn', `Node update failed: ${errorText(error)}`);
 			}
+			try {
+				await this.controlRollback.runOnce(state, this.shutdownController.signal);
+			} catch (error) {
+				log('warn', `Control-plane rollback failed: ${errorText(error)}`);
+			}
 		}
 	}
 
@@ -2375,6 +2388,7 @@ class AgentRuntime {
 		const switchoverResults = this.databaseDurability.pendingSwitchoverResults();
 		const rewindResults = this.databaseReplication.pendingRewindResults();
 		const nodeUpdateResult = this.nodeUpdate.pendingResult();
+		const controlRollbackResult = this.controlRollback.pendingResult();
 		const databaseTls = databaseTlsHeartbeat(reports);
 		// Release commands this node ran or refused; re-sent until the control plane drops the task.
 		const releaseCommandResults = this.releaseCommands.pendingResults(this.desired);
@@ -2452,6 +2466,7 @@ class AgentRuntime {
 			...(switchoverResults.length > 0 ? { databaseSwitchoverResults: switchoverResults } : {}),
 			...(rewindResults.length > 0 ? { databaseReplicaRewindResults: rewindResults } : {}),
 			...(nodeUpdateResult ? { nodeUpdateResult } : {}),
+			...(controlRollbackResult ? { controlRollbackResult } : {}),
 			...(releaseCommandResults.length > 0 ? { releaseCommandResults } : {}),
 			...(databaseTls.length > 0 ? { databaseTls } : {}),
 			...(purgedDatabases.length > 0 ? { purgedDatabases } : {}),
@@ -2521,6 +2536,7 @@ class AgentRuntime {
 		this.databaseReplication.acknowledgeRewinds(rewindResults.map((result) => result.replicaId));
 		this.databaseMember.acknowledgeEvents(memberEvents.length);
 		await this.nodeUpdate.acknowledge(nodeUpdateResult);
+		await this.controlRollback.acknowledge(controlRollbackResult);
 		// The control plane accepted a heartbeat from this binary: stand the rollback guard down.
 		await this.nodeUpdate.confirmHealthy(this.shutdownController.signal);
 		this.workloads.acknowledgePurgedDatabases(purgedDatabases);

@@ -94,6 +94,13 @@ export const nodes = sqliteTable(
 		/** The generation the agent reported as failed; equal to `updateGeneration` means failed. */
 		updateFailedGeneration: integer('update_failed_generation').notNull().default(0),
 		updateError: text('update_error'),
+		/** Placement taints (`NodeTaint[]`, D454); null is none. */
+		taintsJson: text('taints_json'),
+		/** Maintenance mode (D452): set while on, with when, until and who. Never moves workloads. */
+		maintenanceReason: text('maintenance_reason'),
+		maintenanceSince: integer('maintenance_since'),
+		maintenanceUntil: integer('maintenance_until'),
+		maintenanceBy: text('maintenance_by'),
 		createdAt: integer('created_at').notNull().$defaultFn(now),
 		updatedAt: integer('updated_at').notNull().$defaultFn(now),
 	},
@@ -398,6 +405,8 @@ export const nodeRollouts = sqliteTable(
 		waveStartedAt: integer('wave_started_at'),
 		soakUntil: integer('soak_until'),
 		error: text('error'),
+		/** Pause before the next wave (D450: a platform rollback holds rollouts); null runs on. */
+		holdReason: text('hold_reason'),
 		createdBy: text('created_by'),
 		createdAt: integer('created_at').notNull().$defaultFn(now),
 		updatedAt: integer('updated_at').notNull().$defaultFn(now),
@@ -407,6 +416,45 @@ export const nodeRollouts = sqliteTable(
 		index('node_rollouts_status_idx').on(t.status, t.createdAt),
 		index('node_rollouts_target_idx').on(t.targetVersion, t.trigger),
 	],
+);
+
+/** One-click platform rollbacks (D450): handed to the control node's agent, never run by the control plane. */
+export const platformRollbacks = sqliteTable(
+	'platform_rollbacks',
+	{
+		id: text('id').primaryKey(),
+		generation: integer('generation').notNull(),
+		nodeId: text('node_id').notNull(),
+		fromVersion: text('from_version').notNull(),
+		toVersion: text('to_version').notNull(),
+		databaseMode: text('database_mode', { enum: ['keep', 'restore'] }).notNull().default('keep'),
+		state: text('state', { enum: ['requested', 'started', 'failed', 'done', 'superseded'] }).notNull().default('requested'),
+		error: text('error'),
+		pausedRolloutId: text('paused_rollout_id'),
+		requestedBy: text('requested_by'),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [index('platform_rollbacks_state_idx').on(t.state, t.createdAt)],
+);
+
+/** HA post-apply smoke tests (D451): one row per Turn on or Apply, with what a revert writes back. */
+export const haVerifications = sqliteTable(
+	'ha_verifications',
+	{
+		id: text('id').primaryKey(),
+		kind: text('kind', { enum: ['flags', 'profile'] }).notNull(),
+		state: text('state', { enum: ['running', 'passed', 'failed', 'reverted'] }).notNull().default('running'),
+		baselineStateVersion: integer('baseline_state_version').notNull(),
+		revertJson: text('revert_json').notNull(),
+		checksJson: text('checks_json'),
+		startedBy: text('started_by'),
+		startedAt: integer('started_at').notNull(),
+		deadlineAt: integer('deadline_at').notNull(),
+		finishedAt: integer('finished_at'),
+		revertedBy: text('reverted_by'),
+	},
+	(t) => [index('ha_verifications_started_idx').on(t.startedAt)],
 );
 
 /** A consumer-side loopback port for one remote database or storage instance (C2). */
@@ -725,6 +773,9 @@ export const nodeJoinTokens = sqliteTable(
 		createdAt: integer('created_at').notNull().$defaultFn(now),
 		/** JSON array of the roles a join with this token may request (0135); null allows none. */
 		rolesJson: text('roles_json'),
+		/** Labels and taints the joining node starts with (D454, 0157). */
+		labelsJson: text('labels_json'),
+		taintsJson: text('taints_json'),
 	},
 	(t) => [uniqueIndex('node_join_tokens_hash_idx').on(t.tokenHash)],
 );

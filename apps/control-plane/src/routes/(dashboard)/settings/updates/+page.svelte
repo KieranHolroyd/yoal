@@ -99,6 +99,15 @@
 		requested = true;
 	}
 
+	// A platform rollback (D450) waits for the control node's agent to pick it up; re-read the page
+	// until the updater reports (its run then shows up as a self-update activity like any update).
+	$effect(() => {
+		const state = data.rollback.current?.state;
+		if (state !== 'requested' && state !== 'started') return;
+		const timer = setInterval(() => void invalidateAll(), 5_000);
+		return () => clearInterval(timer);
+	});
+
 	// The page was opened (or reloaded) while a run was already queued or running.
 	$effect(() => {
 		if (data.inFlight && baseline === null) baseline = data.status?.updatedAt ?? null;
@@ -507,7 +516,15 @@
 	<FleetSection {fleet} controlTarget={target} controlRunning={running} />
 
 	{#if !running && (lastRun?.outcome || data.snapshots.length > 0 || currentLog.exists)}
-		<LastUpdate {lastRun} log={currentLog} snapshots={data.snapshots} failed={lastRunFailed} />
+		<LastUpdate
+			{lastRun}
+			log={currentLog}
+			snapshots={data.snapshots}
+			failed={lastRunFailed}
+			currentVersion={view.version}
+			rollback={data.rollback}
+			onrollback={() => beginFollowing(data.status?.updatedAt ?? null)}
+		/>
 	{/if}
 </div>
 

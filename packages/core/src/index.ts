@@ -42,6 +42,8 @@ import { FailoverService } from './failover-service.ts';
 import { NodeDrillService } from './node-drills.ts';
 import { SchedulingService } from './scheduling-service.ts';
 import { NodeRolloutService } from './node-rollouts.ts';
+import { PlatformRollbackService } from './platform-rollback.ts';
+import { HaVerifyService } from './ha-verify.ts';
 import { NodeLinkService } from './link-service.ts';
 import { OverlayMeshService } from './overlay-mesh-service.ts';
 import { ScalingService } from './scaling-service.ts';
@@ -137,6 +139,8 @@ export * from './config.ts';
 export * from './context.ts';
 export * from './errors.ts';
 export * from './util.ts';
+export * from './platform-rollback.ts';
+export * from './ha-verify.ts';
 export * from './cron.ts';
 export * from './artifact.ts';
 export * from './object-store.ts';
@@ -422,6 +426,10 @@ export interface Core {
 	scheduling: SchedulingService;
 	/** Fleet node updates in waves (CLUSTERING §3.11, D217). */
 	nodeRollouts: NodeRolloutService;
+	/** One-click platform rollback through the control node's agent (D450). */
+	platformRollbacks: PlatformRollbackService;
+	/** HA post-apply smoke test and revert (D451). */
+	haVerify: HaVerifyService;
 	/** Measured links between nodes (CLUSTERING §4.6). */
 	links: NodeLinkService;
 	/** Mesh mode's direct node pairs (CLUSTERING §4.7). */
@@ -635,6 +643,8 @@ export function createCore(options: CoreOptions): Core {
 	ctx.nodeDrills = new NodeDrillService(ctx);
 	ctx.scheduling = new SchedulingService(ctx);
 	ctx.nodeRollouts = new NodeRolloutService(ctx);
+	ctx.platformRollbacks = new PlatformRollbackService(ctx);
+	ctx.haVerify = new HaVerifyService(ctx);
 	ctx.links = new NodeLinkService(ctx);
 	ctx.overlayMesh = new OverlayMeshService(ctx);
 	ctx.scaling = new ScalingService(ctx);
@@ -767,6 +777,8 @@ export function createCore(options: CoreOptions): Core {
 		nodeDrills: ctx.nodeDrills,
 		scheduling: ctx.scheduling,
 		nodeRollouts: ctx.nodeRollouts,
+		platformRollbacks: ctx.platformRollbacks,
+		haVerify: ctx.haVerify,
 		links: ctx.links,
 		overlayMesh: ctx.overlayMesh,
 		scaling: ctx.scaling,
