@@ -365,6 +365,10 @@ export class TokenService {
 			// and an explicit scope is the caller's own narrowing.
 			return { permissions: requested, resources };
 		}
+		// An explicit ceiling that permits nothing (empty, or every entry retired from the catalog)
+		// must deny, not fall through to a token with no `scope` claim, which means unrestricted.
+		if (ceiling.length === 0)
+			throw new StsError('invalid_grant', 'The federation trust permits no permissions.');
 		const outside = requested.find((permission) => !ceiling.includes(permission));
 		if (outside)
 			throw new StsError(

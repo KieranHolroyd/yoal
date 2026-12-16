@@ -217,6 +217,24 @@ describe('token exchange', () => {
 		expect((outside as StsError).code).toBe('invalid_grant');
 	});
 
+	test('refuses to mint when the trust permits no permissions, not an unscoped token', async () => {
+		insertTrust({ restriction: { permissions: [], resources: ['project:web'] } });
+		const error = await core.ctx.sts
+			.exchange({ subjectToken: githubToken() })
+			.catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(StsError);
+		expect((error as StsError).code).toBe('invalid_grant');
+	});
+
+	test('refuses to mint when every permission in the trust ceiling is retired', async () => {
+		insertTrust({ restriction: { permissions: ['renamed:old-permission'] } });
+		const error = await core.ctx.sts
+			.exchange({ subjectToken: githubToken() })
+			.catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(StsError);
+		expect((error as StsError).code).toBe('invalid_grant');
+	});
+
 	test('rejects an expired subject token', async () => {
 		insertTrust();
 		const error = await core.ctx.sts
