@@ -23,6 +23,9 @@
 	import { formatRelative } from '../../_lib/format.js';
 	import AiGate from '../_lib/AiGate.svelte';
 	import RoutePicker from '../_lib/RoutePicker.svelte';
+	import Notice from '#lib/components/yoal/Notice.svelte';
+	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
+	import { aliasTargetWarnings, findRoute } from '../_lib/ai.js';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -77,6 +80,9 @@
 		targets = targets.filter((_, i) => i !== index);
 		key++;
 	}
+
+	/** Large models on CPU in the chain being edited: shown, never blocking (D463). */
+	const cpuWarnings = $derived(aliasTargetWarnings(data.choices, targets));
 
 	function toggleReason(reason: string, on: boolean) {
 		reasons = on ? [...reasons, reason] : reasons.filter((item) => item !== reason);
@@ -138,7 +144,12 @@
 	<div class="flex flex-wrap items-center gap-1">
 		{#each row.targets as target, index (index)}
 			{#if index > 0}<ArrowRightIcon class="size-3 text-muted-foreground" />{/if}
-			<Badge variant={index === 0 ? 'secondary' : 'outline'} class="font-mono">{target.route}</Badge
+			{@const warning = findRoute(data.choices, target.route)?.warning}
+			<Badge
+				variant={warning ? 'warning' : index === 0 ? 'secondary' : 'outline'}
+				class="font-mono"
+				title={warning}
+				>{#if warning}<TriangleAlertIcon />{/if}{target.route}</Badge
 			>
 		{/each}
 	</div>
@@ -294,6 +305,11 @@
 				{/if}
 				{#if errors.targets}<Field.Error>{errors.targets}</Field.Error>{/if}
 			</Field.Set>
+			{#if cpuWarnings.length > 0}
+				<Notice tone="warning" title="Slow on CPU">
+					{cpuWarnings.join(' ')} You can still save this alias.
+				</Notice>
+			{/if}
 
 			<Field.Set>
 				<Field.Legend variant="label">Move to the next target when it is</Field.Legend>

@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
-	import { routeGroups, type RouteChoices } from './ai.js';
+	import HardwareBadge from './HardwareBadge.svelte';
+	import { findRoute, hardwareSuffix, routeGroups, type RouteChoices } from './ai.js';
 
 	/**
 	 * Picks a gateway route (`model`): shared models, servers, aliases and allowlisted provider
@@ -14,7 +15,8 @@
 		choices,
 		task,
 		required = false,
-		extra = []
+		extra = [],
+		hardware = true
 	}: {
 		id: string;
 		name?: string;
@@ -24,6 +26,8 @@
 		required?: boolean;
 		/** Extra routes offered first, e.g. a default that is not enabled yet. */
 		extra?: string[];
+		/** Show where the chosen route runs (CPU, GPU, provider) and its large-on-CPU warning (D463). */
+		hardware?: boolean;
 	} = $props();
 
 	const CUSTOM = '__custom__';
@@ -31,6 +35,7 @@
 	const known = $derived(
 		new Set([...extra, ...groups.flatMap((group) => group.items.map((item) => item.route))])
 	);
+	const picked = $derived(hardware ? findRoute(choices, value) : null);
 	let custom = $state(false);
 	let selected = $state('');
 
@@ -92,10 +97,20 @@
 		{#each groups as group (group.label)}
 			<NativeSelect.OptGroup label={group.label}>
 				{#each group.items as item (item.route)}
-					<NativeSelect.Option value={item.route}>{item.route}</NativeSelect.Option>
+					<NativeSelect.Option value={item.route}
+						>{item.route}{hardware ? hardwareSuffix(item.hardware) : ''}</NativeSelect.Option
+					>
 				{/each}
 			</NativeSelect.OptGroup>
 		{/each}
 		<NativeSelect.Option value={CUSTOM}>Type a route…</NativeSelect.Option>
 	</NativeSelect.Root>
+{/if}
+{#if picked?.hardware || picked?.warning}
+	<div class="mt-1.5 flex flex-wrap items-center gap-2">
+		<HardwareBadge hardware={picked.hardware} />
+		{#if picked.warning}
+			<p class="text-xs text-warning">{picked.warning}</p>
+		{/if}
+	</div>
 {/if}

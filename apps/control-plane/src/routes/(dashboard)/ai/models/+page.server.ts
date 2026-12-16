@@ -1,18 +1,25 @@
+import { hardwareExpectation } from '@yoal/core';
 import { core } from '#lib/server/core.js';
 import { formString } from '../../_lib/errors.js';
-import { attempt, safely } from '../_lib/area.server.js';
+import { attempt, modelFacts, safely } from '../_lib/area.server.js';
 import type { Actions, PageServerLoad } from './$types';
 
-/** The platform catalogue and this organisation's own models (docs/AI.md §5). */
+/**
+ * The platform catalogue and this organisation's own models (docs/AI.md §5), each with where it
+ * runs and roughly how fast (D463).
+ */
 export const load: PageServerLoad = async ({ locals, parent }) => {
 	const principal = locals.principal!;
 	const { aiArea } = await parent();
 	if (!aiArea.can.read) return { catalogue: [], orgModels: [] };
 	return {
-		catalogue: safely(() => core.ai.listCatalogue(principal), []),
-		orgModels: safely(() => core.ai.listModels(principal), []).filter(
-			(model) => model.scope === 'org'
-		)
+		catalogue: safely(() => core.ai.listCatalogue(principal), []).map((entry) => ({
+			...entry,
+			hardware: hardwareExpectation(entry)
+		})),
+		orgModels: safely(() => core.ai.listModels(principal), [])
+			.filter((model) => model.scope === 'org')
+			.map((model) => ({ ...model, hardware: hardwareExpectation(modelFacts(model)) }))
 	};
 };
 

@@ -28,6 +28,9 @@ export function notify(result: ActionResult): void {
 	if (result.type === 'success') {
 		const message = (result.data as { success?: unknown } | undefined)?.success;
 		if (typeof message === 'string') toast.success(message);
+		// A saved change the server still wants to flag (non-blocking), e.g. a slow alias target.
+		const warning = (result.data as { warning?: unknown } | undefined)?.warning;
+		if (typeof warning === 'string' && warning) toast.warning(warning);
 	} else if (result.type === 'failure') {
 		if (stepUpRequest(result.data)) {
 			// The dialog already had its chance; this is the retry failing again (an `always` action,
