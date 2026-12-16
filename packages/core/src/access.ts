@@ -209,6 +209,9 @@ export class AccessService {
 			.where(and(eq(shareLinks.id, id), eq(shareLinks.projectId, project.id)))
 			.get();
 		if (!row) throw new NotFoundError('Share link');
+		// Idempotent: a second revoke must keep the original revoked_at, or the revocation list would
+		// extend for the link and every redemption, and the audit trail would record a second revoke.
+		if (row.revokedAt) return;
 		const now = this.ctx.now();
 		this.ctx.db.update(shareLinks).set({ revokedAt: now }).where(eq(shareLinks.id, id)).run();
 		this.ctx.db.update(shareRedemptions).set({ revokedAt: now }).where(eq(shareRedemptions.shareLinkId, id)).run();
