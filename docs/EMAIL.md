@@ -225,7 +225,7 @@ Unique across the platform; a second org claiming a verified domain gets 409.
 |---|---|---|---|
 | `skf<yyyymm>._domainkey.<domain>` TXT | `v=DKIM1; k=rsa; p=<key>` | Verification, sending | When the zone is reachable |
 | `<domain>` TXT (SPF) | `v=spf1 include:_spf.<mailDomain> ~all`, merged into an existing SPF record, never a second one | Sending (SPF pass for custom MAIL FROM; recommended always) | Only when no SPF record exists; otherwise shown as an edit |
-| `_dmarc.<domain>` TXT | `v=DMARC1; p=none; rua=mailto:dmarc@<domain>` suggested | Gmail/Yahoo bulk rules | Never overwritten; suggested if missing |
+| `_dmarc.<domain>` TXT | `v=DMARC1; p=none; rua=mailto:dmarc@<domain>` suggested, or the ramp stage's record (§4.2.2) | Gmail/Yahoo bulk rules | Never overwritten, except a record Yoal created while the ramp runs; suggested if missing |
 | `<domain>` MX | `10 mx.<mailDomain>` | Receiving | Only on explicit opt-in, refused while other MX records exist unless confirmed (§6.1) |
 | `<mailfrom>.<domain>` MX + TXT | `mx.<mailDomain>` + SPF | Custom MAIL FROM (phase 3) | When the zone is reachable |
 
@@ -233,6 +233,37 @@ Unique across the platform; a second org claiming a verified domain gets 409.
 `b-<messageId>@bounces.<mailDomain>`. DMARC then aligns through DKIM (relaxed), which is
 enough, and no per-domain MX is needed to collect bounces. Custom MAIL FROM (`bounce.<domain>`)
 adds SPF alignment and comes in phase 3.
+
+#### 4.2.1 Deliverability card (D417)
+
+A domain's page shows five checks, each **pass**, **warn** or **fail** with the exact record that
+fixes it (`GET /api/v1/email/domains/:name/deliverability`, `email:read`). The lookups run in
+public DNS when the page loads, each bounded to 3 seconds, and the page streams them in.
+
+| Check | Pass | Warn | Fail, and the fix shown |
+|---|---|---|---|
+| SPF | one record with `include:_spf.<mailDomain>` | it ends in `+all` (fix: `~all`) | none, two or more, or no include: the one merged record |
+| DKIM | the key Yoal signs with is published | | missing or another key: the DKIM record |
+| DMARC | `p=quarantine` (100%) or `p=reject` | `p=none`, a partial quarantine, or the ramp stage not published yet (fix: the stage record) | none, two or more, or no valid `p=`: the suggested record |
+| PTR | the mail node's IPv4 resolves to `mx1.<mailDomain>` | no mail node IP yet | no PTR or another name: `<ip> PTR mx1.<mailDomain>`, set at the server host, not the domain's DNS |
+| MX | any MX (sending only), or `mx.<mailDomain>` when receiving | no MX: some receivers distrust a domain that cannot receive | receiving without our MX: `10 mx.<mailDomain>` |
+
+PTR is a platform setting, so it shows the same result on every domain; Email → Mail server
+also checks it forward-confirmed.
+
+#### 4.2.2 Staged DMARC ramp (D418)
+
+Optional, per domain (`POST /api/v1/email/domains/:name/dmarc-ramp` `{ days? }`, `DELETE` to
+stop; `email:update`). The ramp moves through **monitor (`p=none`) → quarantine 25% → 50% →
+100%**, `days` per stage (default 7). Each daily check (§4.1) moves it on only when public DNS shows
+the current stage's record exactly, DKIM passes and SPF passes, and the stage's time is up, so a
+domain whose own mail would fail DMARC never reaches quarantine. When Yoal created the DMARC
+record in Cloudflare it rewrites it at each stage; otherwise the card shows the record to publish
+and the ramp waits for it. Each step is audited (`email.domain.dmarc-ramp.*`) and notifies people
+with `email:update` in the org. Starting is refused when the domain already enforces at 100%.
+Stopping leaves the published record as it is. The ramp ends at quarantine: `p=reject` is the
+owner's call. Columns `dmarc_ramp_stage`, `dmarc_ramp_stage_at`, `dmarc_ramp_days` (migration
+0157); the domain view carries `dmarcRamp`.
 
 ### 4.3 Single addresses
 
@@ -504,7 +535,7 @@ suppressions), `email:send`, `email:update` (domains, routes, webhooks, suppress
 default, never on MCP, D58). Platform-level controls (mail node, sandbox, pause, relay) are platform
 admin only.
 
-**REST** (`/api/v1/email/*`): `domains` (CRUD, `:name/check`, `:name/rotate-dkim`), `addresses`
+**REST** (`/api/v1/email/*`): `domains` (CRUD, `:name/check`, `:name/rotate-dkim`, `:name/deliverability`, `:name/dmarc-ramp`), `addresses`
 (sandbox recipients: list, add or re-send, `DELETE :address`), `access-request` (the org's latest
 request, `POST` to ask), `access-requests` (platform admin queue, `?status`, `POST :id` to decide),
 `send`, `send-batch`, `messages` (list/search, `:id` with events), `suppressions`, `credentials`,
