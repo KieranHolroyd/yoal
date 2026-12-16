@@ -1,6 +1,8 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
+	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
+	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
 	import PinOffIcon from '@lucide/svelte/icons/pin-off';
 	import * as Sidebar from '#lib/components/ui/sidebar/index.js';
 	import { GROUP, GROUP_LABEL, ROW } from '#lib/nav/rhythm.js';
@@ -38,6 +40,39 @@
 	const pinned = $derived(pins?.rows ?? []);
 	/** Pins sit directly under Overview, which is the first group whenever it is shown. */
 	const underHome = $derived(groups[0]?.id === 'home');
+
+	/**
+	 * Collapsible groups ("More", D360) the viewer opened, kept in this browser. Closed by default,
+	 * and open regardless while one of their entries is the current page.
+	 */
+	const OPEN_KEY = 'yoal.nav.open-groups';
+	let opened = $state<string[]>([]);
+	// Read after hydration, so the server's markup (closed) and the first client render agree.
+	onMount(() => {
+		opened = readOpened();
+	});
+
+	function readOpened(): string[] {
+		try {
+			const raw = localStorage.getItem(OPEN_KEY);
+			const parsed: unknown = raw ? JSON.parse(raw) : [];
+			return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+		} catch {
+			return [];
+		}
+	}
+
+	function toggleGroup(id: string) {
+		opened = opened.includes(id) ? opened.filter((other) => other !== id) : [...opened, id];
+		try {
+			localStorage.setItem(OPEN_KEY, JSON.stringify(opened));
+		} catch {
+			// Private windows and blocked storage: the group still opens, it is just not remembered.
+		}
+	}
+
+	const groupOpen = (group: MainNavGroup) =>
+		opened.includes(group.id) || group.items.some((item) => mainNavItemActive(item, pathname));
 
 	async function unpin(row: PinnedRow, event: MouseEvent) {
 		const item = (event.currentTarget as HTMLElement).closest('li');
@@ -134,14 +169,50 @@
 
 {#each groups as group, index (group.id)}
 	<Sidebar.Group class={GROUP}>
-		{#if group.label}
-			<Sidebar.GroupLabel class={GROUP_LABEL}>{group.label}</Sidebar.GroupLabel>
+		{#if group.collapsible}
+			{@const open = groupOpen(group)}
+			{@const active = group.items.some((item) => mainNavItemActive(item, pathname))}
+			<!-- One row that opens the group; while a page in it is open, the group stays open. -->
+			<Sidebar.Menu>
+				<Sidebar.MenuItem>
+					<Sidebar.MenuButton
+						size="sm"
+						class="{ROW} text-sidebar-foreground/70 aria-disabled:cursor-default"
+						tooltipContent={group.items.map((item) => item.label).join(', ')}
+						aria-expanded={open}
+						aria-controls="main-nav-{group.id}"
+						aria-disabled={active}
+						onclick={() => {
+							// Stays open while you are on one of its pages.
+							if (!active) toggleGroup(group.id);
+						}}
+					>
+						<EllipsisIcon aria-hidden="true" />
+						<span>{group.label}</span>
+						<ChevronRightIcon
+							class="ml-auto transition-transform duration-150 {open ? 'rotate-90' : ''}"
+							aria-hidden="true"
+						/>
+					</Sidebar.MenuButton>
+				</Sidebar.MenuItem>
+			</Sidebar.Menu>
+			{#if open}
+				<Sidebar.Menu id="main-nav-{group.id}" aria-label={group.label}>
+					{#each group.items as item (item.id)}
+						{@render entry(item)}
+					{/each}
+				</Sidebar.Menu>
+			{/if}
+		{:else}
+			{#if group.label}
+				<Sidebar.GroupLabel class={GROUP_LABEL}>{group.label}</Sidebar.GroupLabel>
+			{/if}
+			<Sidebar.Menu>
+				{#each group.items as item (item.id)}
+					{@render entry(item)}
+				{/each}
+			</Sidebar.Menu>
 		{/if}
-		<Sidebar.Menu>
-			{#each group.items as item (item.id)}
-				{@render entry(item)}
-			{/each}
-		</Sidebar.Menu>
 	</Sidebar.Group>
 	{#if underHome && index === 0}
 		{@render pinnedGroup()}
