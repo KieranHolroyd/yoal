@@ -161,6 +161,7 @@ export * from './control-enrolment.ts';
 export * from './control-plane-service.ts';
 export * from './orgs.ts';
 export * from './org-lifecycle.ts';
+export * from './onboarding.ts';
 export * from './project-transfer.ts';
 export { ORG_DEFAULT_QUOTAS_KEY } from './quota.ts';
 export * from './iam/service.ts';

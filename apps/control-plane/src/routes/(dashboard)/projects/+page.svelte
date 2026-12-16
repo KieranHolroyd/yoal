@@ -8,13 +8,19 @@
 	import ArrowUpRightIcon from '@lucide/svelte/icons/arrow-up-right';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import FolderKanbanIcon from '@lucide/svelte/icons/folder-kanban';
-	import LayoutTemplateIcon from '@lucide/svelte/icons/layout-template';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import TrashIcon from '@lucide/svelte/icons/trash';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
-	import { operationActions, operationLimits, type OperationActionInfo } from '@yoal/contracts';
+	import {
+		SLUG_MAX,
+		SLUG_MIN,
+		checkSlug,
+		operationActions,
+		operationLimits,
+		type OperationActionInfo
+	} from '@yoal/contracts';
 	import { toast } from '#lib/inbox/toast.js';
 	import FormDialog from '#lib/components/yoal/FormDialog.svelte';
 	import ForgeMark from '#lib/components/yoal/ForgeMark.svelte';
@@ -28,7 +34,7 @@
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import DataTable, { type DataColumn } from '#lib/components/yoal/DataTable.svelte';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
-	import { runAction } from '#lib/actions.js';
+	import { notify, runAction } from '#lib/actions.js';
 	import { askConfirm } from '#lib/confirm.svelte.js';
 	import AccessChip from '../_lib/AccessChip.svelte';
 	import AccessSelect from '../_lib/AccessSelect.svelte';
@@ -59,7 +65,9 @@
 	/** `?new=1&runtime=process` (from the /new hub) opens the dialog with a runtime chosen. */
 	const requestedRuntime = page.url.searchParams.get('runtime');
 	let runtime = $state(
-		requestedRuntime === 'process' || requestedRuntime === 'container' || requestedRuntime === 'compose'
+		requestedRuntime === 'process' ||
+			requestedRuntime === 'container' ||
+			requestedRuntime === 'compose'
 			? requestedRuntime
 			: 'static'
 	);
@@ -80,12 +88,27 @@
 			.map((item) => ({ value: item.nodeId, label: `${item.name} (${item.mode})` }))
 	]);
 
+	/**
+	 * The slug rule, checked as you type (D374) with the same `checkSlug` the server's core uses;
+	 * the server still decides (a slug can be taken by the time you submit). Blank is fine: the
+	 * name is used. A server error for the slug wins until the slug is edited again.
+	 */
+	let slugEdited = $state(false);
+	const slugProblem = $derived.by(() => {
+		if (!slugEdited && result?.fieldErrors?.slug) return result.fieldErrors.slug;
+		const value = slug.trim();
+		if (!value) return null;
+		const check = checkSlug(value);
+		return check.ok ? null : (check.reason ?? 'This slug cannot be used.');
+	});
+	$effect(() => {
+		// A new server answer shows its own slug error again.
+		if (result) slugEdited = false;
+	});
+
 	const trashView = $derived(data.view === 'trash');
 	const rows = $derived(trashView ? data.trash : data.projects);
 
-	function openCreate() {
-		createOpen = true;
-	}
 	/** Rows as the table shows them (searched and sorted); selection ranges follow this order. */
 	let ordered = $state<Row[]>([]);
 
@@ -291,6 +314,9 @@
 		toast.success('Copied to the clipboard.');
 	}
 
+	/** Undo is offered when this viewer could restore the project from the trash (D372). */
+	const canUndoTrash = $derived(data.actions.some((action) => action.id === 'project.restore'));
+
 	function confirmDelete(project: { name: string; slug: string }) {
 		askConfirm({
 			title: `Delete ${project.name}?`,
@@ -298,7 +324,29 @@
 			confirmLabel: 'Move to trash',
 			tone: 'danger',
 			action: '?/delete',
-			fields: { slug: project.slug }
+			fields: { slug: project.slug },
+			toast: false,
+			onResult: (result) => {
+				if (result.type !== 'success') {
+					notify(result);
+					return;
+				}
+				const message = (result.data as { success?: unknown } | undefined)?.success;
+				toast.success(
+					typeof message === 'string' ? message : `${project.name} moved to the trash.`,
+					{
+						duration: 8000,
+						...(canUndoTrash
+							? {
+									action: {
+										label: 'Undo',
+										onClick: () => void runAction('?/restore', { slug: project.slug })
+									}
+								}
+							: {})
+					}
+				);
+			}
 		});
 	}
 
@@ -325,17 +373,8 @@
 		description="A project owns one global slug, its deployments, environments and production pointer. Projects can serve static files, run a process app, run a container, or run a background worker such as a CI runner pool."
 	>
 		{#if data.can.createProject}
-			{#if data.templates.length > 0}
-				<Button variant="outline" href={resolve('/(dashboard)/new')}>
-					<LayoutTemplateIcon />
-					From template
-				</Button>
-			{/if}
-			<Button variant="outline" href={resolve('/(dashboard)/new/github')}>
-				<ForgeMark kind="generic" />
-				Deploy from Git
-			</Button>
-			<Button onclick={openCreate}>
+			<!-- One way in (D371): /new offers Git, templates and the blank runtimes. -->
+			<Button href={resolve('/(dashboard)/new')}>
 				<PlusIcon />
 				New project
 			</Button>
@@ -371,15 +410,10 @@
 				description="Create one here, or ask your agent to deploy a site — the first deploy creates the project automatically."
 			>
 				{#if data.can.createProject}
-					<Button onclick={openCreate}><PlusIcon />Create a project</Button>
+					<Button href={resolve('/(dashboard)/new')}><PlusIcon />Create a project</Button>
 					<Button variant="outline" href={resolve('/(dashboard)/new/github')}>
 						<ForgeMark kind="generic" />Deploy from Git
 					</Button>
-					{#if data.templates.length > 0}
-						<Button variant="outline" href={resolve('/(dashboard)/new')}>
-							<LayoutTemplateIcon />Browse templates
-						</Button>
-					{/if}
 				{/if}
 			</EmptyState>
 		{/if}
@@ -471,7 +505,7 @@
 				{#if result?.fieldErrors?.name}<Field.Error>{result.fieldErrors.name}</Field.Error>{/if}
 			</Field.Field>
 
-			<Field.Field data-invalid={result?.fieldErrors?.slug ? true : undefined}>
+			<Field.Field data-invalid={slugProblem ? true : undefined}>
 				<Field.Label for="project-slug">
 					Slug <span class="font-normal text-muted-foreground">optional</span>
 				</Field.Label>
@@ -480,21 +514,26 @@
 						id="project-slug"
 						name="slug"
 						bind:value={slug}
+						oninput={() => (slugEdited = true)}
 						placeholder="marketing-site"
-						maxlength={40}
+						minlength={SLUG_MIN}
+						maxlength={SLUG_MAX}
+						pattern={'[a-z0-9](?:[a-z0-9\\-]{1,38}[a-z0-9])'}
+						title="3–40 lowercase letters, digits and single hyphens"
 						autocapitalize="off"
 						spellcheck="false"
 						class="font-mono text-sm"
-						aria-invalid={result?.fieldErrors?.slug ? 'true' : undefined}
+						aria-invalid={slugProblem ? 'true' : undefined}
 					/>
 					<InputGroup.Addon align="inline-end">
 						<InputGroup.Text class="font-mono text-xs">.{data.contentDomain}</InputGroup.Text>
 					</InputGroup.Addon>
 				</InputGroup.Root>
-				<Field.Description
-					>Leave blank to derive it from the name. Slugs are globally unique.</Field.Description
-				>
-				{#if result?.fieldErrors?.slug}<Field.Error>{result.fieldErrors.slug}</Field.Error>{/if}
+				<Field.Description>
+					{SLUG_MIN}–{SLUG_MAX} lowercase letters, digits and single hyphens, starting and ending with
+					a letter or digit. Leave blank to derive it from the name. Slugs are globally unique.
+				</Field.Description>
+				{#if slugProblem}<Field.Error>{slugProblem}</Field.Error>{/if}
 				{#if result?.suggestions?.length}
 					<div class="flex flex-wrap items-center gap-1.5">
 						<span class="text-xs text-muted-foreground">Try:</span>
@@ -521,9 +560,13 @@
 						class="w-full"
 					>
 						<NativeSelect.Option value="static">Level 1 — Static files</NativeSelect.Option>
-						<NativeSelect.Option value="process">Level 2 — Process app (Bun/Node)</NativeSelect.Option>
+						<NativeSelect.Option value="process"
+							>Level 2 — Process app (Bun/Node)</NativeSelect.Option
+						>
 						<NativeSelect.Option value="container">Level 3 — Container image</NativeSelect.Option>
-						<NativeSelect.Option value="compose">Level 4 — Compose stack (docker-compose.yml)</NativeSelect.Option>
+						<NativeSelect.Option value="compose"
+							>Level 4 — Compose stack (docker-compose.yml)</NativeSelect.Option
+						>
 					</NativeSelect.Root>
 					<Field.Description>
 						{runtime === 'static'

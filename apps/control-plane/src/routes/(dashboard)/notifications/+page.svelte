@@ -20,6 +20,7 @@
 	import NotificationRow from '#lib/inbox/NotificationRow.svelte';
 	import { dayLabel } from '#lib/inbox/format.js';
 	import { useNow } from '#lib/inbox/now.svelte.js';
+	import { markAllRead } from '#lib/inbox/mark-all-read.js';
 	import { inbox } from '#lib/inbox/store.svelte.js';
 	import { toast } from '#lib/inbox/toast.js';
 	import EmptyState from '../_lib/EmptyState.svelte';
@@ -136,7 +137,7 @@
 		<Button
 			variant="outline"
 			size="sm"
-			onclick={() => bulk('read', 'all')}
+			onclick={() => void markAllRead()}
 			disabled={inbox.unread === 0}
 		>
 			<CheckCheckIcon />

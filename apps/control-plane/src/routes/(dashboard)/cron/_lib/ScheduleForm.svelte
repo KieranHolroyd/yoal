@@ -33,7 +33,8 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { errorText } from '#lib/query.js';
-	import { TARGET_LABEL, createSchedule, updateSchedule } from './cron-api.js';
+	import { CronApiError, TARGET_LABEL, createSchedule, updateSchedule } from './cron-api.js';
+	import { cronFormErrors, type CronFormField } from './field-errors.js';
 	import type { CronChoices } from './types.js';
 
 	let {
@@ -170,6 +171,9 @@
 
 	let pending = $state(false);
 	let failure = $state('');
+	/** Errors under their fields, from the server's issues (D374); cleared on the next submit. */
+	let fieldErrors = $state<Partial<Record<CronFormField, string>>>({});
+	const invalid = (field: CronFormField) => (fieldErrors[field] ? true : undefined);
 	let secret = $state<string | null>(null);
 	let savedName = $state('');
 
@@ -324,8 +328,11 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		failure = '';
+		fieldErrors = {};
 		if (preview.error) {
-			failure = `Schedule: ${preview.error}`;
+			// Shown under the expression already; the alert only points at it.
+			fieldErrors = { schedule: preview.error };
+			failure = 'Check the highlighted fields.';
 			return;
 		}
 		const payload = buildPayload();
@@ -362,7 +369,12 @@
 			toast.success(editing ? `Saved ${saved.name}` : `Created ${saved.name}`);
 			await goto(resolve('/(dashboard)/cron/[name]', { name: saved.name }));
 		} catch (error) {
-			failure = errorText(error);
+			const sorted = cronFormErrors(
+				errorText(error),
+				error instanceof CronApiError ? error.issues : []
+			);
+			fieldErrors = sorted.fields;
+			failure = sorted.message ?? errorText(error);
 		} finally {
 			pending = false;
 		}
@@ -406,13 +418,14 @@
 		<Card.Content>
 			<Field.Group>
 				<div class="grid gap-4 sm:grid-cols-2">
-					<Field.Field>
+					<Field.Field data-invalid={invalid('name')}>
 						<Field.Label for="cron-name">Name</Field.Label>
 						{#if editing}
 							<Input id="cron-name" value={editing.name} disabled class="font-mono text-sm" />
 						{:else}
 							<Input
 								id="cron-name"
+								aria-invalid={invalid('name')}
 								bind:value={name}
 								required
 								maxlength={63}
@@ -426,22 +439,26 @@
 								>Lowercase letters, digits and single hyphens. It can't be changed later.</Field.Description
 							>
 						{/if}
+						{#if fieldErrors['name']}<Field.Error>{fieldErrors['name']}</Field.Error>{/if}
 					</Field.Field>
-					<Field.Field>
+					<Field.Field data-invalid={invalid('description')}>
 						<Field.Label for="cron-description">
 							Description <span class="font-normal text-muted-foreground">optional</span>
 						</Field.Label>
 						<Input
 							id="cron-description"
+							aria-invalid={invalid('description')}
 							bind:value={description}
 							maxlength={500}
 							placeholder="Refreshes the stats tables"
 						/>
+						{#if fieldErrors['description']}<Field.Error>{fieldErrors['description']}</Field.Error
+							>{/if}
 					</Field.Field>
 				</div>
 
 				<div class="grid gap-4 sm:grid-cols-[1fr_16rem]">
-					<Field.Field>
+					<Field.Field data-invalid={preview.error || fieldErrors.schedule ? true : undefined}>
 						<Field.Label for="cron-expression">Expression</Field.Label>
 						<Input
 							id="cron-expression"
@@ -452,7 +469,7 @@
 							autocomplete="off"
 							spellcheck="false"
 							class="font-mono text-sm"
-							aria-invalid={preview.error ? 'true' : undefined}
+							aria-invalid={preview.error || fieldErrors.schedule ? 'true' : undefined}
 						/>
 						<div class="flex flex-wrap gap-1.5">
 							{#each PRESETS as preset (preset.value)}
@@ -464,10 +481,19 @@
 								>
 							{/each}
 						</div>
+						<!-- The live preview below already says what is wrong while typing. -->
+						{#if fieldErrors.schedule && fieldErrors.schedule !== preview.error}
+							<Field.Error>{fieldErrors.schedule}</Field.Error>
+						{/if}
 					</Field.Field>
-					<Field.Field>
+					<Field.Field data-invalid={invalid('timezone')}>
 						<Field.Label for="cron-timezone">Time zone</Field.Label>
-						<NativeSelect.Root id="cron-timezone" bind:value={timezone} class="w-full">
+						<NativeSelect.Root
+							id="cron-timezone"
+							aria-invalid={invalid('timezone')}
+							bind:value={timezone}
+							class="w-full"
+						>
 							{#each zones as zone (zone)}
 								<NativeSelect.Option value={zone}>{zone}</NativeSelect.Option>
 							{/each}
@@ -475,6 +501,7 @@
 						<Field.Description
 							>Fields match this zone's wall clock. <code class="font-mono">@every</code> ignores it.</Field.Description
 						>
+						{#if fieldErrors['timezone']}<Field.Error>{fieldErrors['timezone']}</Field.Error>{/if}
 					</Field.Field>
 				</div>
 
@@ -532,10 +559,11 @@
 				{#if targetType === 'http'}
 					<div class="grid gap-4 sm:grid-cols-[8rem_1fr]">
 						{@render methodSelect('cron-http-method')}
-						<Field.Field>
+						<Field.Field data-invalid={invalid('target.url')}>
 							<Field.Label for="cron-url">URL</Field.Label>
 							<Input
 								id="cron-url"
+								aria-invalid={invalid('target.url')}
 								bind:value={url}
 								required
 								type="url"
@@ -546,6 +574,8 @@
 								{#if allowPrivate}Private networks and plain http are allowed for this schedule.{:else}Public
 									https only. The address is checked on every run.{/if}
 							</Field.Description>
+							{#if fieldErrors['target.url']}<Field.Error>{fieldErrors['target.url']}</Field.Error
+								>{/if}
 						</Field.Field>
 					</div>
 				{:else if targetType === 'database'}
@@ -555,20 +585,29 @@
 						</p>
 					{:else}
 						<div class="grid gap-4 sm:grid-cols-3">
-							<Field.Field>
+							<Field.Field data-invalid={invalid('target.database')}>
 								<Field.Label for="cron-database">Database</Field.Label>
-								<NativeSelect.Root id="cron-database" bind:value={database} class="w-full">
+								<NativeSelect.Root
+									id="cron-database"
+									aria-invalid={invalid('target.database')}
+									bind:value={database}
+									class="w-full"
+								>
 									{#each choices.databases as item (item.name)}
 										<NativeSelect.Option value={item.name}
 											>{item.name} ({item.engine})</NativeSelect.Option
 										>
 									{/each}
 								</NativeSelect.Root>
+								{#if fieldErrors['target.database']}<Field.Error
+										>{fieldErrors['target.database']}</Field.Error
+									>{/if}
 							</Field.Field>
-							<Field.Field>
+							<Field.Field data-invalid={invalid('target.function')}>
 								<Field.Label for="cron-function">Function</Field.Label>
 								<Input
 									id="cron-function"
+									aria-invalid={invalid('target.function')}
 									bind:value={fn}
 									required
 									placeholder="public.refresh_stats"
@@ -576,13 +615,24 @@
 									autocomplete="off"
 									spellcheck="false"
 								/>
+								{#if fieldErrors['target.function']}<Field.Error
+										>{fieldErrors['target.function']}</Field.Error
+									>{/if}
 							</Field.Field>
-							<Field.Field>
+							<Field.Field data-invalid={invalid('target.mode')}>
 								<Field.Label for="cron-mode">Call as</Field.Label>
-								<NativeSelect.Root id="cron-mode" bind:value={mode} class="w-full">
+								<NativeSelect.Root
+									id="cron-mode"
+									aria-invalid={invalid('target.mode')}
+									bind:value={mode}
+									class="w-full"
+								>
 									<NativeSelect.Option value="select">SELECT fn(…)</NativeSelect.Option>
 									<NativeSelect.Option value="call">CALL proc(…)</NativeSelect.Option>
 								</NativeSelect.Root>
+								{#if fieldErrors['target.mode']}<Field.Error
+										>{fieldErrors['target.mode']}</Field.Error
+									>{/if}
 							</Field.Field>
 						</div>
 						<Field.Set>
@@ -651,13 +701,14 @@
 							{/if}
 						</Field.Set>
 						{#if databaseEngine === 'postgres'}
-							<Field.Field>
+							<Field.Field data-invalid={invalid('target.role')}>
 								<Field.Label for="cron-role"
 									>Run as role <span class="font-normal text-muted-foreground">optional</span
 									></Field.Label
 								>
 								<Input
 									id="cron-role"
+									aria-invalid={invalid('target.role')}
 									bind:value={role}
 									placeholder="reporting"
 									class="max-w-xs font-mono text-sm"
@@ -667,6 +718,9 @@
 									><code class="font-mono">SET LOCAL ROLE</code> to a role the owner is a member of, for
 									less than owner rights.</Field.Description
 								>
+								{#if fieldErrors['target.role']}<Field.Error
+										>{fieldErrors['target.role']}</Field.Error
+									>{/if}
 							</Field.Field>
 						{/if}
 					{/if}
@@ -675,30 +729,43 @@
 						<p class="text-sm text-muted-foreground">No queue brokers you can read.</p>
 					{:else}
 						<div class="grid gap-4 sm:grid-cols-3">
-							<Field.Field>
+							<Field.Field data-invalid={invalid('target.broker')}>
 								<Field.Label for="cron-broker">Broker</Field.Label>
-								<NativeSelect.Root id="cron-broker" bind:value={broker} class="w-full">
+								<NativeSelect.Root
+									id="cron-broker"
+									aria-invalid={invalid('target.broker')}
+									bind:value={broker}
+									class="w-full"
+								>
 									{#each choices.brokers as item (item.name)}
 										<NativeSelect.Option value={item.name}>{item.name}</NativeSelect.Option>
 									{/each}
 								</NativeSelect.Root>
+								{#if fieldErrors['target.broker']}<Field.Error
+										>{fieldErrors['target.broker']}</Field.Error
+									>{/if}
 							</Field.Field>
-							<Field.Field>
+							<Field.Field data-invalid={invalid('target.queue')}>
 								<Field.Label for="cron-queue">Queue</Field.Label>
 								<Input
 									id="cron-queue"
+									aria-invalid={invalid('target.queue')}
 									bind:value={queue}
 									required
 									placeholder="rollups"
 									class="font-mono text-sm"
 									autocomplete="off"
 								/>
+								{#if fieldErrors['target.queue']}<Field.Error
+										>{fieldErrors['target.queue']}</Field.Error
+									>{/if}
 							</Field.Field>
-							<Field.Field>
+							<Field.Field data-invalid={invalid('target.delaySeconds')}>
 								<Field.Label for="cron-delay">Delay</Field.Label>
 								<InputGroup.Root>
 									<InputGroup.Input
 										id="cron-delay"
+										aria-invalid={invalid('target.delaySeconds')}
 										type="number"
 										min={0}
 										max={43200}
@@ -710,9 +777,12 @@
 										></InputGroup.Addon
 									>
 								</InputGroup.Root>
+								{#if fieldErrors['target.delaySeconds']}<Field.Error
+										>{fieldErrors['target.delaySeconds']}</Field.Error
+									>{/if}
 							</Field.Field>
 						</div>
-						<Field.Field>
+						<Field.Field data-invalid={invalid('target.body')}>
 							<div class="flex items-center justify-between gap-2">
 								<Field.Label for="cron-queue-body">Message</Field.Label>
 								<NativeSelect.Root bind:value={contentType} class="w-28" aria-label="Content type">
@@ -722,11 +792,14 @@
 							</div>
 							<Textarea
 								id="cron-queue-body"
+								aria-invalid={invalid('target.body')}
 								bind:value={queueBody}
 								rows={4}
 								class="font-mono text-sm"
 							/>
 							{@render templateHint()}
+							{#if fieldErrors['target.body']}<Field.Error>{fieldErrors['target.body']}</Field.Error
+								>{/if}
 						</Field.Field>
 					{/if}
 				{:else}
@@ -739,9 +812,14 @@
 						</p>
 					{:else}
 						<div class="grid gap-4 sm:grid-cols-2">
-							<Field.Field>
+							<Field.Field data-invalid={invalid('target.project')}>
 								<Field.Label for="cron-project">Project</Field.Label>
-								<NativeSelect.Root id="cron-project" bind:value={project} class="w-full">
+								<NativeSelect.Root
+									id="cron-project"
+									aria-invalid={invalid('target.project')}
+									bind:value={project}
+									class="w-full"
+								>
 									<NativeSelect.Option value="" disabled>Choose a project</NativeSelect.Option>
 									{#each projects as item (item.slug)}
 										<NativeSelect.Option value={item.slug}
@@ -749,6 +827,9 @@
 										>
 									{/each}
 								</NativeSelect.Root>
+								{#if fieldErrors['target.project']}<Field.Error
+										>{fieldErrors['target.project']}</Field.Error
+									>{/if}
 							</Field.Field>
 							{#if targetType === 'function'}
 								<Field.Field>
@@ -767,9 +848,14 @@
 									</NativeSelect.Root>
 								</Field.Field>
 							{:else if targetType === 'job'}
-								<Field.Field>
+								<Field.Field data-invalid={invalid('target.job')}>
 									<Field.Label for="cron-job">Job</Field.Label>
-									<NativeSelect.Root id="cron-job" bind:value={job} class="w-full">
+									<NativeSelect.Root
+										id="cron-job"
+										aria-invalid={invalid('target.job')}
+										bind:value={job}
+										class="w-full"
+									>
 										<NativeSelect.Option value="" disabled
 											>{(selectedProject?.jobs.length ?? 0) === 0
 												? 'No jobs in this project'
@@ -779,14 +865,18 @@
 											<NativeSelect.Option value={item}>{item}</NativeSelect.Option>
 										{/each}
 									</NativeSelect.Root>
+									{#if fieldErrors['target.job']}<Field.Error
+											>{fieldErrors['target.job']}</Field.Error
+										>{/if}
 								</Field.Field>
 							{/if}
 						</div>
 						{#if targetType === 'function' && functionKind === 'cron'}
-							<Field.Field>
+							<Field.Field data-invalid={invalid('target.cron')}>
 								<Field.Label for="cron-function-cron">Cron</Field.Label>
 								<NativeSelect.Root
 									id="cron-function-cron"
+									aria-invalid={invalid('target.cron')}
 									bind:value={functionCron}
 									class="max-w-xs font-mono"
 								>
@@ -799,14 +889,18 @@
 									>The handler sees it as <code class="font-mono">controller.cron</code
 									>.</Field.Description
 								>
+								{#if fieldErrors['target.cron']}<Field.Error
+										>{fieldErrors['target.cron']}</Field.Error
+									>{/if}
 							</Field.Field>
 						{:else if targetType !== 'job'}
 							<div class="grid gap-4 sm:grid-cols-[8rem_1fr]">
 								{@render methodSelect('cron-request-method')}
-								<Field.Field>
+								<Field.Field data-invalid={invalid('target.path')}>
 									<Field.Label for="cron-path">Path</Field.Label>
 									<Input
 										id="cron-path"
+										aria-invalid={invalid('target.path')}
 										bind:value={path}
 										placeholder="/internal/cron/rollup"
 										class="font-mono text-sm"
@@ -816,6 +910,9 @@
 										>Sent on its node, straight to the {targetType === 'app' ? 'app' : 'function'}:
 										no public route or access rule is needed.</Field.Description
 									>
+									{#if fieldErrors['target.path']}<Field.Error
+											>{fieldErrors['target.path']}</Field.Error
+										>{/if}
 								</Field.Field>
 							</div>
 						{/if}
@@ -824,18 +921,21 @@
 
 				{#if requestTarget}
 					{#if hasBody}
-						<Field.Field>
+						<Field.Field data-invalid={invalid('target.body')}>
 							<Field.Label for="cron-body"
 								>Body <span class="font-normal text-muted-foreground">optional</span></Field.Label
 							>
 							<Textarea
 								id="cron-body"
+								aria-invalid={invalid('target.body')}
 								bind:value={body}
 								rows={4}
 								class="font-mono text-sm"
 								placeholder={'{"at":"{{scheduledTime}}"}'}
 							/>
 							{@render templateHint()}
+							{#if fieldErrors['target.body']}<Field.Error>{fieldErrors['target.body']}</Field.Error
+								>{/if}
 						</Field.Field>
 					{/if}
 
@@ -914,13 +1014,21 @@
 					</Field.Set>
 
 					<div class="grid gap-4 sm:grid-cols-2">
-						<Field.Field>
+						<Field.Field data-invalid={invalid('target.successStatuses')}>
 							<Field.Label for="cron-statuses">Success means</Field.Label>
-							<NativeSelect.Root id="cron-statuses" bind:value={statusesMode} class="w-full">
+							<NativeSelect.Root
+								id="cron-statuses"
+								aria-invalid={invalid('target.successStatuses')}
+								bind:value={statusesMode}
+								class="w-full"
+							>
 								<NativeSelect.Option value="2xx">Any 2xx</NativeSelect.Option>
 								<NativeSelect.Option value="2xx-3xx">Any 2xx or 3xx</NativeSelect.Option>
 								<NativeSelect.Option value="custom">These codes</NativeSelect.Option>
 							</NativeSelect.Root>
+							{#if fieldErrors['target.successStatuses']}<Field.Error
+									>{fieldErrors['target.successStatuses']}</Field.Error
+								>{/if}
 						</Field.Field>
 						{#if statusesMode === 'custom'}
 							<Field.Field>
@@ -972,11 +1080,12 @@
 		<Card.Content>
 			<Field.Group>
 				<div class="grid gap-4 sm:grid-cols-3">
-					<Field.Field>
+					<Field.Field data-invalid={invalid('timeoutSeconds')}>
 						<Field.Label for="cron-timeout">Timeout</Field.Label>
 						<InputGroup.Root>
 							<InputGroup.Input
 								id="cron-timeout"
+								aria-invalid={invalid('timeoutSeconds')}
 								type="number"
 								min={cronLimits.minTimeoutSeconds}
 								max={maxTimeout}
@@ -992,11 +1101,15 @@
 								? ''
 								: ' (database calls: 15)'}.</Field.Description
 						>
+						{#if fieldErrors['timeoutSeconds']}<Field.Error
+								>{fieldErrors['timeoutSeconds']}</Field.Error
+							>{/if}
 					</Field.Field>
-					<Field.Field>
+					<Field.Field data-invalid={invalid('maxRetries')}>
 						<Field.Label for="cron-retries">Retries</Field.Label>
 						<Input
 							id="cron-retries"
+							aria-invalid={invalid('maxRetries')}
 							type="number"
 							min={0}
 							max={cronLimits.maxRetries}
@@ -1006,6 +1119,8 @@
 						<Field.Description
 							>30 s, 1 min, 2 min… up to an hour, or the receiver's Retry-After.</Field.Description
 						>
+						{#if fieldErrors['maxRetries']}<Field.Error>{fieldErrors['maxRetries']}</Field.Error
+							>{/if}
 					</Field.Field>
 					<Field.Field>
 						<Field.Label for="cron-retry-on">Retry on</Field.Label>
@@ -1036,11 +1151,12 @@
 							>
 						</NativeSelect.Root>
 					</Field.Field>
-					<Field.Field>
+					<Field.Field data-invalid={invalid('pauseAfterFailures')}>
 						<Field.Label for="cron-pause-after">Pause after</Field.Label>
 						<InputGroup.Root>
 							<InputGroup.Input
 								id="cron-pause-after"
+								aria-invalid={invalid('pauseAfterFailures')}
 								type="number"
 								min={1}
 								max={cronLimits.maxPauseAfterFailures}
@@ -1053,6 +1169,9 @@
 								></InputGroup.Addon
 							>
 						</InputGroup.Root>
+						{#if fieldErrors['pauseAfterFailures']}<Field.Error
+								>{fieldErrors['pauseAfterFailures']}</Field.Error
+							>{/if}
 					</Field.Field>
 				</div>
 				<Field.Field orientation="horizontal">

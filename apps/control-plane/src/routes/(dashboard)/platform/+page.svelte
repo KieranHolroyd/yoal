@@ -1,5 +1,7 @@
 <script lang="ts">
+	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
 	import CircleXIcon from '@lucide/svelte/icons/circle-x';
@@ -8,6 +10,8 @@
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import StatusBadge from '#lib/components/yoal/StatusBadge.svelte';
 	import * as Card from '#lib/components/ui/card/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { useNow } from '#lib/inbox/now.svelte.js';
 	import { inbox } from '#lib/inbox/store.svelte.js';
 	import Panel from '../_lib/Panel.svelte';
 	import SettingsHeader from '../settings/_lib/SettingsHeader.svelte';
@@ -85,6 +89,44 @@
 			current = false;
 		};
 	});
+
+	// --- when the verdict was reached (D375) --------------------------------------------------------
+	// A tab left open keeps saying "Nothing needs attention" long after it was true. The time shown
+	// is when this load's reads and both streamed checks had all answered.
+
+	let checkedAt = $state<number | null>(null);
+	let rechecking = $state(false);
+	const now = useNow(30_000);
+	$effect(() => {
+		const loaded = Date.parse(data.checkedAt);
+		const waits: Promise<unknown>[] = [];
+		if (setup?.backups) waits.push(setup.backups);
+		if (data.availableUpdate) waits.push(data.availableUpdate);
+		let current = true;
+		void Promise.allSettled(waits).then(() => {
+			if (current) checkedAt = Math.max(loaded, Date.now());
+		});
+		return () => {
+			current = false;
+		};
+	});
+	const checkedLabel = $derived.by(() => {
+		if (checkedAt === null) return null;
+		const minutes = Math.floor(Math.max(0, now.value - checkedAt) / 60_000);
+		if (minutes < 1) return 'Checked just now';
+		if (minutes < 60) return `Checked ${minutes} min ago`;
+		const hours = Math.floor(minutes / 60);
+		return hours < 24 ? `Checked ${hours} h ago` : `Checked ${Math.floor(hours / 24)} d ago`;
+	});
+
+	async function recheck() {
+		rechecking = true;
+		try {
+			await invalidateAll();
+		} finally {
+			rechecking = false;
+		}
+	}
 
 	const checking = $derived(
 		(setup !== null && backups === undefined) ||
@@ -192,15 +234,32 @@
 					No problem or pending work was found in anything you can see here.
 				</span>
 			{/if}
+			{#if checkedLabel && !checking}
+				<span class="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
+					<time datetime={new Date(checkedAt ?? 0).toISOString()}>{checkedLabel}</time>
+					<Button
+						variant="ghost"
+						size="icon-sm"
+						onclick={recheck}
+						disabled={rechecking}
+						aria-label="Check again"
+						title="Check again"
+					>
+						<RefreshCwIcon class={rechecking ? 'animate-spin' : ''} />
+					</Button>
+				</span>
+			{/if}
 		</div>
 	{:else}
 		<Panel
 			title="Needs attention"
 			icon={problems > 0 ? TriangleAlertIcon : InfoIcon}
 			count={attention.length}
-			description={problems > 0
+			description="{problems > 0
 				? 'Problems first. Each one opens the section that fixes it.'
-				: 'Nothing is broken; these are waiting on you.'}
+				: 'Nothing is broken; these are waiting on you.'}{checkedLabel && !checking
+				? ` ${checkedLabel}.`
+				: ''}"
 			flush
 		>
 			<ul class="divide-y">

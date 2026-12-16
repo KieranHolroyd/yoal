@@ -29,6 +29,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import EmptyState from '../_lib/EmptyState.svelte';
+	import GetStarted from './GetStarted.svelte';
 	import NodeStats from '../_lib/NodeStats.svelte';
 	import PageHeader from '../_lib/PageHeader.svelte';
 	import Panel from '../_lib/Panel.svelte';
@@ -261,7 +262,8 @@
 				? '[&_[data-slot=progress-indicator]]:bg-warning'
 				: '';
 
-	const newProjectHref = $derived(`${resolve('/(dashboard)/projects')}?new=1`);
+	/** `/new` is the one full-page create flow (D371). */
+	const newProjectHref = resolve('/(dashboard)/new');
 
 	// Separate returns keep each resolve() result checked on its own; a ternary of two overflows TS.
 	function serviceHref(kind: string, name: string): string {
@@ -289,8 +291,18 @@
 		{/if}
 	</PageHeader>
 
+	<!--
+		A new organisation gets one "Get started" list (D370) instead of an empty state per panel;
+		while it shows, "All clear" would only say that nothing exists yet, so it waits.
+	-->
+	{#if data.getStarted}
+		<GetStarted checklist={data.getStarted} />
+	{/if}
+
 	<!-- Health first: problems, or a calm line saying there are none. -->
-	{#if data.attention.length === 0}
+	{#if data.attention.length === 0 && data.getStarted}
+		<!-- Nothing to report yet: the checklist above is the next step. -->
+	{:else if data.attention.length === 0}
 		<div
 			class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-success/25 bg-success/5 px-4 py-3 text-sm"
 			role="status"
@@ -402,7 +414,11 @@
 					<ArrowRightIcon />
 				</Button>
 			{/snippet}
-			{#if data.activity.length === 0}
+			{#if data.activity.length === 0 && data.getStarted}
+				<p class="px-4 py-4 text-sm text-muted-foreground">
+					No deployments yet. Deploys and builds appear here as they happen.
+				</p>
+			{:else if data.activity.length === 0}
 				<div class="p-4">
 					<EmptyState
 						icon={RocketIcon}
@@ -579,7 +595,11 @@
 					<ArrowRightIcon />
 				</Button>
 			{/snippet}
-			{#if data.projects.length === 0}
+			{#if data.projects.length === 0 && data.getStarted}
+				<p class="px-4 py-4 text-sm text-muted-foreground">
+					No projects yet. Create one from Get started above.
+				</p>
+			{:else if data.projects.length === 0}
 				<div class="p-4">
 					<EmptyState
 						icon={FolderKanbanIcon}

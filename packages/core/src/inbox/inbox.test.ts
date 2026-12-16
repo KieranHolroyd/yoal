@@ -247,8 +247,39 @@ describe('notifications', () => {
 		inbox.notifications.setDelivery({});
 	});
 
+	test('mark all read reports exactly what it changed, so it can be undone', () => {
+		const user = buildPrincipal({ kind: 'user', userId: 'user_undo', orgId: 'org_u', role: 'owner' });
+		const to = { type: 'user' as const, userId: 'user_undo' };
+		const unread = inbox.notifications.publish({ topic: 'system', title: 'Unread', audience: to })!;
+		const read = inbox.notifications.publish({ topic: 'system', title: 'Already read', audience: to })!;
+		const snoozed = inbox.notifications.publish({ topic: 'system', title: 'Snoozed', audience: to })!;
+		inbox.notifications.mark(user, [read.id], 'read');
+		inbox.notifications.snooze(user, [snoozed.id], new Date(clock + 3_600_000).toISOString());
+		const result = inbox.notifications.mark(user, 'all', 'read');
+		expect(result.newlyRead).toEqual([unread.id]);
+		expect(inbox.notifications.unreadCount(user)).toBe(0);
+		// Undo: only the one that was unread comes back.
+		inbox.notifications.mark(user, result.newlyRead!, 'unread');
+		expect(inbox.notifications.list(user, { filter: 'unread' }).notifications.map((x) => x.id)).toEqual([unread.id]);
+		expect(inbox.notifications.mark(user, [read.id], 'archived').newlyRead).toBeUndefined();
+	});
+
+	test('dismissed cards persist per person and survive a preferences save', () => {
+		const user = buildPrincipal({ kind: 'user', userId: 'user_cards', orgId: 'org_a', role: 'owner' });
+		expect(inbox.notifications.preferences('user_cards').dismissedCards).toEqual([]);
+		expect(inbox.notifications.setCardDismissed(user, 'overview.get-started', true)).toEqual(['overview.get-started']);
+		// Dismissing twice keeps one entry; another person is unaffected.
+		expect(inbox.notifications.setCardDismissed(user, 'overview.get-started', true)).toEqual(['overview.get-started']);
+		expect(inbox.notifications.preferences('user_o').dismissedCards).toEqual([]);
+		// The preferences page saves channels only; the dismissal stays.
+		inbox.notifications.setPreferences(user, { topics: {}, quietHours: null, desktop: true, followOwn: true });
+		expect(inbox.notifications.preferences('user_cards').dismissedCards).toEqual(['overview.get-started']);
+		expect(inbox.notifications.setCardDismissed(user, 'overview.get-started', false)).toEqual([]);
+		expect(() => inbox.notifications.setCardDismissed(user, ' ', true)).toThrow();
+	});
+
 	test('quiet hours wrap midnight', () => {
-		const prefs = { topics: {}, desktop: true, followOwn: true, quietHours: { enabled: true, start: '22:00', end: '07:00', timezone: 'UTC' } };
+		const prefs = { topics: {}, desktop: true, followOwn: true, dismissedCards: [], quietHours: { enabled: true, start: '22:00', end: '07:00', timezone: 'UTC' } };
 		expect(inQuietHours(prefs, Date.parse('2026-12-13T23:30:00Z'))).toBe(true);
 		expect(inQuietHours(prefs, Date.parse('2026-12-13T06:59:00Z'))).toBe(true);
 		expect(inQuietHours(prefs, Date.parse('2026-12-13T12:00:00Z'))).toBe(false);

@@ -1,5 +1,5 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { accessModes, runtimes, type OperationView } from '@yoal/contracts';
+import { SLUG_PATTERN, accessModes, runtimes, type OperationView } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
 import { failStatus, formRawString, formString, toFormFailure } from '../_lib/errors.js';
 import type { Actions, PageServerLoad } from './$types';
@@ -40,18 +40,11 @@ export const load: PageServerLoad = ({ locals, url }) => {
 	} catch {
 		// History needs project:read; without it there is nothing to resume.
 	}
-	let templates: ReturnType<typeof core.templates.list> = [];
-	try {
-		templates = core.templates.list(principal);
-	} catch {
-		// No project:read; the catalog is simply hidden.
-	}
 	const allProjects = core.projects
 		.list(principal, { includeDeleted: true })
 		.filter((project) => project.runtime !== 'function');
 	return {
 		view,
-		templates,
 		projects: allProjects.filter((project) => project.deletedAt === null),
 		trash: allProjects.filter((project) => project.deletedAt !== null),
 		capacity,
@@ -77,7 +70,7 @@ export const actions: Actions = {
 		if (!values.name) fieldErrors.name = 'Give the project a name.';
 		else if (values.name.length > 120)
 			fieldErrors.name = 'Keep the name to 120 characters or fewer.';
-		if (values.slug && !/^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/.test(values.slug)) {
+		if (values.slug && !SLUG_PATTERN.test(values.slug)) {
 			fieldErrors.slug =
 				'Use 3–40 lowercase letters, digits and single hyphens; start and end with a letter or digit.';
 		}
@@ -88,7 +81,8 @@ export const actions: Actions = {
 			fieldErrors.previewAccess = 'Choose a valid preview access mode.';
 		}
 		const password = formRawString(data, 'password');
-		const wantsPassword = values.productionAccess === 'password' || values.previewAccess === 'password';
+		const wantsPassword =
+			values.productionAccess === 'password' || values.previewAccess === 'password';
 		if (wantsPassword && password.length < 8) {
 			fieldErrors.password = 'Use at least 8 characters for password mode.';
 		}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import DetailList from '#lib/components/yoal/DetailList.svelte';
 	import type { ProjectView } from '@yoal/core';
 	import { contentUrl, type DomainView } from '@yoal/contracts';
@@ -38,7 +39,9 @@
 		can: { createDomain: boolean; deleteDomain: boolean };
 	} = $props();
 
-	let addOpen = $state(false);
+	/** `?tab=domains&new=1` (the Overview's Get started list) opens Add domain straight away. */
+	// svelte-ignore state_referenced_locally
+	let addOpen = $state(can.createDomain && page.url.searchParams.get('new') === '1');
 	let checking = $state<string[]>([]);
 
 	const target = $derived(
@@ -211,8 +214,8 @@
 								<Alert.Root variant="destructive" class="py-3">
 									<AlertCircleIcon />
 									<Alert.Description>
-										Verification failed: the TXT record was not found within 3 days, so this
-										domain is not served. Add the record below, then select Check DNS.
+										Verification failed: the TXT record was not found within 3 days, so this domain
+										is not served. Add the record below, then select Check DNS.
 									</Alert.Description>
 								</Alert.Root>
 							{/if}

@@ -7,12 +7,13 @@ multi-screen flows, and deliberate limits. Rationale: [DESIGN.md](./DESIGN.md), 
 | -------- | ------------------ | -------------------------------------------------------------------------- |
 | Projects | `/projects`        | Create by runtime + placement; production state                            |
 | Project  | `/projects/<slug>` | Deployments, Environments, Builds, Domains, Runtime, Share links, Settings |
-| New      | `/new`, `/new/<id>` | Template catalog and blank runtimes; one page per template                |
+| New      | `/new`, `/new/<id>` | The one way to create a project (D371): Git, templates, blank runtimes     |
 | Nodes    | `/nodes`           | Platform-admin fleet: slice capacity, draining, Builder role               |
 
 ## Projects list
 
-`New project` takes name, optional slug, **runtime** (`static` / `process` / `container`),
+`New project` opens `/new` (D371). Its blank-runtime tiles open the quick `New project` dialog
+(`/projects?new=1&runtime=<r>`, still a working deep link), which takes name, optional slug, **runtime** (`static` / `process` / `container`),
 **placement** (`edge` / `auto` / node) and production + preview access (defaults `public` /
 `platform`). Runtime is only an intent: nothing deploys and no workload starts until the first
 deploy. Node choices come from capacity, so they are complete only for platform admins; others
@@ -20,10 +21,26 @@ choose `edge` or `auto`. `auto` resolves once at deploy time and is recorded on 
 running app never moves by itself. The table shows runtime icon, placement and `Live` / `Not
 deployed`.
 
+The slug field states its rule (3–40 lowercase letters, digits and single hyphens, starting and
+ending with a letter or digit) and checks it as you type with the server's own `checkSlug` (D374).
+Moving a project to the trash shows **Undo** on its toast when you could restore it (D372).
+
+## Overview: Get started
+
+A new organisation's Overview opens with one **Get started** card (D370) instead of three empty
+states. Required steps: bring a node online, create a project, deploy for the first time, add a
+custom domain, and (owners) protect the owner account with a second factor. Optional, for the
+people who configure the install: set up email and back up the platform off the server. Each
+step's button opens the page that does it with its dialog open (`/nodes?new=1`, `/new`,
+`/projects/<slug>?tab=domains&new=1`, Settings). Steps the viewer cannot see are left out. The card
+hides when the required steps are done, or when dismissed (×, with Undo); the dismissal is kept
+per person in their preferences. The rules live in `onboardingChecklist` (`@yoal/core`).
+
 ## New from a template
 
-`/new` lists the first-party templates (plan 21) and the three blank runtimes, which open the
-`New project` dialog with that runtime chosen. `/new/<template>` is generated entirely from the
+`/new` is the single full-page create flow (D371): the Projects page, the Overview and the
+command palette all link here. It lists Deploy from Git, the first-party templates (plan 21) and
+the three blank runtimes, which open the `New project` dialog with that runtime chosen. `/new/<template>` is generated entirely from the
 template's definition in `@yoal/contracts`: its `groups` become numbered sections, and field hints
 (`options[].description`, `unit`, `presets`, `accept`, `fixed`, `replaces`, `suggest`) pick the
 control. A new catalog entry needs no dashboard change.
@@ -127,7 +144,8 @@ the sidebar the way a project does.
 A section page has one heading, `SettingsHeader`: the area as a one-word eyebrow ("Platform"),
 the section's name as the page title, its summary, and the page's actions. The pane and the
 breadcrumbs already name the area, so there is no area banner above it. Platform → Overview is
-headed "Platform" under the install's hostname.
+headed "Platform" under the install's hostname. It says when it last finished its checks
+("Checked 4 min ago", with **Check again**), so a stale "Nothing needs attention" is visible (D375).
 
 The section a URL belongs to chooses the pane, not its path: most Platform sections keep their
 `/settings/<name>` URLs, and `/nodes`, `/fleet` and `/topology` open the Platform pane too.

@@ -171,6 +171,8 @@ export const load: PageServerLoad = ({ locals }) => {
 			organisations: organisationFacts(principal)
 		},
 		/** The newer release, if any. Cached for five minutes; a cold check asks GitHub. */
-		availableUpdate: updates ? availableUpdate().catch(() => null) : null
+		availableUpdate: updates ? availableUpdate().catch(() => null) : null,
+		/** When these facts were read, so the page can say how old its verdict is (D375). */
+		checkedAt: new Date().toISOString()
 	};
 };

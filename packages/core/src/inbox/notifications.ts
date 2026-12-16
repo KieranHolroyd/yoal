@@ -323,9 +323,29 @@ export class NotificationService {
 		});
 	}
 
-	mark(principal: Principal, ids: string[] | 'all', state: 'read' | 'unread' | 'archived' | 'unarchived'): { changed: number; unread: number } {
+	/**
+	 * `newlyRead` (state `read` only) lists the notifications this call took from unread to read,
+	 * leaving out snoozed ones, so "Mark all read" can be undone exactly (D372): marking those
+	 * unread again restores the inbox without touching anything that was already read.
+	 */
+	mark(
+		principal: Principal,
+		ids: string[] | 'all',
+		state: 'read' | 'unread' | 'archived' | 'unarchived',
+	): { changed: number; unread: number; newlyRead?: string[] } {
 		const now = this.ctx.now();
 		const targets = this.#visibleIds(principal, ids);
+		const newlyRead =
+			state === 'read'
+				? targets.filter((id) => {
+						const receipt = this.ctx.sqlite
+							.query<{ read_at: number | null; snoozed_until: number | null }, [string, string]>(
+								'SELECT read_at, snoozed_until FROM notification_receipts WHERE notification_id = ? AND user_id = ?',
+							)
+							.get(id, principal.userId);
+						return !receipt || (receipt.read_at === null && !(receipt.snoozed_until !== null && receipt.snoozed_until > now));
+					})
+				: undefined;
 		const write = this.ctx.sqlite.transaction(() => {
 			for (const id of targets) {
 				const set =
@@ -353,7 +373,7 @@ export class NotificationService {
 		});
 		write();
 		this.bus.publish({ kind: 'receipts', userId: principal.userId, ids: ids === 'all' ? 'all' : targets, state });
-		return { changed: targets.length, unread: this.unreadCount(principal) };
+		return { changed: targets.length, unread: this.unreadCount(principal), ...(newlyRead ? { newlyRead } : {}) };
 	}
 
 	snooze(principal: Principal, ids: string[], until: string): { changed: number; unread: number } {
@@ -394,6 +414,9 @@ export class NotificationService {
 		const parsed = notificationPreferencesSchema.safeParse(raw);
 		if (!parsed.success) throw new ValidationError(parsed.error.issues[0]?.message ?? 'Invalid preferences.');
 		const preferences = parsed.data;
+		// The preferences page sends channels and quiet hours only; it must not undo a dismissed card.
+		if (!(typeof raw === 'object' && raw !== null && 'dismissedCards' in raw))
+			preferences.dismissedCards = this.preferences(principal.userId).dismissedCards;
 		// Required topics keep their in-app channel no matter what was sent.
 		for (const [topic, choice] of Object.entries(preferences.topics)) {
 			if (notificationTopicInfo(topic).required && choice.inApp === false) delete choice.inApp;
@@ -404,6 +427,25 @@ export class NotificationService {
 			[principal.userId, JSON.stringify(preferences), this.ctx.now()],
 		);
 		return preferences;
+	}
+
+	/**
+	 * Hide or show one dashboard card for this person (D370), keeping the rest of their
+	 * preferences as stored. Returns the dismissed list after the change.
+	 */
+	setCardDismissed(principal: Principal, card: string, dismissed: boolean): string[] {
+		const id = card.trim();
+		if (!id || id.length > 80) throw new ValidationError('Unknown card.');
+		const preferences = this.preferences(principal.userId);
+		const rest = preferences.dismissedCards.filter((entry) => entry !== id);
+		// Newest last; the oldest entries fall off at the schema's limit.
+		preferences.dismissedCards = (dismissed ? [...rest, id] : rest).slice(-50);
+		this.ctx.sqlite.run(
+			`INSERT INTO notification_preferences (user_id, preferences_json, updated_at) VALUES (?, ?, ?)
+			 ON CONFLICT (user_id) DO UPDATE SET preferences_json = excluded.preferences_json, updated_at = excluded.updated_at`,
+			[principal.userId, JSON.stringify(preferences), this.ctx.now()],
+		);
+		return preferences.dismissedCards;
 	}
 
 	// ── delivery ──────────────────────────────────────────────────────────────────────────────

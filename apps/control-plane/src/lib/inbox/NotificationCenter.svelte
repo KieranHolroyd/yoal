@@ -16,9 +16,9 @@
 	import NoticeCard from './NoticeCard.svelte';
 	import NotificationRow from './NotificationRow.svelte';
 	import { ago, dayLabel } from './format.js';
+	import { markAllRead } from './mark-all-read.js';
 	import { useNow } from './now.svelte.js';
 	import { inbox, type InboxTab } from './store.svelte.js';
-	import { toast } from './toast.js';
 
 	/**
 	 * The notification centre (docs/NOTIFICATIONS.md §8): one panel for everything the dashboard
@@ -78,15 +78,7 @@
 		info: 'text-info'
 	} as const;
 
-	async function markAll() {
-		try {
-			await inbox.mark('all', 'read');
-		} catch (error) {
-			toast.error(error instanceof Error ? error.message : 'Could not mark them read.', {
-				record: false
-			});
-		}
-	}
+	const markAll = markAllRead;
 </script>
 
 <Sheet.Root bind:open={inbox.open}>

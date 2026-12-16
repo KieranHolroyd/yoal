@@ -5,6 +5,7 @@
 	import { NODE_STORAGE_DEFAULTS, compareSemver, parseSemver } from '@yoal/contracts';
 	import { logExplorerHref, nodeLogLink } from '@yoal/contracts';
 	import { goto, invalidateAll } from '$app/navigation';
+	import { page } from '$app/state';
 	import CircleArrowUpIcon from '@lucide/svelte/icons/circle-arrow-up';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
@@ -61,7 +62,8 @@
 	let { data, form }: PageProps = $props();
 	const result = $derived(form as NodesFormResult | null);
 
-	let addOpen = $state(false);
+	/** `?new=1` (the Overview's Get started list) opens Add a machine straight away. */
+	let addOpen = $state(page.url.searchParams.get('new') === '1');
 	let commandOpen = $state(false);
 	let tokenOpen = $state(false);
 
@@ -164,13 +166,21 @@
 	function updateState(node: NodeView): UpdateState {
 		if (node.update?.status === 'pending') {
 			const since = node.update.requestedAt ? Date.parse(node.update.requestedAt) : Date.now();
-			return { kind: 'pending', target: node.update.version, stale: Date.now() - since > UPDATE_STALE_MS };
+			return {
+				kind: 'pending',
+				target: node.update.version,
+				stale: Date.now() - since > UPDATE_STALE_MS
+			};
 		}
 		const target = data.denied ? null : parseSemver(data.targetVersion);
 		const running = parseSemver(node.agentVersion);
 		if (!target || (running && compareSemver(running, target) >= 0)) return { kind: 'current' };
 		if (node.update?.status === 'failed')
-			return { kind: 'failed', target: target.version, error: node.update.error ?? 'The node reported no reason.' };
+			return {
+				kind: 'failed',
+				target: target.version,
+				error: node.update.error ?? 'The node reported no reason.'
+			};
 		return {
 			kind: 'available',
 			target: target.version,
@@ -256,7 +266,11 @@
 		{#if !data.denied}
 			{#if data.canUpdateFleet && data.nodes.length > 0 && (behind > 0 || data.activeRollout)}
 				<span title={fleetBlocked || undefined}>
-					<Button variant="outline" disabled={fleetBlocked !== ''} onclick={() => (fleetOpen = true)}>
+					<Button
+						variant="outline"
+						disabled={fleetBlocked !== ''}
+						onclick={() => (fleetOpen = true)}
+					>
 						<CircleArrowUpIcon />
 						Update fleet{behind > 0 ? ` (${behind})` : ''}
 					</Button>
@@ -301,23 +315,30 @@
 
 		{#if data.can.manageHa}
 			<!-- The one thing most installs with a second machine want next. -->
-			<div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-4 py-3">
+			<div
+				class="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-4 py-3"
+			>
 				<div class="flex min-w-0 items-start gap-3">
 					<WaypointsIcon class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
 					<div class="min-w-0">
 						<p class="flex flex-wrap items-center gap-2 text-sm font-medium">
 							High availability
 							<Badge variant={data.haProfile === 'single' ? 'neutral' : 'success'}>
-								{data.haProfile === 'single' ? 'Off' : `On · ${haLabel[data.haProfile] ?? data.haProfile}`}
+								{data.haProfile === 'single'
+									? 'Off'
+									: `On · ${haLabel[data.haProfile] ?? data.haProfile}`}
 							</Badge>
 						</p>
 						<p class="text-xs text-muted-foreground">
 							{#if data.haProfile !== 'single'}
-								The install keeps serving when a machine is lost. Status, drills and history are one click away.
+								The install keeps serving when a machine is lost. Status, drills and history are one
+								click away.
 							{:else if data.nodes.length < 2}
-								With a second machine in another zone, Yoal can keep serving when one is lost. Add one to start.
+								With a second machine in another zone, Yoal can keep serving when one is lost. Add
+								one to start.
 							{:else}
-								You have {data.nodes.length} machines. Five guided steps make the install keep serving when one is lost.
+								You have {data.nodes.length} machines. Five guided steps make the install keep serving
+								when one is lost.
 							{/if}
 						</p>
 					</div>
@@ -356,12 +377,20 @@
 									{node.name}
 									<StatusBadge status={node.status} />
 									{#if node.mode === 'edge'}
-										<Badge variant="secondary" title="Runs the control plane and is the first machine to serve traffic">Edge</Badge>
+										<Badge
+											variant="secondary"
+											title="Runs the control plane and is the first machine to serve traffic"
+											>Edge</Badge
+										>
 									{/if}
 								</Card.Title>
 								<div class="flex flex-wrap items-center gap-1" aria-label="What {node.name} runs">
 									{#each NODE_ROLE_ORDER.filter((role) => node.roles.includes(role)) as role (role)}
-										<Badge variant="outline" class="text-[11px] font-normal" title={nodeRoleCopy[role].does}>
+										<Badge
+											variant="outline"
+											class="text-[11px] font-normal"
+											title={nodeRoleCopy[role].does}
+										>
 											{nodeRoleCopy[role].label}
 										</Badge>
 									{/each}
@@ -371,8 +400,14 @@
 										</Badge>
 									{/if}
 									{#if showZones}
-										<Badge variant="outline" class="font-mono text-[11px] font-normal" title="Zone: machines that fail together">
-											{node.zone}{node.region && node.region !== 'default' ? ` · ${node.region}` : ''}
+										<Badge
+											variant="outline"
+											class="font-mono text-[11px] font-normal"
+											title="Zone: machines that fail together"
+										>
+											{node.zone}{node.region && node.region !== 'default'
+												? ` · ${node.region}`
+												: ''}
 										</Badge>
 									{/if}
 								</div>
@@ -460,18 +495,24 @@
 								<span>Update to {update.target} failed: {update.error}</span>
 							</p>
 						{:else if update.kind === 'available'}
-							<div class="flex flex-wrap items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-xs">
+							<div
+								class="flex flex-wrap items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-xs"
+							>
 								<span class="flex items-center gap-1.5">
 									<CircleArrowUpIcon class="size-3.5 shrink-0 text-brand" />
 									{#if update.selfUpdate}
 										Version {update.target} is available.
 									{:else}
-										This agent predates dashboard updates. Update it to {update.target} by hand once
-										(docs/OPS.md, “Updating worker nodes”); later updates work from here.
+										This agent predates dashboard updates. Update it to {update.target} by hand once (docs/OPS.md,
+										“Updating worker nodes”); later updates work from here.
 									{/if}
 								</span>
 								{#if update.selfUpdate}
-									<Button size="sm" variant="outline" onclick={() => updateAgent(node, update.target)}>
+									<Button
+										size="sm"
+										variant="outline"
+										onclick={() => updateAgent(node, update.target)}
+									>
 										Update node
 									</Button>
 								{/if}
@@ -542,7 +583,10 @@
 										<dd class="font-mono text-xs">
 											{node.privateAddress ?? 'overlay'}
 											{#if node.wireguardStatus}
-												· {node.wireguardStatus.peers.length} peer{node.wireguardStatus.peers.length === 1 ? '' : 's'}
+												· {node.wireguardStatus.peers.length} peer{node.wireguardStatus.peers
+													.length === 1
+													? ''
+													: 's'}
 											{/if}
 										</dd>
 									{/if}
@@ -555,7 +599,8 @@
 									<dt>Last check-in</dt>
 									<dd class="text-sm">
 										{#if node.lastHeartbeatAt}
-											<time datetime={node.lastHeartbeatAt}>{formatDateTime(node.lastHeartbeatAt)}</time
+											<time datetime={node.lastHeartbeatAt}
+												>{formatDateTime(node.lastHeartbeatAt)}</time
 											>
 										{:else}
 											<span class="text-muted-foreground">never</span>
@@ -569,7 +614,10 @@
 								<div class="space-y-2">
 									<div class="flex items-center justify-between gap-2">
 										<span class="text-xs font-medium">Disks</span>
-										<a class="text-xs text-muted-foreground underline-offset-2 hover:underline" href={resolve('/(dashboard)/settings/storage')}>
+										<a
+											class="text-xs text-muted-foreground underline-offset-2 hover:underline"
+											href={resolve('/(dashboard)/settings/storage')}
+										>
 											Manage in Platform → Disks
 										</a>
 									</div>
@@ -577,9 +625,12 @@
 										<div class="flex flex-wrap items-center gap-1.5 text-xs">
 											<span class="font-medium">{disk.name}</span>
 											<Badge variant="outline" class="text-[10px]">{disk.tier}</Badge>
-											{#if disk.remote}<Badge variant="outline" class="text-[10px]">Network</Badge>{/if}
+											{#if disk.remote}<Badge variant="outline" class="text-[10px]">Network</Badge
+												>{/if}
 											{#if disk.status !== 'ready'}<StatusBadge status={disk.status} />{/if}
-											<span class="text-muted-foreground">{formatBytes(disk.freeBytes)} free of {formatBytes(disk.sizeBytes)}</span>
+											<span class="text-muted-foreground"
+												>{formatBytes(disk.freeBytes)} free of {formatBytes(disk.sizeBytes)}</span
+											>
 										</div>
 									{:else}
 										<p class="text-xs text-muted-foreground">Only the system disk.</p>
@@ -590,7 +641,9 @@
 										<summary
 											class="flex cursor-pointer list-none items-center gap-1 text-xs text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden"
 										>
-											<ChevronRightIcon class="size-3 transition-transform group-open/raw:rotate-90" />
+											<ChevronRightIcon
+												class="size-3 transition-transform group-open/raw:rotate-90"
+											/>
 											Raw check-in data
 										</summary>
 										<pre
@@ -613,9 +666,10 @@
 		{/if}
 
 		<p class="text-xs text-muted-foreground">
-			A machine shows offline after 30 seconds without a check-in, and alerts after {data.policies.nodeAlertMinutes}
-			{data.policies.nodeAlertMinutes === 1 ? 'minute' : 'minutes'} (Alerts → System alerts).
-			Draining stops new placements; what already runs there keeps serving.
+			A machine shows offline after 30 seconds without a check-in, and alerts after {data.policies
+				.nodeAlertMinutes}
+			{data.policies.nodeAlertMinutes === 1 ? 'minute' : 'minutes'} (Alerts → System alerts). Draining
+			stops new placements; what already runs there keeps serving.
 		</p>
 	{/if}
 </div>

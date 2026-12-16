@@ -9,6 +9,18 @@ import type {
 } from '@yoal/contracts';
 import type { BadgeVariant } from '#lib/components/ui/badge/index.js';
 import { HttpError } from '#lib/query.js';
+import type { CronIssue } from './field-errors.js';
+
+/** A refused request that also carries the server's zod issues, for per-field errors (D374). */
+export class CronApiError extends HttpError {
+	constructor(
+		status: number,
+		message: string,
+		readonly issues: CronIssue[]
+	) {
+		super(status, message);
+	}
+}
 
 /**
  * The cron REST API (`/api/v1/cron/*`, docs/CRON.md §7), called with the session cookie. Errors
@@ -39,11 +51,13 @@ async function request<T>(
 	});
 	if (!response.ok) {
 		let message = `${fallback} (${response.status}).`;
+		let issues: CronIssue[] = [];
 		try {
 			const data = (await response.json()) as {
 				message?: unknown;
 				issues?: Array<{ path?: unknown[]; message?: unknown }>;
 			};
+			if (Array.isArray(data?.issues)) issues = data.issues;
 			if (typeof data?.message === 'string' && data.message) message = data.message;
 			else if (Array.isArray(data?.issues) && data.issues[0]) {
 				const issue = data.issues[0];
@@ -54,7 +68,7 @@ async function request<T>(
 		} catch {
 			// Not JSON; keep the status message.
 		}
-		throw new HttpError(response.status, message);
+		throw new CronApiError(response.status, message, issues);
 	}
 	return (await response.json()) as T;
 }
