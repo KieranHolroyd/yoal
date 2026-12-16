@@ -312,12 +312,16 @@ export class AccessService {
 	}
 
 	/** The project's current site key; changes when everyone is signed out or a policy is revoked. */
-	siteKeyFor(project: Pick<ProjectRow, 'id'>, policyId?: string | null): string {
-		const version = policyId ? this.ctx.accessPolicies.versionOf(policyId) : 0;
+	siteKeyFor(
+		project: Pick<ProjectRow, 'id'>,
+		policyId?: string | null,
+		resolved?: { epoch?: number; policyVersion?: number },
+	): string {
+		const version = policyId ? (resolved?.policyVersion ?? this.ctx.accessPolicies.versionOf(policyId)) : 0;
 		return siteKeyFor(
 			this.ctx.config.siteCookieSecret,
 			project.id,
-			this.epochOf(project.id),
+			resolved?.epoch ?? this.epochOf(project.id),
 			policyId && version > 0 ? { id: policyId, version } : null,
 		);
 	}

@@ -10,6 +10,9 @@ import {
 	domains,
 	gitSources,
 	nodes,
+	pipelineRepositories,
+	pipelineRuns,
+	slugRedirects,
 	storageAttachments,
 	storageBuckets,
 	storageInstances,
@@ -535,5 +538,212 @@ describe('batched dashboard core queries', () => {
 		const dsk0 = overview.nodes.flatMap((n) => n.disks).find((d) => d.id === 'dsk_0');
 		expect(dsk0?.holds).toContain('database db-0');
 		expect(dsk0?.holds).toContain('object storage store-0');
+	});
+
+	test('accessPolicies.list, listServiceTokensByPolicy and edgeSettingsBatch run in constant queries with exact parity', () => {
+		const policyIds: string[] = [];
+		for (let i = 0; i < 8; i++) {
+			const policy = core.accessPolicies.create(owner, {
+				name: `Batch policy ${i}`,
+				scope: i < 4 ? { type: 'org' } : { type: 'project', id: projectIds[i % projectIds.length]! },
+				rules: [
+					{ idx: 0, action: 'allow', matcher: { type: 'emailDomain', domain: `team${i}.test` } },
+					{ idx: 1, action: 'deny', matcher: { type: 'anyMember' } },
+				],
+			});
+			core.accessPolicies.createServiceToken(owner, policy.id, { name: `tok-${i}-a`, header: 'x-service-token' });
+			core.accessPolicies.createServiceToken(owner, policy.id, { name: `tok-${i}-b`, header: 'x-service-token' });
+			policyIds.push(policy.id);
+		}
+
+		const { result: listed, queries: listQueries } = countQueries(() => core.accessPolicies.list(owner));
+		expect(listed).toHaveLength(8);
+		expect(listQueries).toBeLessThanOrEqual(5);
+		for (const policy of listed) {
+			expect(policy).toEqual(core.accessPolicies.get(owner, policy.id));
+		}
+
+		const { result: tokensByPolicy, queries: tokenQueries } = countQueries(() =>
+			core.accessPolicies.listServiceTokensByPolicy(owner, policyIds),
+		);
+		expect(tokenQueries).toBeLessThanOrEqual(5);
+		for (const id of policyIds) {
+			expect(tokensByPolicy.get(id)).toEqual(core.accessPolicies.listServiceTokens(owner, id));
+		}
+
+		// Guest bound only to project 0 only receives tokens for policies it can read.
+		const guest = buildPrincipal({ kind: 'user', userId: 'user_guest_policy', orgId: 'org_1', role: 'guest' });
+		core.ctx.iam.bind(owner, {
+			principalType: 'user',
+			principalId: guest.userId,
+			roleId: 'viewer',
+			scope: { type: 'project', id: projectIds[0]! },
+		});
+		const guestTokens = core.accessPolicies.listServiceTokensByPolicy(guest, policyIds);
+		for (const id of guestTokens.keys()) {
+			expect(core.accessPolicies.get(guest, id).id).toBe(id);
+		}
+		expect(guestTokens.size).toBeLessThan(policyIds.length);
+
+		// edgeSettingsBatch matches single-policy edgeSettings in 3 queries.
+		const { result: batchSettings, queries: edgeQueries } = countQueries(() =>
+			core.accessPolicies.edgeSettingsBatch(policyIds),
+		);
+		expect(edgeQueries).toBe(3);
+		for (const id of policyIds) {
+			expect(batchSettings.get(id)).toEqual(core.accessPolicies.edgeSettings(id));
+		}
+	});
+
+	test('pipelines.listRepositories matches getRepository with constant query count', () => {
+		for (let i = 0; i < 8; i++) {
+			const repoId = `prp_batch_${i}`;
+			opened.db
+				.insert(pipelineRepositories)
+				.values({
+					id: repoId,
+					orgId: 'org_1',
+					name: `batch-repo-${i}`,
+					cloneUrl: `https://github.com/acme/batch-repo-${i}.git`,
+					provider: 'github',
+					defaultBranch: 'main',
+					enabled: true,
+					nextRunNumber: 4,
+					schedulesJson: '[]',
+					minIsolationJson: '{"trusted":"container","untrusted":"vm"}',
+					createdBy: owner.userId,
+					createdAt: clock,
+					updatedAt: clock,
+				})
+				.run();
+			for (let n = 1; n <= 3; n++) {
+				opened.db
+					.insert(pipelineRuns)
+					.values({
+						id: `prn_batch_${i}_${n}`,
+						orgId: 'org_1',
+						repositoryId: repoId,
+						number: n,
+						workflowName: 'CI',
+						workflowPath: '.yoal/workflows/ci.yml',
+						event: 'push',
+						ref: 'refs/heads/main',
+						sha: `sha_${i}_${n}`,
+						title: `Run ${n}`,
+						actor: 'dev',
+						trust: 'trusted',
+						status: 'completed',
+						conclusion: 'success',
+						workflowJson: '{}',
+						createdAt: clock + n * 1000,
+					})
+					.run();
+			}
+		}
+
+		const { result: repos, queries: queriesFor8 } = countQueries(() => core.pipelines.listRepositories(owner));
+		expect(repos).toHaveLength(8);
+		expect(queriesFor8).toBeLessThanOrEqual(10);
+		for (const repo of repos) {
+			expect(repo).toEqual(core.pipelines.getRepository(owner, repo.name));
+			expect(repo.lastRun?.number).toBe(3);
+		}
+		// Warm IAM cache: doubling the repository count keeps the query count identical (O(1)).
+		const { queries: warmFor8 } = countQueries(() => core.pipelines.listRepositories(owner));
+		for (let i = 8; i < 16; i++) {
+			const repoId = `prp_batch_${i}`;
+			opened.db
+				.insert(pipelineRepositories)
+				.values({
+					id: repoId,
+					orgId: 'org_1',
+					name: `batch-repo-${i}`,
+					cloneUrl: `https://github.com/acme/batch-repo-${i}.git`,
+					provider: 'github',
+					defaultBranch: 'main',
+					enabled: true,
+					nextRunNumber: 2,
+					schedulesJson: '[]',
+					minIsolationJson: '{}',
+					createdBy: owner.userId,
+					createdAt: clock,
+					updatedAt: clock,
+				})
+				.run();
+			opened.db
+				.insert(pipelineRuns)
+				.values({
+					id: `prn_batch_${i}_1`,
+					orgId: 'org_1',
+					repositoryId: repoId,
+					number: 1,
+					workflowName: 'CI',
+					workflowPath: '.yoal/workflows/ci.yml',
+					event: 'push',
+					ref: 'refs/heads/main',
+					sha: `sha_${i}_1`,
+					title: 'Run 1',
+					actor: 'dev',
+					trust: 'trusted',
+					status: 'completed',
+					conclusion: 'success',
+					workflowJson: '{}',
+					createdAt: clock + 1000,
+				})
+				.run();
+		}
+		const { result: repos16, queries: warmFor16 } = countQueries(() => core.pipelines.listRepositories(owner));
+		expect(repos16).toHaveLength(16);
+		expect(warmFor16).toBe(warmFor8);
+	});
+
+	test('projects.redirects runs in a single joined query regardless of redirect count', () => {
+		for (let i = 0; i < 12; i++) {
+			opened.db
+				.insert(slugRedirects)
+				.values({
+					id: `srd_batch_${i}`,
+					orgId: 'org_1',
+					fromSlug: `legacy-slug-${i}`,
+					projectId: projectIds[i % projectIds.length]!,
+					expiresAt: clock + 86_400_000,
+					createdAt: clock,
+				})
+				.run();
+		}
+		const { result: list, queries } = countQueries(() => core.projects.redirects('org_1'));
+		expect(list).toHaveLength(12);
+		expect(queries).toBe(1);
+		expect(list[0]?.from).toBe('legacy-slug-0.sites.test');
+	});
+
+	test('desiredState route assembly does not add per-deployment config or site-key queries', async () => {
+		const rawToken = 'edge-batch-desired-state-token';
+		const tokenHash = new Bun.CryptoHasher('sha256').update(rawToken).digest('hex');
+		opened.sqlite.run("UPDATE nodes SET token_hash = ? WHERE id = 'node_0'", [tokenHash]);
+		// Warm caches once before measuring.
+		await core.nodes.desiredState(rawToken);
+
+		const measureAsync = async <T>(fn: () => Promise<T>) => {
+			queryCount = 0;
+			recording = true;
+			try {
+				return { result: await fn(), queries: queryCount };
+			} finally {
+				recording = false;
+			}
+		};
+
+		const before = await measureAsync(() => core.nodes.desiredState(rawToken));
+		expect(before.result.routes.length).toBeGreaterThan(20);
+		// Deploy 3 more active deployments across existing projects; desiredState must keep O(1) queries.
+		for (let i = 0; i < 3; i++) {
+			clock += 10;
+			const row = core.projects.requireRow(owner, `proj-${i}`);
+			await core.uploads.deployInline(owner, row, [file('index.html', `<h1>extra ${i}</h1>`)], {});
+		}
+		const after = await measureAsync(() => core.nodes.desiredState(rawToken));
+		expect(after.result.routes.length).toBe(before.result.routes.length + 3);
+		expect(after.queries).toBe(before.queries);
 	});
 });

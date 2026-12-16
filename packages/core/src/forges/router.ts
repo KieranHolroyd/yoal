@@ -79,6 +79,42 @@ export class GitProviders {
 		return { kind: 'generic', connectionId: null, via: null, delivered: false };
 	}
 
+	/** Batch resolver for `link` + GitHub installation id within one org (loads connections once). */
+	linkResolver(orgId: string): (url: string) => { gitProvider: GitProviderLink; githubAppInstallationId: number | null } {
+		const resolveGithub = this.ctx.githubApp.repositoryLinkResolver(orgId);
+		const resolveForge = this.ctx.forges.linkResolver(orgId);
+		return (url: string) => {
+			const github = parseGithubRepoUrl(url);
+			if (github) {
+				const installationId = resolveGithub(url).installationId;
+				return {
+					githubAppInstallationId: installationId,
+					gitProvider: {
+						kind: 'github',
+						connectionId: null,
+						via: installationId ? 'GitHub App' : null,
+						delivered: installationId !== null,
+					},
+				};
+			}
+			const forge = resolveForge.connectionFor(url);
+			if (forge)
+				return {
+					githubAppInstallationId: null,
+					gitProvider: {
+						kind: forge.row.kind,
+						connectionId: forge.row.id,
+						via: forge.row.name,
+						delivered: resolveForge.deliversFor(forge.row.id, forge.fullName),
+					},
+				};
+			return {
+				githubAppInstallationId: null,
+				gitProvider: { kind: 'generic', connectionId: null, via: null, delivered: false },
+			};
+		};
+	}
+
 	/**
 	 * The repository a clone URL names, for reading files over the provider's API (D394): GitHub
 	 * URLs go to the App, others to the forge connection serving them; generic servers get null.

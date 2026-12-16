@@ -17,7 +17,7 @@ export class EnvironmentRouteState extends DesiredStatePart {
 	/** Appends every environment route to `deployment.routes`. */
 	environmentRoutes(deployment: DeploymentRoutes): EnvironmentRoutes {
 		const { node, targetOf, projectRows } = this.state;
-		const { routes, baseByDeployment, composeByDeployment, accessEdge } = deployment;
+		const { routes, baseByDeployment, composeByDeployment, accessEdge, preloadPolicies, siteKeyFor } = deployment;
 
 		// Every environment with a pointer gets its own production route at the environment host
 		// (`<slug>.<domain>` for production, `<slug>--<env>.<domain>` otherwise, D13/D14). The v1
@@ -31,11 +31,14 @@ export class EnvironmentRouteState extends DesiredStatePart {
 						.all()
 				: [];
 		const environmentsByProject = new Map<string, typeof environmentRows>();
+		const envPolicyIds: string[] = [];
 		for (const row of environmentRows) {
 			const list = environmentsByProject.get(row.projectId) ?? [];
 			list.push(row);
 			environmentsByProject.set(row.projectId, list);
+			if (row.accessPolicyId) envPolicyIds.push(row.accessPolicyId);
 		}
+		preloadPolicies(envPolicyIds);
 		const productionProjectIds = new Set<string>();
 		for (const project of projectRows) {
 			const rows = environmentsByProject.get(project.id) ?? [];
@@ -81,7 +84,7 @@ export class EnvironmentRouteState extends DesiredStatePart {
 					accessMode,
 					access: {
 						mode: accessMode,
-						siteKey: this.ctx.access.siteKeyFor(project, environmentPolicyId),
+						siteKey: siteKeyFor(project, environmentPolicyId),
 						loginUrl: loginUrlFor(this.ctx.config.platformOrigin, accessMode, project.id),
 						policyId: environmentPolicyId,
 						...accessEdge(environmentPolicyId),
@@ -115,7 +118,7 @@ export class EnvironmentRouteState extends DesiredStatePart {
 							healthPath: route.healthPath,
 							access: {
 								mode: accessMode,
-								siteKey: this.ctx.access.siteKeyFor(project, environmentPolicyId),
+								siteKey: siteKeyFor(project, environmentPolicyId),
 								loginUrl: loginUrlFor(this.ctx.config.platformOrigin, accessMode, project.id),
 								policyId: environmentPolicyId,
 								...accessEdge(environmentPolicyId),

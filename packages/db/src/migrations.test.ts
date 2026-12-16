@@ -120,7 +120,7 @@ describe('HA Wave 1 migrations 0118–0121 (docs/build-plan/archive/HA-WAVE-1.md
 			 VALUES ('bt_local', 'org_1', 'local-main', 'local', '/var/lib/yoal/backups', 1, 1)`,
 		);
 
-		expect(migrate(sqlite)).toEqual([...wave1, '0122_ingress_certificates.sql', '0123_ingress_drift.sql', '0124_shared_certificates.sql', '0125_control_epoch.sql', '0126_replica_durability.sql', '0127_replica_rewind.sql', '0128_sync_switchover_rewind.sql', '0129_db_failover_policy.sql', '0130_drills_slo.sql', '0131_node_drills.sql', '0132_regions.sql', '0133_attachment_gateway_marker.sql', '0134_ha_drills.sql', '0135_join_token_roles.sql', '0136_region_promotion_break_glass.sql', '0137_cloud_shells.sql', '0138_cloud_shell_message.sql', '0139_cloud_shell_settings.sql', '0140_overlay_mesh.sql', '0141_database_public_access.sql', '0142_logs_explorer.sql', '0143_log_ingest_archive.sql', '0144_backup_target_choices.sql', '0145_disk_pools.sql', '0146_disk_pool_drain_witness.sql', '0147_drain_replica_moves.sql', '0148_org_lifecycle.sql', '0149_cron.sql', '0150_share_backup_targets.sql', '0151_ai.sql', '0152_ai_gateway.sql', '0153_ai_providers_aliases.sql', '0154_ai_policies_jobs.sql', '0155_ha_planes.sql', '0156_inbox.sql', '0157_ai_alias_cache.sql', '0158_pr_previews.sql', '0159_fleet_health.sql', '0160_deploy_runtime_ux.sql', '0161_data_services.sql', '0162_build_detect.sql', '0163_alerts_uptime_status.sql', '0164_fleet_ops.sql', '0165_ai_limit_windows.sql', '0166_org_access_policy.sql', '0167_dashboard_snapshots.sql', '0168_app_error_assignee.sql', '0169_notification_digest.sql']);
+		expect(migrate(sqlite)).toEqual([...wave1, '0122_ingress_certificates.sql', '0123_ingress_drift.sql', '0124_shared_certificates.sql', '0125_control_epoch.sql', '0126_replica_durability.sql', '0127_replica_rewind.sql', '0128_sync_switchover_rewind.sql', '0129_db_failover_policy.sql', '0130_drills_slo.sql', '0131_node_drills.sql', '0132_regions.sql', '0133_attachment_gateway_marker.sql', '0134_ha_drills.sql', '0135_join_token_roles.sql', '0136_region_promotion_break_glass.sql', '0137_cloud_shells.sql', '0138_cloud_shell_message.sql', '0139_cloud_shell_settings.sql', '0140_overlay_mesh.sql', '0141_database_public_access.sql', '0142_logs_explorer.sql', '0143_log_ingest_archive.sql', '0144_backup_target_choices.sql', '0145_disk_pools.sql', '0146_disk_pool_drain_witness.sql', '0147_drain_replica_moves.sql', '0148_org_lifecycle.sql', '0149_cron.sql', '0150_share_backup_targets.sql', '0151_ai.sql', '0152_ai_gateway.sql', '0153_ai_providers_aliases.sql', '0154_ai_policies_jobs.sql', '0155_ha_planes.sql', '0156_inbox.sql', '0157_ai_alias_cache.sql', '0158_pr_previews.sql', '0159_fleet_health.sql', '0160_deploy_runtime_ux.sql', '0161_data_services.sql', '0162_build_detect.sql', '0163_alerts_uptime_status.sql', '0164_fleet_ops.sql', '0165_ai_limit_windows.sql', '0166_org_access_policy.sql', '0167_dashboard_snapshots.sql', '0168_app_error_assignee.sql', '0169_notification_digest.sql', '0170_cleanup_indexes.sql']);
 
 		const rows = sqlite
 			.query<{ id: string; kind: string; store_kind: string | null; store_options_json: string; object_lock: number; immutable_retention_days: number | null; secret_sealed: string | null }, []>(
@@ -155,7 +155,7 @@ describe('HA Wave 4 migrations 0129–0130 (docs/build-plan/archive/HA-WAVE-4.md
 			 VALUES ('dbf_old', 'db_old', 'nod_1', 'nod_2', 1, 'completed', 1)`,
 		);
 
-		expect(migrate(sqlite)).toEqual(['0129_db_failover_policy.sql', '0130_drills_slo.sql', '0131_node_drills.sql', '0132_regions.sql', '0133_attachment_gateway_marker.sql', '0134_ha_drills.sql', '0135_join_token_roles.sql', '0136_region_promotion_break_glass.sql', '0137_cloud_shells.sql', '0138_cloud_shell_message.sql', '0139_cloud_shell_settings.sql', '0140_overlay_mesh.sql', '0141_database_public_access.sql', '0142_logs_explorer.sql', '0143_log_ingest_archive.sql', '0144_backup_target_choices.sql', '0145_disk_pools.sql', '0146_disk_pool_drain_witness.sql', '0147_drain_replica_moves.sql', '0148_org_lifecycle.sql', '0149_cron.sql', '0150_share_backup_targets.sql', '0151_ai.sql', '0152_ai_gateway.sql', '0153_ai_providers_aliases.sql', '0154_ai_policies_jobs.sql', '0155_ha_planes.sql', '0156_inbox.sql', '0157_ai_alias_cache.sql', '0158_pr_previews.sql', '0159_fleet_health.sql', '0160_deploy_runtime_ux.sql', '0161_data_services.sql', '0162_build_detect.sql', '0163_alerts_uptime_status.sql', '0164_fleet_ops.sql', '0165_ai_limit_windows.sql', '0166_org_access_policy.sql', '0167_dashboard_snapshots.sql', '0168_app_error_assignee.sql', '0169_notification_digest.sql']);
+		expect(migrate(sqlite)).toEqual(['0129_db_failover_policy.sql', '0130_drills_slo.sql', '0131_node_drills.sql', '0132_regions.sql', '0133_attachment_gateway_marker.sql', '0134_ha_drills.sql', '0135_join_token_roles.sql', '0136_region_promotion_break_glass.sql', '0137_cloud_shells.sql', '0138_cloud_shell_message.sql', '0139_cloud_shell_settings.sql', '0140_overlay_mesh.sql', '0141_database_public_access.sql', '0142_logs_explorer.sql', '0143_log_ingest_archive.sql', '0144_backup_target_choices.sql', '0145_disk_pools.sql', '0146_disk_pool_drain_witness.sql', '0147_drain_replica_moves.sql', '0148_org_lifecycle.sql', '0149_cron.sql', '0150_share_backup_targets.sql', '0151_ai.sql', '0152_ai_gateway.sql', '0153_ai_providers_aliases.sql', '0154_ai_policies_jobs.sql', '0155_ha_planes.sql', '0156_inbox.sql', '0157_ai_alias_cache.sql', '0158_pr_previews.sql', '0159_fleet_health.sql', '0160_deploy_runtime_ux.sql', '0161_data_services.sql', '0162_build_detect.sql', '0163_alerts_uptime_status.sql', '0164_fleet_ops.sql', '0165_ai_limit_windows.sql', '0166_org_access_policy.sql', '0167_dashboard_snapshots.sql', '0168_app_error_assignee.sql', '0169_notification_digest.sql', '0170_cleanup_indexes.sql']);
 
 		expect(
 			sqlite
@@ -235,7 +235,7 @@ describe('HA Wave 4 migrations 0129–0130 (docs/build-plan/archive/HA-WAVE-4.md
 		endpoint('n4', 'db2', 'primary', 'n3', 21000);
 		workload('w_direct', 'p_direct', 'container', 'n3');
 		attach('p_direct', 'db2');
-		expect(migrate(sqlite)).toEqual(['0133_attachment_gateway_marker.sql', '0134_ha_drills.sql', '0135_join_token_roles.sql', '0136_region_promotion_break_glass.sql', '0137_cloud_shells.sql', '0138_cloud_shell_message.sql', '0139_cloud_shell_settings.sql', '0140_overlay_mesh.sql', '0141_database_public_access.sql', '0142_logs_explorer.sql', '0143_log_ingest_archive.sql', '0144_backup_target_choices.sql', '0145_disk_pools.sql', '0146_disk_pool_drain_witness.sql', '0147_drain_replica_moves.sql', '0148_org_lifecycle.sql', '0149_cron.sql', '0150_share_backup_targets.sql', '0151_ai.sql', '0152_ai_gateway.sql', '0153_ai_providers_aliases.sql', '0154_ai_policies_jobs.sql', '0155_ha_planes.sql', '0156_inbox.sql', '0157_ai_alias_cache.sql', '0158_pr_previews.sql', '0159_fleet_health.sql', '0160_deploy_runtime_ux.sql', '0161_data_services.sql', '0162_build_detect.sql', '0163_alerts_uptime_status.sql', '0164_fleet_ops.sql', '0165_ai_limit_windows.sql', '0166_org_access_policy.sql', '0167_dashboard_snapshots.sql', '0168_app_error_assignee.sql', '0169_notification_digest.sql']);
+		expect(migrate(sqlite)).toEqual(['0133_attachment_gateway_marker.sql', '0134_ha_drills.sql', '0135_join_token_roles.sql', '0136_region_promotion_break_glass.sql', '0137_cloud_shells.sql', '0138_cloud_shell_message.sql', '0139_cloud_shell_settings.sql', '0140_overlay_mesh.sql', '0141_database_public_access.sql', '0142_logs_explorer.sql', '0143_log_ingest_archive.sql', '0144_backup_target_choices.sql', '0145_disk_pools.sql', '0146_disk_pool_drain_witness.sql', '0147_drain_replica_moves.sql', '0148_org_lifecycle.sql', '0149_cron.sql', '0150_share_backup_targets.sql', '0151_ai.sql', '0152_ai_gateway.sql', '0153_ai_providers_aliases.sql', '0154_ai_policies_jobs.sql', '0155_ha_planes.sql', '0156_inbox.sql', '0157_ai_alias_cache.sql', '0158_pr_previews.sql', '0159_fleet_health.sql', '0160_deploy_runtime_ux.sql', '0161_data_services.sql', '0162_build_detect.sql', '0163_alerts_uptime_status.sql', '0164_fleet_ops.sql', '0165_ai_limit_windows.sql', '0166_org_access_policy.sql', '0167_dashboard_snapshots.sql', '0168_app_error_assignee.sql', '0169_notification_digest.sql', '0170_cleanup_indexes.sql']);
 		const marked = sqlite
 			.query<{ id: string }, []>('SELECT id FROM workloads WHERE endpoints_gateway = 1 ORDER BY id')
 			.all()
@@ -285,7 +285,7 @@ describe('HA Wave 5 migration 0132 (docs/build-plan/archive/HA-WAVE-5.md)', () =
 		const databaseBefore = sqlite.query<Record<string, unknown>, []>('SELECT * FROM databases').all();
 		const controlBefore = sqlite.query<Record<string, unknown>, []>('SELECT * FROM control_state').all();
 
-		expect(migrate(sqlite)).toEqual(['0132_regions.sql', '0133_attachment_gateway_marker.sql', '0134_ha_drills.sql', '0135_join_token_roles.sql', '0136_region_promotion_break_glass.sql', '0137_cloud_shells.sql', '0138_cloud_shell_message.sql', '0139_cloud_shell_settings.sql', '0140_overlay_mesh.sql', '0141_database_public_access.sql', '0142_logs_explorer.sql', '0143_log_ingest_archive.sql', '0144_backup_target_choices.sql', '0145_disk_pools.sql', '0146_disk_pool_drain_witness.sql', '0147_drain_replica_moves.sql', '0148_org_lifecycle.sql', '0149_cron.sql', '0150_share_backup_targets.sql', '0151_ai.sql', '0152_ai_gateway.sql', '0153_ai_providers_aliases.sql', '0154_ai_policies_jobs.sql', '0155_ha_planes.sql', '0156_inbox.sql', '0157_ai_alias_cache.sql', '0158_pr_previews.sql', '0159_fleet_health.sql', '0160_deploy_runtime_ux.sql', '0161_data_services.sql', '0162_build_detect.sql', '0163_alerts_uptime_status.sql', '0164_fleet_ops.sql', '0165_ai_limit_windows.sql', '0166_org_access_policy.sql', '0167_dashboard_snapshots.sql', '0168_app_error_assignee.sql', '0169_notification_digest.sql']);
+		expect(migrate(sqlite)).toEqual(['0132_regions.sql', '0133_attachment_gateway_marker.sql', '0134_ha_drills.sql', '0135_join_token_roles.sql', '0136_region_promotion_break_glass.sql', '0137_cloud_shells.sql', '0138_cloud_shell_message.sql', '0139_cloud_shell_settings.sql', '0140_overlay_mesh.sql', '0141_database_public_access.sql', '0142_logs_explorer.sql', '0143_log_ingest_archive.sql', '0144_backup_target_choices.sql', '0145_disk_pools.sql', '0146_disk_pool_drain_witness.sql', '0147_drain_replica_moves.sql', '0148_org_lifecycle.sql', '0149_cron.sql', '0150_share_backup_targets.sql', '0151_ai.sql', '0152_ai_gateway.sql', '0153_ai_providers_aliases.sql', '0154_ai_policies_jobs.sql', '0155_ha_planes.sql', '0156_inbox.sql', '0157_ai_alias_cache.sql', '0158_pr_previews.sql', '0159_fleet_health.sql', '0160_deploy_runtime_ux.sql', '0161_data_services.sql', '0162_build_detect.sql', '0163_alerts_uptime_status.sql', '0164_fleet_ops.sql', '0165_ai_limit_windows.sql', '0166_org_access_policy.sql', '0167_dashboard_snapshots.sql', '0168_app_error_assignee.sql', '0169_notification_digest.sql', '0170_cleanup_indexes.sql']);
 
 		const after = sqlite.query<Record<string, unknown>, []>('SELECT * FROM nodes ORDER BY id').all();
 		expect(after).toEqual(before.map((row) => ({ ...row, region: 'default', agent_plane_json: null, edge_status_json: null, edge_status_at: null, taints_json: null, maintenance_reason: null, maintenance_since: null, maintenance_until: null, maintenance_by: null })));
@@ -319,6 +319,85 @@ describe('HA Wave 5 migration 0132 (docs/build-plan/archive/HA-WAVE-5.md)', () =
 		).toThrow();
 		// 0135: existing join tokens allow no roles.
 		expect(columns(sqlite, 'node_join_tokens')).toContain('roles_json');
+		sqlite.close();
+	});
+});
+
+describe('0170 cleanup and hot-path indexes (EXPLAIN QUERY PLAN)', () => {
+	const planFor = (sqlite: Database, sql: string): string =>
+		sqlite
+			.query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${sql}`)
+			.all()
+			.map((row) => row.detail)
+			.join(' ; ');
+
+	test('real cleanup, revocation, join-settlement, GC and quota queries use their new indexes', () => {
+		const sqlite = new Database(':memory:', { create: true, strict: true });
+		migrate(sqlite);
+
+		// Part 1: cleanup & join-settlement queries
+		expect(planFor(sqlite, 'DELETE FROM deployments WHERE deleted_at < 1000')).toContain(
+			'USING INDEX deployments_deleted_idx',
+		);
+		expect(planFor(sqlite, 'SELECT COUNT(*) AS count FROM deployments WHERE deleted_at IS NULL')).toContain(
+			'USING COVERING INDEX deployments_deleted_idx',
+		);
+		expect(planFor(sqlite, 'DELETE FROM share_redemptions WHERE expires_at < 1000')).toContain(
+			'USING INDEX share_redemptions_expires_idx',
+		);
+		expect(
+			planFor(
+				sqlite,
+				'SELECT id, revoked_at AS revokedAt FROM share_redemptions WHERE revoked_at IS NOT NULL AND expires_at > 1000',
+			),
+		).toContain('USING INDEX share_redemptions_expires_idx');
+		expect(planFor(sqlite, 'DELETE FROM share_links WHERE revoked_at < 1000')).toContain(
+			'USING INDEX share_links_revoked_idx',
+		);
+		expect(planFor(sqlite, 'SELECT COUNT(*) AS count FROM share_links WHERE revoked_at IS NULL')).toContain(
+			'USING COVERING INDEX share_links_revoked_idx',
+		);
+		expect(planFor(sqlite, "SELECT id FROM node_join_tokens WHERE used_by_node_id = 'nod_1'")).toContain(
+			'USING INDEX node_join_tokens_used_by_node_idx',
+		);
+
+		// Part 2: GC, maintenance sweep, and quota hot-path queries
+		expect(
+			planFor(
+				sqlite,
+				`SELECT id, object_key FROM releases r WHERE org_id = 'org_1'
+				 AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.release_id = r.id AND d.status != 'deleted')`,
+			),
+		).toContain('USING INDEX deployments_release_idx');
+		const snapshotGcPlan = planFor(
+			sqlite,
+			`DELETE FROM config_snapshots WHERE created_at < 1000
+			 AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.config_snapshot_id = config_snapshots.id)`,
+		);
+		expect(snapshotGcPlan).toContain('USING INDEX config_snapshots_created_idx');
+		expect(snapshotGcPlan).toContain('USING COVERING INDEX deployments_config_snapshot_idx');
+		expect(
+			planFor(
+				sqlite,
+				"SELECT COUNT(*) AS n FROM job_runs WHERE org_id = 'org_1' AND created_at >= 1000 AND status != 'skipped'",
+			),
+		).toContain('USING INDEX job_runs_org_created_idx');
+		expect(
+			planFor(sqlite, "SELECT COUNT(*) AS n FROM pipeline_triggers WHERE org_id = 'org_1' AND created_at >= 1000"),
+		).toContain('USING COVERING INDEX pipeline_triggers_org_created_idx');
+		expect(
+			planFor(sqlite, "DELETE FROM event_deliveries WHERE status != 'pending' AND created_at <= 1000"),
+		).toContain('USING INDEX event_deliveries_created_idx');
+		expect(planFor(sqlite, 'SELECT id FROM server_error_issues WHERE last_seen_at < 1000')).toContain(
+			'USING INDEX server_error_issues_last_seen_idx',
+		);
+		expect(planFor(sqlite, "DELETE FROM check_daily WHERE day < '2025-01-01'")).toContain(
+			'USING INDEX check_daily_day_idx',
+		);
+		expect(
+			planFor(sqlite, "UPDATE access_requests SET status = 'expired' WHERE status = 'pending' AND created_at <= 1000"),
+		).toContain('USING INDEX access_requests_status_created_idx');
+
 		sqlite.close();
 	});
 });

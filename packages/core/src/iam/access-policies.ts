@@ -104,21 +104,22 @@ export class AccessPolicyService {
 	// ---------------------------------------------------------------- reads
 
 	list(principal: Principal, options: { projectId?: string } = {}): AccessPolicyView[] {
-		const rows = this.#sqlite
+		const candidates = this.#sqlite
 			.query<PolicyRow, [string]>(
 				'SELECT * FROM access_policies WHERE org_id = ? ORDER BY name COLLATE NOCASE',
 			)
-			.all(principal.orgId);
-		return rows
+			.all(principal.orgId)
 			.filter(
 				(row) =>
 					!options.projectId ||
 					row.scope_type === 'org' ||
 					row.scope_id === options.projectId ||
 					row.scope_parent_id === options.projectId,
-			)
-			.filter((row) => this.ctx.iam.can(principal, 'accessPolicy:read', refFor(row)))
-			.map((row) => this.view(row));
+			);
+		const visible = this.ctx.iam.filterAllowed(principal, 'accessPolicy:read', candidates, (row) => refFor(row));
+		if (visible.length === 0) return [];
+		const rulesByPolicy = this.rulesForPolicies(visible.map((row) => row.id));
+		return visible.map((row) => this.view(row, rulesByPolicy.get(row.id) ?? []));
 	}
 
 	get(principal: Principal, id: string): AccessPolicyView {
@@ -190,6 +191,74 @@ export class AccessPolicyService {
 		};
 	}
 
+	/** Batch version of `edgeSettings` for desired-state pulls (3 queries for any number of policies). */
+	edgeSettingsBatch(policyIds: readonly string[]): Map<
+		string,
+		{
+			enabled: boolean;
+			version: number;
+			serviceTokens: AccessServiceTokenRule[];
+			hasPersonRules: boolean;
+		}
+	> {
+		const out = new Map<
+			string,
+			{
+				enabled: boolean;
+				version: number;
+				serviceTokens: AccessServiceTokenRule[];
+				hasPersonRules: boolean;
+			}
+		>();
+		const uniqueIds = [...new Set(policyIds)];
+		if (uniqueIds.length === 0) return out;
+		const policyRows = new Map<string, { enabled: number; version: number }>();
+		const tokensByPolicy = new Map<string, AccessServiceTokenRule[]>();
+		for (let i = 0; i < uniqueIds.length; i += 400) {
+			const chunk = uniqueIds.slice(i, i + 400);
+			const placeholders = chunk.map(() => '?').join(', ');
+			for (const row of this.#sqlite
+				.query<{ id: string; enabled: number; version: number }, string[]>(
+					`SELECT id, enabled, version FROM access_policies WHERE id IN (${placeholders})`,
+				)
+				.all(...chunk)) {
+				policyRows.set(row.id, row);
+			}
+			for (const token of this.#sqlite
+				.query<{ policy_id: string; header: string; token_hash: string }, string[]>(
+					`SELECT policy_id, header, token_hash FROM access_service_tokens
+					 WHERE policy_id IN (${placeholders}) AND revoked_at IS NULL
+					 ORDER BY policy_id, created_at`,
+				)
+				.all(...chunk)) {
+				const list = tokensByPolicy.get(token.policy_id) ?? [];
+				list.push({
+					header: token.header.toLowerCase(),
+					tokenHash: token.token_hash.toLowerCase(),
+					action: 'allow' as const,
+				});
+				tokensByPolicy.set(token.policy_id, list);
+			}
+		}
+		const existingIds = [...policyRows.keys()];
+		const rulesByPolicy = this.rulesForPolicies(existingIds);
+		for (const id of uniqueIds) {
+			const row = policyRows.get(id);
+			if (!row) {
+				out.set(id, { enabled: false, version: 0, serviceTokens: [], hasPersonRules: true });
+				continue;
+			}
+			const rules = rulesByPolicy.get(id) ?? [];
+			out.set(id, {
+				enabled: row.enabled === 1,
+				version: row.version ?? 0,
+				serviceTokens: [...serviceTokenRules({ rules }), ...(tokensByPolicy.get(id) ?? [])],
+				hasPersonRules: rules.some((rule) => rule.matcher.type !== 'serviceToken'),
+			});
+		}
+		return out;
+	}
+
 	// ---------------------------------------------------------------- service tokens
 
 	/**
@@ -207,6 +276,45 @@ export class AccessPolicyService {
 			)
 			.all(policyId, principal.orgId)
 			.map((token) => serviceTokenView(token));
+	}
+
+	/** Batch-fetch named service tokens for many policies in two queries (Settings → Access Policies). */
+	listServiceTokensByPolicy(principal: Principal, policyIds: readonly string[]): Map<string, AccessServiceToken[]> {
+		const out = new Map<string, AccessServiceToken[]>();
+		const uniqueIds = [...new Set(policyIds)];
+		if (uniqueIds.length === 0) return out;
+		const rows: PolicyRow[] = [];
+		for (let i = 0; i < uniqueIds.length; i += 400) {
+			const chunk = uniqueIds.slice(i, i + 400);
+			const placeholders = chunk.map(() => '?').join(', ');
+			rows.push(
+				...this.#sqlite
+					.query<PolicyRow, string[]>(
+						`SELECT * FROM access_policies WHERE org_id = ? AND id IN (${placeholders})`,
+					)
+					.all(principal.orgId, ...chunk),
+			);
+		}
+		const allowed = this.ctx.iam.filterAllowed(principal, 'accessPolicy:read', rows, (row) => refFor(row));
+		if (allowed.length === 0) return out;
+		const allowedIds = allowed.map((row) => row.id);
+		for (const id of allowedIds) out.set(id, []);
+		for (let i = 0; i < allowedIds.length; i += 400) {
+			const chunk = allowedIds.slice(i, i + 400);
+			const placeholders = chunk.map(() => '?').join(', ');
+			const tokens = this.#sqlite
+				.query<ServiceTokenRow, string[]>(
+					`SELECT * FROM access_service_tokens
+					 WHERE org_id = ? AND policy_id IN (${placeholders})
+					 ORDER BY created_at DESC, id DESC`,
+				)
+				.all(principal.orgId, ...chunk);
+			for (const token of tokens) {
+				const list = out.get(token.policy_id);
+				if (list) list.push(serviceTokenView(token));
+			}
+		}
+		return out;
 	}
 
 	/**
@@ -601,7 +709,7 @@ export class AccessPolicyService {
 		return scope;
 	}
 
-	private view(row: PolicyRow): AccessPolicyView {
+	private view(row: PolicyRow, preloadedRules?: AccessPolicyRule[]): AccessPolicyView {
 		return {
 			id: row.id,
 			orgId: row.org_id,
@@ -610,10 +718,25 @@ export class AccessPolicyService {
 			scope: scopeOf(row),
 			enabled: row.enabled === 1,
 			version: row.version ?? 0,
-			rules: this.rules(row.id),
+			rules: preloadedRules ?? this.rules(row.id),
 			createdAt: row.created_at,
 			updatedAt: row.updated_at,
 		};
+	}
+
+	private parseRuleRow(row: RuleRow): AccessPolicyRule | null {
+		let matcher: unknown;
+		try {
+			matcher = JSON.parse(row.matcher_json);
+		} catch {
+			return null;
+		}
+		const parsed = accessPolicyRuleSchema.safeParse({
+			idx: row.idx,
+			action: row.action,
+			matcher,
+		});
+		return parsed.success ? parsed.data : null;
 	}
 
 	private rules(policyId: string): AccessPolicyRule[] {
@@ -621,19 +744,33 @@ export class AccessPolicyService {
 			.query<RuleRow, [string]>('SELECT idx, action, matcher_json FROM access_policy_rules WHERE policy_id = ? ORDER BY idx')
 			.all(policyId)
 			.flatMap((row) => {
-				let matcher: unknown;
-				try {
-					matcher = JSON.parse(row.matcher_json);
-				} catch {
-					return [];
-				}
-				const parsed = accessPolicyRuleSchema.safeParse({
-					idx: row.idx,
-					action: row.action,
-					matcher,
-				});
-				return parsed.success ? [parsed.data] : [];
+				const parsed = this.parseRuleRow(row);
+				return parsed ? [parsed] : [];
 			});
+	}
+
+	private rulesForPolicies(policyIds: readonly string[]): Map<string, AccessPolicyRule[]> {
+		const grouped = new Map<string, AccessPolicyRule[]>();
+		const uniqueIds = [...new Set(policyIds)];
+		if (uniqueIds.length === 0) return grouped;
+		for (let i = 0; i < uniqueIds.length; i += 400) {
+			const chunk = uniqueIds.slice(i, i + 400);
+			const placeholders = chunk.map(() => '?').join(', ');
+			const rows = this.#sqlite
+				.query<RuleRow & { policy_id: string }, string[]>(
+					`SELECT policy_id, idx, action, matcher_json FROM access_policy_rules
+					 WHERE policy_id IN (${placeholders}) ORDER BY policy_id, idx`,
+				)
+				.all(...chunk);
+			for (const row of rows) {
+				const parsed = this.parseRuleRow(row);
+				if (!parsed) continue;
+				const list = grouped.get(row.policy_id) ?? [];
+				list.push(parsed);
+				grouped.set(row.policy_id, list);
+			}
+		}
+		return grouped;
 	}
 
 	private writeRules(policyId: string, rules: readonly AccessPolicyRule[]): void {

@@ -162,13 +162,40 @@ export class PipelineService {
 		// TODO(IAM I2): narrow this list with scopeFilter once a pipeline repository can be
 		// resolved to a project binding; `scopeFilter` only returns project/environment ids.
 		this.ctx.iam.require(principal, 'build:read', { type: 'org' });
-		return this.ctx.db
+		const rows = this.ctx.db
 			.select()
 			.from(pipelineRepositories)
 			.where(eq(pipelineRepositories.orgId, principal.orgId))
 			.orderBy(asc(pipelineRepositories.name))
-			.all()
-			.map((row) => this.repositoryView(row));
+			.all();
+		if (rows.length === 0) return [];
+		const latestIds = this.ctx.sqlite
+			.query<{ id: string }, [string]>(
+				`SELECT id FROM (
+					SELECT id, ROW_NUMBER() OVER (PARTITION BY repository_id ORDER BY created_at DESC, rowid DESC) AS _rn
+					FROM pipeline_runs
+					WHERE org_id = ?
+				) WHERE _rn = 1`,
+			)
+			.all(principal.orgId)
+			.map((row) => row.id);
+		const latestByRepo = new Map<string, PipelineRunRow>();
+		for (let i = 0; i < latestIds.length; i += 400) {
+			for (const run of this.ctx.db
+				.select()
+				.from(pipelineRuns)
+				.where(inArray(pipelineRuns.id, latestIds.slice(i, i + 400)))
+				.all()) {
+				latestByRepo.set(run.repositoryId, run);
+			}
+		}
+		const resolveLink = this.ctx.git.linkResolver(principal.orgId);
+		return rows.map((row) =>
+			this.repositoryView(row, {
+				lastRun: latestByRepo.get(row.id) ?? null,
+				link: resolveLink(row.cloneUrl),
+			}),
+		);
 	}
 
 	getRepository(principal: Principal, name: string): PipelineRepositoryView {
@@ -306,14 +333,33 @@ export class PipelineService {
 		this.audit(principal, 'pipeline.repository.delete', row.id, { name: row.name });
 	}
 
-	private repositoryView(row: PipelineRepositoryRow): PipelineRepositoryView {
-		const last = this.ctx.db
-			.select()
-			.from(pipelineRuns)
-			.where(eq(pipelineRuns.repositoryId, row.id))
-			.orderBy(desc(pipelineRuns.createdAt))
-			.limit(1)
-			.get();
+	private repositoryView(
+		row: PipelineRepositoryRow,
+		preloaded?: {
+			lastRun: PipelineRunRow | null;
+			link: { gitProvider: ReturnType<CoreContext['git']['link']>; githubAppInstallationId: number | null };
+		},
+	): PipelineRepositoryView {
+		const last =
+			preloaded !== undefined
+				? preloaded.lastRun
+				: (this.ctx.db
+						.select()
+						.from(pipelineRuns)
+						.where(eq(pipelineRuns.repositoryId, row.id))
+						.orderBy(desc(pipelineRuns.createdAt))
+						.limit(1)
+						.get() ?? null);
+		const minIsolation = parse<Record<string, PipelineIsolationTier | null>>(row.minIsolationJson, {});
+		const gitProvider = preloaded ? preloaded.link.gitProvider : this.ctx.git.link(row.orgId, row.cloneUrl);
+		const githubAppInstallationId =
+			row.provider === 'github'
+				? preloaded
+					? preloaded.link.githubAppInstallationId
+					: gitProvider.kind === 'github' && !gitProvider.delivered
+						? null
+						: this.ctx.githubApp.repositoryLink(row.orgId, row.cloneUrl).installationId
+				: null;
 		return {
 			id: row.id,
 			name: row.name,
@@ -324,11 +370,11 @@ export class PipelineService {
 			enabled: row.enabled,
 			hasWebhookSecret: Boolean(row.webhookSecret),
 			hasStatusToken: Boolean(row.statusToken),
-			githubAppInstallationId: row.provider === 'github' ? this.ctx.githubApp.repositoryLink(row.orgId, row.cloneUrl).installationId : null,
-			gitProvider: this.ctx.git.link(row.orgId, row.cloneUrl),
+			githubAppInstallationId,
+			gitProvider,
 			minIsolation: {
-				trusted: parse<Record<string, PipelineIsolationTier | null>>(row.minIsolationJson, {}).trusted ?? null,
-				untrusted: parse<Record<string, PipelineIsolationTier | null>>(row.minIsolationJson, {}).untrusted ?? null,
+				trusted: minIsolation.trusted ?? null,
+				untrusted: minIsolation.untrusted ?? null,
 			},
 			webhookPath: `/api/webhooks/pipelines/${row.id}`,
 			lastRun: last ? this.runSummary(row, last) : null,
