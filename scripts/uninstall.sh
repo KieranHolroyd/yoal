@@ -128,6 +128,22 @@ for _command in $COMMANDS; do
 done
 rm -rf /run/yoal /run/yoal-helper
 
+# Host DNS (D517): undo the installer's switch to 1.1.1.1 (scripts/install/host-dns.ts).
+if [ -f /etc/systemd/resolved.conf.d/yoal-dns.conf ]; then
+	rm -f /etc/systemd/resolved.conf.d/yoal-dns.conf
+	systemctl restart systemd-resolved >/dev/null 2>&1 || warn "could not restart systemd-resolved"
+	say "Restored the host's DNS servers"
+fi
+if [ -f /etc/resolv.conf.yoal-backup ]; then
+	if [ -L /etc/resolv.conf ]; then
+		rm -f /etc/resolv.conf.yoal-backup
+	else
+		mv -f /etc/resolv.conf.yoal-backup /etc/resolv.conf
+		say "Restored /etc/resolv.conf from before Yoal"
+	fi
+fi
+rm -f /etc/dhcp/dhclient-enter-hooks.d/yoal-dns
+
 if [ "$PURGE" != "1" ]; then
 	say ""
 	say "Removed the Yoal installation. Kept:"

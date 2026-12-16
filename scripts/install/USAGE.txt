@@ -30,6 +30,9 @@ Options:
                               Asked for when HTTPS is on: the sites wildcard certificate needs it.
                               Also YOAL_CLOUDFLARE_TOKEN_FILE.
   --skip-dns-check            Skip checking that the domains resolve before installing.
+  --keep-dns                  Leave the host's own resolver alone. By default a fresh install or
+                              join points it at Cloudflare (1.1.1.1, 1.0.0.1) and puts the old one
+                              back if lookups then fail. Also YOAL_KEEP_DNS=1.
   --github-client-id <id>     Optional GitHub OAuth app.
   --github-client-secret <s>  Optional GitHub OAuth secret.
   --smtp-host <host>          Optional SMTP host (SES).

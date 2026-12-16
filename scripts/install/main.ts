@@ -24,6 +24,8 @@
  *   --cloudflare-token-file   optional Caddy DNS-01 token file, used only if it exists
  *                             (default /etc/caddy/cloudflare.token)
  *   --skip-dns-check          do not check that the domains resolve before installing
+ *   --keep-dns                leave the host's own resolver alone (default: point it at
+ *                             1.1.1.1; D517; or YOAL_KEEP_DNS=1)
  *   --github-client-id/--github-client-secret
  *   --smtp-host/--smtp-port/--smtp-user/--smtp-password/--smtp-from
  *   --object-store local|r2   storage backend (default local)
@@ -63,6 +65,7 @@ import { ensureNode, nodeArch, NODE_OPT_OUT_MARKER, NODE_PINNED_VERSION } from '
 import { pythonBundleEras, warmPyodideCache } from './pyodide.ts';
 import { checkDns, digLookup, dnsTargets, parseServerAddresses, resolverLookup, type DnsResult } from './dns-check.ts';
 import { shouldDisableCrunProfile } from './apparmor.ts';
+import { applyHostDns, HOST_DNS_SERVERS, revertHostDns, type HostDnsDeps } from './host-dns.ts';
 import { parseGetentGroupId, processHasGroup } from './caddy-access.ts';
 import { probeServedCertificate, tlsPortFromListen, wildcardProbeHost } from './tls-check.ts';
 import {
@@ -179,6 +182,8 @@ interface Options {
 	adminEmail: string;
 	cloudflareTokenFile: string;
 	skipDnsCheck: boolean;
+	/** `--keep-dns`: do not point the host's resolver at Cloudflare (D517). */
+	keepDns: boolean;
 	/** Leave package installation (Caddy, Podman) to the operator. */
 	skipDeps: boolean;
 	/** Replace an existing install's own Caddyfile with the bootstrap one (F12 review). */
@@ -305,6 +310,7 @@ const options: Options = {
 	adminEmail: value('--admin-email', process.env.YOAL_ADMIN_EMAIL ?? ''),
 	cloudflareTokenFile: setting('--cloudflare-token-file', ['YOAL_CLOUDFLARE_TOKEN_FILE'], '/etc/caddy/cloudflare.token'),
 	skipDnsCheck: has('--skip-dns-check'),
+	keepDns: has('--keep-dns') || process.env.YOAL_KEEP_DNS === '1',
 	skipDeps: has('--skip-deps') || process.env.YOAL_SKIP_DEPS === '1',
 	replaceCaddyfile: has('--replace-caddyfile'),
 	githubClientId: setting('--github-client-id', ['GITHUB_CLIENT_ID']) || undefined,
@@ -1111,6 +1117,46 @@ function ensureContainerAppArmor(): void {
 	symlinkSync(profilePath, disabledPath);
 	run('apparmor_parser', ['-R', profilePath], { allowFailure: true });
 	log(`disabled the AppArmor profile ${profilePath}: it stacked onto every container and blocked signals between its processes`);
+}
+
+function hostDnsDeps(): HostDnsDeps {
+	return {
+		run: (cmd) => run(cmd[0]!, cmd.slice(1), { allowFailure: true }),
+		log: (message) => log(message.startsWith('warning:') ? color.yellow(message) : message),
+		dryRun: options.dryRun,
+	};
+}
+
+/** A real lookup through the system resolver (glibc, so the same path apt and Bun take). */
+function hostLookupWorks(): boolean {
+	for (let attempt = 0; attempt < 3; attempt++) {
+		if (capture('timeout', ['5', 'getent', 'ahosts', 'github.com'])) return true;
+		Bun.sleepSync(1000);
+	}
+	return false;
+}
+
+/**
+ * Point the host's own resolver at Cloudflare (D517). A network that blocks outside DNS gets its
+ * previous resolver back and the install carries on; --keep-dns skips the step.
+ */
+function ensureHostDns(): void {
+	step('Host DNS');
+	if (options.keepDns) {
+		log('left as is (--keep-dns)');
+		return;
+	}
+	const deps = hostDnsDeps();
+	const change = applyHostDns(deps);
+	if (options.dryRun || (change !== 'resolved' && change !== 'file')) return;
+	if (hostLookupWorks()) return;
+	revertHostDns(deps);
+	log(
+		color.yellow(
+			`warning: lookups failed through ${HOST_DNS_SERVERS[0]} (is outside DNS blocked here?); ` +
+				'restored the previous resolver. Pass --keep-dns to skip this step.',
+		),
+	);
 }
 
 function installPodman(): void {
@@ -2368,6 +2414,7 @@ async function install(): Promise<void> {
 	resolveDomains();
 	await preflight();
 	if (!options.upgrade) await verifyDns();
+	if (!options.upgrade) ensureHostDns();
 	ensureUsersAndDirs();
 	const env = writeSecrets();
 	const previousRelease = existsSync(join(OPT_DIR, 'current'))
@@ -2553,6 +2600,7 @@ function uninstall(): void {
 	run('systemctl', ['daemon-reload'], { allowFailure: true });
 	for (const path of CLI_COMMANDS) rmSync(path, { force: true });
 	for (const command of RELEASE_COMMANDS) rmSync(command.path, { force: true });
+	if (revertHostDns(hostDnsDeps())) log('restored the host resolver the installer replaced');
 	if (options.purge) {
 		run('rm', ['-rf', OPT_DIR, VAR_DIR, ETC_DIR]);
 		log('removed data and configuration');
@@ -2592,6 +2640,7 @@ async function joinWorker(join_: NonNullable<Options['join']>): Promise<void> {
 		log('would install packages and runtimes, build the agent and helper, join and start the agent');
 		return;
 	}
+	ensureHostDns();
 	ensureUsersAndDirs();
 
 	step('Environment');

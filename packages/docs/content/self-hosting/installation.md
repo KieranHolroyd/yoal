@@ -37,6 +37,7 @@ The installer needs outbound HTTPS to:
 - `dl.cloudsmith.io`, for the Caddy apt repository.
 - `caddyserver.com`, for the Caddy build that includes the Cloudflare DNS module.
 - Your apt mirror.
+- `1.1.1.1` and `1.0.0.1` on port 53, for the server's own DNS. Without it, pass `--keep-dns`, or let the installer notice and keep the old resolver.
 
 ### Optional components
 
@@ -188,6 +189,7 @@ These flags are passed to the installer. Each one is also available as an enviro
 | `--admin-email <email>` | Pre-fills the owner's email in the setup wizard. It does not create an account. | `YOAL_ADMIN_EMAIL` |
 | `--cloudflare-token-file <path>` | Cloudflare token file for DNS-01, used only if the file exists and HTTPS is on. Default `/etc/caddy/cloudflare.token`. | `YOAL_CLOUDFLARE_TOKEN_FILE` |
 | `--skip-dns-check` | Don't check that the domains resolve before installing. | none |
+| `--keep-dns` | Leave the server's own DNS resolver alone. By default a fresh install or join points it at Cloudflare (`1.1.1.1`). | `YOAL_KEEP_DNS=1` |
 | `--github-client-id <id>` | GitHub OAuth app client ID. Needs `--github-client-secret` too. | `GITHUB_CLIENT_ID` |
 | `--github-client-secret <secret>` | GitHub OAuth app client secret. | `GITHUB_CLIENT_SECRET` |
 | `--smtp-host <host>` | SMTP server for outgoing mail. Setting it turns on SMTP. | `YOAL_SMTP_HOST` |
@@ -237,18 +239,19 @@ The installer is safe to re-run. It builds a new release in a separate directory
 1. **Configuration.** Interactive runs ask for the domains, the ACME email, the owner email and ClickHouse. Blank domains are filled in from the server's address.
 2. **Preflight.** It checks the OS, architecture, systemd and root access. It installs Caddy and Podman, then installs the optional runtimes (workerd and the Python cache, and FrankenPHP with `--with-php`). It checks that `systemctl`, `journalctl` and `caddy` exist, that Caddy has the Cloudflare module when HTTPS is on, that R2 settings are complete, that the domains are valid and different, and that at least 2 GB is free.
 3. **DNS check.** On a fresh install only, it checks the platform name, the content apex and a random name under the wildcard.
-4. **Users and directories.** It creates the `yoal` system user, which is also in the `caddy` group, and the directories listed under [host layout](#host-layout).
-5. **Secrets.** It creates the master key and the session, cookie and object-store secrets. Existing values are kept on re-runs. The master key is sealed with `systemd-creds`, bound to the server's TPM2 chip and host key, or to the host key alone when there is no TPM2. On a server that already has a plain `master.key`, it seals that same key and deletes the plain file once the control plane has started with the sealed one. If the install fails, the plain file is put back.
-6. **Snapshot.** If a database already exists, it writes a pre-upgrade snapshot to `/var/lib/yoal/backups`. The three most recent are kept.
-7. **Build.** It copies the source into a new release directory, runs `bun install --frozen-lockfile`, and builds the control plane, agent, helper and CLI.
-8. **Activate.** It points `/opt/yoal/current` at the new release with an atomic symlink swap. The previous release is kept as `/opt/yoal/previous`.
-9. **Commands and units.** It installs `yoal` and the operator commands, then writes the systemd units.
-10. **ClickHouse.** If you chose it, the store starts before the control plane. A failure is a warning.
-11. **Services.** It starts the privileged helper and the control plane, and waits for the control plane's socket and readiness check. It then points Caddy's bootstrap config at the control plane and starts the agent, which takes over Caddy's configuration through the admin API.
-12. **Backups.** With `--object-store r2`, it installs the Litestream config, restore drill and alert units.
-13. **Enrolment.** It creates the edge node, writes `/etc/yoal/agent.env` and restarts the agent.
-14. **Health check.** It waits up to two minutes for `/api/setup/status` on the platform origin.
-15. **Setup link.** While no owner exists, it prints the one-time setup link.
+4. **Host DNS.** On a fresh install or join, it points the server's own resolver at Cloudflare (`1.1.1.1`, `1.0.0.1` and `2606:4700:4700::1111`). With systemd-resolved it writes `/etc/systemd/resolved.conf.d/yoal-dns.conf`. With a plain `/etc/resolv.conf` it replaces the `nameserver` lines, keeps the original as `/etc/resolv.conf.yoal-backup`, and adds a dhclient hook so a DHCP renewal does not undo it. A resolv.conf owned by another manager, such as resolvconf or NetworkManager, is left alone. If a lookup fails afterwards, the old resolver is put back and the install carries on. `--keep-dns` skips this step, and `yoal-uninstall` reverses it.
+5. **Users and directories.** It creates the `yoal` system user, which is also in the `caddy` group, and the directories listed under [host layout](#host-layout).
+6. **Secrets.** It creates the master key and the session, cookie and object-store secrets. Existing values are kept on re-runs. The master key is sealed with `systemd-creds`, bound to the server's TPM2 chip and host key, or to the host key alone when there is no TPM2. On a server that already has a plain `master.key`, it seals that same key and deletes the plain file once the control plane has started with the sealed one. If the install fails, the plain file is put back.
+7. **Snapshot.** If a database already exists, it writes a pre-upgrade snapshot to `/var/lib/yoal/backups`. The three most recent are kept.
+8. **Build.** It copies the source into a new release directory, runs `bun install --frozen-lockfile`, and builds the control plane, agent, helper and CLI.
+9. **Activate.** It points `/opt/yoal/current` at the new release with an atomic symlink swap. The previous release is kept as `/opt/yoal/previous`.
+10. **Commands and units.** It installs `yoal` and the operator commands, then writes the systemd units.
+11. **ClickHouse.** If you chose it, the store starts before the control plane. A failure is a warning.
+12. **Services.** It starts the privileged helper and the control plane, and waits for the control plane's socket and readiness check. It then points Caddy's bootstrap config at the control plane and starts the agent, which takes over Caddy's configuration through the admin API.
+13. **Backups.** With `--object-store r2`, it installs the Litestream config, restore drill and alert units.
+14. **Enrolment.** It creates the edge node, writes `/etc/yoal/agent.env` and restarts the agent.
+15. **Health check.** It waits up to two minutes for `/api/setup/status` on the platform origin.
+16. **Setup link.** While no owner exists, it prints the one-time setup link.
 
 If a step fails, the installer stops the agent and control plane, restores the pre-upgrade database snapshot and points `current` back at the previous release, when there was one. A first install has no previous release, so fix the reported error and run the installer again.
 
@@ -258,7 +261,8 @@ The diagram shows the main steps in order and where the rollback branch starts. 
 flowchart TD
   A[Configuration] --> B[Preflight and packages]
   B --> C[DNS check]
-  C --> D[Users and directories]
+  C --> C2["Host DNS (1.1.1.1)"]
+  C2 --> D[Users and directories]
   D --> E[Secrets]
   E --> F[Snapshot database if one exists]
   F --> G[Build release]
