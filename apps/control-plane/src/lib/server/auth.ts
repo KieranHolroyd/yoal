@@ -15,7 +15,7 @@ import { mcp } from '@better-auth/mcp';
 import { cimd } from '@better-auth/cimd';
 import { fetchClientMetadataResource } from '@better-auth/cimd/node';
 import { allPermissions, roles, statements, type Permission, type Role } from '@yoal/contracts';
-import { preferredMembership } from '@yoal/core';
+import { applyApiKeyDailyLimit, preferredMembership } from '@yoal/core';
 import { getRequestEvent } from '$app/server';
 import * as z from 'zod';
 import { allowDcr, authSecret, contentDomain, github, gitlab, mcpResource, openSignup, platformOrigin, smtp } from './config';
@@ -442,6 +442,15 @@ export const auth = betterAuth({
 				} catch (error) {
 					console.error('[scim] could not reconcile directory state:', error);
 				}
+			}
+
+			// Keys minted through Better Auth's own endpoint get the org's daily limit too (D486), the
+			// same as the dashboard action, which can no longer be the only route to a limited key.
+			if (ctx.path === '/api-key/create' && !(ctx.context.returned instanceof APIError)) {
+				const keyId = (ctx.context.returned as { id?: unknown } | undefined)?.id;
+				const orgId = (await getSessionFromCtx(ctx).catch(() => null))?.session.activeOrganizationId;
+				if (typeof keyId === 'string' && orgId)
+					applyApiKeyDailyLimit(sqlite, { keyId }, core.authPolicy.forOrg(orgId).apiKeyDailyLimit);
 			}
 
 			const factor = factorProvedBy(ctx.path);
