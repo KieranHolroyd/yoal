@@ -65,6 +65,8 @@
 	};
 </script>
 
+<svelte:head><title>Clustering · Platform · Yoal</title></svelte:head>
+
 <SettingsHeader
 	id="clustering"
 	description="How machines network with each other and follow new releases. Most installs change nothing here: the high availability setup writes the settings it needs."

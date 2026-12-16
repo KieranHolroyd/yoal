@@ -41,7 +41,10 @@
 </script>
 
 <svelte:head
-	><title>{data.detail ? `${data.detail.issue.name} · Errors` : `${header.title} · Errors`}</title
+	><title
+		>{data.detail
+			? `${data.detail.issue.name} · Errors · Yoal`
+			: `${header.title} · Errors · Yoal`}</title
 	></svelte:head
 >
 

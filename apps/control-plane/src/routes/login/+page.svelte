@@ -15,6 +15,7 @@
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import { TOTP_HINT, TOTP_PATTERN } from '#lib/totp.js';
 	import * as Field from '#lib/components/ui/field/index.js';
 	import type { PageProps } from './$types';
 
@@ -194,7 +195,7 @@
 </script>
 
 <svelte:head>
-	<title>Sign into your cloud</title>
+	<title>Sign in · Yoal</title>
 </svelte:head>
 
 <AuthSplitShell
@@ -217,6 +218,9 @@
 					bind:value={code}
 					inputmode={useBackup ? 'text' : 'numeric'}
 					autocomplete="one-time-code"
+					maxlength={useBackup ? undefined : 7}
+					pattern={useBackup ? undefined : TOTP_PATTERN}
+					title={useBackup ? undefined : TOTP_HINT}
 					placeholder={useBackup ? '' : '123 456'}
 					class="{fieldInput} h-12 text-center font-mono text-lg tracking-[0.3em]"
 					required

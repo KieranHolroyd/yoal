@@ -58,7 +58,7 @@
 </script>
 
 <svelte:head>
-	<title>Choose a new password · Yoal</title>
+	<title>Reset password · Yoal</title>
 	<meta name="robots" content="noindex" />
 	<meta name="referrer" content="no-referrer" />
 </svelte:head>

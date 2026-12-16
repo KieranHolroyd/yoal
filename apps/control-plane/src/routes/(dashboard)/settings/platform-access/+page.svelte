@@ -76,6 +76,8 @@
 	}
 </script>
 
+<svelte:head><title>Platform roles · Platform · Yoal</title></svelte:head>
+
 <SettingsHeader
 	id="platform-access"
 	description="Platform roles apply across the whole install, never inside an organisation. A platform admin who needs org access still needs an org binding. Guardrails are deny rules that beat every allow."

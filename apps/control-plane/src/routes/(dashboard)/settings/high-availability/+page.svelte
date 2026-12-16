@@ -162,6 +162,8 @@
 	}
 </script>
 
+<svelte:head><title>High availability · Platform · Yoal</title></svelte:head>
+
 <SettingsHeader
 	id="high-availability"
 	description="Split HA into three independent planes: Workloads (always HA), Agent (high-priority runtime), and Control Plane (optional standby)."
