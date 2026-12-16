@@ -885,6 +885,9 @@ There is no resolver: containers and other hosts do not see these names.
 
 **Surfaces.** Platform → Clustering → Overlay network (the switch, counts and each pair's state);
 `GET /cluster/mesh` (platform admins); the Fleet map's `direct`/`relayed` labels read the same graph.
+A pair that falls back to the hub keeps the reason as its last probe error (D446): no handshake
+within the probe window with the endpoints tried, or a direct handshake gone stale. Nodes → VPN lists
+it per pair, and the fleet doctor warns on every relayed pair.
 **Not built:** IPv6 endpoints beyond passing them through, port-mapping protocols (UPnP, NAT-PMP,
 PCP), a relay other than the hubs, and per-node opt-out.
 

@@ -104,6 +104,23 @@ the wildcard covers exactly one label.
   hosts in the edge's desired state (`placeholders`); the first production deployment replaces
   the page with the real route. Workers have no host and get no page.
 
+## Edge report
+
+Every heartbeat carries the node's edge report (D442), optional so older control planes and agents
+are unaffected:
+
+- `validate` — Caddy's verdict on the last full config load through the admin API (`/load`
+  validates and provisions before it swaps, so a rejected config is reported with Caddy's error).
+- `reload` — when that load ran, whether it succeeded, and how long it took.
+- `caddyGroups` — whether the running Caddy process holds the agent's group (read from
+  `/proc/<pid>/status`); without it Caddy cannot read release artifacts. Fix: restart Caddy.
+- `certificates` — the certificates Caddy serves, with issuer and expiry (at most 200).
+- `certificateFetch` — the last fetch of the shared certificate from the control plane.
+
+Nodes shows them as badges; the fleet doctor (D440) judges reports younger than 5 minutes.
+`yoal-helper check` (D445) runs the root-side checks (unit, restart drop-in, groups, data dir) on the
+node itself.
+
 ## Checks
 
 ```sh
