@@ -337,11 +337,27 @@ export class NotificationService {
 
 	// ── receipts ──────────────────────────────────────────────────────────────────────────────
 
-	#visibleIds(principal: Principal, ids: string[] | 'all'): string[] {
-		if (ids === 'all') return this.#candidates(principal, 'AND r.archived_at IS NULL', [], 2000).map((row) => row.id);
-		return ids.filter((id) => {
-			const row = this.#row(id, principal.userId);
-			return row !== null && this.visibleTo(principal, row);
+	#visibleRows(principal: Principal, ids: string[] | 'all'): NotificationRow[] {
+		if (ids === 'all') return this.#candidates(principal, 'AND r.archived_at IS NULL', [], 2000);
+		if (ids.length === 0) return [];
+		const byId = new Map<string, NotificationRow>();
+		const unique = [...new Set(ids)];
+		for (let i = 0; i < unique.length; i += 400) {
+			const chunk = unique.slice(i, i + 400);
+			const placeholders = chunk.map(() => '?').join(', ');
+			for (const row of this.ctx.sqlite
+				.query<NotificationRow, [string, ...string[]]>(
+					`SELECT n.*, r.read_at, r.archived_at, r.snoozed_until FROM notifications n
+					 LEFT JOIN notification_receipts r ON r.notification_id = n.id AND r.user_id = ?
+					 WHERE n.id IN (${placeholders})`,
+				)
+				.all(principal.userId, ...chunk)) {
+				if (this.visibleTo(principal, row)) byId.set(row.id, row);
+			}
+		}
+		return ids.flatMap((id) => {
+			const row = byId.get(id);
+			return row ? [row] : [];
 		});
 	}
 
@@ -356,17 +372,17 @@ export class NotificationService {
 		state: 'read' | 'unread' | 'archived' | 'unarchived',
 	): { changed: number; unread: number; newlyRead?: string[] } {
 		const now = this.ctx.now();
-		const targets = this.#visibleIds(principal, ids);
+		const rows = this.#visibleRows(principal, ids);
+		const targets = rows.map((row) => row.id);
 		const newlyRead =
 			state === 'read'
-				? targets.filter((id) => {
-						const receipt = this.ctx.sqlite
-							.query<{ read_at: number | null; snoozed_until: number | null }, [string, string]>(
-								'SELECT read_at, snoozed_until FROM notification_receipts WHERE notification_id = ? AND user_id = ?',
-							)
-							.get(id, principal.userId);
-						return !receipt || (receipt.read_at === null && !(receipt.snoozed_until !== null && receipt.snoozed_until > now));
-					})
+				? rows
+						.filter(
+							(row) =>
+								(row.read_at ?? null) === null &&
+								!(row.snoozed_until !== null && row.snoozed_until !== undefined && row.snoozed_until > now),
+						)
+						.map((row) => row.id)
 				: undefined;
 		const write = this.ctx.sqlite.transaction(() => {
 			for (const id of targets) {
@@ -403,7 +419,7 @@ export class NotificationService {
 		const now = this.ctx.now();
 		if (!Number.isFinite(at) || at <= now) throw new ValidationError('Snooze until a time in the future.');
 		if (at > now + 30 * 24 * 60 * 60 * 1000) throw new ValidationError('Snooze for at most 30 days.');
-		const targets = this.#visibleIds(principal, ids);
+		const targets = this.#visibleRows(principal, ids).map((row) => row.id);
 		const write = this.ctx.sqlite.transaction(() => {
 			for (const id of targets)
 				this.ctx.sqlite.run(
