@@ -124,6 +124,7 @@ export * from './observability-logs.ts';
 export * from './log-links.ts';
 export * from './metrics-export.ts';
 export * from './observability-templates.ts';
+export * from './log-saved-pin.ts';
 export * from './platform-policies.ts';
 export * from './alerts.ts';
 export * from './system-alerts.ts';

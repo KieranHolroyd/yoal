@@ -190,6 +190,17 @@ export async function updateSavedQuery(
 	);
 }
 
+/** Pin a saved query to a dashboard (D431): an existing one by id, or a new one. */
+export async function pinSavedQuery(
+	id: string,
+	input: { dashboard?: string | null; dashboardTitle?: string; title?: string }
+): Promise<{ dashboard: { id: string; title: string }; added: Array<{ id: string }> }> {
+	return fetchJson(`${LOGS_API.saved}/${encodeURIComponent(id)}/pin`, {
+		...post(input),
+		fallback: 'Could not pin the query to a dashboard'
+	});
+}
+
 /** DELETE answers `{ ok: true }`; a bodiless 204 is accepted too, so it skips `fetchJson`. */
 export async function deleteSavedQuery(id: string): Promise<void> {
 	const response = await fetch(`${LOGS_API.saved}/${encodeURIComponent(id)}`, {

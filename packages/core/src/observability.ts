@@ -5,6 +5,8 @@ import {
 	panelDraftSchema,
 	panelQuerySchema,
 	panelsFromDrafts,
+	savedQueryDashboardTime,
+	savedQueryPanelDraft,
 	type DashboardPanel,
 	type DashboardTemplateId,
 	type DashboardVariable,
@@ -502,6 +504,45 @@ export class ObservabilityService {
 			return { ...spec, panels: [...spec.panels, ...added] };
 		});
 		return { dashboard, added };
+	}
+
+	/**
+	 * "Pin to dashboard" for a saved log query (D431): its panel, built from the same `logs`
+	 * builder JSON as the Explorer's "Add to dashboard", added to `dashboard` (id or unique title)
+	 * or to a new dashboard titled `dashboardTitle` with the query's time range. The caller must be
+	 * able to see the saved query and edit the dashboard; the panel reads through each viewer's own
+	 * log boundary, so pinning never shares access.
+	 */
+	pinSavedQuery(
+		principal: Principal,
+		savedId: string,
+		input: { dashboard?: string | null; dashboardTitle?: string; title?: string } = {},
+	): { dashboard: DashboardView; added: DashboardPanel[] } {
+		requireMetrics(principal);
+		const saved = this.ctx.logExplorer.saved.get(principal, savedId);
+		const built = savedQueryPanelDraft(saved, input.title);
+		if (!built.ok) throw new ValidationError(`That saved query cannot be a dashboard panel: ${built.error}`);
+		let result: { dashboard: DashboardView; added: DashboardPanel[] };
+		if (input.dashboard) result = this.addPanels(principal, input.dashboard, [built.draft]);
+		else {
+			const dashboard = this.createFromDrafts(principal, {
+				title: input.dashboardTitle?.trim() || saved.name,
+				description: `Pinned from the saved log query “${saved.name}”.`,
+				tags: ['logs'],
+				panels: [built.draft],
+				time: savedQueryDashboardTime(saved),
+			});
+			result = { dashboard, added: dashboard.spec.panels };
+		}
+		this.ctx.audit.record({
+			principal,
+			action: 'dashboard.pin_log_query',
+			resource: 'dashboard',
+			resourceId: result.dashboard.id,
+			args: { savedQuery: saved.id, panel: result.added[0]?.id ?? null },
+			result: 'ok',
+		});
+		return result;
 	}
 
 	#findPanel(spec: DashboardSpec, ref: string): number {
