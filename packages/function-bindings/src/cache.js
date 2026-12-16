@@ -119,6 +119,8 @@ export class CacheObject {
 
 		const range = parseSingleRange(request.headers.get('Range'), entry.size);
 		if (range === 'invalid') {
+			// A 416 has no body, so the stored Content-Length must not be replayed.
+			bodylessHeaders(headers);
 			headers.set('Content-Range', `bytes */${entry.size}`);
 			return new Response(null, { status: 416, headers });
 		}

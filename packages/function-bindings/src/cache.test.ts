@@ -105,6 +105,24 @@ describe('CacheObject store and match', () => {
 	});
 });
 
+describe('CacheObject range handling', () => {
+	test('an unsatisfiable Range gets a 416 with Content-Range and no stored Content-Length', async () => {
+		const { cache } = harness();
+		await put(
+			cache,
+			URL_ONE,
+			serialize(200, { 'Cache-Control': 'max-age=60', 'Content-Length': '6' }, 'abcdef'),
+		);
+
+		const response = await get(cache, URL_ONE, { Range: 'bytes=100-200' });
+		expect(response.status).toBe(416);
+		expect(response.headers.get('Content-Range')).toBe('bytes */6');
+		expect(response.headers.get('Content-Length')).toBeNull();
+		expect(response.headers.get('CF-Cache-Status')).toBe('HIT');
+		expect(await response.text()).toBe('');
+	});
+});
+
 describe('CacheObject cacheability', () => {
 	test('refuses no-store, private, no-cache and Set-Cookie responses with 413', async () => {
 		const { cache, storage } = harness();
