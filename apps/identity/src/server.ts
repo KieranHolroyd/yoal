@@ -843,15 +843,19 @@ export function createIdentityHandler(options: IdentityHandlerOptions): (request
 		} catch (error) {
 			if (route.kind === 'oauth' && route.action === 'token') {
 				const status = errorStatus(error);
+				// Internal messages (SQL, paths, key ids) stay server-side; callers get a fixed description.
+				if (status >= 500) options.log?.('error', `identity token endpoint failed: ${errorMessage(error)}`);
 				response = jsonResponse(
 					{
 						error: status === 401 ? 'invalid_grant' : status === 400 ? 'invalid_request' : 'server_error',
-						error_description: errorMessage(error),
+						error_description: status >= 500 ? 'Internal server error.' : errorMessage(error),
 					},
 					status,
 				);
 			} else if (route.kind === 'discovery' || route.kind === 'jwks') {
-				response = jsonResponse({ error: 'not_found' }, errorStatus(error));
+				const status = errorStatus(error);
+				if (status >= 500) options.log?.('error', `identity ${route.kind} failed: ${errorMessage(error)}`);
+				response = jsonResponse({ error: status >= 500 ? 'server_error' : 'not_found' }, status);
 			} else if (route.kind === 'page' || route.kind === 'oauth' || route.kind === 'socialCallback')
 				response = errorPage(route.poolId, error);
 			else response = jsonResponse({ error: 'server_error' }, 500);
