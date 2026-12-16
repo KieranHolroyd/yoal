@@ -270,19 +270,34 @@ export class NotificationService {
 		}
 	}
 
+	/**
+	 * The newest `limit` notifications this principal may see. Visibility (audience permission,
+	 * own-actor rows) is checked in JS, so SQL pages are read until enough visible rows are found
+	 * or the audience is exhausted; a page of invisible newer rows never hides older visible ones.
+	 */
 	#candidates(principal: Principal, where: string, params: Array<string | number | null>, limit: number): NotificationRow[] {
-		const rows = this.ctx.sqlite
-			.query<NotificationRow, Array<string | number | null>>(
-				`SELECT n.*, r.read_at, r.archived_at, r.snoozed_until
-				 FROM notifications n
-				 LEFT JOIN notification_receipts r ON r.notification_id = n.id AND r.user_id = ?
-				 WHERE ((n.audience_type = 'user' AND n.audience_id = ?) OR (n.audience_type = 'org' AND n.audience_id = ?) OR (n.audience_type = 'platform' AND ? = 1))
-				 ${where}
-				 ORDER BY n.updated_at DESC
-				 LIMIT ?`,
-			)
-			.all(principal.userId, principal.userId, principal.orgId, this.#platformReader(principal), ...params, limit * 3 + 20);
-		return rows.filter((row) => this.visibleTo(principal, row)).slice(0, limit);
+		const batch = limit * 3 + 20;
+		const platform = this.#platformReader(principal);
+		const visible: NotificationRow[] = [];
+		for (let offset = 0; visible.length < limit; offset += batch) {
+			const rows = this.ctx.sqlite
+				.query<NotificationRow, Array<string | number | null>>(
+					`SELECT n.*, r.read_at, r.archived_at, r.snoozed_until
+					 FROM notifications n
+					 LEFT JOIN notification_receipts r ON r.notification_id = n.id AND r.user_id = ?
+					 WHERE ((n.audience_type = 'user' AND n.audience_id = ?) OR (n.audience_type = 'org' AND n.audience_id = ?) OR (n.audience_type = 'platform' AND ? = 1))
+					 ${where}
+					 ORDER BY n.updated_at DESC, n.id DESC
+					 LIMIT ? OFFSET ?`,
+				)
+				.all(principal.userId, principal.userId, principal.orgId, platform, ...params, batch, offset);
+			for (const row of rows) {
+				if (this.visibleTo(principal, row)) visible.push(row);
+				if (visible.length === limit) break;
+			}
+			if (rows.length < batch) break;
+		}
+		return visible;
 	}
 
 	#filterSql(filter: NotificationFilter, now: number): { sql: string; params: Array<string | number> } {
