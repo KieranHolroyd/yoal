@@ -59,6 +59,11 @@ export interface SiteSessionView {
 	expiresAt: string;
 }
 
+/** Trimmed, lowercased address: the form share-link allow lists are stored and compared in. */
+function normaliseEmail(email: string): string {
+	return email.trim().toLowerCase();
+}
+
 /** Which access scope a content host belongs to, and so which password guards it. */
 export type AccessScope =
 	| { kind: 'production' }
@@ -164,7 +169,7 @@ export class AccessService {
 				maxVisitors: input.maxVisitors ?? null,
 				maxRedemptions: input.maxRedemptions ?? null,
 				sessionTtlSeconds: input.sessionTtlSeconds ?? 3600,
-				allowedEmailsJson: JSON.stringify(input.allowedEmails ?? []),
+				allowedEmailsJson: JSON.stringify((input.allowedEmails ?? []).map(normaliseEmail)),
 				note: input.note ?? null,
 				createdBy: principal.userId,
 				createdAt: now,
@@ -541,9 +546,11 @@ export class AccessService {
 		if (!link || link.revokedAt) throw new NotFoundError('Share link');
 		const now = this.ctx.now();
 		if (link.expiresAt !== null && link.expiresAt < now) throw new CoreError('link_expired', 'This share link has expired', 410);
-		const allowed = parseJson<string[]>(link.allowedEmailsJson, []);
+		// Compare case-insensitively on both sides: links saved before addresses were normalised on
+		// create still hold the original casing.
+		const allowed = parseJson<string[]>(link.allowedEmailsJson, []).map(normaliseEmail);
 		if (allowed.length > 0) {
-			if (!request.email || !allowed.includes(request.email.toLowerCase()))
+			if (!request.email || !allowed.includes(normaliseEmail(request.email)))
 				throw new CoreError('email_not_allowed', 'This share link is restricted to specific email addresses', 403);
 		}
 		const visitorHash = hashVisitor(this.ctx.config.siteCookieSecret, request.ip, request.userAgent);

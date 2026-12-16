@@ -141,4 +141,14 @@ describe('site access tokens and share-link sessions', () => {
 		const dated = await core.access.createShareLink(principal, project, { expiresAt: explicit, neverExpires: true });
 		expect(dated.expiresAt).toBe(explicit);
 	});
+
+	test('an email allow list matches case-insensitively (bug #34)', async () => {
+		const project = core.projects.requireRow(principal, 'blog');
+		const link = await core.access.createShareLink(principal, project, { allowedEmails: ['Alice@Example.com'] });
+		const raw = new URL(link.url!).searchParams.get('_yoal_share')!;
+		const visitor = { ip: '9.9.9.9', userAgent: 'allow-list-test' };
+		expect(core.access.shareAccess(raw, { ...visitor, email: 'alice@example.com' }).token).toEqual(expect.any(String));
+		expect(core.access.shareAccess(raw, { ...visitor, email: 'ALICE@example.com' }).token).toEqual(expect.any(String));
+		expect(() => core.access.shareAccess(raw, { ...visitor, email: 'bob@example.com' })).toThrow(/restricted to specific email/);
+	});
 });
