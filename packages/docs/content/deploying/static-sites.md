@@ -156,7 +156,9 @@ yoal deployments my-site
 yoal promote my-site k3j9x2a7mq
 ```
 
-In the dashboard, open the project, go to **Deployments** and choose **Promote** on the row. You can only promote an active deployment.
+In the dashboard, open the project, go to **Deployments** and choose **Promote** on the row. You can only promote an active deployment. Any retained deployment can be promoted, including one older than what production serves now; that is a rollback in all but name, and the audit log records it as one (`rollback: true` with the deployment it moved from). A deployment that belongs to a named environment also has **Serve in <environment>** in its row menu.
+
+Before anything moves, the dashboard shows what changes: the deployment it moves to (short ID, commit message and date), the commit range with a compare link when the project builds from a forge, the runtime settings that differ (port, image, memory, health path and so on), and the names of the variables and secrets that are added, changed or removed. Values are never shown.
 
 To undo a promotion, roll back:
 
@@ -164,7 +166,7 @@ To undo a promotion, roll back:
 yoal rollback my-site
 ```
 
-Rollback moves production to the deployment that was live before the current one. It follows promotion history, not upload order, so deployments that were never promoted are skipped. Each further rollback steps back again. If there is no earlier production deployment, rollback fails and you promote a specific deployment instead.
+Rollback moves production to the deployment that was live before the current one. The dashboard's **Roll back** button names that deployment (for example **Roll back to k3j9x2a7mq**), and its dialog shows the same change summary as a promote. If production history changes while the dialog is open, the rollback is refused and you are asked to reload. It follows promotion history, not upload order, so deployments that were never promoted are skipped. Each further rollback steps back again. If there is no earlier production deployment, rollback fails and you promote a specific deployment instead.
 
 > [!NOTE]
 > Rolling back deletes nothing. The newer deployment remains, and you can promote it again at any time.

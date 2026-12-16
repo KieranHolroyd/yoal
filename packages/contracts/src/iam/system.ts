@@ -86,6 +86,13 @@ export const systemPrincipals = {
 		// `finalizeDeploy` only creates deployments.
 		permissions: ['deployment:create', 'project:update'],
 	},
+	'system:deploy-hook': {
+		name: 'system:deploy-hook',
+		description: "Runs a project's deploy hook (D383): queues a git build, or redeploys what an environment serves.",
+		// `BuildService.enqueue` checks `build:create`; `DeploymentService.redeploy` checks
+		// `deployment:create` and, through planning, nothing more.
+		permissions: ['project:read', 'build:create', 'deployment:create', 'deployment:read'],
+	},
 	'system:email-delivery': {
 		name: 'system:email-delivery',
 		description: 'Pauses sending on reputation limits and verifies sandbox recipients.',

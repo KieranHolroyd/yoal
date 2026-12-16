@@ -1,7 +1,10 @@
 <script lang="ts">
 	import DetailList from '#lib/components/yoal/DetailList.svelte';
 	import type { ProjectView } from '@yoal/core';
-	import type { NodeCapacityView, WorkloadSpec, WorkloadView } from '@yoal/contracts';
+	import type { HealthCheckResult, NodeCapacityView, WorkloadSpec, WorkloadView } from '@yoal/contracts';
+	import ActivityIcon from '@lucide/svelte/icons/activity';
+	import { runAction } from '#lib/actions.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import BoxesIcon from '@lucide/svelte/icons/boxes';
 	import CpuIcon from '@lucide/svelte/icons/cpu';
 	import LayersIcon from '@lucide/svelte/icons/layers';
@@ -28,6 +31,7 @@
 		workload,
 		capacity,
 		registryImages = [],
+		releasePhaseEnabled = false,
 		can
 	}: {
 		project: ProjectView;
@@ -36,11 +40,38 @@
 		capacity: NodeCapacityView[];
 		/** `<host>/<repo>:<lastTag>` suggestions from the platform registry. */
 		registryImages?: string[];
+		/** Readiness paths need the release phase (HA-PLAN H25). */
+		releasePhaseEnabled?: boolean;
 		can: {
 			manageWorkload: boolean;
 			viewCapacity: boolean;
+			testHealth?: boolean;
 		};
 	} = $props();
+
+	// D382: call the health path through the platform route and show status and latency.
+	let healthTesting = $state(false);
+	let healthResult = $state<HealthCheckResult | null>(null);
+
+	async function testHealth() {
+		healthTesting = true;
+		const result = await runAction('?/testHealth', {}, { apply: false, toast: false });
+		healthTesting = false;
+		if (result.type === 'success') healthResult = (result.data as { healthCheck: HealthCheckResult }).healthCheck;
+		else
+			healthResult = {
+				url: '',
+				path: spec?.readinessPath ?? spec?.healthPath ?? '/',
+				status: null,
+				ok: false,
+				latencyMs: 0,
+				message:
+					result.type === 'failure'
+						? String((result.data as { message?: unknown } | undefined)?.message ?? 'The check could not run.')
+						: 'The check could not run.',
+				checkedAt: new Date().toISOString()
+			};
+	}
 
 	let editOpen = $state(false);
 
@@ -51,6 +82,9 @@
 	let memoryMb = $state('256');
 	let cpus = $state('1');
 	let healthPath = $state('/');
+	let readinessPath = $state('');
+	let healthTimeoutSeconds = $state('');
+	let healthIntervalSeconds = $state('');
 	let socketActivation = $state(true);
 	let idleStopSeconds = $state('0');
 	let dataEnabled = $state(false);
@@ -100,6 +134,9 @@
 		memoryMb = String(spec?.memoryMb ?? 256);
 		cpus = String(spec?.cpus ?? 1);
 		healthPath = spec?.healthPath ?? '/';
+		readinessPath = spec?.readinessPath ?? '';
+		healthTimeoutSeconds = spec?.healthTimeoutSeconds !== undefined ? String(spec.healthTimeoutSeconds) : '';
+		healthIntervalSeconds = spec?.healthIntervalSeconds !== undefined ? String(spec.healthIntervalSeconds) : '';
 		socketActivation = spec?.socketActivation ?? true;
 		idleStopSeconds = String(spec?.idleStopSeconds ?? 0);
 		dataEnabled = Boolean(spec?.data);
@@ -305,7 +342,45 @@
 							<dt>Port</dt>
 							<dd class="font-mono text-sm">{spec.port}</dd>
 							<dt>Health check</dt>
-							<dd class="font-mono text-sm">{spec.healthPath}</dd>
+							<dd class="min-w-0 text-sm">
+								<p class="font-mono">{spec.healthPath}</p>
+								{#if spec.readinessPath}
+									<p class="text-xs text-muted-foreground">
+										ready on <span class="font-mono">{spec.readinessPath}</span>
+									</p>
+								{/if}
+								<p class="text-xs text-muted-foreground">
+									{spec.healthTimeoutSeconds !== undefined
+										? `${spec.healthTimeoutSeconds}s to come up`
+										: 'node default timeout'}
+									· {spec.healthIntervalSeconds !== undefined
+										? `probed every ${spec.healthIntervalSeconds}s`
+										: 'default interval'}
+								</p>
+								{#if can.testHealth && spec.ingress !== 'none'}
+									<div class="mt-2 flex flex-wrap items-center gap-2">
+										<Button variant="outline" size="sm" onclick={testHealth} disabled={healthTesting}>
+											{#if healthTesting}<Spinner />{:else}<ActivityIcon />{/if}
+											Test now
+										</Button>
+										{#if healthResult}
+											<span class="text-xs" role="status">
+												{#if healthResult.status !== null}
+													<Badge variant={healthResult.ok ? 'success' : 'destructive'} class="font-mono"
+														>{healthResult.status}</Badge
+													>
+												{:else}
+													<Badge variant="destructive">no answer</Badge>
+												{/if}
+												<span class="font-mono tabular-nums">{healthResult.latencyMs} ms</span>
+											</span>
+										{/if}
+									</div>
+									{#if healthResult?.message}
+										<p class="mt-1 text-xs break-words text-muted-foreground">{healthResult.message}</p>
+									{/if}
+								{/if}
+							</dd>
 							<dt>Memory</dt>
 							<dd class="font-mono text-sm">{spec.memoryMb} MB</dd>
 							<dt>CPU</dt>
@@ -413,6 +488,50 @@
 				<Field.Field>
 					<Field.Label for="workload-health">Health path</Field.Label>
 					<Input id="workload-health" name="healthPath" bind:value={healthPath} placeholder="/" />
+				</Field.Field>
+			</div>
+
+			<div class="grid gap-4 sm:grid-cols-3">
+				<Field.Field>
+					<Field.Label for="workload-readiness">Readiness path</Field.Label>
+					<Input
+						id="workload-readiness"
+						name="readinessPath"
+						bind:value={readinessPath}
+						placeholder={healthPath || '/'}
+						disabled={!releasePhaseEnabled && !spec?.readinessPath}
+					/>
+					<Field.Description>
+						{releasePhaseEnabled
+							? 'Gates traffic and deploys. Blank uses the health path.'
+							: 'Needs the release phase (YOAL_FEATURE_RELEASE_PHASE).'}
+					</Field.Description>
+				</Field.Field>
+				<Field.Field>
+					<Field.Label for="workload-health-timeout">Health timeout (s)</Field.Label>
+					<Input
+						id="workload-health-timeout"
+						name="healthTimeoutSeconds"
+						type="number"
+						min="1"
+						max="600"
+						bind:value={healthTimeoutSeconds}
+						placeholder="node default"
+					/>
+					<Field.Description>How long a new copy may take to answer. Blank uses the node setting.</Field.Description>
+				</Field.Field>
+				<Field.Field>
+					<Field.Label for="workload-health-interval">Check interval (s)</Field.Label>
+					<Input
+						id="workload-health-interval"
+						name="healthIntervalSeconds"
+						type="number"
+						min="1"
+						max="60"
+						bind:value={healthIntervalSeconds}
+						placeholder="0.5"
+					/>
+					<Field.Description>Time between start-up probes.</Field.Description>
 				</Field.Field>
 			</div>
 

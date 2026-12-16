@@ -1,5 +1,5 @@
 import { error, fail, redirect } from '@sveltejs/kit';
-import { CoreError, entriesFromZip, isFunctionTier } from '@yoal/core';
+import { CoreError, entriesFromZip, featureEnabled, isFunctionTier } from '@yoal/core';
 import {
 	accessModes,
 	appVolumeAttachSchema,
@@ -8,6 +8,8 @@ import {
 	appVolumeRestoreSchema,
 	appVolumeSnapshotCreateSchema,
 	databaseAttachSchema,
+	deployHookCreateSchema,
+	envOverridesSaveSchema,
 	hasPermission,
 	placementSpecSchema,
 	storageAttachSchema,
@@ -273,6 +275,15 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 					}, [])
 				: [];
 
+		// D380: the rollback dialog names its target (and what changes) before anyone confirms.
+		const rollbackTarget = row.productionDeploymentId
+			? safely(() => core.deployments.rollbackTarget(principal, row), null)
+			: null;
+		const rollbackPreview = rollbackTarget
+			? safely(() => core.deployments.changePreview(principal, row, rollbackTarget.id), null)
+			: null;
+		const canManageHooks = canAt('project:update') && canAt('deployment:create');
+
 		return {
 			project,
 			traffic,
@@ -280,6 +291,13 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 			trafficRanges,
 			trafficLinks,
 			deployments,
+			rollbackPreview,
+			/** Deploy hooks (D383); tokens are never in the list, only their last four characters. */
+			deployHooks: canManageHooks ? safely(() => core.deployRuntime.listHooks(principal, row), []) : [],
+			/** Variable scopes for the Variables tab's environment selector (D384). */
+			envScopes: row.runtime === 'static' ? [] : safely(() => core.environments.scopes(principal, row), []),
+			/** Readiness paths need the release phase (HA-PLAN H25). */
+			releasePhaseEnabled: featureEnabled(core.ctx.config, 'RELEASE_PHASE'),
 			shareLinks,
 			siteSessions,
 			environments,
@@ -361,7 +379,9 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 				readUserPools: canAt('userPool:read'),
 				attachUserPool:
 					canAt('userPool:update') && canAt('project:update'),
-				manageVolumes: appVolumesEnabled && canAt('project:update')
+				manageVolumes: appVolumesEnabled && canAt('project:update'),
+				manageHooks: canManageHooks,
+				testHealth: canAt('deployment:read')
 			}
 		};
 	} catch (caught) {
@@ -654,12 +674,108 @@ export const actions: Actions = {
 		}
 	},
 
-	rollback: async ({ locals, params }) => {
+	rollback: async ({ request, locals, params }) => {
 		const principal = locals.principal!;
+		const data = await request.formData();
+		// The dialog names the target it showed; refuse if history moved since (D380).
+		const expected = formString(data, 'expectedDeploymentId');
 		try {
 			const project = core.projects.requireRow(principal, params.slug);
+			if (expected) {
+				const target = core.deployments.rollbackTarget(principal, project);
+				if (target && target.id !== expected)
+					return fail(409, {
+						message: `Production history changed: rolling back would now go to ${target.shortId}. Reload and check before rolling back.`
+					});
+			}
 			const deployment = await core.deployments.rollback(principal, project);
 			return { success: `Rolled back to ${deployment.shortId}.` };
+		} catch (caught) {
+			return fail(failStatus(caught), toFormFailure(caught));
+		}
+	},
+
+	/** What promoting or rolling back to a deployment changes, for the confirm dialog (D380). */
+	changePreview: async ({ request, locals, params }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const id = formString(data, 'deploymentId');
+		if (!id) return fail(400, { message: 'Missing deployment id.' });
+		const environment = formOptionalString(data, 'environment');
+		try {
+			const project = core.projects.requireRow(principal, params.slug);
+			return {
+				changePreview: core.deployments.changePreview(principal, project, id, environment ?? undefined)
+			};
+		} catch (caught) {
+			return fail(failStatus(caught), toFormFailure(caught));
+		}
+	},
+
+	/** Call the health path through the platform route and report status and latency (D382). */
+	testHealth: async ({ request, locals, params }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const path = formOptionalString(data, 'path');
+		const environment = formOptionalString(data, 'environment');
+		try {
+			const project = core.projects.requireRow(principal, params.slug);
+			const healthCheck = await core.deployRuntime.testHealth(principal, project, {
+				...(path ? { path } : {}),
+				...(environment ? { environment } : {})
+			});
+			return { healthCheck };
+		} catch (caught) {
+			return fail(failStatus(caught), toFormFailure(caught));
+		}
+	},
+
+	// --- Deploy hooks (D383) ------------------------------------------------------
+
+	createDeployHook: async ({ request, locals, params }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const parsed = deployHookCreateSchema.safeParse({
+			name: formString(data, 'name'),
+			ref: formOptionalString(data, 'ref') ?? undefined
+		});
+		if (!parsed.success)
+			return fail(400, {
+				message: parsed.error.issues[0]?.message ?? 'Check the hook.',
+				fieldErrors: fieldErrorsFrom(parsed.error.issues)
+			});
+		try {
+			const project = core.projects.requireRow(principal, params.slug);
+			const hook = core.deployRuntime.createHook(principal, project, parsed.data);
+			return { success: `Deploy hook “${hook.name}” created. Copy its URL now; it is not shown again.`, deployHookSecret: hook };
+		} catch (caught) {
+			return fail(failStatus(caught), toFormFailure(caught));
+		}
+	},
+
+	rotateDeployHook: async ({ request, locals, params }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const id = formString(data, 'hookId');
+		if (!id) return fail(400, { message: 'Missing hook id.' });
+		try {
+			const project = core.projects.requireRow(principal, params.slug);
+			const hook = core.deployRuntime.rotateHook(principal, project, id);
+			return { success: `New URL for “${hook.name}”. The old one stopped working.`, deployHookSecret: hook };
+		} catch (caught) {
+			return fail(failStatus(caught), toFormFailure(caught));
+		}
+	},
+
+	revokeDeployHook: async ({ request, locals, params }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const id = formString(data, 'hookId');
+		if (!id) return fail(400, { message: 'Missing hook id.' });
+		try {
+			const project = core.projects.requireRow(principal, params.slug);
+			core.deployRuntime.revokeHook(principal, project, id);
+			return { success: 'Deploy hook revoked. Calls to its URL now fail.' };
 		} catch (caught) {
 			return fail(failStatus(caught), toFormFailure(caught));
 		}
@@ -1279,6 +1395,16 @@ export const actions: Actions = {
 			secrets: current?.secrets ?? [],
 			...(dataEnabled ? { data: { sizeMb: numberField(data, 'dataSizeMb', 256) } } : {})
 		};
+		// D381: optional per-app health settings; blank falls back to the node's setting.
+		const readinessPath = formString(data, 'readinessPath');
+		if (readinessPath) input.readinessPath = readinessPath;
+		const healthTimeout = formString(data, 'healthTimeoutSeconds');
+		if (healthTimeout) input.healthTimeoutSeconds = Number(healthTimeout);
+		const healthInterval = formString(data, 'healthIntervalSeconds');
+		if (healthInterval) input.healthIntervalSeconds = Number(healthInterval);
+		// Release-phase settings are not on this form; keep the ones the project already has.
+		for (const field of ['release', 'rollout', 'drainSeconds', 'stopTimeoutSeconds', 'placement'] as const)
+			if (current?.[field] !== undefined) input[field] = current[field];
 		if (project.runtime === 'process') {
 			if (command) input.command = commandArgs(command);
 			// Bun stays implicit (no field), so a Bun spec saves exactly as it did before engines (D125).
@@ -1366,6 +1492,35 @@ export const actions: Actions = {
 				success: workload
 					? 'Variables saved. The app restarts with them on the next reconcile.'
 					: 'Variables saved. They apply when the app is next deployed.'
+			};
+		} catch (caught) {
+			return fail(failStatus(caught), toFormFailure(caught));
+		}
+	},
+
+	/** Per-environment variable overrides (D384): one scope's overrides in one save. */
+	saveEnvOverrides: async ({ request, locals, params }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		let payload: unknown;
+		try {
+			payload = JSON.parse(formRawString(data, 'overrides'));
+		} catch {
+			return fail(400, { message: 'The overrides could not be read. Reload and try again.' });
+		}
+		const parsed = envOverridesSaveSchema.safeParse(payload);
+		if (!parsed.success)
+			return fail(400, {
+				message: parsed.error.issues[0]?.message ?? 'Check the overrides.',
+				fieldErrors: fieldErrorsFrom(parsed.error.issues)
+			});
+		try {
+			const project = core.projects.requireRow(principal, params.slug);
+			const result = await core.environments.setOverrides(principal, project, parsed.data);
+			return {
+				success: result.restarted
+					? 'Overrides saved. The running app was deployed to this environment, so it restarts with them on the next reconcile.'
+					: 'Overrides saved. They apply to the next deployment in this environment.'
 			};
 		} catch (caught) {
 			return fail(failStatus(caught), toFormFailure(caught));

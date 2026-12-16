@@ -99,6 +99,7 @@ export * from './log-query-suggest.ts';
 export * from './log-settings.ts';
 export * from './domain.ts';
 export * from './environment.ts';
+export * from './deploy-runtime.ts';
 export * from './url.ts';
 export * from './agent.ts';
 export * from './storage.ts';

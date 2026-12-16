@@ -2524,6 +2524,8 @@
 					"cpus": 1,
 					"port": 3000,
 					"healthPath": "/ready",
+					"healthTimeoutSeconds": 45,
+					"healthIntervalSeconds": 2,
 					"socketActivation": true,
 					"activationVersion": "98cb051158d10758396a3fd41bc1bfabb939e2ae23cb0bc2b4b4232b4219725c",
 					"env": {
@@ -3073,6 +3075,8 @@
 					"cpus": 1,
 					"port": 3000,
 					"healthPath": "/ready",
+					"healthTimeoutSeconds": 45,
+					"healthIntervalSeconds": 2,
 					"socketActivation": true,
 					"activationVersion": "98cb051158d10758396a3fd41bc1bfabb939e2ae23cb0bc2b4b4232b4219725c",
 					"env": {
@@ -3105,6 +3109,8 @@
 					"cpus": 1,
 					"port": 3000,
 					"healthPath": "/ready",
+					"healthTimeoutSeconds": 45,
+					"healthIntervalSeconds": 2,
 					"socketActivation": true,
 					"activationVersion": "98cb051158d10758396a3fd41bc1bfabb939e2ae23cb0bc2b4b4232b4219725c",
 					"env": {

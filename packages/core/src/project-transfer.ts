@@ -88,6 +88,8 @@ export const PROJECT_DROPPED_TABLES = [
 	'share_links',
 	'email_credentials',
 	'pipeline_project_links',
+	// A hook acts as the person who minted it, who may not belong to the target org (D383).
+	'deploy_hooks',
 ] as const;
 
 /** `project_id` tables that block the move while they hold a row for the project. */

@@ -178,6 +178,13 @@ export const workloadSpecSchema = z
 		cpus: z.number().positive().max(8).default(1),
 		/** Health/proxy check path; the agent waits for this before reporting the workload ready. */
 		healthPath: z.string().startsWith('/').max(512).default('/'),
+		/**
+		 * D381: how long a new copy may take to answer its health (or readiness) path before the
+		 * deploy fails. Absent = the node's `YOAL_WORKLOAD_HEALTH_TIMEOUT_MS` (30 s by default).
+		 */
+		healthTimeoutSeconds: z.number().int().min(1).max(600).optional(),
+		/** D381: seconds between those start-up probes. Absent = the agent's default (0.5 s). */
+		healthIntervalSeconds: z.number().int().min(1).max(60).optional(),
 		/** Process only: pass the listen socket with `LISTEN_FDS` (systemd socket activation). */
 		socketActivation: z.boolean().default(true),
 		/**
@@ -248,6 +255,12 @@ export const workloadSpecSchema = z
 				code: 'custom',
 				path: ['rollout', 'canary'],
 				message: 'A canary must be fewer copies than replicas, or there is nothing left to compare it with.',
+			});
+		if (spec.healthTimeoutSeconds !== undefined && spec.healthIntervalSeconds !== undefined && spec.healthIntervalSeconds > spec.healthTimeoutSeconds)
+			ctx.addIssue({
+				code: 'custom',
+				path: ['healthIntervalSeconds'],
+				message: 'The health check interval cannot be longer than its timeout.',
 			});
 		if (spec.readinessPath !== undefined && spec.ingress === 'none')
 			ctx.addIssue({ code: 'custom', path: ['readinessPath'], message: 'Workers take no traffic; a readiness path needs HTTP ingress.' });
@@ -654,6 +667,13 @@ export const workloadDesiredSchema = z.object({
 	 */
 	/** The readiness path the agent waits for before reporting the copy ready; absent = `healthPath`. */
 	readinessPath: z.string().startsWith('/').max(512).optional(),
+	/**
+	 * D381: per-app start-up health timeout and probe interval. Sent only when the spec sets them, so
+	 * other desired state is byte-for-byte unchanged; an agent that predates them strips the keys and
+	 * keeps its node-wide timeout.
+	 */
+	healthTimeoutSeconds: z.number().int().min(1).max(600).optional(),
+	healthIntervalSeconds: z.number().int().min(1).max(60).optional(),
 	/** Seconds the agent waits after this copy leaves desired state before stopping it; absent = 10. */
 	drainSeconds: z.number().int().min(0).max(600).optional(),
 	/** `TimeoutStopSec` for this copy's unit; absent = 30. */

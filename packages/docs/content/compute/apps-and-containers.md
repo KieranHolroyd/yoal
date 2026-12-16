@@ -193,6 +193,18 @@ Yoal accepts this only for a process app with HTTP ingress, socket activation on
 
 Yoal probes `healthPath` on the app. Until the path answers, the workload reports `starting`. When it answers, the workload reports `running`. A worker has no path to probe. It reports `running` while its unit is active.
 
+Each app can tune its start-up check. Set them under **Runtime → Configure**, or in the spec:
+
+| Field | What it does | When unset |
+|---|---|---|
+| `readinessPath` | The path that decides whether a new copy takes traffic. `healthPath` stays the liveness path. Needs the release phase (`YOAL_FEATURE_RELEASE_PHASE`). | `healthPath` |
+| `healthTimeoutSeconds` | How long a new copy may take to answer (1–600 s) before the deploy fails. | The node's `YOAL_WORKLOAD_HEALTH_TIMEOUT_MS` (30 s) |
+| `healthIntervalSeconds` | Seconds between those probes (1–60, no longer than the timeout). | 0.5 s |
+
+Changing these never restarts a running copy; they apply to the next start. A node whose agent predates them ignores them and keeps its node-wide timeout.
+
+**Test now**, next to the health check on the Runtime tab, requests the readiness path (or the health path) through the platform route, exactly as a visitor reaches the app, and shows the HTTP status and the latency. A 2xx or 3xx answer is healthy, the same rule the node uses. If the environment is protected (password, platform or Yoal Access), the platform answers with its sign-in instead of the app, and the result says so. Checks are limited to 10 a minute per project and wait at most 10 seconds.
+
 Workloads report one of these statuses: `pending`, `starting`, `running`, `failed` or `stopped`. A running workload that reports five or more restarts is marked `failed` with the message "Restart loop". The diagram shows the transitions:
 
 ```mermaid
@@ -232,6 +244,21 @@ Then reference it from the spec. The name is required and must be upper-snake-ca
 With `env` delivery, the app reads the value from `NAME`. With `file` delivery, the app reads the path in `NAME_FILE`. A reference resolves to the project's own secret first, then to the organisation's. It can also pin a `version`. A reference that names no secret, or a pinned version that does not exist, is refused when you save the spec.
 
 A name cannot be set both as a plain variable and by a secret. Yoal refuses the save, because one value would silently hide the other.
+
+### Per-environment variables
+
+The variables above are the **base**: production uses them as they are, and every [named environment](/deploying/domains-and-environments#named-environments) and every preview inherits them. To give an environment different values, choose it in the **Environment** selector at the top of the **Variables** tab. **Previews** covers deployments made without promoting them (`promote: false`, `yoal deploy --no-promote`).
+
+For each base variable an environment can:
+
+- **inherit** it (the default),
+- **override** it with a different plain value,
+- point it at a different **secret**, or pin another version of the same one, or
+- **unset** it, so the app starts without it.
+
+It can also add variables that only it has. Secret references follow the same rule as plain values: an override replaces whatever the base set under that name, plain or secret. Secrets are still referenced by name, so a value only one environment should get needs its own secret (for example `STAGING_API_KEY`), or a pinned version of a shared one. Yoal refuses to write a new value for an existing secret from an environment's overrides, because the new version would become the latest for production too.
+
+A deployment snapshots the variables of the environment it was created in, the base with that environment's overrides applied, and a rollback restores exactly that snapshot. Promoting a staging deployment into production therefore carries the staging variables with it; the promote dialog shows which variable names change, and marks a deployment created with another environment's variables. Saving an environment's overrides restarts the running app only when it was deployed to that environment. Functions take their variables from their bindings and have no per-environment overrides.
 
 ## Placement and capacity
 

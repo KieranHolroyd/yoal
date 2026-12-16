@@ -55,6 +55,7 @@ export class EnvironmentRouteState extends DesiredStatePart {
 					accessPolicyId: project.productionAccessPolicyId ?? null,
 					passwordHash: null,
 					deploymentId: project.productionDeploymentId,
+					envOverridesJson: null,
 					createdAt: project.createdAt,
 					updatedAt: project.updatedAt,
 				});

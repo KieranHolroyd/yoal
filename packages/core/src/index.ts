@@ -105,6 +105,7 @@ import { LogDrainService } from './log-drains.ts';
 import { ConfigExportService } from './config-export.ts';
 import { ConfigImportService } from './config-import/service.ts';
 import { EnvironmentService } from './environments.ts';
+import { DeployRuntimeService } from './deploy-runtime.ts';
 import { SourceService } from './source.ts';
 import { createOperationService, type OperationService } from './operations/index.ts';
 import { SchedulerService } from './scheduler.ts';
@@ -271,6 +272,7 @@ export * from './log-store/sqlite-sources.ts';
 export * from './log-store/sqlite-compiler.ts';
 export * from './log-store/sqlite-store.ts';
 export * from './environments.ts';
+export * from './deploy-runtime.ts';
 export * from './source.ts';
 export * from './notify.ts';
 export * from './web-push.ts';
@@ -379,6 +381,7 @@ export interface Core {
 	logRetention: LogRetentionService;
 	logArchive: LogArchiveService;
 	environments: EnvironmentService;
+	deployRuntime: DeployRuntimeService;
 	source: SourceService;
 	audit: AuditService;
 	operations: OperationService;
@@ -568,6 +571,7 @@ export function createCore(options: CoreOptions): Core {
 	ctx.nodes = new NodeService(ctx);
 	ctx.access = new AccessService(ctx);
 	ctx.environments = new EnvironmentService(ctx);
+	ctx.deployRuntime = new DeployRuntimeService(ctx);
 	ctx.secrets = new SecretService(ctx);
 	ctx.workloads = new WorkloadService(ctx);
 	ctx.databases = new DatabaseService(ctx);
@@ -750,6 +754,7 @@ export function createCore(options: CoreOptions): Core {
 		logRetention: ctx.logRetention,
 		logArchive: ctx.logArchive,
 		environments: ctx.environments,
+		deployRuntime: ctx.deployRuntime,
 		source,
 		audit: ctx.audit,
 		operations: ctx.operations,
