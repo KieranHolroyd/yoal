@@ -47,6 +47,7 @@ import { registerFleetTools } from './mcp/fleet';
 import { registerEmailTools } from './mcp/email';
 import { registerGuideResources } from './mcp/resources';
 import { registerSecretTools } from './mcp/secrets';
+import { registerDeployRuntimeTools } from './mcp/deploy-runtime';
 import { toolsetsFromRequest, type McpToolset } from './mcp/toolsets';
 
 /**
@@ -97,6 +98,7 @@ function buildServer(
 		['deploy', registerJobTools],
 		['deploy', registerCronTools],
 		['deploy', registerSecretTools],
+		['deploy', registerDeployRuntimeTools],
 		['data', registerVolumeTools],
 		['data', registerDatabaseTools],
 		['data', registerBackupTargetTools],

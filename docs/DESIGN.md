@@ -353,6 +353,7 @@ area. The design rules per area:
 | Projects & mass actions | CRUD plus `delete_projects` (≤25, one confirmation for the whole list), `restore_projects`, `get_operation` (D53; no purge or prune over MCP) |
 | Deploying, releases, environments | uploads, deployments, promote/rollback, named environments |
 | Project secrets (D350) | `list_secrets` (metadata), `set_secret` (write-only value, `secret:create`/`secret:update` as REST), `delete_secret` (every project version, confirmed); org-scope secrets stay off MCP |
+| Previews, hooks and variables (D354) | `list_pull_request_previews`, `get_preview_settings`, `set_preview_settings` (merge), `remove_pull_request_preview` (confirmed), `list_deploy_hooks`, `create_deploy_hook`/`rotate_deploy_hook` (URL once), `revoke_deploy_hook` (confirmed), `get_environment_variables`, `set_environment_variables` (references only), `test_health`, `preview_deployment_change` |
 | Workloads & functions | workload spec (replaced whole by `set_workload`) and node capacity; `invoke_function` / `run_function_cron` run as node tasks the target node leases (D124, the node-task row) |
 | Volumes | list, create, attach, detach |
 | Databases | lifecycle, logs, backups and backup targets, restore-to-new, credential rotation, named credentials (metadata only), attach/detach; no credential reveal over MCP |

@@ -143,11 +143,11 @@ Every tool belongs to exactly one toolset. Leave `toolsets` out, or pass `all`, 
 
 ## Annotations and confirmations
 
-Every tool carries the MCP hints `readOnlyHint`, `destructiveHint` and `idempotentHint`, so a client can approve reads automatically and ask before destructive calls. Thirty-three tools are marked destructive: the fifteen deletes, the four detaches, the four revokes (`revoke_share_link`, `revoke_site_session`, `revoke_database_credential`, `revoke_storage_key`), `remove_domain`, `remove_email_suppression`, `remove_email_address`, `unbind_role`, `sign_out_all_visitors`, `cancel_task`, `apply_stack`, `apply_k8s_config`, `set_workload` (it replaces the whole runtime spec, `env` and `secrets` included) and `deploy_to_environment` (a process or container project runs one workload, so a deploy to any environment switches the running app).
+Every tool carries the MCP hints `readOnlyHint`, `destructiveHint` and `idempotentHint`, so a client can approve reads automatically and ask before destructive calls. Thirty-six tools are marked destructive: the fifteen deletes, the four detaches, the five revokes (`revoke_share_link`, `revoke_site_session`, `revoke_database_credential`, `revoke_storage_key`, `revoke_deploy_hook`), `remove_domain`, `remove_pull_request_preview`, `remove_email_suppression`, `remove_email_address`, `unbind_role`, `sign_out_all_visitors`, `cancel_task`, `apply_stack`, `apply_k8s_config`, `set_workload` (it replaces the whole runtime spec, `env` and `secrets` included), `set_environment_variables` (it replaces one scope's overrides) and `deploy_to_environment` (a process or container project runs one workload, so a deploy to any environment switches the running app).
 
 Tool descriptions say whether an update merges or replaces. Most `update_*` tools merge: only the fields you pass change. `set_workload` replaces the whole spec, so read it with `get_workload` first, and list fields such as `allowCidrs`, bucket `lifecycle` and `cors`, event-rule `events` and dashboard `tags` and `variables` replace the whole list.
 
-Twenty-six tools ask a person to confirm before they act: the fifteen deletes (`delete_project`, `delete_projects`, `delete_environment`, `delete_job`, `delete_cron_schedule`, `delete_database`, `delete_database_replica`, `delete_storage`, `delete_k8s_cluster`, `delete_event_rule`, `delete_dashboard`, `delete_alert_rule`, `delete_slo`, `delete_log_drain`, `delete_secret`), plus `remove_domain`, `unbind_role`, `sign_out_all_visitors`, `revoke_database_credential`, `revoke_storage_key`, `remove_email_suppression`, `add_email_address`, `remove_email_address`, `send_email`, `apply_stack` and `apply_k8s_config` (a real apply, not a dry run). Each prompt names the exact target. The `apply_stack` prompt names the stack, counts what it creates and updates, and lists the first steps; the answer is bound to that exact plan. The `send_email` prompt shows the sender, recipients, subject and the start of the body, and warns that a sent message cannot be recalled.
+Twenty-eight tools ask a person to confirm before they act: the fifteen deletes (`delete_project`, `delete_projects`, `delete_environment`, `delete_job`, `delete_cron_schedule`, `delete_database`, `delete_database_replica`, `delete_storage`, `delete_k8s_cluster`, `delete_event_rule`, `delete_dashboard`, `delete_alert_rule`, `delete_slo`, `delete_log_drain`, `delete_secret`), plus `remove_domain`, `remove_pull_request_preview`, `revoke_deploy_hook`, `unbind_role`, `sign_out_all_visitors`, `revoke_database_credential`, `revoke_storage_key`, `remove_email_suppression`, `add_email_address`, `remove_email_address`, `send_email`, `apply_stack` and `apply_k8s_config` (a real apply, not a dry run). Each prompt names the exact target. The `apply_stack` prompt names the stack, counts what it creates and updates, and lists the first steps; the answer is bound to that exact plan. The `send_email` prompt shows the sender, recipients, subject and the start of the body, and warns that a sent message cannot be recalled.
 
 How the prompt reaches you depends on the client:
 
@@ -212,7 +212,7 @@ You don't need to name tools. Ask in plain language and the agent picks them. Th
 
 ## Tool catalogue
 
-There are 267 tools. The permission column lists every scope a call checks, and a note in parentheses says when a second one applies. Tools that ask you to confirm are marked as such. Some tools appear only while their feature is on: AI, Email, Jobs, Cron, point-in-time recovery, Blueprints, the container console and Kubernetes are on by default, and SLOs are off by default (see [configuration](/self-hosting/configuration)).
+There are 279 tools. The permission column lists every scope a call checks, and a note in parentheses says when a second one applies. Tools that ask you to confirm are marked as such. Some tools appear only while their feature is on: AI, Email, Jobs, Cron, point-in-time recovery, Blueprints, the container console and Kubernetes are on by default, and SLOs are off by default (see [configuration](/self-hosting/configuration)).
 
 ### Documentation
 
@@ -313,6 +313,25 @@ Secret values are write-only. No tool returns one, and the audit log records `se
 | `list_secrets` | List the secrets a project's app can use, its own and the organisation's: name, scope, latest version, how many versions are live, which project secret shadows an organisation one, and whether the workload references it. Never values | `secret:read-metadata`, `project:read` |
 | `set_secret` | Store a value for a project secret. A new name creates it; an existing one gets a new version that replaces the value in use, and apps that reference it restart. The app reads it once its spec references the name (`set_workload`) | `project:read`, plus `secret:create` for a new name or `secret:update` for an existing one |
 | `delete_secret` | Delete every live version of a project secret. Apps that reference it restart without it, or with an organisation secret of the same name. Asks to confirm | `secret:delete`, `project:read` |
+
+### Pull request previews, deploy hooks and environment variables
+
+These call the same services as the project's Pull requests, Source and Variables tabs (D354). A deploy hook's URL is in the answer of `create_deploy_hook` and `rotate_deploy_hook` once and never again. Environment overrides take secret references only; store a value with `set_secret` first.
+
+| Tool | What it does | Permission |
+|---|---|---|
+| `list_pull_request_previews` | List a project's pull request previews: number, title, state, preview URL, head commit and branch databases. Closed ones stay as history | `project:read` |
+| `get_preview_settings` | Read the "Preview pull requests" settings: on or off, watch paths, bots, forks, branch databases and idle stop | `project:read` |
+| `set_preview_settings` | Change the preview settings. Only the fields passed change | `project:update` |
+| `remove_pull_request_preview` | Tear down one preview now, branch databases included. The next push builds it again. Asks to confirm | `project:update` |
+| `list_deploy_hooks` | List a project's live deploy hooks: name, ref, the token's last four characters, and when each was created, rotated and last called | `project:read` |
+| `create_deploy_hook` | Create a deploy hook URL that builds (git projects) or redeploys the project when called. The URL is shown once | `project:update`, `deployment:create` |
+| `rotate_deploy_hook` | Give a hook a new token; the old URL stops working. The new URL is shown once | `project:update`, `deployment:create` |
+| `revoke_deploy_hook` | Revoke a hook; its URL answers 404 from then on. Asks to confirm | `project:update`, `deployment:create` |
+| `get_environment_variables` | List a process or container project's variable scopes (production, previews, each environment) with each scope's overrides. Never secret values | `project:read` |
+| `set_environment_variables` | Replace one scope's overrides (`preview` or `env:<slug>`): plain values, secret references and names to unset. A running app in that scope restarts | `project:update` |
+| `test_health` | Call an app's health path through its public route and report the status and latency. At most 10 a minute per project | `deployment:read` |
+| `preview_deployment_change` | Before a promote or rollback: the commit range, runtime settings and variable names that would change. Never values | `deployment:read` |
 
 ### Functions
 
