@@ -417,8 +417,10 @@ function etagMatches(header, responseETag) {
 	const responseTag = parseETag(responseETag);
 	if (responseTag === undefined) return false;
 	if (header.trim() === '*') return true;
-	for (const candidate of header.split(',')) {
-		if (parseETag(candidate) === responseTag) return true;
+	// Entity-tags are quoted and etagc excludes DQUOTE but allows a comma, so scan for quoted
+	// tokens rather than splitting the list on commas.
+	for (const match of header.matchAll(/(?:W\/)?"[^"]*"/g)) {
+		if (parseETag(match[0]) === responseTag) return true;
 	}
 	return false;
 }
