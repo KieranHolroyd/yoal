@@ -4,15 +4,95 @@ Base URL: `https://<platformOrigin>/api/v1`. "Platform admin" means a `platform-
 platform scope (seeded from the Better Auth admin-plugin `user.role = admin`, D187), never an org
 owner/admin. Authentication is either the Better Auth session cookie (dashboard) or
 `Authorization: Bearer yoal_…` (API key, CLI). Every mutation also sends `Origin: <platformOrigin>`
-(CSRF policy). Errors are JSON:
-
-```json
-{ "error": "conflict", "message": "\"blog\" is already taken.", "suggestions": ["blog-app"] }
-```
+(CSRF policy). Errors share one envelope (§Errors), long lists page with a cursor (§Pagination),
+and the core routes are described by an OpenAPI 3.1 document (§OpenAPI).
 
 App-error ingest is the one public, unversioned API (docs/APP-ERRORS.md): Sentry SDKs post to
 `https://<platformOrigin>/ingest/api/<numeric-dsn-id>/{envelope,store}/`, authenticated by the
 project's public DSN key (`X-Sentry-Auth` or `?sentry_key=`), never a session cookie.
+
+## Errors
+
+Every `/api/v1` error is JSON in one envelope (D340), defined as `apiErrorSchema` in
+`packages/contracts/src/api-error.ts`:
+
+```json
+{ "error": "conflict", "message": "\"blog\" is already taken.", "suggestions": ["blog-app"], "requestId": "req_5f0c…" }
+```
+
+- `error` (always): a stable string code. `internal` is the only code for an unexpected failure;
+  the OAuth spelling `server_error` is folded into it. Common codes: `bad_request`, `invalid_json`,
+  `invalid_cursor`, `unauthorized`, `forbidden`, `step_up_required`, `not_found`,
+  `method_not_allowed`, `conflict`, `quota_exceeded`, `validation`, `rate_limited`, `internal`.
+- `message` (always): one sentence for a person. A `validation` message summarises the first three
+  issues (`Invalid request: name: Too short; …`).
+- `issues` (422 `validation`): `[{ path, message }]`, one per field.
+- `requestId`: the request's id, also sent as the `x-request-id` header on **every** response. A
+  caller's own `x-request-id` (8–128 of `[A-Za-z0-9._:-]`) is kept, otherwise it is `req_<24 hex>`.
+  It is recorded on Errors → Server errors events as `context.requestId`.
+- `errorId` (unexpected 5xx): the Errors → Server errors issue, kept for existing clients.
+- `details`: optional structured detail. Route-specific fields that clients already read
+  (`permission`, `level`, `suggestions`, `path`, `task`) stay at the top level.
+
+Routes build errors with `apiError` / `errorResponse` / `methodNotAllowed` / `notFound` /
+`validationError` (`#lib/server/api.js`). `hooks.server.ts` normalises any other error answer on
+`/api/v1` (a hook's 401/403, SvelteKit `error()`, a plain-text CSRF refusal, an empty 404) into the
+same envelope with `normalizeApiError`, so a client never has to special-case a shape. Other
+`/api/*` prefixes keep their protocol's own errors (S3 XML on `/api/objects`, OCI on the registry,
+OAuth on `/api/iam/token`).
+
+## Pagination
+
+Lists that can grow page with an opaque cursor (D341; `packages/contracts/src/pagination.ts`).
+Pass `?limit=` and read `nextCursor`; send it back as `?cursor=` for the next (older) page.
+`nextCursor` is null on the last page. The list keeps its existing key (`deployments`, `builds`,
+`runs`, `entries`, `items`), so adding `nextCursor` broke no client. A cursor is a base64url
+keyset position (`(createdAt, id)`, `(created_at, rowid)`, a log `seq`) scoped to its list: a page
+is stable while new rows arrive, and a cursor from another list, or a malformed one, is a 400
+`invalid_cursor`.
+
+| Route | Limit (default / max) | Notes |
+|---|---|---|
+| `GET /projects/:slug/deployments` | 50 / 200 | `{ deployments, nextCursor }` |
+| `GET /projects/:slug/builds` | 50 / 200 | `{ builds, nextCursor }` |
+| `GET /projects/:slug/logs` | 200 / 2,000 | first page newest; `nextCursor` reads older, or newer after `?after=`. `after` and the tail `cursor` number are unchanged |
+| `GET /logs/search` | 200 / 1,000 | `nextCursor` = `cursor.older` for `order=desc`, `cursor.newer` for `asc` |
+| `GET /cron/:name/runs` | 50 / 200 | `{ runs, nextCursor }` |
+| `GET /projects/:slug/jobs/runs`, `/projects/:slug/jobs/:name/runs` | 50 / 200 | `{ runs, nextCursor }` |
+| `GET /audit` | 50 / 200 | `{ entries, nextCursor }` (its cursor predates D341 and keeps its own encoding) |
+| `GET /ha/timeline` | 100 / 500 | `{ generatedAt, items, nextCursor }` |
+| `GET /nodes/rollouts` | 20 / 100 | `{ active, rollouts, nextCursor }` |
+
+Core services expose the same pages (`deployments.page`, `builds.page`, `cron.runsPage`,
+`jobs.runsPage`, `nodeRollouts.page`, `slos.timeline`); the older `list`/`runs` methods return the
+first page's items.
+
+## OpenAPI
+
+`GET /api/openapi.json` (public, cached 5 minutes) serves an OpenAPI 3.1 document generated from the
+route registry in `packages/contracts/src/api-routes.ts` (D342). Each registry entry names the
+method, path (`{param}` named after the SvelteKit route directory), tag, summary, permission
+(`x-yoal-permission`; `platform-admin` or null for any caller), path/query/body Zod schemas, the
+response schema, the success status, `paginated` and extra error codes. `generateOpenApiDocument()`
+(`openapi.ts`) converts the Zod schemas with Zod 4's own `z.toJSONSchema` (request bodies as input
+types, responses as output types with open objects), puts the resource views (`Project`,
+`Deployment`, `Build`, `Environment`, `Domain`, `Secret`, `Database`, `Storage`, `CronSchedule`,
+`CronRun`, `JobRun`, `LogEvent`, `ApiError`) under `components.schemas`, and adds every operation's
+error responses (`401`, `403` with a permission, `422` with a body, `400 invalid_cursor` when
+paginated, `500`, plus its own codes) with the `x-request-id` header.
+
+It covers projects, deployments, builds, environments, domains, secrets, databases, storage, cron,
+jobs, logs, audit and the HA timeline; the table below stays the full reference. The snapshot is
+committed at `docs/openapi.json`:
+
+- `packages/contracts/src/openapi.test.ts` fails when the generated document differs from the
+  snapshot; `bun run openapi:snapshot` rewrites it after an intended change.
+- The view schemas are type-checked against the service views (`BuildView`, `DatabaseView`, …, and
+  core's `ProjectView`, `DeploymentView`, `SecretView`): a renamed or retyped field fails `tsc`.
+- `apps/control-plane/src/lib/server/openapi-routes.test.ts` checks that every registry path has a
+  route file exporting the method, or a branch in the `[...path]` catch-all.
+
+## Routes
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
@@ -47,7 +127,7 @@ project's public DSN key (`X-Sentry-Auth` or `?sentry_key=`), never a session co
 | GET | `/export` | each section's own read permission | `{ export }`: the org's configuration (docs/OPERATIONS.md §13), secrets by name only; `?project=<slug>` (repeatable or comma-separated) limits projects; unreadable sections are listed in `skipped`; audited as `config.export` |
 | POST | `/projects/:slug/access` | `project:update` | `{ scope: production\|previews, mode: public\|password\|platform\|access, password?, policyId? }`; each scope has its own password. `password` is required to switch a scope to `password` and may be omitted to keep the current one; leaving password mode clears only that scope's. `policyId` is required for `access` (Yoal Access) |
 | POST | `/projects/:slug/deploy` | `deployment:create` | inline files (`deploy_files`); the URL slug is the target (`project` in the body is optional and must match); `environment` selects a named environment. Process/container projects run one workload, so only the latest deployment is active |
-| GET | `/projects/:slug/deployments` | `deployment:read` | |
+| GET | `/projects/:slug/deployments` | `deployment:read` | `?limit&cursor` → `{ deployments, nextCursor }` (§Pagination) |
 | GET | `/projects/:slug/deployments/:id` | `deployment:read` | id or short id |
 | DELETE | `/projects/:slug/deployments/:id` | `deployment:delete` | |
 | POST | `/projects/:slug/deployments/:id/pin` | `deployment:promote` | `{ pinned }` |
@@ -59,7 +139,7 @@ project's public DSN key (`X-Sentry-Auth` or `?sentry_key=`), never a session co
 | GET | `/projects/:slug/sessions` | `shareLink:read` | live share-link sessions, newest first, max 500: `{ sessions: [{ id, kind: share, shareLinkId, note, host, email, startedAt, expiresAt }] }`. Password and platform sessions are stateless and not listed |
 | DELETE | `/projects/:slug/sessions` | `project:update` | sign out everyone: bumps the project's session epoch (rotates its site key), ending password, platform and share sessions on every scope → `{ ok, epoch, signedOutAt, shareSessions }`. Share links keep working |
 | DELETE | `/projects/:slug/sessions/:id` | `shareLink:revoke` | end one share-link session (`red_…`) → `{ ok, sessionId }` |
-| GET | `/projects/:slug/logs` | `logs:read` | `?after&limit&source&buildId&deploymentId&level&q`; ordered events plus a `cursor` for tailing |
+| GET | `/projects/:slug/logs` | `logs:read` | `?after&limit&cursor&source&buildId&deploymentId&level&q`; ordered events plus a `cursor` (number) for tailing and an opaque `nextCursor` (§Pagination) |
 | GET | `/projects/:slug/errors` | `project:read` | App errors (docs/APP-ERRORS.md): `?status=unresolved\|resolved\|ignored\|all&level=&environment=&release=&range=24h\|7d\|30d\|all&sort=last_seen\|first_seen\|events&q=&before=&offset=&limit=` |
 | PATCH | `/projects/:slug/errors` | `project:update` | `{ ids, status }` bulk resolve/ignore/reopen |
 | GET/DELETE | `/projects/:slug/errors/:id` | read / `project:update` | one issue with its events, hourly/daily counts; delete removes its events and counts |
@@ -81,7 +161,7 @@ project's public DSN key (`X-Sentry-Auth` or `?sentry_key=`), never a session co
 | POST | `/nodes/:id/drain` \| `/resume` | platform admin **session** | cordons the node (or uncordons it); audited as `node.drain` / `node.resume`. The failover controller then moves app copies and database replicas off it and switches primaries over (D271) |
 | GET | `/nodes/:id/drain` | platform admin | `NodeDrainReport`: `{ nodeId, draining, clear, items: [{ kind, name, state: "moving"\|"waiting"\|"blocked", detail }] }`, what is still on the node and what the drain is doing about each |
 | POST | `/nodes/:id/update` | platform admin **session** | asks one node to install the control plane's signed release (D99). 409 when it already runs it or its agent predates dashboard updates |
-| GET | `/nodes/rollouts` | platform admin | `{ active, rollouts }`: the running or paused fleet update and the newest rollouts (`?limit`, default 20) as `NodeRolloutView` (CLUSTERING §3.11, D217) |
+| GET | `/nodes/rollouts` | platform admin | `{ active, rollouts }`: the running or paused fleet update and the newest rollouts (`?limit`, default 20; `?cursor` → `nextCursor`) as `NodeRolloutView` (CLUSTERING §3.11, D217) |
 | POST | `/nodes/rollouts/plan` | platform admin | body as below; previews the waves (`NodeRolloutPlanView`: waves with each node's groups, skipped nodes with reasons, nodes already current, warnings). Changes nothing |
 | POST | `/nodes/rollouts` | platform admin **session** | starts a fleet update to the control plane's version. Body `{ strategy?: "availability"\|"rolling"\|"parallel", batchSize?, canary?, drain?, soakSeconds?, maxFailures?, nodeIds? }`; defaults from `updates` in the cluster configuration. 201 with the view; 409 when a rollout is already active or no node can be updated |
 | GET | `/nodes/rollouts/:id` | platform admin | one `NodeRolloutView`; `flowId` is also readable at `/operations/flw_…` with its step log |
@@ -210,7 +290,7 @@ project's public DSN key (`X-Sentry-Auth` or `?sentry_key=`), never a session co
 | GET/PATCH/DELETE | `/projects/:slug/volumes/:name` | `project:read` / `project:update` | get, grow/rename, or soft-delete (refused while attached; data kept 7 days) |
 | POST/DELETE | `/projects/:slug/volumes/:name/attach` | `project:update` | `{ workload, environment?, mountPath, readOnly? }` / `{ workload, environment? }`; a second read-write mount on a single-writer volume is a 409 |
 | GET/PUT/DELETE | `/projects/:slug/git` | `build:read` / `build:create` | git source, branch, build/output dirs, webhook secret |
-| GET/POST | `/projects/:slug/builds` | `build:read` / `build:create` | build history or enqueue `{ ref?, promote? }` |
+| GET/POST | `/projects/:slug/builds` | `build:read` / `build:create` | build history (`?limit&cursor&log=full` → `{ builds, nextCursor }`) or enqueue `{ ref?, promote? }` |
 | GET | `/projects/:slug/builds/:id` | `build:read` | build status + full log |
 | POST | `/projects/:slug/builds/:id/cancel` | `build:cancel` | |
 | GET | `/domains` | `domain:read` | `?project=<slug>` to scope |
@@ -465,7 +545,7 @@ is kept with its status and result. Feature flag `YOAL_FEATURE_CRON` (default on
 | POST | `/cron/:name/test` | `cron:update` + the target's permission | now, not counted towards quotas, failures or auto-pause → `202 { run }` |
 | POST | `/cron/:name/pause`, `/resume` | `cron:update` | → `{ schedule }`; resuming clears the failure count |
 | POST | `/cron/:name/rotate-secret` | `cron:update` | a signing `http` schedule only → `{ schedule }` with the new `signingSecret` |
-| GET | `/cron/:name/runs` | `cron:read` | `?limit` (≤ 200) `&status`, newest first → `{ runs: CronRunView[] }` |
+| GET | `/cron/:name/runs` | `cron:read` | `?limit` (≤ 200) `&status&cursor`, newest first → `{ runs: CronRunView[], nextCursor }` |
 | GET | `/cron/runs/:id` | `cron:read` | `?wait=<s≤25>` holds until the run finishes → `{ run }` |
 | POST | `/cron/runs/:id/cancel` | `cron:update` | queued: cancelled at once; HTTP in flight: aborted; a node call finishes and is ignored → `{ run }` |
 | POST | `/cron/preview` | any member | `{ schedule, timezone?, count? (≤ 20) }` → `{ preview: { kind, times, local, intervalSeconds } }` |
@@ -667,7 +747,7 @@ ClickHouse) cannot answer is a 422 `needs_clickhouse`.
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| GET/POST | `/logs/search` | `logs:read` | Plus `limit` (≤ 1,000, default 200), `cursor`, `order` (`desc` default, `asc`), `archive` (`1`/`true`: also read archived days after the estimate) → `LogSearchResult` `{ records, cursor: { older, newer }, engine, warnings, elapsedMs, tailCursor? }`. A query with pipe stages is a 422 `pipes_need_table`. `tailCursor` (first page only) is the hot-tail position before the read, to start `/logs/stream` from |
+| GET/POST | `/logs/search` | `logs:read` | Plus `limit` (≤ 1,000, default 200), `cursor`, `order` (`desc` default, `asc`), `archive` (`1`/`true`: also read archived days after the estimate) → `LogSearchResult` `{ records, cursor: { older, newer }, nextCursor, engine, warnings, elapsedMs, tailCursor? }` (`nextCursor` follows `order`, §Pagination). A query with pipe stages is a 422 `pipes_need_table`. `tailCursor` (first page only) is the hot-tail position before the read, to start `/logs/stream` from |
 | GET/POST | `/logs/table` | `logs:read` + `logs:query` | Pipe-stage queries (`\| stats`, `\| patterns`, `\| dedup`, `\| fields`) → `LogTableResult` `{ columns, rows, sampleIds?, sparklines?, engine, warnings }`. A query without pipes is a 422 `pipes_required`. Lite mode answers `\| stats count() by bin(…)`, `\| sort` and `\| limit` only |
 | GET/POST | `/logs/histogram` | `logs:read` | Plus `buckets` (10–500, default 60) → counts per bucket by severity, plus deploy and alert `markers` |
 | GET/POST | `/logs/fields` | `logs:read` | Plus `field` (repeated) and `topValues` (1–50) → facet summaries: top values and shares per field; ClickHouse also discovers the top 30 attribute keys, with sparklines. Lite mode covers the built-in fields only |
@@ -700,7 +780,7 @@ authenticated by the prober token instead of a session/API key.
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | GET | `/api/v1/ha/status` | platform operator | The failover document plus `haTargets` (declared vs effective level) |
-| GET | `/api/v1/ha/timeline?limit=` | platform read | Failovers, switchovers and drills newest first, with TTF and lost commits |
+| GET | `/api/v1/ha/timeline?limit=&cursor=` | platform read | Failovers, switchovers and drills newest first, with TTF and lost commits; `nextCursor` pages older |
 | GET | `/api/v1/ha/observability` | platform read | Every project's declared target, effective level, gap and blockers |
 | GET | `/api/v1/projects/:slug/ha-target` | `project:read` | One project's declaration and effective level |
 | PUT | `/api/v1/projects/:slug/ha-target` | `project:update` | `{ target: 'L0'..'L3' \| null }`; audited as `ha.target` on `project` |

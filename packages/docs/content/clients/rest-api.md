@@ -26,7 +26,7 @@ A key can only do what its scopes allow. If a key lacks the permission an endpoi
 Requests from a signed-in browser can use the dashboard session cookie instead. Either way, mutations must pass the origin check described next.
 
 > [!NOTE]
-> Every request that changes state (`POST`, `PUT`, `PATCH`, `DELETE`) must carry an `Origin` header that matches your platform origin, or a `Sec-Fetch-Site: same-origin` header. Command-line tools such as `curl` send neither by default, so add `-H "Origin: https://control.example.com"` to every write. A request without them is refused with `403` and a plain-text body, before authentication is checked.
+> Every request that changes state (`POST`, `PUT`, `PATCH`, `DELETE`) must carry an `Origin` header that matches your platform origin, or a `Sec-Fetch-Site: same-origin` header. Command-line tools such as `curl` send neither by default, so add `-H "Origin: https://control.example.com"` to every write. A request without them is refused with `403` (`error: "forbidden"`), before authentication is checked.
 
 Each API key may make 100,000 requests in any 24-hour period.
 
@@ -45,17 +45,34 @@ Status codes follow a simple pattern. Reads and most actions return `200`. Creat
 
 ## Errors
 
-Every JSON error has an `error` code and usually a `message`:
+Every error from `/api/v1` is JSON with the same shape. `error` is a stable code to branch on, `message` is a sentence for a person, and `requestId` identifies the request:
 
 ```json
-{ "error": "conflict", "message": "\"blog\" is already taken.", "suggestions": ["blog-app"] }
+{
+  "error": "conflict",
+  "message": "\"blog\" is already taken.",
+  "suggestions": ["blog-app"],
+  "requestId": "req_5f0c2a9e41d7b3c86a0e1f42"
+}
 ```
+
+`error` and `message` are always present. Some errors add more fields:
+
+- `issues` on a `422` lists each invalid field as a `path` and a `message`. The `message` repeats the first few.
+- `permission` on a `403` names the permission you lack.
+- `suggestions` on a `409` offers free names.
+- `errorId` on a `500` is the issue a platform admin can open in **Errors → Server errors**.
+- `details` carries anything else an endpoint wants to explain.
+
+Every response, success or error, also has an `x-request-id` header with the same id. Quote it when you report a problem. If you send your own `x-request-id` (8–128 letters, digits, `.`, `_`, `:` or `-`), Yoal uses it, so you can follow one request through your logs and Yoal's.
 
 | Status | `error` | Meaning |
 |---|---|---|
 | 400 | `invalid_json` | The request body is not valid JSON. |
+| 400 | `invalid_cursor` | The `cursor` is not one this list gave you. Start again without it. |
 | 401 | `unauthorized` | The key or session is missing, invalid or revoked. |
 | 403 | `forbidden` | The key or user lacks the permission. The body has a `permission` field. |
+| 403 | `step_up_required` | Verify again before using this permission. The body has `permission` and `level`. |
 | 404 | `not_found` | The resource does not exist, or you cannot see it. |
 | 405 | `method_not_allowed` | The path exists but not for this method. |
 | 409 | `conflict` or `quota_exceeded` | The request clashes with current state, or would exceed a quota. |
@@ -77,10 +94,27 @@ Node tasks return `200` when they succeed, `202` while they are still running (p
 
 ## Pagination and limits
 
-There is no single pagination scheme. Each list endpoint takes its own parameters:
+Lists that can grow long page with a cursor. Pass `limit` for the page size and read `nextCursor` from the answer. To get the next page, send the same request with `cursor` set to that value. When `nextCursor` is `null`, you have the last page. The list itself keeps its usual key, such as `deployments` or `runs`.
 
-- Deployments take `limit` (default 50).
-- Logs take `after` and `limit`, and return a `cursor` for tailing.
+```sh
+curl -sS "$YOAL_ORIGIN/api/v1/projects/my-site/deployments?limit=20" -H "Authorization: Bearer $YOAL_TOKEN"
+# { "deployments": [ … ], "nextCursor": "eyJ2IjoxLCJzIjoiZGVwbG95bWVudHMi…" }
+curl -sS "$YOAL_ORIGIN/api/v1/projects/my-site/deployments?limit=20&cursor=eyJ2IjoxLCJzIjoiZGVwbG95bWVudHMi…" \
+  -H "Authorization: Bearer $YOAL_TOKEN"
+```
+
+Cursors are opaque, so do not build or edit them. Pages run newest first and stay stable while new items arrive: an item created after your first page does not push older items onto the next one. A cursor from one list does not work on another.
+
+These lists take `limit` and `cursor` and return `nextCursor`:
+
+- `/projects/{slug}/deployments` and `/projects/{slug}/builds` (`limit` up to 200, default 50).
+- `/projects/{slug}/logs`. The first page is the newest; `nextCursor` reads older. With `after`, the page reads forward and `nextCursor` continues forward. `after` and `cursor` (for tailing) still work as before.
+- `/logs/search`. `nextCursor` follows `order`: older for `desc`, newer for `asc`.
+- `/cron/{name}/runs`, `/projects/{slug}/jobs/runs` and `/projects/{slug}/jobs/{name}/runs` (up to 200).
+- `/audit` (up to 200), `/ha/timeline` (up to 500) and `/nodes/rollouts` (up to 100).
+
+Other lists still take their own parameters:
+
 - Email messages take `limit` (up to 200) and `before`, an ISO timestamp.
 - Email suppressions take `limit` (up to 1,000).
 - Object listings take `prefix`, `delimiter=/` for folders, and a `token` from the previous page's `nextToken`.
@@ -93,6 +127,16 @@ Some size limits apply to uploads and writes:
 - An upload session expires after one hour. Finalise it once; a second finalise returns `422`.
 - An inline deploy (`POST /projects/{slug}/deploy`) may carry up to 20,000 files.
 - A direct object `PUT` through the API is limited to 100 MiB by default (`YOAL_STORAGE_OBJECT_MAX_BYTES`). Use a presigned upload or the CLI for larger files.
+
+## OpenAPI document
+
+`GET /api/openapi.json` returns an OpenAPI 3.1 document for the main resources: projects, deployments, builds, environments, domains, secrets, databases, storage, cron, jobs, logs and audit. It needs no sign-in. Each operation names the permission it needs in `x-yoal-permission`, and every error response uses the `ApiError` schema above. Load it into an API client, or generate a typed client from it:
+
+```sh
+curl -sS "$YOAL_ORIGIN/api/openapi.json" -o yoal-openapi.json
+```
+
+The document covers the routes most scripts use. The tables below list every endpoint.
 
 ## Examples
 
@@ -206,7 +250,7 @@ Each table has one row per path. Where a path takes several methods, they share 
 | POST | `/projects/{slug}/restore` | Restore a project from the trash. |
 | POST | `/projects/{slug}/access` | Set who can reach production or previews: public, password or platform. Each scope has its own password; omit `password` to keep the current one. |
 | POST | `/projects/{slug}/move` | Move a process or container app to another node. |
-| GET | `/projects/{slug}/logs` | Runtime and build log events, filtered by `source`, `level`, `q` and `after`. |
+| GET | `/projects/{slug}/logs` | Runtime and build log events, filtered by `source`, `level`, `q` and `after`. Pages with `limit`, `cursor` and `nextCursor`. |
 | GET, PUT, DELETE | `/projects/{slug}/workload` | Read, set or remove the runtime spec for a process or container project. |
 | GET | `/projects/{slug}/container/targets` · `/container/inspect` | Container console: the replicas and their nodes; live state, resources, mounts and processes (`container:inspect`). Every console call takes `?replica=`. |
 | GET | `/projects/{slug}/container/files?path=` · `/files/preview` · `/files/download` | List a directory, preview a text file (≤ 1 MiB) or download any file from the running container (`container:files`). |
@@ -222,7 +266,7 @@ Each table has one row per path. Where a path takes several methods, they share 
 | PATCH, DELETE | `/projects/{slug}/environments/{env}` | Update or remove an environment. Production cannot be removed. |
 | POST | `/projects/{slug}/environments/{env}/promote` | Point an environment at a deployment. |
 | GET, PUT, POST, DELETE | `/projects/{slug}/git` | Read, set or update, or remove the project's git source. |
-| GET, POST | `/projects/{slug}/builds` | List git builds, or queue one. |
+| GET, POST | `/projects/{slug}/builds` | List git builds, newest first, with `limit`, `cursor` and `nextCursor`; or queue one. |
 | GET | `/projects/{slug}/builds/{id}` | One build, with its full log. |
 | POST | `/projects/{slug}/builds/{id}/cancel` | Cancel a build. |
 | GET, POST | `/projects/{slug}/volumes` | List app volumes, or create one. Takes the same `storage` target as databases. |
@@ -237,7 +281,7 @@ Each table has one row per path. Where a path takes several methods, they share 
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/projects/{slug}/deploy` | Deploy inline files, as text or base64, in one request. |
-| GET | `/projects/{slug}/deployments` | List deployments, newest first. |
+| GET | `/projects/{slug}/deployments` | List deployments, newest first, with `limit`, `cursor` and `nextCursor`. |
 | GET, DELETE | `/projects/{slug}/deployments/{id}` | Read or delete a deployment. Accepts a full id or a short id. |
 | POST | `/projects/{slug}/deployments/{id}/pin` | Pin or unpin a deployment with `pinned`. |
 | POST | `/projects/{slug}/promote` | Point production at a deployment. |
@@ -425,8 +469,8 @@ Cron jobs and one-off commands on a process or container project (see [app jobs]
 | GET, PATCH, DELETE | `/projects/{slug}/jobs/{name}` | Read, change (`"schedule": null` removes the schedule) or delete a job and its history. |
 | POST | `/projects/{slug}/jobs/{name}/run` | Run the job now. `202` with the queued run and a `location` to poll. |
 | POST | `/projects/{slug}/jobs/{name}/pause`, `/resume` | Pause or resume the schedule. |
-| GET | `/projects/{slug}/jobs/{name}/runs` | The job's runs, newest first. `?limit=` up to 200. |
-| GET | `/projects/{slug}/jobs/runs` | Every run of the project. `?oneOff=1` keeps one-off commands only. |
+| GET | `/projects/{slug}/jobs/{name}/runs` | The job's runs, newest first. `?limit=` up to 200, `cursor` and `nextCursor`. |
+| GET | `/projects/{slug}/jobs/runs` | Every run of the project, newest first, with `cursor` and `nextCursor`. `?oneOff=1` keeps one-off commands only. |
 | POST | `/projects/{slug}/jobs/runs` | Run a one-off command: `{ "command": [...], "timeoutSeconds"? }`. `202` with the run and a `location`. |
 | GET | `/projects/{slug}/jobs/runs/{id}` | Read a run. `?wait=` holds the request for up to 25 seconds while it is queued or running. |
 | POST | `/projects/{slug}/jobs/runs/{id}/cancel` | Cancel a queued run, or ask the node to stop a running one. |
