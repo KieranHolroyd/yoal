@@ -1066,6 +1066,13 @@ export function userPoolPasswordAlgorithm(hash: string | null | undefined): User
 	return 'none';
 }
 
+/**
+ * A well-formed argon2id hash of random bytes that no password matches. An unknown address is
+ * verified against it so a refused sign-in costs the same time as a wrong password for a real one.
+ * Started at import so the first unknown sign-in does not pay the hashing cost by itself.
+ */
+const UNKNOWN_USER_PASSWORD_HASH = Bun.password.hash(randomToken(32), { algorithm: 'argon2id' });
+
 /** Verify a stored hash, including imported bcrypt and scrypt forms. */
 async function verifyStoredPassword(password: string, hash: string): Promise<boolean> {
 	if (hash.startsWith(SCRYPT_HASH_PREFIX) || hash.startsWith('$scrypt$'))
@@ -1425,6 +1432,7 @@ export class UserPoolEngineService {
 		// One message for missing users, wrong passwords and disabled accounts: no account oracle.
 		const refusal = new UnauthorizedError('That email and password do not match an account in this pool.');
 		if (!user) {
+			await verifyStoredPassword(password, await UNKNOWN_USER_PASSWORD_HASH);
 			this.recordPasswordFailure(pool.id, address);
 			throw refusal;
 		}

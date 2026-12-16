@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -164,6 +164,25 @@ describe('password lockout', () => {
 			'correct horse battery'
 		);
 		expect(signedIn.token).toBeString();
+	});
+
+	test('an unknown address runs a password verification too, so timing is not an account oracle', async () => {
+		const pool = await createPool();
+		await core.userPoolEngine.signUp(pool.id, 'ada@example.com', 'correct horse battery');
+		const verify = spyOn(Bun.password, 'verify');
+		try {
+			await expect(
+				core.userPoolEngine.signIn(pool.id, 'nobody@example.com', 'wrong password')
+			).rejects.toBeInstanceOf(UnauthorizedError);
+			const unknownCalls = verify.mock.calls.length;
+			await expect(
+				core.userPoolEngine.signIn(pool.id, 'ada@example.com', 'wrong password')
+			).rejects.toBeInstanceOf(UnauthorizedError);
+			expect(unknownCalls).toBe(1);
+			expect(verify.mock.calls.length - unknownCalls).toBe(1);
+		} finally {
+			verify.mockRestore();
+		}
 	});
 
 	test('an unknown address is counted too, so lockout is not an account oracle', async () => {
