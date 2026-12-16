@@ -33,7 +33,8 @@ function intParam(url: URL, name: string): number | undefined {
 const handler: RequestHandler = async (event) => {
 	const { request, url } = event;
 	const method = request.method;
-	const segments = (event.params.path ?? '').split('/').filter(Boolean).map(decodeURIComponent);
+	// SvelteKit already decodes `params`; decoding again would mis-address names containing `%`.
+	const segments = (event.params.path ?? '').split('/').filter(Boolean);
 	return route(async () => {
 		const principal = requirePrincipal(event);
 		const pipelines = core.pipelines;
