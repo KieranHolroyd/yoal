@@ -54,6 +54,8 @@ const CASE_NAMES_META = 'yoal-names';
 
 /** RFC 7230 token: what an S3 `x-amz-meta-*` header name can carry. */
 const HEADER_NAME_PATTERN = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
+/** Header value bytes Headers accepts: tab, printable ASCII and Latin-1 (no other control or wide chars). */
+const HEADER_VALUE_PATTERN = /^[\t\x20-\x7e\x80-\xff]*$/;
 
 /** R2 v4 error codes (Miniflare's errors.worker.ts; workerd maps the throw from `v4code`). */
 const R2_ERROR_CODES = {
@@ -362,14 +364,16 @@ async function putObject(config, metadata, value) {
 		seen.add(lower);
 		if (name !== lower) caseNames.push(name);
 	}
-	try {
-		for (const [name, metadataValue] of Object.entries(customMetadata))
-			headers[`x-amz-meta-${name.toLowerCase()}`] = metadataValue;
-		if (caseNames.length) headers[`x-amz-meta-${CASE_NAMES_META}`] = caseNames.join(',');
-		headers['content-md5'] = base64FromBytes(md5);
-	} catch {
-		throw new R2Error(400, 'Custom metadata values must be header-safe.', R2_ERROR_CODES.metadataTooLarge);
+	// Checked here, not by catching the later Headers TypeError: s3Request sets headers from this
+	// plain object, so a non-header-safe value would otherwise surface as an internal error.
+	for (const metadataValue of Object.values(customMetadata)) {
+		if (!HEADER_VALUE_PATTERN.test(String(metadataValue)))
+			throw new R2Error(400, 'Custom metadata values must be header-safe.', R2_ERROR_CODES.metadataTooLarge);
 	}
+	for (const [name, metadataValue] of Object.entries(customMetadata))
+		headers[`x-amz-meta-${name.toLowerCase()}`] = metadataValue;
+	if (caseNames.length) headers[`x-amz-meta-${CASE_NAMES_META}`] = caseNames.join(',');
+	headers['content-md5'] = base64FromBytes(md5);
 
 	const response = await s3Request(config, {
 		method: 'PUT',
