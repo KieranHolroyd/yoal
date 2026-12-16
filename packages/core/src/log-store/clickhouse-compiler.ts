@@ -420,10 +420,10 @@ export function fieldNodeSql(ref: LogFieldRef, op: 'eq' | 'wildcard' | 'regex' |
 		if (ref.kind === 'builtin') {
 			if (ref.name === 'project') {
 				// A project id, or the slug of a project (or function) scope.
-				return `(project_id = ${params.string(text)} OR (scope_kind IN ('project', 'function') AND lower(resource['service.name']) = ${params.string(text.toLowerCase())}))`;
+				return `(project_id = ${params.string(text)} OR (scope_kind IN ('project', 'function') AND lower(resource['service.name']) = ${params.string(foldLogCase(text))}))`;
 			}
 			if (ref.name === 'node')
-				return `(node_id = ${params.string(text)} OR lower(resource['host.name']) = ${params.string(text.toLowerCase())})`;
+				return `(node_id = ${params.string(text)} OR lower(resource['host.name']) = ${params.string(foldLogCase(text))})`;
 			if (ref.name === 'scope') {
 				const index = text.indexOf(':');
 				if (index > 0)
@@ -431,8 +431,8 @@ export function fieldNodeSql(ref: LogFieldRef, op: 'eq' | 'wildcard' | 'regex' |
 				return `scope_id = ${params.string(text)}`;
 			}
 		}
-		if (field.normalize === 'lower-both') return `lower(${field.expr}) = ${params.string(text.toLowerCase())}`;
-		if (field.normalize === 'lower-value') return `${field.expr} = ${params.string(text.toLowerCase())}`;
+		if (field.normalize === 'lower-both') return `lower(${field.expr}) = ${params.string(foldLogCase(text))}`;
+		if (field.normalize === 'lower-value') return `${field.expr} = ${params.string(foldLogCase(text))}`;
 		return `${field.expr} = ${params.string(text)}`;
 	}
 
