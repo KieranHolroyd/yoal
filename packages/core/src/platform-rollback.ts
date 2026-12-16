@@ -48,7 +48,7 @@ export class PlatformRollbackService {
 	current(principal: Principal, facts: PlatformRollbackFacts): PlatformRollbackView | null {
 		this.assertView(principal);
 		this.settle(facts);
-		const row = this.ctx.db.select().from(platformRollbacks).orderBy(desc(platformRollbacks.createdAt)).limit(1).get();
+		const row = this.ctx.db.select().from(platformRollbacks).orderBy(desc(platformRollbacks.generation)).limit(1).get();
 		return row ? this.view(row) : null;
 	}
 
@@ -211,7 +211,7 @@ export class PlatformRollbackService {
 			.select()
 			.from(platformRollbacks)
 			.where(sql`${platformRollbacks.state} IN ('requested', 'started')`)
-			.orderBy(desc(platformRollbacks.createdAt))
+			.orderBy(desc(platformRollbacks.generation))
 			.get();
 	}
 
