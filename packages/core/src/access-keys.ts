@@ -722,8 +722,10 @@ function parseRestriction(json: string): { permissions?: Permission[]; resources
 	const resources = Array.isArray(value.resources)
 		? value.resources.filter((entry): entry is string => typeof entry === 'string')
 		: undefined;
+	// A permission list that was present but filters to nothing (every entry retired from the
+	// catalog) is an empty ceiling, not an absent one: never widen to the principal's full access.
 	return {
-		permissions: permissions && permissions.length > 0 ? permissions : undefined,
+		permissions,
 		resources: resources && resources.length > 0 ? resources : undefined,
 	};
 }
@@ -755,7 +757,8 @@ function betterAuthScopes(metadata: string | null): Permission[] | undefined {
 		if (!isPermission(permission) || out.includes(permission)) continue;
 		out.push(permission);
 	}
-	return out.length > 0 ? out : undefined;
+	// Scopes that are all unknown leave an empty ceiling (deny all), not an unrestricted key.
+	return out;
 }
 
 /**
