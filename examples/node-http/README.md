@@ -45,10 +45,11 @@ yoal deploy --project node-demo
 - **Express, Fastify, Koa, Hono (`@hono/node-server`), Nuxt/Nitro, Remix:** unchanged; leave
   Command blank so the `start` script runs.
 - **Next.js:** `next build` with `output: "standalone"`, deploy `.next/standalone` (plus `public`
-  and `.next/static`), command `node server.js`.
+  and `.next/static`) with `yoal deploy --include-node-modules`, command `node server.js`. The
+  whole recipe is in [`../nextjs-standalone`](../nextjs-standalone).
 - **SvelteKit (`adapter-node`):** command `node build`; it also adopts the socket by itself.
 - Ship dependencies in the release (bundle them, or deploy a standalone build): the node does not
-  run `npm install`.
+  run `npm install`. `yoal deploy` skips `node_modules` unless you pass `--include-node-modules`.
 - With socket activation on, do not use `npm start` or `node --run start` as the command. Both
   start the app without the socket, so Yoal refuses them. Leave Command blank or run the server
   directly. With socket activation off they work, and the app listens on `PORT`.

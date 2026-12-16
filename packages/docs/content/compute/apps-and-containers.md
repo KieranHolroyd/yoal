@@ -27,7 +27,7 @@ Create the project with `runtime` set to `process`, either from the dashboard, w
 yoal deploy ./my-api --project my-api
 ```
 
-The release directory is what the unit runs from. The release is mounted read-only, so the app writes only to its state directory, described below.
+The release directory is what the unit runs from. The release is mounted read-only, so the app writes only to its state directory, described below. Files keep their execute bit from upload to node, so a release can carry a compiled binary and run it with `"command": ["./server"]`. The node never installs dependencies: ship them in the release. For a Node.js app with a `node_modules` directory, deploy with `yoal deploy --include-node-modules`, because the CLI skips `node_modules` by default.
 
 Set the command with the workload spec. Yoal runs `command` as an argument list, not through a shell, from inside the release directory. If you leave `command` out, it defaults to `bun run start`.
 
@@ -51,7 +51,7 @@ A Bun server that listens on `PORT` looks like this:
 
 Socket activation is on by default, and it changes how your app must listen. With it on, Yoal holds the listening socket and passes it to the app as file descriptor 3. Your app must adopt that socket. Bun cannot do this yet, so a Bun app needs `"socketActivation": false`. Then Yoal sets `PORT` and `HOST=127.0.0.1` for the app, and the app listens there.
 
-A PHP app that adopts the socket is in `examples/php-frankenphp` in the repository. It can scale to zero, as described under [scale to zero](#scale-to-zero).
+Runnable process apps are in the repository's [examples](https://github.com/KieranHolroyd/yoal/tree/main/examples): a Go binary and a Next.js standalone build that adopt the socket, and a PHP app in `examples/php-frankenphp`. It can scale to zero, as described under [scale to zero](#scale-to-zero).
 
 > [!NOTE]
 > Yoal does not install Node or Python. Process apps run whatever is on the node's `PATH` or inside the release. The Bun that Yoal installs comes first on that `PATH`, and a command that starts with a bare `bun` always runs it. FrankenPHP is an opt-in install on the node, and the process unit cannot find it until it is installed.

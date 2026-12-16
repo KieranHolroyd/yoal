@@ -1,0 +1,9 @@
+{
+	"runtime": "process",
+	"command": ["./server"],
+	"memoryMb": 64,
+	"cpus": 1,
+	"healthPath": "/health",
+	"socketActivation": true,
+	"idleStopSeconds": 300
+}
