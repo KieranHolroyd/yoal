@@ -6,6 +6,7 @@
 	import { QueryClientProvider, createQuery } from '@tanstack/svelte-query';
 	import ChevronsUpDownIcon from '@lucide/svelte/icons/chevrons-up-down';
 	import GlobeIcon from '@lucide/svelte/icons/globe';
+	import KeyboardIcon from '@lucide/svelte/icons/keyboard';
 	import LogOutIcon from '@lucide/svelte/icons/log-out';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
@@ -47,7 +48,8 @@
 		visibleMainNav,
 		type MainNavHref
 	} from './_lib/nav/main-nav.js';
-	import { palette } from './_lib/nav/palette-state.svelte.js';
+	import ShortcutsOverlay from './_lib/nav/ShortcutsOverlay.svelte';
+	import { palette, shortcutsOverlay } from './_lib/nav/palette-state.svelte.js';
 	import { providePins } from './_lib/nav/pins.svelte.js';
 	import { subnavFor } from './_lib/subnav.js';
 	import {
@@ -296,6 +298,14 @@
 		return out;
 	});
 
+	/**
+	 * The tab's title, from the breadcrumbs, deepest first: `shop · Projects · Yoal` (D361). A page
+	 * that sets its own `<title>` wins, because it renders after this layout.
+	 */
+	const documentTitle = $derived(
+		[...crumbs.map((crumb) => crumb.label).reverse(), 'Yoal'].join(' · ')
+	);
+
 	const initials = $derived(
 		data.user.name
 			.split(/\s+/)
@@ -320,7 +330,7 @@
 </script>
 
 <svelte:head>
-	<title>Yoal · Operations</title>
+	<title>{documentTitle}</title>
 	<meta
 		name="description"
 		content="Yoal operations dashboard: projects, deployments, nodes and audit."
@@ -501,6 +511,11 @@
 									<span class="text-xs font-medium text-muted-foreground">Verify</span>
 								</DropdownMenu.Item>
 							{/if}
+							<DropdownMenu.Item onSelect={() => (shortcutsOverlay.open = true)}>
+								<KeyboardIcon />
+								<span class="flex-1">Keyboard shortcuts</span>
+								<Kbd>?</Kbd>
+							</DropdownMenu.Item>
 							<DropdownMenu.Separator />
 							<div class="flex items-center justify-between gap-2 px-2 py-1">
 								<span class="text-sm text-muted-foreground">Theme</span>
@@ -525,20 +540,47 @@
 		>
 			<Sidebar.Trigger class="-ml-1" />
 			<Separator orientation="vertical" class="mr-1 data-[orientation=vertical]:h-4" />
-			<Breadcrumb.Root>
-				<Breadcrumb.List>
-					<Breadcrumb.Item class="hidden md:inline-flex">{data.org.name}</Breadcrumb.Item>
+			<!-- One line at every width (D361): each crumb truncates, and below md the ones between the
+			     first and the last fold into "…". -->
+			<Breadcrumb.Root class="min-w-0 flex-1">
+				<Breadcrumb.List class="flex-nowrap">
+					<Breadcrumb.Item class="hidden max-w-48 min-w-0 md:inline-flex">
+						<span class="truncate">{data.org.name}</span>
+					</Breadcrumb.Item>
 					{#each crumbs as crumb, i (i)}
-						<Breadcrumb.Separator class={i === 0 ? 'hidden md:block' : ''} />
-						<Breadcrumb.Item>
+						{@const middle = i > 0 && i < crumbs.length - 1}
+						{#if i === 1 && crumbs.length > 2}
+							<Breadcrumb.Separator class="md:hidden" />
+							<Breadcrumb.Item class="shrink-0 md:hidden">
+								<Breadcrumb.Ellipsis
+									title={crumbs
+										.slice(1, -1)
+										.map((hidden) => hidden.label)
+										.join(' › ')}
+								/>
+							</Breadcrumb.Item>
+						{/if}
+						<Breadcrumb.Separator class={i === 0 || middle ? 'hidden md:block' : ''} />
+						<Breadcrumb.Item
+							class={[
+								'min-w-0',
+								middle && 'hidden md:inline-flex',
+								// The page you are on keeps the most room; the ones before it give way first.
+								i === crumbs.length - 1 ? 'shrink' : 'max-w-[40%] shrink-[2] md:max-w-56'
+							]}
+						>
 							{#if crumb.route}
-								<Breadcrumb.Link href={resolve(crumb.route)}>{crumb.label}</Breadcrumb.Link>
+								<Breadcrumb.Link href={resolve(crumb.route)} class="truncate" title={crumb.label}
+									>{crumb.label}</Breadcrumb.Link
+								>
 							{:else if crumb.href}
 								<!-- eslint-disable svelte/no-navigation-without-resolve -- the crumb's href is a resolve() path -->
-								<Breadcrumb.Link href={crumb.href}>{crumb.label}</Breadcrumb.Link>
+								<Breadcrumb.Link href={crumb.href} class="truncate" title={crumb.label}
+									>{crumb.label}</Breadcrumb.Link
+								>
 								<!-- eslint-enable svelte/no-navigation-without-resolve -->
 							{:else}
-								<Breadcrumb.Page class={crumb.mono ? 'font-mono' : ''}
+								<Breadcrumb.Page class={['truncate', crumb.mono && 'font-mono']} title={crumb.label}
 									>{crumb.label}</Breadcrumb.Page
 								>
 							{/if}
@@ -546,7 +588,7 @@
 					{/each}
 				</Breadcrumb.List>
 			</Breadcrumb.Root>
-			<div class="ml-auto flex items-center gap-2">
+			<div class="ml-auto flex shrink-0 items-center gap-2">
 				<Badge
 					variant="outline"
 					class="hidden font-mono font-normal text-muted-foreground sm:inline-flex"
@@ -593,6 +635,10 @@
 
 	<!-- Jump to any page, section or resource (D317); opened from the sidebar or with ⌘K. -->
 	<CommandPalette {data} />
+	<!-- Every keyboard shortcut (D362); opened with ? or from the account menu. -->
+	<ShortcutsOverlay
+		viewer={{ assistant: data.assistant.enabled, cloudShell: data.features.cloudShell }}
+	/>
 
 	{#if data.assistant.enabled}
 		<AssistantLauncher status={data.assistant} userId={data.user.id} />

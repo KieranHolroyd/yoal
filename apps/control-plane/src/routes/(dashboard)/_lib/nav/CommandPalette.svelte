@@ -5,12 +5,14 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import BellIcon from '@lucide/svelte/icons/bell';
+	import CloudOffIcon from '@lucide/svelte/icons/cloud-off';
 	import CylinderIcon from '@lucide/svelte/icons/cylinder';
 	import DatabaseIcon from '@lucide/svelte/icons/database';
 	import FolderKanbanIcon from '@lucide/svelte/icons/folder-kanban';
 	import GitBranchIcon from '@lucide/svelte/icons/git-branch';
 	import InboxIcon from '@lucide/svelte/icons/inbox';
 	import PlusIcon from '@lucide/svelte/icons/plus';
+	import RotateCwIcon from '@lucide/svelte/icons/rotate-cw';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import ServerCrashIcon from '@lucide/svelte/icons/server-crash';
 	import ServerIcon from '@lucide/svelte/icons/server';
@@ -19,6 +21,7 @@
 	import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
 	import TargetIcon from '@lucide/svelte/icons/target';
 	import ZapIcon from '@lucide/svelte/icons/zap';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { Kbd } from '#lib/components/ui/kbd/index.js';
 	import { useSidebar } from '#lib/components/ui/sidebar/context.svelte.js';
@@ -349,6 +352,12 @@
 
 	const index = $derived([...catalogue.index, ...resources]);
 
+	/** Try the resource list again, and give the input back its focus for the next keystroke. */
+	async function retryResources() {
+		await loadResources();
+		document.getElementById(`${uid}-input`)?.focus();
+	}
+
 	let query = $state('');
 	/** The highlighted row, counted across every heading. */
 	let active = $state(0);
@@ -537,8 +546,8 @@
 		showCloseButton={false}
 		class="top-4 flex max-h-[min(60svh,34rem)] translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:top-[12svh] sm:max-h-[min(70svh,34rem)] sm:max-w-xl"
 	>
-		<!-- The input is the only tab stop, so the dialog focuses it on opening and returns focus to
-		     whatever opened it on closing. -->
+		<!-- The input is the only tab stop (with Retry, while resources failed), so the dialog focuses
+		     it on opening and returns focus to whatever opened it on closing. -->
 		<Dialog.Title class="sr-only">Jump to…</Dialog.Title>
 		<Dialog.Description class="sr-only">
 			Search pages, settings and resources by name. Arrow keys move, Enter opens, and
@@ -633,17 +642,29 @@
 			</p>
 		{/if}
 
+		{#if resourcesState === 'failed'}
+			<!-- Pages, sections and actions still work; only resources by name are missing (D362). -->
+			<div
+				class="flex shrink-0 items-center gap-2.5 border-t px-4 py-2 text-sm text-muted-foreground"
+				role="status"
+			>
+				<CloudOffIcon class="size-4 shrink-0" aria-hidden="true" />
+				<span class="min-w-0 flex-1 truncate">Resources unavailable</span>
+				<Button size="sm" variant="outline" class="h-7" onclick={retryResources}>
+					<RotateCwIcon aria-hidden="true" />Retry
+				</Button>
+			</div>
+		{/if}
+
 		<div
 			class={[
 				'shrink-0 items-center gap-3 border-t px-4 py-2 text-xs text-muted-foreground',
-				resourcesState === 'loading' || resourcesState === 'failed' ? 'flex' : 'hidden sm:flex'
+				resourcesState === 'loading' ? 'flex' : 'hidden sm:flex'
 			]}
 		>
 			<span class="min-w-0 flex-1 truncate">
 				{#if resourcesState === 'loading'}
 					Loading projects and other resources…
-				{:else if resourcesState === 'failed'}
-					Projects and other resources could not be loaded.
 				{/if}
 			</span>
 			<span class="hidden items-center gap-3 sm:flex">
