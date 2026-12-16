@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { featureFlagsForGate, gateDesiredState, nodeHasCapability } from './capability-gate';
 import { featureEnabled } from './config.ts';
 import { ingressNodeIds, isIngressNode, nodeRoles } from './ingress.ts';
@@ -171,10 +171,16 @@ export const NODE_UPDATE_STALE_MS = 15 * 60 * 1000;
 export class NodeService {
 	constructor(private readonly ctx: CoreContext) {}
 
-	view(row: typeof nodesTable.$inferSelect): NodeView {
+	view(
+		row: typeof nodesTable.$inferSelect,
+		certificate?: typeof nodeCertificates.$inferSelect | null,
+	): NodeView {
 		const hardware = hardwareFor(row.hardwareJson);
 		const labels = labelsFor(row.labelsJson);
-		const certificate = this.ctx.db.select().from(nodeCertificates).where(eq(nodeCertificates.nodeId, row.id)).get();
+		const cert =
+			certificate === undefined
+				? this.ctx.db.select().from(nodeCertificates).where(eq(nodeCertificates.nodeId, row.id)).get()
+				: certificate;
 		return {
 			id: row.id,
 			name: row.name,
@@ -211,8 +217,8 @@ export class NodeService {
 			wgListenPort: row.wgListenPort,
 			wireguardStatus: wireguardStatusFor(row.wgStatusJson),
 			wireguardStatusAt: row.wgStatusAt ? new Date(row.wgStatusAt).toISOString() : null,
-			certificateFingerprint: certificate?.serial ?? null,
-			certificateExpiresAt: certificate ? new Date(certificate.expiresAt).toISOString() : null,
+			certificateFingerprint: cert?.serial ?? null,
+			certificateExpiresAt: cert ? new Date(cert.expiresAt).toISOString() : null,
 			capabilities: capabilities(row.capabilitiesJson),
 			update: row.updateVersion
 				? {
@@ -396,14 +402,26 @@ export class NodeService {
 		);
 	}
 
+	views(rows: ReadonlyArray<typeof nodesTable.$inferSelect>): NodeView[] {
+		if (rows.length === 0) return [];
+		const certs = new Map<string, typeof nodeCertificates.$inferSelect>();
+		const ids = rows.map((row) => row.id);
+		for (let i = 0; i < ids.length; i += 400) {
+			for (const cert of this.ctx.db
+				.select()
+				.from(nodeCertificates)
+				.where(inArray(nodeCertificates.nodeId, ids.slice(i, i + 400)))
+				.all()) {
+				certs.set(cert.nodeId, cert);
+			}
+		}
+		return rows.map((row) => this.view(row, certs.get(row.id) ?? null));
+	}
+
 	list(principal: Principal): NodeView[] {
 		this.assertPlatformAdmin(principal, 'platform:read');
-		return this.ctx.db
-			.select()
-			.from(nodes)
-			.orderBy(desc(nodes.createdAt))
-			.all()
-			.map((row) => this.view(row));
+		const rows = this.ctx.db.select().from(nodes).orderBy(desc(nodes.createdAt)).all();
+		return this.views(rows);
 	}
 
 	get(nodeId: string): NodeView {

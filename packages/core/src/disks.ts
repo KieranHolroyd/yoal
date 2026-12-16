@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lt, ne } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, lt, ne } from 'drizzle-orm';
 import {
 	appVolumes,
 	brokers,
@@ -106,6 +106,7 @@ export class DiskService {
 		const rows = this.allRows();
 		const nodeRows = this.ctx.db.select().from(nodes).all().sort((a, b) => a.name.localeCompare(b.name));
 		const names = new Map(nodeRows.map((node) => [node.id, node.name]));
+		const savedDefaults = new Map(this.ctx.db.select().from(storageDefaults).all().map((row) => [row.kind, row.target]));
 		const tiers = {
 			fast: { disks: 0, sizeBytes: 0, freeBytes: 0 },
 			bulk: { disks: 0, sizeBytes: 0, freeBytes: 0 },
@@ -116,11 +117,12 @@ export class DiskService {
 			tier.sizeBytes += row.sizeBytes ?? 0;
 			tier.freeBytes += row.freeBytes ?? 0;
 		}
+		const batch = this.loadViewBatch(rows, savedDefaults);
 		return {
 			onboarding: this.onboardingState(),
-			defaults: this.defaultViews(rows),
+			defaults: this.defaultViews(rows, savedDefaults),
 			tiers,
-			nodes: nodeRows.map((node) => this.nodeView(node, rows.filter((row) => row.nodeId === node.id), names)),
+			nodes: nodeRows.map((node) => this.nodeView(node, rows.filter((row) => row.nodeId === node.id), names, batch)),
 		};
 	}
 
@@ -155,6 +157,23 @@ export class DiskService {
 		return row ? { id: row.id, name: row.name, tier: row.tier, remote: row.remote } : null;
 	}
 
+	/** Batch version of `summary()` for list views. */
+	summaries(diskIds: readonly (string | null | undefined)[]): Map<string, DiskSummary> {
+		const map = new Map<string, DiskSummary>();
+		const unique = [...new Set(diskIds.filter((id): id is string => Boolean(id)))];
+		if (unique.length === 0) return map;
+		for (let i = 0; i < unique.length; i += 400) {
+			for (const row of this.ctx.db
+				.select({ id: disks.id, name: disks.name, tier: disks.tier, remote: disks.remote })
+				.from(disks)
+				.where(inArray(disks.id, unique.slice(i, i + 400)))
+				.all()) {
+				map.set(row.id, { id: row.id, name: row.name, tier: row.tier, remote: row.remote });
+			}
+		}
+		return map;
+	}
+
 	/** The target that keeps a placed resource where it is when it moves: its disk's tier, or `system`. */
 	targetOf(diskId: string | null): StorageDefaultTarget {
 		if (!diskId) return 'system';
@@ -170,7 +189,10 @@ export class DiskService {
 			.orderBy(desc(diskProfiles.createdAt))
 			.limit(1)
 			.get();
-		if (!row) return null;
+		return row ? this.profileView(row) : null;
+	}
+
+	private profileView(row: typeof diskProfiles.$inferSelect): DiskProfileView {
 		return {
 			id: row.id,
 			diskId: row.diskId,
@@ -947,8 +969,12 @@ export class DiskService {
 		return usable[0] ?? null;
 	}
 
-	private defaultViews(rows: DiskRow[]): StorageDefaultView[] {
-		const saved = new Map(this.ctx.db.select().from(storageDefaults).all().map((row) => [row.kind, row.target]));
+	private defaultViews(
+		rows: DiskRow[],
+		savedDefaults?: Map<string, StorageDefaultTarget>,
+	): StorageDefaultView[] {
+		const saved =
+			savedDefaults ?? new Map(this.ctx.db.select().from(storageDefaults).all().map((row) => [row.kind, row.target]));
 		const ready = rows.filter((row) => row.status === 'ready');
 		return storageKinds.map((kind) => {
 			const target = saved.get(kind) ?? 'system';
@@ -973,7 +999,144 @@ export class DiskService {
 		});
 	}
 
-	private nodeView(node: NodeRow, rows: DiskRow[], names: Map<string, string>): StorageNodeView {
+	private loadViewBatch(
+		rows: DiskRow[],
+		savedDefaults: Map<string, StorageDefaultTarget>,
+	): {
+		shareByDisk: Map<string, string>;
+		profileByDisk: Map<string, DiskProfileView>;
+		holdsByDisk: Map<string, string[]>;
+	} {
+		const shareByDisk = new Map<string, string>();
+		const profileByDisk = new Map<string, DiskProfileView>();
+		const holdsByDisk = new Map<string, string[]>();
+		if (rows.length === 0) return { shareByDisk, profileByDisk, holdsByDisk };
+
+		for (const row of this.ctx.db
+			.select({ diskId: shareMounts.diskId, name: shares.name })
+			.from(shareMounts)
+			.innerJoin(shares, eq(shares.id, shareMounts.shareId))
+			.all()) {
+			if (row.diskId) shareByDisk.set(row.diskId, row.name);
+		}
+
+		const latestProfileIds = this.ctx.sqlite
+			.query<{ id: string }, []>(
+				`SELECT id FROM (
+					SELECT id, ROW_NUMBER() OVER (PARTITION BY volume_id ORDER BY created_at DESC) AS _rn
+					FROM volume_profiles
+				) WHERE _rn = 1`,
+			)
+			.all()
+			.map((r) => r.id);
+		if (latestProfileIds.length > 0) {
+			for (let i = 0; i < latestProfileIds.length; i += 400) {
+				for (const row of this.ctx.db
+					.select()
+					.from(diskProfiles)
+					.where(inArray(diskProfiles.id, latestProfileIds.slice(i, i + 400)))
+					.all()) {
+					profileByDisk.set(row.diskId, this.profileView(row));
+				}
+			}
+		}
+
+		const poolNames = this.ctx.pools?.poolNamesByDisk() ?? {
+			byBranch: new Map<string, string>(),
+			byDisk: new Map<string, string>(),
+		};
+		const groupNames = (items: Array<{ diskId: string | null; name: string }>): Map<string, string[]> => {
+			const map = new Map<string, string[]>();
+			for (const item of items) {
+				if (!item.diskId) continue;
+				const list = map.get(item.diskId) ?? [];
+				list.push(item.name);
+				map.set(item.diskId, list);
+			}
+			for (const list of map.values()) list.sort();
+			return map;
+		};
+
+		const dbsByDisk = groupNames(
+			this.ctx.db.select({ diskId: databases.diskId, name: databases.name }).from(databases).where(isNotNull(databases.diskId)).all(),
+		);
+		const replicasByDisk = groupNames(
+			this.ctx.db
+				.select({ diskId: databaseReplicas.diskId, name: databases.name })
+				.from(databaseReplicas)
+				.innerJoin(databases, eq(databases.id, databaseReplicas.databaseId))
+				.where(isNotNull(databaseReplicas.diskId))
+				.all(),
+		);
+		const storageByDisk = groupNames(
+			this.ctx.db
+				.select({ diskId: storageInstances.diskId, name: storageInstances.name })
+				.from(storageInstances)
+				.where(isNotNull(storageInstances.diskId))
+				.all(),
+		);
+		const brokersByDisk = groupNames(
+			this.ctx.db.select({ diskId: brokers.diskId, name: brokers.name }).from(brokers).where(isNotNull(brokers.diskId)).all(),
+		);
+		const volumesByDisk = groupNames(
+			this.ctx.db.select({ diskId: appVolumes.diskId, name: appVolumes.name }).from(appVolumes).where(isNotNull(appVolumes.diskId)).all(),
+		);
+
+		const rowsByNode = new Map<string, DiskRow[]>();
+		for (const row of rows) {
+			const list = rowsByNode.get(row.nodeId) ?? [];
+			list.push(row);
+			rowsByNode.set(row.nodeId, list);
+		}
+		const bestLocalDiskFor = (tier: StorageTier, nodeId: string): DiskRow | null => {
+			const usable = (rowsByNode.get(nodeId) ?? [])
+				.filter((row) => !poolNames.byBranch.has(row.id))
+				.filter((row) => row.tier === tier && row.status === 'ready' && !row.remote)
+				.filter((row) => fits(row, 0));
+			const free = (row: DiskRow) => row.freeBytes ?? Number.MAX_SAFE_INTEGER;
+			usable.sort((a, b) => free(b) - free(a) || a.name.localeCompare(b.name));
+			return usable[0] ?? null;
+		};
+		const nodeDirs = new Map<string, { siteData: string | null; builds: string | null }>();
+		const siteDataTarget = savedDefaults.get('site-data') ?? null;
+		const buildsTarget = savedDefaults.get('builds') ?? null;
+		for (const nodeId of rowsByNode.keys()) {
+			const siteDisk = siteDataTarget && siteDataTarget !== 'system' ? bestLocalDiskFor(siteDataTarget, nodeId) : null;
+			const buildDisk = buildsTarget && buildsTarget !== 'system' ? bestLocalDiskFor(buildsTarget, nodeId) : null;
+			nodeDirs.set(nodeId, {
+				siteData: siteDisk ? `${siteDisk.mountPath}/yoal/node/${nodeId}/agent` : null,
+				builds: buildDisk ? `${buildDisk.mountPath}/yoal/node/${nodeId}/builds` : null,
+			});
+		}
+
+		for (const row of rows) {
+			const out: string[] = [];
+			const pool = poolNames.byBranch.get(row.id) ?? poolNames.byDisk.get(row.id);
+			if (pool) out.push(`the disk pool ${pool}`);
+			for (const name of dbsByDisk.get(row.id) ?? []) out.push(`database ${name}`);
+			for (const name of replicasByDisk.get(row.id) ?? []) out.push(`a replica of database ${name}`);
+			for (const name of storageByDisk.get(row.id) ?? []) out.push(`object storage ${name}`);
+			for (const name of brokersByDisk.get(row.id) ?? []) out.push(`queue ${name}`);
+			for (const name of volumesByDisk.get(row.id) ?? []) out.push(`app volume ${name}`);
+			const dirs = nodeDirs.get(row.nodeId);
+			if (dirs?.siteData?.startsWith(`${row.mountPath}/`)) out.push("the node's site data");
+			if (dirs?.builds?.startsWith(`${row.mountPath}/`)) out.push("the node's builds");
+			holdsByDisk.set(row.id, out);
+		}
+
+		return { shareByDisk, profileByDisk, holdsByDisk };
+	}
+
+	private nodeView(
+		node: NodeRow,
+		rows: DiskRow[],
+		names: Map<string, string>,
+		batch?: {
+			shareByDisk: Map<string, string>;
+			profileByDisk: Map<string, DiskProfileView>;
+			holdsByDisk: Map<string, string[]>;
+		},
+	): StorageNodeView {
 		const inventory = parseInventory(node.diskInventoryJson);
 		const stats = parseJson<Record<string, unknown> | null>(node.statsJson, null);
 		return {
@@ -984,13 +1147,21 @@ export class DiskService {
 				sizeBytes: stats && typeof stats.diskTotalBytes === 'number' ? stats.diskTotalBytes : null,
 				freeBytes: nodeDiskFreeBytes(stats),
 			},
-			disks: rows.sort((a, b) => a.name.localeCompare(b.name)).map((row) => this.view(row, names)),
+			disks: rows.sort((a, b) => a.name.localeCompare(b.name)).map((row) => this.view(row, names, batch)),
 			candidates: inventory ? diskCandidates({ inventory, disks: rows, canMount: canMount(node) }) : [],
 			inventoryReported: inventory !== null,
 		};
 	}
 
-	private view(row: DiskRow, names?: Map<string, string>): DiskView {
+	private view(
+		row: DiskRow,
+		names?: Map<string, string>,
+		batch?: {
+			shareByDisk: Map<string, string>;
+			profileByDisk: Map<string, DiskProfileView>;
+			holdsByDisk: Map<string, string[]>;
+		},
+	): DiskView {
 		const nodeName =
 			names?.get(row.nodeId) ?? this.ctx.db.select({ name: nodes.name }).from(nodes).where(eq(nodes.id, row.nodeId)).get()?.name ?? null;
 		return {
@@ -1006,14 +1177,14 @@ export class DiskService {
 			tier: row.tier,
 			tierSet: row.tierSet,
 			mountedByYoal: row.mountUuid !== null,
-			share: this.shareOf(row.id),
+			share: batch ? (batch.shareByDisk.get(row.id) ?? null) : this.shareOf(row.id),
 			status: row.status,
 			message: row.message,
 			sizeBytes: row.sizeBytes,
 			freeBytes: row.freeBytes,
 			statsAt: isoOrNull(row.statsAt),
-			holds: this.holds(row),
-			profile: this.latestProfile(row.id),
+			holds: batch ? (batch.holdsByDisk.get(row.id) ?? []) : this.holds(row),
+			profile: batch ? (batch.profileByDisk.get(row.id) ?? null) : this.latestProfile(row.id),
 			createdAt: isoOrEpoch(row.createdAt),
 			updatedAt: isoOrEpoch(row.updatedAt),
 		};

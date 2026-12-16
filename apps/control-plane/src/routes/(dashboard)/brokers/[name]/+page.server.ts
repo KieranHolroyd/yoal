@@ -45,16 +45,16 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 
 	// Same presets as the storage and traffic pages: minute buckets up to a day, hourly beyond 48 h.
 	const range = parseTrafficRange(url.searchParams.get('range'));
-	let metrics: BrokerMetricPoint[] = [];
-	try {
-		metrics = await core.brokers.metrics(principal, params.name, {
-			from: range.from,
-			to: range.to,
-			interval: range.interval
-		});
-	} catch {
-		// Charts are a nicety; the page still works without them.
-	}
+	const [metrics, telemetryAvailable] = await Promise.all([
+		core.brokers
+			.metrics(principal, params.name, {
+				from: range.from,
+				to: range.to,
+				interval: range.interval
+			})
+			.catch((): BrokerMetricPoint[] => []),
+		core.ctx.telemetry ? core.ctx.telemetry.ready().catch(() => false) : Promise.resolve(false)
+	]);
 	const rangeLinks = Object.fromEntries(
 		trafficRanges.map((item) => [item.key, trafficRangeHref(url, item.key)])
 	);
@@ -73,7 +73,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		brokerCan: brokerCan(principal),
 		metrics,
 		queues,
-		telemetryAvailable: (await core.ctx.telemetry?.ready()) ?? false,
+		telemetryAvailable,
 		telemetryInstalled: core.ctx.telemetry?.installed ?? false,
 		telemetryReason: core.ctx.telemetry?.error?.message ?? null,
 		range,

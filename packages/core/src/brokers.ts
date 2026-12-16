@@ -29,6 +29,7 @@ import {
 	type BrokerStatus,
 	type BrokerUpdate,
 	type BrokerView,
+	type DiskSummary,
 	type Permission,
 	type Principal,
 	type ResourceRef,
@@ -73,14 +74,23 @@ export class BrokerService {
 		// `scopeFilter` reads bindings only; a credential restriction still narrows an org grant.
 		const orgWide =
 			scope === 'all' && this.ctx.iam.can(principal, 'broker:read', { type: 'org' });
-		return this.ctx.db
+		const rawRows = this.ctx.db
 			.select()
 			.from(brokers)
 			.where(and(...filters))
-			.all()
-			.filter((row) => orgWide || this.canBrokerPermission(principal, 'broker:read', row))
-			.sort((a, b) => a.name.localeCompare(b.name))
-			.map((row) => this.toView(row));
+			.all();
+		const visible = orgWide
+			? rawRows
+			: (() => {
+					const attachedProjects = this.attachmentProjects(principal.orgId);
+					return this.ctx.iam.filterAllowed(principal, 'broker:read', rawRows, (row) =>
+						this.brokerResources(row, attachedProjects.get(row.id) ?? []),
+					);
+				})();
+		visible.sort((a, b) => a.name.localeCompare(b.name));
+		if (visible.length === 0) return [];
+		const batch = this.loadViewBatch(visible);
+		return visible.map((row) => this.toView(row, batch));
 	}
 
 	get(principal: Principal, name: string, options: { includeDeleted?: boolean } = {}): BrokerView {
@@ -1035,9 +1045,74 @@ export class BrokerService {
 			}));
 	}
 
-	private toView(row: BrokerRow): BrokerView {
+	private attachmentProjects(orgId: string): Map<string, string[]> {
+		const map = new Map<string, string[]>();
+		for (const row of this.ctx.db
+			.select({ brokerId: brokerAttachments.brokerId, projectId: brokerAttachments.projectId })
+			.from(brokerAttachments)
+			.where(eq(brokerAttachments.orgId, orgId))
+			.all()) {
+			const ids = map.get(row.brokerId) ?? [];
+			ids.push(row.projectId);
+			map.set(row.brokerId, ids);
+		}
+		return map;
+	}
+
+	private loadViewBatch(rows: readonly BrokerRow[]) {
+		const ids = rows.map((row) => row.id);
+		const nodeIds = [...new Set(rows.map((row) => row.nodeId))];
+		const nodeNames = new Map<string, string>();
+		for (let i = 0; i < nodeIds.length; i += 400) {
+			for (const node of this.ctx.db
+				.select({ id: nodes.id, name: nodes.name })
+				.from(nodes)
+				.where(inArray(nodes.id, nodeIds.slice(i, i + 400)))
+				.all()) {
+				nodeNames.set(node.id, node.name);
+			}
+		}
+		const disksById = this.ctx.disks.summaries(rows.map((row) => row.diskId));
+		const attachmentsByBroker = new Map<string, BrokerAttachmentView[]>();
+		for (let i = 0; i < ids.length; i += 400) {
+			for (const { attachment, broker, project } of this.ctx.db
+				.select({ attachment: brokerAttachments, broker: brokers, project: projects })
+				.from(brokerAttachments)
+				.innerJoin(brokers, eq(brokers.id, brokerAttachments.brokerId))
+				.innerJoin(projects, eq(projects.id, brokerAttachments.projectId))
+				.where(and(inArray(brokerAttachments.brokerId, ids.slice(i, i + 400)), isNull(projects.deletedAt)))
+				.all()) {
+				const list = attachmentsByBroker.get(broker.id) ?? [];
+				list.push({
+					brokerId: broker.id,
+					brokerName: broker.name,
+					projectId: project.id,
+					projectSlug: project.slug,
+					envPrefix: attachment.envPrefix,
+					envNames: brokerEnvNames(attachment.envPrefix),
+					createdAt: new Date(attachment.createdAt).toISOString(),
+				});
+				attachmentsByBroker.set(broker.id, list);
+			}
+		}
+		for (const list of attachmentsByBroker.values()) {
+			list.sort((a, b) => a.projectSlug.localeCompare(b.projectSlug) || a.brokerName.localeCompare(b.brokerName));
+		}
+		return { nodeNames, disksById, attachmentsByBroker };
+	}
+
+	private toView(
+		row: BrokerRow,
+		batch?: {
+			nodeNames: Map<string, string>;
+			disksById: Map<string, DiskSummary>;
+			attachmentsByBroker: Map<string, BrokerAttachmentView[]>;
+		},
+	): BrokerView {
 		const info = brokerEngineRegistry[row.engine];
-		const node = this.ctx.db.select({ name: nodes.name }).from(nodes).where(eq(nodes.id, row.nodeId)).get();
+		const nodeName = batch
+			? (batch.nodeNames.get(row.nodeId) ?? null)
+			: (this.ctx.db.select({ name: nodes.name }).from(nodes).where(eq(nodes.id, row.nodeId)).get()?.name ?? null);
 		return {
 			id: row.id,
 			name: row.name,
@@ -1050,7 +1125,7 @@ export class BrokerService {
 			status: row.status,
 			message: row.message,
 			nodeId: row.nodeId,
-			nodeName: node?.name ?? null,
+			nodeName,
 			memoryMb: row.memoryMb,
 			cpus: row.cpus,
 			storageMb: row.storageMb,
@@ -1059,8 +1134,8 @@ export class BrokerService {
 				process: `127.0.0.1:${row.hostPort}`,
 				container: `${brokerAlias(row.id)}:${info.containerPort}`,
 			},
-			disk: this.ctx.disks.summary(row.diskId),
-			attachments: this.attachmentsOf(row.id),
+			disk: batch ? (row.diskId ? (batch.disksById.get(row.diskId) ?? null) : null) : this.ctx.disks.summary(row.diskId),
+			attachments: batch ? (batch.attachmentsByBroker.get(row.id) ?? []) : this.attachmentsOf(row.id),
 			storeBytes: row.storeBytes ?? null,
 			messages: row.messages ?? null,
 			statsAt: row.statsAt ? new Date(row.statsAt).toISOString() : null,

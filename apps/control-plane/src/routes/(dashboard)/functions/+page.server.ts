@@ -49,10 +49,12 @@ export const load: PageServerLoad = ({ locals }) => {
 	let trash: Array<{ slug: string; name: string; purgeAt: string | null }> = [];
 	let denied = false;
 	try {
-		projects = core.projects.list(principal).filter((project) => project.runtime === 'function');
-		trash = core.projects
-			.list(principal, { onlyDeleted: true })
-			.filter((project) => project.runtime === 'function')
+		const allFunctions = core.projects
+			.list(principal, { includeDeleted: true })
+			.filter((project) => project.runtime === 'function');
+		projects = allFunctions.filter((project) => project.deletedAt === null);
+		trash = allFunctions
+			.filter((project) => project.deletedAt !== null)
 			.map((project) => ({ slug: project.slug, name: project.name, purgeAt: project.purgeAt }));
 	} catch {
 		denied = true;
@@ -68,6 +70,16 @@ export const load: PageServerLoad = ({ locals }) => {
 		}
 	}
 	const canReadSecrets = hasPermission(principal, 'secret:read-metadata');
+
+	const latestDeployByProject = new Map(
+		core.deployments
+			.listForProjects(
+				principal,
+				projects.map((project) => project.id),
+				{ perProject: 1 }
+			)
+			.map((deployment) => [deployment.projectId, deployment])
+	);
 
 	const items: FunctionListItem[] = projects.map((project) => {
 		const item: FunctionListItem = {
@@ -94,7 +106,7 @@ export const load: PageServerLoad = ({ locals }) => {
 					message: current.message,
 					updatedAt: current.updatedAt
 				};
-			const latest = core.deployments.list(principal, row, { limit: 1 })[0];
+			const latest = latestDeployByProject.get(project.id);
 			if (latest)
 				item.lastDeploy = {
 					id: latest.id,

@@ -241,10 +241,11 @@ export class NodeLinkService {
 			}
 		}
 		const statuses = [...stored.values()].map((row) => row.testStatus);
+		const nodeViews = new Map(this.ctx.nodes.views(rows).map((view) => [view.id, view]));
 		return {
 			generatedAt: new Date(now).toISOString(),
 			nodes: rows.map((row) => {
-				const facts = this.ctx.nodes.view(row);
+				const facts = nodeViews.get(row.id)!;
 				return {
 					id: row.id,
 					name: row.name,

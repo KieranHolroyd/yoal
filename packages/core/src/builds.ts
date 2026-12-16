@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, lt } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lt } from 'drizzle-orm';
 import { builds, deployments, gitSources, nodes, projects, releases } from '@yoal/db';
 import {
 	buildCreateSchema,
@@ -520,14 +520,160 @@ export class BuildService {
 
 	list(principal: Principal, project: ProjectRow, options: { limit?: number; full?: boolean } = {}): BuildView[] {
 		this.ctx.iam.require(principal, 'build:read', { type: 'project', id: project.id });
-		return this.ctx.db
-			.select()
+		const rows = this.ctx.db
+			.select({
+				id: builds.id,
+				status: builds.status,
+				ref: builds.ref,
+				commitSha: builds.commitSha,
+				commitMessage: builds.commitMessage,
+				deploymentId: builds.deploymentId,
+				error: builds.error,
+				logTail: builds.logTail,
+				...(options.full ? { log: builds.log } : {}),
+				createdAt: builds.createdAt,
+				startedAt: builds.startedAt,
+				finishedAt: builds.finishedAt,
+				releaseSha256: releases.sha256,
+			})
 			.from(builds)
+			.leftJoin(releases, eq(releases.id, builds.releaseId))
 			.where(eq(builds.projectId, project.id))
 			.orderBy(desc(builds.createdAt))
 			.limit(Math.min(options.limit ?? 50, 200))
-			.all()
-			.map((row) => this.view(project, row, options.full));
+			.all();
+		return rows.map((row) =>
+			this.buildView(
+				project,
+				{
+					id: row.id,
+					status: row.status,
+					ref: row.ref,
+					commitSha: row.commitSha,
+					commitMessage: row.commitMessage,
+					deploymentId: row.deploymentId,
+					error: row.error,
+					logTail: row.logTail,
+					log: 'log' in row ? (row.log ?? null) : null,
+					createdAt: row.createdAt,
+					startedAt: row.startedAt,
+					finishedAt: row.finishedAt,
+				},
+				row.releaseSha256 ?? null,
+				options.full,
+			),
+		);
+	}
+
+	/**
+	 * Batched latest builds across many projects in one org. Applies the exact same per-project
+	 * `build:read` IAM check as calling `list()` per project; `readable` is true when `projectIds`
+	 * is empty or at least one non-deleted org project is readable by `principal`.
+	 */
+	listForProjects(
+		principal: Principal,
+		projectIds: readonly string[],
+		options: { perProject?: number; limit?: number; full?: boolean } = {},
+	): { builds: BuildView[]; readable: boolean } {
+		const uniqueIds = [...new Set(projectIds)];
+		if (uniqueIds.length === 0) return { builds: [], readable: true };
+		const perProject = Math.max(1, Math.min(options.perProject ?? 50, 200));
+		const limit = options.limit !== undefined ? Math.max(1, options.limit) : null;
+		const full = Boolean(options.full);
+
+		const projectRows: Array<{ id: string; slug: string }> = [];
+		for (let i = 0; i < uniqueIds.length; i += 400) {
+			const chunk = uniqueIds.slice(i, i + 400);
+			projectRows.push(
+				...this.ctx.db
+					.select({ id: projects.id, slug: projects.slug })
+					.from(projects)
+					.where(and(eq(projects.orgId, principal.orgId), isNull(projects.deletedAt), inArray(projects.id, chunk)))
+					.all(),
+			);
+		}
+		const allowedProjects = this.ctx.iam.filterAllowed(principal, 'build:read', projectRows, (project) => ({
+			type: 'project',
+			id: project.id,
+		}));
+		if (allowedProjects.length === 0) return { builds: [], readable: false };
+
+		const projectById = new Map(allowedProjects.map((project) => [project.id, project]));
+		const allowedIds = allowedProjects.map((project) => project.id);
+
+		interface JoinedBuildRow {
+			id: string;
+			project_id: string;
+			status: BuildStatus;
+			ref: string;
+			commit_sha: string | null;
+			commit_message: string | null;
+			deployment_id: string | null;
+			error: string | null;
+			log_tail: string | null;
+			log: string | null;
+			created_at: number;
+			started_at: number | null;
+			finished_at: number | null;
+			rel_sha256: string | null;
+		}
+
+		const collected: Array<{ createdAt: number; view: BuildView }> = [];
+		const singleChunk = allowedIds.length <= 400;
+		const logSelect = full ? 'log' : 'NULL AS log';
+		for (let i = 0; i < allowedIds.length; i += 400) {
+			const chunk = allowedIds.slice(i, i + 400);
+			const placeholders = chunk.map(() => '?').join(', ');
+			const limitClause = singleChunk && limit !== null ? ' LIMIT ?' : '';
+			const sqlText = `
+				WITH ranked AS (
+					SELECT id, project_id, status, ref, commit_sha, commit_message, release_id,
+					       deployment_id, error, log_tail, ${logSelect}, created_at, started_at, finished_at,
+					       ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY created_at DESC) AS _rn
+					FROM builds
+					WHERE project_id IN (${placeholders})
+				)
+				SELECT b.id, b.project_id, b.status, b.ref, b.commit_sha, b.commit_message,
+				       b.deployment_id, b.error, b.log_tail, b.log, b.created_at, b.started_at, b.finished_at,
+				       r.sha256 AS rel_sha256
+				FROM ranked b
+				LEFT JOIN releases r ON r.id = b.release_id
+				WHERE b._rn <= ?
+				ORDER BY b.created_at DESC${limitClause}
+			`;
+			const params: Array<string | number> = [...chunk, perProject];
+			if (singleChunk && limit !== null) params.push(limit);
+			const rows = this.ctx.sqlite.query<JoinedBuildRow, Array<string | number>>(sqlText).all(...params);
+			for (const row of rows) {
+				const project = projectById.get(row.project_id);
+				if (!project) continue;
+				collected.push({
+					createdAt: row.created_at,
+					view: this.buildView(
+						project,
+						{
+							id: row.id,
+							status: row.status,
+							ref: row.ref,
+							commitSha: row.commit_sha,
+							commitMessage: row.commit_message,
+							deploymentId: row.deployment_id,
+							error: row.error,
+							logTail: row.log_tail,
+							log: row.log,
+							createdAt: row.created_at,
+							startedAt: row.started_at,
+							finishedAt: row.finished_at,
+						},
+						row.rel_sha256,
+						full,
+					),
+				});
+			}
+		}
+		if (!singleChunk) collected.sort((a, b) => b.createdAt - a.createdAt);
+		const sliced = limit !== null && !singleChunk ? collected.slice(0, limit) : collected;
+		return { builds: sliced.map((entry) => entry.view), readable: true };
 	}
 
 	get(principal: Principal, project: ProjectRow, buildId: string): BuildView {
@@ -763,7 +909,30 @@ export class BuildService {
 		};
 	}
 
-	private view(project: ProjectRow, row: BuildRow, full = false): BuildView {
+	private view(project: Pick<ProjectRow, 'id' | 'slug'>, row: BuildRow, full = false): BuildView {
+		return this.buildView(project, row, this.releaseSha(row.releaseId), full);
+	}
+
+	private buildView(
+		project: Pick<ProjectRow, 'id' | 'slug'>,
+		row: Pick<
+			BuildRow,
+			| 'id'
+			| 'status'
+			| 'ref'
+			| 'commitSha'
+			| 'commitMessage'
+			| 'deploymentId'
+			| 'error'
+			| 'logTail'
+			| 'log'
+			| 'createdAt'
+			| 'startedAt'
+			| 'finishedAt'
+		>,
+		releaseSha256: string | null,
+		full = false,
+	): BuildView {
 		return {
 			id: row.id,
 			projectId: project.id,
@@ -772,7 +941,7 @@ export class BuildService {
 			ref: row.ref,
 			commitSha: row.commitSha,
 			commitMessage: row.commitMessage,
-			releaseSha256: this.releaseSha(row.releaseId),
+			releaseSha256,
 			deploymentId: row.deploymentId,
 			error: row.error,
 			logTail: full ? (row.log ?? row.logTail) : row.logTail,

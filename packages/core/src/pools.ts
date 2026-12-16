@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { and, desc, eq, inArray, isNull, lt } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, lt } from 'drizzle-orm';
 import {
 	appVolumes,
 	brokerAttachments,
@@ -167,6 +167,27 @@ export class PoolService {
 	/** The pool a disk row stands for (the mounted pool), by name, or null. */
 	poolOfDisk(diskId: string): string | null {
 		return this.ctx.db.select({ name: diskPools.name }).from(diskPools).where(eq(diskPools.diskId, diskId)).get()?.name ?? null;
+	}
+
+	/** Batch lookup of pool membership by disk id (branches and mounted pool disks). */
+	poolNamesByDisk(): { byBranch: Map<string, string>; byDisk: Map<string, string> } {
+		const byBranch = new Map<string, string>();
+		for (const row of this.ctx.db
+			.select({ diskId: diskPoolBranches.diskId, name: diskPools.name })
+			.from(diskPoolBranches)
+			.innerJoin(diskPools, eq(diskPools.id, diskPoolBranches.poolId))
+			.all()) {
+			byBranch.set(row.diskId, row.name);
+		}
+		const byDisk = new Map<string, string>();
+		for (const row of this.ctx.db
+			.select({ diskId: diskPools.diskId, name: diskPools.name })
+			.from(diskPools)
+			.where(isNotNull(diskPools.diskId))
+			.all()) {
+			if (row.diskId) byDisk.set(row.diskId, row.name);
+		}
+		return { byBranch, byDisk };
 	}
 
 	// ---------------------------------------------------------------- writes

@@ -262,6 +262,40 @@ export class IamService {
 		return this.decide(principal, permission, resource).allow;
 	}
 
+	/**
+	 * Filter a batch of items to those `principal` may perform `permission` on, compiling grants
+	 * once. Matches calling `require(principal, permission, resource)` per item (including inactive
+	 * org rules, guardrails, conditions, credential restrictions and step-up).
+	 */
+	filterAllowed<T>(
+		principal: Principal,
+		permission: Permission,
+		items: readonly T[],
+		resourceOf: (item: T) => ResourceRef | readonly ResourceRef[],
+	): T[] {
+		if (items.length === 0) return [];
+		if (principal.kind !== 'system' && !this.ctx.orgs.allowedWhileInactive(permission)) {
+			if (this.ctx.orgs.status(principal.orgId) !== 'active') return [];
+		}
+		const now = this.ctx.now();
+		if (stepUpEnabled() && stepUpAppliesTo(principal) && stepUpLevel(permission) !== 'none') {
+			try {
+				requireStepUp(principal, permission, now);
+			} catch {
+				return [];
+			}
+		}
+		const compiled = this.compiledFor(principal);
+		const context = { now, credential: principal.credential };
+		return items.filter((item) => {
+			const ref = resourceOf(item);
+			if (Array.isArray(ref)) {
+				return ref.some((resource) => authorize(compiled, { permission, resource, context }).allow);
+			}
+			return authorize(compiled, { permission, resource: ref as ResourceRef, context }).allow;
+		});
+	}
+
 	/** Throws `ForbiddenError` with the engine's reason in the message when the decision is deny. */
 	require(principal: Principal, permission: Permission, resource: ResourceRef): void {
 		// Say why plainly: a suspended or deleting org is read-only (docs/ORGANISATIONS.md O10).

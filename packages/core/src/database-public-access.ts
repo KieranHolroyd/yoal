@@ -228,6 +228,35 @@ export class DatabasePublicAccessService {
 		};
 	}
 
+	/** Batch version of `summary()` for `databases.list()`. */
+	summaries(dbs: readonly DatabaseRow[]): Map<string, DatabasePublicAccessSummary> {
+		const out = new Map<string, DatabasePublicAccessSummary>();
+		if (dbs.length === 0) return out;
+		const rowsByDb = new Map<string, AccessRow>();
+		const ids = dbs.map((db) => db.id);
+		for (let i = 0; i < ids.length; i += 400) {
+			for (const row of this.ctx.db
+				.select()
+				.from(databasePublicAccess)
+				.where(inArray(databasePublicAccess.databaseId, ids.slice(i, i + 400)))
+				.all()) {
+				rowsByDb.set(row.databaseId, row);
+			}
+		}
+		for (const db of dbs) {
+			const row = rowsByDb.get(db.id);
+			const host = row ? this.host(db) : null;
+			out.set(db.id, {
+				enabled: row?.enabled === true,
+				status: this.status(db, row).status,
+				host,
+				port: row?.port ?? null,
+				expiresAt: row?.expiresAt ? new Date(row.expiresAt).toISOString() : null,
+			});
+		}
+		return out;
+	}
+
 	/**
 	 * The outside URL for a role, or null when that role cannot use public access right now. Used
 	 * by the credentials reveal, which already checked and audited the caller.

@@ -63,6 +63,8 @@ export const load: PageServerLoad = ({ locals }) => {
 		}
 	}
 
+	const cluster = core.cluster.get();
+
 	return {
 		/** Counts and status dots for the Platform pane, which this page opens (D317). */
 		hints: navHints(principal),
@@ -76,7 +78,7 @@ export const load: PageServerLoad = ({ locals }) => {
 		targetVersion: core.ctx.config.desiredAgentVersion ?? null,
 		activeRollout,
 		recentRollouts,
-		rolloutDefaults: core.cluster.get().updates,
+		rolloutDefaults: cluster.updates,
 		/** Starting, resuming and cancelling need `platform:updates` from a dashboard session. */
 		canUpdateFleet: !denied && core.ctx.platformIam.allows(principal, 'platform:updates'),
 		/** A node's own services' logs are `platform` scopes: platform admins only (docs/LOGS.md §10.5). */
@@ -84,7 +86,7 @@ export const load: PageServerLoad = ({ locals }) => {
 		/** The node region field shows only while YOAL_FEATURE_REGIONS is on (HA-PLAN H26). */
 		regionsEnabled: core.regions.enabled(),
 		/** For the high availability summary: `single` is off. */
-		haProfile: core.cluster.get().ha.profile
+		haProfile: cluster.ha.profile
 	};
 };
 

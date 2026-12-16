@@ -311,8 +311,20 @@ export class DomainService {
 				.orderBy(desc(domains.createdAt))
 				.all();
 		}
+		if (project) {
+			return rows.map((row) => this.view(row, project));
+		}
+		if (rows.length === 0) return [];
+		const projectIds = [...new Set(rows.map((row) => row.projectId))];
+		const owners = new Map<string, ProjectRow>();
+		for (let i = 0; i < projectIds.length; i += 400) {
+			const chunk = projectIds.slice(i, i + 400);
+			for (const owner of this.ctx.db.select().from(projects).where(inArray(projects.id, chunk)).all() as ProjectRow[]) {
+				owners.set(owner.id, owner);
+			}
+		}
 		return rows.flatMap((row) => {
-			const owner = this.projectById(row.projectId);
+			const owner = owners.get(row.projectId);
 			return owner ? [this.view(row, owner)] : [];
 		});
 	}

@@ -181,19 +181,16 @@ export class HaService {
 		const identity = this.identityPlacement();
 		const mail = this.mailPlacement();
 		const spools = this.ctx.telemetrySpool.nodes();
-		const nameOf = (nodeId: string | null | undefined) =>
-			nodeId ? (this.ctx.db.select({ name: nodes.name }).from(nodes).where(eq(nodes.id, nodeId)).get()?.name ?? nodeId) : null;
+		const nodeRows = this.ctx.db.select().from(nodes).all();
+		const nodeNames = new Map(nodeRows.map((node) => [node.id, node.name]));
+		const nameOf = (nodeId: string | null | undefined) => (nodeId ? (nodeNames.get(nodeId) ?? nodeId) : null);
 		return {
 			profile,
 			planes,
 			ok: findings.every((finding) => finding.severity !== 'blocker'),
 			blockers: findings.filter((finding) => finding.severity === 'blocker').length,
 			findings,
-			nodes: this.ctx.db
-				.select()
-				.from(nodes)
-				.all()
-				.map((node) => {
+			nodes: nodeRows.map((node) => {
 					const capabilities = parseJson<string[]>(node.capabilitiesJson, []);
 					return {
 						id: node.id,

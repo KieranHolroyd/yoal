@@ -42,6 +42,7 @@ import {
 	type BucketCorsRule,
 	type BucketObjectLock,
 	type BucketUpdate,
+	type DiskSummary,
 	type Permission,
 	type Principal,
 	type ResourceRef,
@@ -177,14 +178,23 @@ export class StorageService {
 		// `scopeFilter` reads bindings only; a credential restriction still narrows an org grant.
 		const orgWide =
 			scope === 'all' && this.ctx.iam.can(principal, 'storage:read', { type: 'org' });
-		return this.ctx.db
+		const rawRows = this.ctx.db
 			.select()
 			.from(storageInstances)
 			.where(and(...filters))
-			.all()
-			.filter((row) => orgWide || this.canStoragePermission(principal, 'storage:read', row))
-			.sort((a, b) => a.name.localeCompare(b.name))
-			.map((row) => this.toView(row));
+			.all();
+		const visible = orgWide
+			? rawRows
+			: (() => {
+					const attachedProjects = this.attachmentProjects(principal.orgId);
+					return this.ctx.iam.filterAllowed(principal, 'storage:read', rawRows, (row) =>
+						this.storageResources(row, attachedProjects.get(row.id) ?? []),
+					);
+				})();
+		visible.sort((a, b) => a.name.localeCompare(b.name));
+		if (visible.length === 0) return [];
+		const batch = this.loadViewBatch(visible);
+		return visible.map((row) => this.toView(row, batch));
 	}
 
 	get(principal: Principal, name: string, options: { includeDeleted?: boolean } = {}): StorageView {
@@ -2163,9 +2173,91 @@ export class StorageService {
 		});
 	}
 
-	private toView(row: StorageRow): StorageView {
+	/** Every storage instance's attachment projects in one query, for the list filter. */
+	private attachmentProjects(orgId: string): Map<string, string[]> {
+		const map = new Map<string, string[]>();
+		for (const row of this.ctx.db
+			.select({ storageId: storageAttachments.storageId, projectId: storageAttachments.projectId })
+			.from(storageAttachments)
+			.where(eq(storageAttachments.orgId, orgId))
+			.all()) {
+			const ids = map.get(row.storageId) ?? [];
+			ids.push(row.projectId);
+			map.set(row.storageId, ids);
+		}
+		return map;
+	}
+
+	private loadViewBatch(rows: readonly StorageRow[]) {
+		const ids = rows.map((row) => row.id);
+		const nodeIds = [...new Set(rows.map((row) => row.nodeId))];
+		const nodeNames = new Map<string, string>();
+		for (let i = 0; i < nodeIds.length; i += 400) {
+			for (const node of this.ctx.db
+				.select({ id: nodes.id, name: nodes.name })
+				.from(nodes)
+				.where(inArray(nodes.id, nodeIds.slice(i, i + 400)))
+				.all()) {
+				nodeNames.set(node.id, node.name);
+			}
+		}
+		const disksById = this.ctx.disks.summaries(rows.map((row) => row.diskId));
+		const bucketsByStorage = new Map<string, StorageBucketView[]>();
+		const attachmentsByStorage = new Map<string, StorageAttachmentView[]>();
+		for (let i = 0; i < ids.length; i += 400) {
+			const chunk = ids.slice(i, i + 400);
+			for (const bucket of this.ctx.db
+				.select()
+				.from(storageBuckets)
+				.where(inArray(storageBuckets.storageId, chunk))
+				.all()) {
+				const list = bucketsByStorage.get(bucket.storageId) ?? [];
+				list.push(bucketView(bucket));
+				bucketsByStorage.set(bucket.storageId, list);
+			}
+			for (const { attachment, storage, project } of this.ctx.db
+				.select({ attachment: storageAttachments, storage: storageInstances, project: projects })
+				.from(storageAttachments)
+				.innerJoin(storageInstances, eq(storageInstances.id, storageAttachments.storageId))
+				.innerJoin(projects, eq(projects.id, storageAttachments.projectId))
+				.where(and(inArray(storageAttachments.storageId, chunk), isNull(projects.deletedAt)))
+				.all()) {
+				const grants = parseGrants(attachment.grantsJson);
+				const list = attachmentsByStorage.get(storage.id) ?? [];
+				list.push({
+					storageId: storage.id,
+					storageName: storage.name,
+					projectId: project.id,
+					projectSlug: project.slug,
+					envPrefix: attachment.envPrefix,
+					envNames: storageEnvNames(attachment.envPrefix, { public: storage.public, singleBucket: grants.length === 1 }),
+					grants,
+					accessKeyId: attachment.accessKeyId,
+					createdAt: new Date(attachment.createdAt).toISOString(),
+				});
+				attachmentsByStorage.set(storage.id, list);
+			}
+		}
+		for (const list of bucketsByStorage.values()) list.sort((a, b) => a.name.localeCompare(b.name));
+		for (const list of attachmentsByStorage.values()) {
+			list.sort((a, b) => a.projectSlug.localeCompare(b.projectSlug) || a.storageName.localeCompare(b.storageName));
+		}
+		return { nodeNames, disksById, bucketsByStorage, attachmentsByStorage };
+	}
+
+	private toView(
+		row: StorageRow,
+		batch?: {
+			nodeNames: Map<string, string>;
+			disksById: Map<string, DiskSummary>;
+			bucketsByStorage: Map<string, StorageBucketView[]>;
+			attachmentsByStorage: Map<string, StorageAttachmentView[]>;
+		},
+	): StorageView {
 		const info = storageEngineRegistry[row.engine];
-		const node = this.ctx.db.select({ name: nodes.name }).from(nodes).where(eq(nodes.id, row.nodeId)).get();
+		const nodeName = batch
+			? (batch.nodeNames.get(row.nodeId) ?? null)
+			: (this.ctx.db.select({ name: nodes.name }).from(nodes).where(eq(nodes.id, row.nodeId)).get()?.name ?? null);
 		return {
 			id: row.id,
 			name: row.name,
@@ -2175,7 +2267,7 @@ export class StorageService {
 			status: row.status,
 			message: row.message,
 			nodeId: row.nodeId,
-			nodeName: node?.name ?? null,
+			nodeName,
 			memoryMb: row.memoryMb,
 			cpus: row.cpus,
 			storageMb: row.storageMb,
@@ -2187,16 +2279,18 @@ export class StorageService {
 				process: `http://127.0.0.1:${row.hostPort}`,
 				container: `http://${storageAlias(row.id)}:${info.containerPort}`,
 			},
-			disk: this.ctx.disks.summary(row.diskId),
+			disk: batch ? (row.diskId ? (batch.disksById.get(row.diskId) ?? null) : null) : this.ctx.disks.summary(row.diskId),
 			region: STORAGE_REGION,
-			buckets: this.ctx.db
-				.select()
-				.from(storageBuckets)
-				.where(eq(storageBuckets.storageId, row.id))
-				.all()
-				.sort((a, b) => a.name.localeCompare(b.name))
-				.map(bucketView),
-			attachments: this.attachmentsOf(row.id),
+			buckets: batch
+				? (batch.bucketsByStorage.get(row.id) ?? [])
+				: this.ctx.db
+						.select()
+						.from(storageBuckets)
+						.where(eq(storageBuckets.storageId, row.id))
+						.all()
+						.sort((a, b) => a.name.localeCompare(b.name))
+						.map(bucketView),
+			attachments: batch ? (batch.attachmentsByStorage.get(row.id) ?? []) : this.attachmentsOf(row.id),
 			rootKey: rootKeyState(row),
 			sts: this.stsSettings(row),
 			capabilities: { sts: storageStsSupported(row.version) },

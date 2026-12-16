@@ -30,13 +30,18 @@ export const load: PageServerLoad = async ({ locals, request }) => {
 	const user = locals.user!;
 	const currentSessionId = locals.session?.id ?? null;
 
+	const [sessionsResult, accountsResult, passkeysResult] = await Promise.allSettled([
+		auth.api.listSessions({ headers: request.headers }),
+		auth.api.listUserAccounts({ headers: request.headers }),
+		auth.api.listPasskeys({ headers: request.headers })
+	]);
+
 	let sessions: Awaited<ReturnType<typeof toSessionSummaries>> = [];
 	let sessionsError: string | null = null;
-	try {
-		const listed = await auth.api.listSessions({ headers: request.headers });
-		sessions = toSessionSummaries(listed, currentSessionId);
-	} catch (error) {
-		sessionsError = `Active sessions are temporarily unavailable: ${authErrorMessage(error)}`;
+	if (sessionsResult.status === 'fulfilled') {
+		sessions = toSessionSummaries(sessionsResult.value, currentSessionId);
+	} else {
+		sessionsError = `Active sessions are temporarily unavailable: ${authErrorMessage(sessionsResult.reason)}`;
 	}
 
 	let accounts: Array<{
@@ -46,17 +51,18 @@ export const load: PageServerLoad = async ({ locals, request }) => {
 		createdAt: string | null;
 	}> = [];
 	let accountsError: string | null = null;
-	try {
-		const listed = await auth.api.listUserAccounts({ headers: request.headers });
+	if (accountsResult.status === 'fulfilled') {
 		// The password has its own card; this list is for external providers.
-		accounts = listed.filter((account) => account.providerId !== 'credential').map((account) => ({
-			id: account.id,
-			provider: providerLabel(account.providerId),
-			providerId: account.providerId,
-			createdAt: toIso(account.createdAt)
-		}));
-	} catch (error) {
-		accountsError = `Sign-in methods are temporarily unavailable: ${authErrorMessage(error)}`;
+		accounts = accountsResult.value
+			.filter((account) => account.providerId !== 'credential')
+			.map((account) => ({
+				id: account.id,
+				provider: providerLabel(account.providerId),
+				providerId: account.providerId,
+				createdAt: toIso(account.createdAt)
+			}));
+	} else {
+		accountsError = `Sign-in methods are temporarily unavailable: ${authErrorMessage(accountsResult.reason)}`;
 	}
 
 	let passkeys: Array<{
@@ -68,9 +74,8 @@ export const load: PageServerLoad = async ({ locals, request }) => {
 		createdAt: string | null;
 	}> = [];
 	let passkeysError: string | null = null;
-	try {
-		const listed = await auth.api.listPasskeys({ headers: request.headers });
-		passkeys = listed
+	if (passkeysResult.status === 'fulfilled') {
+		passkeys = passkeysResult.value
 			.map((passkey) => ({
 				id: passkey.id,
 				name: passkey.name?.trim() || getAuthenticatorName(passkey.aaguid) || 'Passkey',
@@ -83,8 +88,8 @@ export const load: PageServerLoad = async ({ locals, request }) => {
 				(a, b) =>
 					(b.createdAt ? Date.parse(b.createdAt) : 0) - (a.createdAt ? Date.parse(a.createdAt) : 0)
 			);
-	} catch (error) {
-		passkeysError = `Passkeys are temporarily unavailable: ${authErrorMessage(error)}`;
+	} else {
+		passkeysError = `Passkeys are temporarily unavailable: ${authErrorMessage(passkeysResult.reason)}`;
 	}
 
 	const verification = locals.principal!.verification;
