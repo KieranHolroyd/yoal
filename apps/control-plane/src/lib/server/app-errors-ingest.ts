@@ -68,6 +68,33 @@ function tooLarge(request: Request): boolean {
 	return Number.isFinite(declared) && declared > MAX_BODY_BYTES;
 }
 
+/** Read at most `limit` bytes; null means the body crossed the limit (the stream is cancelled). */
+async function readBounded(request: Request, limit: number): Promise<Uint8Array | null> {
+	const stream = request.body;
+	if (!stream) return new Uint8Array(0);
+	const reader = stream.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		if (!value) continue;
+		total += value.byteLength;
+		if (total > limit) {
+			await reader.cancel().catch(() => undefined);
+			return null;
+		}
+		chunks.push(value);
+	}
+	const bytes = new Uint8Array(total);
+	let offset = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return bytes;
+}
+
 export async function handleAppErrorIngest(
 	request: Request,
 	project: string,
@@ -83,8 +110,9 @@ export async function handleAppErrorIngest(
 	if (contentType.startsWith('multipart/form-data')) return json({ detail: 'unsupported media type' }, 415);
 
 	if (tooLarge(request)) return json({ detail: 'payload too large' }, 413);
-	const raw = new Uint8Array(await request.arrayBuffer());
-	if (raw.byteLength > MAX_BODY_BYTES) return json({ detail: 'payload too large' }, 413);
+	// Chunked bodies carry no Content-Length, so the ceiling is enforced while reading.
+	const raw = await readBounded(request, MAX_BODY_BYTES);
+	if (raw === null) return json({ detail: 'payload too large' }, 413);
 	const decoded = decode(request, raw);
 	if (decoded instanceof Response) return decoded;
 	if (decoded.byteLength > MAX_ENVELOPE_BYTES) return json({ detail: 'payload too large' }, 413);

@@ -44,6 +44,30 @@ describe('app error ingest edge', () => {
 		expect(seen).toHaveLength(0);
 	});
 
+	test('a chunked body over the limit is 413 and the reader is cancelled, not buffered', async () => {
+		const { seen, ingest } = fake();
+		let cancelled = false;
+		const chunk = new Uint8Array(64 * 1024);
+		// An endless chunked body with no Content-Length: buffering it would never finish.
+		const endless = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				controller.enqueue(chunk);
+			},
+			cancel() {
+				cancelled = true;
+			},
+		});
+		const response = await handleAppErrorIngest(
+			new Request(URL_BASE, { method: 'POST', body: endless, duplex: 'half' } as RequestInit),
+			'7',
+			'envelope',
+			ingest,
+		);
+		expect(response.status).toBe(413);
+		expect(cancelled).toBe(true);
+		expect(seen).toHaveLength(0);
+	});
+
 	test('the auth key comes from the header or the query string', async () => {
 		const { seen, ingest } = fake();
 		await handleAppErrorIngest(
