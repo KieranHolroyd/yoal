@@ -20,6 +20,13 @@ export interface UsageEvent {
 	now?: number;
 }
 
+/** Most hourly buckets held while the control plane is unreachable; beyond this, the oldest are dropped. */
+const MAX_BUFFERED_BUCKETS = 10_000;
+
+function bucketKey(row: Pick<AiUsageRecord, 'hour' | 'orgId' | 'projectId' | 'keyId' | 'serverId' | 'route' | 'task'>): string {
+	return `${row.hour}|${row.orgId}|${row.projectId ?? ''}|${row.keyId ?? ''}|${row.serverId ?? ''}|${row.route}|${row.task}`;
+}
+
 /**
  * In-memory hourly usage accumulator that flushes pre-aggregated counters to the control plane
  * every 10 s (docs/AI.md §7.5, AI16).
@@ -29,7 +36,15 @@ export class GatewayUsageTracker {
 
 	record(ev: UsageEvent): void {
 		const hour = Math.floor((ev.now ?? Date.now()) / 3_600_000) * 3_600_000;
-		const key = `${hour}|${ev.orgId}|${ev.projectId ?? ''}|${ev.keyId ?? ''}|${ev.serverId ?? ''}|${ev.route}|${ev.task}`;
+		const key = bucketKey({
+			hour,
+			orgId: ev.orgId,
+			projectId: ev.projectId,
+			keyId: ev.keyId,
+			serverId: ev.serverId,
+			route: ev.route,
+			task: ev.task,
+		});
 		let row = this.buckets.get(key);
 		if (!row) {
 			row = {
@@ -72,5 +87,36 @@ export class GatewayUsageTracker {
 		const records = [...this.buckets.values()];
 		this.buckets.clear();
 		return records;
+	}
+
+	/**
+	 * Put back a batch that failed to reach the control plane. Counters add onto anything recorded
+	 * since the drain, so nothing is double counted. The buffer stays bounded: when full, the oldest
+	 * hours are dropped first.
+	 */
+	restore(records: AiUsageRecord[]): void {
+		for (const rec of records) {
+			const key = bucketKey(rec);
+			const row = this.buckets.get(key);
+			if (!row) {
+				this.buckets.set(key, { ...rec });
+				continue;
+			}
+			row.requests += rec.requests;
+			row.errors += rec.errors;
+			row.cacheHits += rec.cacheHits;
+			row.inputTokens += rec.inputTokens;
+			row.outputTokens += rec.outputTokens;
+			row.cachedTokens += rec.cachedTokens;
+			row.images += rec.images;
+			row.pages += rec.pages;
+			row.audioSeconds += rec.audioSeconds;
+			row.latencyMsSum += rec.latencyMsSum;
+			row.ttftMsSum += rec.ttftMsSum;
+		}
+		if (this.buckets.size > MAX_BUFFERED_BUCKETS) {
+			const oldest = [...this.buckets.entries()].sort((a, b) => a[1].hour - b[1].hour);
+			for (const [key] of oldest.slice(0, this.buckets.size - MAX_BUFFERED_BUCKETS)) this.buckets.delete(key);
+		}
 	}
 }

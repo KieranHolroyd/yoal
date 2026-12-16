@@ -171,6 +171,9 @@ function errorJson(
 	);
 }
 
+/** Largest usage POST the control plane accepts (`aiUsageBatchSchema`); bigger backlogs go in chunks. */
+const USAGE_POST_MAX_RECORDS = 2000;
+
 /**
  * Pure-HTTP OpenAI-compatible AI inference gateway (docs/AI.md §7, N2).
  *
@@ -324,22 +327,33 @@ export class AiGatewayApp {
 		const mark = this.limiter.markFlush();
 		const records = this.usage.drain();
 		if (records.length === 0) return 0;
-		if (this.onFlushUsage) {
-			await this.onFlushUsage(records);
-			this.limiter.commitFlush(mark);
-			return records.length;
+		// Whatever did not land goes back into the buffer so the next flush retries it.
+		let landed = 0;
+		try {
+			if (this.onFlushUsage) {
+				await this.onFlushUsage(records);
+				landed = records.length;
+			} else {
+				if (!this.state.controlOrigin || !this.nodeToken) return records.length;
+				for (let i = 0; i < records.length; i += USAGE_POST_MAX_RECORDS) {
+					const batch = records.slice(i, i + USAGE_POST_MAX_RECORDS);
+					const res = await this.fetchFn(`${this.state.controlOrigin}/api/agent/ai/usage`, {
+						method: 'POST',
+						headers: {
+							authorization: `Bearer ${this.nodeToken}`,
+							'content-type': 'application/json',
+						},
+						body: JSON.stringify({ records: batch }),
+						signal: AbortSignal.timeout(10_000),
+					});
+					if (!res.ok) throw new Error(`Usage flush failed (${res.status})`);
+					landed += batch.length;
+				}
+			}
+		} catch (error) {
+			this.usage.restore(records.slice(landed));
+			throw error;
 		}
-		if (!this.state.controlOrigin || !this.nodeToken) return records.length;
-		const res = await this.fetchFn(`${this.state.controlOrigin}/api/agent/ai/usage`, {
-			method: 'POST',
-			headers: {
-				authorization: `Bearer ${this.nodeToken}`,
-				'content-type': 'application/json',
-			},
-			body: JSON.stringify({ records }),
-			signal: AbortSignal.timeout(10_000),
-		});
-		if (!res.ok) throw new Error(`Usage flush failed (${res.status})`);
 		this.limiter.commitFlush(mark);
 		return records.length;
 	}
