@@ -3,6 +3,8 @@ import {
 	alertRuleInputSchema,
 	alertRuleProblem,
 	isLogAlertKind,
+	isErrorIssueAlertKind,
+	alertNeedsTelemetry,
 	alertSilenceCreateSchema,
 	compareAlert,
 	type AlertChannelInfo,
@@ -45,7 +47,7 @@ import { toQueryResult, type ObservabilityService } from './observability.ts';
 import { buildSystemPrincipal } from './iam/system.ts';
 import { LogAlertEvaluator } from './log-alerts.ts';
 import { TELEMETRY_NOT_INSTALLED } from './telemetry.ts';
-import { SQLITE_DATASETS, isSqliteDataset } from './observability-sqlite.ts';
+import { SQLITE_DATASETS, aggregateFacts, appErrorFacts, isSqliteDataset } from './observability-sqlite.ts';
 import { newId, parseJson } from './util.ts';
 
 /**
@@ -1152,8 +1154,42 @@ export class AlertService {
 		}
 	}
 
+	/**
+	 * An `error_issue_count` rule (D435): one series per app error issue, labelled with its target
+	 * and issue ids, read from SQLite as the org. Each series links to its issue.
+	 */
+	#observeErrorIssues(orgId: string, spec: AlertRuleSpec, now: number): RuleObservation {
+		if (spec.query.mode !== 'builder') throw new ValidationError('An app error alert reads the app_errors dataset.');
+		const principal = this.#orgPrincipal(orgId);
+		const fromMs = now - spec.windowSeconds * 1000;
+		let visible: Set<string>;
+		try {
+			visible = new Set(this.ctx.projects.list(principal, { includeDeleted: false }).map((project) => project.id));
+		} catch {
+			visible = new Set();
+		}
+		const facts = appErrorFacts(this.ctx, principal, fromMs, now, visible, { prorate: spec.errorIssue?.mode !== 'regression' });
+		const builder = { ...spec.query.builder, timeSeries: false, limit: spec.query.builder.limit ?? 1_000 };
+		const result = aggregateFacts(builder, facts, { fromMs, toMs: now, maxDataPoints: 10, variables: spec.variables });
+		const origin = this.ctx.config.platformOrigin.replace(/\/$/, '');
+		const series = seriesFromResult(result).map((item) => ({
+			...item,
+			value: item.value === null ? null : Math.round(item.value * 100) / 100,
+			link: item.labels.issue_id ? `${origin}/errors?issue=${encodeURIComponent(item.labels.issue_id)}` : null,
+		}));
+		return {
+			series,
+			sql: result.sql,
+			link: `${origin}/errors`,
+			...(spec.errorIssue?.mode === 'regression'
+				? {}
+				: { notice: 'Events come from hourly counts; the hours at the edges of the window are prorated.' }),
+		};
+	}
+
 	/** A rule's series now: its metric query, or its log rule through the Logs Explorer. */
 	async #observe(orgId: string, spec: AlertRuleSpec, now: number): Promise<RuleObservation> {
+		if (isErrorIssueAlertKind(spec.kind)) return this.#observeErrorIssues(orgId, spec, now);
 		if (isLogAlertKind(spec.kind)) {
 			const observed = await this.#logs.observe(this.#orgPrincipal(orgId), spec, now);
 			return { series: observed.series, sql: observed.query, link: observed.link, ...(observed.notice ? { notice: observed.notice } : {}) };
@@ -1223,7 +1259,7 @@ export class AlertService {
 
 			// Log rules read through the Logs Explorer (SQLite or ClickHouse) and never wait for the
 			// telemetry store; metric rules are skipped, keeping their states, while it is down.
-			const metricDue = due.filter((row) => !isLogAlertKind(this.#spec(row).kind));
+			const metricDue = due.filter((row) => alertNeedsTelemetry(this.#spec(row)));
 			let telemetryReady = true;
 			if (metricDue.length > 0) {
 				const telemetry = this.ctx.telemetry;
@@ -1238,7 +1274,7 @@ export class AlertService {
 			if (!telemetryReady) report.skipped = 'telemetry_unavailable';
 			for (const row of due) {
 				const spec = this.#spec(row);
-				if (!telemetryReady && !isLogAlertKind(spec.kind)) continue;
+				if (!telemetryReady && alertNeedsTelemetry(spec)) continue;
 				const claimed = this.ctx.sqlite.run('UPDATE alert_rules SET next_eval_at = ? WHERE id = ? AND next_eval_at = ?', [
 					now + spec.intervalSeconds * 1000,
 					row.id,
@@ -1515,7 +1551,7 @@ export class AlertService {
 			status === 'resolved' ? `${row.name} has resolved.` : `${row.name}: ${conditionText(spec, unit)} over the last ${formatDuration(spec.windowSeconds * 1000)}.`,
 			...lines,
 			...(status === 'firing' && spec.runbook.trim() ? ['', `Runbook: ${spec.runbook.trim()}`] : []),
-			...(logsUrl ? ['', `Logs: ${logsUrl}`] : []),
+			...(logsUrl ? ['', `${isErrorIssueAlertKind(spec.kind) ? 'Errors' : 'Logs'}: ${logsUrl}`] : []),
 			'',
 			this.url(row.id),
 		].join('\n');

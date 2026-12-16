@@ -22,8 +22,11 @@ import type {
 	AppErrorDetail,
 	AppErrorEventView,
 	AppErrorExceptionView,
+	AppErrorAssign,
+	AppErrorAssignee,
 	AppErrorFrameView,
 	AppErrorIssueView,
+	AppErrorReleaseLink,
 	AppErrorLevel,
 	AppErrorListView,
 	AppErrorListQuery,
@@ -41,6 +44,7 @@ import type {
 } from '@yoal/contracts';
 import {
 	APP_ERROR_MONTHLY_LIMIT,
+	appErrorAssignSchema,
 	appErrorLevels,
 	appErrorListQuerySchema,
 	appErrorSettingsUpdateSchema,
@@ -149,6 +153,8 @@ interface IssueRow {
 	regressed_at: number | null;
 	resolved_at: number | null;
 	resolved_by: string | null;
+	assignee_id?: string | null;
+	assigned_at?: number | null;
 	count_24h?: number | null;
 }
 
@@ -580,7 +586,7 @@ function monthKey(now: number): string {
 	return new Date(now).toISOString().slice(0, 7);
 }
 
-function toIssueView(row: IssueRow, target?: TargetMetadata | null): AppErrorIssueView {
+function toIssueView(row: IssueRow, target?: TargetMetadata | null, people?: Map<string, string>): AppErrorIssueView {
 	return {
 		id: row.id,
 		projectId: row.project_id,
@@ -608,6 +614,8 @@ function toIssueView(row: IssueRow, target?: TargetMetadata | null): AppErrorIss
 		regressedAt: row.regressed_at,
 		resolvedAt: row.resolved_at,
 		resolvedBy: row.resolved_by,
+		assigneeId: row.assignee_id ?? null,
+		assigneeName: row.assignee_id ? (people?.get(row.assignee_id) ?? null) : null,
 	};
 }
 
@@ -1092,7 +1100,7 @@ export class AppErrorService {
 		const targets = this.#accessibleTargets(principal);
 		const targetId = (query as { target?: string }).target;
 		const selected = targetId ? targets.filter((row) => row.project_id === targetId) : targets;
-		return this.#listForTargets(selected, query);
+		return this.#listForTargets(selected, query, principal.userId);
 	}
 
 	orgGet(principal: Principal, issueId: string): AppErrorDetail {
@@ -1104,7 +1112,7 @@ export class AppErrorService {
 		const target = this.#targetRow(issue.project_id);
 		if (!target) throw new NotFoundError('App error');
 		this.#requireTargetRead(principal, target);
-		return this.#detailFor(target, issueId);
+		return this.#detailFor(target, issueId, principal);
 	}
 
 	orgSetStatus(principal: Principal, input: AppErrorStatusUpdate): number {
@@ -1125,6 +1133,146 @@ export class AppErrorService {
 			result: 'ok',
 		});
 		return changed;
+	}
+
+	/** Assign an issue to an org member, or clear it (D434). Notifies the new assignee. */
+	orgAssign(principal: Principal, issueId: string, input: AppErrorAssign): AppErrorIssueView {
+		const parsed = appErrorAssignSchema.safeParse(input);
+		if (!parsed.success) throw new ValidationError('Invalid assignee.', parsed.error.issues);
+		const issue = this.ctx.sqlite
+			.query<{ project_id: string }, [string]>('SELECT project_id FROM app_error_issues WHERE id = ?')
+			.get(issueId);
+		if (!issue) throw new NotFoundError('App error');
+		const target = this.#targetRow(issue.project_id);
+		if (!target) throw new NotFoundError('App error');
+		return this.#assign(principal, target, issueId, parsed.data.assigneeId);
+	}
+
+	/** Project-scoped form of `orgAssign` (REST under `/projects/<slug>/errors`). */
+	assign(principal: Principal, project: AppErrorProjectRef, issueId: string, input: AppErrorAssign): AppErrorIssueView {
+		this.#requireWrite(principal, project);
+		const parsed = appErrorAssignSchema.safeParse(input);
+		if (!parsed.success) throw new ValidationError('Invalid assignee.', parsed.error.issues);
+		const target = this.#targetRow(project.id);
+		if (!target) throw new NotFoundError('App error');
+		return this.#assign(principal, target, issueId, parsed.data.assigneeId);
+	}
+
+	#assign(principal: Principal, target: ProjectRow, issueId: string, assigneeId: string | null): AppErrorIssueView {
+		this.#requireTargetWrite(principal, target);
+		const row = this.ctx.sqlite
+			.query<IssueRow, [string, string]>('SELECT * FROM app_error_issues WHERE project_id = ? AND id = ?')
+			.get(target.project_id, issueId);
+		if (!row) throw new NotFoundError('App error');
+		if (assigneeId !== null && !this.#members(principal.orgId).some((member) => member.userId === assigneeId))
+			throw new ValidationError('Assign the issue to a member of this organisation.');
+		const now = this.ctx.now();
+		if ((row.assignee_id ?? null) !== assigneeId) {
+			this.ctx.sqlite.run('UPDATE app_error_issues SET assignee_id = ?, assigned_at = ? WHERE id = ?', [assigneeId, assigneeId ? now : null, issueId]);
+			this.ctx.audit.record({
+				principal,
+				action: 'app_errors.assign',
+				resource: target.kind === 'project' ? 'project' : 'org',
+				resourceId: target.kind === 'project' ? target.project_id : principal.orgId,
+				args: { issue: issueId, assignee: assigneeId },
+				result: 'ok',
+			});
+			// Tell the new assignee, unless they assigned it to themselves.
+			if (assigneeId && assigneeId !== principal.userId) {
+				const metadata = this.#metadataFor([target]).get(target.project_id);
+				const by = principal.userId ? (this.#userNames([principal.userId]).get(principal.userId) ?? 'Someone') : 'An automation';
+				try {
+					this.ctx.inbox?.notifications.publish({
+						topic: 'error.assigned',
+						severity: 'info',
+						title: `${by} assigned you ${row.name}`,
+						body: `${row.message.slice(0, 200)}${metadata ? ` (${metadata.name})` : ''}`,
+						orgId: principal.orgId,
+						audience: { type: 'user', userId: assigneeId },
+						href: `/errors?issue=${encodeURIComponent(issueId)}`,
+						groupKey: `error.assigned:${issueId}:${assigneeId}`,
+					});
+				} catch (error) {
+					console.error('[app-errors] assignment notification failed:', (error as Error).message);
+				}
+			}
+		}
+		const updated = this.ctx.sqlite.query<IssueRow, [string]>('SELECT * FROM app_error_issues WHERE id = ?').get(issueId)!;
+		return toIssueView(updated, this.#metadataFor([target]).get(target.project_id), this.#userNames([updated.assignee_id ?? null]));
+	}
+
+	#canWriteTarget(principal: Principal, target: ProjectRow): boolean {
+		try {
+			this.#requireTargetWrite(principal, target);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	/** Org members, for the assignee picker. Empty in core-only databases (no Better Auth tables). */
+	#members(orgId: string): AppErrorAssignee[] {
+		try {
+			return this.ctx.sqlite
+				.query<{ userId: string; name: string | null; email: string | null }, [string]>(
+					'SELECT m.userId AS userId, u.name AS name, u.email AS email FROM member m LEFT JOIN "user" u ON u.id = m.userId WHERE m.organizationId = ? ORDER BY u.name, u.email',
+				)
+				.all(orgId)
+				.map((row) => ({ userId: row.userId, name: row.name || row.email || row.userId, email: row.email }));
+		} catch {
+			return [];
+		}
+	}
+
+	#userNames(ids: Array<string | null>): Map<string, string> {
+		const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))];
+		if (unique.length === 0) return new Map();
+		try {
+			const rows = this.ctx.sqlite
+				.query<{ id: string; name: string | null; email: string | null }, string[]>(
+					`SELECT id, name, email FROM "user" WHERE id IN (${unique.map(() => '?').join(', ')})`,
+				)
+				.all(...unique);
+			return new Map(rows.map((row) => [row.id, row.name || row.email || row.id]));
+		} catch {
+			return new Map();
+		}
+	}
+
+	/**
+	 * Match a release string to a deployment of the linked project (D434): Yoal injects
+	 * `SENTRY_RELEASE=<deployment id>`, and people also report the deployment's short id or a git
+	 * SHA (at least 7 characters) of a build that produced a deployment. Standalone targets have
+	 * no deployments.
+	 */
+	releaseLink(target: Pick<ProjectRow, 'kind' | 'project_id'>, release: string | null): AppErrorReleaseLink | null {
+		if (!release || target.kind !== 'project') return null;
+		const value = release.trim();
+		if (!value || value.length > 200) return null;
+		const project = this.ctx.sqlite.query<{ slug: string }, [string]>('SELECT slug FROM projects WHERE id = ?').get(target.project_id);
+		if (!project) return null;
+		const direct = this.ctx.sqlite
+			.query<{ id: string; short_id: string }, [string, string, string]>(
+				'SELECT id, short_id FROM deployments WHERE project_id = ? AND (id = ? OR short_id = ?) LIMIT 1',
+			)
+			.get(target.project_id, value, value);
+		let match = direct;
+		if (!match && /^[0-9a-f]{7,40}$/i.test(value)) {
+			match = this.ctx.sqlite
+				.query<{ id: string; short_id: string }, [string, string]>(
+					`SELECT d.id AS id, d.short_id AS short_id FROM builds b JOIN deployments d ON d.id = b.deployment_id
+					 WHERE b.project_id = ? AND b.deployment_id IS NOT NULL AND b.commit_sha LIKE ? ORDER BY b.created_at DESC LIMIT 1`,
+				)
+				.get(target.project_id, `${value.toLowerCase()}%`);
+		}
+		if (!match) return null;
+		return {
+			release: value,
+			deploymentId: match.id,
+			shortId: match.short_id,
+			projectSlug: project.slug,
+			href: `/projects/${project.slug}/deployments/${match.id}`,
+		};
 	}
 
 	orgDeleteIssues(principal: Principal, ids: string[]): number {
@@ -1177,13 +1325,13 @@ export class AppErrorService {
 	list(principal: Principal, project: AppErrorProjectRef, query: AppErrorListQuery = {}): AppErrorListView {
 		this.#requireRead(principal, project);
 		const target = this.#targetRow(project.id);
-		return this.#listForTargets(target ? [target] : [], query);
+		return this.#listForTargets(target ? [target] : [], query, principal.userId);
 	}
 
-	#listForTargets(targets: ProjectRow[], query: AppErrorListQuery): AppErrorListView {
+	#listForTargets(targets: ProjectRow[], query: AppErrorListQuery, viewerId: string | null = null): AppErrorListView {
 		const parsed = appErrorListQuerySchema.safeParse(query);
 		if (!parsed.success) throw new ValidationError('Invalid app error filters.', parsed.error.issues);
-		const { status, level, environment, release, q, range, sort, before, offset, limit } = parsed.data;
+		const { status, level, environment, release, q, range, sort, before, offset, limit, assigned } = parsed.data;
 		const now = this.ctx.now();
 		const since = Math.floor(now / HOUR) * HOUR - 23 * HOUR;
 		const rangeStart =
@@ -1222,6 +1370,11 @@ export class AppErrorService {
 			where.push('i.last_release = ?');
 			params.push(release);
 		}
+		if (assigned === 'me') {
+			// A token without a user (an API key) has nothing assigned to it.
+			where.push('i.assignee_id = ?');
+			params.push(viewerId ?? '');
+		} else if (assigned === 'unassigned') where.push('i.assignee_id IS NULL');
 		if (q) {
 			where.push("(i.name LIKE ? ESCAPE '\\' OR i.message LIKE ? ESCAPE '\\' OR i.culprit LIKE ? ESCAPE '\\' OR i.id = ?)");
 			const like = `%${q.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
@@ -1286,8 +1439,9 @@ export class AppErrorService {
 			.all(...projectIds)
 			.map((row) => row.value);
 		const metadata = this.#metadataFor(targets);
+		const people = this.#userNames(page.map((row) => row.assignee_id ?? null));
 		return {
-			issues: page.map((row) => toIssueView(row, metadata.get(row.project_id))),
+			issues: page.map((row) => toIssueView(row, metadata.get(row.project_id), people)),
 			summary,
 			hourly,
 			nextBefore: offset === undefined && rows.length > limit ? (page.at(-1)?.last_seen_at ?? null) : null,
@@ -1301,10 +1455,10 @@ export class AppErrorService {
 		this.#requireRead(principal, project);
 		const target = this.#targetRow(project.id);
 		if (!target) throw new NotFoundError('App error');
-		return this.#detailFor(target, issueId);
+		return this.#detailFor(target, issueId, principal);
 	}
 
-	#detailFor(target: ProjectRow, issueId: string): AppErrorDetail {
+	#detailFor(target: ProjectRow, issueId: string, principal?: Principal): AppErrorDetail {
 		const projectId = target.project_id;
 		const now = this.ctx.now();
 		const hourStart = Math.floor(now / HOUR) * HOUR - 23 * HOUR;
@@ -1324,11 +1478,17 @@ export class AppErrorService {
 			.all(issueId, Math.floor(now / HOUR) * HOUR - 14 * DAY);
 		const day = DAY;
 		const dayStart = Math.floor(now / day) * day - 13 * day;
+		const canWrite = principal ? this.#canWriteTarget(principal, target) : false;
 		return {
-			issue: toIssueView(row, this.#metadataFor([target]).get(projectId)),
+			issue: toIssueView(row, this.#metadataFor([target]).get(projectId), this.#userNames([row.assignee_id ?? null])),
 			events,
 			hourly: this.#bucketsFor(hours, hourStart, HOUR, 24),
 			daily: this.#bucketsFor(hours, dayStart, day, 14),
+			releaseLinks: {
+				first: this.releaseLink(target, row.first_release),
+				last: this.releaseLink(target, row.last_release),
+			},
+			assignees: canWrite && principal ? this.#members(principal.orgId) : [],
 		};
 	}
 

@@ -281,8 +281,21 @@ export function aggregateFacts(
 
 const HOUR = 3_600_000;
 
-/** App error facts the caller may read, for `[fromMs, toMs]`. */
-export function appErrorFacts(ctx: CoreContext, principal: Principal, fromMs: number, toMs: number, visibleProjects: Set<string>): DatasetFact[] {
+/**
+ * App error facts the caller may read, for `[fromMs, toMs]`.
+ *
+ * With `prorate` (alerts, D435) each hour's events are scaled by how much of the hour falls in the
+ * window, so a 5-minute window over hourly counts is an estimate rather than the whole hour; the
+ * current hour's count so far is spread over the part of it that has passed.
+ */
+export function appErrorFacts(
+	ctx: CoreContext,
+	principal: Principal,
+	fromMs: number,
+	toMs: number,
+	visibleProjects: Set<string>,
+	options: { prorate?: boolean } = {},
+): DatasetFact[] {
 	const orgWide = ctx.iam.can(principal, 'project:read', { type: 'org' });
 	const allowed = (projectId: string): boolean => visibleProjects.has(projectId) || (projectId.startsWith('ext_') && orgWide);
 	const facts: DatasetFact[] = [];
@@ -293,12 +306,15 @@ export function appErrorFacts(ctx: CoreContext, principal: Principal, fromMs: nu
 			 WHERE p.org_id = ? AND h.hour >= ? AND h.hour <= ?`,
 		)
 		.all(principal.orgId, Math.floor(fromMs / HOUR) * HOUR, toMs);
+	const now = ctx.now();
 	for (const row of events) {
 		if (!allowed(row.project_id)) continue;
+		const n = options.prorate ? row.n * hourShare(row.hour, fromMs, toMs, now) : row.n;
+		if (options.prorate && n <= 0) continue;
 		facts.push({
 			ts: row.hour,
 			dims: { project_id: row.project_id, issue_id: row.issue_id, level: row.level, environment: row.environment, status: row.status },
-			values: { events: row.n },
+			values: { events: n },
 		});
 	}
 	const issues = ctx.sqlite
@@ -315,6 +331,14 @@ export function appErrorFacts(ctx: CoreContext, principal: Principal, fromMs: nu
 		if (row.regressed_at !== null && row.regressed_at >= fromMs && row.regressed_at <= toMs) facts.push({ ts: row.regressed_at, dims, values: { regressions: 1 } });
 	}
 	return facts;
+}
+
+/** The share of an hour bucket's events that fell in `[fromMs, toMs]`, assuming they were spread evenly. */
+export function hourShare(hour: number, fromMs: number, toMs: number, now: number): number {
+	const end = Math.min(hour + HOUR, Math.max(now, hour + 1));
+	const span = end - hour;
+	const overlap = Math.min(end, toMs) - Math.max(hour, fromMs);
+	return overlap <= 0 ? 0 : Math.min(1, overlap / span);
 }
 
 function parseStats(json: string | null): Record<string, unknown> {

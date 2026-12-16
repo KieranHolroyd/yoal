@@ -238,6 +238,7 @@ export const notificationTopics = [
 	{ id: 'backup.failed', group: 'data', label: 'Backup or restore failed', description: 'A database backup, restore or drill failed.', defaults: channels(true, true, true) },
 	{ id: 'database.failover', group: 'data', label: 'Database failover', description: 'A database primary changed or a promotion needs a decision.', defaults: channels(true, true, false) },
 	{ id: 'alert.firing', group: 'alerts', label: 'Alert firing', description: 'An alert rule or built-in alert started firing.', defaults: channels(true, false, false) },
+	{ id: 'error.assigned', group: 'alerts', label: 'An app error was assigned to me', description: 'Someone assigned an app error issue to you.', defaults: channels(true, true, false) },
 	{ id: 'alert.resolved', group: 'alerts', label: 'Alert resolved', description: 'A firing alert recovered.', defaults: channels(true, false, false) },
 	{ id: 'update.available', group: 'platform', label: 'Update available', description: 'A newer Yoal release is available on this host’s channel.', defaults: channels(true, false, false) },
 	{ id: 'update.finished', group: 'platform', label: 'Update finished', description: 'The control plane or a node finished updating, or rolled back.', defaults: channels(true, true, false) },

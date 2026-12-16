@@ -104,8 +104,8 @@ is, so staging never reopens or inflates a production issue.
 
 The **Issues** section opens with unresolved, 24-hour, reporting-target and resolved counts and
 14-day charts of events and new issues (hover a bar for its value). Status tabs (**Unresolved**,
-**Resolved**, **Ignored**, **All**) show their counts. Filter by target, level, environment, release
-and when it was last seen (24 hours, 7 days, 30 days or all), search the type, message, culprit or
+**Resolved**, **Ignored**, **All**) show their counts. Filter by target, level, environment, release,
+assignee (**Assigned to me** or **Unassigned**) and when it was last seen (24 hours, 7 days, 30 days or all), search the type, message, culprit or
 issue id, and sort by last seen, first seen or most events. Active filters show as chips you can
 remove one at a time.
 
@@ -120,6 +120,27 @@ extra. Step through occurrences with the arrows or the list beside it. **Resolve
 new event reopens it and flags the regression. **Ignore** keeps counting but hides it from the
 default list. The **⋯** menu copies a link or the issue id, and deletes the issue with its events and
 counts.
+
+### Assigning and releases
+
+If you can resolve an issue, you can assign it to a member of the organisation from the details card,
+or set it back to **Nobody**. The person you assign gets a notification (in the bell and as a push
+notification by default; they can change this under the **An app error was assigned to me** topic in
+their notification preferences). Assigning yourself sends nothing. Rows show who an issue is assigned
+to.
+
+The first and last release link to their deployment when the issue belongs to a Yoal project and the
+release names one. Yoal sets `SENTRY_RELEASE` to the deployment id for you, so this works without
+any setup; a deployment's short id or a commit SHA (at least 7 characters) from a build also
+matches. Other release names, such as `v1.2.3`, stay as text.
+
+### Alert rules
+
+For more than the single new-or-regressed notification, create an **App errors** alert rule under
+**Alerts → Rules**. It has one series per issue and fires either when an issue's events in the
+window cross a threshold (**Spike**) or when a resolved issue happens again (**Regression**). You
+can limit it to one project, environment or level. See [alerts](/observe/alerts#app-error-rules).
+Dashboards can also chart app errors: use the **App errors** template or the `app_errors` dataset.
 
 ### Keyboard shortcuts
 
@@ -148,6 +169,7 @@ race.
 ## Not included
 
 Source maps are not uploaded yet, so a minified browser stack shows the minified location. There
-are no performance traces, session replays, profiling, crons, uptime checks, issue comments,
-assignment, teams or custom alert rules. A new or regressed issue can send one notification to the
-organisation's configured channels; it is off by default.
+are no performance traces, session replays, profiling, crons, uptime checks, issue comments or
+teams, and an issue has at most one assignee. A new or regressed issue can send one notification to
+the organisation's configured channels; it is off by default. For thresholds, use an **App errors**
+alert rule.

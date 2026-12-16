@@ -86,6 +86,26 @@ export interface AppErrorIssueView {
 	regressedAt: number | null;
 	resolvedAt: number | null;
 	resolvedBy: string | null;
+	/** The person working on it (D434); null when nobody is. */
+	assigneeId?: string | null;
+	assigneeName?: string | null;
+}
+
+/** A release string matched to the deployment it names (D434). */
+export interface AppErrorReleaseLink {
+	release: string;
+	deploymentId: string;
+	shortId: string;
+	projectSlug: string;
+	/** `/projects/<slug>/deployments/<id>`. */
+	href: string;
+}
+
+/** Someone an issue can be assigned to: a member of the org. */
+export interface AppErrorAssignee {
+	userId: string;
+	name: string;
+	email: string | null;
 }
 
 export interface AppErrorSummary {
@@ -118,6 +138,10 @@ export interface AppErrorDetail {
 	hourly: number[];
 	/** Daily counts for the last 14 days, oldest first. */
 	daily: number[];
+	/** First and last release matched to deployments of the linked project, when they can be. */
+	releaseLinks?: { first: AppErrorReleaseLink | null; last: AppErrorReleaseLink | null };
+	/** Org members the caller can assign the issue to; empty when the caller cannot change it. */
+	assignees?: AppErrorAssignee[];
 }
 
 export interface AppErrorUsageView {
@@ -216,6 +240,8 @@ export const appErrorListQuerySchema = z.object({
 	q: z.string().trim().max(200).optional(),
 	range: z.enum(appErrorRanges).default('all'),
 	sort: z.enum(appErrorSorts).default('last_seen'),
+	/** `me`: assigned to the caller; `unassigned`: nobody (D434). */
+	assigned: z.enum(['me', 'unassigned']).optional(),
 	before: z.coerce.number().int().positive().optional(),
 	offset: z.coerce.number().int().min(0).optional(),
 	limit: z.coerce.number().int().min(1).max(200).default(50),
@@ -227,6 +253,12 @@ export const appErrorStatusUpdateSchema = z.object({
 	status: z.enum(appErrorStatuses),
 });
 export type AppErrorStatusUpdate = z.infer<typeof appErrorStatusUpdateSchema>;
+
+/** Assign an issue to an org member, or clear it with null (D434). */
+export const appErrorAssignSchema = z.object({
+	assigneeId: z.string().trim().min(1).max(64).nullable(),
+});
+export type AppErrorAssign = z.infer<typeof appErrorAssignSchema>;
 
 export const appErrorSettingsUpdateSchema = z.object({
 	enabled: z.boolean().optional(),

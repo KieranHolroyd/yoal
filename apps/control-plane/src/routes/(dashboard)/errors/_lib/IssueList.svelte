@@ -94,6 +94,7 @@
 			level: null,
 			environment: null,
 			release: null,
+			assigned: null,
 			range: null
 		})
 	);
@@ -393,6 +394,18 @@
 				</NativeSelect.Root>
 			{/if}
 			<NativeSelect.Root
+				name="assigned"
+				value={filters.assigned}
+				size="sm"
+				class="w-40"
+				aria-label="Assignee"
+				onchange={submit}
+			>
+				<NativeSelect.Option value="">Anyone</NativeSelect.Option>
+				<NativeSelect.Option value="me">Assigned to me</NativeSelect.Option>
+				<NativeSelect.Option value="unassigned">Unassigned</NativeSelect.Option>
+			</NativeSelect.Root>
+			<NativeSelect.Root
 				name="sort"
 				value={filters.sort}
 				size="sm"
@@ -540,6 +553,9 @@
 									<span>{issue.environment}</span>
 									{#if issue.lastRelease}<span class="max-w-40 truncate font-mono"
 											>{issue.lastRelease}</span
+										>{/if}
+									{#if issue.assigneeId}<span class="text-foreground/80"
+											>→ {issue.assigneeName ?? 'someone'}</span
 										>{/if}
 									<span class="sm:hidden">{compactNumber(issue.count)} events</span>
 								</span>

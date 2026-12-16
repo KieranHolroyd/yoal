@@ -188,6 +188,10 @@ export function querySummary(
 		const by = logs.groupBy.length ? ` by ${logs.groupBy.join(', ')}` : '';
 		return `Log lines · ${where}${by} · ${condition}`;
 	}
+	if (rule.kind === 'error_issue_count' && rule.query.mode === 'builder') {
+		const regression = rule.query.builder.metrics[0]?.field === 'regressions';
+		return `App errors · ${regression ? 'regressions' : 'events'} per issue · ${condition}`;
+	}
 	if (rule.query.mode !== 'builder') return `SQL · ${condition}`;
 	const { builder } = rule.query;
 	const dataset = datasets?.find((item) => item.name === builder.dataset)?.label ?? builder.dataset;
@@ -416,6 +420,11 @@ export const RULE_KINDS: Array<{ value: AlertRuleKind; label: string; help: stri
 		value: 'log_pattern_new',
 		label: 'New log pattern',
 		help: 'A message pattern never seen before in the scope appears. Needs ClickHouse.'
+	},
+	{
+		value: 'error_issue_count',
+		label: 'App errors',
+		help: 'An app error issue spikes or regresses. One series per issue; works without ClickHouse.'
 	}
 ];
 

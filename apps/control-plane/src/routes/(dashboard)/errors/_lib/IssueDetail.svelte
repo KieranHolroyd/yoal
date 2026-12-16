@@ -24,6 +24,7 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import { Kbd } from '#lib/components/ui/kbd/index.js';
+	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import CodeBlock from '../../_lib/CodeBlock.svelte';
 	import RowMenu from '../../_lib/RowMenu.svelte';
@@ -111,6 +112,21 @@
 			pending = null;
 		}
 	}
+
+	let assigning = $state(false);
+	/** Assign the issue to an org member, or clear it (D434); the assignee is notified. */
+	async function assign(assigneeId: string) {
+		if (assigning || assigneeId === (issue.assigneeId ?? '')) return;
+		assigning = true;
+		try {
+			await runAction('?/assignIssue', { issueId: issue.id, assigneeId });
+		} finally {
+			assigning = false;
+		}
+	}
+	const assignees = $derived(detail.assignees ?? []);
+	const firstLink = $derived(detail.releaseLinks?.first ?? null);
+	const lastLink = $derived(detail.releaseLinks?.last ?? null);
 
 	function remove() {
 		askConfirm({
@@ -536,10 +552,53 @@
 								{issue.targetName ?? '—'}
 							{/if}
 						</dd>
+						<dt class="text-muted-foreground">Assignee</dt>
+						<dd class="flex min-w-0 justify-end">
+							{#if assignees.length > 0}
+								<NativeSelect.Root
+									value={issue.assigneeId ?? ''}
+									size="sm"
+									class="w-40"
+									aria-label="Assignee"
+									disabled={assigning}
+									onchange={(event: Event) =>
+										assign((event.currentTarget as HTMLSelectElement).value)}
+								>
+									<NativeSelect.Option value="">Nobody</NativeSelect.Option>
+									{#each assignees as person (person.userId)}
+										<NativeSelect.Option value={person.userId}
+											>{person.userId === page.data.user?.id
+												? `${person.name} (me)`
+												: person.name}</NativeSelect.Option
+										>
+									{/each}
+								</NativeSelect.Root>
+							{:else}
+								<span class="truncate"
+									>{issue.assigneeName ?? (issue.assigneeId ? 'Someone' : 'Nobody')}</span
+								>
+							{/if}
+						</dd>
 						<dt class="text-muted-foreground">First release</dt>
-						<dd class="truncate text-right font-mono">{issue.firstRelease ?? '—'}</dd>
+						<dd class="truncate text-right font-mono">
+							{#if firstLink}
+								<a
+									href={firstLink.href}
+									class="hover:underline"
+									title="Deployment {firstLink.shortId}">{issue.firstRelease}</a
+								>
+							{:else}{issue.firstRelease ?? '—'}{/if}
+						</dd>
 						<dt class="text-muted-foreground">Last release</dt>
-						<dd class="truncate text-right font-mono">{issue.lastRelease ?? '—'}</dd>
+						<dd class="truncate text-right font-mono">
+							{#if lastLink}
+								<a
+									href={lastLink.href}
+									class="hover:underline"
+									title="Deployment {lastLink.shortId}">{issue.lastRelease}</a
+								>
+							{:else}{issue.lastRelease ?? '—'}{/if}
+						</dd>
 						<dt class="text-muted-foreground">First seen</dt>
 						<dd class="text-right">{formatDateTime(issue.firstSeenAt)}</dd>
 						<dt class="text-muted-foreground">Last seen</dt>

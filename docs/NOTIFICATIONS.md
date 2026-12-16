@@ -182,7 +182,7 @@ who had read it, so it comes back as unread once rather than as twenty lines.
 
 A topic is what a person subscribes to (`notificationTopics` in contracts): `activity.succeeded`,
 `activity.failed`, `deployment.failed`, `deployment.promoted`, `pipeline.failed`, `cron.failed`,
-`backup.failed`, `database.failover`, `alert.firing`, `alert.resolved`, `update.available`,
+`backup.failed`, `database.failover`, `alert.firing`, `error.assigned` (D434), `alert.resolved`, `update.available`,
 `update.finished`, `node.status`, `access.request` (required), `org.status` (required), `system`.
 Adding a topic needs no migration; an unknown stored topic is shown with the `system` defaults.
 

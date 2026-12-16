@@ -48,12 +48,73 @@ export type AlertState = (typeof alertStates)[number];
 
 export type AlertRuleHealth = 'ok' | 'error' | 'unknown';
 
-/** `metric`: a telemetry query (D109). The others read logs (docs/LOGS.md §9.1). */
-export const alertRuleKinds = ['metric', 'log_count', 'log_pattern_new'] as const;
+/**
+ * `metric`: a telemetry query (D109). `log_count` and `log_pattern_new` read logs (docs/LOGS.md
+ * §9.1). `error_issue_count` reads app error issues (D435, docs/APP-ERRORS.md §7.2).
+ */
+export const alertRuleKinds = ['metric', 'log_count', 'log_pattern_new', 'error_issue_count'] as const;
 export type AlertRuleKind = (typeof alertRuleKinds)[number];
 
 export function isLogAlertKind(kind: AlertRuleKind | undefined): kind is 'log_count' | 'log_pattern_new' {
 	return kind === 'log_count' || kind === 'log_pattern_new';
+}
+
+// --- app error issue alerts (D435) -------------------------------------------------------------
+
+/**
+ * `error_issue_count` modes. `spike`: one series per issue, its events over the window (from the
+ * exact hourly counts, the current hour prorated) compared with the threshold. `regression`: one
+ * series per issue that regressed (a resolved issue happened again) within the window, value 1.
+ */
+export const errorIssueAlertModes = ['spike', 'regression'] as const;
+export type ErrorIssueAlertMode = (typeof errorIssueAlertModes)[number];
+
+export const errorIssueAlertSchema = z.object({
+	mode: z.enum(errorIssueAlertModes).default('spike'),
+});
+export type ErrorIssueAlertOptions = z.infer<typeof errorIssueAlertSchema>;
+
+export function isErrorIssueAlertKind(kind: AlertRuleKind | undefined): kind is 'error_issue_count' {
+	return kind === 'error_issue_count';
+}
+
+/** Dimensions an `error_issue_count` rule may filter on. */
+export const errorIssueAlertFilterFields = ['project_id', 'environment', 'level', 'status'] as const;
+
+/**
+ * The query of an `error_issue_count` rule: the `app_errors` dataset, one series per issue, with
+ * optional filters (a target id, an environment, a level).
+ */
+export function errorIssueAlertQuery(
+	mode: ErrorIssueAlertMode = 'spike',
+	filters: { projectId?: string; environment?: string; level?: string } = {},
+): PanelQuery {
+	return {
+		mode: 'builder',
+		builder: {
+			dataset: 'app_errors',
+			metrics: [{ field: mode === 'regression' ? 'regressions' : 'events', agg: 'sum' }],
+			groupBy: ['project_id', 'issue_id'],
+			filters: [
+				...(filters.projectId ? [{ field: 'project_id', op: 'eq' as const, value: filters.projectId }] : []),
+				...(filters.environment ? [{ field: 'environment', op: 'eq' as const, value: filters.environment }] : []),
+				...(filters.level ? [{ field: 'level', op: 'eq' as const, value: filters.level }] : []),
+			],
+			timeSeries: false,
+			interval: 'auto',
+		},
+	};
+}
+
+/**
+ * Whether a rule needs the telemetry store to evaluate. Log rules, app error rules and metric
+ * rules over the SQLite datasets (`logs`, `app_errors`, `nodes`) do not, so they keep running on a
+ * light install or while ClickHouse is down.
+ */
+export function alertNeedsTelemetry(spec: Pick<AlertRuleSpec, 'kind' | 'query'>): boolean {
+	if (isLogAlertKind(spec.kind) || isErrorIssueAlertKind(spec.kind)) return false;
+	if (spec.query.mode !== 'builder') return true;
+	return !['logs', 'app_errors', 'nodes'].includes(spec.query.builder.dataset);
 }
 
 /** Scopes a log alert may read: tenant scopes only (platform and edge logs are for admins, §10.5). */
@@ -90,6 +151,8 @@ export const alertRuleInputSchema = z.object({
 	query: panelQuerySchema,
 	/** `log_pattern_new` only. */
 	pattern: logPatternAlertSchema.optional(),
+	/** `error_issue_count` only (D435). */
+	errorIssue: errorIssueAlertSchema.optional(),
 	/** Values for `$variables` in the query (a rule made from a dashboard panel keeps them). */
 	variables: queryVariablesSchema.default({}),
 	condition: alertConditionSchema,
@@ -142,7 +205,10 @@ export function alertQueryProblem(query: PanelQuery): string | null {
  * Check a rule's kind matches its query, beyond the schema (which cannot refine without breaking
  * `.partial()`). Returns the field path and message, or null.
  */
-export function alertRuleProblem(spec: Pick<AlertRuleSpec, 'kind' | 'query' | 'condition'>): { path: string; message: string } | null {
+export function alertRuleProblem(
+	spec: Pick<AlertRuleSpec, 'kind' | 'query' | 'condition'> & { errorIssue?: ErrorIssueAlertOptions },
+): { path: string; message: string } | null {
+	if (isErrorIssueAlertKind(spec.kind)) return errorIssueRuleProblem(spec);
 	const logs = logsBuilderOf(spec.query);
 	if (!isLogAlertKind(spec.kind)) {
 		if (logs) return { path: 'kind', message: 'A rule over logs is a log alert: pick "Log line count" or "New log pattern".' };
@@ -163,6 +229,24 @@ export function alertRuleProblem(spec: Pick<AlertRuleSpec, 'kind' | 'query' | 'c
 		if (spec.condition.op !== 'gte' && spec.condition.op !== 'gt')
 			return { path: 'condition', message: 'A new-pattern alert fires when a new pattern appears at least N times: use ≥ or >.' };
 	}
+	return null;
+}
+
+function errorIssueRuleProblem(
+	spec: Pick<AlertRuleSpec, 'query' | 'condition'> & { errorIssue?: ErrorIssueAlertOptions },
+): { path: string; message: string } | null {
+	if (spec.query.mode !== 'builder' || spec.query.builder.dataset !== 'app_errors')
+		return { path: 'query', message: 'An app error alert reads the app_errors dataset.' };
+	const builder = spec.query.builder;
+	const mode = spec.errorIssue?.mode ?? 'spike';
+	const field = mode === 'regression' ? 'regressions' : 'events';
+	if (builder.metrics.length !== 1 || builder.metrics[0]!.field !== field)
+		return { path: 'query', message: `A ${mode} alert measures ${field}.` };
+	if (!builder.groupBy.includes('issue_id')) return { path: 'query', message: 'An app error alert has one series per issue: group by issue_id.' };
+	const outside = builder.filters.find((filter) => !(errorIssueAlertFilterFields as readonly string[]).includes(filter.field));
+	if (outside) return { path: 'query', message: `App error alerts filter on ${errorIssueAlertFilterFields.join(', ')}; not ${outside.field}.` };
+	if (mode === 'regression' && spec.condition.op !== 'gte' && spec.condition.op !== 'gt')
+		return { path: 'condition', message: 'A regression alert fires when an issue regresses: use ≥ 1.' };
 	return null;
 }
 
