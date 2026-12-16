@@ -31,13 +31,13 @@ export const PROVIDERS: ProviderRule[] = [
 	},
 	{
 		name: 'microsoft',
-		domains: /^(outlook|hotmail|live|msn)\.[a-z.]+$/,
+		domains: /^(outlook|hotmail|live|msn)\.((com|net|org|co)\.)?[a-z]{2,3}$/,
 		mx: /(^|\.)(protection\.outlook\.com|hotmail\.com|outlook\.com)$/,
 		limits: { connections: 2, perMinute: 30 },
 	},
 	{
 		name: 'yahoo',
-		domains: /^(yahoo|ymail|rocketmail|aol)\.[a-z.]+$/,
+		domains: /^(yahoo|ymail|rocketmail|aol)\.((com|net|org|co)\.)?[a-z]{2,3}$/,
 		mx: /(^|\.)(yahoodns\.net|aol\.com)$/,
 		limits: { connections: 2, perMinute: 30 },
 	},

@@ -39,8 +39,13 @@ export function retryDelaySeconds(attempts: number): number {
 	return schedule[Math.min(attempts, schedule.length - 1)]!;
 }
 
+/** How long a domain's preferred MX host is remembered for shaping, and after a failed lookup. */
+const MX_CACHE_MS = 60 * 60_000;
+const MX_FAILURE_CACHE_MS = 5 * 60_000;
+
 export class DeliveryQueue {
 	private readonly inFlight = new Set<string>();
+	private readonly mxCache = new Map<string, { host: string | null; expires: number }>();
 	private groups = 0;
 	private timer: ReturnType<typeof setInterval> | null = null;
 	private ticking = false;
@@ -90,10 +95,12 @@ export class DeliveryQueue {
 				list.push(recipient);
 				byDomain.set(recipient.domain, list);
 			}
+			await this.resolveMxHosts([...byDomain.keys()], now);
+			if (this.stopped) return;
 			const maxGroups = this.options.maxGroups ?? 16;
 			for (const [domain, recipients] of byDomain) {
 				if (this.groups >= maxGroups) break;
-				const provider = providerFor(domain);
+				const provider = providerFor(domain, this.mxCache.get(domain)?.host ?? undefined);
 				const budget = Math.min(this.options.shaper.budget(provider.key, provider.limits), this.options.maxBatch ?? 50);
 				if (budget <= 0) continue;
 				const batch = recipients.slice(0, budget);
@@ -109,6 +116,26 @@ export class DeliveryQueue {
 		} finally {
 			this.ticking = false;
 		}
+	}
+
+	/**
+	 * Look up the preferred MX host of each domain that is not cached, so shaping can key a
+	 * customer domain hosted on a big provider's mail servers into that provider's bucket.
+	 */
+	private async resolveMxHosts(domains: string[], now: number): Promise<void> {
+		const stale = domains.filter((domain) => (this.mxCache.get(domain)?.expires ?? 0) <= now);
+		await Promise.all(
+			stale.map(async (domain) => {
+				const resolver = this.options.delivery.resolver;
+				try {
+					const records = await resolver.resolveMx(domain);
+					const best = [...records].sort((a, b) => a.priority - b.priority)[0];
+					this.mxCache.set(domain, { host: best?.exchange.replace(/\.$/, '') || null, expires: now + MX_CACHE_MS });
+				} catch {
+					this.mxCache.set(domain, { host: null, expires: now + MX_FAILURE_CACHE_MS });
+				}
+			}),
+		);
 	}
 
 	private async run(domain: string, providerKey: string, batch: SpoolRecipient[], hostnames: MailHostnames): Promise<void> {
