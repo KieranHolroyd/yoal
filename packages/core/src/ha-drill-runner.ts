@@ -191,7 +191,7 @@ export class HaDrillRunner {
 		this.#assert(principal);
 		return this.ctx.sqlite
 			.query<HaDrillRow, [number]>('SELECT * FROM ha_drills ORDER BY created_at DESC, rowid DESC LIMIT ?')
-			.all(Math.min(Math.max(limit, 1), 200))
+			.all(Math.min(Math.max(Math.floor(limit), 1), 200))
 			.map((row) => this.#view(principal, row));
 	}
 
