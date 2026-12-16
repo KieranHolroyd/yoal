@@ -113,6 +113,11 @@ export function localClock(timezone: string | null | undefined, now: number): { 
 	return { date: `${part('year')}-${part('month')}-${part('day')}`, hour: Number(part('hour')) % 24 };
 }
 
+/** The queued rows that are still unread and not archived. */
+function unreadOnly(rows: NotificationRow[]): NotificationRow[] {
+	return rows.filter((row) => !row.read_at && !row.archived_at);
+}
+
 /** Inside a person's quiet hours right now? */
 export function inQuietHours(preferences: NotificationPreferences, now: number): boolean {
 	const quiet = preferences.quietHours;
@@ -617,14 +622,22 @@ export class NotificationService {
 				continue;
 			}
 			if (!inQuietHours(preferences, now)) {
-				const items = this.#takeQueued(userId, 'quiet');
+				const queued = this.#queued(userId, 'quiet');
+				const items = unreadOnly(queued);
 				if (items.length) {
-					await email([address], {
-						subject: `Yoal: ${items.length === 1 ? items[0]!.title : `${items.length} notifications from your quiet hours`}`,
-						text: this.#digestText('Held during your quiet hours:', items),
-					});
-					result.held += 1;
+					try {
+						await email([address], {
+							subject: `Yoal: ${items.length === 1 ? items[0]!.title : `${items.length} notifications from your quiet hours`}`,
+							text: this.#digestText('Held during your quiet hours:', items),
+						});
+						result.held += 1;
+					} catch (error) {
+						// Keep the queue so the next tick retries; other users still get their turn.
+						console.error('[inbox] could not send held notifications:', (error as Error).message);
+						continue;
+					}
 				}
+				this.#clearQueued(userId, 'quiet', queued);
 			}
 			const digest = preferences.digest;
 			if (!digest?.enabled) {
@@ -637,25 +650,34 @@ export class NotificationService {
 				.query<{ last_date: string }, [string]>('SELECT last_date FROM notification_digest_state WHERE user_id = ?')
 				.get(userId);
 			if (last?.last_date === local.date) continue;
-			const items = this.#takeQueued(userId, 'digest');
+			const queued = this.#queued(userId, 'digest');
+			const items = unreadOnly(queued);
+			if (items.length) {
+				try {
+					await email([address], {
+						subject: `Yoal digest for ${local.date}: ${items.length} unread`,
+						text: this.#digestText(`Unread in your inbox, from topics you don't get by push or email:`, items),
+					});
+				} catch (error) {
+					// Not marked sent, so the next tick retries today's digest.
+					console.error('[inbox] could not send the digest:', (error as Error).message);
+					continue;
+				}
+				result.digests += 1;
+			}
+			this.#clearQueued(userId, 'digest', queued);
 			this.ctx.sqlite.run(
 				`INSERT INTO notification_digest_state (user_id, last_date, sent_at) VALUES (?, ?, ?)
 				 ON CONFLICT (user_id) DO UPDATE SET last_date = excluded.last_date, sent_at = excluded.sent_at`,
 				[userId, local.date, now],
 			);
-			if (!items.length) continue;
-			await email([address], {
-				subject: `Yoal digest for ${local.date}: ${items.length} unread`,
-				text: this.#digestText(`Unread in your inbox, from topics you don't get by push or email:`, items),
-			});
-			result.digests += 1;
 		}
 		return result;
 	}
 
-	/** Remove and return a person's queued notifications of one kind that are still unread and not archived. */
-	#takeQueued(userId: string, reason: 'quiet' | 'digest'): NotificationRow[] {
-		const rows = this.ctx.sqlite
+	/** A person's queued notifications of one kind, read or not. They stay queued until sent. */
+	#queued(userId: string, reason: 'quiet' | 'digest'): NotificationRow[] {
+		return this.ctx.sqlite
 			.query<NotificationRow, [string, string, string]>(
 				`SELECT n.*, r.read_at, r.archived_at, r.snoozed_until FROM notification_digest_queue q
 				 JOIN notifications n ON n.id = q.notification_id
@@ -664,8 +686,16 @@ export class NotificationService {
 				 ORDER BY n.updated_at DESC`,
 			)
 			.all(userId, userId, reason);
-		this.ctx.sqlite.run('DELETE FROM notification_digest_queue WHERE user_id = ? AND reason = ?', [userId, reason]);
-		return rows.filter((row) => !row.read_at && !row.archived_at);
+	}
+
+	/** Drop only the queue rows that were read, so items queued while the send was in flight survive. */
+	#clearQueued(userId: string, reason: 'quiet' | 'digest', queued: NotificationRow[]): void {
+		if (!queued.length) return;
+		const ids = queued.map((row) => row.id);
+		this.ctx.sqlite.run(
+			`DELETE FROM notification_digest_queue WHERE user_id = ? AND reason = ? AND notification_id IN (${ids.map(() => '?').join(', ')})`,
+			[userId, reason, ...ids],
+		);
 	}
 
 	#digestText(intro: string, items: NotificationRow[]): string {

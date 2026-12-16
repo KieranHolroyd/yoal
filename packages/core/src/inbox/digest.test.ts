@@ -40,8 +40,16 @@ opened.sqlite.run(`INSERT INTO "user" VALUES ('user_o','o@test',NULL)`);
 
 const mail: { to: string[]; subject: string; text: string }[] = [];
 const pushed: string[][] = [];
+// Makes the next email send reject, like an SMTP outage.
+let failNextEmail = false;
 notifications.setDelivery({
-	email: async (to, message) => void mail.push({ to, ...message }),
+	email: async (to, message) => {
+		if (failNextEmail) {
+			failNextEmail = false;
+			throw new Error('smtp down');
+		}
+		mail.push({ to, ...message });
+	},
 	push: async (ids) => void pushed.push(ids),
 });
 
@@ -198,5 +206,28 @@ describe('daily digest', () => {
 		const left = opened.sqlite.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM notification_digest_queue').get()!;
 		expect(left.n).toBe(0);
 		expect(mail).toHaveLength(0);
+	});
+
+	test('a failed digest send keeps the items queued and retries on the next tick', async () => {
+		clock = Date.parse('2026-12-20T09:00:00Z');
+		notifications.setPreferences(owner, { topics: {}, quietHours: null, digest: { enabled: true, hour: 0, timezone: 'UTC' }, desktop: true, followOwn: true });
+		publish('activity.succeeded', 'Survives a failed send');
+		await Bun.sleep(10);
+		const queuedCount = () =>
+			opened.sqlite.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM notification_digest_queue WHERE reason = 'digest'").get()!.n;
+
+		clock = Date.parse('2026-12-20T10:00:00Z');
+		failNextEmail = true;
+		// The failure is contained: the tick resolves and no digest is counted as sent.
+		expect((await notifications.digestTick()).digests).toBe(0);
+		expect(queuedCount()).toBe(1);
+		expect(opened.sqlite.query<{ last_date: string }, []>("SELECT last_date FROM notification_digest_state WHERE user_id = 'user_o'").get()?.last_date).not.toBe(
+			'2026-12-20',
+		);
+
+		// Next tick retries and sends the item.
+		expect((await notifications.digestTick()).digests).toBe(1);
+		expect(mail.map((m) => m.subject)).toEqual(['Yoal digest for 2026-12-20: 1 unread']);
+		expect(queuedCount()).toBe(0);
 	});
 });
