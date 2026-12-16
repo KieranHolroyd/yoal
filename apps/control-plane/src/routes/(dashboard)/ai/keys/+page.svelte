@@ -19,6 +19,7 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { askConfirm } from '#lib/confirm.svelte.js';
+	import Notice from '#lib/components/yoal/Notice.svelte';
 	import EmptyState from '../../_lib/EmptyState.svelte';
 	import PageHeader from '../../_lib/PageHeader.svelte';
 	import RowMenu from '../../_lib/RowMenu.svelte';
@@ -54,6 +55,9 @@
 	const rows = $derived(data.keys.filter((key) => showRevoked || !key.revokedAt));
 	const revokedCount = $derived(data.keys.filter((key) => key.revokedAt).length);
 	const firstRoute = $derived(groups[0]?.items[0]?.route ?? 'yoal/nsfw');
+	const gateways = $derived(Math.max(1, data.gatewayCount));
+	/** Concurrency is enforced per gateway at limit / N (D460). */
+	const perGateway = (limit: number) => Math.max(1, Math.floor(limit / gateways));
 
 	type Row = PageProps['data']['keys'][number];
 
@@ -139,6 +143,16 @@
 
 {#snippet limitsCell(row: Row)}
 	<span>{compact(row.limits.rpm)} req/min · {compact(row.limits.tpm)} tok/min</span>
+	{#if gateways > 1}
+		<span
+			class="block text-muted-foreground"
+			title="Concurrency is enforced on each gateway separately: {row.limits
+				.maxConcurrency} ÷ {gateways} gateways"
+			>{perGateway(row.limits.maxConcurrency)} in flight per gateway</span
+		>
+	{:else}
+		<span class="block text-muted-foreground">{row.limits.maxConcurrency} in flight</span>
+	{/if}
 	{#if row.limits.dailyTokenBudget}
 		<span class="block text-muted-foreground"
 			>{compact(row.limits.dailyTokenBudget)} tokens/day</span
@@ -189,6 +203,14 @@
 				{/if}
 			</EmptyState>
 		{:else}
+			{#if gateways > 1}
+				<Notice tone="info" title="Limits across {gateways} gateways">
+					Requests and tokens per minute are shared: each gateway counts the others' traffic, synced
+					every couple of seconds, against the full limit. If a gateway loses touch with the control
+					plane it falls back to its share (limit ÷ {gateways}). Concurrency is per gateway: each
+					allows the key's in-flight limit ÷ {gateways}.
+				</Notice>
+			{/if}
 			<div class="flex flex-wrap items-center justify-between gap-3">
 				<InputGroup.Root class="max-w-xs bg-card">
 					<InputGroup.Input placeholder="Search keys" bind:value={query} aria-label="Search keys" />

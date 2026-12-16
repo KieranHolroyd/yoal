@@ -15,7 +15,8 @@ export const load: PageServerLoad = async ({ locals, parent, url }) => {
 	const keyId = url.searchParams.get('key') ?? '';
 	const to = Math.ceil(Date.now() / HOUR) * HOUR;
 	const from = to - RANGES[range] * HOUR;
-	if (!aiArea.can.read) return { range, keyId, from, to, usage: null, keys: [] };
+	if (!aiArea.can.read) return { range, keyId, from, to, usage: null, keys: [], budgets: null };
+	const keys = safely(() => core.ai.gateway.listKeys(principal), []);
 	return {
 		range,
 		keyId,
@@ -25,11 +26,16 @@ export const load: PageServerLoad = async ({ locals, parent, url }) => {
 			() => core.ai.gateway.queryUsage(principal, { from, to, ...(keyId ? { keyId } : {}) }),
 			null
 		),
-		keys: safely(() => core.ai.gateway.listKeys(principal), []).map((key) => ({
+		keys: keys.map((key) => ({
 			id: key.id,
 			name: key.name,
 			start: key.start,
-			revoked: Boolean(key.revokedAt)
-		}))
+			revoked: Boolean(key.revokedAt),
+			dailyTokenBudget: key.limits.dailyTokenBudget,
+			monthlyTokenBudget: key.limits.monthlyTokenBudget,
+			dailyRequestBudget: key.limits.dailyRequestBudget
+		})),
+		// Spend against each key's budgets and a 30-day daily trend, in UTC days (D462).
+		budgets: safely(() => core.ai.gateway.keyBudgetUsage(principal, { days: 30 }), null)
 	};
 };

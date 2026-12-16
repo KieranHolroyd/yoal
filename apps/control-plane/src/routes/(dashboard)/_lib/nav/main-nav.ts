@@ -258,15 +258,19 @@ export const MAIN_NAV: MainNavGroup[] = [
 				keywords: ['charts', 'metrics', 'traffic']
 			},
 			{
-				// Two views of what happened: the jobs that ran, and who did what (the audit log).
+				// Views of what happened: the jobs that ran, the flow runs behind multi-step changes (D466),
+				// and who did what (the audit log).
 				id: 'activity',
 				label: 'Activity',
 				// See `MainNavHref`.
 				href: '/(dashboard)/activity' as unknown as MainNavHref,
 				path: '/activity',
 				icon: ActivityIcon,
-				also: [{ path: '/audit', label: 'Audit log' }],
-				keywords: ['jobs', 'audit log', 'history', 'who did what']
+				also: [
+					{ path: '/runs', label: 'Runs' },
+					{ path: '/audit', label: 'Audit log' }
+				],
+				keywords: ['jobs', 'runs', 'flows', 'audit log', 'history', 'who did what']
 			}
 		]
 	},

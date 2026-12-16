@@ -1,9 +1,10 @@
 import { fail } from '@sveltejs/kit';
 import { aiServerCreateSchema, aiSharedServerCreateSchema } from '@yoal/contracts';
+import { hardwareExpectation } from '@yoal/core';
 import { core } from '#lib/server/core.js';
 import { formString } from '../../_lib/errors.js';
 import { fieldErrorsFrom, optionalNumber } from '../../databases/_lib/forms.server.js';
-import { attempt, safely } from '../_lib/area.server.js';
+import { attempt, modelFacts, safely } from '../_lib/area.server.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /** Dedicated model servers and the platform's shared models (docs/AI.md §6). */
@@ -24,7 +25,9 @@ export const load: PageServerLoad = async ({ locals, parent }) => {
 				engine: model.engine,
 				bytes: model.bytes,
 				minMemoryMb: model.profile.minMemoryMb,
-				recommendedMemoryMb: model.profile.recommendedMemoryMb ?? null
+				recommendedMemoryMb: model.profile.recommendedMemoryMb ?? null,
+				// The form starts CPU servers only; GPU servers come with N6 (D463).
+				hardware: hardwareExpectation(modelFacts(model), { kind: 'cpu' })
 			})),
 		projects: aiArea.can.attachProjects
 			? safely(() => core.projects.list(principal).map((p) => ({ slug: p.slug, name: p.name })), [])

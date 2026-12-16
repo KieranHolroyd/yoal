@@ -143,6 +143,26 @@ export class ConsoleFront {
 			return this.forward(activation, `/${suffix}?path=${encodeURIComponent(target)}`, { signal: request.signal });
 		}
 
+		if (path === '/v1/files/upload') {
+			// D468: writing a file is no more than the shell (`exec`) already allows, and only into a
+			// person's own cloud shell; project containers' files stay read-only (D127).
+			const activation = await this.authorize(token, 'exec');
+			requireMethod(method, 'POST');
+			if (!activation.workloadId.startsWith('csh_'))
+				throw new ConsoleRefusal(403, 'forbidden', 'Files can be uploaded only to a cloud shell.');
+			const query = new URLSearchParams();
+			for (const name of ['path', 'size', 'overwrite']) {
+				const value = url.searchParams.get(name);
+				if (value !== null) query.set(name, value);
+			}
+			return this.forward(activation, `/files/upload?${query.toString()}`, {
+				method: 'POST',
+				body: request.body,
+				contentType: 'application/octet-stream',
+				signal: request.signal,
+			});
+		}
+
 		if (path === '/v1/exec') {
 			const activation = await this.authorize(token, 'exec');
 			requireMethod(method, 'POST');

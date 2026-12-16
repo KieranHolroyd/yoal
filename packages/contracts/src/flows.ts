@@ -61,6 +61,15 @@ export interface FlowRunView {
 	waitingFor: string | null;
 	/** When a waiting run gives up on its signal. */
 	waitDeadline: string | null;
+	/**
+	 * When a queued run may next enter its step: set after a handler error (backoff) or a lost
+	 * lease. In the future, the run is waiting out a retry, not stuck.
+	 */
+	wakeAt: string | null;
+	/** Absolute deadline for the whole run; past it the run fails and compensates. */
+	deadlineAt: string | null;
+	/** Owning organisation; null for a platform run (visible to platform admins only). */
+	orgId: string | null;
 	/** Failed attempts of the current step (handler errors, lost leases). */
 	attempt: number;
 	/** Latest human-readable progress line. */
@@ -69,12 +78,43 @@ export interface FlowRunView {
 	result: unknown;
 	/** A cancel was asked for and has not been handled yet. */
 	cancelRequested: boolean;
+	/** The run is active and its kind has a cancel hook (the caller may still lack the permission). */
+	cancellable: boolean;
 	createdBy: string | null;
 	createdAt: string;
 	updatedAt: string;
 	finishedAt: string | null;
 	/** Only when asked for (`?steps=1`): the append-only step log, oldest first. */
 	steps?: FlowStepLogEntry[];
+}
+
+/** One field of a user-startable flow kind's Start form (D466). Values are strings. */
+export interface FlowStartFieldView {
+	name: string;
+	label: string;
+	description: string | null;
+	placeholder: string | null;
+	required: boolean;
+}
+
+/**
+ * A registered flow kind (D466). `startable` is true only for kinds whose definition opts in to
+ * being started by people; internal kinds (a database move, a node rollout) are started by their
+ * own domain actions and are never offered.
+ */
+export interface FlowKindView {
+	kind: string;
+	title: string;
+	startable: boolean;
+	/** One line for the Start list; null for internal kinds. */
+	description: string | null;
+	fields: FlowStartFieldView[];
+}
+
+/** What the caller may do to one run (D466): cancel it, or start it again with the same values. */
+export interface FlowRunActions {
+	cancel: boolean;
+	retry: boolean;
 }
 
 /** The status an MCP task reports for a flow run (`get_task`). */

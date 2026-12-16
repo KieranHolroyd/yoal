@@ -1,5 +1,5 @@
 import * as z from 'zod';
-import { CLOUD_SHELL_TOOL, GUIDE_TOOL, SEARCH_TOOL } from './constants';
+import { CLOUD_SHELL_TOOL, GET_FLOW_RUN_TOOL, GUIDE_TOOL, SEARCH_TOOL } from './constants';
 import type { AssistantTool } from './tools';
 
 /**
@@ -34,7 +34,9 @@ export const CORE_TOOLS: ReadonlySet<string> = new Set([
 	'get_database',
 	'list_storage',
 	'get_storage',
-	'list_nodes'
+	'list_nodes',
+	// "Why is my database move stuck?" (D465): the run's wait, retry and step log.
+	GET_FLOW_RUN_TOOL
 ]);
 
 /** At or below this many tools, offer them all: deferral would only cost a round. */

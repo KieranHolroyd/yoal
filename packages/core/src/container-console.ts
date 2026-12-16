@@ -57,7 +57,9 @@ export type ContainerConsoleActivity =
 	| { op: 'exec.open'; shell: string; user: string; replica: number | null }
 	| { op: 'exec.close'; replica: number | null }
 	| { op: 'files.read'; path: string; replica: number | null }
-	| { op: 'files.download'; path: string; sizeBytes: number | null; replica: number | null };
+	| { op: 'files.download'; path: string; sizeBytes: number | null; replica: number | null }
+	/** Cloud shells only (D468): one file written into the person's home disk. */
+	| { op: 'files.upload'; path: string; sizeBytes: number; overwrite: boolean; replica: number | null };
 
 /**
  * Container console (D127). The control plane decides who may inspect, read files in or open a

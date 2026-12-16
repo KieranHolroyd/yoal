@@ -1,6 +1,13 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { ContainerFilesystem, SECRETS_DESTINATION, type ContainerMountView, type FdView, procFdView } from './container-files.ts';
+import {
+	bunSpawnPiped,
+	cloudShellUploadArgv,
+	runCloudShellUpload,
+	type CloudShellUploadRequest,
+	type SpawnPiped,
+} from './cloud-shell-upload.ts';
 import { containerUnitName, serviceUnitName } from './units.ts';
 import type { CommandRunner } from './systemd.ts';
 import { ValidationError } from './validate.ts';
@@ -101,6 +108,8 @@ export interface ContainerConsoleOptions {
 	quadletDir: string;
 	runner: CommandRunner;
 	spawnPty?: SpawnPty;
+	/** Runs the cloud shell upload script (D468); `Bun.spawn` with a stdin pipe in production. */
+	spawnPiped?: SpawnPiped;
 	limits?: Partial<ContainerConsoleLimits>;
 	fdView?: FdView;
 	/** Root of `/proc` and `/sys/fs/cgroup`; injectable for tests. */
@@ -328,6 +337,26 @@ export class ContainerConsole {
 
 	get fileLimits(): { listEntries: number; previewBytes: number } {
 		return { listEntries: this.limits.listEntries, previewBytes: this.limits.previewBytes };
+	}
+
+	/**
+	 * Write one file into a person's own cloud shell (D468): only `csh_…` containers, never a
+	 * project's (their files stay read-only, D127). The write runs inside the container as its
+	 * user (`cloud-shell-upload.ts`), so it has no more reach than the person's terminal.
+	 */
+	async upload(
+		id: string,
+		request: CloudShellUploadRequest,
+		body: ReadableStream<Uint8Array> | null,
+		signal?: AbortSignal,
+	): Promise<{ path: string; sizeBytes: number }> {
+		if (!id.startsWith('csh_')) throw new ConsoleError('Files can be uploaded only to a cloud shell.', 403);
+		const raw = await this.podmanInspect(id);
+		if (!raw || record(raw.State).Running !== true) throw new ConsoleError('The cloud shell is not running.', 409);
+		const argvList = cloudShellUploadArgv(this.options.podmanPath, containerName(id), request);
+		const result = await runCloudShellUpload(this.options.spawnPiped ?? bunSpawnPiped, argvList, request, body, { signal });
+		this.log('info', `Uploaded ${result.sizeBytes} bytes into ${containerName(id)}`);
+		return result;
 	}
 
 	// --- exec ------------------------------------------------------------------------------

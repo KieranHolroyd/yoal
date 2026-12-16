@@ -231,6 +231,12 @@ registry, with:
 
 It is a container image, so Python inside it does not break "Bun everywhere": Yoal's own services stay Bun.
 
+**Threads (D469).** The image sets no fixed `YOAL_CPU_THREADS`. The platform passes it from the server's CPU
+claim (`threadsFor` in `engines.ts`); without it, `entrypoint.sh` runs `cpu-threads.sh`, which takes the
+container's CPU quota (cgroup v2 `cpu.max`, else v1 `cpu.cfs_quota_us`/`cpu.cfs_period_us`, rounded up), capped
+by the CPUs the process may run on (`nproc`), and falls back to 4. `OMP_NUM_THREADS` and `OPENBLAS_NUM_THREADS`
+follow it unless set.
+
 ---
 
 ## 5. Models and the catalogue
@@ -530,10 +536,43 @@ price them.
 
 **Limits** per key, project and org: requests per minute, tokens per minute, concurrent requests, and a daily or
 monthly budget in tokens (or images, pages, audio seconds for non-text tasks). Before a text request the gateway
-reserves `estimated input + max_tokens` against the token buckets and settles the real count after. Buckets are
-per gateway node, with the limit divided by the number of live gateways for that key's traffic (an approximation
-that over-admits at most briefly); budgets are reconciled exactly from the usage ledger every minute and enforced
-from it. Over-limit returns 429 with OpenAI-style `x-ratelimit-*` headers.
+reserves `estimated input + max_tokens` against the token buckets and settles the real count after. Over-limit
+returns 429 with OpenAI-style `x-ratelimit-*` headers.
+
+**Shared windows across gateways (D460).** RPM and TPM count in fixed one-minute windows aligned to the clock
+(`windowStart = floor(now / 60 000) * 60 000`), so every gateway counts the same minute. With one live ingress
+gateway the full limit applies locally. With more, each gateway posts its own per-bucket counts for the current
+window every 2 s (`YOAL_AI_GATEWAY_LIMIT_SYNC_MS`) to `POST /api/agent/ai/limit-windows` with its node token; the
+control plane upserts them into `ai_limit_windows (window_start, bucket_id, gateway_id, requests, tokens)` (the
+gateway id is the authenticated node, rows older than five minutes are pruned on write) and answers with the summed
+counts of the **other** gateways for that window. While the last successful sync is fresh (6 s, three syncs), the
+gateway enforces the **full** RPM/TPM limit against its own counts plus its peers'; traffic between two syncs can
+over-admit by at most what the other gateways accept in 2 s. When the sync is stale or failing (the control plane
+is unreachable), each gateway falls back to `limit / gatewayCount` on its own counts, which can only under-admit.
+**Concurrency stays per gateway** at `maxConcurrency / gatewayCount` (at least 1): in-flight counts change far
+faster than a 2 s sync could follow. A reload that changes the live gateway count updates the limiter in place, so
+windows, budgets and in-flight counts survive. AI → Keys says so when more than one gateway is live and shows each
+key's in-flight limit per gateway.
+
+**Budgets** are reconciled exactly from the usage ledger (`spent*` per key in the gateway's desired state, per UTC
+day and month) and enforced from it plus what this gateway has served that the ledger does not hold yet: usage since
+the last flush, and usage flushed but not yet reconciled. A successful usage flush moves the first to the second; a
+reload whose reconciled spend for the key changed clears the second, so local usage is never counted twice. Monthly
+budgets count the same local usage as daily ones. Reconciled numbers loaded on an earlier UTC day (or month) are
+not applied to the new one.
+
+**Budget notices (D461).** When usage is ingested, the control plane checks each key it touched: once the key's
+spend in the current UTC day or month crosses **80%** of its daily token, monthly token or daily request budget, it
+sends one `ai.budget` notification (warning) to the org members who hold `ai:read`, and one more (critical) at
+**100%**, when calls start getting `budget_exhausted`. `ai_budget_alerts (key_id, budget, period_start, threshold)`
+keeps it to one per key, budget, period and threshold; jumping straight past 100% sends only the "ran out" notice.
+The notice links to AI → Usage for that key. Email and push follow each person's preferences for the `ai.budget`
+topic (in-app and email on by default, docs/NOTIFICATIONS.md §3.3).
+
+**Usage page (D462).** AI → Usage shows, per key with a budget or recent traffic, today against the daily budget,
+this month against the monthly budget and requests today against the daily request budget (amber from 80%, red
+from 100%), a 30-day daily token trend, and a "Budget refusals" link to AI → Logs filtered to that key's
+`budget_exhausted` request lines (`@ai.key:<id> @error.code:budget_exhausted`).
 
 **Usage**: the gateway reads `usage` from every response. For streaming, it sets
 `stream_options.include_usage=true` on the upstream request and drops the extra usage chunk when the client did not
@@ -794,6 +833,33 @@ models, licence acceptance). New IAM scope types `aiModel` and `aiServer`.
   badges, hardware fit), **Servers** (status, copies, GPU, cold start, queue depth, logs, direct access),
   **Keys** (AI keys with limits), **Aliases**, **Policies**, **Usage** (by project, key, model; CSV).
   Settings → AI (operator): enable catalogue entries, shared models and their pool, cache size, gateway hosts.
+- **Hardware badges (D463).** Every model picker (the route picker used by Playground, Aliases, Keys,
+  Policies and Automation; the Catalogue; the new-server form) shows where a route runs and roughly how
+  fast: `CPU`, `CPU — slow`, `CPU — very slow`, `GPU` or `Provider`, with rough tokens/s for chat on
+  CPU and the reasoning in a tooltip. `hardwareExpectation(model, device)` in
+  `packages/core/src/ai/hardware.ts` derives it from the server's device (shared servers are CPU), the
+  model's weight size, format and quantisation, and a parameter count read from the name or estimated
+  from the size. The only measured CPU chat figure is S7 (§14.1: 4B `Q4_K_M`, 2.5 GB, 20–33 tok/s on
+  4 threads); generation on CPU is memory-bandwidth bound, so the rough figure is
+  `50 / weight GB` tokens/s (the low end of S7), and buckets are ≥30 fast, ≥15 ok, ≥5 slow, else very
+  slow. Non-chat models show their catalogue benchmark note when it has one. GPU and x86_64 speeds are
+  not measured, so GPU shows no number. A model over ~7B parameters or 4.5 GB on a CPU server is
+  *large for CPU*: the alias editor warns on that target and in a summary, and saving still succeeds
+  with a warning toast (`{ success, warning }` from the action).
+- **Playground streaming, compare and saved prompts (D464).** Chat streams token by token: the page
+  posts to the dashboard endpoint `POST /ai/playground/stream`, which needs a session and `ai:invoke`
+  on the org, mints a five-minute `aud: ai` workload JWT for the org (`sub: user:<id>`,
+  `act: dashboard:ai-playground`, never sent to the browser) and forwards the gateway's SSE body
+  (`stream: true`, `stream_options.include_usage`) untouched, so keys' limits, policies, usage and logs
+  behave as for an app. The gateway URL is the public `https://ai.<content domain>/v1`;
+  `YOAL_AI_GATEWAY_URL` overrides it (a dev gateway). Up to three columns run the same system and user
+  prompt (plus temperature and max tokens) in parallel, each with its own model picker, a Stop button
+  (aborting the browser request aborts the gateway request) and time to first token, total time,
+  tokens in/out from the usage chunk, output tokens/s and cost. Cost reads "local" for Yoal-hosted
+  routes and "—" for provider routes and aliases: Yoal stores no prices (§7.4.1). Thinking models'
+  `reasoning_content` shows apart from the answer. Saved prompts (system, user, parameters and the
+  compared models) live in the browser's `localStorage` per person and org; blocked or full storage
+  just means none. Other tasks keep the request builder and code snippets.
 - **REST**: `/api/v1/ai/{models,servers,aliases,policies,keys,usage,jobs}`; the inference API itself is on the
   gateway host, not `/api/v1`.
 - **CLI**: `yoal ai models|servers|aliases|keys|usage`, `yoal ai run <model> [--image f|--pdf f|--prompt …]`,

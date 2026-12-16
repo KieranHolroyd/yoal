@@ -21,6 +21,7 @@
 	import Panel from '../../_lib/Panel.svelte';
 	import { formatBytes } from '../../_lib/format.js';
 	import AiGate from '../_lib/AiGate.svelte';
+	import HardwareBadge from '../_lib/HardwareBadge.svelte';
 	import { engineLabel, TASK_ORDER, taskLabel } from '../_lib/ai.js';
 	import type { PageProps } from './$types';
 
@@ -134,10 +135,11 @@
 						</Card.Header>
 						<Card.Content class="flex-1 space-y-3 px-4">
 							<p class="line-clamp-3 text-sm text-muted-foreground">{entry.description}</p>
-							<div class="flex flex-wrap gap-1">
+							<div class="flex flex-wrap items-center gap-1">
 								{#each entry.tasks as item (item)}<Badge variant="secondary"
 										>{taskLabel(item)}</Badge
 									>{/each}
+								<HardwareBadge hardware={entry.hardware} class="ml-auto" />
 							</div>
 							<dl class="grid grid-cols-3 gap-2 text-xs">
 								<div>
@@ -213,6 +215,7 @@
 									)} · {model.source.kind}
 								</p>
 							</div>
+							<HardwareBadge hardware={model.hardware} />
 							<Badge variant={model.status === 'ready' ? 'success' : 'secondary'}
 								>{model.status}</Badge
 							>

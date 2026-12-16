@@ -4314,6 +4314,33 @@ export const aiUsageHourly = sqliteTable(
 	],
 );
 
+/** Each gateway's RPM/TPM counts per bucket for one fixed minute, shared across gateways (0157, D460). */
+export const aiLimitWindows = sqliteTable(
+	'ai_limit_windows',
+	{
+		windowStart: integer('window_start').notNull(),
+		bucketId: text('bucket_id').notNull(),
+		gatewayId: text('gateway_id').notNull(),
+		requests: integer('requests').notNull().default(0),
+		tokens: integer('tokens').notNull().default(0),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [primaryKey({ columns: [t.windowStart, t.bucketId, t.gatewayId] })],
+);
+
+/** Budget notices already sent, one per key, budget, period and threshold (0157, D461). */
+export const aiBudgetAlerts = sqliteTable(
+	'ai_budget_alerts',
+	{
+		keyId: text('key_id').notNull(),
+		budget: text('budget').notNull(),
+		periodStart: integer('period_start').notNull(),
+		threshold: integer('threshold').notNull(),
+		sentAt: integer('sent_at').notNull().$defaultFn(now),
+	},
+	(t) => [primaryKey({ columns: [t.keyId, t.budget, t.periodStart, t.threshold] })],
+);
+
 /** Per-org enable/disable overrides for shared platform AI models (0152, AI29). */
 export const aiSharedOrgSettings = sqliteTable(
 	'ai_shared_org_settings',

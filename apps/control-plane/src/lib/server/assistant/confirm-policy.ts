@@ -76,7 +76,9 @@ export const CONFIRM_TOOLS: ReadonlySet<string> = new Set([
 	'unbind_role',
 	// A command in the person's cloud shell can do anything their CLI and role can (D237); each one
 	// is shown on its own card.
-	'run_in_cloud_shell'
+	'run_in_cloud_shell',
+	// Cancelling a flow run compensates (a database move aborts); assistant-only (D465).
+	'cancel_flow'
 ]);
 
 export function needsConfirmation(

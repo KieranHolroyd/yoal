@@ -16,6 +16,7 @@
 	import Panel from '../../_lib/Panel.svelte';
 	import StatStrip from '../../_lib/service/StatStrip.svelte';
 	import AiGate from '../_lib/AiGate.svelte';
+	import KeyBudgets from './KeyBudgets.svelte';
 	import { compact, taskLabel } from '../_lib/ai.js';
 	import type { PageProps } from './$types';
 
@@ -278,6 +279,8 @@
 		</div>
 
 		<StatStrip {stats} label="Gateway usage in the selected range" />
+
+		<KeyBudgets keys={data.keys} budgets={data.budgets} keyId={data.keyId} />
 
 		{#if rows.length === 0}
 			<EmptyState

@@ -49,6 +49,7 @@ import { parsePoolApply, parsePoolBench, type PoolManager } from './pools.ts';
 import type { VolumeProfileRequest, VolumeProfileResult } from './volume-profile.ts';
 import { CONSOLE_SHELLS, ConsoleError, type ConsoleShell, type ContainerConsole } from './container-console.ts';
 import { ContainerFileError } from './container-files.ts';
+import { parseCloudShellUploadRequest, UploadError } from './cloud-shell-upload.ts';
 import {
 	parseAppVolumeRef,
 	parseAppVolumeRefQuery,
@@ -725,6 +726,13 @@ export function createHandler(
 						},
 					});
 				}
+				if (rest === 'files/upload') {
+					// D468: a person's own cloud shell only; the body streams, capped by the declared size.
+					if (method !== 'POST') return methodNotAllowed('POST');
+					const upload = parseCloudShellUploadRequest(url.searchParams);
+					const file = await containers.upload(id, upload, request.body, request.signal);
+					return json({ ok: true, file });
+				}
 				if (rest === 'exec') {
 					if (method !== 'POST') return methodNotAllowed('POST');
 					const body = assertRecord(await readJson(request, maxBodyBytes), 'request');
@@ -1157,7 +1165,7 @@ export function createHandler(
 			if (error instanceof ValidationError) return json({ error: error.message }, 400);
 			if (error instanceof NodeUpdateError) return json({ error: error.message }, 409);
 			if (error instanceof ControlRollbackError) return json({ error: error.message }, 409);
-			if (error instanceof ConsoleError || error instanceof ContainerFileError)
+			if (error instanceof ConsoleError || error instanceof ContainerFileError || error instanceof UploadError)
 				return json({ error: error.message }, error.status);
 			// Never include request bodies or secret values here; runtime errors name units only.
 			return json({ error: error instanceof Error ? error.message : 'internal helper error' }, 500);

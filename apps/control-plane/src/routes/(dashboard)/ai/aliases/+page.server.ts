@@ -9,6 +9,7 @@ import { core } from '#lib/server/core.js';
 import { formString } from '../../_lib/errors.js';
 import { fieldErrorsFrom, optionalNumber } from '../../databases/_lib/forms.server.js';
 import { attempt, routeChoices, safely } from '../_lib/area.server.js';
+import { aliasTargetWarnings } from '../_lib/ai.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /** Stable model names that fall back across servers, shared models and providers (docs/AI.md §7.4, AI14). */
@@ -26,6 +27,16 @@ function chain(data: FormData) {
 	const routes = data.getAll('target').map((value) => String(value).trim());
 	const weights = data.getAll('weight').map((value) => Number(value) || 1);
 	return routes.flatMap((route, index) => (route ? [{ route, weight: weights[index] ?? 1 }] : []));
+}
+
+/**
+ * Saving still succeeds; a target that runs a large model on CPU comes back as a warning toast
+ * (D463).
+ */
+function cpuWarning(principal: App.Locals['principal'], routes: string[]): Record<string, string> {
+	if (!principal) return {};
+	const warnings = aliasTargetWarnings(routeChoices(principal), routes);
+	return warnings.length > 0 ? { warning: warnings.join(' ') } : {};
 }
 
 function fallbackOn(data: FormData): AiAliasFallbackReason[] {
@@ -62,7 +73,13 @@ export const actions: Actions = {
 		}
 		return attempt(() => {
 			const alias = core.ai.providers.createAlias(locals.principal!, input);
-			return `Created the alias ${alias.name}. Apps can call it as model “${alias.name}”.`;
+			return {
+				success: `Created the alias ${alias.name}. Apps can call it as model “${alias.name}”.`,
+				...cpuWarning(
+					locals.principal,
+					input.targets.map((target) => target.route)
+				)
+			};
 		});
 	},
 
@@ -90,7 +107,13 @@ export const actions: Actions = {
 		}
 		return attempt(() => {
 			const alias = core.ai.providers.updateAlias(locals.principal!, id, input);
-			return `Saved ${alias.name}.`;
+			return {
+				success: `Saved ${alias.name}.`,
+				...cpuWarning(
+					locals.principal,
+					input.targets.map((target) => target.route)
+				)
+			};
 		});
 	},
 

@@ -28,11 +28,22 @@ export interface ContainerConsoleDeps {
 			replica: number | null
 		): ContainerConsoleEndpoint;
 		targets(principal: Principal, slug: string): unknown[];
-		record(principal: Principal, slug: string, activity: ContainerConsoleActivity): void;
+		record(
+			principal: Principal,
+			slug: string,
+			activity: ContainerConsoleActivity,
+			result?: 'ok' | 'error',
+			error?: string
+		): void;
 		restart(principal: Principal, slug: string): { generation: number };
 	};
 	/** Loopback port of the edge's internal gateway (`YOAL_DATABASE_GATEWAY_PORT`). */
 	gatewayPort: () => number;
+	/**
+	 * File uploads (D468): only a person's own cloud shell sets this. Project containers' files
+	 * stay read-only (D127), so their deps leave it out and `files/upload` is a 404 for them.
+	 */
+	uploads?: { maxBytes: number };
 	fetch?: typeof fetch;
 	now?: () => number;
 }
@@ -186,6 +197,56 @@ export async function handleContainerConsole(
 			});
 		}
 
+		if (op === 'files/upload' && deps.uploads) {
+			if (method !== 'POST') return methodNotAllowed('POST');
+			const parsed = containerPathSchema.safeParse(url.searchParams.get('path') ?? '');
+			if (!parsed.success)
+				return consoleError(400, 'path must be an absolute path.', 'bad_request');
+			const path = parsed.data;
+			const declared = request.headers.get('content-length');
+			const sizeBytes = declared !== null && /^\d{1,12}$/.test(declared) ? Number(declared) : null;
+			if (sizeBytes === null)
+				return consoleError(411, 'Send the file with its Content-Length.', 'length_required');
+			if (sizeBytes > deps.uploads.maxBytes)
+				return consoleError(
+					413,
+					`Files of up to ${Math.round(deps.uploads.maxBytes / 1024 / 1024)} MiB can be uploaded.`,
+					'too_large'
+				);
+			const overwrite = url.searchParams.get('overwrite') === '1';
+			const query = new URLSearchParams({
+				path,
+				size: String(sizeBytes),
+				overwrite: overwrite ? '1' : '0'
+			});
+			const activity = { op: 'files.upload', path, sizeBytes, overwrite, replica } as const;
+			const upstream = await upstreamFetch(
+				deps,
+				principal,
+				slug,
+				'exec',
+				replica,
+				`/v1/files/upload?${query.toString()}`,
+				{
+					method: 'POST',
+					body: request.body,
+					contentType: 'application/octet-stream',
+					signal: request.signal
+				}
+			);
+			if (!upstream.ok) {
+				const refused = await relayError(upstream);
+				const body = (await refused
+					.clone()
+					.json()
+					.catch(() => ({}))) as { message?: string };
+				deps.console.record(principal, slug, activity, 'error', body.message);
+				return refused;
+			}
+			deps.console.record(principal, slug, activity);
+			return relayJson(upstream, 'file');
+		}
+
 		if (op === 'exec') {
 			if (method !== 'POST') return methodNotAllowed('POST');
 			const parsed = containerExecOpenSchema.safeParse(await request.json().catch(() => ({})));
@@ -298,7 +359,7 @@ async function upstreamFetch(
 	path: string,
 	init: {
 		method?: string;
-		body?: string | Uint8Array<ArrayBuffer>;
+		body?: string | Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array> | null;
 		contentType?: string;
 		signal?: AbortSignal;
 		fastReuse?: boolean;

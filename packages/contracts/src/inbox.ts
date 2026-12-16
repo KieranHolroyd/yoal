@@ -241,6 +241,7 @@ export const notificationTopics = [
 	{ id: 'alert.resolved', group: 'alerts', label: 'Alert resolved', description: 'A firing alert recovered.', defaults: channels(true, false, false) },
 	{ id: 'update.available', group: 'platform', label: 'Update available', description: 'A newer Yoal release is available on this host’s channel.', defaults: channels(true, false, false) },
 	{ id: 'update.finished', group: 'platform', label: 'Update finished', description: 'The control plane or a node finished updating, or rolled back.', defaults: channels(true, true, false) },
+	{ id: 'ai.budget', group: 'alerts', label: 'AI key budget', description: 'An AI key used 80% of a daily or monthly budget, or ran out (its calls get 429 until the period resets).', defaults: channels(true, false, true) },
 	{ id: 'node.status', group: 'platform', label: 'Node health', description: 'A node went offline, came back, or finished draining.', defaults: channels(true, false, false) },
 	{ id: 'access.request', group: 'access', label: 'Access requests and decisions', description: 'Someone asked for access you can approve, or your request was decided.', defaults: channels(true, true, true), required: true },
 	{ id: 'org.status', group: 'access', label: 'Organisation status', description: 'Your organisation was suspended, scheduled for deletion or restored.', defaults: channels(true, false, true), required: true },

@@ -12,10 +12,12 @@ const DAY_MS = 86_400_000;
 export const load: PageServerLoad = async ({ locals, parent }) => {
 	const principal = locals.principal!;
 	const { aiArea } = await parent();
-	if (!aiArea.can.read) return { keys: [], choices: routeChoices(principal) };
+	if (!aiArea.can.read) return { keys: [], choices: routeChoices(principal), gatewayCount: 1 };
 	return {
 		keys: safely(() => core.ai.gateway.listKeys(principal), []),
-		choices: routeChoices(principal)
+		choices: routeChoices(principal),
+		// Live ingress gateways: RPM/TPM are shared across them, concurrency is split (D460).
+		gatewayCount: safely(() => core.ai.gateway.liveGatewayCount(), 1)
 	};
 };
 

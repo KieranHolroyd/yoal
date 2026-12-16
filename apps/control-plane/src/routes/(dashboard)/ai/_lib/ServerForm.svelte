@@ -6,7 +6,8 @@
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import { formatBytes } from '../../_lib/format.js';
-	import { engineLabel, taskLabel, type ModelChoice } from './ai.js';
+	import HardwareBadge from './HardwareBadge.svelte';
+	import { engineLabel, hardwareSuffix, taskLabel, type ModelChoice } from './ai.js';
 
 	/** Fields for a new dedicated or shared model server (AI7). */
 	let {
@@ -39,7 +40,7 @@
 		<NativeSelect.Root id="ai-model" name="model" bind:value={modelName} class="w-full" required>
 			{#each models as item (item.name)}
 				<NativeSelect.Option value={item.name}>
-					{item.name} — {item.tasks.map(taskLabel).join(', ')}
+					{item.name} — {item.tasks.map(taskLabel).join(', ')}{hardwareSuffix(item.hardware)}
 				</NativeSelect.Option>
 			{/each}
 		</NativeSelect.Root>
@@ -49,6 +50,17 @@
 				MB
 				{#if model.scope === 'org'}· your organisation's model{/if}
 			</Field.Description>
+			{#if model.hardware}
+				<div class="flex flex-wrap items-center gap-2">
+					<HardwareBadge hardware={model.hardware} />
+					{#if model.hardware.largeForCpu}
+						<p class="text-xs text-warning">
+							A large model on CPU answers slowly. A provider model, or a smaller model first in an
+							alias, keeps apps responsive.
+						</p>
+					{/if}
+				</div>
+			{/if}
 		{/if}
 		{#if errors.model}<Field.Error>{errors.model}</Field.Error>{/if}
 	</Field.Field>

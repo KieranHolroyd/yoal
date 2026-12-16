@@ -157,12 +157,22 @@ put in desired state:
 | `YOAL_CONTENT_DOMAIN` | the content domain |
 | `YOAL_TOKEN` | a fresh access key, when the person's role may create access keys |
 | `YOAL_CLOUD_SHELL` | `1` |
+| `YOAL_ACCESS_URL` | `<origin>/settings/access`, where a person without a key asks for more access (D467) |
+| `YOAL_SHELL_IDLE_STOP_MINUTES` | this run's idle stop in minutes (D467) |
+| `YOAL_SHELL_SESSION_ENDS_AT` | Unix time the session limit stops the shell (D467) |
 
 The key is an ordinary user access key in the person's org, named "Cloud shell", minted with
 `AccessKeyService.create` as the person (so it is audited as theirs and can never hold more than
 their role), sealed with the org key in the row so a re-fetched activation can hand it over again,
 and revoked by `system:cloud-shell` the moment the shell stops. A role without `accessKey:create`
-(deployer, by default) still gets a shell, but the CLI starts signed out; the greeting says so.
+(deployer, by default) still gets a shell, but the CLI starts signed out; the greeting says so and
+prints `YOAL_ACCESS_URL` to ask for access (or `yoal login --token`), and the `/cloud-shell` page links
+to the same place.
+
+**The greeting (D467).** Each new terminal prints the version, the sign-in state, the home disk use and
+"Cloud shell stops at HH:MM if idle (TZ; after N minutes without typing)". The idle stop goes in as a
+duration, not a time, because typing resets the timer: the greeting works out the time from the moment
+it runs. When the fixed session limit comes first, it says that instead.
 The shell never hands out a credential the person could not have minted themselves.
 
 ## 6. Reaching it
@@ -189,7 +199,7 @@ only one the person confirms on a card showing the whole command (D237).
 The CLI does not open a cloud shell either; it already runs where the person is.
 
 Audit: `cloud_shell.start`, `cloud_shell.stop` (with the reason: stopped, idle, session limit,
-disabled, reset, start failed), `cloud_shell.settings`, `cloud_shell.reset`, `cloud_shell.exec.open|exec.close|files.read|files.download`,
+disabled, reset, start failed), `cloud_shell.settings`, `cloud_shell.reset`, `cloud_shell.exec.open|exec.close|files.read|files.download|files.upload` (an upload with its path, size and result),
 and the key's own `access_key.create` and `access_key.revoke`. Keystrokes and output are never
 recorded.
 
@@ -199,7 +209,8 @@ recorded.
 |---|---|
 | Dashboard | A **Cloud shell** button at the top right of every page (Ctrl+`) opens a resizable bottom drawer with the terminal, status and Start, Stop, New session and Reset disk. The drawer lives in the dashboard layout, so the session survives navigation; hiding it keeps the shell running. Opening it starts a stopped shell, but restoring it after a reload, or after a failed start, never does. `/cloud-shell` shows the node, disk and limits and opens the drawer |
 | REST | `GET /api/v1/cloud-shell`; `POST /api/v1/cloud-shell/start|stop|reset` (session); `GET|PUT /api/v1/cloud-shell/settings` |
-| Console | `/cloud-shell/console/exec…`, `files…` (session; same shapes as the container console) |
+| Console | `/cloud-shell/console/exec…`, `files…` (session; same shapes as the container console), plus `POST files/upload?path=&overwrite=` (D468) |
+| Files (D468) | `/cloud-shell` lists the home disk, downloads a file and uploads files (button or drag and drop, up to 50 MiB each, `Content-Length` required) into the folder on show. Uploads exist only for cloud shells, never for project containers (their files stay read-only, D127): the control plane, the agent's console front (with the `exec` grant) and the helper all refuse a non-`csh_` id. The helper streams the body into the running container with `podman exec` as the shell's user, so a write reaches no further than the person's own terminal; it refuses overwrites unless asked and stops at the declared size |
 | Assistant | `run_in_cloud_shell` (D237, [ASSISTANT.md](./ASSISTANT.md#cloud-shell-commands)): one command per Confirm click, run as the person in their own shell |
 | MCP | none: MCP clients never get a shell |
 

@@ -1,9 +1,15 @@
 import { fail } from '@sveltejs/kit';
-import { hasPermission, type Principal } from '@yoal/contracts';
+import { aiCatalogue, hasPermission, type AiModelView, type Principal } from '@yoal/contracts';
+import {
+	cpuLargeModelWarning,
+	hardwareExpectation,
+	providerExpectation,
+	type HardwareModelFacts
+} from '@yoal/core';
 import { core } from '#lib/server/core.js';
 import { features } from '#lib/server/config.js';
 import { failStatus, toFormFailure } from '../../_lib/errors.js';
-import type { AiCan } from './ai.js';
+import { findRoute, type AiCan, type RouteChoice, type RouteChoices } from './ai.js';
 
 /** What the viewer may do anywhere in the AI area (docs/AI.md §11.7). */
 export function aiCan(principal: Principal): AiCan {
@@ -48,31 +54,87 @@ export function listField(raw: string): string[] {
 		.filter(Boolean);
 }
 
-/** Every route name the viewer could put in `model`, grouped for pickers. */
-export function routeChoices(principal: Principal) {
+/** The facts `hardwareExpectation` reads, with the catalogue's measured benchmark when known. */
+export function modelFacts(model: AiModelView): HardwareModelFacts {
+	const benchmarkNote = model.catalogueId
+		? aiCatalogue.find((entry) => entry.id === model.catalogueId)?.benchmarkNote
+		: undefined;
+	return {
+		name: model.name,
+		tasks: model.tasks,
+		engine: model.engine,
+		format: model.format,
+		bytes: model.bytes,
+		profile: model.profile,
+		...(benchmarkNote ? { benchmarkNote } : {})
+	};
+}
+
+/** Every route name the viewer could put in `model`, grouped for pickers, with hardware (D463). */
+export function routeChoices(principal: Principal): RouteChoices {
 	const shared = safely(() => core.ai.gateway.listSharedModels(principal), []);
 	const servers = safely(() => core.ai.listServers(principal), []);
 	const aliases = safely(() => core.ai.providers.listAliases(principal), []);
 	const providers = safely(() => core.ai.providers.listProviders(principal), []);
-	return {
+	const models = safely(() => core.ai.listModels(principal), []);
+	const byId = new Map(models.map((model) => [model.id, model]));
+	const platformByName = new Map(
+		models.filter((model) => model.scope === 'platform').map((model) => [model.name, model])
+	);
+
+	const withHardware = (
+		choice: RouteChoice,
+		model: AiModelView | undefined,
+		device: { kind: 'cpu' | 'gpu' }
+	): RouteChoice => {
+		const hardware = hardwareExpectation(model ? modelFacts(model) : null, device);
+		const warning = cpuLargeModelWarning(choice.route, hardware);
+		return { ...choice, hardware, ...(warning ? { warning } : {}) };
+	};
+
+	const out: RouteChoices = {
+		// Shared models are CPU servers today (N5); GPU sharing arrives with N6.
 		shared: shared
 			.filter((item) => item.enabledForOrg)
-			.map((item) => ({ route: item.routeName, tasks: item.tasks, note: item.modelName })),
-		servers: servers.map((item) => ({ route: item.name, tasks: item.tasks, note: item.modelName })),
-		aliases: aliases.map((item) => ({
-			route: item.name,
-			tasks: [] as string[],
-			note: item.targets.map((target) => target.route).join(' → ')
-		})),
+			.map((item) =>
+				withHardware(
+					{ route: item.routeName, tasks: item.tasks, note: item.modelName },
+					platformByName.get(item.modelName),
+					{ kind: 'cpu' }
+				)
+			),
+		servers: servers.map((item) =>
+			withHardware(
+				{ route: item.name, tasks: item.tasks, note: item.modelName },
+				byId.get(item.modelId),
+				{ kind: item.device.kind }
+			)
+		),
+		aliases: [],
 		providers: providers
 			.filter((item) => item.enabled)
 			.map((item) => ({
 				name: item.name,
 				kind: item.kind,
 				prefix: `${item.name}/`,
-				models: item.models
+				models: item.models,
+				hardware: providerExpectation()
 			}))
 	};
+	// An alias runs where its first target runs; any large-on-CPU target carries its warning.
+	out.aliases = aliases.map((item) => {
+		const targets = item.targets.map((target) => findRoute(out, target.route));
+		const warning = targets.find((target) => target?.warning)?.warning;
+		const hardware = targets[0]?.hardware;
+		return {
+			route: item.name,
+			tasks: [] as string[],
+			note: item.targets.map((target) => target.route).join(' → '),
+			...(hardware ? { hardware } : {}),
+			...(warning ? { warning } : {})
+		};
+	});
+	return out;
 }
 
 export function areaFacts(principal: Principal) {

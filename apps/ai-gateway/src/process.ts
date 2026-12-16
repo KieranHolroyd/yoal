@@ -1,6 +1,7 @@
 import { readFileSync, statSync, unlinkSync } from 'node:fs';
 import { AI_GATEWAY_SOCKET_PATH, aiGatewayDesiredSchema, type AiGatewayDesired } from '@yoal/contracts';
 import { GatewayResponseCache, SqliteResponseCacheStore } from './cache.ts';
+import { DEFAULT_LIMIT_SYNC_INTERVAL_MS } from './limit-sync.ts';
 import { AiGatewayApp } from './server.ts';
 
 /**
@@ -145,6 +146,29 @@ export async function runAiGatewayProcess(options: AiGatewayProcessOptions = {})
 	const logTimer = setInterval(() => {
 		app.flushLogs().catch(() => undefined);
 	}, 2_000);
+	// Shared RPM/TPM windows across gateways (docs/AI.md §7.5, D460); a no-op with one gateway.
+	const limitSyncMs = Number(process.env.YOAL_AI_GATEWAY_LIMIT_SYNC_MS) || DEFAULT_LIMIT_SYNC_INTERVAL_MS;
+	let limitSyncFailing = false;
+	let limitSyncBusy = false;
+	const limitSyncTimer = setInterval(() => {
+		if (limitSyncBusy) return;
+		limitSyncBusy = true;
+		app
+			.syncLimitWindows()
+			.then((synced) => {
+				if (synced && limitSyncFailing) app.logs.journal('info', 'limit_sync_recovered');
+				if (synced) limitSyncFailing = false;
+			})
+			.catch((err) => {
+				// Limits fall back to limit / gatewayCount per gateway; say so once per outage.
+				if (!limitSyncFailing)
+					app.logs.journal('warn', 'limit_sync_failed', { error: err instanceof Error ? err.message : String(err) });
+				limitSyncFailing = true;
+			})
+			.finally(() => {
+				limitSyncBusy = false;
+			});
+	}, limitSyncMs);
 
 	let server: ReturnType<typeof Bun.serve>;
 	if (listenPort) {
@@ -173,6 +197,7 @@ export async function runAiGatewayProcess(options: AiGatewayProcessOptions = {})
 		clearInterval(reloadTimer);
 		clearInterval(usageTimer);
 		clearInterval(logTimer);
+		clearInterval(limitSyncTimer);
 		await app.flushUsage().catch(() => {});
 		await app.flushLogs().catch(() => {});
 		cacheBackingStore?.close();

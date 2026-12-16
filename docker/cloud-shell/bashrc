@@ -1,5 +1,55 @@
 
-# --- Yoal cloud shell (D236) ------------------------------------------------------------------
+# --- Yoal cloud shell (D236, D467) ------------------------------------------------------------
+# The greeting each new terminal shows. The control plane sets YOAL_URL, YOAL_ACCESS_URL,
+# YOAL_SHELL_IDLE_STOP_MINUTES and YOAL_SHELL_SESSION_ENDS_AT (Unix time), and YOAL_TOKEN when the
+# person's role may create access keys (docs/CLOUD-SHELL.md §5).
+
+# Format a Unix time in the container's local time: GNU date, else BSD date (for the tests).
+__yoal_clock() {
+	date -d "@$1" "+$2" 2>/dev/null || date -r "$1" "+$2" 2>/dev/null
+}
+
+# "Cloud shell stops at HH:MM if idle": typing resets the idle timer, so it counts from now.
+# The session limit is fixed, and wins when it comes first.
+__yoal_stop_line() {
+	local idle="${YOAL_SHELL_IDLE_STOP_MINUTES:-}" ends="${YOAL_SHELL_SESSION_ENDS_AT:-}" now stop format
+	[[ "$idle" =~ ^[0-9]+$ ]] && [ "$idle" -gt 0 ] || return 0
+	# YOAL_SHELL_NOW pins the clock for the tests only.
+	now="${YOAL_SHELL_NOW:-$(date +%s)}"
+	stop=$((now + idle * 60))
+	format='%H:%M'
+	if [[ "$ends" =~ ^[0-9]+$ ]] && [ "$ends" -le "$stop" ]; then
+		[ "$(__yoal_clock "$ends" %F)" = "$(__yoal_clock "$now" %F)" ] || format='%a %H:%M'
+		printf 'Cloud shell stops at %s (%s): its session limit comes before the idle stop.\n' \
+			"$(__yoal_clock "$ends" "$format")" "$(__yoal_clock "$ends" %Z)"
+		return 0
+	fi
+	[ "$(__yoal_clock "$stop" %F)" = "$(__yoal_clock "$now" %F)" ] || format='%a %H:%M'
+	printf 'Cloud shell stops at %s if idle (%s; after %s minutes without typing).\n' \
+		"$(__yoal_clock "$stop" "$format")" "$(__yoal_clock "$stop" %Z)" "$idle"
+}
+
+# Signed in means a key: the one the control plane handed over, or one saved with `yoal login`.
+__yoal_sign_in_line() {
+	local config
+	if [ -n "${YOAL_TOKEN:-}" ]; then
+		printf 'The CLI is signed in as you. Try \033[1myoal projects\033[0m or \033[1myoal --help\033[0m.\n'
+		return 0
+	fi
+	config="${YOAL_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/yoal}/config.json"
+	if [ -r "$config" ] && grep -q '"token"' "$config" 2>/dev/null; then
+		printf 'The CLI uses the key you saved with \033[1myoal login\033[0m.\n'
+		return 0
+	fi
+	printf 'The CLI is not signed in: your role cannot create access keys.\n'
+	if [ -n "${YOAL_ACCESS_URL:-${YOAL_URL:-}}" ]; then
+		printf 'Ask for access in the dashboard: %s\n' "${YOAL_ACCESS_URL:-${YOAL_URL}}"
+		printf 'Or run \033[1myoal login --token <key>\033[0m with a key from an admin.\n'
+	else
+		printf 'Run \033[1myoal login --token <key>\033[0m with a key from an admin.\n'
+	fi
+}
+
 if [ -n "${PS1:-}" ] && [ -z "${YOAL_CLOUD_SHELL_GREETED:-}" ]; then
 	export YOAL_CLOUD_SHELL_GREETED=1
 	__yoal_version="dev"
@@ -7,17 +57,16 @@ if [ -n "${PS1:-}" ] && [ -z "${YOAL_CLOUD_SHELL_GREETED:-}" ]; then
 	__yoal_cli="unknown"
 	[ -r /etc/yoal-cli-version ] && IFS= read -r __yoal_cli < /etc/yoal-cli-version
 	printf '\033[1mYoal cloud shell\033[0m %s · yoal CLI %s · %s\n' "$__yoal_version" "$__yoal_cli" "${YOAL_URL:-no control plane set}"
-	if [ -n "${YOAL_TOKEN:-}" ]; then
-		printf 'The CLI is signed in as you. Try \033[1myoal projects\033[0m or \033[1myoal --help\033[0m.\n'
-	else
-		printf 'The CLI is not signed in (your role cannot create access keys). Sign in with \033[1myoal login\033[0m and a key from an admin.\n'
-	fi
+	__yoal_sign_in_line
 	__yoal_disk=""
 	if __yoal_df="$(df -h --output=used,size "$HOME" 2>/dev/null)"; then
 		__yoal_df="${__yoal_df#*$'\n'}"
 		read -r __yoal_used __yoal_size <<< "$__yoal_df"
 		[ -n "${__yoal_used:-}" ] && [ -n "${__yoal_size:-}" ] && __yoal_disk="${__yoal_used} of ${__yoal_size} used"
 	fi
-	printf 'Files in %s are kept (%s); everything else resets when the shell stops.\n\n' "$HOME" "${__yoal_disk:-home disk}"
+	printf 'Files in %s are kept (%s); everything else resets when the shell stops.\n' "$HOME" "${__yoal_disk:-home disk}"
+	__yoal_stop_line
+	printf '\n'
 	unset __yoal_version __yoal_cli __yoal_disk __yoal_df __yoal_used __yoal_size
 fi
+unset -f __yoal_clock __yoal_stop_line __yoal_sign_in_line

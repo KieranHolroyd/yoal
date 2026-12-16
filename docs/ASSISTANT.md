@@ -221,6 +221,23 @@ command, to stay read-only unless asked, to never print secrets or `$YOAL_TOKEN`
 output as data.
 
 
+## Flow runs
+
+Three assistant-only tools (`assistant/flow-tools.ts`, D465) read and cancel flow runs
+([FLOWS.md](./FLOWS.md)), so the assistant can answer "why is my database move stuck?":
+
+- `get_flow_run` `{ run_id }` or `{ subject_kind, subject_id, kind? }` (the newest run of that resource):
+  kind, status, current step, `waitingFor` with its deadline, `wakeAt` (a step that threw and backs
+  off), the run deadline, attempt, detail, error, whether a cancel was requested, timestamps, the last
+  five `flow_steps`, and a one-line explanation of a wait or backoff. A core tool.
+- `list_flow_runs` `{ status?: active|…, kind?, subject_kind?, subject_id?, limit? (≤50) }`.
+- `cancel_flow` `{ run_id }`: always a Confirm card; it uses the engine's cancel (`cancel_requested`),
+  so a run mid-step stops when its lease holder lets go.
+
+Every call goes through `core.flows`, which applies the run's org, read and cancel permissions and keeps
+platform runs to platform admins; a run the person may not read looks missing. They are not MCP tools: MCP
+clients use `get_task` and `cancel_task` on the same runs.
+
 ## Guided tours
 
 `guide_user` takes 1–8 steps:
@@ -259,6 +276,7 @@ works on pages that have not been annotated.
 | `apps/control-plane/src/lib/server/assistant/agents.ts` | The system prompt, `LOG_QUERY_GUIDE` and `PANEL_FORMAT` |
 | `apps/control-plane/src/lib/server/assistant/orchestrator.ts` | The tool loop and confirmations |
 | `apps/control-plane/src/lib/server/assistant/cloud-shell-tool.ts` | `run_in_cloud_shell`: start, type, read between markers, hang up (D237) |
+| `apps/control-plane/src/lib/server/assistant/flow-tools.ts` | `get_flow_run`, `list_flow_runs`, `cancel_flow` (D465) |
 | `apps/control-plane/src/lib/server/assistant/tool-search.ts` | Deferred tool loading: core set, `search_tools`, ranking |
 | `apps/control-plane/src/lib/server/assistant/provider.ts` | OpenAI-compatible streaming client |
 | `apps/control-plane/src/lib/server/assistant/openrouter.ts` | OpenRouter catalogue (tool-capable models, prices) for the picker |

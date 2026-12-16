@@ -20,6 +20,7 @@ import {
 	responseHasToolCalls,
 	type CacheTargetDescriptor,
 } from './cache.ts';
+import { LimitWindowSync } from './limit-sync.ts';
 import { GatewayLimiter } from './limits.ts';
 import {
 	classifyStatusFallbackReason,
@@ -103,6 +104,8 @@ export interface AiGatewayRuntimeOptions {
 	cacheMaxBytes?: number;
 	/** Optional clock override (used in tests). */
 	now?: () => number;
+	/** How long a shared-window sync stays trusted before limits fall back to per-gateway shares (D460). */
+	limitSyncStaleAfterMs?: number;
 }
 
 /**
@@ -177,7 +180,9 @@ function errorJson(
 export class AiGatewayApp {
 	private state: AiGatewayDesired;
 	private auth: GatewayAuthIndex;
-	private limiter: GatewayLimiter;
+	/** Updated in place on reload so windows, budgets and in-flight counts survive (D460). */
+	readonly limiter: GatewayLimiter;
+	private readonly limitSync: LimitWindowSync;
 	readonly usage = new GatewayUsageTracker();
 	readonly cache: GatewayResponseCache;
 	readonly recentLogs: AiGatewayLogEntry[] = [];
@@ -200,14 +205,17 @@ export class AiGatewayApp {
 	constructor(initialState: AiGatewayDesired, options: AiGatewayRuntimeOptions = {}) {
 		this.state = initialState;
 		this.auth = new GatewayAuthIndex(initialState);
-		this.limiter = new GatewayLimiter(initialState.gatewayCount);
+		this.limiter = new GatewayLimiter(initialState.gatewayCount, {
+			...(options.limitSyncStaleAfterMs !== undefined ? { syncStaleAfterMs: options.limitSyncStaleAfterMs } : {}),
+		});
+		this.now = options.now ?? Date.now;
+		this.limiter.reconcileSpend(initialState.keys, this.now());
 		this.fetchFn = options.fetchFn ?? fetch;
 		this.onWake = options.onWake;
 		this.onFlushUsage = options.onFlushUsage;
 		this.onLogEntry = options.onLogEntry;
 		this.nodeToken = options.nodeToken;
 		this.wakePollIntervalMs = options.wakePollIntervalMs ?? 250;
-		this.now = options.now ?? Date.now;
 		this.cache =
 			options.cache ??
 			new GatewayResponseCache({
@@ -215,6 +223,20 @@ export class AiGatewayApp {
 				now: this.now,
 			});
 		this.logs = options.requestLog ?? new GatewayRequestLog({ post: (batch) => this.postLogBatch(batch) });
+		this.limitSync = new LimitWindowSync({
+			limiter: this.limiter,
+			target: () => ({ controlOrigin: this.state.controlOrigin, gatewayCount: this.state.gatewayCount }),
+			nodeToken: this.nodeToken,
+			fetchFn: this.fetchFn,
+		});
+	}
+
+	/**
+	 * Share this gateway's RPM/TPM window counts with the other gateways (D460). `false` when there
+	 * is nothing to share; throws when the control plane could not be reached.
+	 */
+	syncLimitWindows(): Promise<boolean> {
+		return this.limitSync.sync();
 	}
 
 	/** Ship buffered request lines to the control plane (`POST /api/agent/log-records`). */
@@ -289,19 +311,22 @@ export class AiGatewayApp {
 				void this.cache.invalidateAlias(prev.orgId, prev.id);
 			}
 		}
-		const prevGatewayCount = this.state.gatewayCount;
 		this.state = nextState;
 		this.auth = new GatewayAuthIndex(nextState);
-		if (nextState.gatewayCount !== prevGatewayCount) {
-			this.limiter = new GatewayLimiter(nextState.gatewayCount);
-		}
+		// In place, so a gateway joining or leaving keeps every window and in-flight count.
+		this.limiter.setGatewayCount(nextState.gatewayCount);
+		this.limiter.reconcileSpend(nextState.keys, this.now());
 	}
 
 	async flushUsage(): Promise<number> {
+		// What this batch holds of the local budget counters moves to "flushed, not yet
+		// reconciled" only once it lands, so a reload with fresh spend never counts it twice.
+		const mark = this.limiter.markFlush();
 		const records = this.usage.drain();
 		if (records.length === 0) return 0;
 		if (this.onFlushUsage) {
 			await this.onFlushUsage(records);
+			this.limiter.commitFlush(mark);
 			return records.length;
 		}
 		if (!this.state.controlOrigin || !this.nodeToken) return records.length;
@@ -315,6 +340,7 @@ export class AiGatewayApp {
 			signal: AbortSignal.timeout(10_000),
 		});
 		if (!res.ok) throw new Error(`Usage flush failed (${res.status})`);
+		this.limiter.commitFlush(mark);
 		return records.length;
 	}
 

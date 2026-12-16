@@ -175,6 +175,7 @@ export const ORG_PURGE_KEPT = ['org_keys', 'org_state'] as const;
 export const ORG_PURGE_CHILD_TABLES: ReadonlyArray<{ table: string; column: string; parent: string }> = [
 	{ table: 'access_policy_rules', column: 'policy_id', parent: 'access_policies' },
 	{ table: 'activity_followers', column: 'activity_id', parent: 'activities' },
+	{ table: 'ai_budget_alerts', column: 'key_id', parent: 'access_keys' },
 	{ table: 'ai_server_attachments', column: 'server_id', parent: 'ai_servers' },
 	{ table: 'alert_instances', column: 'rule_id', parent: 'alert_rules' },
 	{ table: 'check_daily', column: 'rule_id', parent: 'alert_rules' },
@@ -234,6 +235,8 @@ export const ORG_PURGE_NOT_ORG_SCOPED = [
 	'notification_preferences',
 	// Fleet and platform.
 	'acme_leases',
+	// Gateways' shared minute counters (D460): pruned after five minutes, nothing to keep.
+	'ai_limit_windows',
 	'ai_node_model_cache',
 	'alert_state',
 	'backup_runs',
