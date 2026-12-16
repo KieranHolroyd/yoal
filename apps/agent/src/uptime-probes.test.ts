@@ -57,6 +57,27 @@ describe('agent uptime probes (D424)', () => {
 		expect(await down.runner.probe({ ...check, bodyContains: '' })).toMatchObject({ ok: false, status: 503, error: 'HTTP 503' });
 	});
 
+	test('reads only a bounded prefix of a large body and cancels the rest', async () => {
+		const chunkBytes = 64 * 1024;
+		const totalChunks = 1024; // 64 MiB if it were all read
+		let pulls = 0;
+		let cancelled = false;
+		const stream = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				if (pulls >= totalChunks) return controller.close();
+				pulls += 1;
+				controller.enqueue(new Uint8Array(chunkBytes).fill(0x78));
+			},
+			cancel() {
+				cancelled = true;
+			},
+		});
+		const { runner } = harness(() => new Response(stream, { status: 200 }));
+		expect(await runner.probe(check)).toMatchObject({ ok: false, status: 200, error: 'The body does not contain "ok"' });
+		expect(pulls).toBeLessThanOrEqual(5);
+		expect(cancelled).toBe(true);
+	});
+
 	test('private ranges', () => {
 		for (const address of ['10.1.1.1', '127.0.0.1', '172.20.0.1', '192.168.0.9', '169.254.1.1', '100.64.0.1', '::1', 'fd00::1', 'fe80::1']) expect(isPrivateAddress(address)).toBe(true);
 		for (const address of ['93.184.216.34', '1.1.1.1', '2606:4700::1111']) expect(isPrivateAddress(address)).toBe(false);
