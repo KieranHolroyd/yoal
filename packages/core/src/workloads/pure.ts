@@ -1,5 +1,15 @@
 /** Pure workload helpers: no context, no database. */
-import { parseWorkloadReplicaId, pinnedImageReference, BUN_DEFAULT_COMMAND, placementSpecSchema, type ComposeRoute, type ComposeSpec, type WorkloadRuntime, type WorkloadSpec, type WorkloadStatus } from '@yoal/contracts';
+import {
+	parseWorkloadReplicaId,
+	pinnedImageReference,
+	BUN_DEFAULT_COMMAND,
+	placementSpecSchema,
+	type ComposeRoute,
+	type ComposeSpec,
+	type WorkloadRuntime,
+	type WorkloadSpec,
+	type WorkloadStatus,
+} from '@yoal/contracts';
 import { storedRuntime } from '../runtime-tier.ts';
 import { parseJson, sha256Hex } from '../util.ts';
 import type { ProjectRow } from '../projects.ts';
