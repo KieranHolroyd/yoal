@@ -57,16 +57,24 @@ button, then the groups.
 | --------------- | ------------------------------------------------------------------ |
 | (unlabelled)    | Overview                                                           |
 | Pinned          | The person's own pinned sections and resources; hidden while empty |
-| Apps            | Projects, Functions, Cron, Kubernetes                              |
-| Data & services | Databases, Storage, Queues, User pools, Email, AI                  |
+| Apps            | Projects, Functions, Cron                                          |
+| Data & services | Databases, Storage, Queues, Email, AI                              |
 | Delivery        | Deployments, Pipelines, Registry                                   |
 | Observe         | Logs, Alerts, Errors, Dashboards, Activity (tabs: Jobs, Audit log) |
-| Platform        | Nodes, Updates, High availability, Platform overview               |
+| Platform        | Nodes, Platform overview                                           |
+| More            | Kubernetes, User pools (collapsed; one "More" row opens it)        |
 | (footer)        | Settings, Docs                                                     |
 
 No group holds more than six entries. An entry appears only when its feature is on and the viewer
 holds its permission or platform capability; a group with nothing left is hidden. The Platform
-group holds the operator's most-used pages, and each one opens the Platform pane.
+group's two entries each open the Platform pane, which lists Updates, High availability and the
+rest of the install (D360).
+
+**More** holds real destinations most people open a few times a month (D360). It is one row that
+opens the group, closed by default; the browser remembers that it was opened, and it is open
+whatever was remembered while one of its pages is current. Its entries are still in Jump to…, the
+breadcrumbs and resource pins. What a person opens daily belongs in **Pinned**: Updates and High
+availability left the main list for that reason and can now be pinned from the Platform pane.
 
 Settings and Docs sit side by side in the sidebar's footer, above the account menu. They are
 outside the list that scrolls and stay there in every pane, so both are one click away from
@@ -79,6 +87,12 @@ rows). An owner's full navigation is some twenty entries in six groups; at the d
 everything after Errors fell below the fold of a 900px-tall window, Settings included. The list
 has no scrollbar, so a fade at its top or bottom edge says it continues, and a pane that opens on
 an entry below the fold scrolls it into view.
+
+The tab title comes from the breadcrumbs, deepest first and ending in "Yoal" (`shop · Projects ·
+Yoal`); a page that sets its own `<title>` keeps it, and every title follows the same pattern
+(D361). The breadcrumbs keep to one line: each crumb truncates with its full name as a tooltip,
+the current page keeps the most room, and below `md` the crumbs between the first and the last
+fold into "…".
 
 A pane's first row leads back. A resource's pane names its list ("Projects"); a pane that leads
 to the organisation's home names the organisation, as the breadcrumbs do. It used to say
@@ -148,8 +162,25 @@ A person pins sections and resources to the **Pinned** group. Pins are kept in a
 (`yoal_nav_pins`, at most 12), so they belong to the browser, not the account, and the server
 draws them on first paint. A section pin is the registry id only. A resource pin records its
 organisation and is drawn only there, because the same address in another organisation is a
-different resource. A section that is already a main-navigation entry (Nodes, Updates, High
-availability, Platform overview) offers no pin.
+different resource. A section that is already a main-navigation entry (Nodes, Platform overview)
+offers no pin.
+
+A failed resource load shows a **Resources unavailable** row with **Retry** at the foot of the
+palette; pages, sections and actions keep working meanwhile (D362).
+
+### Keyboard shortcuts
+
+Every shortcut is listed once, in `lib/nav/shortcut-owners.ts` (`SHORTCUT_GROUPS`), grouped by
+where it works: everywhere (`⌘K` Jump to, `?` this list, `⌘B` sidebar, `⌘I` assistant, `Ctrl+\``
+cloud shell), inside Jump to…, Errors (`/`, `j`/`k`, `x`, `o`, `r`, `i`, `u`), Platform switches
+(`/`, `⌘S`), the Logs Explorer and the database Studio. `?` opens an overlay drawing that list, the
+current page's groups first; the account menu opens it too. Like `⌘K`, `?` can be claimed by a tool
+in use: the Logs Explorer keeps it for its own help sheet. A component that adds or changes a key
+changes its row in the registry (D362).
+
+The browser's own `confirm`, `alert` and `prompt` are not used anywhere in the dashboard, and
+eslint rejects them: ask with `askConfirm`, or `confirmLeave` from a `beforeNavigate` guard
+(D363).
 
 The panes and the palette read who is looking from the dashboard layout's data, never from the
 page's: a page may return a `can` of its own (a project and Platform roles do), which says nothing
