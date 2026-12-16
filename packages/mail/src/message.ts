@@ -39,6 +39,10 @@ export function splitHeaders(raw: Buffer): HeaderBlock {
 /** The address in a From: header (`"Name" <a@b.c>` or `a@b.c`). Exactly one mailbox is allowed. */
 export function headerFromAddress(value: string | undefined): string | null {
 	if (!value) return null;
+	// A From: list names several mailboxes; only one can be checked and DKIM-signed for, so reject
+	// any top-level comma or a second angle-addr. Commas inside quoted display names are fine.
+	const unquoted = value.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+	if (unquoted.includes(',') || (unquoted.match(/</g) ?? []).length > 1) return null;
 	const angle = /<([^<>]+)>/.exec(value);
 	const candidate = (angle ? angle[1]! : value).trim();
 	if (!angle && candidate.includes(',')) return null;
