@@ -50,6 +50,8 @@ import {
 	type WorkloadView,
 	type WorkloadReplica,
 	type ReplicaRefusal,
+	applyEnvOverrides,
+	type EnvScope,
 } from '@yoal/contracts';
 import { featureEnabled } from './config.ts';
 import { assertReleasePhaseSpec } from './release-phase-gate.ts';
@@ -179,7 +181,13 @@ export class WorkloadService {
 		return parsed.data;
 	}
 
-	plan(principal: Principal, project: ProjectRow, input?: Partial<WorkloadSpec>): ResolvedWorkload {
+	plan(
+		principal: Principal,
+		project: ProjectRow,
+		input?: Partial<WorkloadSpec>,
+		/** D384: whose variable overrides the deployment gets; absent = the base (production). */
+		options: { envScope?: EnvScope } = {},
+	): ResolvedWorkload {
 		this.ctx.iam.require(principal, 'deployment:create', { type: 'project', id: project.id });
 		const runtime = effectiveRuntime(project);
 		let spec = withEngineCommand(
@@ -189,6 +197,7 @@ export class WorkloadService {
 				runtime: runtime === 'static' ? (input?.runtime ?? 'process') : runtime,
 			}),
 		);
+		if (options.envScope) spec = this.withEnvScope(project, spec, options.envScope);
 		if (runtime === 'static')
 			throw new ValidationError(
 				`Project "${project.slug}" is static. Create it with runtime "process", "container", "function" or "compose" to run a workload.`,
@@ -427,10 +436,12 @@ export class WorkloadService {
 			const kept = workloadSpecSchema.safeParse({ ...spec, replicas: runningDigest.replicas });
 			if (kept.success) spec = kept.data;
 		}
-		const liveSpec: WorkloadSpec =
+		const pinnedSpec: WorkloadSpec =
 			runningDigest?.imageDigest && runningDigest.image === spec.image
 				? { ...spec, imageDigest: runningDigest.imageDigest }
 				: spec;
+		// The running copy keeps the variable overrides of the environment it was deployed to (D384).
+		const liveSpec = existing ? this.withEnvScope(project, pinnedSpec, this.liveEnvScope(existing)) : pinnedSpec;
 		this.ctx.quota.assertCanAdmitMemory(
 			project.orgId,
 			project.id,
@@ -495,6 +506,56 @@ export class WorkloadService {
 			await this.ctx.secrets.set(principal, { name: secret.name, value: secret.value, projectId: project.id });
 		}
 		return this.setSpec(principal, project, spec);
+	}
+
+	/**
+	 * D384: `spec` with the variable overrides of `scope` applied. Functions keep the base: their
+	 * secret references back bindings (FN8), so overrides are refused for them.
+	 */
+	withEnvScope(project: ProjectRow, spec: WorkloadSpec, scope: EnvScope): WorkloadSpec {
+		if (scope === 'production' || spec.runtime === 'function') return spec;
+		const overrides = this.ctx.environments.overridesFor(project, scope);
+		if (!overrides) return spec;
+		const merged = applyEnvOverrides({ env: spec.env, secrets: spec.secrets }, overrides);
+		if (merged.env === spec.env && merged.secrets === spec.secrets) return spec;
+		return { ...spec, env: merged.env, secrets: merged.secrets };
+	}
+
+	/** The scope whose overrides the running deployment was created with; older rows read as the base. */
+	liveEnvScope(row: Pick<WorkloadRow, 'deploymentId'>): EnvScope {
+		if (!row.deploymentId) return 'production';
+		const deployment = this.ctx.db
+			.select({ envScope: deployments.envScope })
+			.from(deployments)
+			.where(eq(deployments.id, row.deploymentId))
+			.get();
+		return (deployment?.envScope as EnvScope | null | undefined) ?? 'production';
+	}
+
+	/**
+	 * D384: after a scope's overrides change, a running app deployed to that scope restarts with the
+	 * new variables on its next reconcile, exactly as a save of the base variables does. Only env and
+	 * secret references are replaced; the rest of the live spec stays.
+	 */
+	refreshLiveEnv(project: ProjectRow, scope: EnvScope): boolean {
+		const existing = this.ctx.db.select().from(workloads).where(eq(workloads.projectId, project.id)).get();
+		if (!existing || this.liveEnvScope(existing) !== scope) return false;
+		const base = this.projectSpec(project);
+		if (!base) return false;
+		const live = this.specOf(project, existing);
+		const next = this.withEnvScope(project, { ...live, env: base.env, secrets: base.secrets }, scope);
+		this.ctx.db
+			.update(workloads)
+			.set({ specJson: JSON.stringify(next), status: 'pending', updatedAt: this.ctx.now() })
+			.where(eq(workloads.id, existing.id))
+			.run();
+		this.ctx.projects.bump(project.orgId);
+		return true;
+	}
+
+	/** `assertEnvResolvable` for callers outside this service (environment overrides, D384). */
+	checkEnvResolvable(project: ProjectRow, spec: WorkloadSpec, pending: Set<string> = new Set()): void {
+		this.assertEnvResolvable(project, spec, pending);
 	}
 
 	/**
@@ -1133,6 +1194,11 @@ export class WorkloadService {
 					cpus,
 					port: spec.port,
 					healthPath: spec.healthPath,
+					// D381: only when set, so every other workload's desired state is unchanged. The
+					// capability gate strips `readinessPath` unless RELEASE_PHASE and `release-phase` hold.
+					...(spec.readinessPath && !worker ? { readinessPath: spec.readinessPath } : {}),
+					...(spec.healthTimeoutSeconds !== undefined ? { healthTimeoutSeconds: spec.healthTimeoutSeconds } : {}),
+					...(spec.healthIntervalSeconds !== undefined ? { healthIntervalSeconds: spec.healthIntervalSeconds } : {}),
 					socketActivation: worker || spec.runtime === 'compose' ? false : spec.socketActivation,
 					// Scale to zero for process apps (D121); only sent when it applies, so every other
 					// workload's desired state is byte-for-byte what it was.

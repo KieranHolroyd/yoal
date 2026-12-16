@@ -49,6 +49,8 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
 	import EmptyState from '../../../_lib/EmptyState.svelte';
+	import EnvOverridesEditor from './EnvOverridesEditor.svelte';
+	import type { EnvScopeView } from '@yoal/contracts';
 	import RowMenu from '../../../_lib/RowMenu.svelte';
 	import { formatDateTime } from '../../../_lib/format.js';
 	import {
@@ -132,6 +134,7 @@
 		attachableStorage = [],
 		canAttachDatabase = false,
 		canAttachStorage = false,
+		envScopes = [],
 		can
 	}: {
 		project: ProjectView;
@@ -146,9 +149,16 @@
 		attachableStorage?: AttachableStorage[];
 		canAttachDatabase?: boolean;
 		canAttachStorage?: boolean;
+		/** D384: production (the base), previews and each named environment. */
+		envScopes?: EnvScopeView[];
 		/** `updateSecret`: a new value for this project's own secret; `createSecret`: a new name. */
 		can: { edit: boolean; createSecret: boolean; updateSecret: boolean; deleteSecret: boolean };
 	} = $props();
+
+	/** The scope being edited; `production` is the base variables (D384). */
+	let scope = $state('production');
+	const scopeView = $derived(envScopes.find((item) => item.scope === scope) ?? null);
+	const showScopes = $derived(envScopes.length > 1 && project.runtime !== 'function');
 
 	/** The largest `.env` file accepted for import. */
 	const MAX_IMPORT_BYTES = 512 * 1024;
@@ -853,6 +863,26 @@
 		description="A static project serves files from a release. Create a project with runtime “process” or “container” to run an app that reads environment variables."
 	/>
 {:else}
+	{#if showScopes}
+		<div class="mb-4 flex flex-wrap items-center gap-3">
+			<label for="variables-scope" class="text-sm font-medium">Environment</label>
+			<NativeSelect.Root id="variables-scope" bind:value={scope} class="w-56">
+				{#each envScopes as item (item.scope)}
+					<NativeSelect.Option value={item.scope}>
+						{item.scope === 'production' ? 'Production (base)' : item.label}
+					</NativeSelect.Option>
+				{/each}
+			</NativeSelect.Root>
+			<p class="text-xs text-muted-foreground">
+				{scope === 'production'
+					? 'Every environment and preview inherits these unless it overrides them.'
+					: 'Overrides on top of the production variables.'}
+			</p>
+		</div>
+	{/if}
+	{#if scope !== 'production' && scopeView}
+		<EnvOverridesEditor scope={scopeView} {spec} {secrets} canEdit={can.edit} />
+	{:else}
 	<input bind:this={fileInput} type="file" class="hidden" tabindex="-1" onchange={onFileChosen} />
 
 	<div class="space-y-6">
@@ -1671,4 +1701,5 @@
 			</Card.Footer>
 		</Card.Root>
 	</div>
+	{/if}
 {/if}

@@ -190,6 +190,8 @@ export interface CoreConfig {
 	 * Production uses the global fetch; under `bun test` pinning is skipped unless this is set.
 	 */
 	registryFetch?: typeof fetch;
+	/** Injected transport for the health "Test now" probe (D382); production uses the global fetch. */
+	healthFetch?: typeof fetch;
 	/**
 	 * Injected DNS provider for the steering drivers (HA-PLAN H18). Production reads the
 	 * environment; tests supply a fake so no token or real zone is involved. `null` disables the

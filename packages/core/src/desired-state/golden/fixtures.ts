@@ -530,7 +530,8 @@ async function edgeAndWorkers(): Promise<Record<string, unknown>> {
 	// A process app scaled out with no copy reported yet: every copy is listed and health checks
 	// decide. Copy 2 shares copy 1's node (placement spreads them; a row can still say so): a node
 	// holding two copies is listed once.
-	await processApp(f, 'fresh-copies', { healthPath: '/ready', memoryMb: 128 });
+	// D381: per-app health timeout and interval reach the desired state only when set.
+	await processApp(f, 'fresh-copies', { healthPath: '/ready', memoryMb: 128, healthTimeoutSeconds: 45, healthIntervalSeconds: 2 });
 	await deploy(f, 'fresh-copies', 'console.log("fresh")');
 	tick();
 	core.scaling.scale(principal, project(f, 'fresh-copies'), { replicas: 3 });

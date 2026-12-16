@@ -60,6 +60,8 @@
 	import ContainerPanel from './_components/ContainerPanel.svelte';
 	import ContainerShell from './_components/ContainerShell.svelte';
 	import DatabasesCard from './_components/DatabasesCard.svelte';
+	import DeploymentChangeDialog from './_components/DeploymentChangeDialog.svelte';
+	import DeployHooksCard from './_components/DeployHooksCard.svelte';
 	import DomainsPanel from './_components/DomainsPanel.svelte';
 	import EnvironmentsPanel from './_components/EnvironmentsPanel.svelte';
 	import ProjectLogs from './_components/ProjectLogs.svelte';
@@ -291,24 +293,45 @@
 		setTab('logs');
 	}
 
-	function promote(deployment: Deployment) {
-		askConfirm({
-			title: `Promote ${deployment.shortId} to production?`,
-			description: `${displayUrl(data.project.productionUrl)} will serve this deployment. Code and config move together; you can roll back at any time.`,
-			confirmLabel: 'Promote',
-			action: '?/promote',
-			fields: { deploymentId: deployment.id }
-		});
+	/** D380: promote and rollback confirm with the target and what changes. */
+	let changeOpen = $state(false);
+	let changeMode = $state<'rollback' | 'promote'>('promote');
+	let changeDeploymentId = $state<string | null>(null);
+	let changeEnvironment = $state<string | null>(null);
+
+	function promote(deployment: Deployment, environment: string | null = null) {
+		changeMode = 'promote';
+		changeDeploymentId = deployment.id;
+		changeEnvironment = environment;
+		changeOpen = true;
 	}
 
 	function rollback() {
-		askConfirm({
-			title: 'Roll back production?',
-			description:
-				'Production moves back to the previous deployment. Code and config both move; nothing is deleted.',
-			confirmLabel: 'Roll back',
-			action: '?/rollback'
-		});
+		const target = data.rollbackPreview?.to;
+		if (!target) {
+			askConfirm({
+				title: 'No earlier production deployment',
+				description:
+					'Production has no earlier deployment to roll back to. Promote a specific deployment from the list instead.',
+				confirmLabel: 'Try anyway',
+				action: '?/rollback'
+			});
+			return;
+		}
+		changeMode = 'rollback';
+		changeDeploymentId = target.id;
+		changeEnvironment = null;
+		changeOpen = true;
+	}
+
+	/** Named environments a deployment could be promoted into (its own, when it is not serving it). */
+	function environmentTargets(deployment: Deployment) {
+		return data.environments.filter(
+			(environment) =>
+				!environment.isProduction &&
+				environment.slug === deployment.environmentSlug &&
+				environment.deploymentId !== deployment.id
+		);
 	}
 
 	function deleteDeployment(deployment: Deployment) {
@@ -492,9 +515,15 @@
 				{/if}
 			</div>
 			{#if data.can.rollback && data.project.productionDeploymentId}
-				<Button variant="outline" onclick={rollback}>
+				<Button
+					variant="outline"
+					onclick={rollback}
+					title={data.rollbackPreview
+						? `Roll back to ${data.rollbackPreview.to.shortId} (${formatDateTime(data.rollbackPreview.to.createdAt)})`
+						: 'No earlier production deployment'}
+				>
 					<RotateCcwIcon />
-					Roll back
+					{data.rollbackPreview ? `Roll back to ${data.rollbackPreview.to.shortId}` : 'Roll back'}
 				</Button>
 			{/if}
 		</Card.Content>
@@ -566,6 +595,15 @@
 				}}
 			/>
 		{:else if tab === 'source'}
+			{#if data.can.manageHooks}
+				<div class="mb-5">
+					<DeployHooksCard
+						hooks={data.deployHooks}
+						hasGitSource={Boolean(data.gitSource)}
+						canManage={data.can.manageHooks}
+					/>
+				</div>
+			{/if}
 			{#if data.deployments.length === 0}
 				<EmptyState
 					icon={FolderTreeIcon}
@@ -681,6 +719,7 @@
 				attachableStorage={data.attachableStorage}
 				canAttachDatabase={data.can.attachDatabase}
 				canAttachStorage={data.can.attachStorage}
+				envScopes={data.envScopes}
 				can={{
 					edit: data.can.manageWorkload,
 					createSecret: data.can.createSecret,
@@ -738,9 +777,11 @@
 				workload={data.workload}
 				capacity={data.capacity}
 				registryImages={data.registryImages}
+				releasePhaseEnabled={data.releasePhaseEnabled}
 				can={{
 					manageWorkload: data.can.manageWorkload,
-					viewCapacity: data.can.viewCapacity
+					viewCapacity: data.can.viewCapacity,
+					testHealth: data.can.testHealth
 				}}
 			/>
 		{:else if tab === 'deployments'}
@@ -858,6 +899,13 @@
 												<DropdownMenu.Item onSelect={() => copy(deployment.previewUrl)}>
 													<CopyIcon />Copy preview URL
 												</DropdownMenu.Item>
+												{#if data.can.promoteEnvironment && deployment.status === 'active'}
+													{#each environmentTargets(deployment) as environment (environment.slug)}
+														<DropdownMenu.Item onSelect={() => promote(deployment, environment.slug)}>
+															<ArrowUpIcon />Serve in {environment.name}
+														</DropdownMenu.Item>
+													{/each}
+												{/if}
 												{#if data.can.createShare}
 													<DropdownMenu.Item onSelect={() => openShare(deployment.id)}>
 														<LinkIcon />Share this deployment
@@ -1579,3 +1627,12 @@
 		</Field.Group>
 	</FormDialog>
 {/if}
+
+<DeploymentChangeDialog
+	bind:open={changeOpen}
+	mode={changeMode}
+	deploymentId={changeDeploymentId}
+	environment={changeEnvironment}
+	preview={changeMode === 'rollback' ? data.rollbackPreview : null}
+	productionUrl={displayUrl(data.project.productionUrl)}
+/>

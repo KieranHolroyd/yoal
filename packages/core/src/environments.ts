@@ -1,15 +1,29 @@
 import { and, asc, eq, ne } from 'drizzle-orm';
-import { environments, deployments } from '@yoal/db';
+import { environments, deployments, projects } from '@yoal/db';
 import {
+	EMPTY_ENV_OVERRIDES,
+	envOverridesEmpty,
+	envOverridesIssues,
+	envOverridesSaveSchema,
+	envOverridesSchema,
+	envScopeEnvironment,
+	envScopeLabel,
+	type EnvOverrides,
+	type EnvOverridesSave,
+	type EnvScope,
+	type EnvScopeView,
 	environmentCreateSchema,
 	type EnvironmentCreateInput,
 	type EnvironmentUpdateInput,
 	type EnvironmentView,
 	type Principal,
+	type WorkloadSpec,
+	applyEnvOverrides,
 } from '@yoal/contracts';
 import type { CoreContext } from './context.ts';
 import { ConflictError, NotFoundError, ValidationError } from './errors.ts';
-import { hashPassword, newId } from './util.ts';
+import { hashPassword, newId, parseJson } from './util.ts';
+import { effectiveRuntime } from './runtime-tier.ts';
 import { effectiveAccessMode } from './access.ts';
 import type { ProjectRow } from './projects.ts';
 import type { DeploymentView } from './deployments.ts';
@@ -87,6 +101,8 @@ export class EnvironmentService {
 			// Production follows the project's production password; this column stays unused.
 			passwordHash: null,
 			deploymentId: project.productionDeploymentId,
+			// Production is the base; it never carries overrides (D384).
+			envOverridesJson: null,
 			createdAt: now,
 			updatedAt: now,
 		};
@@ -148,6 +164,7 @@ export class EnvironmentService {
 			accessPolicyId: policyId,
 			passwordHash,
 			deploymentId: null,
+			envOverridesJson: null,
 			createdAt: now,
 			updatedAt: now,
 		};
@@ -282,6 +299,131 @@ export class EnvironmentService {
 			.set({ deploymentId, updatedAt: this.ctx.now() })
 			.where(eq(environments.id, row.id))
 			.run();
+	}
+
+	// ------------------------------------------------------------ variable overrides (D384)
+
+	/**
+	 * The overrides a scope applies on top of the base variables; null for production (the base)
+	 * and for a scope with none. A stored document that no longer parses reads as none, so a bad
+	 * row can never stop a deploy.
+	 */
+	overridesFor(project: Pick<ProjectRow, 'id' | 'previewEnvOverridesJson'>, scope: EnvScope): EnvOverrides | null {
+		if (scope === 'production') return null;
+		let json: string | null | undefined = null;
+		if (scope === 'preview') {
+			json = project.previewEnvOverridesJson;
+		} else {
+			const slug = envScopeEnvironment(scope);
+			if (!slug) return null;
+			json = this.ctx.db
+				.select({ envOverridesJson: environments.envOverridesJson })
+				.from(environments)
+				.where(and(eq(environments.projectId, project.id), eq(environments.slug, slug)))
+				.get()?.envOverridesJson;
+		}
+		if (!json) return null;
+		const parsed = envOverridesSchema.safeParse(parseJson<unknown>(json, null));
+		if (!parsed.success || envOverridesEmpty(parsed.data)) return null;
+		return parsed.data;
+	}
+
+	/** Every scope the Variables view offers: production (the base), previews, then each environment. */
+	scopes(principal: Principal, project: ProjectRow): EnvScopeView[] {
+		this.ctx.iam.require(principal, 'project:read', { type: 'project', id: project.id });
+		this.ensureProduction(project);
+		const views: EnvScopeView[] = [
+			{ scope: 'production', label: 'Production', host: this.hostFor(project, null), overrides: EMPTY_ENV_OVERRIDES },
+			{ scope: 'preview', label: 'Previews', host: null, overrides: this.overridesFor(project, 'preview') ?? EMPTY_ENV_OVERRIDES },
+		];
+		for (const row of this.rows(project.id)) {
+			if (row.isProduction) continue;
+			const scope: EnvScope = `env:${row.slug}`;
+			views.push({
+				scope,
+				label: envScopeLabel(scope, row.name),
+				host: this.hostFor(project, row),
+				overrides: this.overridesFor(project, scope) ?? EMPTY_ENV_OVERRIDES,
+			});
+		}
+		return views;
+	}
+
+	/**
+	 * Replace one scope's overrides. New secret values are written as project secrets first (as the
+	 * base Variables save does); everything is validated before the first write. A running app that
+	 * was deployed to this scope restarts with the result; other deployments keep their snapshot (D17).
+	 */
+	async setOverrides(principal: Principal, project: ProjectRow, input: EnvOverridesSave): Promise<{ restarted: boolean }> {
+		this.ctx.iam.require(principal, 'project:update', { type: 'project', id: project.id });
+		const parsed = envOverridesSaveSchema.parse(input);
+		const { scope, newSecrets, ...rest } = parsed;
+		const overrides: EnvOverrides = rest;
+		if (scope === 'production')
+			throw new ValidationError('Production uses the base variables. Edit them without choosing an environment.');
+		const runtime = effectiveRuntime(project);
+		if (runtime === 'static') throw new ValidationError(`Project "${project.slug}" is static and has no environment variables.`);
+		if (runtime === 'function')
+			throw new ValidationError('Functions take their variables from their bindings; per-environment overrides are not supported for them.');
+		const environment = scope === 'preview' ? null : this.requireRow(project, envScopeEnvironment(scope)!);
+		const issues = envOverridesIssues(overrides);
+		if (issues.length > 0) throw new ValidationError(issues.join(' '), issues);
+		for (const secret of newSecrets) {
+			this.ctx.secrets.requireWrite(principal, { name: secret.name, projectId: project.id });
+			// A new version of an existing secret would also become "latest" for every other scope,
+			// production included. Per-environment values need a secret of their own.
+			if (this.ctx.secrets.resolve(project.orgId, project.id, secret.name))
+				throw new ValidationError(
+					`Secret ${secret.name} already exists, and a new value would change it everywhere. Reference it with a pinned version, or create a differently named secret for this environment.`,
+				);
+		}
+		const pending = new Set<string>();
+		for (const secret of newSecrets) {
+			if (pending.has(secret.name)) throw new ValidationError(`Secret ${secret.name} is set more than once.`);
+			pending.add(secret.name);
+		}
+		// The merged result must be a valid spec whose references resolve, like a base save.
+		const base = this.ctx.workloads.projectSpec(project);
+		if (base) {
+			const merged = this.mergedSpec(base, overrides);
+			this.ctx.workloads.checkEnvResolvable(project, merged, pending);
+		} else {
+			for (const ref of overrides.secrets)
+				if (!pending.has(ref.name) && !this.ctx.secrets.resolve(project.orgId, project.id, ref.name))
+					throw new ValidationError(`Secret ${ref.name} does not exist for this project or the organisation.`);
+		}
+		for (const secret of newSecrets)
+			await this.ctx.secrets.set(principal, { name: secret.name, value: secret.value, projectId: project.id });
+		const json = envOverridesEmpty(overrides) ? null : JSON.stringify(overrides);
+		const now = this.ctx.now();
+		if (environment)
+			this.ctx.db.update(environments).set({ envOverridesJson: json, updatedAt: now }).where(eq(environments.id, environment.id)).run();
+		else this.ctx.db.update(projects).set({ previewEnvOverridesJson: json, updatedAt: now }).where(eq(projects.id, project.id)).run();
+		// Names only: values never reach the audit log.
+		this.ctx.audit.record({
+			principal,
+			action: 'environment.set_variables',
+			resource: environment ? 'environment' : 'project',
+			resourceId: environment?.id ?? project.id,
+			args: {
+				project: project.slug,
+				scope,
+				env: Object.keys(overrides.env).sort(),
+				secrets: overrides.secrets.map((ref) => ref.name).sort(),
+				unset: [...overrides.unset].sort(),
+				newSecrets: newSecrets.map((secret) => secret.name).sort(),
+			},
+			result: 'ok',
+		});
+		const fresh = this.ctx.db.select().from(projects).where(eq(projects.id, project.id)).get() ?? project;
+		const restarted = this.ctx.workloads.refreshLiveEnv(fresh as ProjectRow, scope);
+		this.ctx.projects.bump(project.orgId);
+		return { restarted };
+	}
+
+	private mergedSpec(base: WorkloadSpec, overrides: EnvOverrides): WorkloadSpec {
+		const merged = applyEnvOverrides({ env: base.env, secrets: base.secrets }, overrides);
+		return { ...base, env: merged.env, secrets: merged.secrets };
 	}
 
 	requireRow(project: ProjectRow, slug: string): EnvironmentRow {

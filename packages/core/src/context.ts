@@ -49,6 +49,7 @@ import type { LogIngestGuard } from './log-ingest-guard.ts';
 import type { LogRetentionService } from './log-retention.ts';
 import type { LogArchiveService } from './log-archive.ts';
 import type { EnvironmentService } from './environments.ts';
+import type { DeployRuntimeService } from './deploy-runtime.ts';
 import type { OperationService } from './operations/service.ts';
 import type { BlueprintService } from './blueprints.ts';
 import type { SchedulerService } from './scheduler.ts';
@@ -211,6 +212,8 @@ export interface CoreContext {
 	logRetention: LogRetentionService;
 	logArchive: LogArchiveService;
 	environments: EnvironmentService;
+	/** Deploy hooks and the health "Test now" probe (D382, D383). */
+	deployRuntime: DeployRuntimeService;
 	operations: OperationService;
 	/** Blueprint stacks: plan/apply of a declarative file (plan 11). */
 	blueprints: BlueprintService;

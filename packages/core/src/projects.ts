@@ -46,6 +46,8 @@ export interface ProjectRow {
 	/** Visitor-session epoch mixed into the site key; "sign out everyone" bumps it. */
 	siteSessionEpoch?: number;
 	workloadJson: string | null;
+	/** Variable overrides every preview deployment gets (D384); null or absent = none. */
+	previewEnvOverridesJson?: string | null;
 	createdBy: string;
 	deletedAt: number | null;
 	purgeAt: number | null;

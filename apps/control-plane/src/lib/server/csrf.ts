@@ -41,6 +41,8 @@ const COOKIELESS_PREFIXES = [
 	'/api/objects/',
 	'/api/backup-targets/',
 	'/api/webhooks/',
+	// Deploy hooks (D383): the token in the path is the credential, never a cookie.
+	'/api/hooks/',
 	'/share/storage/',
 ];
 

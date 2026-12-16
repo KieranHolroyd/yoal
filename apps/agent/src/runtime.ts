@@ -1032,11 +1032,12 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 	}
 
 	private async waitForHealth(workload: WorkloadDesired, signal: AbortSignal): Promise<boolean> {
-		const deadline = Date.now() + this.healthTimeoutMs;
+		const { timeoutMs, intervalMs } = healthWaitSettings(workload, this.healthTimeoutMs);
+		const deadline = Date.now() + timeoutMs;
 		while (!signal.aborted) {
 			if (await this.probeHealth(workload, signal)) return true;
 			if (Date.now() >= deadline) return false;
-			await this.sleep(HEALTH_PROBE_INTERVAL_MS, signal);
+			await this.sleep(intervalMs, signal);
 		}
 		return false;
 	}
@@ -1403,6 +1404,21 @@ function reportFromStatus(status: HelperWorkloadStatus): WorkloadRuntimeReport {
 export function isIdleStoppable(workload: WorkloadDesired | undefined): boolean {
 	if (workload?.runtime === 'function') return (workload.function?.idleStopSeconds ?? 0) > 0;
 	return workload?.runtime === 'process' && workload.socketActivation && (workload.idleStopSeconds ?? 0) > 0;
+}
+
+/**
+ * D381: how long a new copy may take to answer its health path, and how often it is probed. The
+ * app's own settings win; otherwise the node's `YOAL_WORKLOAD_HEALTH_TIMEOUT_MS` and the fixed
+ * 500 ms interval. Neither is in the fingerprint: changing them never restarts a copy.
+ */
+export function healthWaitSettings(
+	workload: Pick<WorkloadDesired, 'healthTimeoutSeconds' | 'healthIntervalSeconds'>,
+	nodeTimeoutMs: number,
+): { timeoutMs: number; intervalMs: number } {
+	return {
+		timeoutMs: workload.healthTimeoutSeconds !== undefined ? workload.healthTimeoutSeconds * 1000 : nodeTimeoutMs,
+		intervalMs: workload.healthIntervalSeconds !== undefined ? workload.healthIntervalSeconds * 1000 : HEALTH_PROBE_INTERVAL_MS,
+	};
 }
 
 export function workloadFingerprint(workload: WorkloadDesired): string {

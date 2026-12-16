@@ -1,6 +1,10 @@
 import { and, desc, eq, inArray, isNotNull, isNull, lte, ne } from 'drizzle-orm';
-import { builds, configSnapshots, deployments, environments, nodes, projects, releases } from '@yoal/db';
+import { builds, configSnapshots, deployments, environments, gitSources, nodes, projects, releases } from '@yoal/db';
 import {
+	envScopeFor,
+	type DeploymentChangePreview,
+	type DeploymentChangeSide,
+	type EnvScope,
 	checkSlug,
 	contentUrl,
 	parseImageReference,
@@ -43,6 +47,8 @@ export interface DeploymentView {
 	isProduction: boolean;
 	pinned: boolean;
 	message: string | null;
+	/** Whose variable overrides it was created with (D384): `production`, `preview` or `env:<slug>`. */
+	envScope: string | null;
 	createdAt: string;
 	activatedAt: string | null;
 }
@@ -309,15 +315,22 @@ export class DeploymentService {
 		}
 		const environment = this.resolveEnvironment(project, options.environment);
 		const runtime = effectiveRuntime(project);
-		const workload =
-			runtime === 'static'
-				? null
-				: this.ctx.workloads.plan(principal, project, options.imageDigest ? { imageDigest: options.imageDigest } : undefined);
-		const nodeId = workload?.nodeId ?? this.nodeForPlacement(project.placement);
 		// `promote` moves the pointer for the deployment's own environment. Only production also
 		// moves the project-level pointer; non-production environments never touch it.
 		const promote = options.promote ?? true;
 		const promoteProduction = promote && environment.isProduction;
+		// D384: the deployment snapshots its environment's variables (the base plus overrides, D17).
+		const envScope: EnvScope = envScopeFor(environment, promote);
+		const workload =
+			runtime === 'static'
+				? null
+				: this.ctx.workloads.plan(
+						principal,
+						project,
+						options.imageDigest ? { imageDigest: options.imageDigest } : undefined,
+						{ envScope },
+					);
+		const nodeId = workload?.nodeId ?? this.nodeForPlacement(project.placement);
 		this.assertPreviewRoom(project, environment, promote);
 		const row: typeof deployments.$inferInsert = {
 			id,
@@ -339,6 +352,8 @@ export class DeploymentService {
 			createdAt: now,
 			activatedAt: now,
 			promotedAt: promoteProduction ? now : null,
+			// Static sites have no workload variables; their scope is still recorded for the views.
+			envScope,
 		};
 		this.ctx.audit.wrap(
 			{
@@ -428,6 +443,7 @@ export class DeploymentService {
 			isProduction: production,
 			pinned: row.pinned,
 			message: row.message,
+			envScope: row.envScope ?? null,
 			createdAt: new Date(row.createdAt).toISOString(),
 			activatedAt: row.activatedAt ? new Date(row.activatedAt).toISOString() : null,
 		};
@@ -649,13 +665,23 @@ export class DeploymentService {
 		if (row.status !== 'active') throw new ConflictError('Only active deployments can be promoted.');
 		const environment = this.resolveEnvironment(project, environmentSlug);
 		const now = this.ctx.now();
+		// D380: promoting a deployment older than the one the environment serves is a rollback in
+		// all but name; the audit row says so, with where it came from.
+		const fromId = environment.isProduction ? project.productionDeploymentId : environment.deploymentId;
+		const from = fromId && fromId !== row.id ? this.ctx.db.select().from(deployments).where(eq(deployments.id, fromId)).get() : undefined;
+		const backwards = Boolean(from && from.createdAt > row.createdAt);
 		await this.ctx.audit.wrap(
 			{
 				principal,
 				action: 'deployment.promote',
 				resource: 'deployment',
 				resourceId: row.id,
-				args: { project: project.slug, environment: environment.slug },
+				args: {
+					project: project.slug,
+					environment: environment.slug,
+					...(fromId && fromId !== row.id ? { from: fromId } : {}),
+					...(backwards ? { rollback: true } : {}),
+				},
 			},
 			() => {
 				if (!environment.isProduction) {
@@ -674,7 +700,8 @@ export class DeploymentService {
 			shortId: row.shortId,
 			environment: environment.slug,
 			production: environment.isProduction,
-			rollback: false,
+			rollback: backwards,
+			...(fromId && fromId !== row.id ? { from: fromId } : {}),
 		});
 		return environment.isProduction
 			? this.view({ ...row, promotedAt: now }, { ...project, productionDeploymentId: row.id })
@@ -720,6 +747,120 @@ export class DeploymentService {
 			from: project.productionDeploymentId,
 		});
 		return this.view(previous, { ...project, productionDeploymentId: previous.id });
+	}
+
+	/**
+	 * The deployment `rollback` would move an environment to, without moving it (D380): the dialog
+	 * names it before anyone confirms. Null when there is nothing to roll back to.
+	 */
+	rollbackTarget(principal: Principal, project: ProjectRow, environmentSlug?: string): DeploymentView | null {
+		const environment = this.resolveEnvironment(project, environmentSlug);
+		this.ctx.iam.require(principal, 'deployment:read', { type: 'project', id: project.id });
+		const previous = environment.isProduction
+			? this.previouslyPromoted(project)
+			: this.previousInEnvironment(project, environment);
+		return previous ? this.view(previous, project) : null;
+	}
+
+	/**
+	 * What pointing an environment at `idOrShort` changes (D380): the commit range, the runtime spec
+	 * fields and the variable names that differ. Values are never compared out loud: a changed
+	 * variable is reported by name only, and secrets by name.
+	 */
+	changePreview(
+		principal: Principal,
+		project: ProjectRow,
+		idOrShort: string,
+		environmentSlug?: string,
+	): DeploymentChangePreview {
+		const target = this.requireRow(project, idOrShort);
+		this.ctx.iam.require(principal, 'deployment:read', {
+			type: 'deployment',
+			id: target.id,
+			projectId: project.id,
+			environmentId: target.environmentId ?? undefined,
+		});
+		const environment = this.resolveEnvironment(project, environmentSlug);
+		const fromId = environment.isProduction ? project.productionDeploymentId : environment.deploymentId;
+		const from = fromId ? this.ctx.db.select().from(deployments).where(eq(deployments.id, fromId)).get() : undefined;
+		const side = (row: typeof deployments.$inferSelect): DeploymentChangeSide => {
+			const build = this.ctx.db
+				.select({ commitSha: builds.commitSha, commitMessage: builds.commitMessage, ref: builds.ref })
+				.from(builds)
+				.where(and(eq(builds.projectId, project.id), eq(builds.deploymentId, row.id)))
+				.orderBy(desc(builds.createdAt))
+				.get();
+			return {
+				id: row.id,
+				shortId: row.shortId,
+				createdAt: new Date(row.createdAt).toISOString(),
+				message: row.message,
+				commitSha: build?.commitSha ?? null,
+				commitMessage: build?.commitMessage ?? null,
+				ref: build?.ref ?? null,
+				envScope: row.envScope ?? null,
+			};
+		};
+		const toSide = side(target);
+		const fromSide = from ? side(from) : null;
+		const specOf = (row: typeof deployments.$inferSelect | undefined): WorkloadSpec | null => {
+			if (!row?.workloadJson) return null;
+			const parsed = workloadSpecSchema.safeParse(parseJson<unknown>(row.workloadJson, null));
+			return parsed.success ? parsed.data : null;
+		};
+		const diff = specDiff(specOf(from), specOf(target));
+		let compareUrl: string | null = null;
+		if (fromSide?.commitSha && toSide.commitSha && fromSide.commitSha !== toSide.commitSha) {
+			const source = this.ctx.db.select({ repoUrl: gitSources.repoUrl }).from(gitSources).where(eq(gitSources.projectId, project.id)).get();
+			const backwards = from!.createdAt > target.createdAt;
+			compareUrl = source
+				? compareLink(source.repoUrl, backwards ? toSide.commitSha : fromSide.commitSha, backwards ? fromSide.commitSha : toSide.commitSha)
+				: null;
+		}
+		return {
+			environment: { slug: environment.slug, name: environment.name, isProduction: environment.isProduction },
+			from: fromSide,
+			to: toSide,
+			backwards: Boolean(from && from.createdAt > target.createdAt),
+			compareUrl,
+			releaseChanged: !from || from.releaseId !== target.releaseId,
+			...diff,
+		};
+	}
+
+	/**
+	 * A fresh deployment of what an environment serves now (D383): the same release and site config,
+	 * with today's runtime spec and variables, so a deploy hook can pick up a changed variable, a
+	 * moved image tag or a restarted node without a new upload. A container image tag is re-pinned.
+	 */
+	async redeploy(
+		principal: Principal,
+		project: ProjectRow,
+		options: { environment?: string; message?: string } = {},
+	): Promise<DeploymentView> {
+		this.ctx.iam.require(principal, 'deployment:create', { type: 'project', id: project.id });
+		const environment = this.resolveEnvironment(project, options.environment);
+		const currentId = environment.isProduction ? project.productionDeploymentId : environment.deploymentId;
+		const current = currentId ? this.ctx.db.select().from(deployments).where(eq(deployments.id, currentId)).get() : undefined;
+		if (!current || current.status !== 'active')
+			throw new ConflictError(`${environment.name} serves no deployment yet, so there is nothing to redeploy. Deploy once first.`);
+		const release = this.ctx.db.select().from(releases).where(eq(releases.id, current.releaseId)).get();
+		if (!release) throw new ConflictError('The release behind the current deployment is gone; deploy again.');
+		await this.ctx.quota.assertCanCreateDeployment(project.orgId, project.id);
+		const imageDigest = await this.resolveImagePin(project);
+		const prepared = {
+			release,
+			config: this.configFor(current),
+			snapshotId: current.configSnapshotId,
+		} as PreparedRelease;
+		const view = this.create(principal, project, prepared, {
+			promote: true,
+			environment: environment.isProduction ? undefined : environment.slug,
+			message: options.message ?? `Redeploy of ${current.shortId}`,
+			...(imageDigest ? { imageDigest } : {}),
+		});
+		if (imageDigest) await this.ctx.registry.pinDeployment(this.ctx.workloads.projectSpec(project)?.image, imageDigest, view.id);
+		return view;
 	}
 
 	/**
@@ -1108,4 +1249,91 @@ function parseSnapshot(json: string | undefined): ParsedConfig {
 		redirects: [],
 		headers: [],
 	});
+}
+
+/** Spec fields the change preview compares, with how each reads in the dialog. */
+const SPEC_DIFF_FIELDS = [
+	'runtime',
+	'image',
+	'imageDigest',
+	'command',
+	'port',
+	'memoryMb',
+	'cpus',
+	'healthPath',
+	'readinessPath',
+	'healthTimeoutSeconds',
+	'healthIntervalSeconds',
+	'ingress',
+	'idleStopSeconds',
+] as const;
+
+function readable(value: unknown): string | null {
+	if (value === undefined || value === null) return null;
+	if (Array.isArray(value)) return value.join(' ');
+	return String(value);
+}
+
+/** The runtime spec and variable-name differences between two deployments (D380). */
+export function specDiff(
+	from: WorkloadSpec | null,
+	to: WorkloadSpec | null,
+): Pick<DeploymentChangePreview, 'spec' | 'env' | 'secrets'> {
+	const spec: DeploymentChangePreview['spec'] = [];
+	if (from || to) {
+		for (const field of SPEC_DIFF_FIELDS) {
+			const a = readable(from?.[field]);
+			const b = readable(to?.[field]);
+			if (a !== b) spec.push({ field, from: a, to: b });
+		}
+	}
+	const fromEnv = from?.env ?? {};
+	const toEnv = to?.env ?? {};
+	const env = { added: [] as string[], removed: [] as string[], changed: [] as string[] };
+	for (const name of Object.keys(toEnv)) {
+		if (!Object.hasOwn(fromEnv, name)) env.added.push(name);
+		else if (fromEnv[name] !== toEnv[name]) env.changed.push(name);
+	}
+	for (const name of Object.keys(fromEnv)) if (!Object.hasOwn(toEnv, name)) env.removed.push(name);
+	const key = (ref: WorkloadSpec['secrets'][number]) => `${ref.name}@${ref.version ?? 'latest'}/${ref.delivery}`;
+	const fromSecrets = new Map((from?.secrets ?? []).map((ref) => [ref.name, key(ref)]));
+	const toSecrets = new Map((to?.secrets ?? []).map((ref) => [ref.name, key(ref)]));
+	const secrets = { added: [] as string[], removed: [] as string[] };
+	for (const [name, value] of toSecrets) if (fromSecrets.get(name) !== value) secrets.added.push(name);
+	for (const [name, value] of fromSecrets) if (toSecrets.get(name) !== value) secrets.removed.push(name);
+	return {
+		spec,
+		env: { added: env.added.sort(), removed: env.removed.sort(), changed: env.changed.sort() },
+		secrets: { added: secrets.added.sort(), removed: secrets.removed.sort() },
+	};
+}
+
+/**
+ * A browser link comparing two commits on the repository's forge, or null when the URL is not one
+ * we can turn into a web address. GitLab uses `/-/compare/`; GitHub, Gitea and Forgejo `/compare/`.
+ */
+export function compareLink(repoUrl: string, base: string, head: string): string | null {
+	let web = repoUrl.trim();
+	const scp = /^[\w.-]+@([^:/]+):(.+)$/.exec(web);
+	if (scp) web = `https://${scp[1]}/${scp[2]}`;
+	if (web.startsWith('ssh://')) {
+		try {
+			const url = new URL(web);
+			web = `https://${url.hostname}${url.pathname}`;
+		} catch {
+			return null;
+		}
+	}
+	if (!/^https?:\/\//.test(web)) return null;
+	try {
+		const url = new URL(web);
+		url.username = '';
+		url.password = '';
+		web = url.toString();
+	} catch {
+		return null;
+	}
+	web = web.replace(/\.git\/?$/, '').replace(/\/+$/, '');
+	const gitlab = /gitlab/i.test(new URL(web).hostname);
+	return `${web}${gitlab ? '/-/compare/' : '/compare/'}${base}...${head}`;
 }

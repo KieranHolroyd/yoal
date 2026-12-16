@@ -62,6 +62,7 @@ export const ORG_PURGE_TABLES = [
 	'database_rotations',
 	'database_studio_sessions',
 	'databases',
+	'deploy_hooks',
 	'deployments',
 	'domains',
 	'email_access_requests',

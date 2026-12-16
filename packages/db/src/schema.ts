@@ -1156,6 +1156,8 @@ export const projects = sqliteTable(
 		siteConfigJson: text('site_config_json'),
 		/** Tier 2/3 runtime spec applied to new deployments (validated by @yoal/contracts). */
 		workloadJson: text('workload_json'),
+		/** Variable overrides every preview deployment gets (D384, `envOverridesSchema`); NULL = none. */
+		previewEnvOverridesJson: text('preview_env_overrides_json'),
 		createdBy: text('created_by').notNull(),
 		deletedAt: integer('deleted_at'),
 		purgeAt: integer('purge_at'),
@@ -1272,6 +1274,11 @@ export const deployments = sqliteTable(
 		activatedAt: integer('activated_at'),
 		/** When this deployment last became production (promotion history; rollback target order). */
 		promotedAt: integer('promoted_at'),
+		/**
+		 * Whose variable overrides this deployment was created with (D384): `production` (the base),
+		 * `preview`, or a named environment's slug. NULL on older rows reads as the base.
+		 */
+		envScope: text('env_scope'),
 		deletedAt: integer('deleted_at'),
 	},
 	(t) => [
@@ -1280,6 +1287,31 @@ export const deployments = sqliteTable(
 		index('deployments_status_idx').on(t.status),
 		index('deployments_promoted_idx').on(t.projectId, t.promotedAt),
 	],
+);
+
+/**
+ * Deploy hooks (D383): `POST /api/hooks/deploy/<token>` queues a build (git projects) or a redeploy.
+ * Only the token's sha256 is stored; it is shown once when minted or rotated.
+ */
+export const deployHooks = sqliteTable(
+	'deploy_hooks',
+	{
+		id: text('id').primaryKey(),
+		orgId: text('org_id').notNull(),
+		projectId: text('project_id').notNull(),
+		name: text('name').notNull(),
+		/** Git projects: the ref a call builds when it passes no `?ref=`; NULL = the source's branch. */
+		ref: text('ref'),
+		tokenHash: text('token_hash').notNull(),
+		/** Last four characters of the token, so the list can tell hooks apart. */
+		tokenHint: text('token_hint').notNull(),
+		createdBy: text('created_by').notNull(),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		rotatedAt: integer('rotated_at'),
+		lastUsedAt: integer('last_used_at'),
+		revokedAt: integer('revoked_at'),
+	},
+	(t) => [uniqueIndex('deploy_hooks_token_idx').on(t.tokenHash), index('deploy_hooks_project_idx').on(t.projectId)],
 );
 
 export const shareLinks = sqliteTable(
@@ -1367,6 +1399,8 @@ export const environments = sqliteTable(
 		passwordHash: text('password_hash'),
 		/** Deployment served at `<slug>--<env>.<contentDomain>`; production uses the project pointer. */
 		deploymentId: text('deployment_id'),
+		/** Variable overrides for this environment (D384, `envOverridesSchema`); NULL = inherit the base. */
+		envOverridesJson: text('env_overrides_json'),
 		createdAt: integer('created_at').notNull().$defaultFn(now),
 		updatedAt: integer('updated_at').notNull().$defaultFn(now),
 	},
