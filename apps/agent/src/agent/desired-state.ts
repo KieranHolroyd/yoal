@@ -13,7 +13,6 @@ import {
 } from '@yoal/contracts';
 import { ConsoleFront, controlPlaneConsoleActivationFetcher } from '../console-front.ts';
 import { desiredStateEtag, desiredStateRequest } from '../state.ts';
-import type { StudioFront } from '../studio/front.ts';
 import type { AgentRuntime } from './agent-runtime.ts';
 import { errorText, sleep, log } from './util.ts';
 
