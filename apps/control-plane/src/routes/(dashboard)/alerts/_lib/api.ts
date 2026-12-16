@@ -8,7 +8,17 @@ import type {
 	AlertRuleView,
 	AlertSilenceCreateInput,
 	AlertSilenceView,
-	AlertsOverview
+	AlertsOverview,
+	AlertRecommendation,
+	OrgChannelCreateInput,
+	OrgChannelUpdateInput,
+	OrgChannelView,
+	OrgChannelsView,
+	StatusPageCreateInput,
+	StatusPageUpdateInput,
+	StatusPageView,
+	UptimeLocationOption,
+	UptimeReport
 } from '@yoal/contracts';
 import { HttpError } from '#lib/query.js';
 
@@ -25,7 +35,12 @@ export const keys = {
 	rule: (id: string) => ['alerts', 'rule', id] as const,
 	silences: (expired: boolean) => ['alerts', 'silences', expired] as const,
 	history: (filter: { rule?: string; kinds: AlertEventKind[] }) =>
-		['alerts', 'history', filter] as const
+		['alerts', 'history', filter] as const,
+	orgChannels: ['alerts', 'org-channels'] as const,
+	uptimeLocations: ['alerts', 'uptime-locations'] as const,
+	uptime: (ruleId: string, hours: number) => ['alerts', 'uptime', ruleId, hours] as const,
+	recommendations: (project?: string) => ['alerts', 'recommendations', project ?? ''] as const,
+	statusPages: ['alerts', 'status-pages'] as const
 };
 
 /** A failed alerts request; `issues` are zod-style `{ path, message }` from a 422. */
@@ -207,3 +222,146 @@ export async function getHistory(
 	);
 	return body.events;
 }
+
+// --- org channels (D422) -------------------------------------------------------------------------
+
+export function listOrgChannels(signal?: AbortSignal): Promise<OrgChannelsView> {
+	return request(`${BASE}/channels/org`, { signal, fallback: 'Could not load channels' });
+}
+
+export async function createOrgChannel(input: OrgChannelCreateInput): Promise<OrgChannelView> {
+	const body = await request<{ channel: OrgChannelView }>(
+		`${BASE}/channels/org`,
+		{ method: 'POST', fallback: 'Could not add the channel' },
+		input
+	);
+	return body.channel;
+}
+
+export async function updateOrgChannel(
+	channelId: string,
+	input: OrgChannelUpdateInput
+): Promise<OrgChannelView> {
+	const body = await request<{ channel: OrgChannelView }>(
+		`${BASE}/channels/org/${id(channelId)}`,
+		{ method: 'PATCH', fallback: 'Could not save the channel' },
+		input
+	);
+	return body.channel;
+}
+
+export async function deleteOrgChannel(channelId: string): Promise<void> {
+	await request(`${BASE}/channels/org/${id(channelId)}`, {
+		method: 'DELETE',
+		fallback: 'Could not delete the channel'
+	});
+}
+
+export async function testOrgChannel(channelId: string): Promise<Record<string, string>> {
+	const body = await request<{ delivery: Record<string, string> }>(
+		`${BASE}/channels/org/${id(channelId)}/test`,
+		{ method: 'POST', fallback: 'Could not send a test notification' }
+	);
+	return body.delivery;
+}
+
+// --- uptime checks (D423) ------------------------------------------------------------------------
+
+export async function listUptimeLocations(signal?: AbortSignal): Promise<UptimeLocationOption[]> {
+	const body = await request<{ locations: UptimeLocationOption[] }>(
+		`${BASE}/uptime/locations`,
+		{ signal, fallback: 'Could not load probe locations' }
+	);
+	return body.locations;
+}
+
+export async function getUptimeReport(
+	ruleId: string,
+	hours: number,
+	signal?: AbortSignal
+): Promise<UptimeReport> {
+	const body = await request<{ report: UptimeReport }>(
+		`${BASE}/rules/${id(ruleId)}/uptime?hours=${hours}`,
+		{ signal, fallback: 'Could not load uptime results' }
+	);
+	return body.report;
+}
+
+// --- recommended alerts (D421) -------------------------------------------------------------------
+
+export async function listRecommendations(
+	project?: string,
+	signal?: AbortSignal
+): Promise<AlertRecommendation[]> {
+	const query = project ? `?project=${encodeURIComponent(project)}` : '';
+	const body = await request<{ recommendations: AlertRecommendation[] }>(
+		`${BASE}/recommendations${query}`,
+		{ signal, fallback: 'Could not load recommended alerts' }
+	);
+	return body.recommendations;
+}
+
+export async function answerRecommendation(
+	project: string,
+	action: 'enable' | 'dismiss'
+): Promise<AlertRuleView[]> {
+	const body = await request<{ rules?: AlertRuleView[] }>(
+		`${BASE}/recommendations`,
+		{
+			method: 'POST',
+			fallback:
+				action === 'enable' ? 'Could not enable the alerts' : 'Could not dismiss the suggestion'
+		},
+		{ project, action }
+	);
+	return body.rules ?? [];
+}
+
+// --- status pages (D425) -------------------------------------------------------------------------
+
+export async function listStatusPages(signal?: AbortSignal): Promise<StatusPageView[]> {
+	const body = await request<{ pages: StatusPageView[] }>(`${BASE}/status-pages`, {
+		signal,
+		fallback: 'Could not load status pages'
+	});
+	return body.pages;
+}
+
+export async function createStatusPage(input: StatusPageCreateInput): Promise<StatusPageView> {
+	const body = await request<{ page: StatusPageView }>(
+		`${BASE}/status-pages`,
+		{ method: 'POST', fallback: 'Could not create the status page' },
+		input
+	);
+	return body.page;
+}
+
+export async function updateStatusPage(
+	pageId: string,
+	input: StatusPageUpdateInput
+): Promise<StatusPageView> {
+	const body = await request<{ page: StatusPageView }>(
+		`${BASE}/status-pages/${id(pageId)}`,
+		{ method: 'PATCH', fallback: 'Could not save the status page' },
+		input
+	);
+	return body.page;
+}
+
+export async function deleteStatusPage(pageId: string): Promise<void> {
+	await request(`${BASE}/status-pages/${id(pageId)}`, {
+		method: 'DELETE',
+		fallback: 'Could not delete the status page'
+	});
+}
+
+export async function publishStatusPage(pageId: string): Promise<StatusPageView> {
+	const body = await request<{ page: StatusPageView }>(
+		`${BASE}/status-pages/${id(pageId)}/publish`,
+		{ method: 'POST', fallback: 'Could not publish the status page' }
+	);
+	return body.page;
+}
+
+export const statusPagePreviewUrl = (pageId: string) =>
+	`${BASE}/status-pages/${id(pageId)}/preview`;

@@ -12,8 +12,11 @@
 <script lang="ts">
 	/**
 	 * Create a silence: one rule (or every rule, a maintenance window), label matchers that must
-	 * all match a series, and how long. Opened prefilled from an alert's rule and labels.
+	 * all match a series, and how long. Opened prefilled from an alert's rule and labels. "Repeats"
+	 * makes a recurring maintenance window (D420): a cron schedule in a time zone, and how long each
+	 * occurrence lasts.
 	 */
+	import { upcomingScheduleTimes } from '@yoal/contracts';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { untrack } from 'svelte';
 	import { toast } from '#lib/inbox/toast.js';
@@ -51,6 +54,10 @@
 	let duration = $state('60');
 	let endsAt = $state('');
 	let comment = $state('');
+	let repeats = $state(false);
+	let schedule = $state('0 2 * * 0');
+	let windowMinutes = $state(120);
+	let timeZone = $state('UTC');
 	let saving = $state(false);
 	let failure = $state<string | null>(null);
 
@@ -69,6 +76,10 @@
 			duration = '60';
 			endsAt = localInput(Date.now() + 2 * 3_600_000);
 			comment = '';
+			repeats = false;
+			schedule = '0 2 * * 0';
+			windowMinutes = 120;
+			timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 			failure = null;
 		});
 	});
@@ -81,13 +92,37 @@
 		return Date.now() + Number(duration) * 60_000;
 	});
 
+	const SCHEDULE_PRESETS = [
+		{ label: 'Sundays 02:00', value: '0 2 * * 0' },
+		{ label: 'Every night 03:00', value: '0 3 * * *' },
+		{ label: 'Weekdays 22:00', value: '0 22 * * 1-5' },
+		{ label: '1st of the month 01:00', value: '0 1 1 * *' }
+	];
+
+	/** The next three occurrences, or why the schedule is not valid. */
+	const upcoming = $derived.by((): { starts: number[]; error: string | null } => {
+		if (!repeats) return { starts: [], error: null };
+		try {
+			return {
+				starts: upcomingScheduleTimes(schedule.trim(), Date.now(), 3, { timeZone }),
+				error: null
+			};
+		} catch (error) {
+			return { starts: [], error: error instanceof Error ? error.message : 'Not a valid schedule.' };
+		}
+	});
+
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		failure = null;
 		const cleaned = matchers
 			.map((matcher) => ({ label: matcher.label.trim(), value: matcher.value }))
 			.filter((matcher) => matcher.label);
-		if (duration === 'custom' && (until === null || until <= Date.now())) {
+		if (repeats && upcoming.error) {
+			failure = upcoming.error;
+			return;
+		}
+		if (!repeats && duration === 'custom' && (until === null || until <= Date.now())) {
 			failure = 'Pick an end time in the future.';
 			return;
 		}
@@ -97,11 +132,25 @@
 				ruleId: ruleId || null,
 				matchers: cleaned,
 				comment: comment.trim(),
-				...(duration === 'custom'
-					? { endsAt: new Date(until!).toISOString() }
-					: { durationMinutes: Number(duration) })
+				...(repeats
+					? {
+							recurrence: {
+								schedule: schedule.trim(),
+								durationMinutes: Math.round(windowMinutes),
+								timeZone
+							}
+						}
+					: duration === 'custom'
+						? { endsAt: new Date(until!).toISOString() }
+						: { durationMinutes: Number(duration) })
 			});
-			toast.success(`Silenced until ${formatDateTime(silence.endsAt)}`);
+			toast.success(
+				repeats
+					? silence.nextStartsAt
+						? `Maintenance window saved; next starts ${formatDateTime(silence.nextStartsAt)}`
+						: 'Maintenance window saved'
+					: `Silenced until ${formatDateTime(silence.endsAt)}`
+			);
 			void queryClient.invalidateQueries({ queryKey: keys.all });
 			open = false;
 		} catch (error) {
@@ -176,6 +225,70 @@
 					>
 				</fieldset>
 
+				<label class="flex items-center gap-2 text-sm">
+					<input
+						type="checkbox"
+						bind:checked={repeats}
+						class="size-4 accent-[var(--color-brand)]"
+					/>
+					Repeats (recurring maintenance window)
+				</label>
+
+				{#if repeats}
+					<fieldset class="space-y-2">
+						<legend class="text-sm font-medium">Schedule</legend>
+						<div class="flex flex-wrap gap-1.5">
+							{#each SCHEDULE_PRESETS as option (option.value)}
+								<button
+									type="button"
+									class="rounded-full border px-3 py-1 text-xs transition-colors {schedule ===
+									option.value
+										? 'border-brand/50 bg-brand/10 text-foreground'
+										: 'text-muted-foreground hover:bg-muted'}"
+									onclick={() => (schedule = option.value)}>{option.label}</button
+								>
+							{/each}
+						</div>
+						<div class="grid gap-2 sm:grid-cols-[1fr_auto_1fr]">
+							<label class="block space-y-1">
+								<span class="text-xs text-muted-foreground">Cron schedule</span>
+								<Input
+									class="h-8 font-mono text-xs"
+									bind:value={schedule}
+									aria-label="Cron schedule"
+									maxlength={100}
+								/>
+							</label>
+							<label class="block space-y-1">
+								<span class="text-xs text-muted-foreground">Lasts (minutes)</span>
+								<Input
+									type="number"
+									min={1}
+									max={10080}
+									class="h-8 w-28 tabular-nums"
+									bind:value={windowMinutes}
+									aria-label="Window length in minutes"
+								/>
+							</label>
+							<label class="block space-y-1">
+								<span class="text-xs text-muted-foreground">Time zone</span>
+								<Input
+									class="h-8 font-mono text-xs"
+									bind:value={timeZone}
+									aria-label="Time zone"
+									maxlength={64}
+								/>
+							</label>
+						</div>
+						{#if upcoming.error}
+							<p class="text-xs text-destructive">{upcoming.error}</p>
+						{:else if upcoming.starts.length}
+							<p class="text-xs text-muted-foreground">
+								Next: {upcoming.starts.map((at) => formatDateTime(at)).join(' · ')}
+							</p>
+						{/if}
+					</fieldset>
+				{:else}
 				<fieldset class="space-y-1.5">
 					<legend class="text-sm font-medium">Duration</legend>
 					<div class="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Duration">
@@ -204,6 +317,7 @@
 						<p class="text-xs text-muted-foreground">Until {formatDateTime(until)}</p>
 					{/if}
 				</fieldset>
+				{/if}
 
 				<label class="block space-y-1.5">
 					<span class="text-sm font-medium"
