@@ -270,7 +270,8 @@ Two new kinds, both typed verbs, never a generic request:
   egress is dashboard-only.
 - **CLI**: `yoal cron list|info|create|update|pause|resume|run|test|runs|run-info|cancel|delete|preview`.
 - **Dashboard**: **Cron** in the sidebar: list (status, next run, last result), create/edit with a
-  form per target type, a next-five-times preview and **Test**, a detail page with run history and
+  form per target type (a refused save shows each REST `issues` entry under its field and keeps
+  only unplaced messages in the alert, D374), a next-five-times preview and **Test**, a detail page with run history and
   the stored response, and **All schedules**.
 
 ---

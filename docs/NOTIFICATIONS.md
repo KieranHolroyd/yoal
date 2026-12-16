@@ -214,7 +214,9 @@ account) are shown disabled.
 
 The bell's Inbox tab shows notifications grouped by day. `/notifications` is the full history with
 filters (inbox, unread, archived, all; topic; severity), select-all and bulk read, unread, snooze
-and archive, and older pages.
+and archive, and older pages. **Mark all read** (bell and page) shows Undo for about 5 seconds
+(D372): `POST /notifications/read` answers with `newlyRead`, the ids it took from unread to read
+(snoozed ones left out), and Undo marks exactly those unread.
 
 ## 4. Notices (D311)
 
