@@ -373,6 +373,12 @@ export const notificationPreferencesSchema = z.object({
 	desktop: z.boolean().default(true),
 	/** Follow every activity you start (default) so you hear when it ends. */
 	followOwn: z.boolean().default(true),
+	/**
+	 * Dashboard cards this person dismissed, such as the Overview's "Get started" checklist (D370).
+	 * Kept here because this is the one per-person document the dashboard already stores. Saving
+	 * preferences without the key keeps the stored list (`setPreferences`).
+	 */
+	dismissedCards: z.array(z.string().min(1).max(80)).max(50).default([]),
 });
 export type NotificationPreferences = z.infer<typeof notificationPreferencesSchema>;
 
@@ -381,6 +387,7 @@ export const defaultNotificationPreferences: NotificationPreferences = {
 	quietHours: null,
 	desktop: true,
 	followOwn: true,
+	dismissedCards: [],
 };
 
 /** Resolve whether one topic reaches one channel for a person. */
