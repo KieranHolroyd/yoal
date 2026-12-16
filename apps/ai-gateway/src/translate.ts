@@ -13,6 +13,20 @@ export interface StreamMeterResult {
 }
 
 /**
+ * Joined `data:` field values of one SSE event block (any `event:`/`id:` lines are ignored), trimmed,
+ * or null when the block carries no data field. Expects LF-normalised input.
+ */
+export function sseDataPayload(block: string): string | null {
+	let data: string[] | null = null;
+	for (const line of block.split('\n')) {
+		if (!line.startsWith('data:')) continue;
+		const value = line.slice(5);
+		(data ??= []).push(value.startsWith(' ') ? value.slice(1) : value);
+	}
+	return data === null ? null : data.join('\n').trim();
+}
+
+/**
  * Wrap an upstream OpenAI SSE stream to extract `usage` and strip the synthetic usage-only chunk
  * injected by the gateway when the caller did not set `stream_options.include_usage=true`.
  */
@@ -56,7 +70,8 @@ export function meterOpenAiSseStream(
 				if (ttftMs === 0 && value && value.byteLength > 0) {
 					ttftMs = performance.now() - opts.startedAtMs;
 				}
-				buffer += decoder.decode(value, { stream: true });
+				// Normalise CRLF on the whole pending buffer so a CR split across chunks still pairs with its LF.
+				buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n');
 				let idx: number;
 				let emitted = false;
 
@@ -64,8 +79,8 @@ export function meterOpenAiSseStream(
 					const block = buffer.slice(0, idx);
 					buffer = buffer.slice(idx + 2);
 
-					if (block.startsWith('data: ')) {
-						const payload = block.slice(6).trim();
+					const payload = sseDataPayload(block);
+					if (payload !== null) {
 						if (payload !== '[DONE]' && payload.includes('"usage"')) {
 							try {
 								const parsed = JSON.parse(payload) as {
