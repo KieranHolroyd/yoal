@@ -53,6 +53,12 @@ import { requirePrincipal } from '#lib/server/principal.js';
 const projectDeploySchema = deployFilesSchema.partial({ project: true });
 const finalizeByIdSchema = finalizeUploadSchema.partial({ uploadId: true });
 const pinSchema = z.object({ pinned: z.boolean().default(true) });
+const secretSetSchema = z.object({
+	name: z.string().min(1),
+	value: z.string(),
+	projectId: z.string().nullish(),
+	type: z.enum(['secret', 'env']).optional(),
+});
 
 /** A project-log cursor: the direction it reads and the `seq` it starts from (D341). */
 function logPosition(cursor: string | null): { direction: 'older' | 'newer'; seq: number } | null {
@@ -588,19 +594,14 @@ const api: RequestHandler = async (event) => {
 					return { secrets: core.secrets.list(principal) };
 				}
 				if (method === 'POST') {
-					const body = (await request.json().catch(() => ({}))) as {
-						name?: string;
-						value?: string;
-						projectId?: string | null;
-						type?: 'secret' | 'env';
-					};
-					if (!body.name || body.value === undefined) return validationError('name and value are required');
+					// A value that is not a string would be stored as its JSON text ("null", "[object Object]").
+					const input = await readJson(request, secretSetSchema);
 					return json(
 						await core.secrets.set(principal, {
-							name: body.name,
-							value: body.value,
-							projectId: body.projectId ?? null,
-							type: body.type,
+							name: input.name,
+							value: input.value,
+							projectId: input.projectId ?? null,
+							type: input.type,
 						}),
 						201,
 					);
