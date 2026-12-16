@@ -1,6 +1,7 @@
 import type { HaVerifyView, Principal } from '@yoal/contracts';
-import type { HaVerifyRevert, HaVerifySelfUpdateProbe } from '@yoal/core';
+import type { HaVerifyRevert } from '@yoal/core';
 import { core } from './core.js';
+import { inverseFlagChange, selfUpdateProbe } from './ha-verify-checks.js';
 import { queuePlatformConfig } from './platform-config-queue.js';
 import { readUpdateStatus, selfUpdateAvailability } from './self-update.js';
 
@@ -9,44 +10,6 @@ import { readUpdateStatus, selfUpdateAvailability } from './self-update.js';
  * layer owns what only this host can see (the self-updater's files) and what only it can write
  * (yoal.env, through the settings helper).
  */
-
-/**
- * Can this host still update itself? The HA flags once broke exactly this on prod (the path unit
- * vanished with a restart), so it is one of the three checks. A dev server has no updater: skip.
- */
-export function selfUpdateProbe(
-	availability = selfUpdateAvailability(),
-	status = readUpdateStatus()
-): HaVerifySelfUpdateProbe {
-	if (availability === 'unmanaged')
-		return { status: 'skip', detail: 'This control plane is not an installed release; there is no updater to check.' };
-	if (availability === 'not-enabled')
-		return {
-			status: 'fail',
-			detail: 'The dashboard update trigger (yoal-update-self.path) is missing. Run `sudo yoal-update-self check` on the server.'
-		};
-	if (status?.running && status.stale)
-		return { status: 'fail', detail: 'The last update stopped reporting progress; check `journalctl -u yoal-update-self`.' };
-	return { status: 'pass', detail: 'The update trigger is installed and its status file reads.' };
-}
-
-/**
- * The inverse of a Turn on/off change: every key goes back to what the running process read from
- * yoal.env (set to its old value, or unset when it had none).
- */
-export function inverseFlagChange(
-	change: { set: Record<string, string>; unset: string[] },
-	env: Record<string, string | undefined> = process.env
-): { set: Record<string, string>; unset: string[] } {
-	const set: Record<string, string> = {};
-	const unset: string[] = [];
-	for (const key of [...Object.keys(change.set), ...change.unset]) {
-		const before = env[key];
-		if (before === undefined) unset.push(key);
-		else set[key] = before;
-	}
-	return { set, unset };
-}
 
 /** Start a verification for a queued Turn on/off; never fails the change itself. */
 export function startFlagsVerification(
@@ -68,7 +31,7 @@ export function startFlagsVerification(
 }
 
 export function latestVerification(principal: Principal): HaVerifyView | null {
-	return core.haVerify.latest(principal, selfUpdateProbe());
+	return core.haVerify.latest(principal, selfUpdateProbe(selfUpdateAvailability(), readUpdateStatus()));
 }
 
 export type RevertOutcome = { ok: true; message: string } | { ok: false; status: number; message: string };

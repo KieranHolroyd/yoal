@@ -83,7 +83,7 @@ describe('platform rollback (D450)', () => {
 
 	test('older agents and control planes ignore the new task and result fields', () => {
 		// zod objects strip unknown keys: an old schema never sees them, a new one reads them.
-		const task = { generation: 3, toVersion: '0.20.4', database: 'keep' };
+		const task = { generation: 3, toVersion: '0.20.4', database: 'keep' as const };
 		expect(desiredStateSchema.shape.controlRollback.parse(task)).toEqual(task);
 		expect(desiredStateSchema.shape.controlRollback.parse(undefined)).toBeUndefined();
 		const beat = heartbeatSchema.shape.controlRollbackResult.safeParse({ generation: 3, started: true });

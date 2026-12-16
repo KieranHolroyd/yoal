@@ -9,6 +9,7 @@ import {
 } from '@yoal/contracts';
 import { CoreError } from '@yoal/core';
 import { core } from '#lib/server/core.js';
+import { renderJoinCommand } from './_join-command.js';
 
 /**
  * The join command for a new machine, shared by Nodes → Add a machine and the high availability
@@ -47,14 +48,6 @@ export interface JoinCommand {
 const NODE_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i;
 /** `host:port`, `[v6]:port` or a bare host; nothing a shell would interpret. */
 const NODE_ADDRESS = /^(?:[A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\])(?::\d{1,5})?$/;
-
-/**
- * The token goes to the command on stdin (`printf` is a shell builtin, so it is never on any
- * process's command line or in `ps`), not as `--token` (D453).
- */
-function tokenPipe(token: string): string {
-	return `printf '%s\n' '${token}' |`;
-}
 
 export function parseRoles(values: readonly unknown[]): NodeRole[] {
 	const roles: NodeRole[] = [];
@@ -125,15 +118,16 @@ export function createJoinCommand(principal: Principal, input: JoinCommandInput)
 	});
 	// The token's roles, not the form's: in an HA fleet a token asked for none allows
 	// ingress,compute,data (D302), and the line says so.
-	const flags = `${zone ? ` --zone ${zone}` : ''}${token.roles.length > 0 ? ` --roles ${token.roles.join(',')}` : ''}`;
-	const nameArg = name ?? '<name>';
-	const pipe = tokenPipe(token.token);
-	// node.sh reads the token from stdin (`--token-file -`), so it is saved first rather than piped
-	// into sh: stdin carries the token instead of the script.
-	const command = !hasEdge
-		? `${pipe} sudo yoal-agent join ${origin} --token-file - --name edge`
-		: input.networkMode === 'yoal'
-			? `curl -fsSL ${origin}/install/node.sh -o yoal-node.sh && ${pipe} sudo sh yoal-node.sh --token-file - --name ${nameArg}${address ? ` --endpoint ${address}` : ''}${flags}`
-			: `${pipe} sudo yoal-agent join ${origin} --token-file - --name ${nameArg} --public-address ${address ?? '<address>:<port>'}${flags}`;
+	const command = renderJoinCommand({
+		origin,
+		hasEdge,
+		networkMode: input.networkMode,
+		token: token.token,
+		roles: token.roles,
+		zone,
+		name,
+		address
+	});
 	return { token: token.token, command, expiresAt: token.expiresAt, roles: token.roles, zone };
 }
+
