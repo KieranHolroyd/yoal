@@ -100,6 +100,28 @@ describe('upload finalize', () => {
 		const view = await core.uploads.finalize(orgA, first, upload.uploadId);
 		expect(view.projectSlug).toBe('upload-one');
 	});
+
+	test('concurrent finalize calls for one upload deploy it once', async () => {
+		const target = await project(orgA, 'upload-race');
+		const upload = await core.uploads.create(orgA, target);
+		await store.put(objectKeyForUpload(upload.uploadId), zipOf({ 'index.html': 'race' }));
+		const results = await Promise.allSettled([
+			core.uploads.finalize(orgA, target, upload.uploadId),
+			core.uploads.finalize(orgA, target, upload.uploadId),
+		]);
+		expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+		const loser = results.find((result) => result.status === 'rejected') as PromiseRejectedResult;
+		expect(loser.reason).toMatchObject({ message: 'This upload is already being finalized.' });
+	});
+
+	test('a finalize that finds the PUT missing releases its claim so a retry can deploy', async () => {
+		const target = await project(orgA, 'upload-retry');
+		const upload = await core.uploads.create(orgA, target);
+		await expect(core.uploads.finalize(orgA, target, upload.uploadId)).rejects.toThrow('Nothing has been uploaded');
+		await store.put(objectKeyForUpload(upload.uploadId), zipOf({ 'index.html': 'retry' }));
+		const view = await core.uploads.finalize(orgA, target, upload.uploadId);
+		expect(view.projectSlug).toBe('upload-retry');
+	});
 });
 
 describe('resource-scoped access', () => {
