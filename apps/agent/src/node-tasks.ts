@@ -297,7 +297,9 @@ export class NodeTaskRunner {
 		const started = performance.now();
 		const seqs: number[] = [];
 		for (let index = 0; index < count; index += 1) {
-			if (signal.aborted) break;
+			// Shutdown part way through: fail the task so its lease lapses and it is retried. The ids are
+			// stable per index, so the messages already sent are swallowed as duplicates on the retry.
+			if (signal.aborted) throw new Error(`Send stopped at ${seqs.length} of ${count} messages because the agent is shutting down.`);
 			const now = this.now();
 			const ack = await publishToQueue(
 				connection,
