@@ -55,7 +55,7 @@ const handler: RequestHandler = async (event) => {
 			const wait = Math.min(Number(url.searchParams.get('wait') ?? 0), 25);
 			if (clientVersion === current && wait > 0) {
 				const deadline = Date.now() + wait * 1000;
-				while (Date.now() < deadline) {
+				while (Date.now() < deadline && !request.signal.aborted) {
 					await Bun.sleep(1000);
 					if (core.nodes.stateVersion() !== current) break;
 				}
@@ -232,7 +232,7 @@ const handler: RequestHandler = async (event) => {
 			const wait = Math.min(Number(url.searchParams.get('wait') ?? 0), 25);
 			let messages = core.email.claimOutbox(node.id, limit);
 			const deadline = Date.now() + wait * 1000;
-			while (messages.length === 0 && Date.now() < deadline) {
+			while (messages.length === 0 && Date.now() < deadline && !request.signal.aborted) {
 				await Bun.sleep(500);
 				messages = core.email.claimOutbox(node.id, limit);
 			}
