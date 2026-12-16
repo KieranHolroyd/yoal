@@ -11,6 +11,7 @@ import {
 import { INGRESS_SET_CAPABILITY, ingressDesiredSchema, ingressHealthSchema } from './ingress.ts';
 import { controlDesiredSchema, controlReportSchema } from './control-plane.ts';
 import * as z from 'zod';
+import { edgeStatusSchema } from './fleet-health.ts';
 import { OFFLINE_DRILL_CAPABILITY, nodeOfflineDrillDesiredSchema } from './node-drill.ts';
 import { nodeContainerConsoleDesiredSchema } from './container-console.ts';
 import { CLOUD_SHELL_CAPABILITY, CLOUD_SHELL_RESIZE_CAPABILITY } from './cloud-shell.ts';
@@ -841,6 +842,12 @@ export const heartbeatSchema = z.object({
 	databaseSwitchoverResults: z.array(databaseSwitchoverResultSchema).max(20).optional(),
 	/** Agent plane isolation & autonomous discovery status (docs/HA-PLANES.md H30, H31). */
 	agentPlane: agentPlaneReportSchema.optional(),
+	/**
+	 * The node's edge (D442): Caddy's verdict on the current config, the last reload, whether Caddy
+	 * runs in the agent's group, and the certificates it serves with their issuer. Optional: an older
+	 * agent omits it and an older control plane drops it.
+	 */
+	edge: edgeStatusSchema.optional(),
 	/**
 	 * Retired with the D60 studio console (D96). 0.7.x agents may still send console results;
 	 * they are accepted and ignored. Remove once no 0.7.x agents remain.

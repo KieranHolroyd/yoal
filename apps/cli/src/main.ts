@@ -247,7 +247,7 @@ Commands:
   ha init --profile <ha|ha-dr|single>        Turn HA on or off as one profile, after its preflight (platform admin)
   ha preflight [--profile <p>]               Every HA check with the exact fix; changes nothing
   ha drill <scenario>|--all                  Run catalogue drills on named resources; measure RTO and RPO
-  doctor                                     Check the running install and every node (platform operator)
+  doctor                                     Check the whole fleet: nodes, HA, edge, certs, backups (exit 1 on fail)
   ha control [status|promote|enrol]          Control-plane standby: roles, epochs, promotion, enrolment (platform admin)
   scale <project> [copies] [--auto --min --max --cpu]  Run more or fewer copies, or let Yoal decide (\`yoal scale --help\`)
   fleet [status|rebalance|move|links|link-test]  Node utilisation, rebalancing, and latency/throughput between nodes (\`yoal fleet --help\`)

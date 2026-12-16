@@ -114,6 +114,9 @@ export class MaintenanceService {
 		} catch (error) {
 			console.error('[maintenance] cloud shells:', error);
 		}
+		// HA roles (D444): a control-plane or database primary that moved since the last sweep is
+		// recorded as a platform activity and marked on the topology and fleet pages. Never throws.
+		this.ctx.haRoles?.track();
 		// Fleet node updates (CLUSTERING §3.11): start the automatic rollout after the control plane
 		// updated itself, and fail a rollout whose flow is gone.
 		try {

@@ -7,7 +7,7 @@
  * the same check. Presigned object-store PUTs are sent with the returned headers
  * only (they are authenticated by the signature in the URL).
  */
-import type { HaApplyFlagsView, HaChecksReport, HaDrillAllView, HaDrillRunView, HaDrillScenarioView, HaInitApplyView, HaInitPlanView } from './ha-checks.ts';
+import type { FleetDoctorReportView, HaApplyFlagsView, HaChecksReport, HaDrillAllView, HaDrillRunView, HaDrillScenarioView, HaInitApplyView, HaInitPlanView } from './ha-checks.ts';
 import { platformOrigin } from './config.ts';
 import { ApiError, CliError } from './errors.ts';
 import type {
@@ -668,6 +668,20 @@ export class ApiClient {
 		const params = new URLSearchParams(Object.entries(query).filter((entry): entry is [string, string] => Boolean(entry[1])));
 		const raw = await this.request('GET', `/api/v1/ha/preflight${params.size > 0 ? `?${params}` : ''}`);
 		return { report: raw as HaChecksReport, raw };
+	}
+
+	/**
+	 * `yoal doctor` (D440): the fleet doctor, or null from a control plane that predates it (404),
+	 * so the command can fall back to the HA doctor.
+	 */
+	async getFleetDoctor(): Promise<{ report: FleetDoctorReportView; raw: unknown } | null> {
+		try {
+			const raw = await this.request('GET', '/api/v1/doctor');
+			return { report: raw as FleetDoctorReportView, raw };
+		} catch (error) {
+			if (error instanceof ApiError && error.status === 404) return null;
+			throw error;
+		}
 	}
 
 	/** `yoal doctor`: the running install and every node, in the same check shape. */

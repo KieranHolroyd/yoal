@@ -86,6 +86,9 @@ export const nodes = sqliteTable(
 		certificateFingerprint: text('certificate_fingerprint'),
 		/** Latest agent-plane dataplane/watchdog/cache status (`AgentPlaneReport`, HA-PLANES H30). */
 		agentPlaneJson: text('agent_plane_json'),
+		/** Last `edge` heartbeat block (`EdgeStatus`, D442): Caddy validate/reload, groups, certificates (0157). */
+		edgeStatusJson: text('edge_status_json'),
+		edgeStatusAt: integer('edge_status_at'),
 		/** Outstanding dashboard update target (D99); NULL when none is pending. */
 		updateVersion: text('update_version'),
 		/** Bumped on every update request, so a retry is a new task. */
@@ -204,6 +207,9 @@ export const overlayMeshPairs = sqliteTable(
 		retryAt: integer('retry_at'),
 		endpoints: text('endpoints').notNull().default(''),
 		lastHandshakeAt: integer('last_handshake_at'),
+		/** Why the pair last fell back to its hub, and when (D446, 0157); kept after it recovers. */
+		lastError: text('last_error'),
+		lastErrorAt: integer('last_error_at'),
 		updatedAt: integer('updated_at').notNull().$defaultFn(now),
 	},
 	(t) => [primaryKey({ columns: [t.nodeA, t.nodeB] })],

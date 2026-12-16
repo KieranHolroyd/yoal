@@ -18,6 +18,7 @@ export * from './slo.ts';
 export * from './ha-observability.ts';
 export * from './region.ts';
 export * from './ha-check.ts';
+export * from './fleet-health.ts';
 export * from './ha-init.ts';
 export * from './ha-drill.ts';
 export * from './cluster-config.ts';

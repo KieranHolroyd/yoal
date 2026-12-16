@@ -38,6 +38,8 @@ import {
 	DEFAULT_WG_PORT,
 	wireguardPublicKeySchema,
 	wireguardStatusSchema,
+	edgeStatusSchema,
+	type EdgeStatus,
 	type WireguardStatus,
 	type NodeStorage,
 	type NodeStorageStatus,
@@ -151,6 +153,9 @@ export interface NodeView {
 	certificateExpiresAt: string | null;
 	/** Capabilities from the last heartbeat (`nodeCapabilities`); empty for older agents. */
 	capabilities: string[];
+	/** The last edge report (D442): Caddy validate/reload, groups, served certificates; null for older agents. */
+	edge: EdgeStatus | null;
+	edgeAt: string | null;
 	/** Outstanding or failed dashboard update (D99); null when none. */
 	update: NodeUpdateView | null;
 	createdAt: string;
@@ -220,6 +225,8 @@ export class NodeService {
 			certificateFingerprint: cert?.serial ?? null,
 			certificateExpiresAt: cert ? new Date(cert.expiresAt).toISOString() : null,
 			capabilities: capabilities(row.capabilitiesJson),
+			edge: edgeStatusFor(row.edgeStatusJson),
+			edgeAt: row.edgeStatusAt ? new Date(row.edgeStatusAt).toISOString() : null,
 			update: row.updateVersion
 				? {
 						version: row.updateVersion,
@@ -746,6 +753,8 @@ export class NodeService {
 					statsJson: input.stats ? JSON.stringify(input.stats) : node.statsJson,
 					storageStatusJson: input.storage ? JSON.stringify(input.storage) : node.storageStatusJson,
 					agentPlaneJson: input.agentPlane ? JSON.stringify(input.agentPlane) : node.agentPlaneJson,
+					// The edge report (D442) replaces the last one; an older agent sends none and keeps NULL.
+					...(input.edge ? { edgeStatusJson: JSON.stringify(input.edge), edgeStatusAt: now } : {}),
 					updatedAt: now,
 				})
 				.where(eq(nodes.id, node.id))
@@ -1780,6 +1789,12 @@ function hardwarePatch(hardware: NodeHardware | undefined, now: number): Partial
 	if (!parsed.success)
 		return { hardwareError: parsed.error.issues[0]?.message ?? 'Invalid hardware report', hardwareAt: now };
 	return { hardwareJson: JSON.stringify(parsed.data), hardwareAt: now, hardwareError: null };
+}
+
+/** The stored edge report (D442), or null when absent or no longer valid. */
+export function edgeStatusFor(raw: string | null): EdgeStatus | null {
+	const parsed = edgeStatusSchema.safeParse(parseJson<unknown>(raw, null));
+	return parsed.success ? parsed.data : null;
 }
 
 function wireguardStatusFor(raw: string | null): WireguardStatus | null {

@@ -262,6 +262,29 @@ export class HaDoctorService {
 	}
 
 	/**
+	 * The `backups` check for every database whatever the profile (D440): the fleet doctor reads
+	 * backup freshness on a single install too, where the HA doctor skips it. Unchecked.
+	 */
+	backupChecks(): HaCheck[] {
+		return this.#backupsCheck();
+	}
+
+	/**
+	 * The arbiter as the last probe saw it (D444), for the HA role map: the platform object store's
+	 * kind and whether it does conditional writes. Null before the first probe. Reads the cache only.
+	 */
+	arbiterStatus(): { kind: string; ok: boolean | null; detail: string | null; at: number } | null {
+		const probe = this.#arbiter;
+		if (!probe) return null;
+		return {
+			kind: probe.kind,
+			ok: probe.support === 'supported' ? true : probe.support === 'unknown' ? null : false,
+			detail: probe.detail,
+			at: probe.at,
+		};
+	}
+
+	/**
 	 * A node's clock against this control plane's, from one heartbeat: the agent stamps the request
 	 * (`x-yoal-agent-time`, epoch ms) and the control plane compares it on arrival. Transit time is
 	 * inside the number, so it is an upper bound on how far behind a node is. In memory only.

@@ -1081,6 +1081,17 @@ node: heartbeat age, Caddy applied (`status` offline while heartbeating), desire
 (> 120 s behind), agent version against the control plane's, data disk (warn 85 %, fail 95 %). Exit 1
 on any fail.
 
+**Fleet doctor (D440, D441).** Since D440 `yoal doctor` reads `GET /api/v1/doctor`, which adds to the
+above: node drains (blocked fails), self-update and node update results, each node's edge report
+(Caddy config verdict, last reload, Caddy's groups, served certificates; D442), certificate expiry
+(warn 14 days, fail 3 days) and the control plane's ACME order results (D443), backup freshness per
+database and relayed mesh pairs with their last probe error (D446). Checks are grouped by area, each
+with a link to the page that shows it; the same report is the summary card on Fleet. On an install
+that does not run HA, HA findings are warnings. `--json` prints the report; against an older control
+plane the command falls back to the HA doctor. On a node, `yoal-helper check [--json]` (D445) is the
+root-side preflight: Caddy unit and drop-in, Caddy's groups, data dir, disk, keepalived, pgBackRest
+configs.
+
 **Drills.** `yoal ha drill <scenario> --resource <id>`; `yoal ha drill catalogue` lists them. Rules:
 the resource is always named; a destructive scenario needs its name typed back (`--confirm`); a
 resource below the scenario's `minHaLevel`, or below its own declared level, is refused; lab-only

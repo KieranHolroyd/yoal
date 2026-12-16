@@ -44,6 +44,7 @@
 	import { NODE_ROLE_ORDER, nodeRoleCopy } from '../_lib/node-roles.js';
 	import AddNodeDialog from './_components/AddNodeDialog.svelte';
 	import DrainPanel from './_components/DrainPanel.svelte';
+	import EdgeBadges from './_components/EdgeBadges.svelte';
 	import EditNodeDialog from './_components/EditNodeDialog.svelte';
 	import RecentRollouts from './_components/RecentRollouts.svelte';
 	import RolloutPanel from './_components/RolloutPanel.svelte';
@@ -375,6 +376,7 @@
 										</Badge>
 									{/if}
 								</div>
+								<EdgeBadges edge={node.edge} edgeAt={node.edgeAt} />
 							</div>
 						</div>
 						<Card.Action>

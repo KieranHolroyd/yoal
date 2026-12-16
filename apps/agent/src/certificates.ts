@@ -62,6 +62,7 @@ export class CertificateDelivery {
 	private readonly minRefreshMs: number;
 	private activation: CachedActivation | null = null;
 	private lastFetchAt = 0;
+	private lastResult: { ok: boolean; at: string; error: string | null } | null = null;
 	private server: ReturnType<typeof Bun.serve> | null = null;
 	private readonly token: string;
 	private readonly log: (level: 'info' | 'warn' | 'error', message: string) => void;
@@ -121,8 +122,28 @@ export class CertificateDelivery {
 		return this.refresh();
 	}
 
+	/**
+	 * The last activation fetch and how it ended (D442), while this node serves shared certificates
+	 * (with `SHARED_CERTIFICATES` off there is nothing to report). Null before the first fetch.
+	 */
+	lastFetch(): { ok: boolean; at: string; error: string | null } | null {
+		if (!this.lastResult || !this.activation || this.activation.certificates.length === 0) return null;
+		return this.lastResult;
+	}
+
 	/** One activation fetch. Returns true when what this node serves changed. */
 	async refresh(): Promise<boolean> {
+		try {
+			const changed = await this.fetchActivation();
+			this.lastResult = { ok: true, at: new Date(this.now()).toISOString(), error: null };
+			return changed;
+		} catch (error) {
+			this.lastResult = { ok: false, at: new Date(this.now()).toISOString(), error: (error instanceof Error ? error.message : String(error)).slice(0, 1_000) };
+			throw error;
+		}
+	}
+
+	private async fetchActivation(): Promise<boolean> {
 		this.lastFetchAt = this.now();
 		const response = await this.fetchImpl(`${this.options.controlUrl}/api/agent/certificates/activation`, {
 			headers: { authorization: `Bearer ${this.options.nodeToken}`, accept: 'application/json' },

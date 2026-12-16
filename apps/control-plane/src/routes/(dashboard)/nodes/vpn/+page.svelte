@@ -9,6 +9,7 @@
 	import { notify } from '#lib/actions.js';
 	import Notice from '#lib/components/yoal/Notice.svelte';
 	import StatusBadge from '#lib/components/yoal/StatusBadge.svelte';
+	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
@@ -345,6 +346,81 @@ curl -sS -o /dev/null -w '%{http_code}\\n' -H 'Host: ${probeHost}' http://${tunn
 				The first node to join becomes the edge. Finish the server install (it enrols the edge
 				automatically) before you add a worker, or this machine will join as the edge.
 			</Notice>
+		{/if}
+
+		{#if data.mesh}
+			<Card.Root>
+				<Card.Header>
+					<Card.Title class="flex flex-wrap items-center gap-2">
+						Mesh pairs
+						<Badge variant="success">{data.mesh.direct} direct</Badge>
+						{#if data.mesh.probing > 0}<Badge variant="info">{data.mesh.probing} probing</Badge
+							>{/if}
+						{#if data.mesh.relayed > 0}<Badge variant="warning">{data.mesh.relayed} relayed</Badge
+							>{/if}
+					</Card.Title>
+					<Card.Description>
+						In mesh mode each pair of nodes tries a direct WireGuard path; a pair that cannot
+						handshake falls back to its hub and tries again later. The last probe error says why.
+					</Card.Description>
+				</Card.Header>
+				<Card.Content class="overflow-x-auto">
+					{#if data.mesh.pairs.length === 0}
+						<p class="text-sm text-muted-foreground">
+							No pair of nodes is eligible for a direct path yet.
+						</p>
+					{:else}
+						<table class="w-full text-sm">
+							<thead class="text-left text-xs tracking-wide text-muted-foreground uppercase">
+								<tr class="border-b">
+									<th class="px-2 py-2">Pair</th>
+									<th class="px-2 py-2">Path</th>
+									<th class="px-2 py-2">Last handshake</th>
+									<th class="px-2 py-2">Last probe error</th>
+								</tr>
+							</thead>
+							<tbody>
+								{#each data.mesh.pairs as pair (`${pair.a}:${pair.b}`)}
+									<tr class="border-b align-top last:border-0">
+										<td class="px-2 py-2 font-medium">
+											{data.nodeNames[pair.a] ?? pair.a} ↔ {data.nodeNames[pair.b] ?? pair.b}
+										</td>
+										<td class="px-2 py-2">
+											<Badge
+												variant={pair.state === 'direct'
+													? 'success'
+													: pair.state === 'relayed'
+														? 'warning'
+														: 'info'}
+											>
+												{pair.state === 'relayed' ? 'relayed through hub' : pair.state}
+											</Badge>
+											{#if pair.state === 'relayed' && pair.retryAt}
+												<div class="mt-1 text-xs text-muted-foreground">
+													Retries {formatDateTime(pair.retryAt)}
+												</div>
+											{/if}
+										</td>
+										<td class="px-2 py-2 text-xs text-muted-foreground">
+											{pair.lastHandshakeAt ? formatDateTime(pair.lastHandshakeAt) : 'never'}
+										</td>
+										<td class="px-2 py-2 text-xs">
+											{#if pair.lastError}
+												<div>{pair.lastError}</div>
+												{#if pair.lastErrorAt}<div class="text-muted-foreground">
+														{formatDateTime(pair.lastErrorAt)}
+													</div>{/if}
+											{:else}
+												<span class="text-muted-foreground">—</span>
+											{/if}
+										</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					{/if}
+				</Card.Content>
+			</Card.Root>
 		{/if}
 
 		<Card.Root>

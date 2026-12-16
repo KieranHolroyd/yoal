@@ -38,8 +38,9 @@ import {
 } from '@yoal/contracts';
 import type { TlsOptions } from '@yoal/site-config';
 import { startAnalyticsSink, type AnalyticsSink } from './analytics-sink.ts';
-import { CaddyAdmin } from './caddy.ts';
+import { CaddyAdmin, CaddyError } from './caddy.ts';
 import { CertProbe, certProbeTargets, tlsCertReader, tlsCertFingerprint } from './certs.ts';
+import { EdgeStatusTracker } from './edge-status.ts';
 import { CERTIFICATE_REFRESH_MS, CertificateDelivery } from './certificates.ts';
 import { certificateProbeName, ingressHealth, ingressHealthWord, loadedCertificateFingerprint } from './ingress-health.ts';
 import { LameDuck } from './lame-duck.ts';
@@ -216,6 +217,8 @@ class AgentRuntime {
 	private readonly certs: CertProbe | null;
 	/** Shared certificates delivered by the control plane (HA-PLAN H20); empty with the flag off. */
 	private readonly certificateDelivery: CertificateDelivery;
+	/** Caddy validate/reload, its groups and the served certificates, for the heartbeat (D442). */
+	private readonly edgeStatus = new EdgeStatusTracker();
 	private readonly helper: HelperClient;
 	/** Email (docs/EMAIL.md): runs and feeds yoal-mail when this node is the mail node. */
 	private readonly mail: MailBridge;
@@ -1484,10 +1487,20 @@ class AgentRuntime {
 		});
 		const caddyJson = JSON.stringify(caddyConfig);
 		if (caddyJson !== this.appliedCaddyJson) {
+			const loadStarted = Date.now();
 			try {
 				await this.caddy.applyFullConfig(caddyConfig, this.shutdownController.signal);
 				this.appliedCaddyJson = caddyJson;
+				this.edgeStatus.recordLoad({ ok: true, answered: true, version: state.version, durationMs: Date.now() - loadStarted });
 			} catch (error) {
+				// A status means Caddy answered and refused the config; none means it did not answer.
+				this.edgeStatus.recordLoad({
+					ok: false,
+					answered: error instanceof CaddyError && error.status !== undefined,
+					error,
+					version: state.version,
+					durationMs: Date.now() - loadStarted,
+				});
 				// The previous config may still be serving, but this agent cannot prove it is current.
 				this.caddyOk = false;
 				await this.refreshIngressHealth().catch(() => undefined);
@@ -2354,7 +2367,13 @@ class AgentRuntime {
 		// Cached; refreshed in the background at most every ~6 h (cert-expiry alert, DESIGN §8), and
 		// sooner for a custom domain that just arrived (its report moves the domain to `active`).
 		const certs = this.certs?.current() ?? [];
-		if (certs.length > 0) stats.certs = certs;
+		if (certs.length > 0) stats.certs = certs.map(({ host, notAfter }) => ({ host, notAfter }));
+		// The edge report (D442): certificates with their issuer, the shared-certificate fetch, and a
+		// background read of Caddy's groups at most every 5 minutes.
+		this.edgeStatus.setCertificates(certs);
+		this.edgeStatus.setCertificateFetch(this.certificateDelivery.lastFetch());
+		this.edgeStatus.refreshGroups();
+		const edge = this.edgeStatus.report();
 		// Actual unit state, so restart loops and OOM kills show up in the fleet view.
 		const reports = await this.workloads.refreshReports();
 		const storage = await this.storage.status();
@@ -2450,6 +2469,7 @@ class AgentRuntime {
 			certificateFingerprint: this.certificateDelivery.fingerprint(),
 			stats,
 			agentPlane,
+			...(edge ? { edge } : {}),
 			...(this.latestIngressHealth ? { ingressHealth: this.latestIngressHealth } : {}),
 			// A control node reports its own lease view so `/api/v1/ha/status` can show standbys
 			// instead of only the primary's row (W9-SPEC §4.6).

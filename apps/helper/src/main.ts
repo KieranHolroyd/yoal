@@ -17,6 +17,7 @@ import { PipelineJobDriver, resolveBuildsRoot } from './pipeline-jobs.ts';
 import { ensureStorageTools } from './storage-tools.ts';
 import { ensureCaddyRestartDropIn } from './caddy-restart.ts';
 import { KeepalivedManager } from './keepalived.ts';
+import { checkCommand } from './check.ts';
 import { dirname, join } from 'node:path';
 
 /**
@@ -233,7 +234,14 @@ export async function runHelper(options: RunHelperOptions = {}): Promise<void> {
 	await stopped;
 }
 
-if (import.meta.main) {
+if (import.meta.main && process.argv[2] === 'check') {
+	// `yoal-helper check [--json]` (D445): a read-only preflight; the socket is never opened.
+	const runner = spawnRunner();
+	process.exitCode = await checkCommand(process.argv.slice(3), {
+		loadConfig: () => loadHelperConfig(),
+		run: (argv) => runner.run(argv, { timeoutMs: 10_000 }),
+	});
+} else if (import.meta.main) {
 	await runHelper().catch((error: unknown) => {
 		console.error(
 			`[yoal-helper] fatal: ${error instanceof Error ? error.message : String(error)}`,

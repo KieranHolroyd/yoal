@@ -1,18 +1,22 @@
 import { checkServerIdentity, connect } from 'node:tls';
 import { HEARTBEAT_CERTS_MAX } from '@yoal/contracts';
 
-/** One served certificate: the SNI probed and its expiry (ISO 8601). */
+/** One served certificate: the SNI probed, its expiry (ISO 8601) and issuer when read (D442). */
 export interface CertInfo {
 	host: string;
 	notAfter: string;
+	issuer?: string | null;
 }
+
+/** What a reader returns: the expiry alone (older readers, tests) or with the issuer. */
+export type CertReading = Date | { notAfter: Date; issuer: string | null };
 
 /**
  * Reads the leaf certificate's expiry for `servername`; null when nothing could be read. With
  * `matchHost`, also null unless the certificate's names cover `servername` (a custom domain must
  * have its own certificate, not whatever Caddy falls back to).
  */
-export type CertReader = (servername: string, options?: { matchHost?: boolean }) => Promise<Date | null>;
+export type CertReader = (servername: string, options?: { matchHost?: boolean }) => Promise<CertReading | null>;
 
 /** One host to probe. `matchHost` is set for custom domains (see CertReader). */
 export interface CertTarget {
@@ -60,12 +64,12 @@ export function certProbeTargets(
 	return targets;
 }
 
-/** TLS handshake against the local Caddy with the given SNI. Only the expiry is read. */
+/** TLS handshake against the local Caddy with the given SNI. The expiry and issuer are read. */
 export function tlsCertReader(address: { host: string; port: number }, timeoutMs = PROBE_TIMEOUT_MS): CertReader {
 	return (servername, options) =>
 		new Promise((resolve) => {
 			let settled = false;
-			const done = (value: Date | null) => {
+			const done = (value: CertReading | null) => {
 				if (settled) return;
 				settled = true;
 				socket.destroy();
@@ -78,11 +82,23 @@ export function tlsCertReader(address: { host: string; port: number }, timeoutMs
 				if (options?.matchHost && (!cert || !cert.subject || checkServerIdentity(servername, cert) !== undefined))
 					return done(null);
 				const notAfter = cert && typeof cert.valid_to === 'string' ? new Date(cert.valid_to) : null;
-				done(notAfter && Number.isFinite(notAfter.getTime()) ? notAfter : null);
+				if (!notAfter || !Number.isFinite(notAfter.getTime())) return done(null);
+				done({ notAfter, issuer: certIssuer(cert?.issuer) });
 			});
 			socket.setTimeout(timeoutMs, () => done(null));
 			socket.on('error', () => done(null));
 		});
+}
+
+/** A short issuer name from a peer certificate's issuer: its CN (`R11`, `E6`), else its O. */
+export function certIssuer(issuer: unknown): string | null {
+	if (!issuer || typeof issuer !== 'object') return null;
+	const fields = issuer as Record<string, unknown>;
+	const pick = (value: unknown) => (Array.isArray(value) ? value[0] : value);
+	const cn = pick(fields.CN);
+	const org = pick(fields.O);
+	const name = [org, cn].filter((part): part is string => typeof part === 'string' && part.length > 0).join(' ');
+	return name ? name.slice(0, 200) : null;
 }
 
 /**
@@ -156,8 +172,9 @@ export class CertProbe {
 		const results: CertInfo[] = [];
 		for (const target of targets) {
 			try {
-				const notAfter = await this.read(target.servername, target.matchHost ? { matchHost: true } : undefined);
-				if (notAfter) results.push({ host: target.host, notAfter: notAfter.toISOString() });
+				const reading = await this.read(target.servername, target.matchHost ? { matchHost: true } : undefined);
+				if (reading instanceof Date) results.push({ host: target.host, notAfter: reading.toISOString() });
+				else if (reading) results.push({ host: target.host, notAfter: reading.notAfter.toISOString(), issuer: reading.issuer });
 			} catch {
 				/* non-fatal: the next probe retries */
 			}

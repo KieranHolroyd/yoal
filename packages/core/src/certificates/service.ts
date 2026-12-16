@@ -101,6 +101,9 @@ export class CertificateService {
 	private readonly failures = new Map<string, number>();
 	/** Hosts the fleet should serve but has no row for yet (cold start); filled by `bootstrap()`. */
 	private readonly bootstrapHosts = new Set<string>();
+	/** The last ACME order per host and how it ended (D443), for the fleet doctor. In memory: a
+	 * restart forgets it, and the next renewal sweep records it again. */
+	private readonly lastOrders = new Map<string, { at: number; ok: boolean; error: string | null }>();
 
 	constructor(private readonly ctx: CoreContext) {
 		this.issuer = acmeIssuerFromEnv();
@@ -119,6 +122,20 @@ export class CertificateService {
 	fingerprint(): string | null {
 		if (!this.enabled()) return null;
 		return certificateFleetFingerprint(this.liveRows().map((row) => ({ host: row.host, fingerprint: row.fingerprint })));
+	}
+
+	/**
+	 * The last ACME order per host since this process started (D443): when it ran, whether it issued
+	 * and the issuer's error. Unchecked; the fleet doctor is the surface read.
+	 */
+	orderResults(): Array<{ host: string; at: number; ok: boolean; error: string | null }> {
+		return [...this.lastOrders.entries()].map(([host, order]) => ({ host, ...order })).sort((a, b) => a.host.localeCompare(b.host));
+	}
+
+	/** Live certificates without key material, for the fleet doctor's expiry check (D443). */
+	expiries(): Array<{ host: string; notAfter: number; source: string }> {
+		if (!this.enabled()) return [];
+		return this.liveRows().map((row) => ({ host: row.host, notAfter: row.notAfter, source: row.source }));
 	}
 
 	/** Public shape for the dashboard/CLI: never includes the key or the sealed envelope. */
@@ -512,6 +529,7 @@ export class CertificateService {
 				this.bootstrapHosts.delete(host);
 				this.retryAfter.delete(host);
 				this.failures.delete(host);
+				this.lastOrders.set(host, { at: this.ctx.now(), ok: true, error: null });
 				renewed.push(host);
 			} catch (cause) {
 				const failures = (this.failures.get(host) ?? 0) + 1;
@@ -519,6 +537,7 @@ export class CertificateService {
 				const at = this.ctx.now();
 				const serving = this.liveRows().some((row) => row.host === host && row.notAfter > at);
 				this.retryAfter.set(host, at + (serving ? RENEW_RETRY_MS : missingCertificateRetryMs(failures)));
+				this.lastOrders.set(host, { at, ok: false, error: (cause as Error).message });
 				errors.push({ host, error: (cause as Error).message });
 			} finally {
 				this.releaseLease(host, holder);

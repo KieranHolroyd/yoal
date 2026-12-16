@@ -35,6 +35,10 @@ export interface MeshPair {
 	endpoints: string;
 	/** Last direct handshake either side reported (ms). */
 	lastHandshakeAt: number | null;
+	/** Why the pair last fell back to the hub (D446); kept after it recovers. Absent on old rows. */
+	lastError?: string | null;
+	/** When `lastError` was recorded (ms). */
+	lastErrorAt?: number | null;
 }
 
 /** One node's latest `wg show` as its heartbeat carried it. */
@@ -218,10 +222,19 @@ export function advanceMeshPairs(
 			else if (now - prior.since >= MESH_PROBE_TIMEOUT_MS) {
 				const attempts = prior.attempts + 1;
 				const backoff = MESH_BACKOFF_MS[Math.min(attempts, MESH_BACKOFF_MS.length) - 1]!;
-				enter('relayed', { attempts, retryAt: now + backoff });
+				enter('relayed', {
+					attempts,
+					retryAt: now + backoff,
+					lastError: meshProbeError(handshake.observed, endpoints, attempts),
+					lastErrorAt: now,
+				});
 			}
 		} else if (prior.state === 'direct') {
-			if (handshake.observed && handshake.latest === null) enter('probing');
+			if (handshake.observed && handshake.latest === null)
+				enter('probing', {
+					lastError: `The direct handshake went stale${pair.lastHandshakeAt ? ` (last at ${new Date(pair.lastHandshakeAt).toISOString()})` : ''}; traffic went back through the hub.`,
+					lastErrorAt: now,
+				});
 			// A moved endpoint is re-rendered without a state change; the direct peer follows it.
 			else if (prior.endpoints !== endpoints) changed = true;
 		} else if (prior.endpoints !== endpoints) enter('probing', { attempts: 0, retryAt: null });
@@ -230,6 +243,18 @@ export function advanceMeshPairs(
 	}
 	for (const key of previous.keys()) if (!seen.has(key)) changed = true;
 	return { pairs: next, changed };
+}
+
+/**
+ * Why a probe ended without a handshake (D446), in words an operator can act on. `observed` is
+ * whether either node's `wg show` listed the other as a peer at all.
+ */
+export function meshProbeError(observed: boolean, endpoints: string, attempts: number): string {
+	const seconds = Math.round(MESH_PROBE_TIMEOUT_MS / 1000);
+	const tries = attempts > 1 ? ` (${attempts} probes in a row)` : '';
+	return observed
+		? `No handshake within ${seconds} s on ${endpoints}${tries}: a symmetric NAT or a blocked UDP port; the hub relays.`
+		: `Neither node reported the other as a WireGuard peer within ${seconds} s${tries}: check that both agents are current and their heartbeats carry wg show.`;
 }
 
 /** `Edge B (hel1)` → `edge-b-hel1`: a DNS label, or null when nothing usable is left. */
