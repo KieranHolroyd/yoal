@@ -17,6 +17,10 @@ export interface CronFields {
 	days: Set<number>;
 	months: Set<number>;
 	weekdays: Set<number>;
+	/** The day-of-month field starts with `*` (Vixie cron's DOM_STAR). */
+	dayWildcard: boolean;
+	/** The weekday field starts with `*` (Vixie cron's DOW_STAR). */
+	weekdayWildcard: boolean;
 }
 
 const LIMITS: ReadonlyArray<{ name: string; min: number; max: number }> = [
@@ -53,6 +57,8 @@ export function parseCronWith(
 		days: parseField(parts[2]!, LIMITS[2]!, error),
 		months: parseField(parts[3]!, LIMITS[3]!, error),
 		weekdays: parseField(parts[4]!, LIMITS[4]!, error),
+		dayWildcard: parts[2]!.startsWith('*'),
+		weekdayWildcard: parts[4]!.startsWith('*'),
 	};
 	cache.set(expression, fields);
 	return fields;
@@ -107,14 +113,24 @@ function invalid(
 /** True when `date` (UTC) matches the expression. */
 export function cronMatches(date: Date, expression: string): boolean {
 	const fields = parseCron(expression);
-	const weekday = date.getUTCDay();
 	return (
 		fields.minutes.has(date.getUTCMinutes()) &&
 		fields.hours.has(date.getUTCHours()) &&
-		fields.days.has(date.getUTCDate()) &&
 		fields.months.has(date.getUTCMonth() + 1) &&
-		fields.weekdays.has(weekday)
+		dayMatches(fields, date.getUTCDate(), date.getUTCDay())
 	);
+}
+
+/**
+ * Whether a calendar day matches the day-of-month and weekday fields. As in standard (Vixie/POSIX)
+ * cron: when both fields are restricted the day matches if either does; when either is a wildcard
+ * the two are ANDed, so the restricted one alone decides.
+ */
+function dayMatches(fields: CronFields, dayOfMonth: number, weekday: number): boolean {
+	const dayOk = fields.days.has(dayOfMonth);
+	const weekdayOk = fields.weekdays.has(weekday);
+	if (fields.dayWildcard || fields.weekdayWildcard) return dayOk && weekdayOk;
+	return dayOk || weekdayOk;
 }
 
 /**
@@ -361,7 +377,7 @@ function nextZonedCron(fields: CronFields, from: number, timeZone: string): numb
 		const day = new Date(firstDay + offsetDays * DAY);
 		const month = day.getUTCMonth() + 1;
 		const date = day.getUTCDate();
-		if (!fields.months.has(month) || !fields.days.has(date) || !fields.weekdays.has(day.getUTCDay())) continue;
+		if (!fields.months.has(month) || !dayMatches(fields, date, day.getUTCDay())) continue;
 		const year = day.getUTCFullYear();
 		for (const hour of hours) {
 			for (const minute of minutes) {
