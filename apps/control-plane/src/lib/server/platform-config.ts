@@ -181,7 +181,6 @@ export function applyPlatformEnvSync(change: {
 		// never tried
 	}
 	try {
-		writeFileSync(syncAttemptFile, `${JSON.stringify({ digest: change.digest, at: new Date().toISOString() })}\n`, { mode: 0o600 });
 		const id = `cfg_${randomUUID().replace(/-/g, '').slice(0, 24)}`;
 		const parsed = parsePlatformConfigRequest({
 			id,
@@ -195,6 +194,8 @@ export function applyPlatformEnvSync(change: {
 		});
 		if (!parsed.ok) throw new Error(parsed.error);
 		writeRequest(parsed.request);
+		// Recorded only once queued: a failed parse or enqueue must be retried on the next tick.
+		writeFileSync(syncAttemptFile, `${JSON.stringify({ digest: change.digest, at: new Date().toISOString() })}\n`, { mode: 0o600 });
 		console.info(`[ha] queued the primary's settings for this host (${Object.keys(change.set).length + change.unset.length} key(s))`);
 	} catch (error) {
 		console.error('[ha] could not queue the primary\'s settings:', error instanceof Error ? error.message : error);
