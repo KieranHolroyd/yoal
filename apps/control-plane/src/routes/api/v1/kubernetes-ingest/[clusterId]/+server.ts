@@ -1,6 +1,7 @@
 import type { RequestHandler } from './$types';
 import { core } from '#lib/server/core.js';
 import { json, route } from '#lib/server/api.js';
+import { readBoundedText } from '#lib/server/bounded-body.js';
 
 /**
  * The log shipper's ingest (docs/KUBERNETES.md K23). Not a user API: the bearer is the cluster's
@@ -12,8 +13,8 @@ export const POST: RequestHandler = (event) =>
 	route(async () => {
 		const header = event.request.headers.get('authorization') ?? '';
 		const bearer = /^Bearer\s+(.+)$/i.exec(header)?.[1]?.trim() ?? '';
-		const text = await event.request.text();
-		if (text.length > MAX_BODY) return json({ error: 'payload_too_large' }, 413);
+		const text = await readBoundedText(event.request, MAX_BODY);
+		if (text === null) return json({ error: 'payload_too_large' }, 413);
 		const trimmed = text.trim();
 		let lines: unknown;
 		try {

@@ -1,6 +1,7 @@
 import type { RequestHandler } from './$types';
 import { core } from '#lib/server/core.js';
 import { json, route } from '#lib/server/api.js';
+import { readBoundedText } from '#lib/server/bounded-body.js';
 
 /** RustFS posts one webhook body per event; a few records at most, never a large upload. */
 const MAX_BODY_BYTES = 256 * 1024;
@@ -13,10 +14,8 @@ const MAX_BODY_BYTES = 256 * 1024;
  */
 export const POST: RequestHandler = (event) =>
 	route(async () => {
-		const length = Number(event.request.headers.get('content-length') ?? 0);
-		if (length > MAX_BODY_BYTES) return json({ error: 'payload_too_large' }, 413);
-		const body = await event.request.text();
-		if (body.length > MAX_BODY_BYTES) return json({ error: 'payload_too_large' }, 413);
+		const body = await readBoundedText(event.request, MAX_BODY_BYTES);
+		if (body === null) return json({ error: 'payload_too_large' }, 413);
 		const queued = core.events.ingestStorage(
 			event.params.id,
 			event.request.headers.get('authorization'),
