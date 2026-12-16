@@ -5,7 +5,7 @@
 	 * listens for.
 	 */
 	import {
-		logsBuilderOf,
+		worksWithoutTelemetry,
 		type DashboardPanel,
 		type ObservabilitySchema,
 		type QueryResult,
@@ -78,8 +78,8 @@
 	const isText = $derived(panel.viz === 'text');
 	/** A Logs panel reads its own lines (docs/LOGS.md §9.2); it runs no metrics query. */
 	const isLogs = $derived(panel.viz === 'logs');
-	/** The logs dataset works without the telemetry store (lite mode). */
-	const logsDataset = $derived(logsBuilderOf(panel.query) !== null);
+	/** The logs dataset (lite mode) and the SQLite datasets (D432) work without the telemetry store. */
+	const logsDataset = $derived(worksWithoutTelemetry(panel.query));
 	const data = createPanelQuery(() => ({
 		query: panel.query,
 		range,

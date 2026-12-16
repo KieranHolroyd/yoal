@@ -340,7 +340,7 @@ defaults are not secrets and can be overridden per project.
 | `app_error_projects` | A target: `dsn_project_id INTEGER PRIMARY KEY AUTOINCREMENT`, `project_id TEXT UNIQUE` (the Yoal `prj_…` for a linked target, or `ext_…` for a standalone app), `org_id`, `name`, `kind` (`project` or `standalone`), `auto_linked`, enabled, sample rate, notification channels, created/updated. |
 | `app_error_settings` | `org_id → auto_link`, one row per organization for the top-level switch. |
 | `app_error_keys` | id, target, `public_key` (32 hex), label, created/revoked. One active key per target. |
-| `app_error_issues` | `aei_…`, target, fingerprint, platform, environment, name, message, culprit, level, status, exact `event_count`, first/last seen, first/last release, regression/resolution. Unique `(project_id, fingerprint)`. |
+| `app_error_issues` | `aei_…`, target, fingerprint, platform, environment, name, message, culprit, level, status, exact `event_count`, first/last seen, first/last release, regression/resolution, `assignee_id` and `assigned_at` (D434, migration 0158). Unique `(project_id, fingerprint)`. |
 | `app_error_events` | `aev_…`, target, issue, `event_id` (Sentry 32 hex), received_at, timestamp, level, message, `exceptions_json` (the chain with frames), path, method, release, environment, `tags_json`, `contexts_json`, `extra_json`, user id, platform, sdk. Unique `(project_id, event_id)`. |
 | `app_error_hourly` | `(issue_id, hour) → count`, exact. |
 | `app_error_usage` | `(project_id, month) → accepted, dropped, ignored`, for the cap and the settings panel. |
@@ -356,6 +356,25 @@ defaults are not secrets and can be overridden per project.
 - `events` keeps the newest 50 per issue. Counts come from `issues.event_count` and
   `app_error_hourly`; a sampled-out event never changes the count.
 - All timestamps are integer milliseconds; Sentry's float seconds and ISO strings are normalised.
+- Dashboards read these tables directly through the `app_errors` builder dataset (D432,
+  [LOGS.md](./LOGS.md) §9.2): events from `app_error_hourly`, new issues by `first_seen_at`,
+  regressions by `regressed_at`. It works without ClickHouse.
+
+### 7.1 Assignee and release links (D434)
+
+- An issue can be assigned to one member of the organisation (`assignee_id`, a Better Auth user id),
+  or to nobody. Assigning needs the same right as resolving (`project:update` on a linked project, or
+  organisation-level for a standalone target); the assignee must be a member of the organisation.
+  It is audited as `app_errors.assign`. Resolving keeps the assignee.
+- Assigning someone else sends them an `error.assigned` notification (in-app and push by default,
+  email if they turn it on) linking to `/errors?issue=<id>`. Assigning yourself sends nothing.
+- The list filter `assigned=me|unassigned` narrows to issues assigned to the caller or to nobody.
+- First and last release link to the deployment they name when the target is a linked Yoal project:
+  Yoal injects `SENTRY_RELEASE=<deployment id>`, so a release is matched as a deployment id, then a
+  deployment short id, then a commit SHA prefix (at least 7 hex characters) of a build that produced a
+  deployment. A release that matches nothing (`v1.2.3`) stays text. Standalone targets have no
+  deployments.
+- REST: `POST /api/v1/projects/<slug>/errors/<id>/assign` with `{ assigneeId }` (null clears it).
 
 ---
 
@@ -442,7 +461,7 @@ list and an open issue are only read on the Issues tab.
 - overview: a stat strip (unresolved with new in 24h, events in 24h, reporting targets, resolved) and
   14-day event and new-issue bar charts with a hover readout;
 - status tabs with counts; last-seen range (24h / 7d / 30d / all); search; target, level,
-  environment and release selects that apply on change; sort by last seen, first seen or most events;
+  environment, release and assignee (anyone, assigned to me, unassigned) selects that apply on change; sort by last seen, first seen or most events;
   removable filter chips and **Clear all**;
 - rows: a level-coloured edge, type, **New** / **Regressed** flags, message, culprit, target (when
   more than one), environment and release, total and today's counts, last seen and age; hover actions
@@ -465,8 +484,9 @@ list and an open issue are only read on the Issues tab.
   request, release, environment and user; the exception chain crash-frame first with runs of library
   frames folded (`Full stack` opens them; a stack with no in-app frame is shown whole) and a
   copy-stack button; tags and context as key/value lists; extra as highlighted JSON;
-- a details card (issue id, target, first/last release, first/last/resolved times); `Esc` returns
-  to the list.
+- a details card (issue id, target, assignee, first/last release linked to their deployments,
+  first/last/resolved times); `Esc` returns to the list. People who can change the issue get an
+  assignee select listing the organisation's members (D434).
 
 **Targets** (`?tab=targets`; `_lib/Targets.svelte`):
 
@@ -479,7 +499,7 @@ list and an open issue are only read on the Issues tab.
   stored-event sample rate, notifications, monthly usage), rotate key (confirmed), enable/disable,
   delete (type the name to confirm).
 
-No comments, assignee, breadcrumbs, merge/split or "seen by". Project pages do not get an Errors tab;
+No comments, breadcrumbs, merge/split or "seen by". Project pages do not get an Errors tab;
 the top-level page is the only error view.
 
 Permissions: viewing the page needs the organization-level `project:read`; linked targets are
@@ -503,6 +523,19 @@ One fixed notification per target, not a rule builder:
 Implementation: `AppErrorService` fans out to `ctx.notifiers` with the same `AlertMessage` shape the
 existing alerts use, so there is no new channel code. Platform system alerts are not used; app
 errors belong to the organization.
+
+### 11.1 Alert rules over issues (D435)
+
+For thresholds, an org writes an `error_issue_count` alert rule ([ALERTS.md](./ALERTS.md) §1, App
+error rules). It has one series per issue and runs through the ordinary rule loop: states, `for`,
+silences, repeats and channels all apply.
+
+- **Spike**: an issue's events over the rule's window, compared with the threshold (`> 50 in 15
+  minutes`). Counts come from `app_error_hourly`; the hours at the edges of the window are prorated,
+  and the hour in progress is spread over the part of it that has passed.
+- **Regression**: issues whose `regressed_at` falls in the window, value 1; the condition is `≥ 1`.
+- Filters: a target, an environment, a level. Each series links to its issue.
+- It reads SQLite, so it keeps working on a light install or while ClickHouse is down.
 
 ---
 

@@ -121,6 +121,9 @@ permission check decides.
 An update that changes nothing but `updated_at` (a mirror re-reporting the same state on every
 tick) is written but not published, so condition mirrors such as drains do not wake every tab.
 
+The Activity page filters by status, kind, "started by me" and project (D436: jobs whose subject is that project,
+such as builds and deploys; `?project=<id>`).
+
 ### 2.6 Pages that follow work
 
 Pages that show state a job changes refresh on that job's activity events instead of polling:
@@ -182,7 +185,7 @@ who had read it, so it comes back as unread once rather than as twenty lines.
 
 A topic is what a person subscribes to (`notificationTopics` in contracts): `activity.succeeded`,
 `activity.failed`, `deployment.failed`, `deployment.promoted`, `pipeline.failed`, `cron.failed`,
-`backup.failed`, `database.failover`, `alert.firing`, `alert.resolved`, `update.available`,
+`backup.failed`, `database.failover`, `alert.firing`, `error.assigned` (D434), `alert.resolved`, `update.available`,
 `update.finished`, `node.status`, `ai.budget` (an AI key reached 80% or 100% of a budget, docs/AI.md §7.5,
 D461), `access.request` (required), `org.status` (required), `system`.
 Adding a topic needs no migration; an unknown stored topic is shown with the `system` defaults.
@@ -196,6 +199,20 @@ push and email (they still land in the bell); critical severity always goes thro
 notifications" shows a system notification from an open dashboard tab when it is in the
 background. Channels the install cannot deliver (no VAPID keys, no mail route, no email on the
 account) are shown disabled.
+
+**Quiet hours and the daily digest (D437).** Quiet hours are two `HH:MM` times in an IANA time zone
+the person picks (default: the browser's); the server refuses unknown zones. Inside them push is
+skipped and email is *held*: each held notification is queued in `notification_digest_queue`
+(reason `quiet`), and the first maintenance tick after the quiet hours end sends one email listing
+the held items that are still unread and not archived. Critical severity is never held. The
+optional **daily digest** (`digest: { enabled, hour, timezone }` in the preferences) collects
+notifications whose topic reaches the person in the bell but by neither push nor email
+(`topicInDigest`): they are queued with reason `digest`, and at the first tick on or after `hour`
+local time (once per local date, tracked in `notification_digest_state`) one email lists the still
+unread ones. An empty digest sends nothing. Both use the platform mail path (D238) through the
+same `InboxDelivery.email` hook as live email; a person without an email address gets neither, and
+turning the digest off drops what was queued for it. Queued rows older than 7 days, or whose
+notification is gone, are swept. Lists stop at 50 lines.
 
 ### 3.5 Who publishes
 
@@ -297,6 +314,7 @@ the page's data once it ends; the person who asked is notified even if they left
   activities fail after 6 hours.
 - Notifications and their receipts: 30 days.
 - Notice dismissals: until the notice's version changes.
+- Held quiet-hours email and digest entries (D437): until sent, or 7 days.
 - The maintenance sweep runs both.
 
 An org purge deletes its activities and notifications (and their followers and receipts) with the

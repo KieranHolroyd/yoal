@@ -9,8 +9,11 @@
 		alertOperatorSymbols,
 		alertOperators,
 		alertRuleInputSchema,
+		alertNeedsTelemetry,
 		alertRuleProblem,
 		builderLogsOf,
+		errorIssueAlertQuery,
+		isErrorIssueAlertKind,
 		isLogAlertKind,
 		isUptimeAlertKind,
 		logAlertQuery,
@@ -52,6 +55,7 @@
 	import AlertQueryBuilder from './AlertQueryBuilder.svelte';
 	import DurationField from './DurationField.svelte';
 	import Labels from './Labels.svelte';
+	import ErrorIssueRuleFields from './ErrorIssueRuleFields.svelte';
 	import LogRuleFields from './LogRuleFields.svelte';
 	import UptimeRuleFields from './UptimeRuleFields.svelte';
 	import {
@@ -108,6 +112,8 @@
 
 	const logKind = $derived(isLogAlertKind(spec.kind));
 	const uptimeKind = $derived(isUptimeAlertKind(spec.kind));
+	/** App error rules (D435) have their own fields instead of the metric builder. */
+	const errorKind = $derived(isErrorIssueAlertKind(spec.kind));
 	const logBuilder = $derived(logsBuilderOf(spec.query));
 
 	/**
@@ -116,14 +122,23 @@
 	 */
 	function setKind(kind: AlertRuleKind) {
 		if (kind === spec.kind) return;
+		if (spec.query.mode === 'builder' && !logBuilder && !errorKind && !uptimeKind)
+			lastBuilder = spec.query.builder;
 		if (isUptimeAlertKind(spec.kind)) {
 			// Leaving uptime: back to a telemetry rule with an ordinary threshold.
 			delete spec.uptime;
 			spec.condition = { op: 'gt', threshold: 0 };
 			thresholdText = '0';
 		}
+		if (isErrorIssueAlertKind(kind)) {
+			spec.errorIssue ??= { mode: 'spike' };
+			spec.query = errorIssueAlertQuery(spec.errorIssue.mode);
+			delete spec.pattern;
+			spec.kind = kind;
+			return;
+		}
+		delete spec.errorIssue;
 		if (isUptimeAlertKind(kind)) {
-			if (spec.query.mode === 'builder' && !logBuilder) lastBuilder = spec.query.builder;
 			spec.query = uptimeAlertQuery();
 			spec.uptime ??= {
 				url: 'https://',
@@ -511,6 +526,21 @@
 							onchange={(builder) => (spec.query = { mode: 'builder', builder })}
 							onpattern={(pattern) => (spec.pattern = pattern)}
 						/>
+					{:else if errorKind && spec.query.mode === 'builder'}
+						<ErrorIssueRuleFields
+							builder={spec.query.builder}
+							options={spec.errorIssue}
+							projects={schema?.names.project ?? {}}
+							error={errorFor('query')}
+							onchange={(query, options) => {
+								spec.query = query;
+								spec.errorIssue = options;
+								if (options.mode === 'regression') {
+									spec.condition = { op: 'gte', threshold: 1 };
+									thresholdText = '1';
+								}
+							}}
+						/>
 					{:else if canSql || spec.query.mode === 'sql'}
 						<div
 							class="inline-flex w-fit rounded-lg bg-muted p-0.5"
@@ -541,8 +571,8 @@
 						</div>
 					{/if}
 
-					{#if logKind || uptimeKind}
-						<!-- The log or uptime fields above are the query. -->
+					{#if logKind || uptimeKind || errorKind}
+						<!-- The log, uptime or app error fields above are the query. -->
 					{:else if spec.query.mode === 'builder'}
 						<AlertQueryBuilder
 							builder={spec.query.builder}
@@ -632,7 +662,11 @@
 										? 'Alert when a new pattern’s line count'
 										: spec.kind === 'log_count'
 											? 'Alert when the line count'
-											: 'Alert when the value'}</span
+											: errorKind
+												? spec.errorIssue?.mode === 'regression'
+													? 'Alert when an issue’s regressions'
+													: 'Alert when an issue’s events'
+												: 'Alert when the value'}</span
 								>
 								<NativeSelect.Root bind:value={spec.condition.op} aria-label="Operator">
 									{#each alertOperators as op (op)}
@@ -840,7 +874,7 @@
 					<Button variant="outline" class="w-full" onclick={runPreview} disabled={previewing}>
 						{#if previewing}<Spinner />{:else}<PlayIcon />{/if}Preview now
 					</Button>
-					{#if overview && !overview.telemetryAvailable && !logKind}
+					{#if overview && !overview.telemetryAvailable && alertNeedsTelemetry(spec)}
 						<p class="text-xs text-muted-foreground">
 							Telemetry is not available, so a metric preview cannot run yet.
 						</p>

@@ -284,7 +284,9 @@ with the sampled-out count as `dropped`, and a host no project serves lands in t
 sentinel org. Only a node that serves the host may post its lines: a node in the ingress set (every site), or a
 worker holding the project's workload, spread copy or mid-move copy, or the project pinned to it, the same rule the
 desired state uses for routes. Any other node gets a 403 and nothing is stored or counted. Aggregates are still
-computed from 100% of lines, so traffic charts stay exact.
+computed from 100% of lines, so traffic charts stay exact. Without ClickHouse the traffic views fall back to
+these records, scaling sampled 2xx/3xx lines by `1 / edgeSampleRate`, and say the figures are estimates (D438,
+[DESIGN.md](./DESIGN.md) §8).
 
 **OTLP logs (D249).** The agent listens on loopback (`127.0.0.1:8085`, the same listener as the `/tail` sink) for
 OTLP/HTTP logs in JSON (gzip accepted). Protobuf is a 415 until spike S4. Process, container and compose apps get
@@ -427,7 +429,10 @@ Kubernetes cluster and pod, and pipeline-job pages. Those pages lost their bespo
   investigation.
 - **Saved queries**: personal or org, with name, query, scope, time and columns (`log_saved_queries`, the
   `logQuery` resource). They appear in the `⌘K` palette. The toolbar's **Create alert** and the Analytics tab's
-  **Add to dashboard** turn the current query into an alert rule or a panel (§9).
+  **Add to dashboard** turn the current query into an alert rule or a panel (§9). Each saved query also has **Pin to
+  dashboard** (D431): a plain filter becomes a Logs panel and a `| stats` query a chart, added to a dashboard you can
+  edit or to a new one with the query's time range (`POST /api/v1/logs/saved/<id>/pin`). `patterns` queries cannot be
+  pinned. The panel keeps the query, not its results, so every viewer reads with their own log access.
 - **Download**: NDJSON or CSV of the current query, capped at 100,000 rows (a larger export is a drain).
 
 ### 7.3 Keyboard
@@ -504,19 +509,56 @@ with the query, scopes and window filled in, and the Explorer toolbar has **Crea
   `count_distinct` of a field; group by severity, source, scope, `bin` or any `@attribute`), so builder panels count
   log lines with the caller's boundary ANDed in.
 - A **Logs panel** type in dashboards shows a scoped query's newest lines inline.
+- Two more builder datasets are answered from SQLite, so they also work without ClickHouse (D432): **`app_errors`**
+  (events from the exact hourly counts, distinct issues with events, new issues and regressions; by project, issue,
+  level, environment and status; hourly buckets; scoped to the projects and standalone targets the caller can read) and
+  **`nodes`** (online, heartbeat age, CPU, load, memory, data-disk used, free, size and share, uptime; by node, status
+  and mode; current values only, so a time series is one point; platform admins only). The starter templates **App
+  errors** and **Nodes** are built on them.
 
 ### 9.3 Pivots
 
 | From | To |
 |---|---|
 | Log row with `request_id` | every line of that request across edge and app; the edge access record |
-| Log row with `trace_id` | all lines in the trace (`trace:<id>`); an external trace UI link is not built |
+| Log row with `trace_id` | all lines in the trace (`trace:<id>`), and the trace waterfall (§9.4); an external trace UI link is not built |
 | Log row | its deployment, build, node, replica, job run or pipeline step |
 | Traffic chart 5xx spike | Explorer with `source:access @http.status:>=500` over the brushed window |
 | App error event (APP-ERRORS) | lines from the same project ±60 s, the same `request_id` when present |
 | Alert instance | the rule's query at fire time |
 | Deployment page | "Logs for this deploy" and Compare against the time before it went live (`mode=compare&baseline=deploy:<id>`) |
 | Node page | that node's platform logs (platform admins) |
+
+### 9.4 Trace waterfall (D430)
+
+**Open the trace waterfall** on a line with a `trace_id` goes to `/logs/trace/<traceId>`
+(`GET /api/v1/logs/trace/<traceId>?around=<ms>`). It reads, through the Explorer and the caller's boundary, every line
+with that trace id plus the edge access lines of the request ids those lines carry: oldest first, at most 1 000 lines,
+over ±24 h around the line it was opened from (or an explicit `from`/`to`). There is no span store; bars are built from
+the lines:
+
+- one bar per `span_id` when lines carry one, nested by `parent_span_id`;
+- otherwise one bar per service (scope and stream), plus one per edge access line;
+- a bar runs from its first line to its last; a stated duration (`duration_ms`, `http.duration_ms`, `elapsed_ms`)
+  extends it back from the line that states it.
+
+Selecting a bar lists its lines with links to each line's context in the Explorer. A trace cut off at 1 000 lines says
+so.
+
+### 9.5 Dashboard snapshots (D433)
+
+**Share** on a dashboard (its editors only) freezes what the panels show now, for the current range and variables,
+into a link that needs no account: `/share/dashboards/<token>`.
+
+- Each panel's query runs once, as the person sharing, with their boundary. Results are stored, capped at 2 000 rows
+  per panel, 100 lines per Logs panel and 4 MiB per snapshot; SQL text is not kept; a panel whose query failed keeps
+  its error. Display names are kept only for ids that appear in the results.
+- The link expires after 1 hour, 24 hours, 7 days or 30 days, and can be revoked; either way it answers 410. Opening
+  it never runs a query. The page is `no-store`, `noindex` and `no-referrer`, and counts views.
+- The token (256 bits) is shown once; only its SHA-256 is stored (`observability_dashboard_snapshots`). A dashboard
+  has at most 50 live links; rows are deleted 7 days after they expire or are revoked.
+- REST: `GET`/`POST /api/v1/observability/dashboards/<id>/snapshots`, `DELETE …/snapshots/<snapshotId>`. Audited
+  as `dashboard.snapshot_create` and `dashboard.snapshot_revoke`.
 
 ---
 

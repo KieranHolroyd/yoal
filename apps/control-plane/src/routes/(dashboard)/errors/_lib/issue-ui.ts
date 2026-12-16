@@ -206,6 +206,8 @@ export interface IssueFilters {
 	q: string;
 	range: string;
 	sort: string;
+	/** `me` or `unassigned` (D434); empty for anyone. */
+	assigned: string;
 	offset: number;
 }
 
@@ -228,6 +230,12 @@ export function activeFilters(
 	if (filters.environment)
 		chips.push({ key: 'environment', label: 'Environment', value: filters.environment });
 	if (filters.release) chips.push({ key: 'release', label: 'Release', value: filters.release });
+	if (filters.assigned)
+		chips.push({
+			key: 'assigned',
+			label: 'Assigned',
+			value: filters.assigned === 'me' ? 'to me' : 'to nobody'
+		});
 	if (filters.range && filters.range !== 'all')
 		chips.push({ key: 'range', label: 'Seen in', value: filters.range });
 	return chips;
@@ -245,7 +253,7 @@ export function issuesHref(
 	const pick = (key: FilterKey, fallback: string) => (key in over ? (over[key] ?? '') : fallback);
 	const status = pick('status', filters.status);
 	if (status && status !== 'unresolved') params.set('status', status);
-	for (const key of ['target', 'level', 'environment', 'release', 'q'] as const) {
+	for (const key of ['target', 'level', 'environment', 'release', 'assigned', 'q'] as const) {
 		const value = pick(key, filters[key]);
 		if (value) params.set(key, value);
 	}

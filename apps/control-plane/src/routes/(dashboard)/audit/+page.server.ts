@@ -17,6 +17,7 @@ export const load: PageServerLoad = ({ locals, url }) => {
 	const limit = (LIMITS as readonly number[]).includes(rawLimit) ? rawLimit : 50;
 	const action = (url.searchParams.get('action') ?? '').trim();
 	const resource = (url.searchParams.get('resource') ?? '').trim();
+	const actor = (url.searchParams.get('actor') ?? '').trim();
 	const from = (url.searchParams.get('from') ?? '').trim();
 	const to = (url.searchParams.get('to') ?? '').trim();
 	const cursor = (url.searchParams.get('cursor') ?? '').trim();
@@ -30,6 +31,7 @@ export const load: PageServerLoad = ({ locals, url }) => {
 			limit,
 			action: action || undefined,
 			resource: resource || undefined,
+			actorId: actor || undefined,
 			from: DATE.test(from) ? parseAuditTime(from, 'from') : undefined,
 			to: DATE.test(to) ? parseAuditTime(to, 'to') : undefined,
 			cursor: cursor || null
@@ -60,9 +62,25 @@ export const load: PageServerLoad = ({ locals, url }) => {
 		}
 	}
 
+	// Members for the actor filter (D436); best-effort like the names above.
+	const members = ((): Array<{ id: string; name: string }> => {
+		try {
+			return core.ctx.sqlite
+				.query<{ id: string; name: string | null; email: string | null }, [string]>(
+					'SELECT u.id AS id, u.name AS name, u.email AS email FROM member m JOIN user u ON u.id = m.userId WHERE m.organizationId = ? ORDER BY u.name, u.email'
+				)
+				.all(principal.orgId)
+				.map((row) => ({ id: row.id, name: row.name || row.email || row.id }));
+		} catch {
+			return [];
+		}
+	})();
+
 	return {
 		entries,
 		actors,
+		members,
+		actor,
 		limit,
 		action,
 		resource,

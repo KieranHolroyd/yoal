@@ -114,6 +114,21 @@ Notifications, alert instances and history link to the Explorer with the rule's 
 to the series' pattern or group value). The Explorer toolbar's **Create alert** prefills a `log_count` rule from
 the current query. `alert_rules` keeps the kind in `spec_json`, so log rules needed no migration.
 
+### App error rules (D435)
+
+`kind: "error_issue_count"` reads app error issues ([APP-ERRORS.md](./APP-ERRORS.md) §11.1). Its query is an
+`app_errors` builder query grouped by `project_id` and `issue_id`, so there is one series per issue, filtered
+optionally by `project_id`, `environment`, `level` or `status`. `errorIssue.mode` picks the measure:
+
+| Mode | Value per issue | Condition |
+|---|---|---|
+| `spike` (default) | `sum(events)` over the window, from the hourly counts with the edge hours prorated | any, e.g. `> 50` |
+| `regression` | `sum(regressions)`: 1 when the issue regressed within the window | `≥ 1` (or `>`) |
+
+The rule is evaluated as the org's `system:alerts` principal over SQLite, so it never waits for the telemetry store;
+neither do metric rules over the SQLite datasets (`logs`, `app_errors`, `nodes`). Notifications link to each issue
+(`Errors: …/errors?issue=<id>`). No migration: the kind and mode live in `spec_json`.
+
 ## 2. States
 
 Each series keeps a small state machine in `alert_instances`:

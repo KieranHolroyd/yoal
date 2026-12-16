@@ -140,9 +140,10 @@ committed at `docs/openapi.json`:
 | DELETE | `/projects/:slug/sessions` | `project:update` | sign out everyone: bumps the project's session epoch (rotates its site key), ending password, platform and share sessions on every scope → `{ ok, epoch, signedOutAt, shareSessions }`. Share links keep working |
 | DELETE | `/projects/:slug/sessions/:id` | `shareLink:revoke` | end one share-link session (`red_…`) → `{ ok, sessionId }` |
 | GET | `/projects/:slug/logs` | `logs:read` | `?after&limit&cursor&source&buildId&deploymentId&level&q`; ordered events plus a `cursor` (number) for tailing and an opaque `nextCursor` (§Pagination) |
-| GET | `/projects/:slug/errors` | `project:read` | App errors (docs/APP-ERRORS.md): `?status=unresolved\|resolved\|ignored\|all&level=&environment=&release=&range=24h\|7d\|30d\|all&sort=last_seen\|first_seen\|events&q=&before=&offset=&limit=` |
+| GET | `/projects/:slug/errors` | `project:read` | App errors (docs/APP-ERRORS.md): `?status=unresolved\|resolved\|ignored\|all&level=&environment=&release=&range=24h\|7d\|30d\|all&sort=last_seen\|first_seen\|events&assigned=me\|unassigned&q=&before=&offset=&limit=` |
 | PATCH | `/projects/:slug/errors` | `project:update` | `{ ids, status }` bulk resolve/ignore/reopen |
 | GET/DELETE | `/projects/:slug/errors/:id` | read / `project:update` | one issue with its events, hourly/daily counts; delete removes its events and counts |
+| POST | `/projects/:slug/errors/:id/assign` | `project:update` | `{ assigneeId }` (an org member's user id, or null) → `{ issue }`; notifies the new assignee (D434). The issue view carries `assigneeId`/`assigneeName`; the detail adds `releaseLinks` (first/last release matched to deployments) and `assignees` (members, for people who can assign) |
 | GET/PATCH | `/projects/:slug/errors/settings` | read / `project:update` | enable/disable, sample rate, notification toggle; the view carries the DSN |
 | POST | `/projects/:slug/errors/key/rotate` | `project:update` | new public key; the old key works for 24 hours |
 | POST | `/projects/:slug/errors/test` | `project:update` | send a synthetic event through the real store |
@@ -247,7 +248,8 @@ committed at `docs/openapi.json`:
 | POST | `/links/test` | platform admin, dashboard session | body `{ from?, to?, seconds?, streams? }`: one pair, one node against the rest, or every pair once. `202` with `{ queued, skipped }` |
 | GET | `/topology` | platform admin | zones, nodes, roles, labels, hardware, disks (`{ id, name, tier, mountPath, sizeBytes, freeBytes, remote }`) and placement counts (C0) |
 | GET | `/topology/blast-radius?node=<id>` or `?zone=<name>` | platform admin | what an outage of that node or zone would take down: items and summary counts (C0) |
-| GET | `/audit` | `project:read` | `?limit&action&resource&from&to&cursor` → `{ entries, nextCursor }`; `from`/`to` are a date, ISO time or epoch ms (a date as `to` covers the whole UTC day); `cursor` is the previous `nextCursor`; ≤ 200 a page |
+| GET | `/audit/export` | `project:read` | `?format=ndjson\|csv` plus the filters above (no `limit`/`cursor`) → a download of every matching entry, newest first, streamed a page at a time, at most 100,000 (a cut-off export ends with a `truncated` line). CSV cells are quoted and guarded against formula injection. Audited as `audit.export` (D436) |
+| GET | `/audit` | `project:read` | `?limit&action&resource&actor&from&to&cursor` → `{ entries, nextCursor }`; `actor` is a user id (D436); `from`/`to` are a date, ISO time or epoch ms (a date as `to` covers the whole UTC day); `cursor` is the previous `nextCursor`; ≤ 200 a page |
 | GET/POST | `/log-drains` | `logs:read` / org owner or admin | list `{ drains, canEdit }`, or create (`logDrainCreateSchema`) → `{ drain, signingSecret }` (webhook secret returned once); `allowPrivateNetwork` needs a platform admin **session** (DESIGN §8) |
 | GET/PATCH/DELETE | `/log-drains/:id` | `logs:read` / org owner or admin | read, update (`logDrainUpdateSchema`; `headers` replaces all, `null` clears; `rotateSigningSecret` → new secret once) or delete |
 | POST | `/log-drains/:id/test` | org owner or admin | send one test line → `{ result: { ok, status, message } }`; counters and cursors untouched |
@@ -514,7 +516,7 @@ preferences. Not exposed over MCP.
 | GET | `/notifications` | addressed to the caller | `?filter=inbox\|unread\|archived\|all&topic&severity&before&limit` → `{ notifications, unread, next }` |
 | POST | `/notifications/read`, `/unread`, `/archive`, `/unarchive` | same | `{ ids }` (≤500) or `{ all: true }` → `{ unread }` |
 | POST | `/notifications/snooze` | same | `{ ids (≤100), until (ISO, ≤30 days) }` → `{ unread }` |
-| GET, PUT | `/notifications/preferences` | own | `{ topics: { <topic>: { inApp?, push?, email? } }, quietHours: { enabled, start, end, timezone } \| null, desktop, followOwn }`; required topics keep `inApp` → `{ preferences }` |
+| GET, PUT | `/notifications/preferences` | own | `{ topics: { <topic>: { inApp?, push?, email? } }, quietHours: { enabled, start, end, timezone } \| null, digest?: { enabled, hour, timezone } \| null, desktop, followOwn }`; required topics keep `inApp`; unknown time zones are refused (D437) → `{ preferences }` |
 | POST | `/notices/:id` | own | `{ version }` hides a dismissible notice until its version changes → `{ ok: true }`; a non-dismissible one → 409 |
 | DELETE | `/notices/:id` | own | shows a hidden notice again → `{ ok: true }` |
 
@@ -710,6 +712,9 @@ Saved dashboards and the query endpoint behind them. Types and zod schemas are i
 | GET | `/observability/dashboards/:id` | `metrics:read` | Full dashboard with its spec |
 | PUT | `/observability/dashboards/:id` | author, org owner/admin | Partial update; must send the `version` it was based on (stale → 409) |
 | DELETE | `/observability/dashboards/:id` | author, org owner/admin | |
+| GET | `/observability/dashboards/:id/snapshots` | author, org owner/admin | `{ snapshots }`: the dashboard's snapshot links (D433) with status, views and expiry; never the token |
+| POST | `/observability/dashboards/:id/snapshots` | author, org owner/admin | `{ range: {from, to}, variables?, panelIds?, expiresIn?: 1h\|24h\|7d\|30d, title? }` → `{ snapshot, url }`. Runs each panel's query as the caller and stores the results; the `url` (`/share/dashboards/<token>`, no account needed) is returned only here |
+| DELETE | `/observability/dashboards/:id/snapshots/:snapshotId` | author, org owner/admin | Revoke: the link answers 410 from then on → `{ snapshot }` |
 
 Agents get the same capabilities as MCP tools (DESIGN §6.3): `create_dashboard` takes a template and/or
 panel drafts and lays them out, so an agent never deals with grid positions.
@@ -783,6 +788,8 @@ ClickHouse) cannot answer is a 422 `needs_clickhouse`.
 | GET/POST | `/logs/why` | `logs:read` + `logs:query` | Field values over-represented in `selection` against the rest of `from..to`: POST `logWhyInputSchema`; GET the read query string plus `selection=<from>-<to>` (epoch ms), `field` (repeated) and `limit` → `LogWhyResult` ranked by lift. ClickHouse only |
 | GET/POST | `/logs/saved` | `logQuery:read` / `logQuery:create` | List `{ queries }` (yours and the org's shared ones), or create from `{ name, q, scopes, range, columns, visibility: personal\|org }` → 201 `{ query }` |
 | GET/PATCH/DELETE | `/logs/saved/:id` | owner of the query: `logQuery:update` / `logQuery:delete`; someone else's org query: `logQuery:manage` | `{ query }` or `{ ok: true }`. Another person's personal query, or another org's, is 404 |
+| POST | `/logs/saved/:id/pin` | can see the query; `metrics:read`; can edit the target dashboard | `{ dashboard?: id or unique title, dashboardTitle?, title? }` → `{ dashboard, added }`. Adds the query as a panel (D431), to a new dashboard when `dashboard` is absent. 422 for `patterns` and other non-aggregating pipes |
+| GET | `/logs/trace/:traceId` | `logs:read` | `around` (ms), or `from`/`to`; repeated `scope` → `LogTraceResult` `{ traceId, records, spans, start, end, durationMs, services, truncated }`: the trace waterfall (D430), at most 1,000 lines |
 | GET/POST | `/logs/rules` | `logs:read` / `logs:configure` | Ingest and index rules: list `{ rules }` (`?project=<slug>` for one project's own), or create `{ name, kind: exclude\|sample\|index_only\|redact, query, pattern?, sampleRate?, project? }` → 201 `{ rule }` |
 | GET/PATCH/DELETE | `/logs/rules/:id` | `logs:read` / `logs:configure` | One rule as `{ rule }`; PATCH takes a `LogRuleUpdate` |
 | POST | `/logs/rules/preview` | `logs:read` | A draft rule replayed over the last 15 minutes of the hot tail → the share it would drop or keep out of the index, and the top patterns it matches |

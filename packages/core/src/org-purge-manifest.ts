@@ -116,6 +116,8 @@ export const ORG_PURGE_TABLES = [
 	'mcp_grant_orgs',
 	'node_tasks',
 	'notifications',
+	// Shared dashboard snapshots (D431); their frozen results belong to the org.
+	'observability_dashboard_snapshots',
 	'observability_dashboards',
 	'operations',
 	'org_auth_policies',
@@ -217,6 +219,8 @@ export const ORG_PURGE_CHILD_TABLES: ReadonlyArray<{ table: string; column: stri
 	{ table: 'workload_usage', column: 'workload_id', parent: 'workloads' },
 	// Notice receipts (`notice:<id>`) are per person and stay with the user.
 	{ table: 'notification_receipts', column: 'notification_id', parent: 'notifications' },
+	// Held quiet-hours email and digest entries (D437).
+	{ table: 'notification_digest_queue', column: 'notification_id', parent: 'notifications' },
 ];
 
 /**
@@ -231,7 +235,8 @@ export const ORG_PURGE_NOT_ORG_SCOPED = [
 	'app_error_issues',
 	'app_error_keys',
 	'app_error_usage',
-	// A person's own notification settings, kept with the user, not an org.
+	// A person's own notification settings and digest state, kept with the user, not an org.
+	'notification_digest_state',
 	'notification_preferences',
 	// Fleet and platform.
 	'acme_leases',

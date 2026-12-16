@@ -13,6 +13,8 @@ import {
 	type AlertSilenceRecurrence,
 	type UptimeLocationOption,
 	type UptimeReport,
+	isErrorIssueAlertKind,
+	alertNeedsTelemetry,
 	alertSilenceCreateSchema,
 	compareAlert,
 	type AlertChannelInfo,
@@ -58,6 +60,7 @@ import { OrgChannelService } from './alert-channels.ts';
 import { StatusPageService } from './status-pages.ts';
 import { UptimeService } from './uptime.ts';
 import { TELEMETRY_NOT_INSTALLED } from './telemetry.ts';
+import { SQLITE_DATASETS, aggregateFacts, appErrorFacts, isSqliteDataset } from './observability-sqlite.ts';
 import { newId, parseJson } from './util.ts';
 
 /**
@@ -249,7 +252,7 @@ export function alertValueUnit(spec: Pick<AlertRuleSpec, 'query'> & { kind?: Ale
 	if (isUptimeAlertKind(spec.kind)) return 'updown';
 	if (spec.query.mode !== 'builder') return 'short';
 	const metric = spec.query.builder.metrics[0];
-	const def = DATASETS[spec.query.builder.dataset as ObservabilityDataset];
+	const def = (DATASETS as Record<string, { measures: Array<{ name: string; kind: string; unit: string }> } | undefined>)[spec.query.builder.dataset as ObservabilityDataset] ?? (isSqliteDataset(spec.query.builder.dataset) ? SQLITE_DATASETS[spec.query.builder.dataset] : undefined);
 	const measure = def?.measures.find((item) => item.name === metric?.field);
 	if (!measure || !metric) return 'short';
 	if (measure.kind !== 'derived' && metric.agg === 'count') return 'short';
@@ -1239,6 +1242,39 @@ export class AlertService {
 		}
 	}
 
+	/**
+	 * An `error_issue_count` rule (D435): one series per app error issue, labelled with its target
+	 * and issue ids, read from SQLite as the org. Each series links to its issue.
+	 */
+	#observeErrorIssues(orgId: string, spec: AlertRuleSpec, now: number): RuleObservation {
+		if (spec.query.mode !== 'builder') throw new ValidationError('An app error alert reads the app_errors dataset.');
+		const principal = this.#orgPrincipal(orgId);
+		const fromMs = now - spec.windowSeconds * 1000;
+		let visible: Set<string>;
+		try {
+			visible = new Set(this.ctx.projects.list(principal, { includeDeleted: false }).map((project) => project.id));
+		} catch {
+			visible = new Set();
+		}
+		const facts = appErrorFacts(this.ctx, principal, fromMs, now, visible, { prorate: spec.errorIssue?.mode !== 'regression' });
+		const builder = { ...spec.query.builder, timeSeries: false, limit: spec.query.builder.limit ?? 1_000 };
+		const result = aggregateFacts(builder, facts, { fromMs, toMs: now, maxDataPoints: 10, variables: spec.variables });
+		const origin = this.ctx.config.platformOrigin.replace(/\/$/, '');
+		const series = seriesFromResult(result).map((item) => ({
+			...item,
+			value: item.value === null ? null : Math.round(item.value * 100) / 100,
+			link: item.labels.issue_id ? `${origin}/errors?issue=${encodeURIComponent(item.labels.issue_id)}` : null,
+		}));
+		return {
+			series,
+			sql: result.sql,
+			link: `${origin}/errors`,
+			...(spec.errorIssue?.mode === 'regression'
+				? {}
+				: { notice: 'Events come from hourly counts; the hours at the edges of the window are prorated.' }),
+		};
+	}
+
 	/** A rule's series now: its metric query, or its log rule through the Logs Explorer. */
 	async #observe(orgId: string, spec: AlertRuleSpec, now: number, ruleId: string | null = null): Promise<RuleObservation> {
 		if (isUptimeAlertKind(spec.kind)) {
@@ -1246,6 +1282,7 @@ export class AlertService {
 			const series = await this.uptime.observe(ruleId, spec, now);
 			return { series, sql: `uptime ${spec.uptime?.method ?? 'GET'} ${spec.uptime?.url ?? ''}`, link: null };
 		}
+		if (isErrorIssueAlertKind(spec.kind)) return this.#observeErrorIssues(orgId, spec, now);
 		if (isLogAlertKind(spec.kind)) {
 			const observed = await this.#logs.observe(this.#orgPrincipal(orgId), spec, now);
 			return { series: observed.series, sql: observed.query, link: observed.link, ...(observed.notice ? { notice: observed.notice } : {}) };
@@ -1318,7 +1355,7 @@ export class AlertService {
 
 			// Log rules read through the Logs Explorer (SQLite or ClickHouse) and never wait for the
 			// telemetry store; metric rules are skipped, keeping their states, while it is down.
-			const metricDue = due.filter((row) => usesTelemetry(this.#spec(row).kind));
+			const metricDue = due.filter((row) => alertNeedsTelemetry(this.#spec(row)));
 			let telemetryReady = true;
 			if (metricDue.length > 0) {
 				const telemetry = this.ctx.telemetry;
@@ -1335,7 +1372,7 @@ export class AlertService {
 			if (!telemetryReady) report.skipped = 'telemetry_unavailable';
 			for (const row of due) {
 				const spec = this.#spec(row);
-				if (!telemetryReady && usesTelemetry(spec.kind)) continue;
+				if (!telemetryReady && alertNeedsTelemetry(spec)) continue;
 				const claimed = this.ctx.sqlite.run('UPDATE alert_rules SET next_eval_at = ? WHERE id = ? AND next_eval_at = ?', [
 					now + spec.intervalSeconds * 1000,
 					row.id,
@@ -1625,7 +1662,7 @@ export class AlertService {
 					: `${row.name}: ${conditionText(spec, unit)} over the last ${formatDuration(spec.windowSeconds * 1000)}.`,
 			...lines,
 			...(status === 'firing' && spec.runbook.trim() ? ['', `Runbook: ${spec.runbook.trim()}`] : []),
-			...(logsUrl ? ['', `Logs: ${logsUrl}`] : []),
+			...(logsUrl ? ['', `${isErrorIssueAlertKind(spec.kind) ? 'Errors' : 'Logs'}: ${logsUrl}`] : []),
 			'',
 			this.url(row.id),
 		].join('\n');
@@ -1856,10 +1893,6 @@ export class AlertService {
 }
 
 /** Uptime and log rules evaluate without the telemetry store. */
-function usesTelemetry(kind: AlertRuleSpec['kind']): boolean {
-	return !isLogAlertKind(kind) && !isUptimeAlertKind(kind);
-}
-
 function recurrenceOf(row: Pick<SilenceRow, 'recurrence_json'>): AlertSilenceRecurrence | null {
 	if (!row.recurrence_json) return null;
 	return parseJson<AlertSilenceRecurrence | null>(row.recurrence_json, null);

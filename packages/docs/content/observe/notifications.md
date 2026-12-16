@@ -24,7 +24,7 @@ Deploys from git, pipeline runs, mass actions (such as deleting several projects
 
 - **Notify me when done** (the bell icon on a running job) sends you a notification when it finishes, even if you have closed the tab. Jobs you start are followed automatically; turn that off in preferences if you prefer to choose.
 - **Stop** appears when the job can be stopped safely. Stopping a machine join that is still waiting withdraws its join command, so it no longer works.
-- **Activity** in the panel, or **Observe → Activity** in the sidebar, lists every job you can see, filtered by status, kind or "started by me". Open one for its steps, details and log.
+- **Activity** in the panel, or **Observe → Activity** in the sidebar, lists every job you can see, filtered by status, kind, project or "started by me". Open one for its steps, details and log.
 
 Finished jobs are kept for the operation history period set in Platform → Retention & defaults.
 
@@ -57,7 +57,9 @@ Open **Settings → Notification preferences**, or use the sliders icon in the p
 - **Push**: Web Push to devices you registered in Platform → Notification channels (shown only when the server has push set up).
 - **Email**: to your account's email address (shown only when the server can send email).
 
-**Quiet hours** hold push and email between two times in your time zone; they still land in the bell, and critical messages always go through. **Desktop notifications** show a system notification when the dashboard is open in a background tab. Your browser asks for permission the first time.
+**Quiet hours** hold push and email between two times in the time zone you pick. Push is skipped; email waits and arrives as one message when your quiet hours end, listing only what you haven't read yet. Everything still lands in the bell, and critical messages always go through.
+
+The **daily digest** is an optional email, once a day at the hour and time zone you choose, listing what is still unread from topics you get neither by push nor by email. If there is nothing to list, no email is sent. It needs email to be set up on the server and an email address on your account. **Desktop notifications** show a system notification when the dashboard is open in a background tab. Your browser asks for permission the first time.
 
 Changes save as you make them. These settings are yours alone; the organisation's alert channels are configured in Platform → Notification channels and on the [Alerts](/observe/alerts) page.
 

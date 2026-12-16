@@ -565,6 +565,7 @@ const api: RequestHandler = async (event) => {
 				limit,
 				action: query.get('action') || undefined,
 				resource: query.get('resource') || undefined,
+				actorId: query.get('actor') || undefined,
 				from: parseAuditTime(query.get('from'), 'from'),
 				to: parseAuditTime(query.get('to'), 'to'),
 				cursor: query.get('cursor') || null,

@@ -19,16 +19,37 @@ export const load: PageServerLoad = ({ locals, url }) => {
 			? sourceParam
 			: undefined;
 	const mine = url.searchParams.get('mine') === '1';
+	// Project filter (D436): jobs whose subject is that project (builds, deploys, promotions).
+	const projects = (() => {
+		try {
+			return core.projects
+				.list(principal)
+				.map((project) => ({ id: project.id, name: project.name }))
+				.sort((a, b) => a.name.localeCompare(b.name));
+		} catch {
+			return [];
+		}
+	})();
+	const projectParam = url.searchParams.get('project') ?? '';
+	const project = projects.some((item) => item.id === projectParam) ? projectParam : undefined;
 	const before = url.searchParams.get('before') ?? undefined;
 	const page = core.inbox.activities.list(principal, {
 		status,
 		source,
 		mine: mine || undefined,
+		...(project ? { subjectKind: 'project', subjectId: project } : {}),
 		before,
 		limit: 50
 	});
 	return {
-		filters: { status, source: source ?? null, mine, before: before ?? null },
+		filters: {
+			status,
+			source: source ?? null,
+			mine,
+			project: project ?? null,
+			before: before ?? null
+		},
+		projects,
 		activities: page.activities,
 		next: page.next,
 		historyDays: core.policies.get().operationHistoryDays

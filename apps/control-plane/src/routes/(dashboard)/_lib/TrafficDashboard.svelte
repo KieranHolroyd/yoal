@@ -6,8 +6,10 @@
 	import ChartNoAxesCombinedIcon from '@lucide/svelte/icons/chart-no-axes-combined';
 	import GlobeIcon from '@lucide/svelte/icons/globe';
 	import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
+	import InfoIcon from '@lucide/svelte/icons/info';
 	import TimerIcon from '@lucide/svelte/icons/timer';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -45,6 +47,8 @@
 			gaps?: Array<{ host: string; from: number; to: number; buckets: number }>;
 			reason?: string;
 			installed?: boolean;
+			/** Estimated from sampled edge access lines because telemetry is off (D438). */
+			estimated?: { source: 'access-logs'; lines: number; truncated: boolean };
 		};
 		range: {
 			key: string;
@@ -205,6 +209,22 @@
 			description="Once an agent serves a request it reports a minute bucket here. Preview and custom-domain hosts are included."
 		/>
 	{:else}
+		{#if traffic.estimated}
+			<Alert.Root>
+				<InfoIcon />
+				<Alert.Title>Estimated from edge access logs</Alert.Title>
+				<Alert.Description>
+					{traffic.installed
+						? 'The telemetry store is unavailable, so these figures'
+						: 'The telemetry store (ClickHouse) is not installed, so these figures'} come from {numberFormat.format(
+						traffic.estimated.lines
+					)} access log lines. Successful responses are sampled at the edge and scaled up, so counts and
+					latency are approximate and referrers are not shown.{traffic.estimated.truncated
+						? ' The range has more lines than are read at once, so its oldest part is missing.'
+						: ''}
+				</Alert.Description>
+			</Alert.Root>
+		{/if}
 		<section class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Traffic summary">
 			{#each kpis as kpi (kpi.label)}
 				<Card.Root class="gap-3">
@@ -482,7 +502,11 @@
 					flush
 				>
 					{#if report.topReferrers.length === 0}
-						<p class="p-4 text-sm text-muted-foreground">No referrer data in this range.</p>
+						<p class="p-4 text-sm text-muted-foreground">
+							{traffic.estimated
+								? 'Referrers need the telemetry store; access log lines do not carry them.'
+								: 'No referrer data in this range.'}
+						</p>
 					{:else}
 						<Table.Root>
 							<Table.Header>

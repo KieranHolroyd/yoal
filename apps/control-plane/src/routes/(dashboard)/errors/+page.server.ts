@@ -1,5 +1,6 @@
 import { fail } from '@sveltejs/kit';
 import {
+	appErrorAssignSchema,
 	appErrorListQuerySchema,
 	appErrorStatusUpdateSchema,
 	appErrorTargetCreateSchema,
@@ -37,6 +38,7 @@ export const load: PageServerLoad = ({ locals, url }) => {
 		level: queryValue(url, 'level'),
 		environment: queryValue(url, 'environment'),
 		release: queryValue(url, 'release'),
+		assigned: queryValue(url, 'assigned'),
 		target: queryValue(url, 'target'),
 		q: queryValue(url, 'q'),
 		range: queryValue(url, 'range'),
@@ -49,6 +51,7 @@ export const load: PageServerLoad = ({ locals, url }) => {
 				level: parsed.data.level ?? '',
 				environment: parsed.data.environment ?? '',
 				release: parsed.data.release ?? '',
+				assigned: parsed.data.assigned ?? '',
 				target: parsed.data.target ?? '',
 				q: parsed.data.q ?? '',
 				range: parsed.data.range,
@@ -61,6 +64,7 @@ export const load: PageServerLoad = ({ locals, url }) => {
 				level: '',
 				environment: '',
 				release: '',
+				assigned: '',
 				target: '',
 				q: '',
 				range: 'all' as const,
@@ -230,6 +234,28 @@ export const actions: Actions = {
 		try {
 			const changed = core.appErrors.orgSetStatus(principal, parsed.data);
 			return { success: `${changed} issue${changed === 1 ? '' : 's'} updated.` };
+		} catch (caught) {
+			return fail(failStatus(caught), toFormFailure(caught));
+		}
+	},
+
+	/** Assign an issue to an org member, or clear it (D434). */
+	assignIssue: async ({ request, locals }) => {
+		const principal = locals.principal!;
+		const data = await request.formData();
+		const issueId = formString(data, 'issueId');
+		if (!issueId) return fail(400, { message: 'Missing the issue.' });
+		const parsed = appErrorAssignSchema.safeParse({
+			assigneeId: formString(data, 'assigneeId') || null
+		});
+		if (!parsed.success) return fail(400, { message: 'Choose someone to assign.' });
+		try {
+			const issue = core.appErrors.orgAssign(principal, issueId, parsed.data);
+			return {
+				success: issue.assigneeId
+					? `Assigned to ${issue.assigneeName ?? 'them'}.`
+					: 'Nobody is assigned now.'
+			};
 		} catch (caught) {
 			return fail(failStatus(caught), toFormFailure(caught));
 		}

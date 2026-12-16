@@ -5,6 +5,8 @@ import {
 	panelDraftSchema,
 	panelQuerySchema,
 	panelsFromDrafts,
+	savedQueryDashboardTime,
+	savedQueryPanelDraft,
 	type DashboardPanel,
 	type DashboardTemplateId,
 	type DashboardVariable,
@@ -27,6 +29,8 @@ import type { CoreContext } from './context.ts';
 import { ConflictError, CoreError, NotFoundError, ValidationError } from './errors.ts';
 import { logsDatasetQueryText, runLogsDatasetQuery } from './observability-logs.ts';
 import { DATASETS, compileBuilder, datasetCatalog, expandSqlMacros } from './observability-query.ts';
+import { DashboardSnapshotService } from './observability-snapshots.ts';
+import { isSqliteDataset, runSqliteDatasetQuery, sqliteDatasetCatalog, validateSqliteSpec } from './observability-sqlite.ts';
 import { TELEMETRY_NOT_INSTALLED } from './telemetry.ts';
 import { newId, parseJson } from './util.ts';
 
@@ -145,7 +149,12 @@ function specUsesSql(spec: DashboardSpec): boolean {
 }
 
 export class ObservabilityService {
-	constructor(private readonly ctx: CoreContext) {}
+	/** Frozen, link-shared copies of dashboards (D433). */
+	readonly snapshots: DashboardSnapshotService;
+
+	constructor(private readonly ctx: CoreContext) {
+		this.snapshots = new DashboardSnapshotService(ctx, this);
+	}
 
 	/** Platform roles may run SQL: the reader sees every org's telemetry. */
 	canUseSql(principal: Principal): boolean {
@@ -187,7 +196,11 @@ export class ObservabilityService {
 			available,
 			error: available ? null : (telemetry?.error?.message ?? TELEMETRY_NOT_INSTALLED),
 			canUseSql,
-			datasets: datasetCatalog(),
+			// SQLite datasets (D432) work without the telemetry store; `nodes` is for platform admins.
+			datasets: [
+				...datasetCatalog(),
+				...sqliteDatasetCatalog().filter((dataset) => dataset.name !== 'nodes' || this.ctx.platformIam.canView(principal)),
+			],
 			tables: tables.map(({ name, engine, rows, bytes, columns }) => ({ name, engine, rows, bytes, columns })),
 			names: this.#visible(principal),
 			retention: telemetry?.retention ?? { minuteHours: 48, hourDays: 90 },
@@ -202,6 +215,11 @@ export class ObservabilityService {
 			const { fromMs, toMs } = parseRange(input.range);
 			return runLogsDatasetQuery(this.ctx, principal, input.query.builder, { fromMs, toMs, maxDataPoints: input.maxDataPoints });
 		}
+		if (input.query.mode === 'builder' && isSqliteDataset(input.query.builder.dataset)) {
+			const { fromMs, toMs } = parseRange(input.range);
+			const visible = new Set(Object.keys(this.#visible(principal).project));
+			return runSqliteDatasetQuery(this.ctx, principal, input.query.builder, { fromMs, toMs, maxDataPoints: input.maxDataPoints, variables: input.variables }, visible);
+		}
 		const telemetry = this.ctx.telemetry;
 		if (!telemetry || !(await telemetry.ready()))
 			throw new CoreError('telemetry_unavailable', telemetry?.error?.message ?? TELEMETRY_NOT_INSTALLED, 503);
@@ -212,7 +230,7 @@ export class ObservabilityService {
 				const spec = input.query.builder;
 				const names = this.#visible(principal);
 				// Logs returned above; every other dataset filters on an id column.
-				const scopeColumn = DATASETS[spec.dataset as ObservabilityDataset].scope as 'project_id' | 'database_id' | 'storage_id' | 'broker_id';
+				const scopeColumn = DATASETS[spec.dataset as Exclude<ObservabilityDataset, 'app_errors' | 'nodes'>].scope as 'project_id' | 'database_id' | 'storage_id' | 'broker_id';
 				const scopeNames = {
 					project_id: names.project,
 					database_id: names.database,
@@ -416,6 +434,12 @@ export class ObservabilityService {
 				logsDatasetQueryText(query.builder, query.builder.timeSeries ? 60 : null);
 				return;
 			}
+			if (isSqliteDataset(query.builder.dataset)) {
+				validateSqliteSpec(query.builder);
+				if (query.builder.dataset === 'nodes' && !this.ctx.platformIam.canView(principal))
+					throw new CoreError('forbidden', `${where}: node metrics are for platform admins.`, 403);
+				return;
+			}
 			compileBuilder(query.builder, {
 				database: 'yoal',
 				fromMs: this.ctx.now() - 3_600_000,
@@ -502,6 +526,45 @@ export class ObservabilityService {
 			return { ...spec, panels: [...spec.panels, ...added] };
 		});
 		return { dashboard, added };
+	}
+
+	/**
+	 * "Pin to dashboard" for a saved log query (D431): its panel, built from the same `logs`
+	 * builder JSON as the Explorer's "Add to dashboard", added to `dashboard` (id or unique title)
+	 * or to a new dashboard titled `dashboardTitle` with the query's time range. The caller must be
+	 * able to see the saved query and edit the dashboard; the panel reads through each viewer's own
+	 * log boundary, so pinning never shares access.
+	 */
+	pinSavedQuery(
+		principal: Principal,
+		savedId: string,
+		input: { dashboard?: string | null; dashboardTitle?: string; title?: string } = {},
+	): { dashboard: DashboardView; added: DashboardPanel[] } {
+		requireMetrics(principal);
+		const saved = this.ctx.logExplorer.saved.get(principal, savedId);
+		const built = savedQueryPanelDraft(saved, input.title);
+		if (!built.ok) throw new ValidationError(`That saved query cannot be a dashboard panel: ${built.error}`);
+		let result: { dashboard: DashboardView; added: DashboardPanel[] };
+		if (input.dashboard) result = this.addPanels(principal, input.dashboard, [built.draft]);
+		else {
+			const dashboard = this.createFromDrafts(principal, {
+				title: input.dashboardTitle?.trim() || saved.name,
+				description: `Pinned from the saved log query “${saved.name}”.`,
+				tags: ['logs'],
+				panels: [built.draft],
+				time: savedQueryDashboardTime(saved),
+			});
+			result = { dashboard, added: dashboard.spec.panels };
+		}
+		this.ctx.audit.record({
+			principal,
+			action: 'dashboard.pin_log_query',
+			resource: 'dashboard',
+			resourceId: result.dashboard.id,
+			args: { savedQuery: saved.id, panel: result.added[0]?.id ?? null },
+			result: 'ok',
+		});
+		return result;
 	}
 
 	#findPanel(spec: DashboardSpec, ref: string): number {

@@ -84,6 +84,15 @@ To create a rule, open **Alerts → Rules** and choose **New rule**, or start fr
 
 Rules see only their organisation's projects, databases and storage, exactly as a dashboard panel does. SQL rules read every organisation's telemetry, so only platform admins can write them.
 
+### App error rules
+
+Choose the kind **App errors** to alert on [app error](/observe/app-errors) issues. A rule has one series per issue, so the notification names the issue that spiked and links to it.
+
+- **Spike** compares each issue's events over the window with the threshold, for example more than 50 in 15 minutes. Error counts are kept per hour, so for a short window Yoal prorates the hours at its edges. Treat the value as an estimate.
+- **Regression** fires when a resolved issue happens again within the window. Its condition is `≥ 1`.
+
+You can limit a rule to one project, environment or level. App error rules don't need ClickHouse and keep running while it is down. The same goes for metric rules over the `logs`, `app_errors` and `nodes` datasets.
+
 ### Templates
 
 These presets cover the common outage cases. Once created, each one is an ordinary rule you can edit.

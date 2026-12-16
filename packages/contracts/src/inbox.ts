@@ -238,6 +238,7 @@ export const notificationTopics = [
 	{ id: 'backup.failed', group: 'data', label: 'Backup or restore failed', description: 'A database backup, restore or drill failed.', defaults: channels(true, true, true) },
 	{ id: 'database.failover', group: 'data', label: 'Database failover', description: 'A database primary changed or a promotion needs a decision.', defaults: channels(true, true, false) },
 	{ id: 'alert.firing', group: 'alerts', label: 'Alert firing', description: 'An alert rule or built-in alert started firing.', defaults: channels(true, false, false) },
+	{ id: 'error.assigned', group: 'alerts', label: 'An app error was assigned to me', description: 'Someone assigned an app error issue to you.', defaults: channels(true, true, false) },
 	{ id: 'alert.resolved', group: 'alerts', label: 'Alert resolved', description: 'A firing alert recovered.', defaults: channels(true, false, false) },
 	{ id: 'update.available', group: 'platform', label: 'Update available', description: 'A newer Yoal release is available on this host’s channel.', defaults: channels(true, false, false) },
 	{ id: 'update.finished', group: 'platform', label: 'Update finished', description: 'The control plane or a node finished updating, or rolled back.', defaults: channels(true, true, false) },
@@ -372,6 +373,18 @@ export const notificationPreferencesSchema = z.object({
 		})
 		.nullable()
 		.default(null),
+	/**
+	 * A daily email, at `hour` local time, of what reached you only in the bell: topics with both push
+	 * and email off, and still unread (D437). Off when null or missing.
+	 */
+	digest: z
+		.object({
+			enabled: z.boolean(),
+			hour: z.number().int().min(0).max(23),
+			timezone: z.string().max(64),
+		})
+		.nullable()
+		.optional(),
 	/** Show a desktop notification from an open dashboard tab when it is in the background. */
 	desktop: z.boolean().default(true),
 	/** Follow every activity you start (default) so you hear when it ends. */
@@ -392,6 +405,16 @@ export const defaultNotificationPreferences: NotificationPreferences = {
 	followOwn: true,
 	dismissedCards: [],
 };
+
+/** Does this topic go into a person's daily digest? Only when it reaches them nowhere live (D437). */
+export function topicInDigest(preferences: NotificationPreferences, topic: string): boolean {
+	if (!preferences.digest?.enabled) return false;
+	return (
+		topicChannelEnabled(preferences, topic, 'inApp') &&
+		!topicChannelEnabled(preferences, topic, 'push') &&
+		!topicChannelEnabled(preferences, topic, 'email')
+	);
+}
 
 /** Resolve whether one topic reaches one channel for a person. */
 export function topicChannelEnabled(

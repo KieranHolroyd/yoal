@@ -1,5 +1,8 @@
 import type {
 	DashboardCreateInput,
+	DashboardSnapshotCreated,
+	DashboardSnapshotCreateInput,
+	DashboardSnapshotSummary,
 	DashboardSummary,
 	DashboardUpdateInput,
 	DashboardView,
@@ -25,7 +28,8 @@ export const keys = {
 	schema: ['observability', 'schema'] as const,
 	dashboards: ['observability', 'dashboards'] as const,
 	dashboard: (id: string) => ['observability', 'dashboard', id] as const,
-	query: (request: ObservabilityQueryRequest) => ['observability', 'query', request] as const
+	query: (request: ObservabilityQueryRequest) => ['observability', 'query', request] as const,
+	snapshots: (id: string) => ['observability', 'dashboard', id, 'snapshots'] as const
 };
 
 export function getSchema(signal?: AbortSignal): Promise<ObservabilitySchema> {
@@ -89,4 +93,38 @@ export async function deleteDashboard(id: string): Promise<void> {
 		method: 'DELETE',
 		fallback: 'Could not delete the dashboard'
 	});
+}
+
+// --- snapshots (D433) ------------------------------------------------------------------------
+
+export async function listSnapshots(
+	dashboardId: string,
+	signal?: AbortSignal
+): Promise<DashboardSnapshotSummary[]> {
+	const body = await fetchJson<{ snapshots: DashboardSnapshotSummary[] }>(
+		`${BASE}/dashboards/${encodeURIComponent(dashboardId)}/snapshots`,
+		{ signal, fallback: 'Could not load the snapshot links' }
+	);
+	return body.snapshots;
+}
+
+export function createSnapshot(
+	dashboardId: string,
+	input: DashboardSnapshotCreateInput
+): Promise<DashboardSnapshotCreated> {
+	return fetchJson(`${BASE}/dashboards/${encodeURIComponent(dashboardId)}/snapshots`, {
+		...json('POST', input),
+		fallback: 'Could not take the snapshot'
+	});
+}
+
+export async function revokeSnapshot(
+	dashboardId: string,
+	snapshotId: string
+): Promise<DashboardSnapshotSummary> {
+	const body = await fetchJson<{ snapshot: DashboardSnapshotSummary }>(
+		`${BASE}/dashboards/${encodeURIComponent(dashboardId)}/snapshots/${encodeURIComponent(snapshotId)}`,
+		{ method: 'DELETE', fallback: 'Could not revoke the link' }
+	);
+	return body.snapshot;
 }

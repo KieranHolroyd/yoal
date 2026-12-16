@@ -49,7 +49,8 @@ A periodic maintenance job runs every 60 seconds. It rolls minute data up into h
 
 The telemetry store is a small ClickHouse server on the control-plane host. It is off by default because it is the heaviest part of a host: about 240 MB to download, capped at 1 GB of memory, and typically 300 to 800 MB in use. Without it, Yoal runs as normal, with these differences:
 
-- Traffic charts, the database and storage stats tabs and dashboards show that telemetry is not installed. The Overview traffic panel shows the reason instead of data.
+- The traffic views on Overview, a project and a deployment are estimated from the edge's access log lines instead. Successful responses are only sampled at the edge (10% by default, set in log settings), so they are scaled up, and the page says the figures are estimates. Referrers are not shown. A site with no access log lines yet shows that telemetry is not installed.
+- The database and storage stats tabs and the ClickHouse dashboard datasets show that telemetry is not installed.
 - Agents keep working. While the control plane is unreachable, an agent holds up to 5,000 one-minute buckets in memory and then drops the oldest.
 - Deploys, logs, the audit log and every other page are unaffected.
 
@@ -63,9 +64,9 @@ On the server, `sudo yoal-platform-config telemetry on` and `sudo yoal-platform-
 
 ## Dashboards
 
-**Dashboards** holds the organisation's saved dashboards, four starter templates and a blank dashboard. Every built-in role has `metrics:read`, so every member can see and run every saved dashboard in the organisation. Only the author, an owner or admin, or a platform admin can edit or delete one.
+**Dashboards** holds the organisation's saved dashboards, six starter templates and a blank dashboard. Every built-in role has `metrics:read`, so every member can see and run every saved dashboard in the organisation. Only the author, an owner or admin, or a platform admin can edit or delete one.
 
-The starter templates are **Traffic overview** (with a host variable), **Managed databases**, **Object storage** and **Queue brokers**. A new dashboard starts with a default time range of the last 6 hours. Saving also stores the current time range and variable values as the defaults.
+The starter templates are **Traffic overview** (with a host variable), **Managed databases**, **Object storage**, **Queue brokers**, **App errors** (events, new issues and regressions by project, level and environment, and the noisiest issues) and, for platform admins, **Nodes** (which nodes are online, heartbeat age, and disk free and used per node, amber at 80% and red at 90%). App errors and Nodes work without ClickHouse. A new dashboard starts with a default time range of the last 6 hours. Saving also stores the current time range and variable values as the defaults.
 
 Dashboards are versioned. If someone saves a dashboard while you are editing it, Yoal shows a conflict and lets you reload their version or overwrite it. To back up a dashboard, use **Export JSON** on the dashboard; **Import** on the list page takes a JSON export back in.
 
@@ -73,7 +74,7 @@ Dashboards are versioned. If someone saves a dashboard while you are editing it,
 
 Each panel runs one query and draws it with one visualisation: time series, bar, stat, gauge, bar gauge, table, pie, text (Markdown), or logs (a log query's newest lines). The **query builder** is the default and works for anyone with `metrics:read`. It has five parts:
 
-- **Dataset**: `traffic` (per project), `traffic_paths` and `traffic_referrers` (the top paths and referrers per project), `databases`, `storage`, `brokers`, and `logs` (log line counts from the [Logs Explorer](/observe/logs#alerts-and-dashboards-from-logs), filtered with a log query).
+- **Dataset**: `traffic` (per project), `traffic_paths` and `traffic_referrers` (the top paths and referrers per project), `databases`, `storage`, `brokers`, `logs` (log line counts from the [Logs Explorer](/observe/logs#alerts-and-dashboards-from-logs), filtered with a log query), `app_errors` (events, issues with events, new issues and regressions from [app errors](/observe/app-errors), counted per hour) and `nodes` (each node's status, heartbeat age, CPU, load, memory and data disk as last reported; platform admins only, current values only). `logs`, `app_errors` and `nodes` work without ClickHouse.
 - **Measures** with an aggregation: `sum`, `avg`, `min`, `max`, `last`, `value`, `count` (counts buckets) or `rate` (per second). Derived measures such as **Server error rate**, **Success rate** and p95 latency are built in.
 - **Group by** up to four dimensions, such as `host`, `project_id` or `database_id`. Ids show with their names.
 - **Filters** up to 20, with the operators `eq`, `neq`, `in`, `nin`, `contains`, `gt`, `gte`, `lt` and `lte`.
@@ -92,6 +93,17 @@ SQL can use these macros, which are expanded before the query runs:
 - `$name` or `${name}` for a dashboard variable. A multi-value variable becomes a list for `IN`.
 
 **Dashboards → Explore** runs ad-hoc queries, keeps a history of the ones you ran and adds a result to a dashboard as a panel.
+
+### Sharing a snapshot
+
+**Share** on a dashboard (for people who can edit it) creates a link to a frozen copy of what the panels show now, for the current time range and variables. Anyone with the link can open it without an account, but they only see that frozen data: opening it never runs a query, and they cannot change the range or see other panels.
+
+- Choose how long the link lives: 1 hour, 24 hours, 7 days or 30 days. You can give the shared page its own title.
+- The link is shown once, when you create it. Copy it then.
+- The same dialog lists the dashboard's links with how often each was opened. **Revoke** turns a link off at once. Expired and revoked links show that the link is no longer available.
+- Each panel keeps up to 2,000 rows (a Logs panel its newest 100 lines), and a snapshot can be up to 4 MiB. A panel whose query failed shows its error. A dashboard can have 50 live links.
+
+Snapshots are taken with your access. If a panel shows data you can see but the people you send the link to cannot, they will see it in the snapshot, so check the panels before you share.
 
 ### Variables, time and refresh
 
@@ -177,9 +189,11 @@ Arguments are stored with secrets removed. Any key whose name contains `secret`,
 
 ### Filtering
 
-The **Audit log** tab lists the newest entries first. Use the **Action** field for an exact action name such as `deployment.promote`, the **Resource** field for a resource type such as `project`, **From** and **To** for a range of whole days in UTC, and **Show** to pick 25, 50, 100 or 200 entries a page (the default is 50). **Older** moves to the next page and **Newest** goes back to the start. Paging stays stable while new entries arrive.
+The **Audit log** tab lists the newest entries first. Use the **Action** field for an exact action name such as `deployment.promote`, the **Resource** field for a resource type such as `project`, **From** and **To** for a range of whole days in UTC, and **Show** to pick 25, 50, 100 or 200 entries a page (the default is 50). **Older** moves to the next page and **Newest** goes back to the start. Paging stays stable while new entries arrive. **Actor** narrows the list to one member of the organisation.
 
-The REST API takes the same filters. `from` and `to` accept a date (`2026-11-07`), an ISO timestamp or epoch milliseconds, and a date as `to` covers that whole day. The response has `entries` and `nextCursor`; pass `nextCursor` as `cursor` to get the next, older page. It is `null` on the last page.
+**CSV** and **NDJSON** download every entry that matches the current filters, not just the page on screen, newest first, up to 100,000 entries. For more, narrow the date range and download in parts. Downloading is itself recorded as `audit.export`. Over the API, use `GET /api/v1/audit/export?format=csv` (or `ndjson`) with the same filters.
+
+The REST API takes the same filters (the actor as `actor=<user id>`). `from` and `to` accept a date (`2026-11-07`), an ISO timestamp or epoch milliseconds, and a date as `to` covers that whole day. The response has `entries` and `nextCursor`; pass `nextCursor` as `cursor` to get the next, older page. It is `null` on the last page.
 
 ```sh
 curl -H "Authorization: Bearer yoal_…" \
