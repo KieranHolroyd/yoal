@@ -15,10 +15,12 @@ import { UsageError } from '../errors.ts';
 import { printJson } from '../output.ts';
 import { promptText } from '../prompt.ts';
 import { webLogin } from '../web-login.ts';
+import { readSecretFromStdin, warnSecretArgument } from '../secret-input.ts';
 
 const flags: FlagSpec = {
 	url: { type: 'string', short: 'u' },
 	token: { type: 'string', short: 't' },
+	'token-stdin': { type: 'boolean' },
 	web: { type: 'boolean' },
 	browser: { type: 'boolean', default: true },
 	json: { type: 'boolean' },
@@ -30,21 +32,23 @@ type Identity = Awaited<ReturnType<ApiClient['whoami']>>;
 export async function loginCommand(argv: string[]): Promise<void> {
 	const args = parseArgs(argv, flags);
 	if (args.boolean('help')) {
-		console.log(`Usage: yoal login [--url <platform>] [--no-browser] [--token <api-key>]
+		console.log(`Usage: yoal login [--url <platform>] [--no-browser] [--token-stdin]
 
 Sign in through the browser (default):
   yoal login
   yoal login --no-browser
 
-Or store an API key created in the Yoal dashboard:
-  yoal login --url https://control.example.com --token <key>
+Or store an API key created in the Yoal dashboard, piped on stdin so it stays out of shell history:
+  echo "$YOAL_KEY" | yoal login --url https://control.example.com --token-stdin
 
 Options:
   -u, --url <platform>   Control-plane URL (default: the profile's saved URL)
       --profile <name>   Log in to a profile (creates it if needed)
       --web              Explicitly use browser sign-in (the default)
       --no-browser       Print the browser URL instead of opening it
-  -t, --token <key>      Store an API key directly, skipping the browser
+      --token-stdin      Read an API key from stdin and store it, skipping the browser
+                         (at a terminal it asks with hidden input)
+  -t, --token <key>      Same, from an argument; it lands in shell history, so prefer --token-stdin
       --json             Print the result as JSON
   -h, --help             Show this help
 
@@ -61,32 +65,35 @@ is set, \`yoal login\` stores that key instead of opening the browser (use --web
 	}
 	if (args.positionals.length > 0)
 		throw new UsageError(
-			'Usage: yoal login [--profile <name>] [--url <platform>] [--no-browser] [--token <api-key>]',
+			'Usage: yoal login [--profile <name>] [--url <platform>] [--no-browser] [--token-stdin]',
 		);
 
-	const tokenFlag = args.string('token');
+	const tokenArgument = args.string('token');
+	const tokenStdin = args.boolean('token-stdin');
+	if (tokenArgument !== undefined && tokenStdin) throw new UsageError('Use --token or --token-stdin, not both.');
 	const explicitWeb = args.boolean('web');
 	const noBrowser = !args.boolean('browser');
 	const wantsWeb = explicitWeb || noBrowser;
-	if (wantsWeb && tokenFlag)
-		throw new UsageError('Use either browser sign-in or --token, not both.');
+	if (wantsWeb && (tokenArgument !== undefined || tokenStdin))
+		throw new UsageError('Use either browser sign-in or an API key, not both.');
+	if (tokenArgument !== undefined) warnSecretArgument('--token', '--token-stdin');
 
 	// Browser approval is the default. An explicit --token, or YOAL_TOKEN for CI, opts into
 	// key login; --web / --no-browser force the browser flow even when YOAL_TOKEN is set.
 	const envToken = wantsWeb ? undefined : process.env[TOKEN_ENV]?.trim() || undefined;
-	const tokenInput = tokenFlag ?? envToken;
 
 	// `--profile` is stripped by main.ts; this resolves flag > env > active > sole
 	// profile > `default` (creating the profile when the write happens).
 	const profileName = await profileForWrite();
 	const stored = await readProfile(profileName);
-	const urlInput =
-		args.string('url') ??
-		process.env[URL_ENV] ??
-		stored?.url ??
-		(await promptText('Platform URL: '));
+	const knownUrl = args.string('url') ?? process.env[URL_ENV] ?? stored?.url;
+	// Stdin carries the key, so the URL cannot be asked for on it as well.
+	if (tokenStdin && !knownUrl && !process.stdin.isTTY)
+		throw new UsageError('--token-stdin reads the key from stdin, so pass the platform with --url.');
+	const urlInput = knownUrl ?? (await promptText('Platform URL: '));
 	if (!urlInput?.trim()) throw new UsageError('A platform URL is required.');
 	const url = normalizePlatformUrl(urlInput);
+	const tokenInput = tokenStdin ? await readSecretFromStdin('API key') : (tokenArgument ?? envToken);
 
 	if (!tokenInput) {
 		await loginWithBrowser(url, noBrowser, args.boolean('json'), profileName);
