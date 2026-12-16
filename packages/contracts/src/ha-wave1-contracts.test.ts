@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { releaseCommandSpecSchema } from './index.ts';
 
 /**
- * HA Wave 1 foundation (docs/build-plan/HA-WAVE-1.md): every new contract parses old data
+ * HA Wave 1 foundation (docs/build-plan/archive/HA-WAVE-1.md): every new contract parses old data
  * unchanged, and every new field is refused while its flag is off.
  */
 

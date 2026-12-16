@@ -5,7 +5,7 @@
  * owner is an ACL user with `~* &* +@all`; the Phase 3 read-only principal is
  * `+@read -@write -@admin -@dangerous ~*`.
  *
- *   YOAL_E2E_STUDIO=1 YOAL_E2E_ENGINE=docker bun test tests/e2e/studio/keyvalue.e2e.test.ts
+ *   YOAL_E2E_STUDIO=1 YOAL_E2E_ENGINE=docker bun test --path-ignore-patterns='spikes/**' tests/e2e/studio/keyvalue.e2e.test.ts
  *
  * Without `YOAL_E2E_STUDIO=1` it registers one skipped test, so the root `bun test` stays fast.
  */

@@ -1,6 +1,6 @@
 # HA Wave 2 — no single edge (M2)
 
-Plan: [HA-PLAN.md](../HA-PLAN.md) §5 wave 2, §6.5. Base: `ha/integration` after Wave 1 (every lane
+Plan: [HA-PLAN.md](../../HA-PLAN.md) §5 wave 2, §6.5. Base: `ha/integration` after Wave 1 (every lane
 below starts from it). No HA branch merges to `main`; the owner merges.
 
 **M2:** kill any ingress behind HAProxy or Azure LB: out in ≤ 15 s; drain: zero failures.

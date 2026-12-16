@@ -1,13 +1,13 @@
 # HA Wave 4 — unplanned failure is survivable (M4)
 
-Plan: [HA-PLAN.md](../HA-PLAN.md) §5 wave 4, §6.4, §6.5. Base: `main` after Wave 3 (`0.16.8`).
+Plan: [HA-PLAN.md](../../HA-PLAN.md) §5 wave 4, §6.4, §6.5. Base: `main` after Wave 3 (`0.16.8`).
 Wave 4 is the second safety-critical wave. It opens with a spec and a model, not code.
 
 **M4:** kill the primary's node: writable in ≤ 30 s, RPO 0, 20 times per scenario.
 
 ## Gate: the §6.4 procedure
 
-1. **[W11-SPEC.md](./W11-SPEC.md) approved** (decisions are in the document; the owner delegated
+1. **[W11-SPEC.md](../W11-SPEC.md) approved** (decisions are in the document; the owner delegated
    them, as in Wave 3). It extends W9-SPEC §5 with the automatic-failover policy; the member machine
    itself is already implemented.
 2. An independent model, from the spec alone, checks I3, I11, I12, I13 and the time-to-writable

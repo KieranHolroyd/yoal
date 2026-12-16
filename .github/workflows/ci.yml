@@ -18,6 +18,7 @@ jobs:
   changes:
     name: Changed paths
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       managed_data: ${{ steps.filter.outputs.managed_data }}
       functions: ${{ steps.filter.outputs.functions }}
@@ -37,14 +38,14 @@ jobs:
           set -euo pipefail
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             base="$(git merge-base HEAD "${{ github.event.pull_request.base.sha }}")"
-            git diff --name-only "$base" HEAD > /tmp/changed-files
+            git diff --name-only "$base" HEAD > "$RUNNER_TEMP/changed-files"
           else
-            git diff --name-only HEAD^ HEAD > /tmp/changed-files 2>/dev/null || : > /tmp/changed-files
+            git diff --name-only HEAD^ HEAD > "$RUNNER_TEMP/changed-files" 2>/dev/null || : > "$RUNNER_TEMP/changed-files"
           fi
           echo "Changed files:"
-          cat /tmp/changed-files
+          cat "$RUNNER_TEMP/changed-files"
           if [ "${{ github.event_name }}" != "pull_request" ] ||
-            grep -Eq '^(apps/helper/|apps/agent/|packages/core/src/database|packages/core/src/storage|packages/core/src/object-store|tests/e2e/|scripts/e2e/|\.github/workflows/ci\.yml|\.github/actions/setup-bun/)' /tmp/changed-files; then
+            grep -Eq '^(apps/helper/|apps/agent/|packages/core/src/database|packages/core/src/storage|packages/core/src/object-store|tests/e2e/|scripts/e2e/|\.github/workflows/ci\.yml|\.github/actions/setup-bun/)' "$RUNNER_TEMP/changed-files"; then
             echo "managed_data=true" >> "$GITHUB_OUTPUT"
           else
             echo "managed_data=false" >> "$GITHUB_OUTPUT"
@@ -52,21 +53,21 @@ jobs:
           # The function-suite lane installs a whole node, so it runs only when something on the
           # function path changed (and always on main).
           if [ "${{ github.event_name }}" != "pull_request" ] ||
-            grep -Eq '^(apps/helper/|apps/agent/|apps/cli/|apps/control-plane/|packages/|scripts/install/|install\.sh|examples/function-suite/|tests/e2e/function-suite|\.github/workflows/ci\.yml|\.github/actions/setup-bun/)' /tmp/changed-files; then
+            grep -Eq '^(apps/helper/|apps/agent/|apps/cli/|apps/control-plane/|packages/|scripts/install/|install\.sh|examples/function-suite/|tests/e2e/function-suite|\.github/workflows/ci\.yml|\.github/actions/setup-bun/)' "$RUNNER_TEMP/changed-files"; then
             echo "functions=true" >> "$GITHUB_OUTPUT"
           else
             echo "functions=false" >> "$GITHUB_OUTPUT"
           fi
           # REST + MCP e2e boots only apps/control-plane and its workspace packages.
           if [ "${{ github.event_name }}" != "pull_request" ] ||
-            grep -Eq '^(apps/control-plane/|packages/|bun\.lock|package\.json|\.github/workflows/ci\.yml|\.github/actions/setup-bun/)' /tmp/changed-files; then
+            grep -Eq '^(apps/control-plane/|packages/|bun\.lock|package\.json|\.github/workflows/ci\.yml|\.github/actions/setup-bun/)' "$RUNNER_TEMP/changed-files"; then
             echo "e2e=true" >> "$GITHUB_OUTPUT"
           else
             echo "e2e=false" >> "$GITHUB_OUTPUT"
           fi
           # Shellcheck only lints install.sh, scripts/*.sh and .githooks/*.
           if [ "${{ github.event_name }}" != "pull_request" ] ||
-            grep -Eq '^(install\.sh|scripts/.*\.sh|\.githooks/|\.github/workflows/ci\.yml)' /tmp/changed-files; then
+            grep -Eq '^(install\.sh|scripts/.*\.sh|\.githooks/|\.github/workflows/ci\.yml)' "$RUNNER_TEMP/changed-files"; then
             echo "shell=true" >> "$GITHUB_OUTPUT"
           else
             echo "shell=false" >> "$GITHUB_OUTPUT"
@@ -75,6 +76,7 @@ jobs:
   test:
     name: Test and type-check
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # Telemetry tests run against a real ClickHouse (D101); packages/core/src/test-clickhouse.ts.
     services:
       clickhouse:
@@ -98,23 +100,31 @@ jobs:
 
       - uses: ./.github/actions/setup-bun
 
+      # The steps below are `bun run verify` split up (CONTRIBUTING.md), so a red step names the
+      # same script a contributor runs locally.
+      #
       # Test files run in four worker processes (a GitHub runner has four vCPUs) instead of one.
       # A few suites spawn child processes and are timing-sensitive, so four workers is the
       # configuration validated to stay green; the larger timeout absorbs a busy runner without
       # hiding real failures.
       - name: Test
-        run: bun test --parallel=4 --timeout=30000
+        run: bun run test:unit
 
       # publish.yml gates a release on this job passing for its commit, so it must cover every
       # type-check a release needs (the scripts project included).
-      - name: Type-check and lint
-        run: bun run check && bunx tsc -p scripts/tsconfig.json --noEmit
+      - name: Type-check
+        run: bun run check && bun run check:scripts
 
-      - name: Migration safety
+      - name: Lint
+        run: bun run lint
+
+      # Append-only history (scripts/check-migrations.ts), then every migration applied to a fresh
+      # SQLite database and compared with packages/db/src/schema.ts (D492).
+      - name: Migration safety and schema parity
         env:
           # Compare against the target branch (PR) or previous push, not the branch tip.
           YOAL_MIGRATION_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD' }}
-        run: bun scripts/check-migrations.ts
+        run: bun run check:migrations
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -133,6 +143,7 @@ jobs:
     name: Node image
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
@@ -235,46 +246,67 @@ jobs:
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - uses: ./.github/actions/setup-bun
 
-      - name: Start control plane
+      # Starts a throwaway dev server, runs the REST + agent and MCP OAuth suites, and stops it:
+      # the same command reproduces a failure locally (apps/control-plane/scripts/e2e.ts).
+      - name: REST + MCP OAuth e2e against a throwaway control plane
         working-directory: apps/control-plane
         env:
-          YOAL_DEV_PASSWORD_LOGIN: '1'
-          YOAL_DATA_DIR: .data-ci
-          YOAL_PLATFORM_ORIGIN: http://localhost:5173
-          YOAL_CONTENT_DOMAIN: localhost
+          YOAL_E2E_DATA_DIR: ${{ runner.temp }}/yoal-cp-e2e
           BETTER_AUTH_SECRET: ci-secret-0123456789abcdef0123456789
-        run: |
-          bun run dev -- --port 5173 &
-          echo $! > /tmp/yoal-cp.pid
-          for i in $(seq 1 90); do
-            curl -sf http://localhost:5173/api/setup/status >/dev/null && exit 0
-            sleep 1
-          done
-          echo "control plane did not start" >&2
-          exit 1
+        run: bun run test:e2e
 
-      - name: REST + agent e2e
-        working-directory: apps/control-plane
-        run: YOAL_BASE=http://localhost:5173 bun tests/rest.e2e.ts
+  # Line coverage for the unit lane, uploaded as an artifact. Informational: it never fails the
+  # run, and publish.yml does not wait for it.
+  coverage:
+    name: Unit test coverage (informational)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.8
+        env:
+          CLICKHOUSE_PASSWORD: ci
+        ports:
+          - 18123:8123
+        options: >-
+          --health-cmd "clickhouse-client --password ci -q 'SELECT 1'"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      YOAL_TEST_CLICKHOUSE_URL: http://127.0.0.1:18123
+      YOAL_TEST_CLICKHOUSE_USER: default
+      YOAL_TEST_CLICKHOUSE_PASSWORD: ci
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: MCP OAuth e2e
-        working-directory: apps/control-plane
-        run: YOAL_BASE=http://localhost:5173 bun tests/mcp-oauth.e2e.ts
+      - uses: ./.github/actions/setup-bun
 
-      - name: Stop control plane
+      - name: Unit tests with coverage
+        continue-on-error: true
+        run: bun test --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir="$RUNNER_TEMP/coverage" --timeout=30000 | tee "$RUNNER_TEMP/coverage-summary.txt"
+
+      - name: Upload the coverage report
         if: always()
-        run: kill "$(cat /tmp/yoal-cp.pid)" 2>/dev/null || true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unit-coverage
+          path: |
+            ${{ runner.temp }}/coverage
+            ${{ runner.temp }}/coverage-summary.txt
+          if-no-files-found: ignore
 
   shellcheck:
     name: Shell scripts
     needs: changes
     if: needs.changes.outputs.shell == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -291,6 +323,7 @@ jobs:
     # Self-contained: a bare Ubuntu container with no systemd, curl or Bun. `install.sh --check`
     # must report on the host and change nothing (D320).
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     container: ubuntu:24.04
     steps:
       - uses: actions/checkout@v4

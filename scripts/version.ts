@@ -34,7 +34,7 @@ const NOT_SHIPPED: RegExp[] = [
 	/(^|\/)tests?\//,
 	/\.test\.ts$/,
 	/\.md$/,
-	/^(VERSION|LICENSE|\.gitignore|pnpm-lock\.yaml|pnpm-workspace\.yaml)$/,
+	/^(VERSION|LICENSE|\.gitignore)$/,
 	/^scripts\/version\.ts$/,
 ];
 

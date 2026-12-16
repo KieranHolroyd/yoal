@@ -1,6 +1,6 @@
 # HA Wave 0 — report
 
-Plan: [HA-PLAN.md](../HA-PLAN.md) §5 wave 0, §6.5. Audited base `main` at `83d4e469`. Everything below
+Plan: [HA-PLAN.md](../../HA-PLAN.md) §5 wave 0, §6.5. Audited base `main` at `83d4e469`. Everything below
 is on local branches; nothing is merged to `main`. `ha/integration` merges all of them (S10 pending)
 and passes `bun run check` and `bun test` (6,024 pass, 0 fail, 67 skip).
 

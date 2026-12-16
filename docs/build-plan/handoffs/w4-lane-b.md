@@ -2,7 +2,7 @@
 
 Worktree: `/Users/kieranholroyd/.t3/worktrees/private-cloud-deploys/t3-w4-b-observability`
 Branch: `ha/w4-b-observability` (base `main`, no merge performed)
-Specs: `docs/build-plan/HA-WAVE-4.md`, `docs/HA-PLAN.md` §4 W15, `docs/build-plan/W9-SPEC.md` (read only)
+Specs: `docs/build-plan/archive/HA-WAVE-4.md`, `docs/HA-PLAN.md` §4 W15, `docs/build-plan/W9-SPEC.md` (read only)
 Implementation SHA: `git log -1 --format=%H -- packages/core/src/slo-service.ts` (this hand-off file may be committed on top; `git rev-parse HEAD` is the final branch SHA)
 
 ## 1. What shipped

@@ -1,6 +1,6 @@
 # HA Wave 1 report — stateful apps scale out (M1)
 
-Plan: [HA-PLAN.md](../HA-PLAN.md) §5 wave 1, §6.5. Base: `main` at `83d4e469` plus Wave 0, then
+Plan: [HA-PLAN.md](../../HA-PLAN.md) §5 wave 1, §6.5. Base: `main` at `83d4e469` plus Wave 0, then
 Wave 1 merged into `ha/integration`. Nothing has merged to `main`; the owner merges.
 
 ## Branches

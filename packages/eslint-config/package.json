@@ -1,0 +1,18 @@
+{
+	"name": "@yoal/eslint-config",
+	"private": true,
+	"version": "0.1.0",
+	"type": "module",
+	"description": "Shared ESLint flat config for the TypeScript apps and packages (D491). Run it with `bun run lint` at the repository root.",
+	"exports": { ".": "./eslint.config.js" },
+	"scripts": {
+		"lint": "cd ../.. && eslint --config packages/eslint-config/eslint.config.js --max-warnings 0 --cache --cache-location node_modules/.cache/eslint/ ."
+	},
+	"devDependencies": {
+		"@eslint/js": "^10.0.1",
+		"eslint": "^10.4.1",
+		"globals": "^17.6.0",
+		"typescript": "^6.0.3",
+		"typescript-eslint": "^8.60.1"
+	}
+}

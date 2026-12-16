@@ -343,13 +343,11 @@ bun run test:changed  # only the test files affected by uncommitted changes
 bun run check         # type-check every package
 ```
 
-End-to-end, against a running dev server with a fresh data dir:
-
-```sh
-cd apps/control-plane
-YOAL_BASE=http://localhost:5173 bun tests/rest.e2e.ts       # auth, deploys, promote/rollback, nodes, share links, audit
-YOAL_BASE=http://localhost:5173 bun tests/mcp-oauth.e2e.ts  # CIMD/DCR, PKCE, consent, scope step-up, elicitation
-```
+End-to-end: `bun run test:e2e:control-plane` starts a throwaway dev server with a fresh data dir,
+runs the REST suite (auth, deploys, promote/rollback, nodes, share links, audit) and the MCP OAuth
+suite (CIMD/DCR, PKCE, consent, scope step-up, elicitation), then stops it. `bun run verify` runs
+everything CI's test job does. [tests/README.md](tests/README.md) lists every test lane and what it
+needs.
 
 [`examples/v2-stress`](examples/v2-stress) is a deployable v2 app plus scripts that stress-test a live
 workload: secrets, `/data`, env, health checks, resource limits, SSE, load, environments, git builds,
@@ -389,7 +387,8 @@ Bug reports, ideas and pull requests are welcome in
 [issues](https://github.com/KieranHolroyd/yoal/issues). Before you start on a larger change, read
 [`docs/DESIGN.md`](docs/DESIGN.md) and [`docs/DECISIONS.md`](docs/DECISIONS.md) and open an issue
 first. Many trade-offs are already settled there, along with the options that were considered and
-rejected. Please make sure `bun test` and `bun run check` pass before you open a PR.
+rejected. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, `bun run verify` (run it before you
+open a PR), the migration and VERSION rules, decision-log rules and which test lanes need what.
 
 ## License
 

@@ -58,6 +58,7 @@ jobs:
   changes:
     name: HA paths changed
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       ha: ${{ steps.filter.outputs.ha }}
       sim: ${{ steps.filter.outputs.sim }}
@@ -175,7 +176,7 @@ jobs:
       # by failover reaches the edge's upstreams only on the next unrelated desired-state change
       # (tests/ha/README.md, "What the scenarios found").
       - name: Scenario kill-node (lab-b powered off) through the edge
-        # Known gap, tracked in docs/build-plan/HA-WAVE-1-REPORT.md: a re-placed copy reaches the
+        # Known gap, tracked in docs/build-plan/archive/HA-WAVE-1-REPORT.md: a re-placed copy reaches the
         # edge's upstream list only on the next desired-state change. Kept running and visible, but
         # it must not make every HA PR red until the bump fix lands.
         continue-on-error: true

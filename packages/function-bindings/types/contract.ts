@@ -1,3 +1,4 @@
+// eslint-disable-next-line @typescript-eslint/triple-slash-reference -- env.d.ts is a global script (the `Yoal` namespace), not a module, so it cannot be imported (D334).
 /// <reference path="./env.d.ts" />
 /**
  * Compile-time link between the binding contract and the declared `env` types (D334). `bun run

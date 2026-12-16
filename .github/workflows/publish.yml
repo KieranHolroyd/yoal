@@ -47,6 +47,7 @@ jobs:
   plan:
     name: Plan
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.plan.outputs.version }}
       publish: ${{ steps.plan.outputs.publish }}
@@ -102,6 +103,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.publish == 'true'
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     strategy:
       fail-fast: true
       matrix:
@@ -337,8 +339,6 @@ jobs:
             --exclude='*.map'
             --exclude='*.db'
             --exclude='repo/README.md'
-            --exclude='repo/LANE-*.md'
-            --exclude='repo/pnpm-lock.yaml'
             --exclude='repo/bun.lock'
             --exclude='repo/node_modules/.old_modules-*'
             --exclude='repo/node_modules/.cache'
@@ -386,6 +386,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.publish == 'true'
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     strategy:
       fail-fast: true
       matrix:
@@ -437,6 +438,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.publish == 'true'
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
@@ -490,6 +492,7 @@ jobs:
     name: Sign and publish v${{ needs.plan.outputs.version }}
     needs: [plan, ci-gate, build, pool, cloud-shell-image]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:

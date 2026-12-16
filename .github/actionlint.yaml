@@ -1,0 +1,5 @@
+# actionlint configuration (run `actionlint` at the repository root).
+self-hosted-runner:
+  # The HA lab runner (tests/lab; ha.yml chaos, VM and soak jobs).
+  labels:
+    - yoal-lab

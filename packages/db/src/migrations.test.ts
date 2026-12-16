@@ -91,7 +91,7 @@ describe('migration aliases', () => {
 	});
 });
 
-describe('HA Wave 1 migrations 0118–0121 (docs/build-plan/HA-WAVE-1.md)', () => {
+describe('HA Wave 1 migrations 0118–0121 (docs/build-plan/archive/HA-WAVE-1.md)', () => {
 	const wave1 = [
 		'0118_node_ca.sql',
 		'0119_release_phase.sql',
@@ -136,7 +136,7 @@ describe('HA Wave 1 migrations 0118–0121 (docs/build-plan/HA-WAVE-1.md)', () =
 	});
 });
 
-describe('HA Wave 4 migrations 0129–0130 (docs/build-plan/HA-WAVE-4.md)', () => {
+describe('HA Wave 4 migrations 0129–0130 (docs/build-plan/archive/HA-WAVE-4.md)', () => {
 
 	test('upgrades a populated 0128 database without changing existing rows', () => {
 		const sqlite = new Database(':memory:', { create: true, strict: true });
@@ -253,7 +253,7 @@ describe('HA Wave 4 migrations 0129–0130 (docs/build-plan/HA-WAVE-4.md)', () =
 	});
 });
 
-describe('HA Wave 5 migration 0132 (docs/build-plan/HA-WAVE-5.md)', () => {
+describe('HA Wave 5 migration 0132 (docs/build-plan/archive/HA-WAVE-5.md)', () => {
 	const columns = (sqlite: Database, table: string) =>
 		sqlite.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().map((row) => row.name);
 	const insertNode = (sqlite: Database, id: string) =>

@@ -3,7 +3,7 @@
  * document-specific checks, against a disposable `mongo:8.0` (and `mongo:9.0` when the image is
  * present). Mirrors Yoal: a standalone `mongod`, users in the `admin` auth database.
  *
- *   YOAL_E2E_STUDIO=1 YOAL_E2E_ENGINE=docker bun test tests/e2e/studio/mongodb.e2e.test.ts
+ *   YOAL_E2E_STUDIO=1 YOAL_E2E_ENGINE=docker bun test --path-ignore-patterns='spikes/**' tests/e2e/studio/mongodb.e2e.test.ts
  *
  * Without `YOAL_E2E_STUDIO=1` it registers one skipped test, so the root `bun test` stays fast.
  */

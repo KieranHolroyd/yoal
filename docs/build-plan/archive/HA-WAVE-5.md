@@ -1,6 +1,6 @@
 # HA Wave 5 — five commands (M5)
 
-Plan: [HA-PLAN.md](../HA-PLAN.md) §5 wave 5, §6.5, §8, H26 (regions), H27 (profile), W13, W14, W17.
+Plan: [HA-PLAN.md](../../HA-PLAN.md) §5 wave 5, §6.5, §8, H26 (regions), H27 (profile), W13, W14, W17.
 Base: `main` at `5741cfbe` (`0.16.11` plus the D235 drill files that `0.16.10` referenced but did
 not commit). Lanes branch from `main` after the foundation merges, and merge back into `main`.
 

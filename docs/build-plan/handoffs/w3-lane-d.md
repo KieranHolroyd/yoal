@@ -1,7 +1,7 @@
 # Lane D hand-off — W12 platform dependencies
 
-Plan: [HA-WAVE-3.md](./docs/build-plan/HA-WAVE-3.md), [HA-PLAN.md](./docs/HA-PLAN.md) W12/H28 and
-§2.2 G20, [CLUSTERING.md](./docs/CLUSTERING.md) §3.8/§10.3. Branch `ha/w3-d-platform-deps`, base
+Plan: [HA-WAVE-3.md](../archive/HA-WAVE-3.md), [HA-PLAN.md](../../HA-PLAN.md) W12/H28 and
+§2.2 G20, [CLUSTERING.md](../../CLUSTERING.md) §3.8/§10.3. Branch `ha/w3-d-platform-deps`, base
 `main` at `0b187500`.
 
 Implementation commit **`4b58cc17`**. This hand-off is committed on top; the final tip is reported

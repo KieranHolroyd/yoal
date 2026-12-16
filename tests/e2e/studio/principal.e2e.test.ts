@@ -10,7 +10,7 @@
  * - re-applying is idempotent;
  * - Valkey/Redis: a restart without the generated config line loses the user, and with it keeps it.
  *
- *   YOAL_E2E_STUDIO=1 YOAL_E2E_ENGINE=docker bun test tests/e2e/studio/principal.e2e.test.ts
+ *   YOAL_E2E_STUDIO=1 YOAL_E2E_ENGINE=docker bun test --path-ignore-patterns='spikes/**' tests/e2e/studio/principal.e2e.test.ts
  *
  * `YOAL_E2E_STUDIO_RO_MATRIX=1` adds every other version Yoal ships. Without `YOAL_E2E_STUDIO=1`
  * it registers one skipped test.
