@@ -78,7 +78,7 @@ export class NetworkManager {
 	 * delivered locally, so it needs a forward allowance rather than an input port.
 	 */
 	async apply(options: { forwardCidrs?: string[] } = {}): Promise<{ backend: FirewallBackend; opened: number }> {
-		const forward = (options.forwardCidrs ?? []).filter((cidr) => /^(?:\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(cidr));
+		const forward = (options.forwardCidrs ?? []).filter(isIPv4Cidr);
 		const ufw = await this.runner([this.paths.ufwPath, 'status']);
 		if (ufw.code === 0 && /Status:\s*active/i.test(ufw.stdout)) {
 			await this.expect([this.paths.ufwPath, 'allow', `${this.paths.wireguardPort}/udp`], 'ufw allow wireguard');
@@ -233,6 +233,18 @@ ${forward}}
 		const result = await this.runner(argv);
 		if (result.code !== 0) throw new Error(`${label} failed: ${result.stderr.trim() || result.stdout.trim()}`);
 	}
+}
+
+/**
+ * An IPv4 CIDR with each octet <= 255 and a prefix of 0-32. Forward CIDRs are rendered into `ufw`
+ * and nftables rules, so an out-of-range value must be dropped here, not reach the firewall apply.
+ */
+function isIPv4Cidr(cidr: string): boolean {
+	const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(cidr);
+	if (!match) return false;
+	const octets = match.slice(1, 5).map(Number);
+	const prefix = Number(match[5]);
+	return octets.every((octet) => octet <= 255) && prefix <= 32;
 }
 
 /** `8080`, or `15432:16431` (ufw) / `15432-16431` (nftables) for a range. Validated, never free text. */
