@@ -1,6 +1,6 @@
 # HA Wave 3 report — planned work is invisible (M3)
 
-Plan: [HA-PLAN.md](../HA-PLAN.md) §5 wave 3, §6.4, §6.5. Base: `main` after Wave 2. All lanes are
+Plan: [HA-PLAN.md](../../HA-PLAN.md) §5 wave 3, §6.4, §6.5. Base: `main` after Wave 2. All lanes are
 merged to `main`; releases are listed below. `VERSION` is `0.16.8`.
 
 ## Branches

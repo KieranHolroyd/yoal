@@ -1,6 +1,6 @@
 # HA Wave 4 report — unplanned failure is survivable (M4)
 
-Plan: [HA-PLAN.md](../HA-PLAN.md) §5 wave 4, §6.4, §6.5. Releases: `0.16.9` (foundation), `0.16.10`
+Plan: [HA-PLAN.md](../../HA-PLAN.md) §5 wave 4, §6.4, §6.5. Releases: `0.16.9` (foundation), `0.16.10`
 (W15), `0.16.11` (W11). `VERSION` is `0.16.11`.
 
 ## Gate

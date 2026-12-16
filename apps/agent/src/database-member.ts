@@ -763,8 +763,8 @@ export function declaresDbMember(capabilities: readonly string[]): boolean {
  * The report-only peer transport: no mTLS member RPC is configured yet. It keeps the machine
  * running as an honest observer (role/generation reports) and makes every peer unreachable, so no
  * fence notice is claimed and the keep-alive gate stays closed. The design question is recorded in
- * LANE-A-HANDOFF.md: a node needs direct arbiter credentials and a peer channel before automatic
- * promotion can be enabled outside the lab.
+ * docs/build-plan/handoffs/w4-lane-a.md: a node needs direct arbiter credentials and a peer
+ * channel before automatic promotion can be enabled outside the lab.
  */
 export function reportOnlyPeerTransport(): MemberPeerTransport {
 	return {

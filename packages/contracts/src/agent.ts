@@ -579,7 +579,7 @@ export type ArbiterActivation = z.infer<typeof arbiterActivationSchema>;
 export const RUN_LEASES_CAPABILITY = 'run-leases';
 
 /**
- * HA Wave 1 capabilities (HA-PLAN §9, docs/build-plan/HA-WAVE-1.md). Declared here, but not in
+ * HA Wave 1 capabilities (HA-PLAN §9, docs/build-plan/archive/HA-WAVE-1.md). Declared here, but not in
  * `nodeCapabilities` yet: an agent build adds each one to that list in the same change that makes
  * it act on the fields it gates, so no node claims what it cannot do.
  * - `endpoints-gateway` (lane A): `serviceEndpoints[].role|gatewayAddress|trust|version`,

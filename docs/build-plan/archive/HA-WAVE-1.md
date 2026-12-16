@@ -1,6 +1,6 @@
 # HA Wave 1 — stateful apps scale out (M1)
 
-Plan: [HA-PLAN.md](../HA-PLAN.md) §5 wave 1, §6.5. Base: local branch `ha/integration`, which is
+Plan: [HA-PLAN.md](../../HA-PLAN.md) §5 wave 1, §6.5. Base: local branch `ha/integration`, which is
 `main` at `83d4e469` plus every Wave 0 branch merged (6,024 tests green, migrations to `0117`).
 No HA branch has merged to `main`; the owner merges. Lane branches start from `ha/integration` and
 are merged back into it by the integrator, in the order below.

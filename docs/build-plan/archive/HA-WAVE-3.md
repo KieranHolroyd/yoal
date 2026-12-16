@@ -1,6 +1,6 @@
 # HA Wave 3 — planned work is invisible (M3)
 
-Plan: [HA-PLAN.md](../HA-PLAN.md) §5 wave 3, §6.4, §6.5. Base: `main` after Wave 2 (`0.16.x`).
+Plan: [HA-PLAN.md](../../HA-PLAN.md) §5 wave 3, §6.4, §6.5. Base: `main` after Wave 2 (`0.16.x`).
 No lane merges to `main`; the integrator merges. Wave 3 is the safety-critical wave: its opening is a
 **spec**, not code.
 
@@ -11,7 +11,7 @@ plane down and traffic unaffected.
 
 Wave 3 lanes A–C touch H21–H23 and do not start until:
 
-1. **[W9-SPEC.md](./W9-SPEC.md) is approved by the owner.** The spec covers the control-plane lease
+1. **[W9-SPEC.md](../W9-SPEC.md) is approved by the owner.** The spec covers the control-plane lease
    and epoch, the database member machine, failsafe and the synchronous set. No implementation
    before approval.
 2. A second agent, given only the approved spec, writes the model (the W1 simulator) and the

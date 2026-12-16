@@ -3,7 +3,7 @@ import { bucketNameSchema } from './object-storage.ts';
 import type { FeatureFlags } from './features.ts';
 
 /**
- * Object-store targets (HA-PLAN W3, G17; docs/build-plan/HA-WAVE-1.md lane E).
+ * Object-store targets (HA-PLAN W3, G17; docs/build-plan/archive/HA-WAVE-1.md lane E).
  *
  * One credential-free description of "a bucket somewhere", used by backup targets, the PITR
  * repository, the platform store and (Wave 3) the arbiter. Three backends: `s3` (AWS, R2, MinIO,

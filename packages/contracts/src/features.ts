@@ -420,14 +420,14 @@ export type FeatureName = keyof typeof FEATURE_FLAGS;
  * new entry needs a reason here, not just `default: false`.
  * - `DB_AUTO_PROMOTE`: automatic promotion without self-fencing can leave two primaries (HA-PLAN F1).
  * - `ENDPOINTS_GATEWAY`: changes how every attachment is reached; off until W4 passes its lab
- *   scenario (HA-PLAN H24, docs/build-plan/HA-WAVE-1.md).
+ *   scenario (HA-PLAN H24, docs/build-plan/archive/HA-WAVE-1.md).
  * - `RELEASE_PHASE`: changes how every deploy rolls; off until W5 passes its lab scenario (H25).
  * - `OBJECT_STORE_AZURE`, `OBJECT_STORE_GCS`: new backends; off until each passes the
  *   object-store conformance suite (W3).
  * - `SLO_OBJECTS`, `EXTERNAL_PROBER`: W15's evaluation and outside-in prober are not tuned or
- *   proven until lane B passes its lab; off until then (docs/build-plan/HA-WAVE-4.md).
+ *   proven until lane B passes its lab; off until then (docs/build-plan/archive/HA-WAVE-4.md).
  * - `REGIONS`: region promotion moves writes across regions with RPO = lag; off until W13 passes
- *   its weekly cloud drill (HA-PLAN H26, docs/build-plan/HA-WAVE-5.md).
+ *   its weekly cloud drill (HA-PLAN H26, docs/build-plan/archive/HA-WAVE-5.md).
  * - `DISK_POOLS`: a FUSE daemon over operators' disks that moves and replicates file data; off
  *   until pools have run on real fleets (docs/POOLFS.md §7, D268).
  */
