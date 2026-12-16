@@ -289,6 +289,30 @@ insecure = true                  # plain HTTP on loopback only
   tags.
 - `yoal-d-*` tags are hidden in every list and refused for user pushes by the token service.
 
+**Rules, overrides and the preview (D395, D396).** Settings → Registry also takes `keepDays`
+(keep tags younger than this; blank uses `registryRetentionDays`) and up to 20 tag rules, one per
+line, first match wins:
+
+```text
+expire pr-* 14     # delete PR images older than 14 days, even among the newest keepTags
+keep release-*     # keep release tags forever, past keepTags and keepDays
+keep nightly-* 7   # keep nightlies for a week, then the normal limits apply
+```
+
+A repository's page (Retention → Override, or `PUT /api/v1/registry/retention` with
+`{repository, retention}`; needs `image:delete`) sets its own `keepTags`, `keepDays` and rules in
+`registry_repositories.retention_json`; absent fields follow the platform and its rules are checked
+first. **Preview prune** on the same page (`GET /api/v1/registry/retention?repository=`) lists every
+tag with `delete` or the reason it stays, using the same planner (`planRegistryRetention`) the prune
+and its apply-time re-check use. Whatever the rules say, these are never deleted: digests in
+`registry_pins` (deployments), images a workload names by tag or digest, `latest`, tags with an
+unknown age, and tags that share a manifest with a kept tag.
+
+zot is given only extra *keep* criteria, so its own retention never removes something Yoal's plan
+keeps: the largest `keepTags` any repository uses, `pushedWithinLastNrDays` for the largest
+`keepDays`, and one `patterns` entry per keep rule. zot keeps a tag that matches any entry, so this
+only widens it; expire rules are applied by Yoal's prune alone.
+
 ### 6.2 Nodes (R3)
 
 An agent verb `pruneImages` runs after each reconcile at most hourly. It removes images not used

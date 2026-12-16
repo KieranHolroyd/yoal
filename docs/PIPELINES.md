@@ -348,6 +348,13 @@ bloat SQLite (today's 2 MB build-log cap goes away).
 - **CLI**: `yoal run list|view|watch|logs|rerun|cancel`, `yoal workflow dispatch <wf> -f k=v`,
   `yoal workflow lint [--import .github/workflows/x.yml]`, `yoal image ls|inspect`. Later
   `yoal workflow run --local` executes a job on the developer's Podman with the same step runner.
+- **Check workflows (D394)**: the repository's Settings tab reads `.yoal/workflows` at a ref (the
+  default branch when blank) through the GitHub App or the forge connection, or checks a pasted
+  workflow, and shows each file's parse errors and every `uses:` classified as built-in, local,
+  remote (flagged unless pinned to a commit SHA), reusable workflow or invalid. Yoal's implicit
+  image workflows (D392) are included. REST: `GET /api/v1/repositories/:name/check?ref=` and
+  `POST` with `{ref?, text?}`. `yoal workflow lint` uses the same helper (`lintWorkflowText`).
+  Nothing is saved or run; generic git servers cannot be read and are pointed at the CLI.
 - **MCP** (task-shaped, for coding agents): `list_runs`, `get_run` (jobs + failing step + last
   200 log lines), `dispatch_workflow` (inputs; no secrets), `rerun_failed`. Agents never receive
   secret values or job tokens.
