@@ -40,7 +40,8 @@ export type Block =
 /** Relative dashboard paths and http(s) URLs only; everything else renders as plain text. */
 export function safeHref(raw: string): { href: string; internal: boolean } | null {
 	const href = raw.trim();
-	if (/^\/(?!\/)/.test(href)) return { href, internal: true };
+	// Browsers treat `/\` as `//` and strip ASCII tab/LF/CR, so those cannot follow the leading slash.
+	if (/^\/(?![\/\\\t\n\r])/.test(href)) return { href, internal: true };
 	try {
 		const url = new URL(href);
 		if (url.protocol === 'http:' || url.protocol === 'https:')
