@@ -567,6 +567,14 @@ export class StatusPageService {
 		}
 	}
 
+	/** Publish now on request, even when nothing changed. */
+	async republish(principal: Principal, ref: string): Promise<StatusPageView> {
+		this.#requireEdit(principal);
+		const row = this.#row(principal, ref);
+		await this.publish(principal.orgId, row.id, { force: true });
+		return this.get(principal, row.id);
+	}
+
 	/** Render without publishing (the dashboard's preview). */
 	preview(principal: Principal, ref: string): string {
 		this.#requireRead(principal);
