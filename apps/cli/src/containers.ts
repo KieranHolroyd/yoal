@@ -357,8 +357,10 @@ function concat(chunks: Uint8Array[]): Uint8Array {
 function cpuTime(micros: number): string {
 	const seconds = micros / 1_000_000;
 	if (seconds < 60) return `${seconds.toFixed(1)}s`;
-	const minutes = Math.floor(seconds / 60);
-	if (minutes < 60) return `${minutes}m${Math.round(seconds % 60)}s`;
+	// Round the total first so the split cannot produce 60 seconds (119.6s is 2m0s, not 1m60s).
+	const total = Math.round(seconds);
+	const minutes = Math.floor(total / 60);
+	if (minutes < 60) return `${minutes}m${total % 60}s`;
 	return `${Math.floor(minutes / 60)}h${minutes % 60}m`;
 }
 

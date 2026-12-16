@@ -48,4 +48,24 @@ describe('output', () => {
 		expect(report).toContain('node server.js');
 		expect(report).toContain('3000/tcp → 127.0.0.1:41000');
 	});
+
+	test('inspectReport rounds CPU time before splitting minutes and seconds', () => {
+		const container = {
+			id: 'wld_x',
+			name: 'yoal-workload-wld_x',
+			exists: true,
+			state: { status: 'running', running: true, paused: false, restarting: false, oomKilled: false, exitCode: 0, error: null, startedAt: null, finishedAt: null, health: null },
+			unit: { activeState: 'active', subState: 'running', restarts: 0 },
+			image: { name: null, id: null, digest: null },
+			config: { entrypoint: [], command: [], workingDir: null, user: null, hostname: null, envNames: [], labels: {} },
+			security: { readOnlyRootfs: false, capAdd: [], capDrop: [], noNewPrivileges: false },
+			network: { ports: [], networks: [] },
+			mounts: [],
+			stats: null,
+			processes: [{ pid: 1, ppid: 0, uid: 0, state: 'S', rssBytes: 0, cpuMicros: 119_600_000, startedAt: null, command: 'worker' }],
+		} satisfies ContainerInspect;
+		const report = inspectReport(container, undefined).join('\n');
+		expect(report).toContain('2m0s');
+		expect(report).not.toContain('1m60s');
+	});
 });
