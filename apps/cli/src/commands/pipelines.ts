@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { parseArgs, rejectExtraPositionals, requirePositional, type FlagSpec, type ParsedArgs } from '../args.ts';
 import { CliError, UsageError } from '../errors.ts';
 import { indent, printJson } from '../output.ts';
+import { warnSecretArgument } from '../secret-input.ts';
 import {
 	PipelinesApi,
 	assertVariableName,
@@ -617,6 +618,10 @@ async function readText(file: string): Promise<string> {
 // ================================================================ yoal secret / yoal var
 
 const secretUsage = `Usage: yoal secret <command> <repo> [options]
+       yoal secret <command> --project <slug> | --org   App secrets (\`yoal secret --project x --help\`)
+
+Pipeline repository secrets. With --project or --org the same commands manage app secrets,
+the values your apps and functions read as environment variables.
 
 Commands:
   list <repo>                  Secret names and scopes (values are never shown)
@@ -633,6 +638,9 @@ Options:
 Workflows read secrets as \${{ secrets.NAME }}. Runs from forks never get them.`;
 
 export async function secretCommand(argv: string[]): Promise<void> {
+	// `--project`/`--org` select app secrets (D333); the repository form is unchanged.
+	const appSecrets = await import('./app-secrets.ts');
+	if (appSecrets.isAppSecretInvocation(argv)) return appSecrets.appSecretCommand(argv);
 	return dispatchTable(argv, secretUsage, { list: secretList, ls: secretList, set: secretSet, rm: secretRemove, remove: secretRemove, delete: secretRemove });
 }
 
@@ -735,7 +743,10 @@ async function varRemove(argv: string[]): Promise<void> {
 /** `--value`, else stdin when piped (one trailing newline dropped), else a prompt (hidden for secrets). */
 async function readValue(args: ParsedArgs, question: string, secret: boolean): Promise<string> {
 	const flag = args.string('value');
-	if (flag !== undefined) return flag;
+	if (flag !== undefined) {
+		if (secret) warnSecretArgument('--value', 'stdin (pipe the value in)');
+		return flag;
+	}
 	if (!process.stdin.isTTY) return (await readAllStdin()).replace(/\r?\n$/, '');
 	return promptText(question, { secret });
 }

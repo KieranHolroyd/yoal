@@ -686,13 +686,64 @@ yoal run api -- sh -c 'echo $DATABASE_URL | cut -d@ -f2'
 
 Aliases: `functions`, `fn`
 
-Test tools for function projects: send one request to the function, or run its `scheduled()` handler now. Both run on the function's node and go straight to its host, bypassing domains, the proxy and access rules. An idle-stopped function starts for the request, shown as a cold start. See [functions](/compute/functions).
+Start a function project with typed bindings, regenerate its `env` types, and test a deployed function: send one request to it, or run its `scheduled()` handler now. `invoke` and `cron` run on the function's node and go straight to its host, bypassing domains, the proxy and access rules. An idle-stopped function starts for the request, shown as a cold start. See [functions](/compute/functions).
 
 ```sh
 yoal function <command> [options]
 ```
 
-`yoal function`, `yoal function help` and `yoal function --help` print help. Both subcommands need `deployment:create` on the project, the same as deploying it.
+`yoal function`, `yoal function help` and `yoal function --help` print help. `init` and `types` work on local files and need no sign-in (except `types --project`). `invoke` and `cron` need `deployment:create` on the project, the same as deploying it.
+
+### function init
+
+```sh
+yoal function init <name> [--binding <kind>[:NAME]]… [--dir <path>] [--force] [--json]
+```
+
+Writes a new function project and prints the commands to deploy it. Also available as `new`. `name` is the project slug the first `yoal deploy` creates, so it must be 3 to 40 lowercase letters, digits and single hyphens. The files go to `./<name>` unless you pass `--dir`:
+
+| File | What it holds |
+| --- | --- |
+| `wrangler.jsonc` | `name`, `main`, `compatibility_date` and one entry per binding, in the keys `yoal deploy` reads. Bindings that have no Wrangler key (`ai`, `auth`, `cache`) go in `yoal.bindings`. |
+| `src/index.ts` | A Worker with one route per binding (`/kv`, `/d1`, `/r2`, …) that uses it, plus `/` listing the routes. With `queue` it also has a `queue()` consumer, with `durable-object` a `Counter` class, and with `assets` the routes move under `/api` and everything else is served from `public/`. |
+| `yoal-env.d.ts` | The binding types (the `Yoal` namespace) and an `interface Env` for these bindings. See [typed env](/compute/functions#typed-env). |
+| `tsconfig.json` | Strict TypeScript with the `WebWorker` library, so `npx tsc` checks the Worker against its bindings. |
+| `.gitignore` | `node_modules/` and `.wrangler/`. |
+
+| Flag | Description |
+| --- | --- |
+| `-b`, `--binding <kind>[:NAME]` | Add a binding. Repeatable, or comma-separated. `NAME` overrides the default binding name. The kinds and their default names are `var` (`GREETING`), `secret` (`API_KEY`), `kv` (`KV`), `d1` (`DB`), `r2` (`BUCKET`), `queue` (`JOBS`), `analytics` (`EVENTS`), `hyperdrive` (`PG`), `durable-object` (`COUNTER`), `ai` (`AI`), `auth` (`AUTH`), `cache` (`EDGE_CACHE`) and `assets` (`ASSETS`). A `var` is always added. |
+| `--dir <path>` | Where to write the files. `.` writes into the current directory. |
+| `--force` | Overwrite files that already exist. Without it, `init` stops and names them. |
+| `--json` | Print `{ name, dir, files, bindings, nextSteps }`. |
+
+Some bindings need a resource that exists and is attached to the project before a deploy succeeds: `r2` a storage instance and bucket, `queue` a broker, `hyperdrive` a PostgreSQL database, `ai` an AI gateway key and `auth` a user pool. `init` lists the commands for each in its next steps. Attaching needs the project, which the first `yoal deploy` creates; that first deploy stops at the first missing resource. A `secret` binding is typed as optional, because it is bound only once you set it with [`yoal secret set --project`](/cli/pipelines-and-registry#app-secrets).
+
+```sh
+yoal function init api
+yoal function init api --binding kv,d1 --binding secret:STRIPE_KEY
+yoal function init site --binding assets --dir .
+```
+
+### function types
+
+```sh
+yoal function types [--wrangler <path>] [--project <slug>] [--out <file>] [--json]
+```
+
+Rewrites `yoal-env.d.ts` next to `wrangler.jsonc` from the bindings that file declares, mapped the same way `yoal deploy` maps them. Run it after you add or rename a binding. A JSON `vars` entry gets a structural type, so `env.LIMITS.max` is a `number`.
+
+| Flag | Description |
+| --- | --- |
+| `--wrangler <path>` | Use this `wrangler.jsonc` or `wrangler.json`. By default the CLI looks in the current directory and then its parents. |
+| `-p`, `--project <slug>` | Also add the project's own secrets, which `yoal deploy` binds automatically. Needs sign-in and `secret:read-metadata`. |
+| `--out <file>` | Write somewhere else; `-` prints to stdout. |
+| `--json` | Print the mapped bindings as JSON instead of writing the file. |
+
+```sh
+yoal function types
+yoal function types --project api
+```
 
 ### function invoke
 

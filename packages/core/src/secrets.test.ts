@@ -56,3 +56,25 @@ describe('secret permissions', () => {
 		expect(actions).toContain('secret.update');
 	});
 });
+
+describe('secret listing by scope (D333)', () => {
+	test('projectId lists one project\'s own secrets and null the organisation\'s', async () => {
+		const owner = buildPrincipal({ kind: 'user', userId: 'user_1', orgId: 'org_1', role: 'owner' });
+		const project = await core.projects.create(owner, {
+			name: 'Scoped',
+			slug: 'scoped',
+			runtime: 'process',
+			placement: 'auto',
+			productionAccess: 'public',
+			previewAccess: 'platform',
+		});
+		await core.secrets.set(owner, { name: 'PROJECT_ONLY', value: 'p', projectId: project.id });
+		await core.secrets.set(owner, { name: 'ORG_WIDE', value: 'o' });
+
+		const projectNames = core.secrets.list(owner, { projectId: project.id }).map((secret) => secret.name);
+		expect(projectNames).toEqual(['PROJECT_ONLY']);
+		const orgNames = core.secrets.list(owner, { projectId: null }).map((secret) => secret.name);
+		expect(orgNames).toContain('ORG_WIDE');
+		expect(orgNames).not.toContain('PROJECT_ONLY');
+	});
+});

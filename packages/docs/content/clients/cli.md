@@ -35,11 +35,13 @@ Use `--no-browser` on a machine without a browser, such as over SSH. Accounts, t
 
 ### With an API key
 
-Create a key in the dashboard, then store it directly with `--token`. The CLI checks the key with the server before saving it.
+Create a key in the dashboard, then pipe it to `yoal login --token-stdin`. The CLI checks the key with the server before saving it. At a terminal, `--token-stdin` asks for the key with hidden input instead.
 
 ```sh
-yoal login --url https://control.example.com --token yoal_...
+echo "$YOAL_KEY" | yoal login --url https://control.example.com --token-stdin
 ```
+
+`--token <key>` also works, but the key then ends up in your shell history and in the process list, so the CLI warns when you use it at a terminal.
 
 ### In CI and scripts
 
@@ -126,7 +128,34 @@ Errors go to stderr, with suggestions on the lines after the message. With `--js
 }
 ```
 
-Failed API calls also include `status` and `requestId`, which are useful when you report a problem. Set `YOAL_DEBUG=1` to print the full error object, including the stack trace.
+Failed API calls also include `status`, `requestId` (the id of the request), `errorId` (when the server recorded the failure) and `reference` (the `errorId` when there is one, otherwise the `requestId`). In text output a failed call ends with `Request ID: req_…`, and a 5xx failure also with `Reference: err_…`: quote the reference to your platform admin, who can find the failure under **Server errors** with it. Set `YOAL_DEBUG=1` to print the full error object, including the stack trace.
+
+When you mistype a command, the CLI suggests the closest one (within two edits), for example ``Did you mean `yoal deploy`?``.
+
+### Secrets on the command line
+
+A value given as an argument ends up in your shell history and is visible in the process list. Every command that takes a secret therefore also reads it from stdin, and prints a warning when you pass it as an argument at a terminal:
+
+| Command | From stdin | As an argument |
+| --- | --- | --- |
+| `yoal login` | `--token-stdin` | `--token <key>` |
+| `yoal environments create`, `update` | `--password-stdin` | `--password <value>` |
+| `yoal secret set` (app secrets) | `--value-stdin`, or piped stdin | `--value <value>` |
+| `yoal secret set` (pipeline secrets) | piped stdin | `--value <value>` |
+| `yoal registry credentials add`, `update` | `--password-stdin` | none |
+
+The whole of stdin is the value, with one trailing newline removed, so `echo "$TOKEN" | …` and `… < token.txt` both work. At a terminal, the `-stdin` flags ask for the value with hidden input.
+
+## Shell completion
+
+`yoal completion <bash|zsh|fish>` prints a completion script. Commands and their aliases complete at the first word; subcommands complete at the second, read from each command's own `--help`, so they always match the installed CLI.
+
+```sh
+source <(yoal completion bash)                                  # in ~/.bashrc
+source <(yoal completion zsh)                                   # in ~/.zshrc, after compinit
+yoal completion fish > ~/.config/fish/completions/yoal.fish
+```
+
 
 ## Environment variables
 
@@ -189,6 +218,7 @@ Every top-level command, grouped as in the reference. Aliases run the same comma
 | [`usage`](/cli/accounts-and-settings#usage) | | Usage and quota percentages |
 | [`audit`](/cli/accounts-and-settings#audit) | | The organisation's audit log |
 | [`docs`](/clients/agent-docs) | `doc` | Search and read this documentation offline, built for AI agents |
+| [`completion`](#shell-completion) | | Print a bash, zsh or fish completion script |
 
 ### Deploying and projects
 
@@ -215,7 +245,7 @@ Every top-level command, grouped as in the reference. Aliases run the same comma
 | [`scale`](/cli/compute#scale) | | Run more or fewer copies, or autoscale |
 | [`jobs`](/cli/compute#jobs) | `job` | Cron jobs and manual commands on an app |
 | [`run <project> -- …`](/cli/compute#run) | | One-off command against the app's current release |
-| [`function`](/cli/compute#function) | `functions`, `fn` | Invoke a function or run its cron now |
+| [`function`](/cli/compute#function) | `functions`, `fn` | Start a typed function project, regenerate its env types, invoke it or run its cron now |
 | [`volume`](/cli/compute#volume) | `volumes` | Persistent volumes and snapshots |
 
 ### Databases and backups
@@ -242,7 +272,7 @@ Every top-level command, grouped as in the reference. Aliases run the same comma
 | [`repo`](/cli/pipelines-and-registry#repo) | `repos`, `repository` | Git repositories for pipelines |
 | [`run`](/cli/pipelines-and-registry#run) | | Pipeline runs: list, watch, logs, cancel, rerun |
 | [`workflow`](/cli/pipelines-and-registry#workflow) | `workflows`, `wf` | Dispatch, run locally or lint a workflow |
-| [`secret`](/cli/pipelines-and-registry#secret) | `secrets` | Pipeline secrets |
+| [`secret`](/cli/pipelines-and-registry#secret) | `secrets` | Pipeline secrets; with `--project` or `--org`, app secrets |
 | [`var`](/cli/pipelines-and-registry#var) | `vars` | Pipeline variables |
 | [`runners`](/cli/pipelines-and-registry#runners) | | Clean up stale runner registrations |
 | [`registry`](/cli/pipelines-and-registry#registry) | `images` | The platform registry, registry logins and image deploys |

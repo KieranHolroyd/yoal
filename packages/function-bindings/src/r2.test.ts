@@ -65,7 +65,7 @@ class FakeS3 {
 	fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
 		const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
 		const method = (init.method ?? 'GET').toUpperCase();
-		const headers = new Headers(init.headers as HeadersInit);
+		const headers = new Headers(init.headers as ConstructorParameters<typeof Headers>[0]);
 		const body = init.body === undefined || init.body === null ? undefined : Buffer.from(init.body as Uint8Array);
 		this.requests.push({ method, url, headers, body });
 
@@ -217,7 +217,7 @@ class FakeS3 {
 	private deleteObjects(body: Buffer | undefined): Response {
 		const xml = body?.toString('utf8') ?? '';
 		for (const match of xml.matchAll(/<Key>([\s\S]*?)<\/Key>/g)) {
-			const key = match[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+			const key = match[1]!.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 			this.objects.delete(key);
 		}
 		return new Response('<DeleteResult></DeleteResult>', { headers: { 'content-type': 'application/xml' } });
@@ -296,7 +296,7 @@ function verifySignature(request: RecordedRequest): { signedHeaders: string[]; r
 		authorization,
 	);
 	expect(match).not.toBeNull();
-	const [, credential, dateStamp, region, signedHeaders, signature] = match!;
+	const [, credential, dateStamp, region, signedHeaders, signature] = match as unknown as [string, string, string, string, string, string];
 	const names = signedHeaders.split(';');
 	expect(names).toContain('host');
 	expect(names).toContain('x-amz-content-sha256');

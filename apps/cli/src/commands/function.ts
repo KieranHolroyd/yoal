@@ -21,10 +21,12 @@ import { authenticatedClient } from './common.ts';
 const usage = `Usage: yoal function <command> [options]
 
 Commands:
+  init <name>                  Start a function project: wrangler.jsonc, a typed Worker, env types
+  types                        Regenerate yoal-env.d.ts (typed env) from wrangler.jsonc
   invoke <project> [path]      Send one test request to the function (default GET /)
   cron <project> <cron>        Run the scheduled() handler now for one of its crons
 
-Both run on the function's node and go straight to its host, bypassing domains, Caddy and
+invoke and cron run on the function's node and go straight to its host, bypassing domains, Caddy and
 access rules. An idle-stopped function starts for the request (shown as "cold start").
 
 Invoke options:
@@ -40,10 +42,11 @@ Options:
   -h, --help                   Show this help
 
 The response body goes to stdout and a summary line (status, time, cold start) to stderr.
-Both commands exit 1 when the function answers with an error: a non-2xx status for invoke,
+invoke and cron exit 1 when the function answers with an error: a non-2xx status for invoke,
 status 400 or more or a thrown error for cron.
 
 Examples:
+  yoal function init api --binding kv,d1     # see \`yoal function init --help\`
   yoal function invoke api /health
   yoal fn invoke api /users -X POST -H 'content-type: application/json' -d '{"name":"Ada"}'
   yoal fn cron api '*/5 * * * *'`;
@@ -67,6 +70,9 @@ const subcommands: Record<string, (argv: string[]) => Promise<void>> = {
 	request: invokeFunction,
 	cron: runCron,
 	scheduled: runCron,
+	init: (argv) => import('./function-init.ts').then((m) => m.initFunction(argv)),
+	new: (argv) => import('./function-init.ts').then((m) => m.initFunction(argv)),
+	types: (argv) => import('./function-init.ts').then((m) => m.functionTypes(argv)),
 };
 
 export async function functionCommand(argv: string[]): Promise<void> {

@@ -4,6 +4,7 @@ import { environmentDetails, environmentTable, type EnvironmentView } from '../e
 import { printJson } from '../output.ts';
 import { authenticatedClient } from './common.ts';
 import { confirmOrRefuse } from './run-operation.ts';
+import { secretFlag } from '../secret-input.ts';
 
 /**
  * Named project environments (D13). Each has its own host and deployment pointer; production is
@@ -25,7 +26,8 @@ Options:
       --name <name>                    New display name (update)
       --slug <slug>                    Explicit slug (create; default: from the name)
       --access <mode>                  public, password, platform or access
-      --password <value>               Password for password mode
+      --password-stdin                 Read the password for password mode from stdin
+      --password <value>               Same, from an argument (lands in shell history)
       --policy <id>                    Yoal Access policy for access mode (none clears it)
   -y, --yes                            Don't ask before removing
       --json                           JSON output
@@ -34,7 +36,7 @@ Options:
 Examples:
   yoal environments list shop
   yoal environments create shop staging
-  yoal environments create shop preview --access password --password 'correct horse'
+  echo "$PREVIEW_PASSWORD" | yoal environments create shop preview --access password --password-stdin
   yoal environments update shop staging --access platform
   yoal environments promote shop staging dpl_abc123
   yoal environments remove shop staging --yes`;
@@ -50,6 +52,7 @@ const createFlags: FlagSpec = {
 	slug: { type: 'string' },
 	access: { type: 'string' },
 	password: { type: 'string' },
+	'password-stdin': { type: 'boolean' },
 	policy: { type: 'string' },
 };
 
@@ -128,13 +131,14 @@ async function createEnvironment(argv: string[]): Promise<void> {
 	rejectExtraPositionals(args, 2, 'Usage: yoal environments create <project> <name>');
 	const project = projectOf(args);
 	const name = requirePositional(args, 1, 'environment name');
-	const client = await authenticatedClient();
 	const access = accessFlag(args);
+	const password = await secretFlag(args, 'password', 'Password');
+	const client = await authenticatedClient();
 	const { environment, raw } = await client.createEnvironment(project, {
 		name,
 		...(args.string('slug') ? { slug: args.string('slug')! } : {}),
 		...(access ? { access } : {}),
-		...(args.string('password') ? { password: args.string('password')! } : {}),
+		...(password ? { password } : {}),
 		...(args.string('policy') ? { policyId: args.string('policy')! } : {}),
 	});
 	if (args.boolean('json')) {
@@ -159,13 +163,14 @@ async function updateEnvironment(argv: string[]): Promise<void> {
 	if (args.string('name')) input.name = args.string('name')!;
 	const access = accessFlag(args);
 	if (access) input.access = access;
-	if (args.string('password')) input.password = args.string('password')!;
+	const password = await secretFlag(args, 'password', 'Password');
+	if (password) input.password = password;
 	if (args.has('policy')) {
 		const policy = args.string('policy') ?? '';
 		input.policyId = policy === '' || policy === 'none' ? null : policy;
 	}
 	if (Object.keys(input).length === 0)
-		throw new UsageError('Nothing to change. Pass --name, --access, --password or --policy.');
+		throw new UsageError('Nothing to change. Pass --name, --access, --password-stdin or --policy.');
 	const client = await authenticatedClient();
 	const { environment, raw } = await client.updateEnvironment(project, env, input);
 	if (args.boolean('json')) {

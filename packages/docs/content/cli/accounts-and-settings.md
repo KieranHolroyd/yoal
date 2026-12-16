@@ -10,26 +10,27 @@ Arguments in angle brackets are required and arguments in square brackets are op
 ## login
 
 ```sh
-yoal login [--url <platform>] [--token <key>] [--web] [--no-browser] [--json]
+yoal login [--url <platform>] [--token-stdin | --token <key>] [--web] [--no-browser] [--json]
 ```
 
-Signs the selected profile in to a control plane and stores an API key in it. By default the CLI opens the dashboard so you can approve it in the browser; with `--token` it stores a key you created yourself. Accounts, two-factor sign-in and key management are covered in [sign-in and 2FA](/accounts/sign-in-and-2fa) and [API keys and tokens](/accounts/api-keys-and-tokens).
+Signs the selected profile in to a control plane and stores an API key in it. By default the CLI opens the dashboard so you can approve it in the browser; with `--token-stdin` it stores a key you created yourself. Accounts, two-factor sign-in and key management are covered in [sign-in and 2FA](/accounts/sign-in-and-2fa) and [API keys and tokens](/accounts/api-keys-and-tokens).
 
 | Flag | Description |
 | --- | --- |
 | `-u`, `--url <platform>` | Control-plane URL. Without it, the CLI uses `YOAL_URL`, then the profile's saved URL, then asks `Platform URL:`. A URL without a scheme gets `https://`, or `http://` for `localhost` and `127.0.0.1`. |
-| `-t`, `--token <key>` | Store this API key instead of signing in with the browser. The CLI checks the key with the server before saving it. |
+| `--token-stdin` | Read an API key from stdin and store it instead of signing in with the browser. The whole of stdin is the key, with one trailing newline removed. At a terminal the CLI asks for it with hidden input. The CLI checks the key with the server before saving it. |
+| `-t`, `--token <key>` | The same, with the key as an argument. The key ends up in your shell history and in the process list, so prefer `--token-stdin`. At a terminal the CLI prints a warning to stderr. |
 | `--web` | Use browser sign-in even when `YOAL_TOKEN` is set. |
 | `--no-browser` | Use browser sign-in, but print the approval URL instead of opening a browser. Useful over SSH. |
 | `--json` | Print the result as JSON. |
 
-`--web` and `--no-browser` cannot be combined with `--token`. The command takes no positional arguments.
+`--web` and `--no-browser` cannot be combined with `--token` or `--token-stdin`, and `--token` cannot be combined with `--token-stdin`. Because stdin carries the key, `--token-stdin` needs the URL from `--url`, `YOAL_URL` or the profile when stdin is not a terminal. The command takes no positional arguments.
 
 Which profile is written follows the usual order: `--profile`, then `YOAL_PROFILE`, then the active profile, then the only profile, and on a fresh machine a profile named `default`. A profile named with `--profile` that does not exist yet is created. If no profile is active, the one you log in to becomes active. With several profiles and none active, `login` stops and asks you to choose one. See [profiles](#profile).
 
 How the key is chosen:
 
-1. `--token <key>` if given.
+1. `--token-stdin` or `--token <key>` if given.
 2. Otherwise `YOAL_TOKEN`, unless `--web` or `--no-browser` is set. This lets CI store a key without a browser.
 3. Otherwise browser sign-in.
 
@@ -44,7 +45,7 @@ With `--json` the output is an object with `url`, `platform`, `profile`, `conten
 ```sh
 yoal login --url https://control.example.com
 yoal login --profile staging --url https://staging.example.com --no-browser
-yoal login --url https://control.example.com --token yoal_... --json
+echo "$YOAL_KEY" | yoal login --url https://control.example.com --token-stdin --json
 ```
 
 ## logout

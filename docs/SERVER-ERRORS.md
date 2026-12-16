@@ -22,7 +22,8 @@ Every request runs inside an `AsyncLocalStorage` context, so code without the `e
 recorded an exception is marked so its 500 is not recorded again as a bare response.
 
 The error page shows `Reference err_…` for an unexpected error, and a REST 500 carries
-`errorId`, so a user can quote the issue to an admin.
+`errorId`, so a user can quote the issue to an admin. The CLI prints it as `Reference: err_…`
+on a 5xx, next to `Request ID: req_…`, and includes both in `--json` errors (D331).
 
 ## 2. Grouping
 

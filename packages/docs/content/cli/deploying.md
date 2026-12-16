@@ -328,13 +328,14 @@ Adds a named environment. `name` is the display name, up to 60 characters. The s
 | --- | --- |
 | `--slug <slug>` | Explicit slug for the environment's host. |
 | `--access <mode>` | `public`, `password`, `platform` or `access`. Defaults to the project's preview access mode. |
-| `--password <value>` | Password for `password` mode, at least 8 characters. Required for `password` unless the environment inherits password-protected previews, in which case it copies their password. |
+| `--password-stdin` | Read the password for `password` mode from stdin (one trailing newline is removed; at a terminal it is asked for with hidden input). At least 8 characters. Required for `password` unless the environment inherits password-protected previews, in which case it copies their password. |
+| `--password <value>` | The same, as an argument. It ends up in your shell history, so prefer `--password-stdin`; at a terminal the CLI prints a warning to stderr. Cannot be combined with `--password-stdin`. |
 | `--policy <id>` | Yoal Access policy for `access` mode. Required for `access` unless the project's previews already use a policy. |
 | `--json` | Print the API response as JSON. |
 
 ```sh
 yoal environments create shop staging
-yoal environments create shop "QA preview" --slug qa --access password --password 'correct horse'
+echo "$QA_PASSWORD" | yoal environments create shop "QA preview" --slug qa --access password --password-stdin
 ```
 
 ### environments update
@@ -343,13 +344,14 @@ yoal environments create shop "QA preview" --slug qa --access password --passwor
 yoal environments update <project> <env> [options]
 ```
 
-Renames an environment or changes its access. `env` is the environment's slug. At least one of `--name`, `--access`, `--password` or `--policy` is required. The production environment cannot be changed here. Needs `project:update`.
+Renames an environment or changes its access. `env` is the environment's slug. At least one of `--name`, `--access`, `--password-stdin` (or `--password`) or `--policy` is required. The production environment cannot be changed here. Needs `project:update`.
 
 | Flag | Description |
 | --- | --- |
 | `--name <name>` | New display name. The slug and host do not change. |
 | `--access <mode>` | `public`, `password`, `platform` or `access`. |
-| `--password <value>` | New password, at least 8 characters. Required when switching to `password` mode from another mode. |
+| `--password-stdin` | Read a new password from stdin, at least 8 characters. Required when switching to `password` mode from another mode. |
+| `--password <value>` | The same, as an argument (lands in shell history; warned at a terminal). |
 | `--policy <id>` | Yoal Access policy for `access` mode. `none` (or an empty value) clears it. |
 | `--json` | Print the API response as JSON. |
 
