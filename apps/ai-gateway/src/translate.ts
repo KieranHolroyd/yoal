@@ -57,7 +57,16 @@ export function meterOpenAiSseStream(
 	return new ReadableStream<Uint8Array>({
 		async pull(controller) {
 			while (true) {
-				const { value, done } = await reader.read();
+				let value: Uint8Array | undefined;
+				let done: boolean;
+				try {
+					({ value, done } = await reader.read());
+				} catch (err) {
+					// Upstream reset mid-stream: still settle the caller's reservation and in-flight counters.
+					finish();
+					controller.error(err);
+					return;
+				}
 				if (done) {
 					if (buffer.length > 0) {
 						controller.enqueue(encoder.encode(buffer));
