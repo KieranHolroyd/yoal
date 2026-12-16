@@ -419,6 +419,25 @@ export class StatusPageService {
 		return rows.map((row) => this.#view(principal, row));
 	}
 
+	/**
+	 * What a component can show: the org's uptime rules and its projects (not the status pages'
+	 * own projects). Projects the caller cannot read are left out.
+	 */
+	sources(principal: Principal): { uptime: Array<{ id: string; name: string }>; projects: Array<{ id: string; slug: string; name: string }> } {
+		this.#requireRead(principal);
+		const uptime = this.ctx.sqlite
+			.query<{ id: string; name: string }, [string]>(`SELECT id, name FROM alert_rules WHERE org_id = ? AND json_extract(spec_json, '$.kind') = 'uptime' ORDER BY name COLLATE NOCASE`)
+			.all(principal.orgId);
+		const projects = this.ctx.sqlite
+			.query<{ id: string; slug: string; name: string }, [string]>(
+				`SELECT p.id, p.slug, p.name FROM projects p WHERE p.org_id = ? AND p.deleted_at IS NULL
+				AND NOT EXISTS (SELECT 1 FROM status_pages s WHERE s.project_id = p.id) ORDER BY p.name COLLATE NOCASE`,
+			)
+			.all(principal.orgId)
+			.filter((project) => this.ctx.iam.can(principal, 'project:read', { type: 'project', id: project.id }));
+		return { uptime, projects };
+	}
+
 	get(principal: Principal, ref: string): StatusPageView {
 		this.#requireRead(principal);
 		return this.#view(principal, this.#row(principal, ref));

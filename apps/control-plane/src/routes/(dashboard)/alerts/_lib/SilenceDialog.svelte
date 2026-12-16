@@ -108,7 +108,10 @@
 				error: null
 			};
 		} catch (error) {
-			return { starts: [], error: error instanceof Error ? error.message : 'Not a valid schedule.' };
+			return {
+				starts: [],
+				error: error instanceof Error ? error.message : 'Not a valid schedule.'
+			};
 		}
 	});
 
@@ -289,34 +292,34 @@
 						{/if}
 					</fieldset>
 				{:else}
-				<fieldset class="space-y-1.5">
-					<legend class="text-sm font-medium">Duration</legend>
-					<div class="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Duration">
-						{#each DURATION_OPTIONS as option (option.value)}
-							<button
-								type="button"
-								role="radio"
-								aria-checked={duration === option.value}
-								class="rounded-full border px-3 py-1 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none {duration ===
-								option.value
-									? 'border-brand/50 bg-brand/10 text-foreground'
-									: 'text-muted-foreground hover:bg-muted'}"
-								onclick={() => (duration = option.value)}
-							>
-								{option.label}
-							</button>
-						{/each}
-					</div>
-					{#if duration === 'custom'}
-						<label class="mt-2 block space-y-1">
-							<span class="text-xs text-muted-foreground">Ends at (your local time)</span>
-							<Input type="datetime-local" bind:value={endsAt} class="w-auto" required />
-						</label>
-					{/if}
-					{#if until}
-						<p class="text-xs text-muted-foreground">Until {formatDateTime(until)}</p>
-					{/if}
-				</fieldset>
+					<fieldset class="space-y-1.5">
+						<legend class="text-sm font-medium">Duration</legend>
+						<div class="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Duration">
+							{#each DURATION_OPTIONS as option (option.value)}
+								<button
+									type="button"
+									role="radio"
+									aria-checked={duration === option.value}
+									class="rounded-full border px-3 py-1 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none {duration ===
+									option.value
+										? 'border-brand/50 bg-brand/10 text-foreground'
+										: 'text-muted-foreground hover:bg-muted'}"
+									onclick={() => (duration = option.value)}
+								>
+									{option.label}
+								</button>
+							{/each}
+						</div>
+						{#if duration === 'custom'}
+							<label class="mt-2 block space-y-1">
+								<span class="text-xs text-muted-foreground">Ends at (your local time)</span>
+								<Input type="datetime-local" bind:value={endsAt} class="w-auto" required />
+							</label>
+						{/if}
+						{#if until}
+							<p class="text-xs text-muted-foreground">Until {formatDateTime(until)}</p>
+						{/if}
+					</fieldset>
 				{/if}
 
 				<label class="block space-y-1.5">

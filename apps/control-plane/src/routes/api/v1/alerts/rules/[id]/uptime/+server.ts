@@ -8,6 +8,10 @@ export const GET: RequestHandler = (event) =>
 	route(() => {
 		const hours = Number(event.url.searchParams.get('hours') ?? 24);
 		return {
-			report: core.alerts.uptimeReport(requirePrincipal(event), event.params.id, Number.isFinite(hours) ? hours : 24)
+			report: core.alerts.uptimeReport(
+				requirePrincipal(event),
+				event.params.id,
+				Number.isFinite(hours) ? hours : 24
+			)
 		};
 	});

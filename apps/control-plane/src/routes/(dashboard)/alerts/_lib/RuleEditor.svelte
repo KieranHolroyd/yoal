@@ -620,58 +620,58 @@
 
 					{#if uptimeKind}
 						<p class="border-t pt-4 text-sm text-muted-foreground">
-							Alerts when a location’s check fails: a wrong status, a missing body text, a timeout or a
-							connection error. Use “Pending for” to wait for consecutive failures.
+							Alerts when a location’s check fails: a wrong status, a missing body text, a timeout
+							or a connection error. Use “Pending for” to wait for consecutive failures.
 						</p>
 					{:else}
-					<fieldset class="space-y-2 border-t pt-4">
-						<legend class="sr-only">Condition</legend>
-						<div class="flex flex-wrap items-center gap-2 text-sm">
-							<span
-								>{spec.kind === 'log_pattern_new'
-									? 'Alert when a new pattern’s line count'
-									: spec.kind === 'log_count'
-										? 'Alert when the line count'
-										: 'Alert when the value'}</span
-							>
-							<NativeSelect.Root bind:value={spec.condition.op} aria-label="Operator">
-								{#each alertOperators as op (op)}
-									<NativeSelect.Option value={op}
-										>{OPERATOR_TEXT[op]} ({alertOperatorSymbols[op]})</NativeSelect.Option
-									>
-								{/each}
-							</NativeSelect.Root>
-							<span class="inline-flex items-center gap-1.5">
-								<Input
-									type="number"
-									step="any"
-									inputmode="decimal"
-									class="h-8 w-28 tabular-nums"
-									aria-label="Threshold{scale.suffix ? ` in ${scale.suffix}` : ''}"
-									aria-invalid={errorFor('condition') ? true : undefined}
-									bind:value={() => thresholdText, (next) => (thresholdText = String(next ?? ''))}
-								/>
-								{#if scale.suffix}<span class="text-sm text-muted-foreground">{scale.suffix}</span
-									>{/if}
-							</span>
-						</div>
-						{#if errorFor('condition')}
-							<p class="text-xs text-destructive">{errorFor('condition')}</p>
-						{:else if unit === 'percentunit'}
-							<p class="text-xs text-muted-foreground">
-								Enter a percentage: 5 means 5% of requests.
-							</p>
-						{/if}
-					</fieldset>
+						<fieldset class="space-y-2 border-t pt-4">
+							<legend class="sr-only">Condition</legend>
+							<div class="flex flex-wrap items-center gap-2 text-sm">
+								<span
+									>{spec.kind === 'log_pattern_new'
+										? 'Alert when a new pattern’s line count'
+										: spec.kind === 'log_count'
+											? 'Alert when the line count'
+											: 'Alert when the value'}</span
+								>
+								<NativeSelect.Root bind:value={spec.condition.op} aria-label="Operator">
+									{#each alertOperators as op (op)}
+										<NativeSelect.Option value={op}
+											>{OPERATOR_TEXT[op]} ({alertOperatorSymbols[op]})</NativeSelect.Option
+										>
+									{/each}
+								</NativeSelect.Root>
+								<span class="inline-flex items-center gap-1.5">
+									<Input
+										type="number"
+										step="any"
+										inputmode="decimal"
+										class="h-8 w-28 tabular-nums"
+										aria-label="Threshold{scale.suffix ? ` in ${scale.suffix}` : ''}"
+										aria-invalid={errorFor('condition') ? true : undefined}
+										bind:value={() => thresholdText, (next) => (thresholdText = String(next ?? ''))}
+									/>
+									{#if scale.suffix}<span class="text-sm text-muted-foreground">{scale.suffix}</span
+										>{/if}
+								</span>
+							</div>
+							{#if errorFor('condition')}
+								<p class="text-xs text-destructive">{errorFor('condition')}</p>
+							{:else if unit === 'percentunit'}
+								<p class="text-xs text-muted-foreground">
+									Enter a percentage: 5 means 5% of requests.
+								</p>
+							{/if}
+						</fieldset>
 
-					<DurationField
-						id="rule-window"
-						label="Over the last"
-						bind:value={spec.windowSeconds}
-						units={['min', 'hours']}
-						help="The window the query reads each time, e.g. “error rate over the last 5 minutes”."
-						error={errorFor('windowSeconds')}
-					/>
+						<DurationField
+							id="rule-window"
+							label="Over the last"
+							bind:value={spec.windowSeconds}
+							units={['min', 'hours']}
+							help="The window the query reads each time, e.g. “error rate over the last 5 minutes”."
+							error={errorFor('windowSeconds')}
+						/>
 					{/if}
 				</Card.Content>
 			</Card.Root>

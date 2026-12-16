@@ -55,6 +55,7 @@
 	import ProjectMark from '../../_lib/ProjectMark.svelte';
 	import RowMenu from '../../_lib/RowMenu.svelte';
 	import TrafficDashboard from '../../_lib/TrafficDashboard.svelte';
+	import RecommendedAlerts from '../../alerts/_lib/RecommendedAlerts.svelte';
 	import BuildsPanel from './_components/BuildsPanel.svelte';
 	import ContainerFiles from './_components/ContainerFiles.svelte';
 	import ContainerPanel from './_components/ContainerPanel.svelte';
@@ -499,6 +500,11 @@
 			{/if}
 		</Card.Content>
 	</Card.Root>
+
+	{#if data.project.productionDeploymentId}
+		<!-- Offered once the project is live; renders nothing without an offer (D421). -->
+		<RecommendedAlerts project={data.project.id} />
+	{/if}
 
 	<div class="min-w-0">
 		{#if (tab === 'container' || tab === 'shell' || tab === 'files') && data.project.runtime !== 'container'}

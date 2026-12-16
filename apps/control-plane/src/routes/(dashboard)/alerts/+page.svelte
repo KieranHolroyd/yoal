@@ -1,8 +1,9 @@
 <script lang="ts">
 	/**
 	 * Metric alerts (docs/ALERTS.md, D108): what is firing now, the org's rules, silences and the
-	 * history timeline. Platform admins also get the built-in platform alerts and the notification
-	 * channels. The tab lives in `?tab=` so links (and notifications) can open one directly.
+	 * history timeline, the org's own channels (D422) and status pages (D425), and recommended alerts
+	 * for newly live projects (D421). Platform admins also get the built-in platform alerts and the
+	 * platform's notification channels. The tab lives in `?tab=` so links (and notifications) can open one directly.
 	 */
 	import {
 		alertRuleTemplates,
@@ -38,6 +39,9 @@
 	import AlertsNotices from './_lib/AlertsNotices.svelte';
 	import { getOverview, keys, listRules } from './_lib/api.js';
 	import Channels from './_lib/Channels.svelte';
+	import OrgChannels from './_lib/OrgChannels.svelte';
+	import RecommendedAlerts from './_lib/RecommendedAlerts.svelte';
+	import StatusPages from './_lib/StatusPages.svelte';
 	import HistoryTimeline from './_lib/HistoryTimeline.svelte';
 	import InstancesTable from './_lib/InstancesTable.svelte';
 	import { ruleActions } from './_lib/rule-actions.js';
@@ -363,8 +367,12 @@
 	<AlertsNotices
 		overview={shown === 'channels' ? undefined : overview}
 		{schema}
-		onchannels={platformAdmin ? () => setTab('channels') : undefined}
+		onchannels={canEdit || platformAdmin ? () => setTab('channels') : undefined}
 	/>
+
+	{#if (shown === 'active' || shown === 'rules') && canEdit}
+		<RecommendedAlerts />
+	{/if}
 
 	{#if overview}
 		<dl class="grid grid-cols-2 gap-3 sm:grid-cols-4" aria-label="Alert counts">
@@ -486,14 +494,26 @@
 			<HistoryTimeline {platformAdmin} />
 		</div>{/if}
 
-	{#if platformAdmin}
-		{#if shown === 'system'}<div class="contents">
-				<SystemAlerts />
-			</div>{/if}
-		{#if shown === 'channels'}<div class="contents">
-				<Channels />
-			</div>{/if}
-	{/if}
+	{#if shown === 'channels'}<div class="space-y-6">
+			<OrgChannels />
+			{#if platformAdmin}
+				<div class="space-y-3">
+					<h2 class="text-sm font-medium text-muted-foreground">
+						Platform channels: used by system alerts, and by any organisation with no channel of its
+						own.
+					</h2>
+					<Channels />
+				</div>
+			{/if}
+		</div>{/if}
+
+	{#if shown === 'status'}<div class="contents">
+			<StatusPages />
+		</div>{/if}
+
+	{#if platformAdmin && shown === 'system'}<div class="contents">
+			<SystemAlerts />
+		</div>{/if}
 </div>
 
 <SilenceDialog bind:open={silenceOpen} {rules} preset={silencePreset} />

@@ -21,7 +21,7 @@
 	}: {
 		overview: AlertsOverview | undefined;
 		schema: ObservabilitySchema | undefined;
-		/** Platform admins: open the Channels tab, where channels are set up and tested. */
+		/** Org editors and platform admins: open the Channels tab, where channels are set up and tested. */
 		onchannels?: () => void;
 	} = $props();
 
@@ -39,8 +39,8 @@
 			<p class="min-w-0 flex-1 text-sm">
 				Metric alerts read the optional telemetry store (ClickHouse), which is not installed.
 				<span class="text-muted-foreground"
-					>Metric rules can be written now and start evaluating once it is. Log count rules
-					already evaluate over the recent log tail; new-pattern rules need ClickHouse.</span
+					>Metric rules can be written now and start evaluating once it is. Log count rules already
+					evaluate over the recent log tail; new-pattern rules need ClickHouse.</span
 				>
 			</p>
 			{#if owner}
@@ -56,8 +56,8 @@
 	{:else}
 		<Notice tone="warning" title="The telemetry store is not answering">
 			{overview.telemetryError ?? 'ClickHouse is unavailable on this control plane.'}
-			Metric rules keep their last state until it is back: none of them fires or resolves in the
-			meantime. Log count rules keep evaluating over the recent log tail.
+			Metric rules keep their last state until it is back: none of them fires or resolves in the meantime.
+			Log count rules keep evaluating over the recent log tail.
 		</Notice>
 	{/if}
 {/if}
@@ -79,7 +79,9 @@
 		{#if onchannels}
 			<Button variant="outline" size="sm" onclick={onchannels}>Set up channels</Button>
 		{:else}
-			<span class="text-sm text-muted-foreground">A platform admin can set up channels.</span>
+			<span class="text-sm text-muted-foreground"
+				>An organisation owner or admin can add channels.</span
+			>
 		{/if}
 	</div>
 {/if}

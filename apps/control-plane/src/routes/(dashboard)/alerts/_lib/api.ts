@@ -268,10 +268,10 @@ export async function testOrgChannel(channelId: string): Promise<Record<string, 
 // --- uptime checks (D423) ------------------------------------------------------------------------
 
 export async function listUptimeLocations(signal?: AbortSignal): Promise<UptimeLocationOption[]> {
-	const body = await request<{ locations: UptimeLocationOption[] }>(
-		`${BASE}/uptime/locations`,
-		{ signal, fallback: 'Could not load probe locations' }
-	);
+	const body = await request<{ locations: UptimeLocationOption[] }>(`${BASE}/uptime/locations`, {
+		signal,
+		fallback: 'Could not load probe locations'
+	});
 	return body.locations;
 }
 
@@ -319,12 +319,15 @@ export async function answerRecommendation(
 
 // --- status pages (D425) -------------------------------------------------------------------------
 
-export async function listStatusPages(signal?: AbortSignal): Promise<StatusPageView[]> {
-	const body = await request<{ pages: StatusPageView[] }>(`${BASE}/status-pages`, {
-		signal,
-		fallback: 'Could not load status pages'
-	});
-	return body.pages;
+export interface StatusPageSources {
+	uptime: Array<{ id: string; name: string }>;
+	projects: Array<{ id: string; slug: string; name: string }>;
+}
+
+export function listStatusPages(
+	signal?: AbortSignal
+): Promise<{ pages: StatusPageView[]; sources: StatusPageSources }> {
+	return request(`${BASE}/status-pages`, { signal, fallback: 'Could not load status pages' });
 }
 
 export async function createStatusPage(input: StatusPageCreateInput): Promise<StatusPageView> {

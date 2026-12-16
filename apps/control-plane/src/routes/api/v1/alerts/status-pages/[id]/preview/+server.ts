@@ -10,7 +10,8 @@ export const GET: RequestHandler = (event) =>
 			new Response(core.alerts.statusPages.preview(requirePrincipal(event), event.params.id), {
 				headers: {
 					'content-type': 'text/html; charset=utf-8',
-					'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'",
+					'content-security-policy':
+						"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'",
 					'cache-control': 'no-store'
 				}
 			})
