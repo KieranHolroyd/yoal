@@ -60,13 +60,19 @@ export const cronSchema = z
 	.refine((value) => value.split(/\s+/).length === 5, 'Use a five-field cron expression (minute hour day month weekday).')
 	.refine((value) => /^[\d*,\-/ ]+$/.test(value), 'Cron fields may only contain digits, *, ,, - and /.');
 
+/**
+ * A patch over the stored policy: only the fields given change. No field has a default, because
+ * Zod still applies defaults under `.partial()`, which used to reset the schedule and `enabled`
+ * whenever a caller changed only the retention. A new database starts with the column defaults
+ * (every day at 03:00 UTC, kept 7 days, a restore check every 7 days).
+ */
 export const databaseBackupPolicySchema = z
 	.object({
-		enabled: z.boolean().default(true),
-		/** Default: every day at 03:00 UTC. */
-		schedule: cronSchema.default('0 3 * * *'),
-		/** Backups older than this are deleted; the newest backup is never pruned. */
-		retentionDays: z.number().int().min(1).max(365).default(7),
+		enabled: z.boolean(),
+		/** Cron in UTC; a new database starts at `0 3 * * *` (every day at 03:00). */
+		schedule: cronSchema,
+		/** Backups older than this are deleted; the newest backup is never pruned. New databases keep 7. */
+		retentionDays: z.number().int().min(1).max(365),
 		/**
 		 * Where this database's dumps go (D255): a backup target id or name, or null to follow the
 		 * org's database default again. Existing backups stay where they were written.

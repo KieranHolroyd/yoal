@@ -154,4 +154,15 @@ describe('scheduled verification end to end (D414)', () => {
 		core.backupVerify.verifyNow(owner, 'orders');
 		expect(core.backupVerify.tick().started).toBe(0);
 	});
+
+	test('a policy patch changes only the fields it names', () => {
+		core.databases.setBackupPolicy(owner, 'orders', { enabled: false, schedule: '30 1 * * 1', retentionDays: 14 });
+		core.databases.setBackupPolicy(owner, 'orders', { retentionDays: 30 });
+		const after = row(core.databases.get(owner, 'orders').id);
+		expect(after.backup_enabled).toBe(0);
+		expect(after.backup_schedule).toBe('30 1 * * 1');
+		expect(after.backup_retention_days).toBe(30);
+		expect(after.verify_interval_days).toBe(0);
+		expect(() => core.databases.setBackupPolicy(owner, 'orders', {})).toThrow('Nothing to update.');
+	});
 });
