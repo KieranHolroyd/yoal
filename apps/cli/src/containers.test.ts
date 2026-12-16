@@ -1,8 +1,29 @@
 import { describe, expect, test } from 'bun:test';
 import {
+	ContainerConsoleClient,
 	inspectReport,
 	type ContainerInspect,
 } from './containers.ts';
+import type { ApiClient } from './api.ts';
+
+describe('download', () => {
+	const clientWith = (headers: Record<string, string>) =>
+		({
+			raw: async () => new Response('bytes', { headers }),
+		}) as unknown as ApiClient;
+
+	test('size is null when the response has no Content-Length', async () => {
+		const result = await new ContainerConsoleClient(clientWith({}), 'proj').download('/data/db');
+		expect(result.size).toBeNull();
+		await result.body.cancel();
+	});
+
+	test('size is the Content-Length when the node sent one', async () => {
+		const result = await new ContainerConsoleClient(clientWith({ 'content-length': '5' }), 'proj').download('/data/db');
+		expect(result.size).toBe(5);
+		await result.body.cancel();
+	});
+});
 
 describe('output', () => {
 	test('inspectReport keeps env values out and lists processes', () => {

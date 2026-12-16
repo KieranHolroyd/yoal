@@ -164,7 +164,8 @@ export class ContainerConsoleClient {
 			headers: { accept: 'application/octet-stream' },
 		});
 		if (!response.body) throw new CliError('The download had no body.', { code: 'protocol' });
-		const size = Number(response.headers.get('content-length'));
+		const header = response.headers.get('content-length');
+		const size = header === null ? NaN : Number(header);
 		return { body: response.body, size: Number.isFinite(size) ? size : null };
 	}
 
