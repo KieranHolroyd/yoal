@@ -9,6 +9,7 @@ import {
 	summariseIssues,
 } from '@yoal/contracts';
 import { ZodError } from 'zod';
+import { forbiddenExtras } from './forbidden';
 import { currentRequestId, reportRequestError } from './server-errors';
 
 export function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -80,13 +81,18 @@ export function errorResponse(error: unknown): Response {
 		return apiError(403, 'step_up_required', `Verify again to use ${stepUp.permission}.`, {
 			permission: stepUp.permission,
 			level: stepUp.level,
+			...forbiddenExtras(error),
 		});
-	if (error instanceof ForbiddenError) return apiError(403, 'forbidden', error.message, { permission: error.permission });
+	if (error instanceof ForbiddenError)
+		return apiError(403, 'forbidden', error.message, { permission: error.permission, ...forbiddenExtras(error) });
 	// `@yoal/contracts`' requirePermission throws its own ForbiddenError, which is not a CoreError.
 	// Match it by name + permission so a missing permission is a 403 rather than a 500.
 	const contractForbidden = forbiddenFromContracts(error);
 	if (contractForbidden)
-		return apiError(403, 'forbidden', contractForbidden.message, { permission: contractForbidden.permission });
+		return apiError(403, 'forbidden', contractForbidden.message, {
+			permission: contractForbidden.permission,
+			...forbiddenExtras(error),
+		});
 	if (error instanceof InvalidCursorError) return apiError(400, 'invalid_cursor', error.message);
 	if (error instanceof CoreError)
 		return apiError(error.status, error.code, error.message, {

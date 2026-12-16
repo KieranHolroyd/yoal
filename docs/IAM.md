@@ -457,6 +457,30 @@ rotatable).
 - `session_max_age` and `idle_timeout` are checked in `hooks.server.ts` against `session.createdAt`
   and a `lastSeenAt` that is written at most once a minute.
 - `ip_allowlist` applies to sessions and user keys. Service-account keys have their own CIDR lists.
+- **Token policy** (migration `0157`, D485–D487), edited in Settings → SSO → Token policy:
+  - `cli_key_scope` (`deployer`, the default, or `role` for the person's whole role) and
+    `cli_key_ttl_days` (0–365, default 90; 0 means no expiry) shape the key `yoal login` mints.
+    Either way the key never exceeds the person's role.
+  - `api_key_daily_limit` (100–10,000,000, default 100,000) becomes the 24-hour rate limit of the
+    org's Better Auth API keys, applied at creation and whenever it changes.
+  - `mcp_grants`: `allow`; `read-only`, which caps every grant to read scopes; or `block`, which
+    refuses new consents while grants made before the change (`mcp_grants_changed_at`) keep working
+    until revoked.
+
+### 8.6 Explaining a 403 (D480)
+
+`ForbiddenError` (core and contracts) carries `details` from `forbiddenDetails` in
+`@yoal/contracts` (`iam/labels.ts`): the permission's label, the built-in roles that grant it, the
+caller's role, a reason and a hint. The API adds them to the 403 body beside `error` and
+`message` ([API.md](./API.md#forbidden-responses)). When the narrowest granting built-in role is
+above the caller's and no guardrail or token restriction is the cause, `requestAccess` suggests a
+JIT request (§9.4: that role, at project scope when the resource is in a project, for 4 hours).
+The dashboard turns it into a **Request access** action on the toast or form error, which files
+the request and notifies the approvers. Step-up refusals carry `verifyAgain`, and the verify
+dialog opens for API calls and form actions alike.
+
+When a member is removed or their role lowered, their sessions in that org end and their step-up
+window is cleared (D484).
 
 ---
 
@@ -647,12 +671,12 @@ in `packages/contracts/src/iam/{catalog,authorize}.ts`, `packages/contracts/src/
 |---|---|---|---|
 | **I0 Foundations** | I1–I5 | Built | the `compat:legacy-role` grant until every member seeds a binding |
 | **I1 Engine at org scope** | I6–I10, I12 | Built | the dashboard binding editor's inline simulation diff |
-| **I2 Resource scopes** | I7 | Built | list filtering on queries that cannot express a scope |
-| **I3 Service accounts** | I13–I14 | Built | Better Auth `apikey` migration (S1, deliberately deferred); an org key-TTL policy |
+| **I2 Resource scopes** | I7 | Built | list filtering on queries that cannot express a scope (secret listing done, D482) |
+| **I3 Service accounts** | I13–I14 | Built | Better Auth `apikey` migration (S1, deliberately deferred); a key-TTL policy for service-account keys (CLI keys have one, D485) |
 | **I4 Token service** | I15–I17 | Built | none |
 | **I5 Workload identity** | I18 | Built | automatic cloud-provider setup; a token revocation list |
 | **I6 Enterprise sign-in** | I19–I21 | Built | the SAML encrypted-key rollover limitation (previous certificate published, previous private key not used for decryption) |
-| **I7 Governance** | I11, I12, I22–I23 | Built | step-up on by default |
+| **I7 Governance** | I11, I12, I22–I23 | Built | an org policy for the step-up window |
 | **I8 Platform IAM** | I24 | Built | a dedicated platform IAM page |
 | **I9 Yoal Access** | I25 | Built | Caddy-side decision caching (S6); an authenticated agent path for machine-token last-used reporting |
 | **I10 User pools** | I26–I29 | Built (in-process engine with import/export and auth hardening; standalone identity process built as a scaffold) | projecting confidential-client secrets, the passkey/social/OTP/account/invite pages and the breach-check switch into the identity process, moving existing pool rows, and per-pool HA |
@@ -698,7 +722,7 @@ What is built now:
   for decryption, which is the remaining rollover limitation.
 - **I7** — guardrail templates and CRUD, JIT access requests, usage rollup, access reviews, and
   step-up: the catalog's `stepUp`/`tokens` fields, the `/api/auth/step-up/*` plugin and the
-  VerifyDialog. Enforcement is off unless `YOAL_STEP_UP=1`.
+  VerifyDialog. Enforcement is on by default (`YOAL_STEP_UP=0` turns it off, D481).
 - **I8** — platform roles at platform scope, D129 as a session condition, platform guardrails,
   seeded admin bindings, user and group bindings at `/api/v1/platform/iam/*`.
 - **I9** — access policies, the `access` protection mode, the agent's `forward_auth` handler, the

@@ -12,9 +12,11 @@ import {
 	permissionsWithRisk,
 	type Permission,
 } from './iam/catalog.ts';
+import { forbiddenDetails, type ForbiddenDetails, type ForbiddenReason } from './iam/labels.ts';
+import type { ResourceRef, ScopeRef } from './iam/authorize.ts';
 
 export { allPermissions, isPermission, statements } from './iam/catalog.ts';
-export { buildPermissionCatalog, permissionsWithRisk } from './iam/catalog.ts';
+export { buildPermissionCatalog, mcpConfirmedWrites, permissionsWithRisk } from './iam/catalog.ts';
 export type { Permission, Resource } from './iam/catalog.ts';
 export type { PermissionMeta, Risk, ScopeType, StepUp, TokenRule } from './iam/catalog.ts';
 
@@ -122,4 +124,18 @@ export function effectivePermissions(
 	const out = new Set<Permission>();
 	for (const scope of granted) if (isPermission(scope) && allowed.has(scope)) out.add(scope);
 	return out;
+}
+
+/**
+ * The actionable details of a refusal (D480): the permission's plain label, the built-in roles
+ * that include it, the caller's role, and a hint (verify again, use the dashboard, or ask for
+ * access). Every 403 surface builds its extra fields from this.
+ */
+export function describeForbidden(input: {
+	permission: string;
+	role?: string;
+	reason?: ForbiddenReason;
+	resource?: ResourceRef | ScopeRef;
+}): ForbiddenDetails {
+	return forbiddenDetails(input, roles);
 }

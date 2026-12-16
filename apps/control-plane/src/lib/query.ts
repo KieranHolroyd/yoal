@@ -1,5 +1,7 @@
 import { browser } from '$app/env';
 import { QueryClient } from '@tanstack/svelte-query';
+import type { RequestAccessSuggestion } from '@yoal/contracts';
+import { requestSuggestionFrom } from '#lib/request-access.js';
 import { askVerify } from '#lib/verify.svelte.js';
 
 /**
@@ -28,7 +30,9 @@ export function createDashboardQueryClient(): QueryClient {
 export class HttpError extends Error {
 	constructor(
 		readonly status: number,
-		message: string
+		message: string,
+		/** A refusal's one-click access request (D480), when the server offered one. */
+		readonly requestAccess?: RequestAccessSuggestion
 	) {
 		super(message);
 		this.name = 'HttpError';
@@ -58,6 +62,7 @@ async function failure(response: Response, fallback: string): Promise<HttpError>
 			error?: unknown;
 			permission?: unknown;
 			level?: unknown;
+			hint?: unknown;
 		};
 		if (body?.error === 'step_up_required' && typeof body.permission === 'string')
 			return new StepUpRequiredHttpError(
@@ -65,6 +70,9 @@ async function failure(response: Response, fallback: string): Promise<HttpError>
 				body.level === 'always' ? 'always' : 'window'
 			);
 		if (typeof body?.message === 'string' && body.message) message = body.message;
+		// A refused permission (D480) says it plainly in `hint`; the message keeps the raw string.
+		if (response.status === 403 && typeof body?.hint === 'string' && body.hint) message = body.hint;
+		return new HttpError(response.status, message, requestSuggestionFrom(body));
 	} catch {
 		// Not JSON; keep the status message.
 	}

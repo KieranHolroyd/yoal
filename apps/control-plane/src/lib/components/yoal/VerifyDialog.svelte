@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
+	import { page } from '$app/state';
+	import { permissionLabel } from '@yoal/contracts';
 	import FingerprintIcon from '@lucide/svelte/icons/fingerprint';
 	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 	import MailIcon from '@lucide/svelte/icons/mail';
@@ -13,11 +15,33 @@
 	import * as Field from '#lib/components/ui/field/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
-	import { settleVerify, verifyState, type VerifyStatus } from '#lib/verify.svelte.js';
+	import { askVerify, settleVerify, verifyState, type VerifyStatus } from '#lib/verify.svelte.js';
 
 	type MethodName = Exclude<VerifyStatus['preferred'], null> | 'backup-code';
 
 	const request = $derived(verifyState.request);
+	// "reveal database passwords and connection URLs", not "database:credentials" (D480).
+	const actionText = $derived(
+		request?.action || request?.permission ? permissionLabel(request?.action ?? request?.permission ?? '') : null,
+	);
+
+	// Plain `use:enhance` forms cannot retry through `runAction`, so a `step_up_required` result
+	// that lands in `page.form` opens the dialog here; the person submits again afterwards (D481).
+	let lastForm: unknown = null;
+	$effect(() => {
+		const form = page.form as
+			| { code?: unknown; permission?: unknown; level?: unknown; stepUpHandled?: unknown }
+			| null
+			| undefined;
+		if (!form || form === lastForm) return;
+		lastForm = form;
+		if (form.code !== 'step_up_required' || form.stepUpHandled) return;
+		void askVerify({
+			...(typeof form.permission === 'string' ? { permission: form.permission } : {}),
+			level: form.level === 'always' ? 'always' : 'window',
+			resubmit: true,
+		});
+	});
 	let status = $state<VerifyStatus | null>(null);
 	let selected = $state<MethodName | null>(null);
 	let loading = $state(false);
@@ -77,7 +101,7 @@
 	}
 
 	function succeed(message: string) {
-		toast.success(message);
+		toast.success(request?.resubmit ? `${message} Submit the form again to finish.` : message);
 		void invalidateAll();
 		settleVerify(true);
 	}
@@ -262,8 +286,8 @@
 			<div class="space-y-1.5">
 				<Dialog.Title>Verify it’s you</Dialog.Title>
 				<Dialog.Description>
-					{request?.action ?? request?.permission
-						? `Confirm this sensitive action: ${request?.action ?? request?.permission}.`
+					{actionText
+						? `To ${actionText}, confirm it’s really you.`
 						: 'Confirm this sensitive action before continuing.'}
 					{#if request?.level === 'always'}
 						This action asks every time, even inside the 30-minute window.

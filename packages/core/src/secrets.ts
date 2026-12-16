@@ -1,4 +1,4 @@
-import { and, eq, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { orgKeys, projects, secrets } from '@yoal/db';
 import type { Principal } from '@yoal/contracts';
 import type { CoreContext } from './context.ts';
@@ -137,15 +137,30 @@ export class SecretService {
 	 * project's workload can reference: the organisation's secrets plus that project's own.
 	 */
 	list(principal: Principal, options: { projectId?: string | null; visibleTo?: string } = {}): SecretView[] {
-		// TODO(I2): an org-wide listing should apply `iam.scopeFilter('secret:read-metadata')` so a
-		// guest sees only their projects' secrets; today it asks for the org-wide read.
 		const scoped = options.visibleTo ?? options.projectId ?? null;
-		this.ctx.iam.require(
-			principal,
-			'secret:read-metadata',
-			scoped ? { type: 'project', id: scoped } : { type: 'org' },
-		);
 		const filters = [eq(secrets.orgId, principal.orgId), isNull(secrets.deletedAt)];
+		if (scoped) {
+			this.ctx.iam.require(principal, 'secret:read-metadata', { type: 'project', id: scoped });
+		} else {
+			// An org-wide listing (IAM.md I2, D482): someone with only project-scope access (a guest,
+			// or a member bound to a few projects) sees their own projects' secrets, not a 403. The
+			// org's shared secrets stay behind an org-scope grant.
+			// The org decision first: it covers the legacy role grant and credential restrictions.
+			const orgWide = this.ctx.iam.can(principal, 'secret:read-metadata', { type: 'org' });
+			if (!orgWide) {
+				const scope = this.ctx.iam.scopeFilter(principal, 'secret:read-metadata');
+				const projectIds = scope === 'all' ? [] : [...scope].filter((id) =>
+					this.ctx.iam.can(principal, 'secret:read-metadata', { type: 'project', id }),
+				);
+				// Nothing readable anywhere: refuse with the usual actionable 403.
+				if (projectIds.length === 0)
+					this.ctx.iam.require(principal, 'secret:read-metadata', { type: 'org' });
+				// Asking for the org's own (shared) secrets needs the org grant.
+				if (options.projectId === null)
+					this.ctx.iam.require(principal, 'secret:read-metadata', { type: 'org' });
+				filters.push(inArray(secrets.projectId, projectIds));
+			}
+		}
 		if (options.projectId !== undefined) {
 			filters.push(options.projectId === null ? isNull(secrets.projectId) : eq(secrets.projectId, options.projectId));
 		}

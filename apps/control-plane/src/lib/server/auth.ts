@@ -1,4 +1,6 @@
 import { betterAuth, type BetterAuthPlugin } from 'better-auth';
+import { AUTH_RATE_LIMIT_RULES } from './auth-rate-limits';
+import { isRoleReduction, revokeOrgSessions } from './member-sessions';
 import { APIError, createAuthEndpoint, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { setSessionCookie } from 'better-auth/cookies';
 import { admin, jwt, magicLink, organization, twoFactor } from 'better-auth/plugins';
@@ -247,14 +249,11 @@ export const auth = betterAuth({
 			}
 		},
 	},
-	// Per IP, in production (Better Auth's default limiter). Request links: 3 a minute (its default,
-	// spelled out). Using a token: a handful a minute; tokens are 24 random characters anyway.
+	// Per IP, in production (Better Auth's default limiter). Password reset, password sign-in, magic
+	// links, two-factor and passkey verification each have an explicit rule (auth-rate-limits.ts,
+	// D483); hooks.server.ts logs when one trips.
 	rateLimit: {
-		customRules: {
-			'/request-password-reset': { window: 60, max: 3 },
-			'/reset-password': { window: 60, max: 5 },
-			'/reset-password/*': { window: 60, max: 10 },
-		},
+		customRules: { ...AUTH_RATE_LIMIT_RULES },
 	},
 	// SSO providers are managed only by Settings → SSO (sso_providers → syncSsoProviders). The
 	// plugin's own register/update/delete and domain-verification endpoints are closed, so a
@@ -597,12 +596,32 @@ export const auth = betterAuth({
 						console.error('[auth] could not grant the invited project access:', error);
 					}
 				},
-				// Removing a member revokes their bindings too, including a guest's project access.
+				// Removing a member revokes their bindings too, including a guest's project access, and
+				// ends their sessions working in this org (D484).
 				afterRemoveMember: async ({ organization, user }) => {
 					try {
 						core.ctx.iam.removeUserBindings(organization.id, user.id);
 					} catch (error) {
 						console.error('[auth] could not remove the member’s bindings:', error);
+					}
+					try {
+						const ended = revokeOrgSessions(sqlite, user.id, organization.id);
+						if (ended) console.info(`[auth] ended ${ended} session(s) of a removed member in org ${organization.id}`);
+					} catch (error) {
+						console.error('[auth] could not end the removed member’s sessions:', error);
+					}
+				},
+				// A reduced role ends the member's sessions in this org (D484); any role change clears
+				// their step-up window (STEP-UP.md §3).
+				afterUpdateMemberRole: async ({ organization, user, previousRole, member }) => {
+					try {
+						clearStepUpForUser(user.id);
+						if (isRoleReduction(previousRole, member.role)) {
+							const ended = revokeOrgSessions(sqlite, user.id, organization.id);
+							if (ended) console.info(`[auth] ended ${ended} session(s) after a role reduction in org ${organization.id}`);
+						}
+					} catch (error) {
+						console.error('[auth] could not end sessions after a role change:', error);
 					}
 				},
 			},

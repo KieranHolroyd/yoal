@@ -1,5 +1,5 @@
 import { fail } from '@sveltejs/kit';
-import { hasPermission, isGuestPrincipal, roles, type Permission, type Principal, type Role } from '@yoal/contracts';
+import { describeForbidden, hasPermission, isGuestPrincipal, roles, type Permission, type Principal, type Role } from '@yoal/contracts';
 import { isRole, memberChangeError } from '@yoal/core';
 import { auth } from '#lib/server/auth.js';
 import { platformOrigin } from '#lib/server/config.js';
@@ -18,6 +18,8 @@ import type { Actions, PageServerLoad } from './$types';
 // from a project's Access tab and never assigned an org role here.
 const ROLES = (Object.keys(roles) as Role[]).filter((role) => role !== 'guest');
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** How long an expired, never-answered invitation stays listed with a Resend action. */
+const EXPIRED_INVITATION_DAYS = 30;
 
 interface MemberRow {
 	id: string;
@@ -58,9 +60,15 @@ function roleOf(value: string): Role {
 }
 
 function denied(principal: Principal, permission: Permission) {
-	return hasPermission(principal, permission)
-		? undefined
-		: fail(403, { message: `Your role (${principal.role}) does not include ${permission}.` });
+	if (hasPermission(principal, permission)) return undefined;
+	// D480: say what was refused in plain words, who has it, and offer a just-in-time request.
+	const details = describeForbidden({ permission, role: principal.role });
+	return fail(403, {
+		message: details.hint,
+		code: 'forbidden',
+		permission,
+		...(details.requestAccess ? { requestAccess: details.requestAccess } : {})
+	});
 }
 
 export const load: PageServerLoad = ({ locals }) => {
@@ -99,6 +107,8 @@ export const load: PageServerLoad = ({ locals }) => {
 		role: Role;
 		expiresAt: string | null;
 		url: string;
+		/** Past its expiry but never accepted or cancelled: shown with "Expired — Resend" (D484). */
+		expired: boolean;
 	}> = [];
 	let loadError: string | null = null;
 	try {
@@ -117,17 +127,20 @@ export const load: PageServerLoad = ({ locals }) => {
 					{ id: string; email: string; role: string | null; expiresAt: string | null },
 					[string, string]
 				>(
+					// Expired invitations stay listed for 30 days so they can be resent rather than
+					// silently vanishing (D484). Better Auth stores ISO-8601 text; compare as text.
 					`SELECT id, email, role, expiresAt FROM invitation
 					 WHERE organizationId = ? AND status = 'pending' AND expiresAt > ?
 					 ORDER BY expiresAt DESC`
 				)
-				.all(principal.orgId, new Date().toISOString())
+				.all(principal.orgId, new Date(Date.now() - EXPIRED_INVITATION_DAYS * 86_400_000).toISOString())
 				.map((row) => ({
 					id: row.id,
 					email: row.email,
 					role: roleOf(row.role ?? 'viewer'),
 					expiresAt: row.expiresAt,
-					url: `${platformOrigin}/accept-invitation/${row.id}`
+					url: `${platformOrigin}/accept-invitation/${row.id}`,
+					expired: row.expiresAt !== null && Date.parse(row.expiresAt) <= Date.now()
 				}));
 		}
 	} catch {
@@ -188,6 +201,49 @@ export const actions: Actions = {
 			result: 'ok'
 		});
 		return { success: `Invitation sent to ${email}.` };
+	},
+
+	/**
+	 * Resend an invitation, including one that has expired (D484). Better Auth's `resend` only
+	 * finds unexpired invitations, so an expired row is re-armed first; `resend` then sets a fresh
+	 * expiry and sends the email again. The id, and so the link, stays the same.
+	 */
+	resendInvitation: async ({ request, locals }) => {
+		const principal = locals.principal!;
+		const refused = denied(principal, 'member:invite');
+		if (refused) return refused;
+		const invitationId = formString(await request.formData(), 'invitationId');
+		if (!invitationId) return fail(400, { message: 'Missing invitation id.' });
+		const invitation = core.ctx.sqlite
+			.query<{ email: string; role: string | null }, [string, string]>(
+				"SELECT email, role FROM invitation WHERE id = ? AND organizationId = ? AND status = 'pending'"
+			)
+			.get(invitationId, principal.orgId);
+		if (!invitation) return fail(404, { message: 'That invitation was accepted or cancelled.' });
+		const role = roleOf(invitation.role ?? 'viewer');
+		const problem = memberChangeError(principal.role, { action: 'invite', role }, ownerCount(principal.orgId));
+		if (problem) return fail(403, { message: problem });
+		core.ctx.sqlite.run(
+			"UPDATE invitation SET expiresAt = ? WHERE id = ? AND organizationId = ? AND status = 'pending' AND expiresAt <= ?",
+			[new Date(Date.now() + 60_000).toISOString(), invitationId, principal.orgId, new Date().toISOString()]
+		);
+		try {
+			await auth.api.createInvitation({
+				body: { email: invitation.email, role, organizationId: principal.orgId, resend: true },
+				headers: request.headers
+			});
+		} catch (error) {
+			return fail(400, { message: authErrorMessage(error) });
+		}
+		core.audit.record({
+			principal,
+			action: 'member.resend_invitation',
+			resource: 'invitation',
+			resourceId: invitationId,
+			args: { email: invitation.email, role },
+			result: 'ok'
+		});
+		return { success: `Invitation sent to ${invitation.email} again.` };
 	},
 
 	cancelInvitation: async ({ request, locals }) => {

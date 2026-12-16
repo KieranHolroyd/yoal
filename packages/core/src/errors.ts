@@ -1,3 +1,5 @@
+import { describeForbidden, forbiddenMessage, type ForbiddenDetails, type ResourceRef, type ScopeRef } from '@yoal/contracts';
+
 export class CoreError extends Error {
 	readonly code: string;
 	readonly status: number;
@@ -45,16 +47,25 @@ export class RateLimitError extends CoreError {
 	}
 }
 
+/**
+ * A refused permission. `details` (D480) carries the plain label, the built-in roles that include
+ * the permission, the caller's role and a hint; the REST and form layers add it to the 403 body.
+ * Older call sites pass a sentence instead of a permission string; that sentence stays the message
+ * and no details are built for it.
+ */
 export class ForbiddenError extends CoreError {
+	readonly details: ForbiddenDetails | null;
 	constructor(
 		readonly permission: string,
 		readonly reason?: string,
 		readonly via?: string,
+		context: { role?: string; resource?: ResourceRef | ScopeRef } = {},
 	) {
-		super(
-			'forbidden',
-			`Missing permission ${permission}${reason ? ` (${reason})` : ''}`,
-			403,
-		);
+		const sentence = /\s/.test(permission);
+		const details = sentence
+			? null
+			: describeForbidden({ permission, reason, role: context.role, resource: context.resource });
+		super('forbidden', details ? forbiddenMessage(details) : permission, 403);
+		this.details = details;
 	}
 }

@@ -77,14 +77,14 @@ yoal status my-site
 
 Environment variables take precedence over the saved configuration, so a CI job never depends on a file on the runner. For the full list of REST routes and response shapes, see [REST API](/clients/rest-api).
 
-Each key has a rate limit of 100,000 requests per 24 hours.
+Each key has a rate limit of requests per 24 hours: 100,000 unless an owner or admin changes it under **Settings → SSO → Token policy**. The page shows each key's limit.
 
 ## Keys created by `yoal login`
 
 Running `yoal login` without a token opens an approval page in your dashboard. When you approve it, the CLI receives a new key. That key is named **Yoal CLI (browser login)**, and it is different from a key you create yourself in three ways:
 
-- It has **no scope list**, so it acts with your whole role. It is not narrowed to a preset.
-- It has **no expiry**.
+- It is narrowed to what the **deployer** role may do, unless an owner or admin set **CLI login keys** to the person's full role under **Settings → SSO → Token policy**. Your own role still caps it.
+- It **expires after 90 days**, or after the number of days the token policy sets (0 to 365, where 0 means never). Run `yoal login` again to get a new one.
 - It is stored in `~/.config/yoal/config.json`, with mode `0600`, in the profile you logged in to.
 
 Browser login needs the `apiKey:create` permission, and it needs a signed-in session that has passed your second factor if you are an owner.

@@ -110,6 +110,10 @@
 		idleTimeout: number | null;
 		ipAllowlist: string[];
 		breakGlassUserIds: string[];
+		cliKeyScope: 'deployer' | 'role';
+		cliKeyTtlDays: number;
+		apiKeyDailyLimit: number;
+		mcpGrants: 'allow' | 'read-only' | 'block';
 	}
 
 	interface ScimTokenView {
@@ -143,6 +147,7 @@
 	let domainOpen = $state(false);
 	let verifying = $state<string | null>(null);
 	let savingPolicy = $state(false);
+	let savingTokens = $state(false);
 	let scimToken = $state<string | null>(null);
 	let creatingToken = $state(false);
 	let mappingOpen = $state(false);
@@ -1149,6 +1154,103 @@
 			<div class="mt-5 flex justify-end">
 				<Button type="submit" size="sm" disabled={savingPolicy || !data.canManage}>
 					{savingPolicy ? 'Saving…' : 'Save policy'}
+				</Button>
+			</div>
+		</form>
+	</Panel>
+
+	<Panel
+		title="Token policy"
+		icon={KeyRoundIcon}
+		description="How API keys, CLI logins and MCP clients may act in this organisation (D485–D487)."
+	>
+		<form
+			method="POST"
+			action="?/saveTokenPolicy"
+			use:enhance={() => {
+				savingTokens = true;
+				return async ({ result, update }) => {
+					await update({ reset: false });
+					savingTokens = false;
+					if (result.type === 'success')
+						toast.success(
+							String((result.data as { success?: unknown } | undefined)?.success ?? 'Saved')
+						);
+					else if (result.type === 'failure')
+						toast.error(
+							String(
+								(result.data as { message?: unknown } | undefined)?.message ?? 'Could not save'
+							)
+						);
+				};
+			}}
+		>
+			<div class="grid gap-5 sm:grid-cols-2">
+				<Field.Field>
+					<Field.Label for="token-cli-scope">CLI login keys</Field.Label>
+					<NativeSelect.Root
+						id="token-cli-scope"
+						name="cliKeyScope"
+						value={(data.policy as PolicyView).cliKeyScope}
+						disabled={!data.canManage}
+						class="w-full"
+					>
+						<NativeSelect.Option value="deployer">Deployer scope (recommended)</NativeSelect.Option>
+						<NativeSelect.Option value="role">The person's full role</NativeSelect.Option>
+					</NativeSelect.Root>
+					<Field.Description>
+						What a key from <span class="font-mono">yoal login --web</span> may do. Either way it never
+						exceeds the person's role.
+					</Field.Description>
+				</Field.Field>
+				<Field.Field>
+					<Field.Label for="token-cli-ttl">CLI key lifetime (days)</Field.Label>
+					<Input
+						id="token-cli-ttl"
+						name="cliKeyTtlDays"
+						type="number"
+						min="0"
+						max="365"
+						value={(data.policy as PolicyView).cliKeyTtlDays}
+						disabled={!data.canManage}
+					/>
+					<Field.Description>0 means the key never expires. Applies to new logins.</Field.Description>
+				</Field.Field>
+				<Field.Field>
+					<Field.Label for="token-daily-limit">Requests a day per API key</Field.Label>
+					<Input
+						id="token-daily-limit"
+						name="apiKeyDailyLimit"
+						type="number"
+						min="100"
+						max="10000000"
+						value={(data.policy as PolicyView).apiKeyDailyLimit}
+						disabled={!data.canManage}
+					/>
+					<Field.Description>Applies to existing keys in this organisation at once.</Field.Description>
+				</Field.Field>
+				<Field.Field>
+					<Field.Label for="token-mcp">MCP clients</Field.Label>
+					<NativeSelect.Root
+						id="token-mcp"
+						name="mcpGrants"
+						value={(data.policy as PolicyView).mcpGrants}
+						disabled={!data.canManage}
+						class="w-full"
+					>
+						<NativeSelect.Option value="allow">Allow new connections</NativeSelect.Option>
+						<NativeSelect.Option value="read-only">Read-only scopes only</NativeSelect.Option>
+						<NativeSelect.Option value="block">Block new connections</NativeSelect.Option>
+					</NativeSelect.Root>
+					<Field.Description>
+						Read-only narrows existing connections too. Blocking keeps existing connections until you
+						revoke them in Connected apps.
+					</Field.Description>
+				</Field.Field>
+			</div>
+			<div class="mt-5 flex justify-end">
+				<Button type="submit" size="sm" disabled={savingTokens || !data.canManage}>
+					{savingTokens ? 'Saving…' : 'Save token policy'}
 				</Button>
 			</div>
 		</form>

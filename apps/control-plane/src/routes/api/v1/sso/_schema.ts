@@ -89,5 +89,10 @@ export const authPolicyUpdateSchema = z.object({
 	idleTimeout: z.number().int().positive().nullable().optional(),
 	ipAllowlist: z.array(z.string().trim().min(1).max(64)).max(64).optional(),
 	breakGlassUserIds: z.array(z.string().trim().min(1).max(128)).max(32).optional(),
-	autoDisableUnusedServiceAccounts: z.boolean().optional()
+	autoDisableUnusedServiceAccounts: z.boolean().optional(),
+	// Token policy (D485–D487).
+	cliKeyScope: z.enum(['deployer', 'role']).optional(),
+	cliKeyTtlDays: z.number().int().min(0).max(365).optional(),
+	apiKeyDailyLimit: z.number().int().min(100).max(10_000_000).optional(),
+	mcpGrants: z.enum(['allow', 'read-only', 'block']).optional()
 });

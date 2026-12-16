@@ -130,4 +130,15 @@ describe('site access tokens and share-link sessions', () => {
 		const again = core.access.shareAccess(raw, { ip: '9.9.9.9', userAgent: 'token-test' });
 		expect(decode(again.token).jti).not.toBe(claims.jti);
 	});
+
+	test('a new link expires in 7 days unless "never" is asked for (D488)', async () => {
+		const project = core.projects.requireRow(principal, 'blog');
+		const link = await core.access.createShareLink(principal, project, {});
+		expect(Date.parse(link.expiresAt!)).toBe(clock + 7 * 24 * 60 * 60 * 1000);
+		const forever = await core.access.createShareLink(principal, project, { neverExpires: true });
+		expect(forever.expiresAt).toBeNull();
+		const explicit = new Date(clock + 60_000).toISOString();
+		const dated = await core.access.createShareLink(principal, project, { expiresAt: explicit, neverExpires: true });
+		expect(dated.expiresAt).toBe(explicit);
+	});
 });

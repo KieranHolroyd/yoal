@@ -115,7 +115,7 @@
 
 	function scopeSummary(key: Key): { label: string; title: string } {
 		if (!key.scopes)
-			return { label: 'Full role', title: 'Acts with your whole role (CLI browser login).' };
+			return { label: 'Full role', title: 'Acts with your whole role (an older CLI browser login).' };
 		const preset = data.presets.find(
 			(entry) => entry.permissions.length > 0 && sameSet(entry.permissions, key.scopes!)
 		);
@@ -123,6 +123,17 @@
 			label: preset?.label ?? `${key.scopes.length} ${plural(key.scopes.length, 'scope')}`,
 			title: key.scopes.join(', ')
 		};
+	}
+
+	/**
+	 * D485: a key that acts with the whole role (or the "Everything I can do" preset) and never
+	 * expires is the riskiest kind there is; flag it so it gets narrowed or replaced.
+	 */
+	function fullAccessNoExpiry(key: Key): boolean {
+		if (key.expiresAt || !key.enabled) return false;
+		if (!key.scopes) return true;
+		const everything = data.presets.find((entry) => entry.id === 'all');
+		return Boolean(everything && everything.permissions.length > 0 && sameSet(everything.permissions, key.scopes));
 	}
 
 	const soon = $derived(
@@ -231,10 +242,22 @@
 									<KeyRoundIcon class="size-3.5" />
 								</span>
 								<div class="min-w-0">
-									<p class="truncate font-medium">{key.name ?? 'Unnamed key'}</p>
+									<p class="flex flex-wrap items-center gap-2 font-medium">
+										<span class="truncate">{key.name ?? 'Unnamed key'}</span>
+										{#if fullAccessNoExpiry(key)}
+											<Badge
+												variant="warning"
+												title="This key can do everything you can, forever. Create a scoped key with an expiry and revoke this one."
+												>Full access, no expiry</Badge
+											>
+										{/if}
+									</p>
 									<p class="font-mono text-xs text-muted-foreground">
 										{key.start ?? key.prefix ?? key.id}…
 										<span class="font-sans">· created {formatDate(key.createdAt)}</span>
+										{#if key.dailyLimit}<span class="font-sans"
+												>· {key.dailyLimit.toLocaleString()} requests a day</span
+											>{/if}
 									</p>
 								</div>
 							</div>

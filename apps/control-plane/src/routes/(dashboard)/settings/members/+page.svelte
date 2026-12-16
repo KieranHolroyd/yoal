@@ -70,6 +70,16 @@
 		});
 	}
 
+	let resending = $state<string | null>(null);
+	async function resendInvitation(invitation: { id: string }) {
+		resending = invitation.id;
+		try {
+			await runAction('?/resendInvitation', { invitationId: invitation.id });
+		} finally {
+			resending = null;
+		}
+	}
+
 	function cancelInvitation(invitation: { id: string; email: string }) {
 		askConfirm({
 			title: `Cancel the invitation for ${invitation.email}?`,
@@ -206,7 +216,9 @@
 			<Card.Header class="border-b py-4">
 				<Card.Title class="flex items-center gap-2">
 					<MailIcon class="size-4 text-muted-foreground" />Pending invitations
-					<Badge variant="secondary" class="tabular-nums">{data.invitations.length}</Badge>
+					<Badge variant="secondary" class="tabular-nums"
+						>{data.invitations.filter((invitation) => !invitation.expired).length}</Badge
+					>
 				</Card.Title>
 				<Card.Description>
 					Yoal is invite-only: only invited email addresses can create an account. Invitees sign in
@@ -220,7 +232,7 @@
 							icon={MailIcon}
 							compact
 							title="No pending invitations"
-							description="Invitations you send appear here until they are accepted or expire."
+							description="Invitations you send appear here until they are accepted. Expired ones stay for 30 days so you can resend them."
 						/>
 					</div>
 				{:else}
@@ -243,11 +255,25 @@
 										>
 									</Table.Cell>
 									<Table.Cell class="hidden text-xs text-muted-foreground md:table-cell">
-										{formatDate(invitation.expiresAt)}
+										{#if invitation.expired}
+											<Badge variant="warning">Expired {formatDate(invitation.expiresAt)}</Badge>
+										{:else}
+											{formatDate(invitation.expiresAt)}
+										{/if}
 									</Table.Cell>
 									<Table.Cell class="pr-4">
 										<div class="flex items-center justify-end gap-1">
-											<CopyButton value={invitation.url} label="Copy invitation link" iconOnly />
+											{#if invitation.expired}
+												<Badge variant="warning" class="md:hidden">Expired</Badge>
+												<Button
+													variant="outline"
+													size="sm"
+													disabled={resending === invitation.id}
+													onclick={() => resendInvitation(invitation)}>Resend</Button
+												>
+											{:else}
+												<CopyButton value={invitation.url} label="Copy invitation link" iconOnly />
+											{/if}
 											<Button
 												variant="ghost-danger"
 												size="sm"

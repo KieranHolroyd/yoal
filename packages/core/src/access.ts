@@ -101,6 +101,9 @@ export interface ContentRoute {
 	scope: AccessScope;
 }
 
+/** New share links expire after this unless the caller sets an expiry or asks for none (D488). */
+export const SHARE_LINK_DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
 export class AccessService {
 	constructor(private readonly ctx: CoreContext) {}
 
@@ -141,7 +144,12 @@ export class AccessService {
 		const token = randomToken(32);
 		const id = `shr_${crypto.randomUUID().replace(/-/g, '')}`;
 		const now = this.ctx.now();
-		const expiresAt = input.expiresAt ? Date.parse(input.expiresAt) : null;
+		// D488: a link without an explicit expiry lasts 7 days; "Never" has to be asked for.
+		const expiresAt = input.expiresAt
+			? Date.parse(input.expiresAt)
+			: input.neverExpires
+				? null
+				: now + SHARE_LINK_DEFAULT_TTL_MS;
 		if (expiresAt !== null && (!Number.isFinite(expiresAt) || expiresAt <= now))
 			throw new ValidationError('expiresAt must be in the future.');
 		this.ctx.db

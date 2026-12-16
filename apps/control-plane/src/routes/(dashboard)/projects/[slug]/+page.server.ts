@@ -824,8 +824,13 @@ export const actions: Actions = {
 		const note = formOptionalString(data, 'note');
 		const deploymentId = formOptionalString(data, 'deploymentId');
 
+		// D488: a preset ("1", "7", "30" days), a custom date, or an explicit "never".
+		const expiry = formString(data, 'expiry');
+		const neverExpires = expiry === 'never';
 		let expiresAt: string | undefined;
-		if (expiresRaw) {
+		if (/^\d+$/.test(expiry)) {
+			expiresAt = new Date(Date.now() + Number(expiry) * 86_400_000).toISOString();
+		} else if (expiresRaw && !neverExpires) {
 			const timestamp = Date.parse(expiresRaw);
 			if (!Number.isFinite(timestamp)) {
 				return fail(400, {
@@ -853,6 +858,7 @@ export const actions: Actions = {
 			const share = await core.access.createShareLink(principal, project, {
 				deploymentId,
 				expiresAt,
+				neverExpires,
 				maxRedemptions,
 				note
 			});

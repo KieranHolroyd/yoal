@@ -13,6 +13,8 @@ export interface AuthSessionLike {
 	expiresAt: Date | string | number;
 	ipAddress?: string | null;
 	userAgent?: string | null;
+	/** Last request seen (hooks.server.ts, at most once a minute); the idle-timeout clock. */
+	lastSeenAt?: Date | string | number | null;
 }
 
 /** A session as rendered in the dashboard. The session token never leaves the server. */
@@ -37,6 +39,16 @@ export function toIso(value: Date | string | number | null | undefined): string 
 	return null;
 }
 
+/** The later of two timestamps, as ISO, ignoring missing ones. */
+function latestIso(...values: Array<Date | string | number | null | undefined>): string | null {
+	let best: string | null = null;
+	for (const value of values) {
+		const iso = toIso(value);
+		if (iso && (!best || Date.parse(iso) > Date.parse(best))) best = iso;
+	}
+	return best;
+}
+
 /**
  * Sort most recently used first, but always keep the current session at the top. Expired
  * sessions are omitted: Better Auth can leave them behind until cleanup runs.
@@ -55,7 +67,9 @@ export function toSessionSummaries(
 			id: session.id,
 			current: session.id === currentSessionId,
 			createdAt: toIso(session.createdAt),
-			lastActiveAt: toIso(session.updatedAt),
+			// `updatedAt` only moves when Better Auth refreshes the session; `lastSeenAt` is written on
+			// requests (at most once a minute), so it is the real "last seen" (D484).
+			lastActiveAt: latestIso(session.lastSeenAt, session.updatedAt),
 			expiresAt: toIso(session.expiresAt),
 			ipAddress: session.ipAddress ?? null,
 			userAgent: session.userAgent ?? null,

@@ -288,7 +288,7 @@ Execution plan for the unbuilt phases, the gaps beyond them and the agent lanes:
 - [x] SAML SP signing (per-provider RSA key and published certificate), IdP certificate rollover, and SLO: plugin endpoints for IdP-initiated logout plus local sign-out redirect (D193)
 - [x] SCIM 2.0 users and groups with deactivation revocation (D185)
 - [x] Guardrails, JIT access requests, usage rollup and access reviews (D186)
-- [x] Step-up verification: catalog rules, `/api/auth/step-up/*`, the VerifyDialog, the window and the failure budget (D186, gated by `YOAL_STEP_UP`)
+- [x] Step-up verification: catalog rules, `/api/auth/step-up/*`, the VerifyDialog, the window and the failure budget (D186; on by default since D481, `YOAL_STEP_UP=0` turns it off)
 - [x] Platform IAM roles, platform-scope bindings (users and groups) and platform guardrails (D187)
 - [x] Yoal Access: the `access` protection mode, ordered policies, the agent's `forward_auth` and host-bound login (D188)
 - [x] Yoal Access service tokens evaluated before login, user-pool session/bearer identity with groups, SSO attribution and per-policy version revocation (D192)

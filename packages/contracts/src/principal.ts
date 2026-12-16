@@ -1,5 +1,6 @@
 import type { Restriction } from './iam/authorize.ts';
-import { permissionCatalog, type Permission, type Role, type StepUp } from './permissions.ts';
+import { describeForbidden, permissionCatalog, roles, type Permission, type Role, type StepUp } from './permissions.ts';
+import { forbiddenMessage, type ForbiddenDetails, type ForbiddenReason } from './iam/labels.ts';
 
 /**
  * Who is acting (IAM.md §7.1). `user` covers a person on any surface (session, key, MCP token,
@@ -134,15 +135,28 @@ export function hasPermission(principal: Principal, permission: Permission): boo
 
 export class ForbiddenError extends Error {
 	readonly permission: Permission;
-	constructor(permission: Permission) {
-		super(`Missing permission ${permission}`);
+	/** The actionable details a 403 body carries (D480). */
+	readonly details: ForbiddenDetails;
+	constructor(permission: Permission, context: { role?: string; reason?: ForbiddenReason } = {}) {
+		const details = describeForbidden({ permission, ...context });
+		super(forbiddenMessage(details));
 		this.name = 'ForbiddenError';
 		this.permission = permission;
+		this.details = details;
 	}
 }
 
 export function requirePermission(principal: Principal, permission: Permission): void {
-	if (!hasPermission(principal, permission)) throw new ForbiddenError(permission);
+	if (!hasPermission(principal, permission))
+		throw new ForbiddenError(permission, {
+			role: principal.role,
+			// A token narrower than the role is a restriction, not a missing role.
+			reason: principal.kind !== 'user' && roleIncludes(principal.role, permission) ? 'restricted' : undefined,
+		});
+}
+
+function roleIncludes(role: Role, permission: Permission): boolean {
+	return (roles[role] as readonly Permission[] | undefined)?.includes(permission) ?? false;
 }
 
 /** The catalog's step-up rule for a permission (STEP-UP.md §4, IAM.md §9.1). */
@@ -155,6 +169,8 @@ export class StepUpRequiredError extends Error {
 	readonly permission: Permission;
 	/** `window` or `always`; never `none`, because `none` never throws. */
 	readonly level: Exclude<StepUp, 'none'>;
+	/** The actionable details a 403 body carries (D480): `verifyAgain: true` and a hint. */
+	readonly details: ForbiddenDetails;
 
 	constructor(permission: Permission, level: Exclude<StepUp, 'none'>) {
 		super(
@@ -163,6 +179,7 @@ export class StepUpRequiredError extends Error {
 		this.name = 'StepUpRequiredError';
 		this.permission = permission;
 		this.level = level;
+		this.details = describeForbidden({ permission, reason: 'step-up' });
 	}
 }
 
