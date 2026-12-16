@@ -84,6 +84,7 @@
 	}
 
 	const rows = $derived.by((): Row[] => {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a local lookup rebuilt by the derived, not state
 		const baseValues = new Map<string, string>();
 		for (const [name, value] of Object.entries(base.env)) baseValues.set(name, value);
 		for (const ref of base.secrets) baseValues.set(secretRefEnvName(ref), describeRef(ref));
@@ -93,9 +94,11 @@
 		]);
 		const unset = new Set(draft.unset);
 		const names = new Set<string>([...baseValues.keys(), ...overridden, ...unset]);
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a local lookup rebuilt by the derived, not state
 		const effectiveValues = new Map<string, string>();
 		for (const [name, value] of Object.entries(effective.env)) effectiveValues.set(name, value);
-		for (const ref of effective.secrets) effectiveValues.set(secretRefEnvName(ref), describeRef(ref));
+		for (const ref of effective.secrets)
+			effectiveValues.set(secretRefEnvName(ref), describeRef(ref));
 		return [...names].sort().map((name) => ({
 			name,
 			base: baseValues.get(name) ?? null,
@@ -162,7 +165,10 @@
 		saving = false;
 	}
 
-	const stateBadge: Record<Row['state'], { label: string; variant: 'neutral' | 'info' | 'warning' | 'brand' }> = {
+	const stateBadge: Record<
+		Row['state'],
+		{ label: string; variant: 'neutral' | 'info' | 'warning' | 'brand' }
+	> = {
 		inherited: { label: 'inherited', variant: 'neutral' },
 		overridden: { label: 'overridden', variant: 'info' },
 		added: { label: 'only here', variant: 'brand' },
@@ -173,7 +179,9 @@
 <Card.Root class="gap-0 py-0">
 	<Card.Header class="border-b py-4">
 		<div class="flex items-start gap-3">
-			<span class="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+			<span
+				class="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
+			>
 				<VariableIcon class="size-4" />
 			</span>
 			<div class="space-y-1">
@@ -204,7 +212,9 @@
 			</ul>
 		{/if}
 		{#if rows.length === 0}
-			<p class="text-sm text-muted-foreground">No variables yet. Add the base variables under Production first.</p>
+			<p class="text-sm text-muted-foreground">
+				No variables yet. Add the base variables under Production first.
+			</p>
 		{:else}
 			<Table.Root>
 				<Table.Header>
@@ -221,9 +231,13 @@
 						<Table.Row>
 							<Table.Cell class="font-mono text-xs">
 								{row.name}
-								<Badge variant={stateBadge[row.state].variant} class="ml-1">{stateBadge[row.state].label}</Badge>
+								<Badge variant={stateBadge[row.state].variant} class="ml-1"
+									>{stateBadge[row.state].label}</Badge
+								>
 							</Table.Cell>
-							<Table.Cell class="hidden max-w-48 truncate font-mono text-xs text-muted-foreground md:table-cell">
+							<Table.Cell
+								class="hidden max-w-48 truncate font-mono text-xs text-muted-foreground md:table-cell"
+							>
 								{row.base ?? '—'}
 							</Table.Cell>
 							<Table.Cell class="min-w-40">
@@ -234,7 +248,8 @@
 										class="h-8 font-mono text-xs"
 										aria-label="{row.name} in {scope.label}"
 										value={draft.env[row.name]}
-										oninput={(event) => setPlain(row.name, (event.currentTarget as HTMLInputElement).value)}
+										oninput={(event) =>
+											setPlain(row.name, (event.currentTarget as HTMLInputElement).value)}
 									/>
 								{:else}
 									<span class="flex items-center gap-1 truncate font-mono text-xs">
@@ -250,9 +265,12 @@
 											<Button
 												variant="ghost"
 												size="sm"
-												onclick={() => setPlain(row.name, base.env[row.name] ?? '')}>Override</Button
+												onclick={() => setPlain(row.name, base.env[row.name] ?? '')}
+												>Override</Button
 											>
-											<Button variant="ghost" size="sm" onclick={() => unset(row.name)}>Unset</Button>
+											<Button variant="ghost" size="sm" onclick={() => unset(row.name)}
+												>Unset</Button
+											>
 										{:else}
 											<Button
 												variant="ghost"
@@ -284,18 +302,35 @@
 							<NativeSelect.Option value={name}>{name}</NativeSelect.Option>
 						{/each}
 					</NativeSelect.Root>
-					<Input class="w-28" type="number" min="1" placeholder="latest" aria-label="Pinned version" bind:value={newVersion} />
+					<Input
+						class="w-28"
+						type="number"
+						min="1"
+						placeholder="latest"
+						aria-label="Pinned version"
+						bind:value={newVersion}
+					/>
 				{:else}
-					<Input class="w-56 font-mono text-xs" placeholder="NAME" aria-label="Variable name" bind:value={newName} />
+					<Input
+						class="w-56 font-mono text-xs"
+						placeholder="NAME"
+						aria-label="Variable name"
+						bind:value={newName}
+					/>
 					{#if newKind === 'plain'}
-						<Input class="min-w-40 flex-1 font-mono text-xs" placeholder="value" aria-label="Value" bind:value={newValue} />
+						<Input
+							class="min-w-40 flex-1 font-mono text-xs"
+							placeholder="value"
+							aria-label="Value"
+							bind:value={newValue}
+						/>
 					{/if}
 				{/if}
 				<Button variant="outline" size="sm" onclick={add}><PlusIcon />Add</Button>
 			</div>
 			<p class="text-xs text-muted-foreground">
-				Secrets are referenced by name; create a separately named secret for a value only this environment
-				should get, or pin another version of a shared one.
+				Secrets are referenced by name; create a separately named secret for a value only this
+				environment should get, or pin another version of a shared one.
 			</p>
 		{/if}
 	</Card.Content>

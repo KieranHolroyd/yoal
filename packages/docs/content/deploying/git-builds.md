@@ -45,6 +45,22 @@ Yoal checks the `X-Hub-Signature-256` header against the secret. Deliveries with
 > [!WARNING]
 > A build started by a push webhook is always promoted to production when it succeeds. Manual builds let you turn promotion off.
 
+### Deploy hooks
+
+A deploy hook is a URL that starts a deploy when something POSTs to it: a headless CMS publishing, a cron job, another CI system. Create one under **Projects → my-site → Source → Deploy hooks → New hook**. The URL is shown once, right after you create it:
+
+```sh
+curl -X POST 'https://control.example.com/api/hooks/deploy/ydh_…'
+# {"ok":true,"kind":"build","id":"bld_…","ref":"main"}
+```
+
+What a call does depends on the project:
+
+- **With a Git source**, it queues a build of the hook's ref (the source's branch when the hook has none) and promotes the result when the build succeeds. Add `?ref=v1.2.0` to build another branch, tag or commit.
+- **Without one**, it redeploys what production serves: the same release and site configuration with today's runtime settings and variables, and a container's image tag resolved to its digest again. `?ref=` is refused.
+
+The token in the URL is the only credential, so treat the URL as a secret. Yoal stores only its SHA-256 hash and shows the last four characters in the list. **Rotate** replaces the URL at once; **Revoke** turns it off. Each hook accepts at most 6 calls a minute, and further calls get `429`. An unknown or revoked token gets `404`. Every call, accepted or refused, is recorded in the audit log as `deploy_hook.trigger`; creating, rotating and revoking are `deploy_hook.create`, `.rotate` and `.revoke`. Managing hooks needs `project:update` and `deployment:create`. A call runs as the `system:deploy-hook` principal on behalf of the person who created the hook, and hooks are dropped when a project moves to another organisation.
+
 ### Private repositories
 
 Repositories that Yoal's [GitHub App](/deploying/github) can see need no setup: each build clones with a one-hour, read-only token for that repository alone. Repositories on a connected [GitLab, Gitea or Forgejo](/deploying/git-providers) clone with a GitLab deploy token or the connection's clone token.

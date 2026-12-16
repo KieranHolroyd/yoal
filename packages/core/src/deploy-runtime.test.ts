@@ -54,7 +54,7 @@ afterAll(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-describe('deploy runtime UX (D380–D386)', () => {
+describe('deploy runtime UX (D380–D385)', () => {
 	let nodeToken = '';
 
 	test('setup: an edge node and a process project with base variables', async () => {

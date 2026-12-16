@@ -93,7 +93,10 @@
 		if (mode === 'rollback')
 			result = await runAction('?/rollback', { expectedDeploymentId: deploymentId });
 		else if (environment)
-			result = await runAction('?/promoteEnvironment', { environmentSlug: environment, deploymentId });
+			result = await runAction('?/promoteEnvironment', {
+				environmentSlug: environment,
+				deploymentId
+			});
 		else result = await runAction('?/promote', { deploymentId });
 		running = false;
 		if (result.type === 'success') open = false;
@@ -120,7 +123,9 @@
 		<p class="text-xs text-muted-foreground">{label}</p>
 		<p class="mt-1 flex flex-wrap items-center gap-1.5">
 			<span class="font-mono text-sm">{item.shortId}</span>
-			{#if item.commitSha}<Badge variant="outline" class="font-mono">{item.commitSha.slice(0, 7)}</Badge>{/if}
+			{#if item.commitSha}<Badge variant="outline" class="font-mono"
+					>{item.commitSha.slice(0, 7)}</Badge
+				>{/if}
 			{#if item.envScope && item.envScope !== 'production'}
 				<Badge variant="secondary">{envScopeLabel(item.envScope)} variables</Badge>
 			{/if}
@@ -165,7 +170,9 @@
 				<div class="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
 					{#if shown.from}
 						{@render side('Serving now', shown.from)}
-						<ArrowRightIcon class="mx-auto size-4 shrink-0 rotate-90 text-muted-foreground sm:rotate-0" />
+						<ArrowRightIcon
+							class="mx-auto size-4 shrink-0 rotate-90 text-muted-foreground sm:rotate-0"
+						/>
 					{/if}
 					{@render side(isRollback ? 'Rolls back to' : 'Moves to', shown.to)}
 				</div>
@@ -177,6 +184,7 @@
 							>{shown.from.commitSha.slice(0, 7)}…{shown.to.commitSha.slice(0, 7)}</code
 						>
 						{#if shown.compareUrl}
+							<!-- eslint-disable svelte/no-navigation-without-resolve -- external forge compare link -->
 							<a
 								href={shown.compareUrl}
 								target="_blank"
@@ -185,6 +193,7 @@
 							>
 								Compare on the forge <ExternalLinkIcon class="size-3" />
 							</a>
+							<!-- eslint-enable svelte/no-navigation-without-resolve -->
 						{/if}
 					</p>
 				{/if}
@@ -209,18 +218,22 @@
 							{/each}
 							{#if shown.env.added.length > 0}
 								<li>
-									Variables added: <span class="font-mono text-xs">{shown.env.added.join(', ')}</span>
+									Variables added: <span class="font-mono text-xs"
+										>{shown.env.added.join(', ')}</span
+									>
 								</li>
 							{/if}
 							{#if shown.env.changed.length > 0}
 								<li>
-									Variables changed: <span class="font-mono text-xs">{shown.env.changed.join(', ')}</span
+									Variables changed: <span class="font-mono text-xs"
+										>{shown.env.changed.join(', ')}</span
 									>
 								</li>
 							{/if}
 							{#if shown.env.removed.length > 0}
 								<li>
-									Variables removed: <span class="font-mono text-xs">{shown.env.removed.join(', ')}</span
+									Variables removed: <span class="font-mono text-xs"
+										>{shown.env.removed.join(', ')}</span
 									>
 								</li>
 							{/if}
@@ -233,7 +246,8 @@
 							{/if}
 							{#if shown.secrets.removed.length > 0}
 								<li>
-									Secrets removed: <span class="font-mono text-xs">{shown.secrets.removed.join(', ')}</span
+									Secrets removed: <span class="font-mono text-xs"
+										>{shown.secrets.removed.join(', ')}</span
 									>
 								</li>
 							{/if}
@@ -241,8 +255,8 @@
 					{/if}
 					{#if shown.to.envScope && shown.to.envScope !== (shown.environment.isProduction ? 'production' : `env:${shown.environment.slug}`)}
 						<p class="text-xs text-muted-foreground">
-							This deployment was created with the {envScopeLabel(shown.to.envScope)} variables, and
-							they move with it.
+							This deployment was created with the {envScopeLabel(shown.to.envScope)} variables, and they
+							move with it.
 						</p>
 					{/if}
 				</div>

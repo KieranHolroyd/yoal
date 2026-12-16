@@ -829,7 +829,7 @@ export class DeploymentService {
 	}
 
 	/**
-	 * A fresh deployment of what an environment serves now (D383): the same release and site config,
+	 * A fresh deployment of what an environment serves now (D385): the same release and site config,
 	 * with today's runtime spec and variables, so a deploy hook can pick up a changed variable, a
 	 * moved image tag or a restarted node without a new upload. A container image tag is re-pinned.
 	 */

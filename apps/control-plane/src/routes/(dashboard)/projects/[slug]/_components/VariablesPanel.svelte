@@ -883,823 +883,832 @@
 	{#if scope !== 'production' && scopeView}
 		<EnvOverridesEditor scope={scopeView} {spec} {secrets} canEdit={can.edit} />
 	{:else}
-	<input bind:this={fileInput} type="file" class="hidden" tabindex="-1" onchange={onFileChosen} />
+		<input bind:this={fileInput} type="file" class="hidden" tabindex="-1" onchange={onFileChosen} />
 
-	<div class="space-y-6">
-		<Card.Root
-			class="relative gap-0 overflow-visible py-0"
-			ondragenter={onDragEnter}
-			ondragover={onDragOver}
-			ondragleave={onDragLeave}
-			ondrop={onDrop}
-		>
-			{#if dragDepth > 0}
-				<div
-					class="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-primary bg-background/90 text-sm"
-				>
-					<FileUpIcon class="size-6 text-primary" />
-					<p class="font-medium">Drop a .env file to import it</p>
-					<p class="text-xs text-muted-foreground">
-						You can review the variables before adding them.
-					</p>
-				</div>
-			{/if}
-
-			<Card.Header class="border-b py-4">
-				<div class="flex items-start gap-3">
-					<span
-						class="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
+		<div class="space-y-6">
+			<Card.Root
+				class="relative gap-0 overflow-visible py-0"
+				ondragenter={onDragEnter}
+				ondragover={onDragOver}
+				ondragleave={onDragLeave}
+				ondrop={onDrop}
+			>
+				{#if dragDepth > 0}
+					<div
+						class="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-primary bg-background/90 text-sm"
 					>
-						<VariableIcon class="size-4" />
-					</span>
-					<div class="space-y-1">
-						<Card.Title>Environment variables</Card.Title>
-						<Card.Description>
-							Set in the app's environment at start-up. Saving restarts a running app with the new
-							values. Secrets are encrypted and can never be read back.
-						</Card.Description>
-					</div>
-				</div>
-				<Card.Action class="flex items-center gap-2 self-center">
-					{#if can.edit && !rawMode}
-						<Button variant="outline" size="sm" onclick={() => fileInput?.click()}>
-							<FileUpIcon />Import .env
-						</Button>
-						<Button variant="outline" size="sm" onclick={openRaw}>
-							<FileTextIcon />Edit as .env
-						</Button>
-					{/if}
-					<DropdownMenu.Root>
-						<DropdownMenu.Trigger>
-							{#snippet child({ props })}
-								<Button
-									{...props}
-									variant="outline"
-									size="icon-sm"
-									aria-label="Export variables"
-									disabled={typeCounts.plain + typeCounts.secret === 0}
-								>
-									<DownloadIcon />
-								</Button>
-							{/snippet}
-						</DropdownMenu.Trigger>
-						<DropdownMenu.Content align="end" class="w-56">
-							<DropdownMenu.Item onSelect={() => copyText(exportEnv(draft), 'as .env')}>
-								<CopyIcon />Copy as .env
-							</DropdownMenu.Item>
-							<DropdownMenu.Item onSelect={downloadEnv}>
-								<DownloadIcon />Download .env file
-							</DropdownMenu.Item>
-							<DropdownMenu.Separator />
-							<p class="px-2 py-1.5 text-xs text-muted-foreground">
-								Plain values only. Secrets are listed by name.
-							</p>
-						</DropdownMenu.Content>
-					</DropdownMenu.Root>
-				</Card.Action>
-			</Card.Header>
-
-			{#if rawMode}
-				<div class="space-y-2 px-4 py-4">
-					<Textarea
-						bind:value={rawText}
-						rows={Math.min(24, Math.max(8, rawText.split('\n').length + 1))}
-						spellcheck="false"
-						aria-label="Plain variables as .env"
-						placeholder="NODE_ENV=production&#10;LOG_LEVEL=info"
-						class="font-mono text-xs"
-					/>
-					{#if rawError}
-						<p class="text-xs text-destructive" role="alert">{rawError}</p>
-					{/if}
-					<div class="flex flex-wrap items-center justify-between gap-2">
+						<FileUpIcon class="size-6 text-primary" />
+						<p class="font-medium">Drop a .env file to import it</p>
 						<p class="text-xs text-muted-foreground">
-							Plain variables only, one <code class="font-mono">KEY=value</code> per line. Names
-							left out are removed. Secrets and linked variables stay as they are. No
-							<code class="font-mono">$&#123;VAR&#125;</code> expansion.
+							You can review the variables before adding them.
 						</p>
-						<div class="flex gap-2">
-							<Button variant="ghost" size="sm" onclick={() => (rawMode = false)}>Cancel</Button>
-							<Button size="sm" onclick={applyRaw}>Apply</Button>
+					</div>
+				{/if}
+
+				<Card.Header class="border-b py-4">
+					<div class="flex items-start gap-3">
+						<span
+							class="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
+						>
+							<VariableIcon class="size-4" />
+						</span>
+						<div class="space-y-1">
+							<Card.Title>Environment variables</Card.Title>
+							<Card.Description>
+								Set in the app's environment at start-up. Saving restarts a running app with the new
+								values. Secrets are encrypted and can never be read back.
+							</Card.Description>
 						</div>
 					</div>
-				</div>
-			{:else}
-				{#if can.edit}
-					<form class="space-y-3 border-b px-4 py-4" onsubmit={submitStaged}>
-						<div
-							class="hidden grid-cols-[minmax(0,2fr)_minmax(0,3fr)_8rem_1.75rem] gap-2 text-xs font-medium text-muted-foreground sm:grid"
-						>
-							<span>Key</span>
-							<span>Value</span>
-							<span>{can.createSecret ? 'Type' : ''}</span>
-							<span></span>
-						</div>
-						{#each staged as entry (entry.uid)}
-							{@const issue = stageIssueMap.get(entry.uid)}
-							<div>
-								<div
-									class="grid grid-cols-[minmax(0,1fr)_1.75rem] gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_8rem_1.75rem]"
-								>
-									<Input
-										bind:value={entry.key}
-										placeholder="e.g. CLIENT_KEY"
-										aria-label="Key"
-										aria-invalid={issue?.tone === 'error' ? true : undefined}
-										spellcheck="false"
-										autocomplete="off"
-										list="variable-suggestions"
-										onpaste={(event) => onKeyPaste(event, entry)}
-										class="font-mono text-xs"
-									/>
-									<Button
-										type="button"
-										variant="ghost"
-										size="icon-sm"
-										class="self-center sm:order-last"
-										aria-label="Remove this row"
-										disabled={staged.length === 1 && !entry.key && !entry.value}
-										onclick={() => removeStaged(entry)}
-									>
-										<XIcon />
-									</Button>
-									{#if entry.secret}
-										<Input
-											bind:value={entry.value}
-											type="password"
-											autocomplete="new-password"
-											placeholder="secret value"
-											aria-label={`Value of ${entry.key || 'new variable'}`}
-											spellcheck="false"
-											class="col-span-2 font-mono text-xs sm:col-span-1"
-										/>
-									{:else}
-										<Textarea
-											bind:value={entry.value}
-											rows={1}
-											placeholder="value"
-											aria-label={`Value of ${entry.key || 'new variable'}`}
-											spellcheck="false"
-											class="col-span-2 min-h-8 resize-none py-1.5 font-mono text-xs sm:col-span-1"
-										/>
-									{/if}
-									{#if can.createSecret}
-										<NativeSelect.Root
-											bind:value={
-												() => (entry.secret ? 'secret' : 'plain'),
-												(v) => (entry.secret = v === 'secret')
-											}
-											aria-label={`Type of ${entry.key || 'new variable'}`}
-											class="col-span-2 h-8 text-xs sm:col-span-1"
-										>
-											<NativeSelect.Option value="plain">Plaintext</NativeSelect.Option>
-											<NativeSelect.Option value="secret">Secret</NativeSelect.Option>
-										</NativeSelect.Root>
-									{/if}
-								</div>
-								{@render issueLine(issue)}
-							</div>
-						{/each}
-
-						<div class="flex flex-wrap items-center justify-between gap-2">
-							<div class="flex flex-wrap items-center gap-2">
-								<Button type="button" variant="outline" size="sm" onclick={addRow}>
-									<PlusIcon />Add another
-								</Button>
-								{#if can.createSecret && staged.length > 1}
-									<span class="text-xs text-muted-foreground">
-										Mark all as
-										<button
-											type="button"
-											class="underline-offset-2 hover:underline"
-											onclick={() => setAllSecret(false)}>plaintext</button
-										>
-										or
-										<button
-											type="button"
-											class="underline-offset-2 hover:underline"
-											onclick={() => setAllSecret(true)}>secret</button
-										>
-									</span>
-								{/if}
-							</div>
-							<Button type="submit" size="sm" disabled={stagedCount === 0 || stageErrors > 0}>
-								{stagedCount > 1 ? `Add ${stagedCount} variables` : 'Add variable'}
+					<Card.Action class="flex items-center gap-2 self-center">
+						{#if can.edit && !rawMode}
+							<Button variant="outline" size="sm" onclick={() => fileInput?.click()}>
+								<FileUpIcon />Import .env
 							</Button>
-						</div>
-
-						{#if stageNotice}
-							<p
-								class={[
-									'text-xs',
-									stageNotice.tone === 'error' ? 'text-warning' : 'text-muted-foreground'
-								]}
-								role="status"
-							>
-								{stageNotice.text}
-							</p>
-						{:else}
-							<p class="text-xs text-muted-foreground">
-								Tip: paste a <code class="font-mono">.env</code> file into a Key field, or drop one anywhere
-								on this card, to fill in many at once.
-							</p>
+							<Button variant="outline" size="sm" onclick={openRaw}>
+								<FileTextIcon />Edit as .env
+							</Button>
 						{/if}
+						<DropdownMenu.Root>
+							<DropdownMenu.Trigger>
+								{#snippet child({ props })}
+									<Button
+										{...props}
+										variant="outline"
+										size="icon-sm"
+										aria-label="Export variables"
+										disabled={typeCounts.plain + typeCounts.secret === 0}
+									>
+										<DownloadIcon />
+									</Button>
+								{/snippet}
+							</DropdownMenu.Trigger>
+							<DropdownMenu.Content align="end" class="w-56">
+								<DropdownMenu.Item onSelect={() => copyText(exportEnv(draft), 'as .env')}>
+									<CopyIcon />Copy as .env
+								</DropdownMenu.Item>
+								<DropdownMenu.Item onSelect={downloadEnv}>
+									<DownloadIcon />Download .env file
+								</DropdownMenu.Item>
+								<DropdownMenu.Separator />
+								<p class="px-2 py-1.5 text-xs text-muted-foreground">
+									Plain values only. Secrets are listed by name.
+								</p>
+							</DropdownMenu.Content>
+						</DropdownMenu.Root>
+					</Card.Action>
+				</Card.Header>
 
-						<datalist id="variable-suggestions">
-							{#each openSuggestions as item (item.name)}
-								<option value={item.name}>{item.detail}</option>
-							{/each}
-						</datalist>
-
-						{#if suggestionState === 'ready' && openSuggestions.length > 0}
-							<div class="space-y-2 rounded-lg border bg-muted/30 p-3">
-								<div class="flex flex-wrap items-center justify-between gap-2">
-									<p class="text-xs text-muted-foreground">
-										Suggested from your <code class="font-mono">.env</code> files and code.
-									</p>
-									{#if detected.length > 0}
+				{#if rawMode}
+					<div class="space-y-2 px-4 py-4">
+						<Textarea
+							bind:value={rawText}
+							rows={Math.min(24, Math.max(8, rawText.split('\n').length + 1))}
+							spellcheck="false"
+							aria-label="Plain variables as .env"
+							placeholder="NODE_ENV=production&#10;LOG_LEVEL=info"
+							class="font-mono text-xs"
+						/>
+						{#if rawError}
+							<p class="text-xs text-destructive" role="alert">{rawError}</p>
+						{/if}
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<p class="text-xs text-muted-foreground">
+								Plain variables only, one <code class="font-mono">KEY=value</code> per line. Names
+								left out are removed. Secrets and linked variables stay as they are. No
+								<code class="font-mono">$&#123;VAR&#125;</code> expansion.
+							</p>
+							<div class="flex gap-2">
+								<Button variant="ghost" size="sm" onclick={() => (rawMode = false)}>Cancel</Button>
+								<Button size="sm" onclick={applyRaw}>Apply</Button>
+							</div>
+						</div>
+					</div>
+				{:else}
+					{#if can.edit}
+						<form class="space-y-3 border-b px-4 py-4" onsubmit={submitStaged}>
+							<div
+								class="hidden grid-cols-[minmax(0,2fr)_minmax(0,3fr)_8rem_1.75rem] gap-2 text-xs font-medium text-muted-foreground sm:grid"
+							>
+								<span>Key</span>
+								<span>Value</span>
+								<span>{can.createSecret ? 'Type' : ''}</span>
+								<span></span>
+							</div>
+							{#each staged as entry (entry.uid)}
+								{@const issue = stageIssueMap.get(entry.uid)}
+								<div>
+									<div
+										class="grid grid-cols-[minmax(0,1fr)_1.75rem] gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_8rem_1.75rem]"
+									>
+										<Input
+											bind:value={entry.key}
+											placeholder="e.g. CLIENT_KEY"
+											aria-label="Key"
+											aria-invalid={issue?.tone === 'error' ? true : undefined}
+											spellcheck="false"
+											autocomplete="off"
+											list="variable-suggestions"
+											onpaste={(event) => onKeyPaste(event, entry)}
+											class="font-mono text-xs"
+										/>
 										<Button
 											type="button"
-											variant="outline"
-											size="xs"
-											onclick={() => stageSuggestions(detected)}
+											variant="ghost"
+											size="icon-sm"
+											class="self-center sm:order-last"
+											aria-label="Remove this row"
+											disabled={staged.length === 1 && !entry.key && !entry.value}
+											onclick={() => removeStaged(entry)}
 										>
-											Add {detected.length} detected
+											<XIcon />
 										</Button>
+										{#if entry.secret}
+											<Input
+												bind:value={entry.value}
+												type="password"
+												autocomplete="new-password"
+												placeholder="secret value"
+												aria-label={`Value of ${entry.key || 'new variable'}`}
+												spellcheck="false"
+												class="col-span-2 font-mono text-xs sm:col-span-1"
+											/>
+										{:else}
+											<Textarea
+												bind:value={entry.value}
+												rows={1}
+												placeholder="value"
+												aria-label={`Value of ${entry.key || 'new variable'}`}
+												spellcheck="false"
+												class="col-span-2 min-h-8 resize-none py-1.5 font-mono text-xs sm:col-span-1"
+											/>
+										{/if}
+										{#if can.createSecret}
+											<NativeSelect.Root
+												bind:value={
+													() => (entry.secret ? 'secret' : 'plain'),
+													(v) => (entry.secret = v === 'secret')
+												}
+												aria-label={`Type of ${entry.key || 'new variable'}`}
+												class="col-span-2 h-8 text-xs sm:col-span-1"
+											>
+												<NativeSelect.Option value="plain">Plaintext</NativeSelect.Option>
+												<NativeSelect.Option value="secret">Secret</NativeSelect.Option>
+											</NativeSelect.Root>
+										{/if}
+									</div>
+									{@render issueLine(issue)}
+								</div>
+							{/each}
+
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<div class="flex flex-wrap items-center gap-2">
+									<Button type="button" variant="outline" size="sm" onclick={addRow}>
+										<PlusIcon />Add another
+									</Button>
+									{#if can.createSecret && staged.length > 1}
+										<span class="text-xs text-muted-foreground">
+											Mark all as
+											<button
+												type="button"
+												class="underline-offset-2 hover:underline"
+												onclick={() => setAllSecret(false)}>plaintext</button
+											>
+											or
+											<button
+												type="button"
+												class="underline-offset-2 hover:underline"
+												onclick={() => setAllSecret(true)}>secret</button
+											>
+										</span>
 									{/if}
 								</div>
-								<div class="flex flex-wrap gap-1">
-									{#each openSuggestions as item (item.name)}
-										<button
-											type="button"
-											class="inline-flex items-center gap-1 rounded-md border bg-background px-2 py-1 font-mono text-[11px] transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-											title={item.detail}
-											onclick={() => stageSuggestions([item])}
-										>
-											{item.name}<span class="font-sans text-muted-foreground"
-												>{sourceLabel(item.source)}</span
+								<Button type="submit" size="sm" disabled={stagedCount === 0 || stageErrors > 0}>
+									{stagedCount > 1 ? `Add ${stagedCount} variables` : 'Add variable'}
+								</Button>
+							</div>
+
+							{#if stageNotice}
+								<p
+									class={[
+										'text-xs',
+										stageNotice.tone === 'error' ? 'text-warning' : 'text-muted-foreground'
+									]}
+									role="status"
+								>
+									{stageNotice.text}
+								</p>
+							{:else}
+								<p class="text-xs text-muted-foreground">
+									Tip: paste a <code class="font-mono">.env</code> file into a Key field, or drop one
+									anywhere on this card, to fill in many at once.
+								</p>
+							{/if}
+
+							<datalist id="variable-suggestions">
+								{#each openSuggestions as item (item.name)}
+									<option value={item.name}>{item.detail}</option>
+								{/each}
+							</datalist>
+
+							{#if suggestionState === 'ready' && openSuggestions.length > 0}
+								<div class="space-y-2 rounded-lg border bg-muted/30 p-3">
+									<div class="flex flex-wrap items-center justify-between gap-2">
+										<p class="text-xs text-muted-foreground">
+											Suggested from your <code class="font-mono">.env</code> files and code.
+										</p>
+										{#if detected.length > 0}
+											<Button
+												type="button"
+												variant="outline"
+												size="xs"
+												onclick={() => stageSuggestions(detected)}
 											>
-										</button>
+												Add {detected.length} detected
+											</Button>
+										{/if}
+									</div>
+									<div class="flex flex-wrap gap-1">
+										{#each openSuggestions as item (item.name)}
+											<button
+												type="button"
+												class="inline-flex items-center gap-1 rounded-md border bg-background px-2 py-1 font-mono text-[11px] transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+												title={item.detail}
+												onclick={() => stageSuggestions([item])}
+											>
+												{item.name}<span class="font-sans text-muted-foreground"
+													>{sourceLabel(item.source)}</span
+												>
+											</button>
+										{/each}
+									</div>
+								</div>
+							{/if}
+
+							{#if linkTargets.length > 0}
+								<div class="space-y-2 rounded-lg border border-dashed p-3">
+									<p class="text-xs text-muted-foreground">
+										Your code expects a managed service. Linking attaches it and injects its
+										variables at the next start.
+									</p>
+									{#each linkTargets as target (target.kind + ':' + target.name)}
+										<div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+											<span class="min-w-0" title={target.label}>
+												<span class="font-medium">{target.name}</span>
+												<span class="text-muted-foreground"> → {target.prefix}_*</span>
+											</span>
+											<Button
+												type="button"
+												size="xs"
+												variant="outline"
+												disabled={linking !== null}
+												onclick={() => linkService(target)}
+											>
+												{linking === `${target.kind}:${target.name}` ? 'Linking…' : 'Link'}
+											</Button>
+										</div>
 									{/each}
 								</div>
-							</div>
-						{/if}
-
-						{#if linkTargets.length > 0}
-							<div class="space-y-2 rounded-lg border border-dashed p-3">
-								<p class="text-xs text-muted-foreground">
-									Your code expects a managed service. Linking attaches it and injects its variables
-									at the next start.
-								</p>
-								{#each linkTargets as target (target.kind + ':' + target.name)}
-									<div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-										<span class="min-w-0" title={target.label}>
-											<span class="font-medium">{target.name}</span>
-											<span class="text-muted-foreground"> → {target.prefix}_*</span>
-										</span>
-										<Button
-											type="button"
-											size="xs"
-											variant="outline"
-											disabled={linking !== null}
-											onclick={() => linkService(target)}
-										>
-											{linking === `${target.kind}:${target.name}` ? 'Linking…' : 'Link'}
-										</Button>
-									</div>
-								{/each}
-							</div>
-						{/if}
-					</form>
-				{/if}
-
-				{#if items.length === 0}
-					<div class="p-4">
-						<EmptyState
-							icon={VariableIcon}
-							compact
-							title="No variables yet"
-							description="Add one above, import a .env file, or link a database or storage to inject its connection variables."
-						/>
-					</div>
-				{:else}
-					<div class="flex flex-wrap items-center gap-2 px-4 py-3">
-						<div class="relative min-w-48 flex-1">
-							<SearchIcon
-								class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
-							/>
-							<Input
-								bind:value={query}
-								type="search"
-								placeholder="Search variables"
-								aria-label="Search variables"
-								class="h-8 pl-8 text-xs"
-							/>
-						</div>
-						<ToggleGroup.Root
-							type="single"
-							variant="outline"
-							size="sm"
-							value={typeFilter}
-							onValueChange={(value) => (typeFilter = (value || 'all') as TypeFilter)}
-							aria-label="Show variables of type"
-						>
-							{#each [['all', 'All'], ['plain', 'Plaintext'], ['secret', 'Secrets'], ['linked', 'Linked']] as const as [value, label] (value)}
-								{#if value === 'all' || typeCounts[value] > 0}
-									<ToggleGroup.Item {value} class="px-2.5 text-xs">
-										{label}<span class="text-muted-foreground tabular-nums"
-											>{typeCounts[value]}</span
-										>
-									</ToggleGroup.Item>
-								{/if}
-							{/each}
-						</ToggleGroup.Root>
-						{#if typeCounts.plain > 0}
-							<Button
-								variant="outline"
-								size="sm"
-								aria-pressed={showValues}
-								onclick={() => {
-									showValues = !showValues;
-									revealed.clear();
-								}}
-							>
-								{#if showValues}<EyeOffIcon />Hide values{:else}<EyeIcon />Show values{/if}
-							</Button>
-						{/if}
-					</div>
-
-					{#if can.edit && selectedCount > 0}
-						<div
-							class="flex flex-wrap items-center justify-between gap-2 border-y bg-muted/40 px-4 py-2 text-xs"
-						>
-							<span class="font-medium">{selectedCount} selected</span>
-							<div class="flex gap-2">
-								<Button variant="outline" size="xs" onclick={copySelected}>
-									<CopyIcon />Copy as .env
-								</Button>
-								<Button variant="ghost-danger" size="xs" onclick={removeSelected}>
-									<TrashIcon />Remove
-								</Button>
-								<Button variant="ghost" size="xs" onclick={() => selected.clear()}>Clear</Button>
-							</div>
-						</div>
+							{/if}
+						</form>
 					{/if}
 
-					<Table.Root class="border-t">
-						<Table.Header>
-							<Table.Row>
-								{#if can.edit}
-									<Table.Head class="w-0 pl-4">
-										<Checkbox
-											checked={selectable.length > 0 && selectedCount === selectable.length}
-											indeterminate={selectedCount > 0 && selectedCount < selectable.length}
-											disabled={selectable.length === 0}
-											onCheckedChange={(checked) => toggleAll(checked === true)}
-											aria-label="Select all shown variables"
-										/>
-									</Table.Head>
-								{/if}
-								<Table.Head class={can.edit ? '' : 'pl-4'}>Key</Table.Head>
-								<Table.Head>Value</Table.Head>
-								<Table.Head class="hidden md:table-cell">Type</Table.Head>
-								<Table.Head class="w-0 pr-4"><span class="sr-only">Actions</span></Table.Head>
-							</Table.Row>
-						</Table.Header>
-						<Table.Body>
-							{#each visible as item (item.kind === 'linked' ? `linked:${item.name}` : item.row.uid)}
-								{#if item.kind === 'linked'}
-									<Table.Row class="text-muted-foreground">
-										{#if can.edit}<Table.Cell class="pl-4"></Table.Cell>{/if}
-										<Table.Cell class={['align-top', !can.edit && 'pl-4']}>
-											<span class="inline-flex items-center gap-1.5 font-mono text-xs">
-												<PlugIcon class="size-3" />{item.name}
-											</span>
-										</Table.Cell>
-										<Table.Cell class="align-top text-xs">
-											Linked from
-											<!-- eslint-disable svelte/no-navigation-without-resolve -- sourceHref() returns resolve() paths -->
-											<a
-												href={sourceHref(item.sourceKind, item.source)}
-												class="font-medium text-foreground underline-offset-2 hover:underline"
-												>{item.source}</a
+					{#if items.length === 0}
+						<div class="p-4">
+							<EmptyState
+								icon={VariableIcon}
+								compact
+								title="No variables yet"
+								description="Add one above, import a .env file, or link a database or storage to inject its connection variables."
+							/>
+						</div>
+					{:else}
+						<div class="flex flex-wrap items-center gap-2 px-4 py-3">
+							<div class="relative min-w-48 flex-1">
+								<SearchIcon
+									class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+								/>
+								<Input
+									bind:value={query}
+									type="search"
+									placeholder="Search variables"
+									aria-label="Search variables"
+									class="h-8 pl-8 text-xs"
+								/>
+							</div>
+							<ToggleGroup.Root
+								type="single"
+								variant="outline"
+								size="sm"
+								value={typeFilter}
+								onValueChange={(value) => (typeFilter = (value || 'all') as TypeFilter)}
+								aria-label="Show variables of type"
+							>
+								{#each [['all', 'All'], ['plain', 'Plaintext'], ['secret', 'Secrets'], ['linked', 'Linked']] as const as [value, label] (value)}
+									{#if value === 'all' || typeCounts[value] > 0}
+										<ToggleGroup.Item {value} class="px-2.5 text-xs">
+											{label}<span class="text-muted-foreground tabular-nums"
+												>{typeCounts[value]}</span
 											>
-											<!-- eslint-enable svelte/no-navigation-without-resolve -->
-										</Table.Cell>
-										<Table.Cell class="hidden align-top md:table-cell">
-											<Badge variant="neutral" class="font-normal">{item.sourceKind}</Badge>
-										</Table.Cell>
-										<Table.Cell class="pr-4 text-right align-top">
-											<CopyButton value={item.name} label="Copy name" iconOnly />
-										</Table.Cell>
-									</Table.Row>
-								{:else if editing && editing.uid === item.row.uid}
-									<Table.Row class="bg-muted/40 hover:bg-muted/40">
-										<Table.Cell class="pl-4 align-top"></Table.Cell>
-										{#if editing.kind === 'plain'}
-											<Table.Cell class="align-top">
-												<Input
-													bind:value={editing.key}
-													aria-label="Key"
-													spellcheck="false"
-													autofocus
-													onkeydown={(event) => editKeydown(event)}
-													class="h-8 min-w-36 font-mono text-xs"
-												/>
-												{#if editError}<p class="mt-1 text-xs text-destructive">{editError}</p>{/if}
+										</ToggleGroup.Item>
+									{/if}
+								{/each}
+							</ToggleGroup.Root>
+							{#if typeCounts.plain > 0}
+								<Button
+									variant="outline"
+									size="sm"
+									aria-pressed={showValues}
+									onclick={() => {
+										showValues = !showValues;
+										revealed.clear();
+									}}
+								>
+									{#if showValues}<EyeOffIcon />Hide values{:else}<EyeIcon />Show values{/if}
+								</Button>
+							{/if}
+						</div>
+
+						{#if can.edit && selectedCount > 0}
+							<div
+								class="flex flex-wrap items-center justify-between gap-2 border-y bg-muted/40 px-4 py-2 text-xs"
+							>
+								<span class="font-medium">{selectedCount} selected</span>
+								<div class="flex gap-2">
+									<Button variant="outline" size="xs" onclick={copySelected}>
+										<CopyIcon />Copy as .env
+									</Button>
+									<Button variant="ghost-danger" size="xs" onclick={removeSelected}>
+										<TrashIcon />Remove
+									</Button>
+									<Button variant="ghost" size="xs" onclick={() => selected.clear()}>Clear</Button>
+								</div>
+							</div>
+						{/if}
+
+						<Table.Root class="border-t">
+							<Table.Header>
+								<Table.Row>
+									{#if can.edit}
+										<Table.Head class="w-0 pl-4">
+											<Checkbox
+												checked={selectable.length > 0 && selectedCount === selectable.length}
+												indeterminate={selectedCount > 0 && selectedCount < selectable.length}
+												disabled={selectable.length === 0}
+												onCheckedChange={(checked) => toggleAll(checked === true)}
+												aria-label="Select all shown variables"
+											/>
+										</Table.Head>
+									{/if}
+									<Table.Head class={can.edit ? '' : 'pl-4'}>Key</Table.Head>
+									<Table.Head>Value</Table.Head>
+									<Table.Head class="hidden md:table-cell">Type</Table.Head>
+									<Table.Head class="w-0 pr-4"><span class="sr-only">Actions</span></Table.Head>
+								</Table.Row>
+							</Table.Header>
+							<Table.Body>
+								{#each visible as item (item.kind === 'linked' ? `linked:${item.name}` : item.row.uid)}
+									{#if item.kind === 'linked'}
+										<Table.Row class="text-muted-foreground">
+											{#if can.edit}<Table.Cell class="pl-4"></Table.Cell>{/if}
+											<Table.Cell class={['align-top', !can.edit && 'pl-4']}>
+												<span class="inline-flex items-center gap-1.5 font-mono text-xs">
+													<PlugIcon class="size-3" />{item.name}
+												</span>
 											</Table.Cell>
-											<Table.Cell class="align-top">
-												<Textarea
-													bind:value={editing.value}
-													rows={1}
-													aria-label={`Value of ${editing.key || 'variable'}`}
-													spellcheck="false"
-													onkeydown={(event) => editKeydown(event, true)}
-													class="min-h-8 min-w-48 resize-none py-1.5 font-mono text-xs"
-												/>
-												<p class="mt-1 text-[11px] text-muted-foreground">
-													<Kbd>Enter</Kbd> in the key, or <Kbd>⌘ Enter</Kbd> here, to apply ·
-													<Kbd>Esc</Kbd> to cancel
-												</p>
+											<Table.Cell class="align-top text-xs">
+												Linked from
+												<!-- eslint-disable svelte/no-navigation-without-resolve -- sourceHref() returns resolve() paths -->
+												<a
+													href={sourceHref(item.sourceKind, item.source)}
+													class="font-medium text-foreground underline-offset-2 hover:underline"
+													>{item.source}</a
+												>
+												<!-- eslint-enable svelte/no-navigation-without-resolve -->
 											</Table.Cell>
 											<Table.Cell class="hidden align-top md:table-cell">
-												<Badge variant="outline" class="font-normal">Plaintext</Badge>
+												<Badge variant="neutral" class="font-normal">{item.sourceKind}</Badge>
 											</Table.Cell>
-										{:else}
-											{@const row = item.row as SecretRow}
-											{@const resolved = resolveSecret(row.name)}
-											<Table.Cell class="align-top">
-												<span class="inline-flex items-center gap-1.5 font-mono text-xs">
-													<LockIcon class="size-3 text-muted-foreground" />{row.name}
-												</span>
-												{#if editError}<p class="mt-1 text-xs text-destructive">{editError}</p>{/if}
+											<Table.Cell class="pr-4 text-right align-top">
+												<CopyButton value={item.name} label="Copy name" iconOnly />
 											</Table.Cell>
-											<Table.Cell class="space-y-2 align-top">
-												{#if resolved?.scope === 'project' ? can.updateSecret : can.createSecret}
+										</Table.Row>
+									{:else if editing && editing.uid === item.row.uid}
+										<Table.Row class="bg-muted/40 hover:bg-muted/40">
+											<Table.Cell class="pl-4 align-top"></Table.Cell>
+											{#if editing.kind === 'plain'}
+												<Table.Cell class="align-top">
 													<Input
-														bind:value={editing.value}
-														type="password"
-														autocomplete="new-password"
+														bind:value={editing.key}
+														aria-label="Key"
+														spellcheck="false"
 														autofocus
-														placeholder="New value (leave empty to keep)"
-														aria-label={`New value for ${row.name}`}
 														onkeydown={(event) => editKeydown(event)}
-														class="h-8 min-w-48 font-mono text-xs"
+														class="h-8 min-w-36 font-mono text-xs"
 													/>
-												{/if}
-												{#if resolved && !editing.value && row.newValue === null}
+													{#if editError}<p class="mt-1 text-xs text-destructive">
+															{editError}
+														</p>{/if}
+												</Table.Cell>
+												<Table.Cell class="align-top">
+													<Textarea
+														bind:value={editing.value}
+														rows={1}
+														aria-label={`Value of ${editing.key || 'variable'}`}
+														spellcheck="false"
+														onkeydown={(event) => editKeydown(event, true)}
+														class="min-h-8 min-w-48 resize-none py-1.5 font-mono text-xs"
+													/>
+													<p class="mt-1 text-[11px] text-muted-foreground">
+														<Kbd>Enter</Kbd> in the key, or <Kbd>⌘ Enter</Kbd> here, to apply ·
+														<Kbd>Esc</Kbd> to cancel
+													</p>
+												</Table.Cell>
+												<Table.Cell class="hidden align-top md:table-cell">
+													<Badge variant="outline" class="font-normal">Plaintext</Badge>
+												</Table.Cell>
+											{:else}
+												{@const row = item.row as SecretRow}
+												{@const resolved = resolveSecret(row.name)}
+												<Table.Cell class="align-top">
+													<span class="inline-flex items-center gap-1.5 font-mono text-xs">
+														<LockIcon class="size-3 text-muted-foreground" />{row.name}
+													</span>
+													{#if editError}<p class="mt-1 text-xs text-destructive">
+															{editError}
+														</p>{/if}
+												</Table.Cell>
+												<Table.Cell class="space-y-2 align-top">
+													{#if resolved?.scope === 'project' ? can.updateSecret : can.createSecret}
+														<Input
+															bind:value={editing.value}
+															type="password"
+															autocomplete="new-password"
+															autofocus
+															placeholder="New value (leave empty to keep)"
+															aria-label={`New value for ${row.name}`}
+															onkeydown={(event) => editKeydown(event)}
+															class="h-8 min-w-48 font-mono text-xs"
+														/>
+													{/if}
+													{#if resolved && !editing.value && row.newValue === null}
+														<NativeSelect.Root
+															bind:value={editing.version}
+															aria-label={`Version of ${row.name}`}
+															class="h-8 text-xs"
+														>
+															<NativeSelect.Option value="">
+																Latest (v{resolved.latest.version})
+															</NativeSelect.Option>
+															{#each [...resolved.versions].sort((a, b) => b - a) as version (version)}
+																<NativeSelect.Option value={String(version)}>
+																	Pin to v{version}
+																</NativeSelect.Option>
+															{/each}
+														</NativeSelect.Root>
+													{/if}
+												</Table.Cell>
+												<Table.Cell class="hidden align-top md:table-cell">
 													<NativeSelect.Root
-														bind:value={editing.version}
-														aria-label={`Version of ${row.name}`}
+														bind:value={editing.delivery}
+														aria-label={`How ${row.name} is delivered`}
 														class="h-8 text-xs"
 													>
-														<NativeSelect.Option value="">
-															Latest (v{resolved.latest.version})
-														</NativeSelect.Option>
-														{#each [...resolved.versions].sort((a, b) => b - a) as version (version)}
-															<NativeSelect.Option value={String(version)}>
-																Pin to v{version}
-															</NativeSelect.Option>
-														{/each}
-													</NativeSelect.Root>
-												{/if}
-											</Table.Cell>
-											<Table.Cell class="hidden align-top md:table-cell">
-												<NativeSelect.Root
-													bind:value={editing.delivery}
-													aria-label={`How ${row.name} is delivered`}
-													class="h-8 text-xs"
-												>
-													<NativeSelect.Option value="env">As a variable</NativeSelect.Option>
-													<NativeSelect.Option value="file">As a file (_FILE)</NativeSelect.Option>
-												</NativeSelect.Root>
-											</Table.Cell>
-										{/if}
-										<Table.Cell class="pr-4 text-right align-top whitespace-nowrap">
-											<Button
-												size="icon-sm"
-												variant="ghost"
-												aria-label="Apply"
-												onclick={commitEdit}
-											>
-												<CheckIcon />
-											</Button>
-											<Button
-												size="icon-sm"
-												variant="ghost"
-												aria-label="Cancel"
-												onclick={cancelEdit}
-											>
-												<XIcon />
-											</Button>
-										</Table.Cell>
-									</Table.Row>
-								{:else}
-									{@const removed = item.status === 'removed'}
-									{@const issue = removed
-										? null
-										: item.kind === 'plain'
-											? plainIssues.get(item.row.uid)
-											: secretIssues.get(item.row.uid)}
-									<Table.Row
-										class={[removed && 'text-muted-foreground']}
-										ondblclick={() => startEdit(item)}
-									>
-										{#if can.edit}
-											<Table.Cell class="pl-4 align-top">
-												<Checkbox
-													checked={selected.has(item.row.uid)}
-													disabled={removed}
-													onCheckedChange={(checked) =>
-														checked ? selected.add(item.row.uid) : selected.delete(item.row.uid)}
-													aria-label={`Select ${item.name}`}
-												/>
-											</Table.Cell>
-										{/if}
-										<Table.Cell class={['align-top', !can.edit && 'pl-4']}>
-											<div class="flex flex-wrap items-center gap-1.5">
-												<span
-													class={[
-														'inline-flex items-center gap-1.5 font-mono text-xs',
-														removed && 'line-through'
-													]}
-												>
-													{#if item.kind === 'secret'}<LockIcon
-															class="size-3 text-muted-foreground"
-														/>{/if}
-													{item.name}
-												</span>
-												{@render statusTag(item.status)}
-											</div>
-											{@render issueLine(issue)}
-										</Table.Cell>
-
-										<Table.Cell class="max-w-0 align-top sm:w-1/2">
-											{#if item.kind === 'plain'}
-												{@const row = item.row}
-												{@const show = showValues || revealed.has(row.uid)}
-												<div class="flex min-w-0 items-center gap-1">
-													<Button
-														variant="ghost"
-														size="icon-xs"
-														aria-label={show ? `Hide ${row.key}` : `Show ${row.key}`}
-														onclick={() => toggleReveal(row.uid)}
-														disabled={showValues}
-													>
-														{#if show}<EyeOffIcon />{:else}<EyeIcon />{/if}
-													</Button>
-													{#if show}
-														{#if row.value}
-															<span
-																class={['truncate font-mono text-xs', removed && 'line-through']}
-																title={row.value}>{row.value}</span
-															>
-														{:else}
-															<span class="text-xs text-muted-foreground italic">empty</span>
-														{/if}
-													{:else}
-														<button
-															type="button"
-															class="font-mono text-xs tracking-wider text-muted-foreground"
-															aria-label={`Show ${row.key}`}
-															onclick={() => toggleReveal(row.uid)}>{MASK}</button
+														<NativeSelect.Option value="env">As a variable</NativeSelect.Option>
+														<NativeSelect.Option value="file">As a file (_FILE)</NativeSelect.Option
 														>
-													{/if}
-												</div>
-											{:else}
-												{@const row = item.row}
-												{@const resolved = resolveSecret(row.name)}
-												<div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-													<span class="inline-flex items-center gap-1 text-muted-foreground">
-														<LockIcon class="size-3" />Encrypted
+													</NativeSelect.Root>
+												</Table.Cell>
+											{/if}
+											<Table.Cell class="pr-4 text-right align-top whitespace-nowrap">
+												<Button
+													size="icon-sm"
+													variant="ghost"
+													aria-label="Apply"
+													onclick={commitEdit}
+												>
+													<CheckIcon />
+												</Button>
+												<Button
+													size="icon-sm"
+													variant="ghost"
+													aria-label="Cancel"
+													onclick={cancelEdit}
+												>
+													<XIcon />
+												</Button>
+											</Table.Cell>
+										</Table.Row>
+									{:else}
+										{@const removed = item.status === 'removed'}
+										{@const issue = removed
+											? null
+											: item.kind === 'plain'
+												? plainIssues.get(item.row.uid)
+												: secretIssues.get(item.row.uid)}
+										<Table.Row
+											class={[removed && 'text-muted-foreground']}
+											ondblclick={() => startEdit(item)}
+										>
+											{#if can.edit}
+												<Table.Cell class="pl-4 align-top">
+													<Checkbox
+														checked={selected.has(item.row.uid)}
+														disabled={removed}
+														onCheckedChange={(checked) =>
+															checked ? selected.add(item.row.uid) : selected.delete(item.row.uid)}
+														aria-label={`Select ${item.name}`}
+													/>
+												</Table.Cell>
+											{/if}
+											<Table.Cell class={['align-top', !can.edit && 'pl-4']}>
+												<div class="flex flex-wrap items-center gap-1.5">
+													<span
+														class={[
+															'inline-flex items-center gap-1.5 font-mono text-xs',
+															removed && 'line-through'
+														]}
+													>
+														{#if item.kind === 'secret'}<LockIcon
+																class="size-3 text-muted-foreground"
+															/>{/if}
+														{item.name}
 													</span>
-													{#if row.newValue !== null}
-														<Badge variant="warning" class="font-normal">new value on save</Badge>
-													{:else if resolved}
-														<span class="text-muted-foreground">
-															{resolved.scope === 'project' ? 'project' : 'organisation'} · v{row.version ||
-																resolved.latest.version}{row.version ? ' (pinned)' : ''}
-														</span>
-													{/if}
+													{@render statusTag(item.status)}
 												</div>
-											{/if}
-										</Table.Cell>
+												{@render issueLine(issue)}
+											</Table.Cell>
 
-										<Table.Cell class="hidden align-top md:table-cell">
-											{#if item.kind === 'plain'}
-												<Badge variant="outline" class="font-normal">Plaintext</Badge>
-											{:else}
-												<Badge variant="brand" class="font-normal">
-													Secret{item.row.delivery === 'file' ? ' · file' : ''}
-												</Badge>
-											{/if}
-										</Table.Cell>
-
-										<Table.Cell class="pr-4 text-right align-top whitespace-nowrap">
-											{#if removed}
-												{#if can.edit}
-													<Button size="xs" variant="ghost" onclick={() => revertRow(item.row)}>
-														<RotateCcwIcon />Undo
-													</Button>
-												{/if}
-											{:else}
-												<div class="flex items-center justify-end gap-0.5">
-													{#if item.kind === 'plain'}
-														<CopyButton value={item.row.value} label="Copy value" iconOnly />
-													{/if}
-													{#if can.edit}
-														<RowMenu label={`Actions for ${item.name}`}>
-															<DropdownMenu.Item onSelect={() => startEdit(item)}>
-																<PencilIcon />{item.kind === 'secret'
-																	? 'Edit or replace value'
-																	: 'Edit'}
-															</DropdownMenu.Item>
-															{#if item.kind === 'plain'}
-																{@const row = item.row}
-																<DropdownMenu.Item
-																	onSelect={() =>
-																		copyText(
-																			formatEnvFile([{ key: row.key, value: row.value }]),
-																			`${row.key} as KEY=value`
-																		)}
+											<Table.Cell class="max-w-0 align-top sm:w-1/2">
+												{#if item.kind === 'plain'}
+													{@const row = item.row}
+													{@const show = showValues || revealed.has(row.uid)}
+													<div class="flex min-w-0 items-center gap-1">
+														<Button
+															variant="ghost"
+															size="icon-xs"
+															aria-label={show ? `Hide ${row.key}` : `Show ${row.key}`}
+															onclick={() => toggleReveal(row.uid)}
+															disabled={showValues}
+														>
+															{#if show}<EyeOffIcon />{:else}<EyeIcon />{/if}
+														</Button>
+														{#if show}
+															{#if row.value}
+																<span
+																	class={['truncate font-mono text-xs', removed && 'line-through']}
+																	title={row.value}>{row.value}</span
 																>
-																	<CopyIcon />Copy as KEY=value
+															{:else}
+																<span class="text-xs text-muted-foreground italic">empty</span>
+															{/if}
+														{:else}
+															<button
+																type="button"
+																class="font-mono text-xs tracking-wider text-muted-foreground"
+																aria-label={`Show ${row.key}`}
+																onclick={() => toggleReveal(row.uid)}>{MASK}</button
+															>
+														{/if}
+													</div>
+												{:else}
+													{@const row = item.row}
+													{@const resolved = resolveSecret(row.name)}
+													<div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+														<span class="inline-flex items-center gap-1 text-muted-foreground">
+															<LockIcon class="size-3" />Encrypted
+														</span>
+														{#if row.newValue !== null}
+															<Badge variant="warning" class="font-normal">new value on save</Badge>
+														{:else if resolved}
+															<span class="text-muted-foreground">
+																{resolved.scope === 'project' ? 'project' : 'organisation'} · v{row.version ||
+																	resolved.latest.version}{row.version ? ' (pinned)' : ''}
+															</span>
+														{/if}
+													</div>
+												{/if}
+											</Table.Cell>
+
+											<Table.Cell class="hidden align-top md:table-cell">
+												{#if item.kind === 'plain'}
+													<Badge variant="outline" class="font-normal">Plaintext</Badge>
+												{:else}
+													<Badge variant="brand" class="font-normal">
+														Secret{item.row.delivery === 'file' ? ' · file' : ''}
+													</Badge>
+												{/if}
+											</Table.Cell>
+
+											<Table.Cell class="pr-4 text-right align-top whitespace-nowrap">
+												{#if removed}
+													{#if can.edit}
+														<Button size="xs" variant="ghost" onclick={() => revertRow(item.row)}>
+															<RotateCcwIcon />Undo
+														</Button>
+													{/if}
+												{:else}
+													<div class="flex items-center justify-end gap-0.5">
+														{#if item.kind === 'plain'}
+															<CopyButton value={item.row.value} label="Copy value" iconOnly />
+														{/if}
+														{#if can.edit}
+															<RowMenu label={`Actions for ${item.name}`}>
+																<DropdownMenu.Item onSelect={() => startEdit(item)}>
+																	<PencilIcon />{item.kind === 'secret'
+																		? 'Edit or replace value'
+																		: 'Edit'}
 																</DropdownMenu.Item>
-																{#if can.createSecret}
-																	<DropdownMenu.Item onSelect={() => convertToSecret(row)}>
-																		<LockIcon />Convert to secret
+																{#if item.kind === 'plain'}
+																	{@const row = item.row}
+																	<DropdownMenu.Item
+																		onSelect={() =>
+																			copyText(
+																				formatEnvFile([{ key: row.key, value: row.value }]),
+																				`${row.key} as KEY=value`
+																			)}
+																	>
+																		<CopyIcon />Copy as KEY=value
+																	</DropdownMenu.Item>
+																	{#if can.createSecret}
+																		<DropdownMenu.Item onSelect={() => convertToSecret(row)}>
+																			<LockIcon />Convert to secret
+																		</DropdownMenu.Item>
+																	{/if}
+																{:else if item.row.newValue !== null}
+																	{@const row = item.row}
+																	<DropdownMenu.Item onSelect={() => dropNewValue(row)}>
+																		<RotateCcwIcon />Discard new value
 																	</DropdownMenu.Item>
 																{/if}
-															{:else if item.row.newValue !== null}
-																{@const row = item.row}
-																<DropdownMenu.Item onSelect={() => dropNewValue(row)}>
-																	<RotateCcwIcon />Discard new value
+																{#if item.status === 'modified'}
+																	{@const row = item.row}
+																	<DropdownMenu.Item onSelect={() => revertRow(row)}>
+																		<RotateCcwIcon />Revert changes
+																	</DropdownMenu.Item>
+																{/if}
+																<DropdownMenu.Separator />
+																<DropdownMenu.Item
+																	variant="destructive"
+																	onSelect={() => removeRow(draft, item.row)}
+																>
+																	<TrashIcon />{item.kind === 'secret' ? 'Stop using' : 'Remove'}
 																</DropdownMenu.Item>
-															{/if}
-															{#if item.status === 'modified'}
-																{@const row = item.row}
-																<DropdownMenu.Item onSelect={() => revertRow(row)}>
-																	<RotateCcwIcon />Revert changes
-																</DropdownMenu.Item>
-															{/if}
-															<DropdownMenu.Separator />
-															<DropdownMenu.Item
-																variant="destructive"
-																onSelect={() => removeRow(draft, item.row)}
-															>
-																<TrashIcon />{item.kind === 'secret' ? 'Stop using' : 'Remove'}
-															</DropdownMenu.Item>
-														</RowMenu>
-													{/if}
-												</div>
+															</RowMenu>
+														{/if}
+													</div>
+												{/if}
+											</Table.Cell>
+										</Table.Row>
+									{/if}
+								{:else}
+									<Table.Row>
+										<Table.Cell
+											colspan={can.edit ? 5 : 4}
+											class="py-6 text-center text-xs text-muted-foreground"
+										>
+											No variables match{query ? ` “${query}”` : ' this filter'}.
+										</Table.Cell>
+									</Table.Row>
+								{/each}
+							</Table.Body>
+						</Table.Root>
+					{/if}
+				{/if}
+
+				{#if can.edit && (dirty || saving)}
+					<Card.Footer
+						class="sticky bottom-0 z-20 flex flex-wrap items-center justify-between gap-2 rounded-b-xl border-t bg-card/95 py-3 backdrop-blur"
+					>
+						<p class="text-xs">
+							<span class="font-medium">
+								{changes.total} unsaved change{changes.total === 1 ? '' : 's'}
+							</span>
+							<span class="text-muted-foreground">
+								({[
+									changes.added && `${changes.added} added`,
+									changes.modified && `${changes.modified} edited`,
+									changes.removed && `${changes.removed} removed`
+								]
+									.filter(Boolean)
+									.join(', ')})
+							</span>
+							{#if errorCount > 0}
+								<span class="text-destructive">
+									· fix {errorCount} problem{errorCount === 1 ? '' : 's'} to save</span
+								>
+							{:else}
+								<span class="text-muted-foreground">
+									· {workload ? 'saving restarts the app' : 'applies at the next deploy'}</span
+								>
+							{/if}
+						</p>
+						<div class="flex items-center gap-2">
+							<Button variant="ghost" size="sm" disabled={saving} onclick={resetDraft}
+								>Discard</Button
+							>
+							<Button size="sm" disabled={saving || errorCount > 0} onclick={save}>
+								{saving ? 'Saving…' : workload ? 'Save and restart' : 'Save'}
+								{#if !saving}<Kbd class="ml-1 bg-primary-foreground/15 text-primary-foreground"
+										>⌘S</Kbd
+									>{/if}
+							</Button>
+						</div>
+					</Card.Footer>
+				{/if}
+			</Card.Root>
+
+			<Card.Root class="gap-0 py-0">
+				<Card.Header class="border-b py-4">
+					<div class="flex items-start gap-3">
+						<span
+							class="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
+						>
+							<ShieldCheckIcon class="size-4" />
+						</span>
+						<div class="space-y-1">
+							<Card.Title>Secrets</Card.Title>
+							<Card.Description>
+								Encrypted values this project can use: its own, and the organisation's. A project
+								secret overrides an organisation secret with the same name.
+							</Card.Description>
+						</div>
+					</div>
+				</Card.Header>
+				<Card.Content class="px-0">
+					{#if secretList.length === 0}
+						<p class="px-4 py-4 text-xs text-muted-foreground">
+							No secrets yet. Choose “Secret” as the type when you add a variable to store it
+							encrypted.
+						</p>
+					{:else}
+						<Table.Root>
+							<Table.Header>
+								<Table.Row>
+									<Table.Head class="pl-4">Name</Table.Head>
+									<Table.Head class="hidden sm:table-cell">Scope</Table.Head>
+									<Table.Head>Version</Table.Head>
+									<Table.Head class="hidden lg:table-cell">Updated</Table.Head>
+									<Table.Head class="w-0 pr-4"><span class="sr-only">Actions</span></Table.Head>
+								</Table.Row>
+							</Table.Header>
+							<Table.Body>
+								{#each secretList as secret (secret.id)}
+									{@const overridden =
+										secret.projectId === null && secretIndex.has(`project:${secret.name}`)}
+									<Table.Row>
+										<Table.Cell
+											class="max-w-48 truncate pl-4 font-mono text-xs"
+											title={secret.name}
+										>
+											{secret.name}
+											{#if !overridden && referencedNames.has(secret.name)}
+												<Badge variant="success" class="ml-1 font-sans font-normal">in use</Badge>
+											{/if}
+										</Table.Cell>
+										<Table.Cell class="hidden text-xs text-muted-foreground sm:table-cell">
+											{secret.projectId ? 'This project' : 'Organisation'}
+											{#if overridden}
+												<Badge
+													variant="outline"
+													class="ml-1 font-normal"
+													title="This project has its own {secret.name}, which is used instead."
+													>overridden</Badge
+												>
+											{/if}
+										</Table.Cell>
+										<Table.Cell class="font-mono text-xs">v{secret.version}</Table.Cell>
+										<Table.Cell class="hidden text-xs text-muted-foreground lg:table-cell">
+											<time datetime={secret.createdAt}>{formatDateTime(secret.createdAt)}</time>
+										</Table.Cell>
+										<Table.Cell class="pr-4 text-right whitespace-nowrap">
+											{#if can.edit && !overridden && !referencedNames.has(secret.name)}
+												<Button size="xs" variant="outline" onclick={() => useSecret(secret)}
+													>Use</Button
+												>
+											{/if}
+											{#if can.deleteSecret && secret.projectId === project.id}
+												<Button
+													variant="ghost-danger"
+													size="icon-sm"
+													aria-label={`Delete secret ${secret.name} version ${secret.version}`}
+													onclick={() => deleteSecret(secret)}
+												>
+													<TrashIcon />
+												</Button>
 											{/if}
 										</Table.Cell>
 									</Table.Row>
-								{/if}
-							{:else}
-								<Table.Row>
-									<Table.Cell
-										colspan={can.edit ? 5 : 4}
-										class="py-6 text-center text-xs text-muted-foreground"
-									>
-										No variables match{query ? ` “${query}”` : ' this filter'}.
-									</Table.Cell>
-								</Table.Row>
-							{/each}
-						</Table.Body>
-					</Table.Root>
-				{/if}
-			{/if}
-
-			{#if can.edit && (dirty || saving)}
-				<Card.Footer
-					class="sticky bottom-0 z-20 flex flex-wrap items-center justify-between gap-2 rounded-b-xl border-t bg-card/95 py-3 backdrop-blur"
-				>
-					<p class="text-xs">
-						<span class="font-medium">
-							{changes.total} unsaved change{changes.total === 1 ? '' : 's'}
-						</span>
-						<span class="text-muted-foreground">
-							({[
-								changes.added && `${changes.added} added`,
-								changes.modified && `${changes.modified} edited`,
-								changes.removed && `${changes.removed} removed`
-							]
-								.filter(Boolean)
-								.join(', ')})
-						</span>
-						{#if errorCount > 0}
-							<span class="text-destructive">
-								· fix {errorCount} problem{errorCount === 1 ? '' : 's'} to save</span
-							>
-						{:else}
-							<span class="text-muted-foreground">
-								· {workload ? 'saving restarts the app' : 'applies at the next deploy'}</span
-							>
-						{/if}
-					</p>
-					<div class="flex items-center gap-2">
-						<Button variant="ghost" size="sm" disabled={saving} onclick={resetDraft}>Discard</Button
-						>
-						<Button size="sm" disabled={saving || errorCount > 0} onclick={save}>
-							{saving ? 'Saving…' : workload ? 'Save and restart' : 'Save'}
-							{#if !saving}<Kbd class="ml-1 bg-primary-foreground/15 text-primary-foreground"
-									>⌘S</Kbd
-								>{/if}
-						</Button>
-					</div>
+								{/each}
+							</Table.Body>
+						</Table.Root>
+					{/if}
+				</Card.Content>
+				<Card.Footer class="py-3 text-xs text-muted-foreground">
+					Values are fetched by the node only when the app starts and never enter desired state or
+					the on-disk cache. Changing or deleting a secret restarts the apps that use it.
 				</Card.Footer>
-			{/if}
-		</Card.Root>
-
-		<Card.Root class="gap-0 py-0">
-			<Card.Header class="border-b py-4">
-				<div class="flex items-start gap-3">
-					<span
-						class="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
-					>
-						<ShieldCheckIcon class="size-4" />
-					</span>
-					<div class="space-y-1">
-						<Card.Title>Secrets</Card.Title>
-						<Card.Description>
-							Encrypted values this project can use: its own, and the organisation's. A project
-							secret overrides an organisation secret with the same name.
-						</Card.Description>
-					</div>
-				</div>
-			</Card.Header>
-			<Card.Content class="px-0">
-				{#if secretList.length === 0}
-					<p class="px-4 py-4 text-xs text-muted-foreground">
-						No secrets yet. Choose “Secret” as the type when you add a variable to store it
-						encrypted.
-					</p>
-				{:else}
-					<Table.Root>
-						<Table.Header>
-							<Table.Row>
-								<Table.Head class="pl-4">Name</Table.Head>
-								<Table.Head class="hidden sm:table-cell">Scope</Table.Head>
-								<Table.Head>Version</Table.Head>
-								<Table.Head class="hidden lg:table-cell">Updated</Table.Head>
-								<Table.Head class="w-0 pr-4"><span class="sr-only">Actions</span></Table.Head>
-							</Table.Row>
-						</Table.Header>
-						<Table.Body>
-							{#each secretList as secret (secret.id)}
-								{@const overridden =
-									secret.projectId === null && secretIndex.has(`project:${secret.name}`)}
-								<Table.Row>
-									<Table.Cell class="max-w-48 truncate pl-4 font-mono text-xs" title={secret.name}>
-										{secret.name}
-										{#if !overridden && referencedNames.has(secret.name)}
-											<Badge variant="success" class="ml-1 font-sans font-normal">in use</Badge>
-										{/if}
-									</Table.Cell>
-									<Table.Cell class="hidden text-xs text-muted-foreground sm:table-cell">
-										{secret.projectId ? 'This project' : 'Organisation'}
-										{#if overridden}
-											<Badge
-												variant="outline"
-												class="ml-1 font-normal"
-												title="This project has its own {secret.name}, which is used instead."
-												>overridden</Badge
-											>
-										{/if}
-									</Table.Cell>
-									<Table.Cell class="font-mono text-xs">v{secret.version}</Table.Cell>
-									<Table.Cell class="hidden text-xs text-muted-foreground lg:table-cell">
-										<time datetime={secret.createdAt}>{formatDateTime(secret.createdAt)}</time>
-									</Table.Cell>
-									<Table.Cell class="pr-4 text-right whitespace-nowrap">
-										{#if can.edit && !overridden && !referencedNames.has(secret.name)}
-											<Button size="xs" variant="outline" onclick={() => useSecret(secret)}
-												>Use</Button
-											>
-										{/if}
-										{#if can.deleteSecret && secret.projectId === project.id}
-											<Button
-												variant="ghost-danger"
-												size="icon-sm"
-												aria-label={`Delete secret ${secret.name} version ${secret.version}`}
-												onclick={() => deleteSecret(secret)}
-											>
-												<TrashIcon />
-											</Button>
-										{/if}
-									</Table.Cell>
-								</Table.Row>
-							{/each}
-						</Table.Body>
-					</Table.Root>
-				{/if}
-			</Card.Content>
-			<Card.Footer class="py-3 text-xs text-muted-foreground">
-				Values are fetched by the node only when the app starts and never enter desired state or the
-				on-disk cache. Changing or deleting a secret restarts the apps that use it.
-			</Card.Footer>
-		</Card.Root>
-	</div>
+			</Card.Root>
+		</div>
 	{/if}
 {/if}

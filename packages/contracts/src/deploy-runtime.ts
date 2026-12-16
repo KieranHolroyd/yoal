@@ -8,7 +8,7 @@ import {
 } from './workload.ts';
 
 /*
- * Deploy runtime UX (D380–D386): per-environment variable overrides, deploy hooks, the health
+ * Deploy runtime UX (D380–D385): per-environment variable overrides, deploy hooks, the health
  * check probe and the "what changes" preview for a promote or rollback.
  */
 

@@ -52,7 +52,8 @@
 	function revoke(hook: DeployHookView) {
 		askConfirm({
 			title: `Revoke “${hook.name}”?`,
-			description: 'Calls to its URL fail from now on. This cannot be undone; create a new hook instead.',
+			description:
+				'Calls to its URL fail from now on. This cannot be undone; create a new hook instead.',
 			confirmLabel: 'Revoke hook',
 			tone: 'danger',
 			action: '?/revokeDeployHook',
@@ -75,7 +76,9 @@
 		</Card.Description>
 		{#if canManage}
 			<Card.Action class="self-center">
-				<Button variant="outline" size="sm" onclick={() => (createOpen = true)}><PlusIcon />New hook</Button>
+				<Button variant="outline" size="sm" onclick={() => (createOpen = true)}
+					><PlusIcon />New hook</Button
+				>
 			</Card.Action>
 		{/if}
 	</Card.Header>
@@ -86,8 +89,9 @@
 				<Alert.Description class="space-y-2">
 					<p>It is not shown again. Anyone with it can trigger a deploy of this project.</p>
 					<div class="flex items-center gap-2">
-						<code class="min-w-0 flex-1 truncate rounded bg-muted px-2 py-1 font-mono text-xs" title={secret.url}
-							>{secret.url}</code
+						<code
+							class="min-w-0 flex-1 truncate rounded bg-muted px-2 py-1 font-mono text-xs"
+							title={secret.url}>{secret.url}</code
 						>
 						<CopyButton value={secret.url} label="Copy hook URL" />
 					</div>
@@ -117,9 +121,12 @@
 							{#if hasGitSource}
 								<Table.Cell class="font-mono text-xs">{hook.ref ?? 'source branch'}</Table.Cell>
 							{/if}
-							<Table.Cell><Badge variant="outline" class="font-mono">…{hook.tokenHint}</Badge></Table.Cell>
+							<Table.Cell
+								><Badge variant="outline" class="font-mono">…{hook.tokenHint}</Badge></Table.Cell
+							>
 							<Table.Cell class="hidden text-xs text-muted-foreground md:table-cell">
-								{#if hook.lastUsedAt}<time datetime={hook.lastUsedAt}>{formatDateTime(hook.lastUsedAt)}</time
+								{#if hook.lastUsedAt}<time datetime={hook.lastUsedAt}
+										>{formatDateTime(hook.lastUsedAt)}</time
 									>{:else}never{/if}
 							</Table.Cell>
 							<Table.Cell>
@@ -165,8 +172,16 @@
 			{#if hasGitSource}
 				<Field.Field>
 					<Field.Label for="hook-ref">Ref</Field.Label>
-					<Input id="hook-ref" name="ref" maxlength={255} placeholder="source branch" class="font-mono text-sm" />
-					<Field.Description>Branch, tag or commit to build. A call can pass ?ref= instead.</Field.Description>
+					<Input
+						id="hook-ref"
+						name="ref"
+						maxlength={255}
+						placeholder="source branch"
+						class="font-mono text-sm"
+					/>
+					<Field.Description
+						>Branch, tag or commit to build. A call can pass ?ref= instead.</Field.Description
+					>
 				</Field.Field>
 			{/if}
 		</Field.Group>

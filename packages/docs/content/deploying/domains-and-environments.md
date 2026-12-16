@@ -149,6 +149,10 @@ curl -X POST https://control.example.com/api/v1/projects/my-site/environments \
 
 An environment can be deleted once none of its deployments remain. Production cannot be renamed or deleted.
 
+### Variables per environment
+
+An environment inherits the project's variables and secrets, and can override, add or unset any of them. Choose the environment in the **Environment** selector on the project's **Variables** tab. A deployment keeps the variables of the environment it was created in, so promoting a staging deployment into production also brings staging's variables; the promote dialog lists which names change. See [per-environment variables](/compute/apps-and-containers#per-environment-variables).
+
 ### Deploy to an environment
 
 Use the `environment` option, which defaults to `production`:
