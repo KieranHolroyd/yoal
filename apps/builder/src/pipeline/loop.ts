@@ -84,8 +84,9 @@ export async function runPipelineLoop(config: BuilderConfig, signal: AbortSignal
 				choice = next;
 				executor = new PipelineExecutor(effective(), undefined, { helper });
 				labels = pipelineNodeLabels(effective());
+				// No reap here: jobs still running under the previous executor own their directories and
+				// containers. Orphans are only reaped once, at daemon start.
 				log(`isolation is now ${choice.isolation}: ${choice.reason}`);
-				await executor.reapOrphans().catch((error: unknown) => console.error(`[pipeline] reaping orphans failed: ${errorText(error)}`));
 			}
 		}
 		try {

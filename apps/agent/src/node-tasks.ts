@@ -98,6 +98,7 @@ const JS_NO_MESSAGE_FOUND = 10037;
 const JS_STREAM_NAME_IN_USE = 10058;
 
 interface BrokerHandle {
+	id: string;
 	activationVersion: string;
 	connection: NatsConnection;
 }
@@ -125,6 +126,12 @@ export class NodeTaskRunner {
 	private readonly connectDatabase: CallConnector | undefined;
 	private readonly maxInFlight: number;
 	private readonly brokers = new Map<string, BrokerHandle>();
+	/** Broker connections being opened now, by broker id, so concurrent tasks share one connect. */
+	private readonly opening = new Map<string, { activationVersion: string; connection: Promise<NatsConnection> }>();
+	/** Broker tasks running now, by broker id: a connection in use is only closed once they finish. */
+	private readonly brokerUsers = new Map<string, number>();
+	/** Connections dropped while a task was still running on them, closed when that task finishes. */
+	private readonly retiredBrokers = new Set<BrokerHandle>();
 	private readonly handlers: Handlers;
 	/** Tasks running now, by id; each settles itself and reports its own result. */
 	private readonly inFlight = new Map<string, Promise<void>>();
@@ -248,12 +255,18 @@ export class NodeTaskRunner {
 	async runOne(task: AgentNodeTask, targets: Map<string, WorkloadDesired>, signal: AbortSignal): Promise<AgentNodeTaskResult['results'][number]> {
 		const target = targets.get(task.targetId);
 		if (!target) return { id: task.id, ok: false, error: 'The service is not running on this node any more.' };
+		const broker = task.kind.startsWith('broker.');
+		if (broker) this.brokerUsers.set(target.id, (this.brokerUsers.get(target.id) ?? 0) + 1);
 		try {
 			const handler = this.handlers[task.kind] as (task: AgentNodeTask, target: WorkloadDesired, signal: AbortSignal) => Promise<unknown>;
 			return { id: task.id, ok: true, result: await handler(task, target, signal) };
 		} catch (error) {
-			if (task.kind.startsWith('broker.')) this.drop(target.id);
+			// Only a dead connection is dropped: a JetStream API error (a purge of a missing stream, say)
+			// leaves it usable for the other tasks sharing it.
+			if (broker && this.brokers.get(target.id)?.connection.closed) this.drop(target.id);
 			return { id: task.id, ok: false, error: friendlyError(error).slice(0, 2000) };
+		} finally {
+			if (broker) this.releaseBroker(target.id);
 		}
 	}
 
@@ -284,7 +297,9 @@ export class NodeTaskRunner {
 		const started = performance.now();
 		const seqs: number[] = [];
 		for (let index = 0; index < count; index += 1) {
-			if (signal.aborted) break;
+			// Shutdown part way through: fail the task so its lease lapses and it is retried. The ids are
+			// stable per index, so the messages already sent are swallowed as duplicates on the retry.
+			if (signal.aborted) throw new Error(`Send stopped at ${seqs.length} of ${count} messages because the agent is shutting down.`);
 			const now = this.now();
 			const ack = await publishToQueue(
 				connection,
@@ -455,23 +470,66 @@ export class NodeTaskRunner {
 	private async connectionFor(broker: WorkloadDesired, signal: AbortSignal): Promise<NatsConnection> {
 		const cached = this.brokers.get(broker.id);
 		if (cached && cached.activationVersion === broker.activationVersion) return cached.connection;
+		// Tasks run side by side (D288): share one in-flight open per broker instead of connecting twice.
+		const pending = this.opening.get(broker.id);
+		if (pending && pending.activationVersion === broker.activationVersion) return pending.connection;
 		this.drop(broker.id);
+		const opening = { activationVersion: broker.activationVersion, connection: this.openBroker(broker, signal) };
+		this.opening.set(broker.id, opening);
+		try {
+			const opened = await opening.connection;
+			// Another open for a newer activation may have stored its handle meanwhile; keep that one.
+			const stored = this.brokers.get(broker.id);
+			if (stored && stored.activationVersion === broker.activationVersion) {
+				void Promise.resolve().then(() => opened.close()).catch(() => undefined);
+				return stored.connection;
+			}
+			this.drop(broker.id);
+			this.brokers.set(broker.id, { id: broker.id, activationVersion: broker.activationVersion, connection: opened });
+			return opened;
+		} finally {
+			if (this.opening.get(broker.id) === opening) this.opening.delete(broker.id);
+		}
+	}
+
+	private async openBroker(broker: WorkloadDesired, signal: AbortSignal): Promise<NatsConnection> {
 		const activation = await this.fetchActivation(broker.id, signal);
 		const user = activation.env.YOAL_BROKER_USER;
 		const pass = activation.env.YOAL_BROKER_PASSWORD;
 		if (!user || !pass) throw new Error(`Broker ${broker.id} has no credentials in its activation`);
-		const connection = await this.connect({ host: '127.0.0.1', port: broker.port, user, pass, name: 'yoal-tasks' });
-		this.brokers.set(broker.id, { activationVersion: broker.activationVersion, connection });
-		return connection;
+		return this.connect({ host: '127.0.0.1', port: broker.port, user, pass, name: 'yoal-tasks' });
 	}
 
 	private drop(brokerId: string): void {
 		const handle = this.brokers.get(brokerId);
 		if (!handle) return;
 		this.brokers.delete(brokerId);
+		if ((this.brokerUsers.get(brokerId) ?? 0) > 0) {
+			// A task is still running on it; releaseBroker closes it once that task is done.
+			this.retiredBrokers.add(handle);
+			return;
+		}
+		this.closeBroker(handle);
+	}
+
+	private closeBroker(handle: BrokerHandle): void {
 		void Promise.resolve()
 			.then(() => handle.connection.close())
 			.catch(() => undefined);
+	}
+
+	private releaseBroker(brokerId: string): void {
+		const users = (this.brokerUsers.get(brokerId) ?? 1) - 1;
+		if (users > 0) {
+			this.brokerUsers.set(brokerId, users);
+			return;
+		}
+		this.brokerUsers.delete(brokerId);
+		for (const handle of this.retiredBrokers) {
+			if (handle.id !== brokerId) continue;
+			this.retiredBrokers.delete(handle);
+			this.closeBroker(handle);
+		}
 	}
 
 	private dropGone(targets: Map<string, WorkloadDesired>): void {

@@ -40,7 +40,8 @@ export type Block =
 /** Relative dashboard paths and http(s) URLs only; everything else renders as plain text. */
 export function safeHref(raw: string): { href: string; internal: boolean } | null {
 	const href = raw.trim();
-	if (/^\/(?!\/)/.test(href)) return { href, internal: true };
+	// Browsers treat `/\` as `//` and strip ASCII tab/LF/CR, so those cannot follow the leading slash.
+	if (/^\/(?![\/\\\t\n\r])/.test(href)) return { href, internal: true };
 	try {
 		const url = new URL(href);
 		if (url.protocol === 'http:' || url.protocol === 'https:')
@@ -194,7 +195,7 @@ function matchBracket(source: string, open: number): number {
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([\w+#.-]*)/;
-const HEADING = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const HEADING = /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;
 const BULLET = /^(\s*)[-*+]\s+(?:\[([ xX])\]\s+)?(.*)$/;
 const ORDERED = /^(\s*)(\d{1,9})[.)]\s+(.*)$/;
 const HR = /^ {0,3}([-*_])(\s*\1){2,}\s*$/;

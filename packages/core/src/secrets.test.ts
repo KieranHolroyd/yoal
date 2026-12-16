@@ -57,6 +57,21 @@ describe('secret permissions', () => {
 	});
 });
 
+describe('secret version numbers (bug #42)', () => {
+	test('a deleted newest version keeps its number, so the next set gets a fresh one', async () => {
+		const owner = buildPrincipal({ kind: 'user', userId: 'user_1', orgId: 'org_1', role: 'owner' });
+		await core.secrets.set(owner, { name: 'REUSED_KEY', value: 'v1' });
+		await core.secrets.set(owner, { name: 'REUSED_KEY', value: 'v2' });
+		const third = await core.secrets.set(owner, { name: 'REUSED_KEY', value: 'v3' });
+		expect(third.version).toBe(3);
+		await core.secrets.delete(owner, third.id);
+
+		const fourth = await core.secrets.set(owner, { name: 'REUSED_KEY', value: 'v4' });
+		expect(fourth.version).toBe(4);
+		expect(core.secrets.getValue('org_1', 'REUSED_KEY')?.value).toBe('v4');
+	});
+});
+
 describe('secret listing by scope (D333)', () => {
 	test('projectId lists one project\'s own secrets and null the organisation\'s', async () => {
 		const owner = buildPrincipal({ kind: 'user', userId: 'user_1', orgId: 'org_1', role: 'owner' });

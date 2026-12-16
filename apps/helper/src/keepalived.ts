@@ -80,6 +80,8 @@ export class KeepalivedManager {
 	readonly paths: KeepalivedPaths;
 	private readonly runner: CommandRunner;
 	#last: KeepalivedState | null = null;
+	/** True while the written config has not been loaded by a successful reload. */
+	#reloadPending = false;
 
 	constructor(options: { paths?: Partial<KeepalivedPaths>; runner?: CommandRunner } = {}) {
 		this.paths = { ...DEFAULT_KEEPALIVED_PATHS, ...options.paths };
@@ -101,12 +103,17 @@ export class KeepalivedManager {
 		const state = parseKeepalivedState(raw);
 		const changed = await this.write(state);
 		this.#last = state;
-		if (!changed) return { changed: false, service: this.paths.service };
+		// A failed reload leaves the file written but not loaded, so keep the flag set until a reload
+		// succeeds. Otherwise the next identical configure() sees changed === false and never retries.
+		if (changed) this.#reloadPending = true;
+		if (!this.#reloadPending) return { changed: false, service: this.paths.service };
 		if (await this.isActive()) {
 			const reloaded = await this.run(['reload', this.paths.service]);
 			if (reloaded.code !== 0) throw new KeepalivedError(`could not reload ${this.paths.service}: ${reloaded.stderr.trim()}`);
 		}
-		return { changed: true, service: this.paths.service };
+		// Inactive: the next start reads the file, so nothing is pending.
+		this.#reloadPending = false;
+		return { changed, service: this.paths.service };
 	}
 
 	async start(): Promise<{ service: string }> {

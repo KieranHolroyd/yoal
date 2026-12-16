@@ -118,7 +118,10 @@ export class WireguardManager {
 		let privateKey: string;
 		try {
 			privateKey = (await fs.readFile(this.paths.privateKeyPath, 'utf8')).trim();
-		} catch {
+		} catch (error) {
+			// Only a missing key file means "generate one". Any other read error (EIO, EACCES, EMFILE)
+			// must not look like "no key", or the existing identity would be overwritten.
+			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
 			privateKey = '';
 		}
 		if (!privateKey && this.legacyKeyPath && this.legacyKeyPath !== this.paths.privateKeyPath) {
@@ -268,6 +271,18 @@ export function renderHosts(current: string, hosts: Array<{ name: string; addres
 	return `${[...kept, ...(kept.length ? [''] : []), ...block].join('\n')}\n`;
 }
 
+const IPV4_ADDRESS = '(?:(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
+const IPV4_CIDR_PATTERN = new RegExp(`^${IPV4_ADDRESS}/(?:3[0-2]|[12]\\d|\\d)$`);
+const ENDPOINT_PATTERN = /^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+):(\d{1,5})$/;
+
+/** `host:port` with a bounded port; no whitespace or control characters can reach the rendered config. */
+function isValidEndpoint(value: string): boolean {
+	const match = ENDPOINT_PATTERN.exec(value);
+	if (!match) return false;
+	const port = Number(match[2]);
+	return port >= 1 && port <= 65_535;
+}
+
 /** Strict local validation: the helper does not link the control-plane contracts package. */
 export function parseWireguardState(raw: unknown): WireguardState {
 	if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new WireguardError('state must be an object');
@@ -278,7 +293,7 @@ export function parseWireguardState(raw: unknown): WireguardState {
 	if (address !== null && (typeof address !== 'string' || !/^(?:\d{1,3}\.){3}\d{1,3}$/.test(address)))
 		throw new WireguardError('invalid overlay address');
 	const cidr = record.cidr;
-	if (cidr !== null && typeof cidr !== 'string') throw new WireguardError('invalid overlay CIDR');
+	if (cidr !== null && (typeof cidr !== 'string' || !IPV4_CIDR_PATTERN.test(cidr))) throw new WireguardError('invalid overlay CIDR');
 	const mtu = Number(record.mtu);
 	if (!Number.isInteger(mtu) || mtu < 1280 || mtu > 1420) throw new WireguardError('invalid MTU');
 	const listenPort = Number(record.listenPort);
@@ -290,7 +305,8 @@ export function parseWireguardState(raw: unknown): WireguardState {
 		const peer = value as Record<string, unknown>;
 		if (typeof peer.publicKey !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(peer.publicKey))
 			throw new WireguardError(`peer ${index} has an invalid public key`);
-		if (peer.endpoint !== null && typeof peer.endpoint !== 'string') throw new WireguardError(`peer ${index} has an invalid endpoint`);
+		if (peer.endpoint !== null && (typeof peer.endpoint !== 'string' || !isValidEndpoint(peer.endpoint)))
+			throw new WireguardError(`peer ${index} has an invalid endpoint`);
 		// Empty is a mesh probe (§4.7).
 		if (!Array.isArray(peer.allowedIps) || peer.allowedIps.length > 128)
 			throw new WireguardError(`peer ${index} has invalid allowed IPs`);

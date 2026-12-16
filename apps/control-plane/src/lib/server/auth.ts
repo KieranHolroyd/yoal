@@ -15,7 +15,7 @@ import { mcp } from '@better-auth/mcp';
 import { cimd } from '@better-auth/cimd';
 import { fetchClientMetadataResource } from '@better-auth/cimd/node';
 import { allPermissions, roles, statements, type Permission, type Role } from '@yoal/contracts';
-import { preferredMembership } from '@yoal/core';
+import { applyApiKeyDailyLimit, preferredMembership } from '@yoal/core';
 import { getRequestEvent } from '$app/server';
 import * as z from 'zod';
 import { allowDcr, authSecret, contentDomain, github, gitlab, mcpResource, openSignup, platformOrigin, smtp } from './config';
@@ -444,6 +444,15 @@ export const auth = betterAuth({
 				}
 			}
 
+			// Keys minted through Better Auth's own endpoint get the org's daily limit too (D486), the
+			// same as the dashboard action, which can no longer be the only route to a limited key.
+			if (ctx.path === '/api-key/create' && !(ctx.context.returned instanceof APIError)) {
+				const keyId = (ctx.context.returned as { id?: unknown } | undefined)?.id;
+				const orgId = (await getSessionFromCtx(ctx).catch(() => null))?.session.activeOrganizationId;
+				if (typeof keyId === 'string' && orgId)
+					applyApiKeyDailyLimit(sqlite, { keyId }, core.authPolicy.forOrg(orgId).apiKeyDailyLimit);
+			}
+
 			const factor = factorProvedBy(ctx.path);
 			if (!factor) return;
 			if (ctx.context.returned instanceof APIError) {
@@ -614,6 +623,14 @@ export const auth = betterAuth({
 				// A reduced role ends the member's sessions in this org (D484); any role change clears
 				// their step-up window (STEP-UP.md §3).
 				afterUpdateMemberRole: async ({ organization, user, previousRole, member }) => {
+					// The engine authorises from iam bindings, not `member.role`: re-mirror the built-in
+					// binding for any path that changes the role (the dashboard action also syncs; this
+					// covers a direct POST to /api/auth/organization/update-member-role).
+					try {
+						core.ctx.iam.syncMemberRole(organization.id, user.id);
+					} catch (error) {
+						console.error('[auth] could not re-mirror the member role binding:', error);
+					}
 					try {
 						clearStepUpForUser(user.id);
 						if (isRoleReduction(previousRole, member.role)) {

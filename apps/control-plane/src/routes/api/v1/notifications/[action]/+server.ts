@@ -24,8 +24,8 @@ export const POST: RequestHandler = (event) =>
 			const body = await readJson(event.request, notificationSnoozeSchema);
 			return json(core.inbox.notifications.snooze(principal, body.ids, body.until));
 		}
+		if (!Object.hasOwn(STATES, action)) throw new NotFoundError('Notification action');
 		const state = STATES[action as keyof typeof STATES];
-		if (!state) throw new NotFoundError('Notification action');
 		const body = await readJson(event.request, notificationMarkSchema);
 		return json(core.inbox.notifications.mark(principal, 'all' in body ? 'all' : body.ids, state));
 	});

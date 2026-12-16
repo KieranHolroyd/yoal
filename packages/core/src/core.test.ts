@@ -141,4 +141,27 @@ describe('site access tokens and share-link sessions', () => {
 		const dated = await core.access.createShareLink(principal, project, { expiresAt: explicit, neverExpires: true });
 		expect(dated.expiresAt).toBe(explicit);
 	});
+
+	test('an email allow list matches case-insensitively (bug #34)', async () => {
+		const project = core.projects.requireRow(principal, 'blog');
+		const link = await core.access.createShareLink(principal, project, { allowedEmails: ['Alice@Example.com'] });
+		const raw = new URL(link.url!).searchParams.get('_yoal_share')!;
+		const visitor = { ip: '9.9.9.9', userAgent: 'allow-list-test' };
+		expect(core.access.shareAccess(raw, { ...visitor, email: 'alice@example.com' }).token).toEqual(expect.any(String));
+		expect(core.access.shareAccess(raw, { ...visitor, email: 'ALICE@example.com' }).token).toEqual(expect.any(String));
+		expect(() => core.access.shareAccess(raw, { ...visitor, email: 'bob@example.com' })).toThrow(/restricted to specific email/);
+	});
+
+	test('revoking an already-revoked link keeps its original revoked_at', async () => {
+		const project = core.projects.requireRow(principal, 'blog');
+		const link = await core.access.createShareLink(principal, project, { neverExpires: true });
+		const firstAt = clock;
+		await core.access.revokeShareLink(principal, project, link.id);
+		const firstRevocation = core.access.revocations().find((r) => r.id === link.id);
+		expect(firstRevocation?.revokedAt).toBe(new Date(firstAt).toISOString());
+		clock += 60_000;
+		await core.access.revokeShareLink(principal, project, link.id);
+		const again = core.access.revocations().find((r) => r.id === link.id);
+		expect(again?.revokedAt).toBe(new Date(firstAt).toISOString());
+	});
 });

@@ -626,6 +626,8 @@ export class MaintenanceService {
 		void this.ctx.registry.sweepPins().catch((error) => console.warn('[registry] pin sweep failed:', error));
 		this.ctx.db.delete(shareRedemptions).where(lt(shareRedemptions.expiresAt, cutoff)).run();
 		this.ctx.db.delete(shareLinks).where(lt(shareLinks.revokedAt, cutoff)).run();
+		// Password lockout rows for addresses that stopped failing (incl. unknown ones) (bug #47).
+		this.ctx.userPoolEngine.pruneLockouts();
 	}
 
 	/** Managed databases near their storage budget or connection limit (D57). */

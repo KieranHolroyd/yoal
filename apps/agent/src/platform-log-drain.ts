@@ -10,7 +10,7 @@ import {
 } from '@yoal/contracts';
 import type { HelperLogEntry, HelperLogResult, LogReadOptions } from './helper-client.ts';
 import { joinMultilineEntries, parseJoinedLogMessage } from './log-drain.ts';
-import { postNodeLogBatch } from './log-records.ts';
+import { LogRecordsPostError, postNodeLogBatch } from './log-records.ts';
 
 const DEFAULT_INTERVAL_MS = 5_000;
 /** While the control plane's `PLATFORM_LOGS` flag is off, probe this often instead of reading. */
@@ -175,11 +175,21 @@ export class PlatformLogDrain {
 				if (result.nextCursor && result.nextCursor !== cursor) await this.saveCursor(state, unit, result.nextCursor);
 				return stored;
 			}
-			const response = await this.post({
-				target: { kind: 'platform', unit },
-				records: platformLogRecords(unit, result.entries),
-				dropped: 0,
-			});
+			let response: { stored: number };
+			try {
+				response = await this.post({
+					target: { kind: 'platform', unit },
+					records: platformLogRecords(unit, result.entries),
+					dropped: 0,
+				});
+			} catch (error) {
+				// A permanent refusal (bad record, 4xx) will not change on retry: skip the batch and move on,
+				// or every pass would die on this unit and starve the units after it. Retryable failures and
+				// a missing route (an older control plane) keep the cursor and stop this pass as before.
+				if (!(error instanceof LogRecordsPostError) || error.retry || error.routeMissing) throw error;
+				this.log('warn', `Platform log batch refused (${unit}), skipping ${result.entries.length} lines: ${errorText(error)}`);
+				response = { stored: 0 };
+			}
 			if (this.disabled) return stored;
 			stored += response.stored;
 			const next = result.nextCursor ?? result.entries.at(-1)?.cursor;

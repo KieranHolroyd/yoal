@@ -1,4 +1,4 @@
-import { and, eq, inArray, lt } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lt } from 'drizzle-orm';
 import { uploadSessions } from '@yoal/db';
 import { limits, type InlineFile, type Principal } from '@yoal/contracts';
 import { entriesFromFiles, entriesFromZip, type FileEntry } from './artifact.ts';
@@ -92,11 +92,30 @@ export class UploadService {
 			this.ctx.db.update(uploadSessions).set({ status: 'expired' }).where(eq(uploadSessions.id, uploadId)).run();
 			throw new ValidationError('Upload expired before it was finalized.');
 		}
+		// Claim the session before the first await. Two finalize calls (a CI retry, a double click) can
+		// both pass the pending check above; only the one whose conditional update lands may deploy.
+		// finalizedAt is the marker: it is stamped on success anyway, and releaseClaim clears it when
+		// this call gives up before deploying so the client can retry.
+		const claimed = this.ctx.db
+			.update(uploadSessions)
+			.set({ finalizedAt: this.ctx.now() })
+			.where(
+				and(eq(uploadSessions.id, uploadId), eq(uploadSessions.status, 'pending'), isNull(uploadSessions.finalizedAt)),
+			)
+			.returning({ id: uploadSessions.id })
+			.all();
+		if (claimed.length === 0) throw new ValidationError('This upload is already being finalized.');
 		// Reject oversize uploads before buffering them (presigned PUTs carry no size cap). A finalize
 		// that arrives before the PUT leaves the session pending so the client can retry.
-		const storedBytes = await this.ctx.objectStore.size?.(session.objectKey);
-		if (storedBytes === null)
-			throw new ValidationError('Nothing has been uploaded for this session yet. PUT the zip to the upload URL first.');
+		let storedBytes: number | null | undefined;
+		try {
+			storedBytes = await this.ctx.objectStore.size?.(session.objectKey);
+			if (storedBytes === null)
+				throw new ValidationError('Nothing has been uploaded for this session yet. PUT the zip to the upload URL first.');
+		} catch (error) {
+			this.releaseClaim(uploadId);
+			throw error;
+		}
 		try {
 			if (storedBytes !== undefined && storedBytes > limits.artifactBytes)
 				throw new ValidationError(`Archive is ${storedBytes} bytes; the limit is ${limits.artifactBytes}.`);
@@ -123,6 +142,15 @@ export class UploadService {
 			await this.ctx.objectStore.delete(session.objectKey).catch(() => undefined);
 			throw error;
 		}
+	}
+
+	/** Undo finalize's claim for a session that is still pending, so a later finalize can run. */
+	private releaseClaim(uploadId: string): void {
+		this.ctx.db
+			.update(uploadSessions)
+			.set({ finalizedAt: null })
+			.where(and(eq(uploadSessions.id, uploadId), eq(uploadSessions.status, 'pending')))
+			.run();
 	}
 
 	/** Inline deploy: decode the files an MCP client sent, never write them to disk first. */

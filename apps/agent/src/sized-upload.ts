@@ -31,13 +31,19 @@ export async function putWithLength(input: {
 		const file = await open(path, 'wx', 0o600);
 		try {
 			const reader = input.body.getReader();
-			for (;;) {
-				input.signal?.throwIfAborted();
-				const { done, value } = await reader.read();
-				if (done) break;
-				hash.update(value);
-				sizeBytes += value.byteLength;
-				await file.write(value);
+			try {
+				for (;;) {
+					input.signal?.throwIfAborted();
+					const { done, value } = await reader.read();
+					if (done) break;
+					hash.update(value);
+					sizeBytes += value.byteLength;
+					await file.write(value);
+				}
+			} catch (error) {
+				// Release the producer (pg_dump, snapshot helper) instead of leaving its pipe blocked.
+				await reader.cancel(error).catch(() => {});
+				throw error;
 			}
 		} finally {
 			await file.close();

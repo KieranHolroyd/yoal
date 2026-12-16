@@ -6,7 +6,7 @@ import type { BuildJob, BuildLogChunk, BuildReport } from '@yoal/contracts';
 import type { ControlClient } from './client.ts';
 import { BuildValidationError } from './command.ts';
 import { loadConfig } from './config.ts';
-import { insideCheckout, JobRunner } from './runner.ts';
+import { insideCheckout, JobRunner, pumpLines } from './runner.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'yoal-runner-'));
 const checkout = join(root, 'checkout');
@@ -160,4 +160,25 @@ describe('JobRunner dependency cache', () => {
 			server.stop(true);
 		}
 	}, 20_000);
+});
+
+describe('pumpLines', () => {
+	function streamOf(chunks: string[]): ReadableStream<Uint8Array> {
+		const enc = new TextEncoder();
+		return new ReadableStream<Uint8Array>({
+			start(controller) {
+				for (const chunk of chunks) controller.enqueue(enc.encode(chunk));
+				controller.close();
+			},
+		});
+	}
+
+	test('keeps every byte of an oversized unterminated line, in bounded pieces', async () => {
+		const line = 'a'.repeat(100_000);
+		const chunks = [line.slice(0, 40_000), line.slice(40_000, 80_000), line.slice(80_000)];
+		const emitted: string[] = [];
+		await pumpLines(streamOf(chunks), 'stdout', (_stream, text) => emitted.push(text));
+		expect(emitted.every((text) => text.length <= 16_384)).toBe(true);
+		expect(emitted.join('')).toBe(line);
+	});
 });

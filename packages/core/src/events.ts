@@ -574,8 +574,13 @@ export class EventService {
 	}
 
 	private rulesFor(orgId: string, source: EventSource): RuleRow[] {
+		// A rule whose broker is soft-deleted can never be leased (lease() skips those), so it must not
+		// enqueue. The rule itself is kept: restoring the broker resumes it (bug #52).
 		return this.ctx.sqlite
-			.query<RuleRow, [string, string]>('SELECT * FROM event_rules WHERE org_id = ? AND source = ? AND enabled = 1')
+			.query<RuleRow, [string, string]>(
+				`SELECT r.* FROM event_rules r JOIN brokers b ON b.id = r.broker_id
+				 WHERE r.org_id = ? AND r.source = ? AND r.enabled = 1 AND b.deleted_at IS NULL`,
+			)
 			.all(orgId, source);
 	}
 

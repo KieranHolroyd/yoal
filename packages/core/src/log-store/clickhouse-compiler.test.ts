@@ -143,4 +143,9 @@ describe('filters', () => {
 		expect(escapeParamString('a\tb\\c\nd')).toBe('a\\tb\\\\c\\nd');
 		expect(frag(field('@k', 'eq', 'tab\there')).params.p1).toBe('tab\\there');
 	});
+
+	test('eq folds the value with ASCII-only lower, like the column (non-ASCII letters are not folded)', () => {
+		expect(Object.values(frag(field('@user', 'eq', 'Émile')).params)).toEqual(['user', 'Émile']);
+		expect(Object.values(frag(field('@user', 'eq', 'ABC-Def')).params)).toEqual(['user', 'abc-def']);
+	});
 });

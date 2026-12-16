@@ -44,8 +44,8 @@ export function registerProjectTools({ tool, principal, era }: McpToolContext): 
 			scopeChallenge: requires('project:read'),
 		},
 		async ({ project }) =>
-			run(() => {
-				const view = core.projects.get(principal, project);
+			run(async () => {
+				const view = await core.projects.get(principal, project);
 				const row = core.projects.requireRow(principal, project);
 				return {
 					...view,

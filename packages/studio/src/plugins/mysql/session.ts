@@ -245,6 +245,15 @@ function errorCode(error: MysqlError, readOnly: boolean): StudioErrorCode {
 	}
 }
 
+/**
+ * Errors after which the server has already rolled back the whole transaction (or, for lock
+ * wait timeouts under innodb_rollback_on_timeout, may have). Later statements in the same apply
+ * would then autocommit outside it, so the apply must stop rather than record a conflict.
+ */
+export function abortsTransaction(error: MysqlError): boolean {
+	return error.errno === 1213 /* ER_LOCK_DEADLOCK */ || error.errno === 1205; /* ER_LOCK_WAIT_TIMEOUT */
+}
+
 /** The server's message plus its errno/SQLSTATE, the way the mysql client prints them. */
 function errorMessage(error: MysqlError): string {
 	const message = error.sqlMessage ?? error.message;
@@ -931,7 +940,7 @@ export class MysqlSession implements StudioSession {
 				} catch (error) {
 					const mysql = error as MysqlError;
 					// Row-level refusals (duplicate key, constraint, bad value) are conflicts for that change.
-					if (mysql.errno === undefined || mysql.fatal) throw error;
+					if (mysql.errno === undefined || mysql.fatal || abortsTransaction(mysql)) throw error;
 					conflicts.push({ index, reason: errorMessage(mysql) });
 				}
 			}

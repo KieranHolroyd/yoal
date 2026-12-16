@@ -105,6 +105,24 @@ describe('CacheObject store and match', () => {
 	});
 });
 
+describe('CacheObject range handling', () => {
+	test('an unsatisfiable Range gets a 416 with Content-Range and no stored Content-Length', async () => {
+		const { cache } = harness();
+		await put(
+			cache,
+			URL_ONE,
+			serialize(200, { 'Cache-Control': 'max-age=60', 'Content-Length': '6' }, 'abcdef'),
+		);
+
+		const response = await get(cache, URL_ONE, { Range: 'bytes=100-200' });
+		expect(response.status).toBe(416);
+		expect(response.headers.get('Content-Range')).toBe('bytes */6');
+		expect(response.headers.get('Content-Length')).toBeNull();
+		expect(response.headers.get('CF-Cache-Status')).toBe('HIT');
+		expect(await response.text()).toBe('');
+	});
+});
+
 describe('CacheObject cacheability', () => {
 	test('refuses no-store, private, no-cache and Set-Cookie responses with 413', async () => {
 		const { cache, storage } = harness();
@@ -120,5 +138,51 @@ describe('CacheObject cacheability', () => {
 			expect(await get(cache, `https://app.example/${url}`)).toMatchObject({ status: 504 });
 		}
 		expect([...storage.map.keys()]).toEqual([]);
+	});
+});
+
+describe('CacheObject cf.cacheKey namespacing', () => {
+	/** A request carrying `cf.cacheKey`, as workerd sets it (the Request constructor does not). */
+	function withCacheKey(url: string, cacheKey: string, init: RequestInit = {}): Request {
+		return Object.assign(new Request(url, init), { cf: { cacheKey } });
+	}
+
+	test('a default-cache override cannot read a named cache entry for the same URL', async () => {
+		const { cache } = harness();
+		const body = serialize(200, { 'Cache-Control': 'max-age=60' }, 'default-only');
+		const stored = await cache.fetch(
+			withCacheKey(URL_ONE, 'named:app:' + URL_ONE, { method: 'PUT', body }),
+		);
+		expect(stored.status).toBe(204);
+
+		const named = await cache.fetch(
+			new Request(URL_ONE, { headers: { 'cf-cache-namespace': 'app' } }),
+		);
+		expect(named.headers.get('CF-Cache-Status')).toBe('MISS');
+		expect(named.status).toBe(504);
+
+		const overrideHit = await cache.fetch(withCacheKey(URL_ONE, 'named:app:' + URL_ONE));
+		expect(overrideHit.headers.get('CF-Cache-Status')).toBe('HIT');
+		expect(await overrideHit.text()).toBe('default-only');
+	});
+});
+
+describe('CacheObject conditional requests', () => {
+	test('If-None-Match matches an ETag that contains a comma', async () => {
+		const { cache } = harness();
+		await put(
+			cache,
+			URL_ONE,
+			serialize(200, { ETag: '"a,b"', 'Cache-Control': 'public, max-age=60' }, 'body'),
+		);
+
+		const revalidated = await get(cache, URL_ONE, { 'If-None-Match': '"a,b"' });
+		expect(revalidated.status).toBe(304);
+
+		const listed = await get(cache, URL_ONE, { 'If-None-Match': '"x", "a,b", "y"' });
+		expect(listed.status).toBe(304);
+
+		const other = await get(cache, URL_ONE, { 'If-None-Match': '"a"' });
+		expect(other.status).toBe(200);
 	});
 });

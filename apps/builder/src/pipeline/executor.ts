@@ -153,14 +153,17 @@ export class PipelineExecutor {
 		const services: string[] = [];
 		let network: string | null = null;
 
+		// Asks the step runner to stop and arms the force-kill deadline. Used both when a cancel lands
+		// on a running step and when one lands during clone/pull/start, before the step existed.
+		const stopStep = () => {
+			step?.terminate();
+			if (!graceTimer) graceTimer = setTimeout(() => step?.kill(), (CANCEL_GRACE_SECONDS + 5) * 1_000);
+		};
 		const requestCancel = (why: string) => {
 			if (cancelRequested) return;
 			cancelRequested = true;
 			this.log(`${jobId} ${why}; stopping the step runner`);
-			if (step) {
-				step.terminate();
-				graceTimer = setTimeout(() => step?.kill(), (CANCEL_GRACE_SECONDS + 5) * 1_000);
-			}
+			if (step) stopStep();
 		};
 		const heartbeat = setInterval(() => {
 			api.heartbeat().then(
@@ -246,7 +249,7 @@ export class PipelineExecutor {
 				if (config.buildUser) await this.handOver(dirs.root);
 				step = this.spawnSandbox(claim, dirs, stepCommand, jobFile, env, hardLimitMs);
 			}
-			if (cancelRequested) step.terminate();
+			if (cancelRequested) stopStep();
 			const code = await step.exited;
 			if (code === 0 && !hostTimedOut) {
 				this.log(`${jobId} finished`);

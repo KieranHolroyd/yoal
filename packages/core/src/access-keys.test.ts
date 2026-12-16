@@ -241,6 +241,18 @@ describe('access keys', () => {
 		expect(core.ctx.accessKeys.verify(created.key)?.orgId).toBe('org_1');
 	});
 
+	test('a key whose permissions are all retired from the catalog stays restricted to nothing', () => {
+		const owner = principal();
+		const created = core.ctx.accessKeys.create(owner, { name: 'retired', permissions: ['project:read'] });
+		opened.sqlite.run('UPDATE access_keys SET restriction_json = ? WHERE id = ?', [
+			'{"permissions":["retired:permission"]}',
+			created.accessKey.id,
+		]);
+
+		expect(core.ctx.accessKeys.verify(created.key)?.permissions).toEqual([]);
+		expect(core.ctx.accessKeys.list(owner)[0]?.permissions).toEqual([]);
+	});
+
 	test('a service-account key needs manage-keys and an account in the same org', () => {
 		const owner = principal();
 		const account = core.ctx.serviceAccounts.create(owner, { name: 'ci-bot' });
@@ -264,6 +276,15 @@ describe('access keys', () => {
 });
 
 describe('Better Auth key migration (spike S1)', () => {
+	test('a migrated key whose scopes are all unknown stays restricted to nothing', () => {
+		addMembership('user_1');
+		const legacy = insertApiKey({ metadata: '{"scopes":["legacy:read"]}' });
+
+		core.ctx.accessKeys.migrateBetterAuthKeys('org_1', principal());
+		const migrated = core.ctx.accessKeys.verify(legacy.raw);
+		expect(migrated?.permissions).toEqual([]);
+	});
+
 	test('a revoked migrated key is still recognised, so the Better Auth fallback cannot revive it', () => {
 		addMembership('user_1');
 		const legacy = insertApiKey();

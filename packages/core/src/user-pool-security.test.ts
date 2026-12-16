@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,6 +10,7 @@ import { createCore, type Core } from './index.ts';
 import { LocalObjectStore } from './object-store.ts';
 import { buildPrincipal } from './orgs.ts';
 import {
+	USER_POOL_LOCKOUT_RETENTION_MS,
 	USER_POOL_LOCKOUT_THRESHOLD,
 	USER_POOL_OTP_MAX_ATTEMPTS,
 	setUserPoolBreachCheckFetch,
@@ -165,6 +166,25 @@ describe('password lockout', () => {
 		expect(signedIn.token).toBeString();
 	});
 
+	test('an unknown address runs a password verification too, so timing is not an account oracle', async () => {
+		const pool = await createPool();
+		await core.userPoolEngine.signUp(pool.id, 'ada@example.com', 'correct horse battery');
+		const verify = spyOn(Bun.password, 'verify');
+		try {
+			await expect(
+				core.userPoolEngine.signIn(pool.id, 'nobody@example.com', 'wrong password')
+			).rejects.toBeInstanceOf(UnauthorizedError);
+			const unknownCalls = verify.mock.calls.length;
+			await expect(
+				core.userPoolEngine.signIn(pool.id, 'ada@example.com', 'wrong password')
+			).rejects.toBeInstanceOf(UnauthorizedError);
+			expect(unknownCalls).toBe(1);
+			expect(verify.mock.calls.length - unknownCalls).toBe(1);
+		} finally {
+			verify.mockRestore();
+		}
+	});
+
 	test('an unknown address is counted too, so lockout is not an account oracle', async () => {
 		const pool = await createPool();
 		for (let attempt = 0; attempt < USER_POOL_LOCKOUT_THRESHOLD; attempt += 1)
@@ -174,6 +194,25 @@ describe('password lockout', () => {
 		await expect(
 			core.userPoolEngine.signIn(pool.id, 'nobody@example.com', 'wrong password')
 		).rejects.toBeInstanceOf(RateLimitError);
+	});
+
+	test('the maintenance prune deletes lockout rows that have been idle past the retention window', async () => {
+		const pool = await createPool();
+		await expect(
+			core.userPoolEngine.signIn(pool.id, 'drifter@example.com', 'wrong password')
+		).rejects.toBeInstanceOf(UnauthorizedError);
+		now += USER_POOL_LOCKOUT_RETENTION_MS + 1;
+		await expect(
+			core.userPoolEngine.signIn(pool.id, 'fresh@example.com', 'wrong password')
+		).rejects.toBeInstanceOf(UnauthorizedError);
+		const lockoutRows = () =>
+			opened.sqlite
+				.query<{ key: string }, []>("SELECT key FROM settings WHERE key GLOB 'user_pool.*.lockout.*'")
+				.all();
+		expect(lockoutRows()).toHaveLength(2);
+
+		expect(core.userPoolEngine.pruneLockouts()).toBe(1);
+		expect(lockoutRows()).toHaveLength(1);
 	});
 });
 

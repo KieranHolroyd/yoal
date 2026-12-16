@@ -17,6 +17,10 @@ export interface CronFields {
 	days: Set<number>;
 	months: Set<number>;
 	weekdays: Set<number>;
+	/** The day-of-month field starts with `*` (Vixie cron's DOM_STAR). */
+	dayWildcard: boolean;
+	/** The weekday field starts with `*` (Vixie cron's DOW_STAR). */
+	weekdayWildcard: boolean;
 }
 
 const LIMITS: ReadonlyArray<{ name: string; min: number; max: number }> = [
@@ -53,6 +57,8 @@ export function parseCronWith(
 		days: parseField(parts[2]!, LIMITS[2]!, error),
 		months: parseField(parts[3]!, LIMITS[3]!, error),
 		weekdays: parseField(parts[4]!, LIMITS[4]!, error),
+		dayWildcard: parts[2]!.startsWith('*'),
+		weekdayWildcard: parts[4]!.startsWith('*'),
 	};
 	cache.set(expression, fields);
 	return fields;
@@ -77,7 +83,9 @@ function parseField(
 			start = limit.min;
 			end = limit.max;
 		} else if (range?.includes('-')) {
-			const [a, b] = range.split('-');
+			const pieces = range.split('-');
+			if (pieces.length !== 2) throw invalid(limit, error);
+			const [a, b] = pieces;
 			if (!isNumber(a) || !isNumber(b)) throw invalid(limit, error);
 			start = Number(a);
 			end = Number(b);
@@ -107,29 +115,34 @@ function invalid(
 /** True when `date` (UTC) matches the expression. */
 export function cronMatches(date: Date, expression: string): boolean {
 	const fields = parseCron(expression);
-	const weekday = date.getUTCDay();
 	return (
 		fields.minutes.has(date.getUTCMinutes()) &&
 		fields.hours.has(date.getUTCHours()) &&
-		fields.days.has(date.getUTCDate()) &&
 		fields.months.has(date.getUTCMonth() + 1) &&
-		fields.weekdays.has(weekday)
+		dayMatches(fields, date.getUTCDate(), date.getUTCDay())
 	);
 }
 
 /**
+ * Whether a calendar day matches the day-of-month and weekday fields. As in standard (Vixie/POSIX)
+ * cron: when both fields are restricted the day matches if either does; when either is a wildcard
+ * the two are ANDed, so the restricted one alone decides.
+ */
+function dayMatches(fields: CronFields, dayOfMonth: number, weekday: number): boolean {
+	const dayOk = fields.days.has(dayOfMonth);
+	const weekdayOk = fields.weekdays.has(weekday);
+	if (fields.dayWildcard || fields.weekdayWildcard) return dayOk && weekdayOk;
+	return dayOk || weekdayOk;
+}
+
+/**
  * Next matching minute strictly after `from` (epoch ms), or null when the expression cannot match
- * within a year (for example 31 February). A year is enough for every practical schedule; a
- * schedule that never fires is rejected by the caller rather than silently never running.
+ * within the search window (for example 31 February). The window is the same one the zoned search
+ * uses, so a leap-day schedule (up to four years away) is found; a schedule that never fires is
+ * rejected by the caller rather than silently never running.
  */
 export function nextCronTime(expression: string, from: number): number | null {
-	parseCron(expression);
-	const start = Math.floor(from / 60_000) * 60_000 + 60_000;
-	const limit = start + 366 * 86_400_000;
-	for (let time = start; time <= limit; time += 60_000) {
-		if (cronMatches(new Date(time), expression)) return time;
-	}
-	return null;
+	return nextZonedCron(parseCron(expression), from, 'UTC');
 }
 
 // ------------------------------------------------------------------ schedules (D283)
@@ -361,7 +374,7 @@ function nextZonedCron(fields: CronFields, from: number, timeZone: string): numb
 		const day = new Date(firstDay + offsetDays * DAY);
 		const month = day.getUTCMonth() + 1;
 		const date = day.getUTCDate();
-		if (!fields.months.has(month) || !fields.days.has(date) || !fields.weekdays.has(day.getUTCDay())) continue;
+		if (!fields.months.has(month) || !dayMatches(fields, date, day.getUTCDay())) continue;
 		const year = day.getUTCFullYear();
 		for (const hour of hours) {
 			for (const minute of minutes) {

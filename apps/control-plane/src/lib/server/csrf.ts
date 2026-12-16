@@ -19,9 +19,13 @@ const COOKIELESS_ENDPOINTS = new Set([
 	'/api/auth/oauth2/revoke',
 	'/api/auth/oauth2/introspect',
 	'/api/v1/cli/token',
+	// RFC 8693 token exchange (docs/IAM.md §7.3): the subject token is the credential, for CI/workloads.
+	'/api/iam/token',
 	'/api/domains/ask',
 	// W15 external prober: authenticated by its registration token, never a cookie.
 	'/api/v1/ha/prober/report',
+	// Edge service-token last-used reporting (IAM.md I25): sent by the agent with no Origin.
+	'/api/v1/access/service-tokens/touch',
 	'/mcp',
 	'/_yoal/site-login',
 ]);
@@ -43,7 +47,14 @@ const COOKIELESS_PREFIXES = [
 	'/api/webhooks/',
 	// Deploy hooks (D383): the token in the path is the credential, never a cookie.
 	'/api/hooks/',
+	// Kubernetes log shipper (docs/KUBERNETES.md K23): the cluster's ingest token is the credential.
+	'/api/v1/kubernetes-ingest/',
 	'/share/storage/',
+	// SAML SSO (IAM.md): the ACS POST, the callback and IdP-initiated SLO are cross-site form posts
+	// from the IdP's own page, so they carry the IdP's Origin (or `null`). The SAML signature and
+	// RelayState authenticate them, never a session cookie.
+	'/api/auth/sso/saml2/sp/',
+	'/api/auth/sso/saml2/callback/',
 ];
 
 export type CsrfDecision = { ok: true } | { ok: false; reason: string };

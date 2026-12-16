@@ -42,7 +42,8 @@ type DirEntry = (u64, FileType, OsString);
 struct Handle {
     ino: u64,
     rel: PathBuf,
-    file: File,
+    /// Shared so read/write can do their I/O after the handle table lock is released.
+    file: Arc<File>,
     /// The fd is O_DIRECT (daemon I/O for an O_DIRECT open): I/O needs aligned buffers.
     direct: bool,
     /// Opened for writing: on release, a changed (or new) file is logged for replicas.
@@ -329,7 +330,7 @@ impl PoolFs {
             Handle {
                 ino,
                 rel,
-                file,
+                file: Arc::new(file),
                 direct,
                 write,
                 created,
@@ -979,14 +980,19 @@ impl Filesystem for PoolFs {
         _lock_owner: Option<LockOwner>,
         reply: ReplyData,
     ) {
-        let handles = self.handles.lock();
-        let Some(h) = handles.get(&fh.0) else {
-            return reply.error(Errno::EBADF);
+        // Take the fd out of the table and drop the lock before the I/O, so a slow branch
+        // does not stall every other handle in the pool.
+        let (file, direct) = {
+            let handles = self.handles.lock();
+            let Some(h) = handles.get(&fh.0) else {
+                return reply.error(Errno::EBADF);
+            };
+            (h.file.clone(), h.direct)
         };
-        if h.direct {
+        if direct {
             // One aligned pread; the kernel already split the request into aligned chunks.
             let mut buf = AlignedBuf::zeroed(size as usize);
-            return match h.file.read_at(&mut buf.as_mut()[..size as usize], offset) {
+            return match file.read_at(&mut buf.as_mut()[..size as usize], offset) {
                 Ok(n) => reply.data(&buf.as_slice()[..n]),
                 Err(e) => reply.error(errno(e)),
             };
@@ -994,7 +1000,7 @@ impl Filesystem for PoolFs {
         let mut buf = vec![0u8; size as usize];
         let mut got = 0;
         while got < buf.len() {
-            match h.file.read_at(&mut buf[got..], offset + got as u64) {
+            match file.read_at(&mut buf[got..], offset + got as u64) {
                 Ok(0) => break,
                 Ok(n) => got += n,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -1019,45 +1025,52 @@ impl Filesystem for PoolFs {
         if !self.pool.writable() {
             return reply.error(Errno::EROFS);
         }
-        let mut handles = self.handles.lock();
-        let Some(h) = handles.get_mut(&fh.0) else {
-            return reply.error(Errno::EBADF);
+        // The write runs without the table lock (bug #71); it lands before the op is logged
+        // (bug #72), because an early-shipped range makes replicas read the primary's bytes.
+        let (file, direct) = {
+            let handles = self.handles.lock();
+            let Some(h) = handles.get(&fh.0) else {
+                return reply.error(Errno::EBADF);
+            };
+            (h.file.clone(), h.direct)
         };
-        if self.pool.log.is_some() {
-            add_range(&mut h.dirty, offset, data.len() as u64);
-            // Ship big backlogs early (no wait), so fsync only waits for the tail.
-            let dirty: u64 = h.dirty.iter().map(|r| r.1).sum();
-            if dirty > EARLY_SHIP_BYTES
-                && self.pool.is_primary()
-                && !self.pool.sync_peers().is_empty()
-            {
-                let size = h
-                    .file
-                    .metadata()
-                    .map(|m| m.len())
-                    .unwrap_or(0)
-                    .max(offset + data.len() as u64);
-                let ranges = std::mem::take(&mut h.dirty);
-                h.shipped = Some(size);
-                self.pool.log_op(Op::Write {
-                    path: h.rel.as_path().into(),
-                    size,
-                    ranges,
-                });
-            }
-        }
-        if h.direct {
+        let written = if direct {
             let mut buf = AlignedBuf::zeroed(data.len());
             buf.as_mut()[..data.len()].copy_from_slice(data);
-            return match h.file.write_all_at(&buf.as_slice()[..data.len()], offset) {
-                Ok(()) => reply.written(data.len() as u32),
-                Err(e) => reply.error(errno(e)),
-            };
+            file.write_all_at(&buf.as_slice()[..data.len()], offset)
+        } else {
+            file.write_all_at(data, offset)
+        };
+        if let Err(e) = written {
+            return reply.error(errno(e));
         }
-        match h.file.write_all_at(data, offset) {
-            Ok(()) => reply.written(data.len() as u32),
-            Err(e) => reply.error(errno(e)),
+        if self.pool.log.is_some() {
+            let mut handles = self.handles.lock();
+            if let Some(h) = handles.get_mut(&fh.0) {
+                add_range(&mut h.dirty, offset, data.len() as u64);
+                // Ship big backlogs early (no wait), so fsync only waits for the tail.
+                let dirty: u64 = h.dirty.iter().map(|r| r.1).sum();
+                if dirty > EARLY_SHIP_BYTES
+                    && self.pool.is_primary()
+                    && !self.pool.sync_peers().is_empty()
+                {
+                    let size = h
+                        .file
+                        .metadata()
+                        .map(|m| m.len())
+                        .unwrap_or(0)
+                        .max(offset + data.len() as u64);
+                    let ranges = std::mem::take(&mut h.dirty);
+                    h.shipped = Some(size);
+                    self.pool.log_op(Op::Write {
+                        path: h.rel.as_path().into(),
+                        size,
+                        ranges,
+                    });
+                }
+            }
         }
+        reply.written(data.len() as u32);
     }
 
     fn flush(

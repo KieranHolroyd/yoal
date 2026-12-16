@@ -48,6 +48,20 @@ describe('resolvePlacement', () => {
 		});
 		expect(decision.ok).toBe(false);
 	});
+
+	test('auto never falls back to an offline or draining edge', () => {
+		const full = { ...homelab, reservedMemoryMb: homelab.sliceMemoryMb };
+		for (const status of ['offline', 'draining'] as const) {
+			const decision = resolvePlacement({
+				runtime: 'process',
+				requested: 'auto',
+				memoryMb: 256,
+				edgeNodeId: edge.id,
+				candidates: [{ ...edge, status }, full],
+			});
+			expect(decision.ok).toBe(false);
+		}
+	});
 });
 
 describe('placement spec', () => {

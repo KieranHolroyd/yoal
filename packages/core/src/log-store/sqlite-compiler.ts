@@ -3,6 +3,7 @@ import {
 	SEVERITY_NUMBER,
 	foldLogCase,
 	isLogTokenSearch,
+	parseLogNumber,
 	severityForNumber,
 	severityForText,
 	type BuiltinLogField,
@@ -129,9 +130,34 @@ function attributeExpression(key: string): string | null {
 	return path ? `json_extract(u.attributes, ${path})` : null;
 }
 
-/** A value as a number when it is one (`typeof` number or numeric text), else NULL. */
+/** Whitespace trimmed by `parseLogNumber` (`\s` in JS): space, tab, LF, VT, FF, CR. */
+const NUMBER_SPACE = 'char(32,9,10,11,12,13)';
+
+/** SQL that is `1` when the text (already trimmed and lower-cased) is one of `parseLogNumber`'s forms, else `0`. */
+function isNumberTextSql(text: string): string {
+	const e = `instr(${text}, 'e')`;
+	const mantissa = `(CASE WHEN ${e} = 0 THEN ${text} ELSE substr(${text}, 1, ${e} - 1) END)`;
+	const exponent = `substr(${text}, ${e} + 1)`;
+	// An optional single sign may lead the mantissa and the exponent; the rest must be digits.
+	const unsigned = (part: string) => `(CASE WHEN ${part} GLOB '[+-]*' THEN substr(${part}, 2) ELSE ${part} END)`;
+	const digits = (part: string) => `(${part} NOT GLOB '*[^0-9]*')`;
+	const mantissaBody = unsigned(mantissa);
+	const dot = `instr(${mantissaBody}, '.')`;
+	const dots = `(length(${mantissaBody}) - length(replace(${mantissaBody}, '.', '')))`;
+	const before = `(CASE WHEN ${dot} = 0 THEN ${mantissaBody} ELSE substr(${mantissaBody}, 1, ${dot} - 1) END)`;
+	const after = `(CASE WHEN ${dot} = 0 THEN '' ELSE substr(${mantissaBody}, ${dot} + 1) END)`;
+	const mantissaOk = `(${dots} <= 1 AND ${digits(before)} AND ${digits(after)} AND length(${before}) + length(${after}) > 0)`;
+	const exponentOk = `(${e} = 0 OR (${digits(unsigned(exponent))} AND length(${unsigned(exponent)}) > 0))`;
+	return `(${mantissaOk} AND ${exponentOk})`;
+}
+
+/**
+ * A value as a number when it is one (`typeof` number or numeric text), else NULL. Numeric text is
+ * exactly what `parseLogNumber` accepts, so `-`, `e`, `1.2.3`, dates and `0x10` are not numbers.
+ */
 function numericOf(expression: string): string {
-	return `(CASE WHEN typeof(${expression}) IN ('integer','real') THEN ${expression} WHEN typeof(${expression}) = 'text' AND trim(${expression}) <> '' AND trim(${expression}) NOT GLOB '*[^0-9.eE+-]*' THEN CAST(trim(${expression}) AS REAL) ELSE NULL END)`;
+	const text = `lower(trim(${expression}, ${NUMBER_SPACE}))`;
+	return `(CASE WHEN typeof(${expression}) IN ('integer','real') THEN ${expression} WHEN typeof(${expression}) = 'text' AND ${isNumberTextSql(text)} = 1 AND CAST(${text} AS REAL) BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308 THEN CAST(${text} AS REAL) ELSE NULL END)`;
 }
 
 /** `*` and `?` globs → a LIKE pattern with `\` escaping. LIKE is ASCII case-insensitive. */
@@ -148,10 +174,7 @@ export function globToLike(value: string): string {
 
 function toNumber(value: string | number): number | null {
 	if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-	const trimmed = value.trim();
-	if (!trimmed) return null;
-	const number = Number(trimmed);
-	return Number.isFinite(number) ? number : null;
+	return parseLogNumber(value);
 }
 
 const NEVER: SqlFragment = { sql: '0', params: [] };

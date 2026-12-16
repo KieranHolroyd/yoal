@@ -234,8 +234,13 @@ export function normalizePlatformUrl(raw: string): string {
 	let value = raw.trim();
 	if (!value) throw new ConfigError('A platform URL is required.');
 	if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
-		const host = value.split('/')[0]?.split(':')[0]?.toLowerCase() ?? '';
-		const local = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+		let host = '';
+		try {
+			host = new URL(`http://${value}`).hostname.toLowerCase();
+		} catch {
+			host = '';
+		}
+		const local = host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
 		value = `${local ? 'http' : 'https'}://${value}`;
 	}
 	let url: URL;

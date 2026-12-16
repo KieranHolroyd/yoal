@@ -3,6 +3,7 @@ import { core } from '#lib/server/core.js';
 import { parseTrafficRange, trafficRangeHref, trafficRanges } from '#lib/server/traffic-range.js';
 import { summariseResources, type ResourceSummary } from '../overview/resources.js';
 import { navHints } from '../settings/_lib/hints.server.js';
+import { isDeniedError } from './denied.js';
 import type { PageServerLoad } from './$types';
 
 const MINUTE_MS = 60_000;
@@ -50,7 +51,9 @@ export const load: PageServerLoad = ({ locals, url, depends }) => {
 			allNodesHref: nodeHref(url, null),
 			nodeOptions
 		};
-	} catch {
+	} catch (error) {
+		// Only a refused permission means "not allowed"; anything else is a real fault and surfaces.
+		if (!isDeniedError(error)) throw error;
 		return { hints, denied: true as const };
 	}
 };

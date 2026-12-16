@@ -28,7 +28,7 @@ import {
 import type { CoreContext } from '../context.ts';
 import { CoreError, NotFoundError, ValidationError } from '../errors.ts';
 import type { ProjectRow } from '../projects.ts';
-import { newId, parseJson } from '../util.ts';
+import { newId, parseJson, sha256Hex } from '../util.ts';
 
 interface ServiceAccountRow {
 	id: string;
@@ -64,17 +64,35 @@ export interface MintedWorkloadToken {
 }
 
 /**
- * The default service account name: `wl-<project>-<env>` (IAM.md §7.4). Project slugs reach 40
- * characters and environment slugs reach 30, so the project half is truncated to fit the same slug
- * limit service accounts use. The result is deterministic for a given project and environment.
+ * The default service account name: `wl-<project>-<env>` (IAM.md §7.4). When that exceeds the
+ * service-account slug limit, the name is truncated and ends in a stable hash of the full slugs, so
+ * two long, similar project slugs in one org never share an identity. Names that fit are unchanged.
  */
 export function workloadServiceAccountName(projectSlug: string, environment: string): string {
+	const project = slugPart(projectSlug, 'project');
+	const env = slugPart(environment, 'production');
+	const name = `wl-${project}-${env.slice(0, 30)}`;
+	if (name.length <= SLUG_MAX) return name;
+	const hash = sha256Hex(`${project}/${env}`).slice(0, 8);
+	const stem = name.slice(0, SLUG_MAX - hash.length - 1).replace(/-+$/g, '');
+	return `${stem}-${hash}`;
+}
+
+/**
+ * The name before the hash suffix existed: `wl-<project>-<env>` truncated to the slug limit. Accounts
+ * created under it are still used, but only for the project their description names.
+ */
+function legacyWorkloadServiceAccountName(projectSlug: string, environment: string): string {
 	const head = `wl-${slugPart(projectSlug, 'project')}`;
 	const suffix = `-${slugPart(environment, 'production').slice(0, 30)}`;
 	const room = SLUG_MAX - suffix.length;
 	let name = `${head.slice(0, Math.max(1, room)).replace(/-+$/g, '')}${suffix}`;
 	if (name.length > SLUG_MAX) name = name.slice(0, SLUG_MAX).replace(/-+$/g, '');
 	return name;
+}
+
+function identityDescription(projectSlug: string, environment: string): string {
+	return `Workload identity for ${projectSlug} (${environment})`;
 }
 
 function slugPart(value: string, fallback: string): string {
@@ -116,6 +134,10 @@ export class WorkloadIdentityService {
 			: workloadServiceAccountName(project.slug, environment);
 		const existing = this.byName(orgId, name);
 		if (existing) return existing;
+		if (!overrideName) {
+			const legacy = this.legacyAccount(orgId, project.slug, environment, name);
+			if (legacy) return legacy;
+		}
 
 		const id = newId('sa_');
 		const now = this.ctx.now();
@@ -128,7 +150,7 @@ export class WorkloadIdentityService {
 					id,
 					orgId,
 					name,
-					`Workload identity for ${project.slug} (${environment})`,
+					identityDescription(project.slug, environment),
 					'system:workload-identity',
 					now,
 				],
@@ -151,7 +173,7 @@ export class WorkloadIdentityService {
 			id,
 			org_id: orgId,
 			name,
-			description: `Workload identity for ${project.slug} (${environment})`,
+			description: identityDescription(project.slug, environment),
 			owner_group_id: null,
 			disabled_at: null,
 			created_by: 'system:workload-identity',
@@ -275,6 +297,23 @@ export class WorkloadIdentityService {
 				)
 				.get(orgId, name) ?? null
 		);
+	}
+
+	/** An account created under the pre-hash name, reused only when its description names this project. */
+	private legacyAccount(
+		orgId: string,
+		projectSlug: string,
+		environment: string,
+		name: string,
+	): ServiceAccountRow | null {
+		const legacy = legacyWorkloadServiceAccountName(projectSlug, environment);
+		if (legacy === name) return null;
+		const row = this.byName(orgId, legacy);
+		return row &&
+			row.created_by === 'system:workload-identity' &&
+			row.description === identityDescription(projectSlug, environment)
+			? row
+			: null;
 	}
 
 	/** `identity.serviceAccount` from the project's saved workload spec, when it has one. */

@@ -274,4 +274,49 @@ describe('AiGatewayApp reload (D460)', () => {
 		app.reload(state(1, 'c', 250));
 		expect(app.limiter.localBudgetUsage('key_1', now).dayTokens).toBe(0);
 	});
+
+	test('a failed usage POST is retried by the next flush, merged with new usage', async () => {
+		const bodies: { records: { requests: number; inputTokens: number }[] }[] = [];
+		let calls = 0;
+		const fetchFn = (async (_url: unknown, init?: { body?: unknown }) => {
+			calls++;
+			bodies.push(JSON.parse(String(init?.body)));
+			return new Response('down', { status: calls === 1 ? 503 : 200 });
+		}) as unknown as typeof fetch;
+		const app = new AiGatewayApp(
+			{ ...state(1, 'a'), controlOrigin: 'https://control.test' },
+			{ fetchFn, nodeToken: 'node-token' },
+		);
+		app.usage.record({ orgId: 'org_1', projectId: null, keyId: 'key_1', serverId: null, route: 'r', task: 'chat', inputTokens: 10, now: T0 });
+		await expect(app.flushUsage()).rejects.toThrow('Usage flush failed (503)');
+		app.usage.record({ orgId: 'org_1', projectId: null, keyId: 'key_1', serverId: null, route: 'r', task: 'chat', inputTokens: 1, now: T0 });
+		expect(await app.flushUsage()).toBe(1);
+		const retried = bodies[1]?.records ?? [];
+		expect(retried).toHaveLength(1);
+		expect(retried[0]?.requests).toBe(2);
+		expect(retried[0]?.inputTokens).toBe(11);
+	});
+
+	test('a usage backlog is posted in chunks the control plane accepts, and only the unsent part is kept', async () => {
+		const sizes: number[] = [];
+		let calls = 0;
+		const fetchFn = (async (_url: unknown, init?: { body?: unknown }) => {
+			calls++;
+			sizes.push((JSON.parse(String(init?.body)) as { records: unknown[] }).records.length);
+			return new Response('ok', { status: calls === 1 ? 200 : 503 });
+		}) as unknown as typeof fetch;
+		const app = new AiGatewayApp(
+			{ ...state(1, 'a'), controlOrigin: 'https://control.test' },
+			{ fetchFn, nodeToken: 'node-token' },
+		);
+		for (let i = 0; i < 2_001; i++) {
+			app.usage.record({ orgId: 'org_1', projectId: null, keyId: 'key_1', serverId: null, route: `r${i}`, task: 'chat', now: T0 });
+		}
+		await expect(app.flushUsage()).rejects.toThrow('Usage flush failed (503)');
+		expect(sizes).toEqual([2_000, 1]);
+		sizes.length = 0;
+		calls = 0;
+		expect(await app.flushUsage()).toBe(1);
+		expect(sizes).toEqual([1]);
+	});
 });

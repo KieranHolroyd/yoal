@@ -3,6 +3,7 @@ import {
 	type ExternalProberAck,
 	type ExternalProberReport,
 } from '@yoal/contracts';
+import { readBoundedText } from './bounded-body.ts';
 
 /**
  * The HTTP edge of the external prober sink (HA-PLAN W15).
@@ -34,7 +35,7 @@ export async function handleProberReport(request: Request, sink: ProberReportSin
 	}
 	const declared = Number(request.headers.get('content-length') ?? Number.NaN);
 	if (Number.isFinite(declared) && declared > PROBER_REPORT_MAX_BYTES) return tooLarge();
-	const body = await readBounded(request, PROBER_REPORT_MAX_BYTES);
+	const body = await readBoundedText(request, PROBER_REPORT_MAX_BYTES);
 	if (body === null) return tooLarge();
 	let raw: unknown;
 	try {
@@ -59,33 +60,6 @@ function bearer(request: Request): string | null {
 	const authorization = request.headers.get('authorization');
 	if (!authorization?.startsWith('Bearer ')) return null;
 	return authorization.slice(7).trim() || null;
-}
-
-/** Read at most `limit` bytes; null means the body crossed the limit (the stream is cancelled). */
-async function readBounded(request: Request, limit: number): Promise<string | null> {
-	const stream = request.body;
-	if (!stream) return '';
-	const reader = stream.getReader();
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		if (!value) continue;
-		total += value.byteLength;
-		if (total > limit) {
-			await reader.cancel().catch(() => undefined);
-			return null;
-		}
-		chunks.push(value);
-	}
-	const bytes = new Uint8Array(total);
-	let offset = 0;
-	for (const chunk of chunks) {
-		bytes.set(chunk, offset);
-		offset += chunk.byteLength;
-	}
-	return new TextDecoder().decode(bytes);
 }
 
 function tooLarge(): Response {

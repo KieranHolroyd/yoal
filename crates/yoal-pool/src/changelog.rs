@@ -50,6 +50,10 @@ impl<'de> Deserialize<'de> for WirePath {
         Ok(WirePath(match Raw::deserialize(d)? {
             Raw::S(s) => PathBuf::from(s),
             Raw::H { hex } => {
+                // Byte-offset slicing below panics on odd lengths and non-ASCII input.
+                if hex.len() % 2 != 0 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(serde::de::Error::custom("invalid hex path"));
+                }
                 let bytes: Result<Vec<u8>, _> = (0..hex.len())
                     .step_by(2)
                     .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
@@ -420,5 +424,20 @@ mod tests {
         };
         let back: Entry = serde_json::from_str(&serde_json::to_string(&e).unwrap()).unwrap();
         assert_eq!(back, e);
+    }
+
+    #[test]
+    fn malformed_hex_paths_are_errors_not_panics() {
+        for bad in [r#"{"hex":"abc"}"#, r#"{"hex":"é1"}"#, r#"{"hex":"zz"}"#] {
+            assert!(
+                serde_json::from_str::<WirePath>(bad).is_err(),
+                "rejects {bad}"
+            );
+        }
+        let ok: WirePath = serde_json::from_str(r#"{"hex":"61ff62"}"#).unwrap();
+        assert_eq!(
+            ok.0,
+            PathBuf::from(OsString::from_vec(vec![b'a', 0xff, b'b']))
+        );
     }
 }

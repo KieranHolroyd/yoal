@@ -680,6 +680,34 @@ mod tests {
     }
 
     #[test]
+    fn inline_headers_are_bounded_before_allocation() {
+        let head = |seq, len| InlineHead {
+            seq,
+            attr: Attr {
+                mode: 0o644,
+                uid: 0,
+                gid: 0,
+                atime: (0, 0),
+                mtime: (0, 0),
+            },
+            xattrs: Vec::new(),
+            len,
+            hash: String::new(),
+        };
+        // What a sender may produce passes.
+        assert!(check_inline(&[head(1, INLINE_MAX), head(2, 10)]).is_ok());
+        assert!(check_inline(&[]).is_ok());
+        // A single header claiming more than a file may be rejected, even a huge one.
+        assert!(check_inline(&[head(1, INLINE_MAX + 1)]).is_err());
+        assert!(check_inline(&[head(1, 1 << 60)]).is_err());
+        // Many small headers whose sum exceeds the batch cap are rejected, and a sum that would
+        // overflow u64 is too.
+        let many = vec![head(1, INLINE_MAX); (INLINE_BATCH / INLINE_MAX) as usize + 1];
+        assert!(check_inline(&many).is_err());
+        assert!(check_inline(&[head(1, u64::MAX), head(2, u64::MAX)]).is_err());
+    }
+
+    #[test]
     fn snap_begin_is_compatible_both_ways() {
         // An older primary sends a bare tag; a newer one adds totals an older replica ignores.
         let old: Msg = serde_json::from_str(r#"{"t":"snap_begin"}"#).unwrap();
@@ -974,6 +1002,26 @@ impl Fetcher {
 /// `Write` whose file came inline) followed by another whole-content op of the same path, or by
 /// its `Unlink` or `Rename` away; and `Write` ranges followed by a whole-content op. Anything
 /// else touching the path in between keeps it.
+/// Reject inline headers no sender produces, before the replica allocates their buffers: each
+/// file is at most `INLINE_MAX` and the batch at most `INLINE_BATCH` (the sender's own caps).
+fn check_inline(heads: &[InlineHead]) -> Result<()> {
+    let mut total = 0u64;
+    for h in heads {
+        if h.len > INLINE_MAX {
+            bail!(
+                "inline content of seq {} is {} bytes, over {INLINE_MAX}",
+                h.seq,
+                h.len
+            );
+        }
+        total = total.saturating_add(h.len);
+    }
+    if total > INLINE_BATCH {
+        bail!("inline batch is {total} bytes, over {INLINE_BATCH}");
+    }
+    Ok(())
+}
+
 fn superseded(entries: &[Entry], inline: &HashSet<u64>) -> HashSet<usize> {
     let mut out = HashSet::new();
     let mut later: HashSet<PathBuf> = HashSet::new();
@@ -1141,6 +1189,7 @@ fn follow_one(pool: &Pool, addr: &str, peer: &str, token: &str, me: &str) -> Res
                 info!("cluster: resync from {peer} done at seq {seq}");
             }
             Msg::Entries { entries, inline } => {
+                check_inline(&inline)?;
                 let mut blobs: HashMap<u64, Inline> = HashMap::new();
                 for h in inline {
                     let mut data = vec![0u8; h.len as usize];

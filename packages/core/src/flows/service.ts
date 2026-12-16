@@ -421,7 +421,7 @@ export class FlowService {
 	}
 
 	list(principal: Principal, filter: FlowListFilter = {}): FlowRunView[] {
-		const limit = Math.min(Math.max(filter.limit ?? 50, 1), 200);
+		const limit = Math.min(Math.max(Math.floor(filter.limit ?? 50), 1), 200);
 		const rows = this.ctx.sqlite
 			.query<FlowRunRow, (string | number | null)[]>(
 				`SELECT * FROM flow_runs

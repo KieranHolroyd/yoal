@@ -127,4 +127,14 @@ describe('bulk project operations', () => {
 		expect(() => core.operations.apply(admin, op.id)).toThrow(/only the person who planned it/);
 		core.operations.cancel(owner, op.id);
 	});
+
+	test('fractional limits are floored before they reach SQLite LIMIT', async () => {
+		await project('limit-target');
+		const plan = await run(owner, { action: 'project.delete', targets: ['limit-target'] });
+		expect(core.operations.items(owner, plan.id, { limit: 1.5 }).items).toHaveLength(1);
+		expect(core.operations.items(owner, plan.id, { limit: 0.5 }).items).toHaveLength(1);
+		expect(core.operations.list(owner, { limit: 2.5 }).length).toBeGreaterThan(0);
+		expect(core.operations.list(owner, { limit: 0.5 }).length).toBeGreaterThan(0);
+		core.operations.cancel(owner, plan.id);
+	});
 });

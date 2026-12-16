@@ -77,12 +77,30 @@ function clamp(n: number | undefined): number {
 	return Math.max(0, Math.min(255, Number.isFinite(n) ? Math.trunc(n!) : 0));
 }
 
+function rgbValue(r: number | undefined, g: number | undefined, b: number | undefined): AnsiColor {
+	return `rgb(${clamp(r)}, ${clamp(g)}, ${clamp(b)})`;
+}
+
+/**
+ * Split an SGR parameter string into groups. `;` separates parameters; `:` separates sub-parameters
+ * of one parameter (ITU T.416, e.g. `4:3` curly underline, `38:2::r:g:b` truecolour).
+ */
+function parseSgrGroups(params: string): number[][] {
+	if (params === '') return [];
+	return params
+		.split(';')
+		.map((group) => group.split(':').map((part) => (part === '' ? 0 : Number(part))));
+}
+
 /** Apply one SGR parameter list to `style` (mutates a copy the caller owns). */
-function applySgr(style: AnsiStyle, codes: number[]): AnsiStyle {
+function applySgr(style: AnsiStyle, groups: number[][]): AnsiStyle {
 	let next = { ...style };
-	if (codes.length === 0) return {};
-	for (let i = 0; i < codes.length; i++) {
-		const code = codes[i]!;
+	if (groups.length === 0) return {};
+	for (let i = 0; i < groups.length; i++) {
+		const group = groups[i]!;
+		const code = group[0]!;
+		if (!Number.isFinite(code)) continue;
+		// Sub-parameters (e.g. the `3` in `4:3`) are ignored for every code except 38/48.
 		if (code === 0) next = {};
 		else if (code === 1) next.bold = true;
 		else if (code === 2) next.dim = true;
@@ -104,17 +122,29 @@ function applySgr(style: AnsiStyle, codes: number[]): AnsiStyle {
 		else if (code >= 90 && code <= 97) next.fg = ANSI_COLOR_NAMES[code - 90 + 8];
 		else if (code >= 100 && code <= 107) next.bg = ANSI_COLOR_NAMES[code - 100 + 8];
 		else if (code === 38 || code === 48) {
-			const mode = codes[i + 1];
 			let value: AnsiColor | undefined;
-			if (mode === 5) {
-				value = color256(codes[i + 2] ?? -1);
-				i += 2;
-			} else if (mode === 2) {
-				value = `rgb(${clamp(codes[i + 2])}, ${clamp(codes[i + 3])}, ${clamp(codes[i + 4])})`;
-				i += 4;
+			if (group.length > 1) {
+				// Colon form: the whole colour is in this group. Truecolour has an optional colour-space
+				// id before r, g, b; when six slots are present it is the one at index 2 (often empty).
+				const mode = group[1];
+				if (mode === 5) value = color256(group[2] ?? -1);
+				else if (mode === 2) {
+					const rgb = group.length >= 6 ? group.slice(3, 6) : group.slice(2, 5);
+					value = rgbValue(rgb[0], rgb[1], rgb[2]);
+				}
 			} else {
-				// Malformed extended colour: skip the rest of this sequence.
-				break;
+				// Semicolon form: 38;5;n or 38;2;r;g;b across following parameters.
+				const mode = groups[i + 1]?.[0];
+				if (mode === 5) {
+					value = color256(groups[i + 2]?.[0] ?? -1);
+					i += 2;
+				} else if (mode === 2) {
+					value = rgbValue(groups[i + 2]?.[0], groups[i + 3]?.[0], groups[i + 4]?.[0]);
+					i += 4;
+				} else {
+					// Malformed extended colour: skip the rest of this sequence.
+					break;
+				}
 			}
 			if (value) {
 				if (code === 38) next.fg = value;
@@ -150,13 +180,7 @@ export function parseAnsi(text: string): AnsiSegment[] {
 		last = match.index + match[0].length;
 		// Only SGR (`ESC [ … m`) changes style.
 		if (match[3] === 'm' && match[2] === '' && !match[1]?.startsWith('?')) {
-			const params = match[1] ?? '';
-			const codes =
-				params === '' ? [] : params.split(/[;:]/).map((part) => (part === '' ? 0 : Number(part)));
-			style = applySgr(
-				style,
-				codes.filter((code) => Number.isFinite(code))
-			);
+			style = applySgr(style, parseSgrGroups(match[1] ?? ''));
 		}
 	}
 	push(text.slice(last));

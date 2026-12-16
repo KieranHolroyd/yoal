@@ -102,6 +102,7 @@ import { BUNDLED_LITESTREAM, bundledLitestream, ensureLitestreamV5Configs, rende
 import { ensureMasterKey, finishMasterKeyMigration, revertMasterKeyMigration, type EnsureMasterKeyResult } from './master-key.ts';
 import { CLICKHOUSE_UNIT, clickhouseInstalled, ensureClickHouse, removeClickHouseUnit } from '../systemd/clickhouse.ts';
 import { lostLinkHint, missingTokenHelp, readSetupToken, setupLink, setupTokenFiles } from './setup-link.ts';
+import { optionValue } from './option-value.ts';
 import {
 	createUpgradeSnapshotBundle,
 	pruneUpgradeSnapshotBundles,
@@ -241,8 +242,7 @@ function has(flag: string): boolean {
 	return args.includes(flag);
 }
 function value(flag: string, fallback = ''): string {
-	const index = args.indexOf(flag);
-	return index >= 0 && args[index + 1] && !args[index + 1]!.startsWith('--') ? args[index + 1]! : fallback;
+	return optionValue(args, flag, fallback);
 }
 
 /**

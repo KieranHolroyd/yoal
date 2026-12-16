@@ -50,6 +50,15 @@ interface CachedActivation {
 	relays: CertificateRelay[];
 }
 
+/** Order-insensitive: the same host→upstream pairs in any order are the same relays. */
+function sameRelays(left: readonly CertificateRelay[], right: readonly CertificateRelay[]): boolean {
+	if (left.length !== right.length) return false;
+	const key = (relay: CertificateRelay) => `${relay.host}\n${relay.upstream}`;
+	const leftKeys = left.map(key).sort();
+	const rightKeys = right.map(key).sort();
+	return leftKeys.every((value, index) => value === rightKeys[index]);
+}
+
 const CACHE_FILE = 'activation.json';
 const MIN_REFRESH_MS = 30_000;
 /** The periodic refresh CLUSTERING §7.3 sets: a certificate that changes with no state bump. */
@@ -191,7 +200,7 @@ export class CertificateDelivery {
 			current.generation !== next.generation ||
 			current.fingerprint !== next.fingerprint ||
 			current.certificates.length !== next.certificates.length ||
-			current.relays.length !== next.relays.length
+			!sameRelays(current.relays, next.relays)
 		);
 	}
 

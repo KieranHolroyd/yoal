@@ -139,8 +139,22 @@ export function safeReturnTo(
 			return fallback;
 		}
 	}
+	// Browsers strip tab/CR/LF (and other C0 controls) while parsing, so `/\t/host` becomes `//host`.
 	if (!value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return fallback;
+	// eslint-disable-next-line no-control-regex -- rejecting control characters is the point
+	if (/[\u0000-\u001f\u007f]/.test(value)) return fallback;
 	return value;
+}
+
+/**
+ * JSON for embedding inside an inline `<script>` element. `JSON.stringify` alone leaves `<`, `>`,
+ * `&` and the U+2028/U+2029 separators intact, so a value such as `</script>` would end the element.
+ */
+export function scriptJson(value: unknown): string {
+	return JSON.stringify(value).replace(
+		/[<>&\u2028\u2029]/g,
+		(char) => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'),
+	);
 }
 
 export function escapeHtml(value: string): string {
@@ -236,6 +250,19 @@ code { font-size: 13px; word-break: break-all; }
 	});
 }
 
+/**
+ * A Basic-header half as UTF-8 text. RFC 6749 §2.3.1 form-encodes the id and secret before base64,
+ * but many clients send them raw, so a half that is not valid percent-encoding is used unescaped.
+ */
+function credentialPart(bytes: string): string {
+	const text = new TextDecoder().decode(Uint8Array.from(bytes, (char) => char.charCodeAt(0)));
+	try {
+		return decodeURIComponent(text);
+	} catch {
+		return text;
+	}
+}
+
 /** Client credentials from HTTP Basic (RFC 6749 §2.3.1) or the form body. */
 export function clientCredentials(
 	authorization: string | null | undefined,
@@ -246,8 +273,8 @@ export function clientCredentials(
 			const decoded = atob(authorization.slice(6).trim());
 			const index = decoded.indexOf(':');
 			if (index >= 0) {
-				const id = decodeURIComponent(decoded.slice(0, index));
-				const secret = decodeURIComponent(decoded.slice(index + 1));
+				const id = credentialPart(decoded.slice(0, index));
+				const secret = credentialPart(decoded.slice(index + 1));
 				return { clientId: id, clientSecret: secret || null };
 			}
 		} catch {

@@ -4,6 +4,7 @@ import { ingressNodes, isDraining, isHealthy } from '../snapshot.ts';
 import type { SteeringDriverContext, SteeringFinding, SteeringNode } from '../types.ts';
 import { signWebhookBody, SIGNATURE_HEADER } from '../../webhook-signature.ts';
 import { INGRESS_HEALTH_PATH } from '../external-lb/index.ts';
+import { isPrivateAddress } from '../../log-drains.ts';
 
 /**
  * `webhook` (HA-PLAN H18, W8): the escape hatch for anything Yoal does not speak natively.
@@ -447,12 +448,7 @@ async function readBounded(response: Response, limit: number): Promise<string | 
 
 function isPrivateTarget(host: string): boolean {
 	if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return true;
-	const version = isIP(host);
-	if (version === 4) {
-		const [a = 0, b = 0] = host.split('.').map(Number);
-		return a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a === 0;
-	}
-	if (version === 6) return host === '::1' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80');
+	if (isIP(host) !== 0) return isPrivateAddress(host);
 	return false;
 }
 

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { parseExpiry } from './storage.ts';
 
 let dir = '';
 let server: ReturnType<typeof Bun.serve> | undefined;
@@ -95,5 +96,41 @@ describe('yoal storage keys, rotate-root and move', () => {
 		});
 		expect(result.stdout).toContain('Created key "backup-tool" (stk_1, SKFKEYKEYKEYKEYKEYKE)');
 		expect(result.stdout).toContain('yoal storage keys reveal media stk_1');
+	});
+});
+
+describe('yoal storage objects rm --prefix', () => {
+	test('reports per-object delete errors and exits 3 instead of claiming success', async () => {
+		serve({
+			'GET /api/v1/storage/media/objects': {
+				objects: [{ key: 'logs/a.txt' }, { key: 'logs/b.txt' }],
+				isTruncated: false,
+				nextToken: null,
+			},
+			'POST /api/v1/storage/media/objects/delete': {
+				deleted: ['logs/a.txt'],
+				errors: [{ key: 'logs/b.txt', code: 'AccessDenied', message: 'permission denied' }],
+			},
+		});
+		const result = await cli('storage', 'objects', 'rm', 'media', '-b', 'uploads', '--prefix', 'logs/', '--yes');
+		expect(result.code).toBe(3);
+		expect(result.stdout).toContain('Deleted 1 object.');
+		expect(result.stderr).toContain('logs/b.txt: permission denied');
+	});
+});
+
+describe('parseExpiry', () => {
+	const now = Date.parse('2026-12-16T10:00:00Z');
+
+	test('turns a duration into an ISO time from now', () => {
+		expect(parseExpiry('2h', now)).toBe('2026-12-16T12:00:00.000Z');
+	});
+
+	test('rejects a zero duration, which is already expired', () => {
+		expect(() => parseExpiry('0d', now)).toThrow('--expires must be in the future.');
+	});
+
+	test('rejects a past ISO time', () => {
+		expect(() => parseExpiry('2026-12-01T09:00:00Z', now)).toThrow('--expires must be in the future.');
 	});
 });

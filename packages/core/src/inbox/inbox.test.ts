@@ -180,6 +180,19 @@ describe('notifications', () => {
 		expect(titles(owner)).not.toContain('Admins');
 	});
 
+	test('an older visible notification is listed even behind many invisible newer ones', () => {
+		const member = buildPrincipal({ kind: 'user', userId: 'user_c_m', orgId: 'org_c', role: 'viewer' });
+		inbox.notifications.publish({ topic: 'system', title: 'Older but mine', audience: { type: 'user', userId: 'user_c_m' } });
+		for (let i = 0; i < 90; i++) {
+			clock += 1_000;
+			inbox.notifications.publish({ topic: 'alert.firing', title: `Admins ${i}`, audience: { type: 'org', orgId: 'org_c', permission: 'project:delete' } });
+		}
+		const page = inbox.notifications.list(member, { filter: 'all', limit: 5 });
+		expect(page.notifications.map((n) => n.title)).toEqual(['Older but mine']);
+		expect(page.next).toBeNull();
+		expect(inbox.notifications.unreadCount(member)).toBe(1);
+	});
+
 	test('the actor does not hear about their own action unless asked', () => {
 		inbox.notifications.publish({ topic: 'deployment.promoted', title: 'Promoted by owner', audience: { type: 'org', orgId: 'org_a' }, actorUserId: 'user_o' });
 		expect(inbox.notifications.list(owner, { filter: 'all' }).notifications.map((n) => n.title)).not.toContain('Promoted by owner');
@@ -262,6 +275,17 @@ describe('notifications', () => {
 		inbox.notifications.mark(user, result.newlyRead!, 'unread');
 		expect(inbox.notifications.list(user, { filter: 'unread' }).notifications.map((x) => x.id)).toEqual([unread.id]);
 		expect(inbox.notifications.mark(user, [read.id], 'archived').newlyRead).toBeUndefined();
+	});
+
+	test('archiving a snoozed (receipted, unread) notification marks it read', () => {
+		const user = buildPrincipal({ kind: 'user', userId: 'user_arch', orgId: 'org_a', role: 'owner' });
+		const n = inbox.notifications.publish({ topic: 'system', title: 'Snoozed then archived', audience: { type: 'user', userId: 'user_arch' } })!;
+		inbox.notifications.snooze(user, [n.id], new Date(clock + 3_600_000).toISOString());
+		expect(inbox.notifications.get(user, n.id)!.readAt).toBeNull();
+		inbox.notifications.mark(user, [n.id], 'archived');
+		expect(inbox.notifications.get(user, n.id)!.readAt).not.toBeNull();
+		inbox.notifications.mark(user, [n.id], 'unarchived');
+		expect(inbox.notifications.list(user, { filter: 'unread' }).notifications.map((x) => x.id)).not.toContain(n.id);
 	});
 
 	test('dismissed cards persist per person and survive a preferences save', () => {

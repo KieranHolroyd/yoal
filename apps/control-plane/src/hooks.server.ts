@@ -6,7 +6,7 @@ import type { Handle, HandleServerError, ServerInit } from '@sveltejs/kit/hooks'
 import { auth, backfillApiKeyRateLimits, ensurePlatformAdmin } from '#lib/server/auth.js';
 import { contentDomain, platformOrigin } from '#lib/server/config.js';
 import { featureEnabled, reconcilePlatformDomains, startFailoverLoop } from '@yoal/core';
-import { ipInCidr } from '@yoal/contracts';
+import { ipInCidr, isHumanPrincipal } from '@yoal/contracts';
 import { isAuthenticatedApi, USER_POOL_PUBLIC_API } from '#lib/server/api-auth.js';
 import { finalizeApiResponse, requestIdFor } from '#lib/server/api-envelope.js';
 import { checkCsrf } from '#lib/server/csrf.js';
@@ -431,6 +431,20 @@ const handleRequest: Handle = async ({ event, resolve }) => {
 	if (session && event.locals.principal) {
 		const rejection = enforceSessionPolicy(event, session, policyOrgId, policy);
 		if (rejection) return withFrameProtection(rejection);
+	}
+
+	// The org IP allowlist also binds a person's API keys and MCP tokens (IAM.md §8.5); service-account
+	// keys have their own CIDR lists. A token has no session to delete, so it is answered 403 here.
+	const tokenPrincipal = !session ? event.locals.principal : undefined;
+	if (tokenPrincipal && isHumanPrincipal(tokenPrincipal) && policy && policy.ipAllowlist.length > 0) {
+		const ip = clientIp(event.request);
+		if (!ip || !policy.ipAllowlist.some((cidr) => ipInCidr(ip, cidr)))
+			return withFrameProtection(
+				Response.json(
+					{ error: 'ip_not_allowed', message: 'Your network is not allowed by this organisation’s sign-in policy.' },
+					{ status: 403 },
+				),
+			);
 	}
 
 	// The REST API is bearer/session authenticated throughout; answer 401 here, as JSON, so no handler

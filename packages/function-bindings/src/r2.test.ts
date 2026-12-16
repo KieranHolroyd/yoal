@@ -395,6 +395,20 @@ describe('R2 put', () => {
 		expect(request.body?.toString('utf8')).toBe('hello');
 		verifySignature(request);
 	});
+
+	test('rejects a custom metadata value that is not header-safe with a 400 before contacting S3', async () => {
+		const s3 = new FakeS3();
+		const env = makeEnv(s3);
+
+		const response = await r2Worker.fetch(
+			bodyRequest({ method: 'put', object: 'note.txt', customFields: [{ k: 'note', v: 'café ✓' }] }, text('hi')),
+			env,
+		);
+
+		expect(response.status).toBe(400);
+		expect(errorBody(response).message).toContain('header-safe');
+		expect(s3.requests).toHaveLength(0);
+	});
 });
 
 describe('S3 protocol details', () => {

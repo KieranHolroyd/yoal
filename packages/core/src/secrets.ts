@@ -61,7 +61,7 @@ export class SecretService {
 				.get();
 			if (!project) throw new NotFoundError('Project');
 		}
-		const version = (latest?.version ?? 0) + 1;
+		const version = this.nextVersion(principal.orgId, projectId, input.name);
 		const key = this.orgKey(principal.orgId);
 		const encrypted = encrypt(key, new TextEncoder().encode(input.value));
 		const id = newId('sec_');
@@ -114,6 +114,26 @@ export class SecretService {
 				.orderBy(sql`${secrets.version} DESC`)
 				.get() ?? null
 		);
+	}
+
+	/**
+	 * The next version number in a scope. Counts soft-deleted rows too: a deleted row keeps its
+	 * number, and reusing it would let a workload pinned to that version pick up a different value
+	 * (and collide with the unique (org, project, name, version) index).
+	 */
+	private nextVersion(orgId: string, projectId: string | null, name: string): number {
+		const row = this.ctx.db
+			.select({ max: sql<number | null>`MAX(${secrets.version})` })
+			.from(secrets)
+			.where(
+				and(
+					eq(secrets.orgId, orgId),
+					projectId === null ? isNull(secrets.projectId) : eq(secrets.projectId, projectId),
+					eq(secrets.name, name),
+				),
+			)
+			.get();
+		return (row?.max ?? 0) + 1;
 	}
 
 	/**

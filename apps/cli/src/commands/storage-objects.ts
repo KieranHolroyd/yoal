@@ -202,11 +202,19 @@ async function removeObjects(argv: string[]): Promise<void> {
 		return;
 	}
 	let deleted = 0;
+	const failures: Array<{ key: string; message: string }> = [];
 	for (let index = 0; index < keys.length; index += 1000) {
 		const result = await client.deleteObjects(name, bucket, keys.slice(index, index + 1000));
 		deleted += result.deleted.length;
+		failures.push(...result.errors);
 	}
 	console.log(`Deleted ${deleted} object${deleted === 1 ? '' : 's'}.`);
+	if (failures.length > 0) {
+		console.error(`Failed to delete ${failures.length} object${failures.length === 1 ? '' : 's'}:`);
+		for (const failure of failures) console.error(`  ${failure.key}: ${failure.message}`);
+		// Partial failure exits 3, the same code bulk commands use (see main.ts help).
+		process.exitCode = 3;
+	}
 }
 
 async function makeFolder(argv: string[]): Promise<void> {

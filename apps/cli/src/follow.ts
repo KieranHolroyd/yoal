@@ -71,6 +71,7 @@ export async function followOperation(
 			await sleep(backoffMs * attempt);
 		}
 		attempt++;
+		const openedAt = Date.now();
 		const controller = new AbortController();
 		let idle: ReturnType<typeof setTimeout> | undefined;
 		const arm = () => {
@@ -85,7 +86,6 @@ export async function followOperation(
 				signal: controller.signal,
 			});
 			for await (const event of readSse(body, { onChunk: arm })) {
-				attempt = 1; // Data is flowing again: the retry budget is for consecutive failures.
 				if (event.id && Number.isFinite(Number(event.id))) cursor = Math.max(cursor, Number(event.id));
 				const data = parse(event.data);
 				if (event.event === 'progress' && isView(data)) {
@@ -108,6 +108,10 @@ export async function followOperation(
 		} finally {
 			clearTimeout(idle);
 			controller.abort();
+			// The budget is for consecutive failures. A stream that stayed up for a while was
+			// healthy, so its drop starts a fresh budget; one that dropped straight away (even
+			// after delivering an event) keeps counting, so a flapping proxy reaches the poll fallback.
+			if (Date.now() - openedAt >= idleMs) attempt = 0;
 		}
 	}
 

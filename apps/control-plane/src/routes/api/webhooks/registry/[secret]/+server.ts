@@ -1,6 +1,7 @@
 import type { RequestHandler } from './$types';
 import { core } from '#lib/server/core.js';
 import { json, route } from '#lib/server/api.js';
+import { readBoundedText } from '#lib/server/bounded-body.js';
 
 /** zot sends one CloudEvent per request (binary mode: `ce-*` headers, JSON body with the manifest). */
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -12,10 +13,8 @@ const MAX_BODY_BYTES = 1024 * 1024;
  */
 export const POST: RequestHandler = (event) =>
 	route(async () => {
-		const length = Number(event.request.headers.get('content-length') ?? 0);
-		if (length > MAX_BODY_BYTES) return json({ error: 'payload_too_large' }, 413);
-		const text = await event.request.text();
-		if (text.length > MAX_BODY_BYTES) return json({ error: 'payload_too_large' }, 413);
+		const text = await readBoundedText(event.request, MAX_BODY_BYTES);
+		if (text === null) return json({ error: 'payload_too_large' }, 413);
 		let body: unknown = null;
 		try {
 			body = text ? JSON.parse(text) : null;

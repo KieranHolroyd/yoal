@@ -1297,4 +1297,54 @@ describe('AiGatewayApp (N2)', () => {
 		});
 		expect(afterDisable.headers.get('x-yoal-cache')).toBeNull();
 	});
+
+	test('alias timeoutMs aborts a hung local model upstream and reports timeout', async () => {
+		const kp = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+		const pubJwk = { ...(kp.publicKey.export({ format: 'jwk' }) as Record<string, unknown>), kid: 'kid_1' };
+		const rawKey = 'yoal_ai_testkey_timeout0123456789';
+		const mockFetch = (async (url: string | URL, init?: RequestInit) => {
+			if (String(url) === 'http://fake-llama/v1/chat/completions') {
+				// Hang until the gateway aborts the upstream request, or give up after 2s so a
+				// missing abort shows up as a normal 200 instead of hanging the test run.
+				await new Promise<void>((resolve, reject) => {
+					const timer = setTimeout(resolve, 2_000);
+					init?.signal?.addEventListener('abort', () => {
+						clearTimeout(timer);
+						reject(new DOMException('The operation was aborted.', 'AbortError'));
+					});
+				});
+				return new Response('{}', { headers: { 'content-type': 'application/json' } });
+			}
+			return new Response('not found', { status: 404 });
+		}) as unknown as typeof fetch;
+
+		const app = new AiGatewayApp(
+			buildTestState(rawKey, pubJwk, {
+				aliases: [
+					{
+						id: 'aia_slow',
+						orgId: 'org_1',
+						name: 'slow-chat',
+						routeName: 'org_1/slow-chat',
+						targets: [{ route: 'org_1/chat-4b', weight: 1 }],
+						fallbackOn: ['timeout'],
+						timeoutMs: 50,
+					},
+				],
+			}),
+			{ fetchFn: mockFetch },
+		);
+
+		const started = Date.now();
+		const res = await app.handle(
+			new Request('http://ai.sites.test/v1/chat/completions', {
+				method: 'POST',
+				headers: { authorization: `Bearer ${rawKey}`, 'content-type': 'application/json' },
+				body: JSON.stringify({ model: 'slow-chat', messages: [{ role: 'user', content: 'hi' }] }),
+			}),
+		);
+		expect(Date.now() - started).toBeLessThan(1_500);
+		expect(res.status).toBe(504);
+		expect(((await res.json()) as { error: { code: string } }).error.code).toBe('timeout');
+	});
 });

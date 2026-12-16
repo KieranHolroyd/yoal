@@ -208,3 +208,19 @@ describe('OIDC authorization code flow', () => {
 		).rejects.toBeInstanceOf(ValidationError);
 	});
 });
+
+describe('RP-initiated logout targets', () => {
+	test('lists every redirect URI registered on this pool only', async () => {
+		const pool = await createPool();
+		const other = await createPool();
+		publicClient(pool.id);
+		confidentialClient(pool.id);
+		publicClient(other.id);
+
+		expect(core.userPoolEngine.registeredRedirectUris(pool.id).sort()).toEqual([
+			'https://app.test/callback',
+			'https://server.test/callback'
+		]);
+		expect(core.userPoolEngine.registeredRedirectUris(other.id)).toEqual(['https://app.test/callback']);
+	});
+});

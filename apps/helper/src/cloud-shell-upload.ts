@@ -165,8 +165,9 @@ export async function runCloudShellUpload(
 					if (!value || value.length === 0) continue;
 					received += value.length;
 					if (received > request.sizeBytes) {
-						// Enough to make the size check fail, then stop reading.
-						await child.write(value.subarray(0, Math.min(value.length, received - request.sizeBytes + 1)));
+						// The in-bounds remainder of this chunk plus one byte: enough to make the size check fail, then stop reading.
+						const inBounds = request.sizeBytes - (received - value.length);
+						await child.write(value.subarray(0, Math.min(value.length, inBounds + 1)));
 						overflow = true;
 						break;
 					}

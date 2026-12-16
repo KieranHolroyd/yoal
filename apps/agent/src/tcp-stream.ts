@@ -59,6 +59,14 @@ export function connectTcp(hostname: string, port: number, timeoutMs = 5_000): P
 	});
 
 	return Promise.race([connecting, timeout])
+		.catch((error: unknown) => {
+			// A connection that completes after the timeout won has no owner; close it instead of leaking it.
+			connecting.then(
+				(socket) => socket.end(),
+				() => {},
+			);
+			throw error;
+		})
 		.finally(() => clearTimeout(timer))
 		.then((socket) => {
 			const writable = new WritableStream<Uint8Array>({

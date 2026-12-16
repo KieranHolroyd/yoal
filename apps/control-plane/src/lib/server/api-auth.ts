@@ -20,6 +20,8 @@ export function isAuthenticatedApi(pathname: string): boolean {
 		// A cluster's log shipper authenticates with its own ingest token (docs/KUBERNETES.md K23).
 		!pathname.startsWith('/api/v1/kubernetes-ingest/') &&
 		// W15 external prober: the Bearer registration token is the only credential (no session).
-		pathname !== '/api/v1/ha/prober/report'
+		pathname !== '/api/v1/ha/prober/report' &&
+		// Edge service-token last-used reporting (IAM.md I25, §11.1): no session, no effect beyond a timestamp.
+		pathname !== '/api/v1/access/service-tokens/touch'
 	);
 }

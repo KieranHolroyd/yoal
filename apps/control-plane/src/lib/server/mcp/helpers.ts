@@ -11,6 +11,7 @@ import {
 	type StorageGrant,
 	type BrokerMetricPoint,
 	type StorageMetricPoint,
+	type OperationItemView,
 	type OperationView,
 	type Principal,
 	haInitSteeringDrivers,
@@ -270,9 +271,21 @@ export const flowResult = (flow: FlowRunView) => ({
 		: { nextSteps: [`Still running (step "${flow.step}"). Call get_task with taskId "${flow.id}" to follow it.`] }),
 });
 
+/** Every item of an operation, paged past one page so a large bulk run is reported in full. */
+export const allOperationItems = (principal: Principal, id: string): OperationItemView[] => {
+	const items: OperationItemView[] = [];
+	let page = core.operations.items(principal, id, { limit: 1000 });
+	items.push(...page.items);
+	while (page.hasMore) {
+		page = core.operations.items(principal, id, { after: page.cursor, limit: 1000 });
+		items.push(...page.items);
+	}
+	return items;
+};
+
 /** Wrap a finished operation as a compact tool result agents can act on. */
 export const operationResult = (principal: Principal, operation: OperationView) => {
-	const items = core.operations.items(principal, operation.id, { limit: 200 }).items;
+	const items = allOperationItems(principal, operation.id);
 	const by = (status: string) => items.filter((item) => item.status === status);
 	return {
 		operationId: operation.id,

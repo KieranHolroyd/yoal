@@ -58,6 +58,11 @@ export const AGENT_ENV_FILES: Record<string, { path: string; valid: (content: st
 	YOAL_GIT_SSH_KNOWN_HOSTS: { path: '/etc/yoal/git-known-hosts', valid: (content) => content.length <= 65_536 && /^[\x20-\x7e\n]+$/.test(content) },
 };
 
+/** Key files are stored with a final newline; compare and write them in that form. */
+function withTrailingNewline(content: string): string {
+	return content.endsWith('\n') ? content : `${content}\n`;
+}
+
 export interface AgentEnvRequest {
 	digest: string;
 	values: Record<string, string>;
@@ -140,7 +145,8 @@ export class AgentEnvManager {
 			.filter((line, index, all) => !(line.startsWith('# Managed from the dashboard') && all.indexOf(line) !== index))
 			.join('\n')}\n`;
 		const filesChanged = Object.entries(AGENT_ENV_FILES).some(([key, file]) => {
-			const want = request.files[key];
+			const requested = request.files[key];
+			const want = requested === undefined ? undefined : withTrailingNewline(requested);
 			const have = existsSync(file.path) ? readFileSync(file.path, 'utf8') : undefined;
 			return want !== have && !(want === undefined && have === undefined);
 		});
@@ -148,7 +154,10 @@ export class AgentEnvManager {
 
 		// Back up, then write: the env file keeps its owner and mode; key files are root-only.
 		const backup = `${this.envFile}.previous`;
-		if (existsSync(this.envFile)) copyFileSync(this.envFile, backup);
+		// A `.previous` left by an earlier apply is not this apply's backup: drop it first.
+		rmSync(backup, { force: true });
+		const envExisted = existsSync(this.envFile);
+		if (envExisted) copyFileSync(this.envFile, backup);
 		const fileBackups: Array<{ path: string; existed: boolean }> = [];
 		for (const [key, file] of Object.entries(AGENT_ENV_FILES)) {
 			const existed = existsSync(file.path);
@@ -157,14 +166,15 @@ export class AgentEnvManager {
 			const content = request.files[key];
 			if (content === undefined) rmSync(file.path, { force: true });
 			else {
-				writeFileSync(`${file.path}.tmp`, content.endsWith('\n') ? content : `${content}\n`, { mode: 0o600 });
+				writeFileSync(`${file.path}.tmp`, withTrailingNewline(content), { mode: 0o600 });
 				renameSync(`${file.path}.tmp`, file.path);
 			}
 		}
 		this.writeKeepingOwner(next);
 		this.busy = true;
 		const restore = () => {
-			if (existsSync(backup)) renameSync(backup, this.envFile);
+			if (envExisted) renameSync(backup, this.envFile);
+			else rmSync(this.envFile, { force: true });
 			for (const file of fileBackups) {
 				if (file.existed && existsSync(`${file.path}.previous`)) renameSync(`${file.path}.previous`, file.path);
 				else if (!file.existed) rmSync(file.path, { force: true });

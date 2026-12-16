@@ -20,6 +20,7 @@ import {
 	redirect,
 	renderPage,
 	safeReturnTo,
+	scriptJson,
 	SESSION_COOKIE,
 	sessionCookie,
 } from './http.ts';
@@ -259,8 +260,8 @@ export function createIdentityHandler(options: IdentityHandlerOptions): (request
 			       button.disabled = true;
 			       try {
 			         const email = document.getElementById('email').value;
-			         const returnTo = ${JSON.stringify(returnTo)};
-			         await window.yoalPasskey.submit(${JSON.stringify(poolId)}, ${JSON.stringify(csrf)}, email, returnTo);
+			         const returnTo = ${scriptJson(returnTo)};
+			         await window.yoalPasskey.submit(${scriptJson(poolId)}, ${scriptJson(csrf)}, email, returnTo);
 			       } catch (error) {
 			         alert(error instanceof Error ? error.message : 'Could not use a passkey.');
 			         button.disabled = false;
@@ -633,7 +634,7 @@ export function createIdentityHandler(options: IdentityHandlerOptions): (request
 			   button.hidden = false;
 			   button.addEventListener('click', async () => {
 			     button.disabled = true;
-			     try { await window.yoalPasskey.register(${JSON.stringify(poolId)}, ${JSON.stringify(csrf)}, 'Passkey'); }
+			     try { await window.yoalPasskey.register(${scriptJson(poolId)}, ${scriptJson(csrf)}, 'Passkey'); }
 			     catch (error) { alert(error instanceof Error ? error.message : 'Could not add a passkey.'); button.disabled = false; }
 			   });
 			 })();
@@ -843,15 +844,19 @@ export function createIdentityHandler(options: IdentityHandlerOptions): (request
 		} catch (error) {
 			if (route.kind === 'oauth' && route.action === 'token') {
 				const status = errorStatus(error);
+				// Internal messages (SQL, paths, key ids) stay server-side; callers get a fixed description.
+				if (status >= 500) options.log?.('error', `identity token endpoint failed: ${errorMessage(error)}`);
 				response = jsonResponse(
 					{
 						error: status === 401 ? 'invalid_grant' : status === 400 ? 'invalid_request' : 'server_error',
-						error_description: errorMessage(error),
+						error_description: status >= 500 ? 'Internal server error.' : errorMessage(error),
 					},
 					status,
 				);
 			} else if (route.kind === 'discovery' || route.kind === 'jwks') {
-				response = jsonResponse({ error: 'not_found' }, errorStatus(error));
+				const status = errorStatus(error);
+				if (status >= 500) options.log?.('error', `identity ${route.kind} failed: ${errorMessage(error)}`);
+				response = jsonResponse({ error: status >= 500 ? 'server_error' : 'not_found' }, status);
 			} else if (route.kind === 'page' || route.kind === 'oauth' || route.kind === 'socialCallback')
 				response = errorPage(route.poolId, error);
 			else response = jsonResponse({ error: 'server_error' }, 500);

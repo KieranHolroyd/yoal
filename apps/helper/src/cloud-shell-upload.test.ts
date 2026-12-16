@@ -129,6 +129,15 @@ describe('runCloudShellUpload (the real script, run locally)', () => {
 		expect(readdirSync(home)).toEqual([]);
 	});
 
+	test('an overflowing chunk never lets the script see exactly the declared size', async () => {
+		// 2 bytes in, then a 3-byte chunk: the excess is 1, but only 2 of the chunk's bytes are in bounds.
+		// Writing excess+1 bytes would give the script exactly 4 bytes, so it would commit the file.
+		const path = join(home, 'overflow');
+		const error = await refusal(upload({ path, sizeBytes: 4, overwrite: false }, stream('ab', 'cde')));
+		expect(error.status).toBe(400);
+		expect(readdirSync(home)).toEqual([]);
+	});
+
 	test('a body that fails part-way keeps nothing', async () => {
 		const path = join(home, 'cut');
 		const body = new ReadableStream<Uint8Array>({

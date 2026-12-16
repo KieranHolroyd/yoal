@@ -66,6 +66,33 @@ export function isPrivateAddress(address: string): boolean {
 
 class RefusedError extends Error {}
 
+/** Read at most `limit` bytes of a response body and cancel the rest, so a huge body never sits in memory. */
+async function readBodyPrefix(response: Response, limit: number): Promise<string> {
+	const reader = response.body?.getReader();
+	if (!reader) return '';
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	try {
+		while (total < limit) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			chunks.push(value);
+			total += value.byteLength;
+		}
+	} finally {
+		await reader.cancel().catch(() => undefined);
+	}
+	const bytes = new Uint8Array(Math.min(total, limit));
+	let offset = 0;
+	for (const chunk of chunks) {
+		if (offset >= bytes.byteLength) break;
+		const part = chunk.subarray(0, bytes.byteLength - offset);
+		bytes.set(part, offset);
+		offset += part.byteLength;
+	}
+	return new TextDecoder().decode(bytes);
+}
+
 export class UptimeProbeRunner {
 	private readonly controlUrl: string;
 	private readonly doFetch: Fetch;
@@ -198,7 +225,7 @@ export class UptimeProbeRunner {
 				signal: AbortSignal.timeout(check.timeoutSeconds * 1000),
 			});
 			let body: string | null = null;
-			if (check.bodyContains && check.method !== 'HEAD') body = (await response.text()).slice(0, uptimeLimits.bodyBytes);
+			if (check.bodyContains && check.method !== 'HEAD') body = await readBodyPrefix(response, uptimeLimits.bodyBytes);
 			else await response.body?.cancel().catch(() => undefined);
 			const latencyMs = Math.max(0, this.now() - at);
 			const problem = judgeUptimeResponse(check, response.status, body);

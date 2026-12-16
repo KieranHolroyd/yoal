@@ -53,6 +53,12 @@ import { requirePrincipal } from '#lib/server/principal.js';
 const projectDeploySchema = deployFilesSchema.partial({ project: true });
 const finalizeByIdSchema = finalizeUploadSchema.partial({ uploadId: true });
 const pinSchema = z.object({ pinned: z.boolean().default(true) });
+const secretSetSchema = z.object({
+	name: z.string().min(1),
+	value: z.string(),
+	projectId: z.string().nullish(),
+	type: z.enum(['secret', 'env']).optional(),
+});
 
 /** A project-log cursor: the direction it reads and the `seq` it starts from (D341). */
 function logPosition(cursor: string | null): { direction: 'older' | 'newer'; seq: number } | null {
@@ -192,7 +198,9 @@ const api: RequestHandler = async (event) => {
 				// `?cursor=` (opaque, D341) continues in the direction the previous page read: older
 				// from a newest page, newer from an `after` tail. `after` keeps working as before.
 				const position = logPosition(params.get('cursor'));
-				const afterRaw = position?.direction === 'newer' ? position.seq : Number(params.get('after') ?? '');
+				// A missing or empty `after` is "no tail", not 0: Number('') is 0 and would read the log from the start.
+				const afterParam = params.get('after')?.trim() ?? '';
+				const afterRaw = position?.direction === 'newer' ? position.seq : afterParam ? Number(afterParam) : Number.NaN;
 				const limitRaw = Number(params.get('limit') ?? '');
 				const source = params.get('source');
 				const level = params.get('level');
@@ -500,7 +508,8 @@ const api: RequestHandler = async (event) => {
 			if (segments.length === 1 && method === 'GET') return { nodes: core.nodes.list(principal) };
 			if (segments.length === 2 && segments[1] === 'join-token' && method === 'POST') {
 				// `roles`: the roles a join with this token may request (HA Wave 5); none by default.
-				const body = (await request.json().catch(() => ({}))) as { name?: string; roles?: unknown };
+				// `?? {}`: a valid JSON `null` body parses without throwing, so `.catch` alone does not cover it.
+				const body = ((await request.json().catch(() => null)) ?? {}) as { name?: string; roles?: unknown };
 				if (body.roles !== undefined && !(Array.isArray(body.roles) && body.roles.every((role) => typeof role === 'string')))
 					return validationError('roles must be an array of role names.');
 				return json(core.nodes.createJoinToken(principal, body.name, { roles: body.roles as NodeRole[] | undefined }), 201);
@@ -546,7 +555,7 @@ const api: RequestHandler = async (event) => {
 			if (segments[2] === 'edge' && method === 'POST') return core.nodes.setEdge(principal, nodeId);
 			if (segments[2] === 'overlay' && method === 'POST') {
 				// Move a host-networked node onto the managed overlay (docs/CLUSTERING.md §4.1, C1).
-				const body = (await request.json().catch(() => ({}))) as { endpoint?: string | null };
+				const body = ((await request.json().catch(() => null)) ?? {}) as { endpoint?: string | null };
 				return core.nodes.adoptOverlay(principal, nodeId, { endpoint: body.endpoint ?? null });
 			}
 			return notFound();
@@ -585,19 +594,14 @@ const api: RequestHandler = async (event) => {
 					return { secrets: core.secrets.list(principal) };
 				}
 				if (method === 'POST') {
-					const body = (await request.json().catch(() => ({}))) as {
-						name?: string;
-						value?: string;
-						projectId?: string | null;
-						type?: 'secret' | 'env';
-					};
-					if (!body.name || body.value === undefined) return validationError('name and value are required');
+					// A value that is not a string would be stored as its JSON text ("null", "[object Object]").
+					const input = await readJson(request, secretSetSchema);
 					return json(
 						await core.secrets.set(principal, {
-							name: body.name,
-							value: body.value,
-							projectId: body.projectId ?? null,
-							type: body.type,
+							name: input.name,
+							value: input.value,
+							projectId: input.projectId ?? null,
+							type: input.type,
 						}),
 						201,
 					);

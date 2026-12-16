@@ -312,7 +312,7 @@ export class OperationService {
 		options: { after?: number; limit?: number; status?: ItemStatus; verdict?: ItemVerdict; category?: string } = {},
 	): { items: OperationItemView[]; cursor: number; hasMore: boolean } {
 		this.requireVisible(principal, id);
-		const limit = Math.min(Math.max(options.limit ?? 200, 1), 1000);
+		const limit = Math.min(Math.max(Math.floor(options.limit ?? 200), 1), 1000);
 		const filters = ['operation_id = ?', 'seq > ?'];
 		const args: Array<string | number> = [id, options.after ?? 0];
 		if (options.status) {
@@ -358,7 +358,7 @@ export class OperationService {
 			filters.push('status = ?');
 			args.push(options.status);
 		}
-		const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
+		const limit = Math.min(Math.max(Math.floor(options.limit ?? 50), 1), 200);
 		return this.ctx.sqlite
 			.query<OperationRow, Array<string | number>>(
 				`SELECT * FROM operations WHERE ${filters.join(' AND ')} ORDER BY created_at DESC LIMIT ?`,

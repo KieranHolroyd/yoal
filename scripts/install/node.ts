@@ -17,7 +17,7 @@
  * The tarball is fetched from nodejs.org and checked against the digest pinned here before it is
  * installed; it is never fetched while an app runs. Old versions stay on disk for rollback.
  */
-import { existsSync, lstatSync, mkdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeResponseBody } from '../update-self/download.ts';
@@ -119,7 +119,9 @@ export async function ensureNode(options: EnsureNodeOptions): Promise<EnsureNode
 	if (!response.ok) throw new Error(`Node.js download failed: HTTP ${response.status} from ${url}`);
 
 	mkdirSync(destDir, { recursive: true, mode: 0o755 });
-	const tarball = join(tmpdir(), `yoal-node-${version}-${process.pid}.tar.gz`);
+	// A fresh private directory, not a predictable name in shared /tmp: a local user cannot pre-plant a symlink.
+	const workDir = mkdtempSync(join(tmpdir(), 'yoal-node-'));
+	const tarball = join(workDir, `node-${version}.tar.gz`);
 	// Extract next to the destination so the final rename stays on one filesystem.
 	const partial = join(destDir, `.${version}.partial`);
 	rmSync(partial, { recursive: true, force: true });
@@ -142,7 +144,7 @@ export async function ensureNode(options: EnsureNodeOptions): Promise<EnsureNode
 		rmSync(home, { recursive: true, force: true });
 		renameSync(partial, home);
 	} finally {
-		rmSync(tarball, { force: true });
+		rmSync(workDir, { recursive: true, force: true });
 		rmSync(partial, { recursive: true, force: true });
 	}
 	linkCommands(home, destDir, binDir, log);

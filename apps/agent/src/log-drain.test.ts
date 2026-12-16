@@ -88,4 +88,71 @@ describe('workload log drain cursors', () => {
 		const posted: RuntimeLogBatch[] = [];
 		expect(await drainWith(helper, statePath, posted).drain(state(['ais_x']))).toBe(1);
 	});
+
+	test('a batch the control plane permanently rejects is dropped and does not block other workloads', async () => {
+		const { helper, write } = fakeJournal();
+		write('bad', 'line the control plane refuses');
+		write('good', 'shipped');
+		const posted: RuntimeLogBatch[] = [];
+		const drain = new WorkloadLogDrain({
+			helper,
+			controlUrl: 'http://control.test',
+			nodeToken: 'node-token',
+			fetch: (async (_url: string, init?: RequestInit) => {
+				const batch = JSON.parse(String(init?.body)) as RuntimeLogBatch;
+				if (batch.workloadId === 'bad') return new Response('unknown workload', { status: 404 });
+				posted.push(batch);
+				return Response.json({ ok: true });
+			}) as unknown as typeof fetch,
+		});
+		expect(await drain.drain(state(['bad', 'good']))).toBe(1);
+		expect(messages(posted)).toEqual(['shipped']);
+		// The rejected batch is not retried forever: its cursor moved past it.
+		expect(drain.cursorFor('bad')).toBe('bad:0');
+	});
+
+	test('a transient control-plane failure keeps its cursor and does not stop other workloads', async () => {
+		const { helper, write } = fakeJournal();
+		write('flaky', 'retry me');
+		write('good', 'shipped');
+		const posted: RuntimeLogBatch[] = [];
+		const drain = new WorkloadLogDrain({
+			helper,
+			controlUrl: 'http://control.test',
+			nodeToken: 'node-token',
+			fetch: (async (_url: string, init?: RequestInit) => {
+				const batch = JSON.parse(String(init?.body)) as RuntimeLogBatch;
+				if (batch.workloadId === 'flaky') return new Response('busy', { status: 503 });
+				posted.push(batch);
+				return Response.json({ ok: true });
+			}) as unknown as typeof fetch,
+		});
+		expect(await drain.drain(state(['flaky', 'good']))).toBe(1);
+		expect(messages(posted)).toEqual(['shipped']);
+		expect(drain.cursorFor('flaky')).toBeNull();
+	});
+});
+
+describe('workload log drain backlog', () => {
+	test('a backlog larger than one page is drained in the same tick', async () => {
+		const { helper, write } = fakeJournal();
+		const posted: RuntimeLogBatch[] = [];
+		const drain = drainWith(helper, join(dir, 'backlog.json'), posted);
+		write('ais_busy', 'warm-up');
+		await drain.drain(state(['ais_busy']));
+		for (let i = 0; i < 450; i += 1) write('ais_busy', `line ${i}`);
+		expect(await drain.drain(state(['ais_busy']))).toBe(450);
+		expect(messages(posted).slice(-1)).toEqual(['line 449']);
+	});
+
+	test('a single tick reads at most a bounded number of pages', async () => {
+		const { helper, write } = fakeJournal();
+		const posted: RuntimeLogBatch[] = [];
+		const drain = drainWith(helper, join(dir, 'flood.json'), posted);
+		write('ais_flood', 'warm-up');
+		await drain.drain(state(['ais_flood']));
+		for (let i = 0; i < 2_000; i += 1) write('ais_flood', `line ${i}`);
+		expect(await drain.drain(state(['ais_flood']))).toBe(1_000);
+		expect(await drain.drain(state(['ais_flood']))).toBe(1_000);
+	});
 });

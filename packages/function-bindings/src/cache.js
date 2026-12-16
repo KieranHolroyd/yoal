@@ -119,6 +119,8 @@ export class CacheObject {
 
 		const range = parseSingleRange(request.headers.get('Range'), entry.size);
 		if (range === 'invalid') {
+			// A 416 has no body, so the stored Content-Length must not be replayed.
+			bodylessHeaders(headers);
 			headers.set('Content-Range', `bytes */${entry.size}`);
 			return new Response(null, { status: 416, headers });
 		}
@@ -245,17 +247,23 @@ export default {
 	},
 };
 
-/** The cache key: workerd's URL, or `request.cf.cacheKey` when the caller set one. */
-function cacheKey(request) {
+/** The `request.cf.cacheKey` override, or `undefined` when the caller did not set one. */
+function cacheKeyOverride(request) {
 	const override = request.cf && request.cf.cacheKey;
-	return typeof override === 'string' && override.length > 0 ? override : request.url;
+	return typeof override === 'string' && override.length > 0 ? override : undefined;
 }
 
 /** Storage key for a request. `caches.open(name)` arrives as `cf-cache-namespace`. */
 function storageKey(request) {
 	const namespace = request.headers.get(NAMESPACE_HEADER);
-	if (namespace === null || namespace === '') return `${ENTRY_PREFIX}${cacheKey(request)}`;
-	return `${ENTRY_PREFIX}named:${encodeURIComponent(namespace)}:${cacheKey(request)}`;
+	const override = cacheKeyOverride(request);
+	if (namespace === null || namespace === '') {
+		// A URL always has a scheme, so its key contains ':'. An encoded override never does, so
+		// an override cannot collide with a URL key or with a `named:` key.
+		if (override === undefined) return `${ENTRY_PREFIX}${request.url}`;
+		return `${ENTRY_PREFIX}${encodeURIComponent(override)}`;
+	}
+	return `${ENTRY_PREFIX}named:${encodeURIComponent(namespace)}:${override ?? request.url}`;
 }
 
 /**
@@ -409,8 +417,10 @@ function etagMatches(header, responseETag) {
 	const responseTag = parseETag(responseETag);
 	if (responseTag === undefined) return false;
 	if (header.trim() === '*') return true;
-	for (const candidate of header.split(',')) {
-		if (parseETag(candidate) === responseTag) return true;
+	// Entity-tags are quoted and etagc excludes DQUOTE but allows a comma, so scan for quoted
+	// tokens rather than splitting the list on commas.
+	for (const match of header.matchAll(/(?:W\/)?"[^"]*"/g)) {
+		if (parseETag(match[0]) === responseTag) return true;
 	}
 	return false;
 }
