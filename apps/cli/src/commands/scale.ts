@@ -32,7 +32,8 @@ restarted. An HTTP app runs one copy per node; a worker spreads across nodes and
   yoal scale shop --resume        Carry on with a paused rollout
 
 Autoscaling options (with --auto):
-  --min <n> --max <n>   Bounds on the number of copies (default 1 and 3)
+  --min <n> --max <n>   Bounds on the number of copies (default 1 and 3); --min 0 scales a
+                        process app with idle stop to zero
   --cpu <percent>       Target CPU, as a share of each copy's limit (10-95; the default signal, at 70)
   --memory <percent>    Target memory instead
   --rps <n>             Target requests per second per copy instead (needs telemetry)
@@ -40,10 +41,11 @@ Autoscaling options (with --auto):
 
   --json                Print the raw response`;
 
-const number = (value: string | undefined, name: string): number | undefined => {
+const number = (value: string | undefined, name: string, allowZero = false): number | undefined => {
 	if (value === undefined) return undefined;
 	const parsed = Number(value);
-	if (!Number.isFinite(parsed) || parsed <= 0) throw new UsageError(`--${name} must be a positive number.`);
+	if (!Number.isFinite(parsed) || parsed < 0 || (parsed === 0 && !allowZero))
+		throw new UsageError(`--${name} must be a positive number${allowZero ? ' or 0' : ''}.`);
 	return parsed;
 };
 
@@ -77,7 +79,7 @@ export async function scaleCommand(argv: string[]): Promise<void> {
 		const target = number(args.string('rps'), 'rps') ?? number(args.string('memory'), 'memory') ?? number(args.string('cpu'), 'cpu');
 		const { view, raw } = await client.setScalingPolicy(project, {
 			enabled: true,
-			min: number(args.string('min'), 'min') ?? current.policy.min,
+			min: number(args.string('min'), 'min', true) ?? current.policy.min,
 			max: number(args.string('max'), 'max') ?? current.policy.max,
 			metric,
 			// Switching signal without a number takes that signal's usual target, not the old one's.

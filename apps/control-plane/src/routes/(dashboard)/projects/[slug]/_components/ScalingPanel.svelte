@@ -59,7 +59,8 @@
 	});
 
 	const ceiling = $derived(Math.min(scaling.limit, Math.max(scaling.capacity, scaling.replicas)));
-	const floor = $derived(scaling.policy.enabled ? scaling.policy.min : 1);
+	// A minimum of 0 still keeps one copy; idle stop takes it to zero (D474).
+	const floor = $derived(scaling.policy.enabled ? Math.max(1, scaling.policy.min) : 1);
 	const top = $derived(scaling.policy.enabled ? Math.min(ceiling, scaling.policy.max) : ceiling);
 	const unsettled = $derived(
 		moving || scaling.rollout?.status === 'rolling' || scaling.copies.some((copy) => copy.status === 'pending' || copy.status === 'starting')
@@ -304,8 +305,11 @@
 					<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
 						<Field.Field>
 							<Field.Label for="scale-min">At least</Field.Label>
-							<Input id="scale-min" type="number" min={1} max={scaling.limit} bind:value={min} disabled={!enabled} />
-							<Field.Description>Copies kept even when idle. Two or more survive a node going down.</Field.Description>
+							<Input id="scale-min" type="number" min={0} max={scaling.limit} bind:value={min} disabled={!enabled} />
+							<Field.Description>
+								Copies kept even when idle. Two or more survive a node going down. 0 scales to zero: one copy stays, and it
+								stops when idle and starts on the next request (needs "Stop when idle").
+							</Field.Description>
 						</Field.Field>
 						<Field.Field>
 							<Field.Label for="scale-max">At most</Field.Label>
