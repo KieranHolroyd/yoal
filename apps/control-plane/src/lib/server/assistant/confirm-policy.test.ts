@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
+import { readMcpSource } from '../mcp-source.test-support';
 import { CONFIRM_TOOLS, needsConfirmation } from './confirm-policy';
 import { ASSISTANT_ONLY_TOOLS } from './constants';
 
-const mcpSource = readFileSync(new URL('../mcp.ts', import.meta.url), 'utf8');
-// Pipelines tools are declared in ../mcp-pipelines.ts and registered by mcp.ts in a loop.
+const mcpSource = readMcpSource();
+// Pipelines tools are declared in ../mcp-pipelines.ts and registered by ../mcp.ts in a loop.
 const pipelineSource = readFileSync(new URL('../mcp-pipelines.ts', import.meta.url), 'utf8');
 const pipelineToolNames = [...pipelineSource.matchAll(/\n\t\t\tname: '([a-z_]+)',/g)].map((match) => match[1]);
 const registered = new Set([...[...mcpSource.matchAll(/\n\ttool\(\n\t\t'([a-z_]+)',/g)].map((match) => match[1]), ...pipelineToolNames]);

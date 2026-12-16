@@ -350,7 +350,8 @@ area. The design rules per area:
 | One-shot deploy | `deploy_site({ name, files?, uploadId?, promote? })` creates the project if missing, then deploys (sites and function bundles) |
 | Projects & mass actions | CRUD plus `delete_projects` (≤25, one confirmation for the whole list), `restore_projects`, `get_operation` (D53; no purge or prune over MCP) |
 | Deploying, releases, environments | uploads, deployments, promote/rollback, named environments |
-| Workloads & functions | workload spec and node capacity; `invoke_function` / `run_function_cron` run as node tasks the target node leases (D124, the node-task row) |
+| Project secrets (D350) | `list_secrets` (metadata), `set_secret` (write-only value, `secret:create`/`secret:update` as REST), `delete_secret` (every project version, confirmed); org-scope secrets stay off MCP |
+| Workloads & functions | workload spec (replaced whole by `set_workload`) and node capacity; `invoke_function` / `run_function_cron` run as node tasks the target node leases (D124, the node-task row) |
 | Volumes | list, create, attach, detach |
 | Databases | lifecycle, logs, backups and backup targets, restore-to-new, credential rotation, named credentials (metadata only), attach/detach; no credential reveal over MCP |
 | Brokers, queues, events | broker lifecycle, metrics and logs; queue create/send/peek/redrive as node tasks followed with `get_node_task`; event rules and deliveries (D122) |
@@ -362,9 +363,15 @@ area. The design rules per area:
 | Platform | `list_nodes` (read-only), `get_usage`, `get_quotas` |
 | Email | status, domains (create/check), `send_email` (confirmed), messages, suppressions, sandbox recipients (add/remove confirmed); offered only while the `EMAIL` feature is on |
 
-Every delete, plus `remove_email_suppression`, `add_email_address`, `remove_email_address` and `send_email`, confirms through elicitation.
+Every delete (`delete_secret` included), plus `remove_email_suppression`, `add_email_address`, `remove_email_address` and `send_email`, confirms through elicitation.
 
-All tools carry `readOnlyHint` / `destructiveHint` / `idempotentHint`. Responses include URLs and next steps.
+All tools carry `readOnlyHint` / `destructiveHint` / `idempotentHint`, and descriptions say whether a write merges or
+replaces and when it is refused (D353). Responses include URLs and next steps.
+
+**What `tools/list` offers.** Only tools whose declared permissions the caller's compiled grants hold (role and bindings
+narrowed by the token's scopes), and only while their feature is on. `/mcp?toolsets=deploy,logs` narrows it further to named
+toolsets plus `core`; an unknown name is a `400` (D352). The code is one module per tool domain under
+`apps/control-plane/src/lib/server/mcp/` with `mcp.ts` as the entry point (D351).
 
 ### 6.3.1 CSRF / Origin policy
 SvelteKit's built-in CSRF check is disabled because it would block the OAuth token endpoint. It's replaced by

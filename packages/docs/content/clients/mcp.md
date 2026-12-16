@@ -106,16 +106,48 @@ These are the permissions the MCP tools use. The tables in the catalogue below n
 | `kubernetes:view`, `kubernetes:edit` | Read a cluster's shipped pod logs; apply YAML to a cluster as you (the cluster's own RBAC still decides per object) |
 | `iam:read`, `iam:manage-bindings` | List roles and explain, simulate or list who has access; grant and remove role bindings |
 | `serviceAccount:read`, `serviceAccount:create`, `federation:read` | List and create service accounts; list workload-identity federation trusts |
+| `secret:read-metadata`, `secret:create`, `secret:update`, `secret:delete` | List secret names and versions (never values); store a new project secret; store a new value for an existing one; delete one (`secret:delete` is never pre-ticked) |
 
 Some tools need a second permission depending on what the call does. For example, `create_database` with a `project` also needs `project:update`, because it attaches the database to that project in the same call.
 
 Call `whoami` first to see the client, your role and the permissions that apply to this connection.
 
+## What tools/list shows
+
+`tools/list` only offers the tools this connection can call. A tool appears when every permission it needs is in your effective set: your role and bindings, narrowed to the scopes the token was granted. A tool whose permission depends on the call (for example `create_database` with a `project`, or `set_secret` for a name that already exists) is listed on its base permission and checks the rest when it runs. Tools behind a platform feature that is off are not listed either. The list follows changes to your role or the token at the next connection.
+
+### Toolsets
+
+An agent that only needs part of Yoal can ask for fewer tools, so it loads fewer schemas. Add `toolsets` to the MCP URL with a comma-separated list:
+
+```sh
+claude mcp add --transport http yoal 'https://control.example.com/mcp?toolsets=deploy,logs'
+```
+
+| Toolset | Tools |
+|---|---|
+| **core** | `whoami`, docs search and reading, usage and quotas. Always on |
+| **projects** | Projects, app errors, mass delete and restore, blueprints, custom domains, site access and share links |
+| **deploy** | Deploys, deployments, builds, environments, workloads and scaling, functions, jobs, cron, project secrets, the container console and registry images |
+| **data** | Databases (backups, point-in-time recovery, replicas, credentials), backup targets, object storage, app volumes, queue brokers and queues |
+| **logs** | Logs, the Logs Explorer and log drains |
+| **observe** | Status, metrics, telemetry dashboards, alert rules, SLOs and event rules |
+| **iam** | Roles, access explanations, service accounts, bindings, access requests and the audit log |
+| **fleet** | Nodes, the fleet, HA status and checks, node capacity and the organisation list (platform admins) |
+| **kubernetes** | Managed Kubernetes clusters and configs from plain language |
+| **email** | Sending domains, messages, suppressions and sandbox recipients |
+| **pipelines** | Pipeline runs: list, read, dispatch, re-run and cancel |
+| **ai** | AI models, dedicated model servers, aliases and usage |
+
+Every tool belongs to exactly one toolset. Leave `toolsets` out, or pass `all`, for every toolset. An unknown name is refused with `400 invalid_toolsets` and the list of valid names. Toolsets only narrow the list; they never grant a permission, and the rules above still apply inside each toolset.
+
 ## Annotations and confirmations
 
-Every tool carries the MCP hints `readOnlyHint`, `destructiveHint` and `idempotentHint`, so a client can approve reads automatically and ask before destructive calls. Twenty-two tools are marked destructive: the ten deletes, the four detaches, `revoke_share_link`, `revoke_site_session`, `sign_out_all_visitors`, `revoke_database_credential`, `revoke_storage_key`, `remove_email_suppression`, `remove_email_address` and `apply_stack`.
+Every tool carries the MCP hints `readOnlyHint`, `destructiveHint` and `idempotentHint`, so a client can approve reads automatically and ask before destructive calls. Thirty-three tools are marked destructive: the fifteen deletes, the four detaches, the four revokes (`revoke_share_link`, `revoke_site_session`, `revoke_database_credential`, `revoke_storage_key`), `remove_domain`, `remove_email_suppression`, `remove_email_address`, `unbind_role`, `sign_out_all_visitors`, `cancel_task`, `apply_stack`, `apply_k8s_config`, `set_workload` (it replaces the whole runtime spec, `env` and `secrets` included) and `deploy_to_environment` (a process or container project runs one workload, so a deploy to any environment switches the running app).
 
-Twenty-five tools ask a person to confirm before they act: the fourteen deletes (`delete_project`, `delete_projects`, `delete_environment`, `delete_job`, `delete_cron_schedule`, `delete_database`, `delete_database_replica`, `delete_storage`, `delete_k8s_cluster`, `delete_event_rule`, `delete_dashboard`, `delete_alert_rule`, `delete_slo`, `delete_log_drain`), plus `remove_domain`, `unbind_role`, `sign_out_all_visitors`, `revoke_database_credential`, `revoke_storage_key`, `remove_email_suppression`, `add_email_address`, `remove_email_address`, `send_email`, `apply_stack` and `apply_k8s_config` (a real apply, not a dry run). Each prompt names the exact target. The `apply_stack` prompt names the stack, counts what it creates and updates, and lists the first steps; the answer is bound to that exact plan. The `send_email` prompt shows the sender, recipients, subject and the start of the body, and warns that a sent message cannot be recalled.
+Tool descriptions say whether an update merges or replaces. Most `update_*` tools merge: only the fields you pass change. `set_workload` replaces the whole spec, so read it with `get_workload` first, and list fields such as `allowCidrs`, bucket `lifecycle` and `cors`, event-rule `events` and dashboard `tags` and `variables` replace the whole list.
+
+Twenty-six tools ask a person to confirm before they act: the fifteen deletes (`delete_project`, `delete_projects`, `delete_environment`, `delete_job`, `delete_cron_schedule`, `delete_database`, `delete_database_replica`, `delete_storage`, `delete_k8s_cluster`, `delete_event_rule`, `delete_dashboard`, `delete_alert_rule`, `delete_slo`, `delete_log_drain`, `delete_secret`), plus `remove_domain`, `unbind_role`, `sign_out_all_visitors`, `revoke_database_credential`, `revoke_storage_key`, `remove_email_suppression`, `add_email_address`, `remove_email_address`, `send_email`, `apply_stack` and `apply_k8s_config` (a real apply, not a dry run). Each prompt names the exact target. The `apply_stack` prompt names the stack, counts what it creates and updates, and lists the first steps; the answer is bound to that exact plan. The `send_email` prompt shows the sender, recipients, subject and the start of the body, and warns that a sent message cannot be recalled.
 
 How the prompt reaches you depends on the client:
 
@@ -180,7 +212,7 @@ You don't need to name tools. Ask in plain language and the agent picks them. Th
 
 ## Tool catalogue
 
-There are 264 tools. The permission column lists every scope a call checks, and a note in parentheses says when a second one applies. Tools that ask you to confirm are marked as such. Some tools appear only while their feature is on: AI, Email, Jobs, Cron, point-in-time recovery, Blueprints, the container console and Kubernetes are on by default, and SLOs are off by default (see [configuration](/self-hosting/configuration)).
+There are 267 tools. The permission column lists every scope a call checks, and a note in parentheses says when a second one applies. Tools that ask you to confirm are marked as such. Some tools appear only while their feature is on: AI, Email, Jobs, Cron, point-in-time recovery, Blueprints, the container console and Kubernetes are on by default, and SLOs are off by default (see [configuration](/self-hosting/configuration)).
 
 ### Documentation
 
@@ -227,7 +259,7 @@ These two tools search and read this documentation, as it shipped with the platf
 
 ### Pipelines
 
-See [Pipelines](/deploying/pipelines). There are no tools for secrets, variables or environment approvals: those are a person's decision.
+See [Pipelines](/deploying/pipelines). There are no tools for pipeline secrets, variables or environment approvals: those are a person's decision. Project app secrets have their own tools (see [Project secrets](#project-secrets)).
 
 | Tool | What it does | Permission |
 |---|---|---|
@@ -249,9 +281,9 @@ See [Pipelines](/deploying/pipelines). There are no tools for secrets, variables
 | `create_environment` | Create a named environment, served at `<project>--<env>` | `project:update` |
 | `update_environment` | Rename a named environment or change its access mode or password. Production is refused; use `set_access` for it | `project:update` |
 | `delete_environment` | Delete a named environment and its host. Refused for production and while it still has deployments. Asks to confirm | `project:update` |
-| `deploy_to_environment` | Deploy files or an upload into one environment, leaving production alone | `deployment:create`, `project:read` |
+| `deploy_to_environment` | Deploy files or an upload into one environment. A static site or function leaves production alone; a process or container project runs one workload, so its running app switches to this release | `deployment:create`, `project:read` |
 | `get_workload` | Show the runtime spec and status of a process or container project | `deployment:read` |
-| `set_workload` | Set the runtime spec of a process or container project. Secrets are references only | `project:update` |
+| `set_workload` | Replace the whole runtime spec of a process or container project. Fields left out go back to their defaults, `env` and `secrets` included, so read it with `get_workload` first. Secrets are references only | `project:update` |
 | `get_scaling` | Read how an app is scaled: copies and their nodes, status, release and usage, room on the fleet, a rollout in progress, the autoscaling policy and its last decision | `project:read` |
 | `scale_project` | Set how many copies of an app run. Immediate, no deploy; running copies are not restarted | `project:update` |
 | `set_autoscaling` | Turn autoscaling on or off and set its bounds, signal (CPU, memory or request rate) and target | `project:update` |
@@ -271,6 +303,16 @@ See [Pipelines](/deploying/pipelines). There are no tools for secrets, variables
 | `image_tags` | List one repository's tags with their digests. Deployment pins are hidden | `image:pull` |
 
 There is no shell or command tool for containers. An agent reads untrusted text (logs, file contents), so running commands inside production stays with people: the dashboard's Shell section and `yoal shell`.
+
+### Project secrets
+
+Secret values are write-only. No tool returns one, and the audit log records `set_secret` with its value redacted. Only a project's own secrets are written here; organisation-wide secrets are managed in the dashboard, the REST API and the CLI.
+
+| Tool | What it does | Permission |
+|---|---|---|
+| `list_secrets` | List the secrets a project's app can use, its own and the organisation's: name, scope, latest version, how many versions are live, which project secret shadows an organisation one, and whether the workload references it. Never values | `secret:read-metadata`, `project:read` |
+| `set_secret` | Store a value for a project secret. A new name creates it; an existing one gets a new version that replaces the value in use, and apps that reference it restart. The app reads it once its spec references the name (`set_workload`) | `project:read`, plus `secret:create` for a new name or `secret:update` for an existing one |
+| `delete_secret` | Delete every live version of a project secret. Apps that reference it restart without it, or with an organisation secret of the same name. Asks to confirm | `secret:delete`, `project:read` |
 
 ### Functions
 

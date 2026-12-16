@@ -5,6 +5,7 @@ import { mcpAvailable, mcpResource } from '#lib/server/config.js';
 import { core } from '#lib/server/core.js';
 import { mcpHandler } from '#lib/server/mcp.js';
 import { grantRevokedResponse } from '#lib/server/mcp-grant.js';
+import { MCP_TOOLSET_SUMMARY, parseToolsets } from '#lib/server/mcp/toolsets.js';
 import { principalFromYoalBearer } from '#lib/server/principal.js';
 import type { RequestHandler } from './$types';
 
@@ -78,7 +79,22 @@ function unavailable(): Response {
 	);
 }
 
-const serve = (request: Request) => (mcpAvailable ? handleWithYoalToken(request) : unavailable());
+/**
+ * `?toolsets=deploy,logs` narrows `tools/list` to those toolsets plus `core` (D352). A name that is
+ * not a toolset is refused when the client connects, with the valid names, rather than leaving the
+ * agent with a silently smaller catalogue.
+ */
+function invalidToolsets(request: Request): Response | undefined {
+	const parsed = parseToolsets(new URL(request.url).searchParams.get('toolsets'));
+	if (parsed.ok) return undefined;
+	return Response.json(
+		{ error: 'invalid_toolsets', message: parsed.error, toolsets: MCP_TOOLSET_SUMMARY },
+		{ status: 400 },
+	);
+}
+
+const serve = (request: Request) =>
+	mcpAvailable ? (invalidToolsets(request) ?? handleWithYoalToken(request)) : unavailable();
 
 export const POST: RequestHandler = ({ request }) => serve(request);
 export const GET: RequestHandler = ({ request }) => serve(request);

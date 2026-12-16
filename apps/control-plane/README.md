@@ -48,7 +48,7 @@ consent, scope step-up, elicitation and the 2025-era dashboard hand-off.
 
 - `src/lib/server/core.ts` — constructs the shared service layer (`@yoal/core`).
 - `src/lib/server/principal.ts` — session/API-key/MCP token → `Principal` (role ∩ scopes).
-- `src/lib/server/mcp.ts` — every v1 tool; all call the service layer.
+- `src/lib/server/mcp.ts` — the MCP entry point; each tool domain lives in `src/lib/server/mcp/` (one module per domain plus `registry.ts`); every tool calls the service layer.
 - `src/routes/api/v1/[...path]/+server.ts` — REST router.
 - `src/routes/api/agent/[...path]/+server.ts` — desired-state long-poll, heartbeat, telemetry.
 - `src/routes/_yoal/site-login/+server.ts` — protected-site login and share-link redemption.

@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
+import { readMcpSource } from '../mcp-source.test-support';
 import { ASSISTANT_SYSTEM } from './agents';
 import { ASSISTANT_ONLY_TOOLS, CLOUD_SHELL_TOOL } from './constants';
 
-const mcpSource = readFileSync(new URL('../mcp.ts', import.meta.url), 'utf8');
-// Pipelines tools are declared in ../mcp-pipelines.ts and registered by mcp.ts in a loop.
+const mcpSource = readMcpSource();
+// Pipelines tools are declared in ../mcp-pipelines.ts and registered by ../mcp.ts in a loop.
 const pipelineSource = readFileSync(new URL('../mcp-pipelines.ts', import.meta.url), 'utf8');
 const pipelineToolNames = [...pipelineSource.matchAll(/\n\t\t\tname: '([a-z0-9_]+)',/g)].map(
 	(match) => match[1]
