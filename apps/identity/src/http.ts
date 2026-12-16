@@ -139,7 +139,9 @@ export function safeReturnTo(
 			return fallback;
 		}
 	}
+	// Browsers strip tab/CR/LF (and other C0 controls) while parsing, so `/\t/host` becomes `//host`.
 	if (!value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return fallback;
+	if (/[\x00-\x1f\x7f]/.test(value)) return fallback;
 	return value;
 }
 
