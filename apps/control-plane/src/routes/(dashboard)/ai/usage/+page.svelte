@@ -42,11 +42,23 @@
 	const errorRate = $derived(
 		totals && totals.requests > 0 ? Math.round((totals.errors / totals.requests) * 1000) / 10 : 0
 	);
+	const cacheHitRate = $derived(
+		totals && totals.requests > 0
+			? Math.round(((totals.cacheHits ?? 0) / totals.requests) * 1000) / 10
+			: 0
+	);
 	const stats = $derived([
 		{
 			label: 'Requests',
 			value: compact(totals?.requests ?? 0),
 			caption: errorRate ? `${errorRate}% failed` : 'none failed'
+		},
+		{
+			label: 'Cache hit rate',
+			value: totals?.requests ? `${cacheHitRate}%` : '—',
+			caption: totals?.cacheHits
+				? `${compact(totals.cacheHits)} served from cache`
+				: 'no cache hits'
 		},
 		{
 			label: 'Tokens',
@@ -103,6 +115,7 @@
 		detail: string;
 		requests: number;
 		errors: number;
+		cacheHits: number;
 		tokens: number;
 		latencyMs: number;
 	}
@@ -120,6 +133,7 @@
 				...labelOf(id),
 				requests: 0,
 				errors: 0,
+				cacheHits: 0,
 				tokens: 0,
 				latencyMs: 0,
 				latencyWeight: 0,
@@ -127,6 +141,7 @@
 			};
 			entry.requests += row.requests;
 			entry.errors += row.errors;
+			entry.cacheHits += row.cacheHits ?? 0;
 			entry.tokens += row.inputTokens + row.outputTokens;
 			entry.latencyWeight += row.avgLatencyMs * row.requests;
 			entry.tasks.add(row.task);
@@ -138,6 +153,7 @@
 			detail: entry.detail || [...entry.tasks].map(taskLabel).join(', '),
 			requests: entry.requests,
 			errors: entry.errors,
+			cacheHits: entry.cacheHits,
 			tokens: entry.tokens,
 			latencyMs: entry.requests ? Math.round(entry.latencyWeight / entry.requests) : 0
 		}));
@@ -203,6 +219,9 @@
 
 {#snippet requestsCell(row: Breakdown)}
 	{compact(row.requests)}
+	{#if row.cacheHits}<span class="block text-xs text-muted-foreground"
+			>{Math.round((row.cacheHits / Math.max(1, row.requests)) * 100)}% cached</span
+		>{/if}
 	{#if row.errors}<span class="block text-xs text-destructive">{compact(row.errors)} failed</span
 		>{/if}
 {/snippet}

@@ -77,6 +77,7 @@ export interface AiAliasView {
 	targets: Array<{ route: string; weight: number }>;
 	fallbackOn: string[];
 	timeoutMs: number | null;
+	cache?: { enabled: boolean; ttlSeconds: number };
 }
 
 export interface AiPolicyView {
@@ -115,6 +116,7 @@ export interface AiUsageSummaryView {
 	totals: {
 		requests: number;
 		errors: number;
+		cacheHits?: number;
 		inputTokens: number;
 		outputTokens: number;
 		images: number;
@@ -126,6 +128,7 @@ export interface AiUsageSummaryView {
 		route: string;
 		task: string;
 		requests: number;
+		cacheHits?: number;
 		inputTokens: number;
 		outputTokens: number;
 		images: number;

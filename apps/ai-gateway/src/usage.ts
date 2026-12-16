@@ -8,6 +8,7 @@ export interface UsageEvent {
 	route: string;
 	task: AiTask;
 	error?: boolean;
+	cacheHit?: boolean;
 	inputTokens?: number;
 	outputTokens?: number;
 	cachedTokens?: number;
@@ -41,6 +42,7 @@ export class GatewayUsageTracker {
 				task: ev.task,
 				requests: 0,
 				errors: 0,
+				cacheHits: 0,
 				inputTokens: 0,
 				outputTokens: 0,
 				cachedTokens: 0,
@@ -54,6 +56,7 @@ export class GatewayUsageTracker {
 		}
 		row.requests += 1;
 		if (ev.error) row.errors += 1;
+		if (ev.cacheHit) row.cacheHits += 1;
 		row.inputTokens += ev.inputTokens ?? 0;
 		row.outputTokens += ev.outputTokens ?? 0;
 		row.cachedTokens += ev.cachedTokens ?? 0;

@@ -7,7 +7,11 @@
 	import SplitIcon from '@lucide/svelte/icons/split';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import XIcon from '@lucide/svelte/icons/x';
-	import { aiAliasFallbackReasons, type AiAliasView } from '@yoal/contracts';
+	import {
+		AI_ALIAS_DEFAULT_CACHE_TTL_SECONDS,
+		aiAliasFallbackReasons,
+		type AiAliasView
+	} from '@yoal/contracts';
 	import DataTable, { type DataColumn } from '#lib/components/yoal/DataTable.svelte';
 	import FormDialog from '#lib/components/yoal/FormDialog.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -45,13 +49,23 @@
 	let targets = $state<string[]>(['']);
 	let reasons = $state<string[]>([...DEFAULT_REASONS]);
 	let timeoutSeconds = $state('');
+	let cacheEnabled = $state(false);
+	let cacheTtlSeconds = $state(String(AI_ALIAS_DEFAULT_CACHE_TTL_SECONDS));
 	let key = $state(0);
+
+	function formatTtl(seconds: number): string {
+		if (seconds % 3600 === 0) return `${seconds / 3600}h`;
+		if (seconds % 60 === 0) return `${seconds / 60}m`;
+		return `${seconds}s`;
+	}
 
 	function openCreate() {
 		editing = null;
 		targets = [''];
 		reasons = [...DEFAULT_REASONS];
 		timeoutSeconds = '';
+		cacheEnabled = false;
+		cacheTtlSeconds = String(AI_ALIAS_DEFAULT_CACHE_TTL_SECONDS);
 		key++;
 		open = true;
 	}
@@ -61,6 +75,8 @@
 		targets = row.targets.map((target) => target.route);
 		reasons = [...row.fallbackOn];
 		timeoutSeconds = row.timeoutMs ? String(row.timeoutMs / 1000) : '';
+		cacheEnabled = row.cache.enabled;
+		cacheTtlSeconds = String(row.cache.ttlSeconds);
 		key++;
 		open = true;
 	}
@@ -111,6 +127,13 @@
 			class: 'hidden lg:table-cell'
 		},
 		{
+			id: 'cache',
+			header: 'Response cache',
+			value: (row) => (row.cache.enabled ? row.cache.ttlSeconds : 0),
+			cell: cacheCell,
+			class: 'hidden md:table-cell'
+		},
+		{
 			id: 'updated',
 			header: 'Updated',
 			value: (row) => row.updatedAt,
@@ -148,6 +171,14 @@
 	<span class="text-sm text-muted-foreground"
 		>{row.fallbackOn.map((reason) => REASONS[reason] ?? reason).join(', ')}</span
 	>
+{/snippet}
+
+{#snippet cacheCell(row: AiAliasView)}
+	{#if row.cache.enabled}
+		<Badge variant="secondary" class="font-mono">On · {formatTtl(row.cache.ttlSeconds)}</Badge>
+	{:else}
+		<span class="text-sm text-muted-foreground">Off</span>
+	{/if}
 {/snippet}
 
 {#snippet updatedCell(row: AiAliasView)}
@@ -329,6 +360,48 @@
 				/>
 				<Field.Description>Seconds.</Field.Description>
 			</Field.Field>
+
+			<Field.Set>
+				<Field.Legend variant="label">Exact-match response cache</Field.Legend>
+				<input type="hidden" name="cacheEnabled" value={cacheEnabled ? 'true' : 'false'} />
+				<Field.Field orientation="horizontal">
+					<Checkbox
+						id="alias-cache-enabled"
+						checked={cacheEnabled}
+						onCheckedChange={(on) => (cacheEnabled = on === true)}
+					/>
+					<Field.Label for="alias-cache-enabled" class="font-normal">
+						Cache identical deterministic, non-streaming requests for this organisation
+					</Field.Label>
+				</Field.Field>
+				<Field.Description>
+					Applies to requests with temperature 0 (or an integer seed where the upstream honours it),
+					embeddings and rerank, with no tools. Entries are never shared across organisations.
+				</Field.Description>
+				{#if cacheEnabled}
+					<Field.Field
+						data-invalid={errors['cache.ttlSeconds'] ? true : undefined}
+						class="mt-2 sm:max-w-48"
+					>
+						<Field.Label for="alias-cache-ttl">Cache TTL</Field.Label>
+						<Input
+							id="alias-cache-ttl"
+							name="cacheTtlSeconds"
+							type="number"
+							min="1"
+							max="604800"
+							step="1"
+							bind:value={cacheTtlSeconds}
+							placeholder="300"
+						/>
+						{#if errors['cache.ttlSeconds']}
+							<Field.Error>{errors['cache.ttlSeconds']}</Field.Error>
+						{:else}
+							<Field.Description>Seconds (1 to 604800).</Field.Description>
+						{/if}
+					</Field.Field>
+				{/if}
+			</Field.Set>
 		</Field.Group>
 	</FormDialog>
 {/if}

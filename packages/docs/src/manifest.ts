@@ -63,7 +63,8 @@ export const SECTIONS: DocsSection[] = [
 			'data/backups-and-pitr',
 			'data/object-storage',
 			'data/brokers-and-events',
-			'data/email'
+			'data/email',
+			'data/ai'
 		]
 	},
 	{

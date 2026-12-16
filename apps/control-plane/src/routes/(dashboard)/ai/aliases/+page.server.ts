@@ -33,6 +33,15 @@ function fallbackOn(data: FormData): AiAliasFallbackReason[] {
 	return aiAliasFallbackReasons.filter((reason) => picked.has(reason));
 }
 
+function parseCache(data: FormData) {
+	const enabled = formString(data, 'cacheEnabled') === 'true';
+	const ttlSeconds = optionalNumber(formString(data, 'cacheTtlSeconds'));
+	return {
+		enabled,
+		...(ttlSeconds !== undefined ? { ttlSeconds } : {})
+	};
+}
+
 export const actions: Actions = {
 	create: async ({ request, locals }) => {
 		const data = await request.formData();
@@ -41,12 +50,13 @@ export const actions: Actions = {
 			name: formString(data, 'name'),
 			targets: chain(data),
 			fallbackOn: fallbackOn(data),
-			timeoutMs: timeoutSeconds ? Math.round(timeoutSeconds * 1000) : null
+			timeoutMs: timeoutSeconds ? Math.round(timeoutSeconds * 1000) : null,
+			cache: parseCache(data)
 		};
 		const parsed = aiAliasCreateSchema.safeParse(input);
 		if (!parsed.success) {
 			return fail(400, {
-				message: 'Check the name and targets.',
+				message: 'Check the name, targets and cache settings.',
 				fieldErrors: fieldErrorsFrom(parsed.error.issues)
 			});
 		}
@@ -63,12 +73,16 @@ export const actions: Actions = {
 		const input = {
 			targets: chain(data),
 			fallbackOn: fallbackOn(data),
-			timeoutMs: timeoutSeconds ? Math.round(timeoutSeconds * 1000) : null
+			timeoutMs: timeoutSeconds ? Math.round(timeoutSeconds * 1000) : null,
+			cache: parseCache(data)
 		};
 		const parsed = aiAliasUpdateSchema.safeParse(input);
 		if (!parsed.success || input.targets.length === 0) {
 			return fail(400, {
-				message: 'An alias needs at least one target.',
+				message:
+					input.targets.length === 0
+						? 'An alias needs at least one target.'
+						: 'Check the targets and cache settings.',
 				fieldErrors: parsed.success
 					? { targets: 'Add a target.' }
 					: fieldErrorsFrom(parsed.error.issues)

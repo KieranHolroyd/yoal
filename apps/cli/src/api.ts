@@ -2947,6 +2947,7 @@ export class ApiClient {
 		targets: Array<{ route: string; weight?: number }>;
 		fallbackOn?: string[];
 		timeoutMs?: number;
+		cache?: { enabled?: boolean; ttlSeconds?: number };
 	}): Promise<{ alias: AiAliasView; raw: unknown }> {
 		const raw = await this.request('POST', '/api/v1/ai/aliases', { body: input });
 		return { alias: asRecord(raw)?.alias as unknown as AiAliasView, raw };

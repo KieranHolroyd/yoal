@@ -101,6 +101,8 @@ const addProviderFlags: FlagSpec = {
 const setAliasFlags: FlagSpec = {
 	target: { type: 'string', multiple: true },
 	'timeout-ms': { type: 'string' },
+	cache: { type: 'boolean' },
+	'cache-ttl': { type: 'string' },
 	json: { type: 'boolean' },
 	help: { type: 'boolean', short: 'h' },
 };
@@ -394,8 +396,10 @@ export async function aiCommand(argv: string[]): Promise<void> {
 		const client = await authenticatedClient();
 		const { usage: summary, raw } = await client.getAiUsage();
 		if (parsed.has('json')) return printJson(raw);
+		const cacheHits = summary.totals.cacheHits ?? 0;
+		const hitRate = summary.totals.requests > 0 ? ` (${Math.round((cacheHits / summary.totals.requests) * 1000) / 10}%)` : '';
 		process.stdout.write(
-			`Requests: ${summary.totals.requests}  Errors: ${summary.totals.errors}  Tokens: ${summary.totals.inputTokens} in / ${summary.totals.outputTokens} out  Images: ${summary.totals.images}  Pages: ${summary.totals.pages}  Audio: ${summary.totals.audioSeconds}s\n`,
+			`Requests: ${summary.totals.requests}  Errors: ${summary.totals.errors}  Cache hits: ${cacheHits}${hitRate}  Tokens: ${summary.totals.inputTokens} in / ${summary.totals.outputTokens} out  Images: ${summary.totals.images}  Pages: ${summary.totals.pages}  Audio: ${summary.totals.audioSeconds}s\n`,
 		);
 		if (summary.rows.length > 0) {
 			process.stdout.write(
@@ -525,11 +529,12 @@ export async function aiCommand(argv: string[]): Promise<void> {
 			}
 			process.stdout.write(
 				`${renderTable(
-					['NAME', 'TARGETS', 'FALLBACK ON'],
+					['NAME', 'TARGETS', 'FALLBACK ON', 'CACHE'],
 					aliases.map((a) => [
 						a.name,
 						a.targets.map((t) => t.route).join(' -> '),
 						a.fallbackOn.join(','),
+						a.cache?.enabled ? `on (${a.cache.ttlSeconds}s)` : 'off',
 					]),
 				)}\n`,
 			);
@@ -549,10 +554,20 @@ export async function aiCommand(argv: string[]): Promise<void> {
 				throw new UsageError('Provide at least one --target <route> (repeatable or comma-separated).');
 			}
 			const timeoutStr = parsed.string('timeout-ms');
+			const cacheTtlStr = parsed.string('cache-ttl');
+			const cacheEnabled = parsed.has('cache') || Boolean(cacheTtlStr);
 			const { alias, raw } = await client.createAiAlias({
 				name,
 				targets,
 				...(timeoutStr ? { timeoutMs: Number(timeoutStr) } : {}),
+				...(cacheEnabled
+					? {
+							cache: {
+								enabled: true,
+								...(cacheTtlStr ? { ttlSeconds: Number(cacheTtlStr) } : {}),
+							},
+						}
+					: {}),
 			});
 			if (parsed.has('json')) return printJson(raw);
 			process.stdout.write(`Created AI alias "${alias.name}" -> ${alias.targets.map((t) => t.route).join(' -> ')}\n`);

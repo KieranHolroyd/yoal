@@ -162,6 +162,7 @@ export const aiUsageRecordSchema = z.object({
 	task: z.enum(aiTasks),
 	requests: z.number().int().nonnegative().default(0),
 	errors: z.number().int().nonnegative().default(0),
+	cacheHits: z.number().int().nonnegative().default(0),
 	inputTokens: z.number().int().nonnegative().default(0),
 	outputTokens: z.number().int().nonnegative().default(0),
 	cachedTokens: z.number().int().nonnegative().default(0),
@@ -177,6 +178,7 @@ export const aiUsageBatchSchema = z.object({
 	records: z.array(aiUsageRecordSchema).max(2000),
 });
 export type AiUsageBatch = z.infer<typeof aiUsageBatchSchema>;
+export type AiUsageBatchInput = z.input<typeof aiUsageBatchSchema>;
 
 export const aiWakeRequestSchema = z.object({
 	serverId: z.string().regex(/^ais_[A-Za-z0-9]{1,64}$/),
@@ -222,6 +224,7 @@ export interface AiUsageRowView {
 	task: AiTask;
 	requests: number;
 	errors: number;
+	cacheHits: number;
 	inputTokens: number;
 	outputTokens: number;
 	cachedTokens: number;
@@ -238,6 +241,7 @@ export interface AiUsageSummaryView {
 	totals: {
 		requests: number;
 		errors: number;
+		cacheHits: number;
 		inputTokens: number;
 		outputTokens: number;
 		cachedTokens: number;

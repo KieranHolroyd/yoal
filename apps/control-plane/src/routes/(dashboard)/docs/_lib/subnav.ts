@@ -63,6 +63,7 @@ const PAGE_ICONS: Record<string, SubnavIcon> = {
 	'data/object-storage': CylinderIcon,
 	'data/brokers-and-events': WebhookIcon,
 	'data/email': MailIcon,
+	'data/ai': SparklesIcon,
 	'observe/dashboards-and-logs': ChartAreaIcon,
 	'observe/logs': FileTextIcon,
 	'observe/metrics': ActivityIcon,

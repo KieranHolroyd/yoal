@@ -3,6 +3,7 @@ import {
 	AI_ALIAS_ID_PREFIX,
 	AI_FUNCTION_BINDING,
 	AI_PROVIDER_ID_PREFIX,
+	aiAliasCacheSchema,
 	aiAliasCreateSchema,
 	aiAliasUpdateSchema,
 	aiProviderCreateSchema,
@@ -213,6 +214,7 @@ export class AiProviderService {
 
 		const id = `${AI_ALIAS_ID_PREFIX}${newId('').slice(0, 16)}`;
 		const now = this.ctx.now();
+		const cache = aiAliasCacheSchema.parse(input.cache ?? {});
 		this.ctx.db
 			.insert(aiAliases)
 			.values({
@@ -222,6 +224,8 @@ export class AiProviderService {
 				targetsJson: JSON.stringify(input.targets),
 				fallbackOnJson: JSON.stringify(input.fallbackOn),
 				timeoutMs: input.timeoutMs ?? null,
+				cacheEnabled: cache.enabled,
+				cacheTtlSeconds: cache.ttlSeconds,
 				createdBy: principal.userId,
 				createdAt: now,
 				updatedAt: now,
@@ -233,7 +237,12 @@ export class AiProviderService {
 			action: 'ai.alias.create',
 			resource: 'aiServer',
 			resourceId: id,
-			args: { name: input.name, targets: input.targets.map((t) => t.route) },
+			args: {
+				name: input.name,
+				targets: input.targets.map((t) => t.route),
+				cacheEnabled: cache.enabled,
+				cacheTtlSeconds: cache.ttlSeconds,
+			},
 			result: 'ok',
 		});
 		this.ctx.projects.bump(principal.orgId);
@@ -252,12 +261,20 @@ export class AiProviderService {
 		}
 
 		const now = this.ctx.now();
+		const nextCache = input.cache
+			? aiAliasCacheSchema.parse({
+					enabled: input.cache.enabled ?? row.cacheEnabled,
+					ttlSeconds: input.cache.ttlSeconds ?? row.cacheTtlSeconds,
+				})
+			: { enabled: row.cacheEnabled, ttlSeconds: row.cacheTtlSeconds };
 		this.ctx.db
 			.update(aiAliases)
 			.set({
 				targetsJson: input.targets ? JSON.stringify(input.targets) : row.targetsJson,
 				fallbackOnJson: input.fallbackOn ? JSON.stringify(input.fallbackOn) : row.fallbackOnJson,
 				timeoutMs: input.timeoutMs !== undefined ? input.timeoutMs : row.timeoutMs,
+				cacheEnabled: nextCache.enabled,
+				cacheTtlSeconds: nextCache.ttlSeconds,
 				updatedAt: now,
 			})
 			.where(eq(aiAliases.id, row.id))
@@ -268,7 +285,12 @@ export class AiProviderService {
 			action: 'ai.alias.update',
 			resource: 'aiServer',
 			resourceId: row.id,
-			args: { name: row.name, targetCount: input.targets?.length },
+			args: {
+				name: row.name,
+				targetCount: input.targets?.length,
+				cacheEnabled: nextCache.enabled,
+				cacheTtlSeconds: nextCache.ttlSeconds,
+			},
 			result: 'ok',
 		});
 		this.ctx.projects.bump(principal.orgId);
@@ -342,6 +364,10 @@ export class AiProviderService {
 				'rate_limited',
 			]),
 			timeoutMs: row.timeoutMs,
+			cache: {
+				enabled: row.cacheEnabled,
+				ttlSeconds: row.cacheTtlSeconds,
+			},
 		}));
 	}
 
@@ -432,6 +458,10 @@ export class AiProviderService {
 				'rate_limited',
 			]),
 			timeoutMs: row.timeoutMs,
+			cache: {
+				enabled: row.cacheEnabled,
+				ttlSeconds: row.cacheTtlSeconds,
+			},
 			createdAt: row.createdAt,
 			updatedAt: row.updatedAt,
 		};

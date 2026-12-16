@@ -313,6 +313,7 @@ describe('AiService lifecycle (N1)', () => {
 					task: 'moderate',
 					requests: 42,
 					errors: 1,
+					cacheHits: 0,
 					inputTokens: 0,
 					outputTokens: 0,
 					cachedTokens: 0,
@@ -616,5 +617,107 @@ describe('AiService catalogue sync moves first-party engine servers (yoal-tasks 
 		expect(imageOf()).toBe('ghcr.io/kieranholroyd/yoal-tasks:0.2');
 		expect(h.core.projects.stateVersion()).toBe(before + 1);
 		expect(h.core.ai.syncCatalogueModels()).toBe(0);
+	});
+});
+
+describe('AI alias exact-match cache settings & cache-hit usage ledger (D506)', () => {
+	const h = makeHarness();
+	afterAll(() => h.cleanup());
+
+	test('aliases default to cache off, persist cache toggle/TTL into desired state, and ledger tracks cacheHits', () => {
+		const plain = h.core.ai.providers.createAlias(h.admin, {
+			name: 'chat-default-off',
+			targets: [{ route: 'yoal/nsfw' }],
+		});
+		expect(plain.cache).toEqual({ enabled: false, ttlSeconds: 300 });
+
+		const cached = h.core.ai.providers.createAlias(h.admin, {
+			name: 'chat-cached',
+			targets: [{ route: 'yoal/nsfw' }],
+			cache: { enabled: true, ttlSeconds: 600 },
+		});
+		expect(cached.cache).toEqual({ enabled: true, ttlSeconds: 600 });
+
+		const updated = h.core.ai.providers.updateAlias(h.admin, cached.id, {
+			cache: { ttlSeconds: 120 },
+		});
+		expect(updated.cache).toEqual({ enabled: true, ttlSeconds: 120 });
+
+		const disabled = h.core.ai.providers.updateAlias(h.admin, cached.id, {
+			cache: { enabled: false },
+		});
+		expect(disabled.cache).toEqual({ enabled: false, ttlSeconds: 120 });
+
+		// Invalid TTL rejected
+		expect(() =>
+			h.core.ai.providers.updateAlias(h.admin, cached.id, {
+				cache: { enabled: true, ttlSeconds: 0 },
+			}),
+		).toThrow();
+
+		const reEnabled = h.core.ai.providers.updateAlias(h.admin, cached.id, {
+			cache: { enabled: true, ttlSeconds: 180 },
+		});
+		const desired = h.core.ai.gateway.desiredForNode('nod_edge', true)!;
+		const projected = desired.aliases.find((a) => a.id === reEnabled.id);
+		expect(projected?.cache).toEqual({ enabled: true, ttlSeconds: 180 });
+
+		// Usage ledger records cache hits with zero upstream tokens and includes cache_hits in CSV
+		const hour = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+		h.core.ai.gateway.ingestUsage({
+			records: [
+				{
+					hour,
+					orgId: h.admin.orgId,
+					projectId: null,
+					keyId: 'ak_cache_test',
+					serverId: null,
+					route: 'org_1/chat-4b',
+					task: 'chat',
+					requests: 1,
+					errors: 0,
+					cacheHits: 0,
+					inputTokens: 100,
+					outputTokens: 50,
+					cachedTokens: 0,
+					images: 0,
+					pages: 0,
+					audioSeconds: 0,
+					latencyMsSum: 250,
+					ttftMsSum: 80,
+				},
+				{
+					hour,
+					orgId: h.admin.orgId,
+					projectId: null,
+					keyId: 'ak_cache_test',
+					serverId: null,
+					route: 'org_1/chat-4b',
+					task: 'chat',
+					requests: 3,
+					errors: 0,
+					cacheHits: 3,
+					inputTokens: 0,
+					outputTokens: 0,
+					cachedTokens: 0,
+					images: 0,
+					pages: 0,
+					audioSeconds: 0,
+					latencyMsSum: 6,
+					ttftMsSum: 0,
+				},
+			],
+		});
+
+		const summary = h.core.ai.gateway.queryUsage(h.admin, { keyId: 'ak_cache_test' });
+		expect(summary.totals.requests).toBe(4);
+		expect(summary.totals.cacheHits).toBe(3);
+		expect(summary.totals.inputTokens).toBe(100);
+		expect(summary.totals.outputTokens).toBe(50);
+		expect(summary.rows[0]!.cacheHits).toBe(3);
+
+		const csv = h.core.ai.gateway.formatUsageCsv(summary);
+		expect(csv.split('\n')[0]).toContain('cache_hits');
+		expect(csv).toContain(',4,0,3,100,50,');
 	});
 });
