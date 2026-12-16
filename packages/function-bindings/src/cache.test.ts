@@ -140,3 +140,29 @@ describe('CacheObject cacheability', () => {
 		expect([...storage.map.keys()]).toEqual([]);
 	});
 });
+
+describe('CacheObject cf.cacheKey namespacing', () => {
+	/** A request carrying `cf.cacheKey`, as workerd sets it (the Request constructor does not). */
+	function withCacheKey(url: string, cacheKey: string, init: RequestInit = {}): Request {
+		return Object.assign(new Request(url, init), { cf: { cacheKey } });
+	}
+
+	test('a default-cache override cannot read a named cache entry for the same URL', async () => {
+		const { cache } = harness();
+		const body = serialize(200, { 'Cache-Control': 'max-age=60' }, 'default-only');
+		const stored = await cache.fetch(
+			withCacheKey(URL_ONE, 'named:app:' + URL_ONE, { method: 'PUT', body }),
+		);
+		expect(stored.status).toBe(204);
+
+		const named = await cache.fetch(
+			new Request(URL_ONE, { headers: { 'cf-cache-namespace': 'app' } }),
+		);
+		expect(named.headers.get('CF-Cache-Status')).toBe('MISS');
+		expect(named.status).toBe(504);
+
+		const overrideHit = await cache.fetch(withCacheKey(URL_ONE, 'named:app:' + URL_ONE));
+		expect(overrideHit.headers.get('CF-Cache-Status')).toBe('HIT');
+		expect(await overrideHit.text()).toBe('default-only');
+	});
+});

@@ -247,17 +247,23 @@ export default {
 	},
 };
 
-/** The cache key: workerd's URL, or `request.cf.cacheKey` when the caller set one. */
-function cacheKey(request) {
+/** The `request.cf.cacheKey` override, or `undefined` when the caller did not set one. */
+function cacheKeyOverride(request) {
 	const override = request.cf && request.cf.cacheKey;
-	return typeof override === 'string' && override.length > 0 ? override : request.url;
+	return typeof override === 'string' && override.length > 0 ? override : undefined;
 }
 
 /** Storage key for a request. `caches.open(name)` arrives as `cf-cache-namespace`. */
 function storageKey(request) {
 	const namespace = request.headers.get(NAMESPACE_HEADER);
-	if (namespace === null || namespace === '') return `${ENTRY_PREFIX}${cacheKey(request)}`;
-	return `${ENTRY_PREFIX}named:${encodeURIComponent(namespace)}:${cacheKey(request)}`;
+	const override = cacheKeyOverride(request);
+	if (namespace === null || namespace === '') {
+		// A URL always has a scheme, so its key contains ':'. An encoded override never does, so
+		// an override cannot collide with a URL key or with a `named:` key.
+		if (override === undefined) return `${ENTRY_PREFIX}${request.url}`;
+		return `${ENTRY_PREFIX}${encodeURIComponent(override)}`;
+	}
+	return `${ENTRY_PREFIX}named:${encodeURIComponent(namespace)}:${override ?? request.url}`;
 }
 
 /**
