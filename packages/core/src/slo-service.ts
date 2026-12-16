@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNull, lt, or } from 'drizzle-orm';
 import {
 	databaseAttachments,
 	databaseFailoverDrills,
@@ -15,6 +15,7 @@ import {
 	projectHaTargetInputSchema,
 	sloBurnAlertSchema,
 	sloObjectInputSchema,
+	paginate,
 	type HaLevel,
 	type HaTimelineItem,
 	type HaTimelineView,
@@ -33,6 +34,7 @@ import {
 import { featureEnabled } from './config.ts';
 import type { CoreContext } from './context.ts';
 import { CoreError, NotFoundError, ValidationError } from './errors.ts';
+import { pageCursor } from './pagination.ts';
 import {
 	computeErrorBudget,
 	evaluateBurnAlert,
@@ -289,10 +291,14 @@ export class SloService {
 	// ------------------------------------------------------------------ timeline
 
 	/** Failovers, switchovers and drills in one newest-first timeline. */
-	timeline(principal: Principal, options: { limit?: number } = {}): HaTimelineView {
+	timeline(principal: Principal, options: { limit?: number; cursor?: string | null } = {}): HaTimelineView & { nextCursor: string | null } {
 		if (!this.ctx.platformIam.canView(principal))
 			throw new CoreError('forbidden', 'The failover timeline is platform-wide; only platform admins can see it.', 403);
-		const limit = Math.min(500, Math.max(1, Math.floor(options.limit ?? 100)));
+		const limit = Math.min(500, Math.max(1, Math.floor(options.limit ?? 100) || 100));
+		// Newest first, ties by id; the cursor is the last item's `(startedAt, id)` (D341).
+		const after = pageCursor('ha-timeline', options.cursor, 2);
+		const afterAt = after ? Number(after[0]) : 0;
+		const afterId = after ? String(after[1]) : '';
 		const databaseRows = this.ctx.db.select().from(databases).all();
 		const databaseById = new Map(databaseRows.map((row) => [row.id, row]));
 		const nodeNames = new Map(this.ctx.db.select({ id: nodes.id, name: nodes.name }).from(nodes).all().map((row) => [row.id, row.name]));
@@ -302,8 +308,13 @@ export class SloService {
 		for (const row of this.ctx.db
 			.select()
 			.from(databaseFailovers)
-			.orderBy(desc(databaseFailovers.startedAt))
-			.limit(limit)
+			.where(
+				after
+					? or(lt(databaseFailovers.startedAt, afterAt), and(eq(databaseFailovers.startedAt, afterAt), gt(databaseFailovers.id, afterId)))
+					: undefined,
+			)
+			.orderBy(desc(databaseFailovers.startedAt), asc(databaseFailovers.id))
+			.limit(limit + 1)
 			.all()) {
 			const database = databaseById.get(row.databaseId);
 			const end = row.promotionSucceededAt ?? (row.status === 'completed' ? row.finishedAt : null);
@@ -333,8 +344,16 @@ export class SloService {
 		for (const row of this.ctx.db
 			.select()
 			.from(databaseFailoverDrills)
-			.orderBy(desc(databaseFailoverDrills.startedAt))
-			.limit(limit)
+			.where(
+				after
+					? or(
+							lt(databaseFailoverDrills.startedAt, afterAt),
+							and(eq(databaseFailoverDrills.startedAt, afterAt), gt(databaseFailoverDrills.id, afterId)),
+						)
+					: undefined,
+			)
+			.orderBy(desc(databaseFailoverDrills.startedAt), asc(databaseFailoverDrills.id))
+			.limit(limit + 1)
 			.all()) {
 			const database = databaseById.get(row.databaseId);
 			items.push({
@@ -359,8 +378,9 @@ export class SloService {
 				message: row.message,
 			});
 		}
-		items.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt) || a.id.localeCompare(b.id));
-		return { generatedAt: new Date(this.ctx.now()).toISOString(), items: items.slice(0, limit) };
+		items.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+		const page = paginate(items, limit, 'ha-timeline', (item) => [Date.parse(item.startedAt), item.id]);
+		return { generatedAt: new Date(this.ctx.now()).toISOString(), items: page.items, nextCursor: page.nextCursor };
 	}
 
 	// ------------------------------------------------------------------ sweep (alerts)

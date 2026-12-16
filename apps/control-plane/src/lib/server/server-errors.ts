@@ -14,6 +14,8 @@ import type { ServerErrorCapture } from '@yoal/core';
 interface RequestErrorContext {
 	event: RequestEvent;
 	reported: boolean;
+	/** The request's id (docs/API.md §Errors, D340): echoed in `x-request-id` and error bodies. */
+	requestId?: string;
 }
 
 const requests = new AsyncLocalStorage<RequestErrorContext>();
@@ -49,8 +51,13 @@ function forward(input: ServerErrorCapture): void {
 	}
 }
 
-export function withErrorContext<T>(event: RequestEvent, run: () => Promise<T>): Promise<T> {
-	return requests.run({ event, reported: false }, run);
+export function withErrorContext<T>(event: RequestEvent, run: () => Promise<T>, requestId?: string): Promise<T> {
+	return requests.run({ event, reported: false, requestId }, run);
+}
+
+/** The id of the request being handled, when there is one (set by `hooks.server.ts`). */
+export function currentRequestId(): string | undefined {
+	return requests.getStore()?.requestId;
 }
 
 function requestFields(event: RequestEvent | undefined) {
@@ -64,7 +71,8 @@ function requestFields(event: RequestEvent | undefined) {
 		orgId: principal?.orgId ?? null,
 		context: {
 			principalKind: principal?.kind ?? null,
-			dataRequest: event.isDataRequest || undefined
+			dataRequest: event.isDataRequest || undefined,
+			requestId: requests.getStore()?.requestId
 		}
 	};
 }

@@ -135,3 +135,8 @@ export * from './inbox.ts';
 export * from './object-store-target.ts';
 export * from './node-ca.ts';
 export * from './release-phase.ts';
+export * from './api-error.ts';
+export * from './pagination.ts';
+export * from './api-views.ts';
+export * from './api-routes.ts';
+export * from './openapi.ts';

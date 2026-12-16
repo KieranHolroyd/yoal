@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { brokerLogEvents, brokers, builds, databases, k8sMachines, logEvents, projects, serviceLogEvents, storageInstances, workloads } from '@yoal/db';
 import {
 	isAiServerId,
@@ -695,10 +695,11 @@ export class LogService {
 				.limit(limit + 1)
 				.all();
 		} else {
+			const before = input.before;
 			rows = this.ctx.db
 				.select()
 				.from(logEvents)
-				.where(and(...conditions))
+				.where(and(...conditions, before !== undefined ? lt(logEvents.seq, before) : undefined))
 				.orderBy(desc(logEvents.seq))
 				.limit(limit + 1)
 				.all()

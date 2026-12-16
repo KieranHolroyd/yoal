@@ -1,6 +1,6 @@
 import type { RequestHandler } from './$types';
 import { core } from '#lib/server/core.js';
-import { json, route } from '#lib/server/api.js';
+import { route, apiError } from '#lib/server/api.js';
 import { requirePrincipal } from '#lib/server/principal.js';
 
 /**
@@ -22,6 +22,6 @@ export const POST: RequestHandler = (event) =>
 			case 'reset':
 				return core.cloudShells.reset(principal);
 			default:
-				return json({ error: 'not_found', message: 'Use start, stop or reset.' }, 404);
+				return apiError(404, 'not_found', 'Use start, stop or reset.');
 		}
 	});

@@ -1,7 +1,7 @@
 import type { RequestHandler } from './$types';
 import { gitSourceSchema } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
-import { json, readJson, route } from '#lib/server/api.js';
+import { readJson, route, methodNotAllowed } from '#lib/server/api.js';
 import { requirePrincipal } from '#lib/server/principal.js';
 
 /** Per-project git source: one repository, branch, build command and output directory (D2). */
@@ -19,7 +19,7 @@ const handler: RequestHandler = async (event) => {
 			core.builds.removeGitSource(principal, project);
 			return { ok: true };
 		}
-		return json({ error: 'method_not_allowed' }, 405);
+		return methodNotAllowed();
 	});
 };
 

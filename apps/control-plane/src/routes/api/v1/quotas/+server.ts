@@ -1,7 +1,7 @@
 import type { RequestHandler } from './$types';
 import { projectQuotaOverrideSchema, quotaUpdateSchema } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
-import { json, readJson, route } from '#lib/server/api.js';
+import { readJson, route, validationError } from '#lib/server/api.js';
 import { requirePrincipal } from '#lib/server/principal.js';
 
 /**
@@ -33,6 +33,6 @@ export const DELETE: RequestHandler = (event) =>
 	route(() => {
 		const principal = requirePrincipal(event);
 		const project = event.url.searchParams.get('project');
-		if (!project) return json({ error: 'validation', message: 'Project required.' }, 422);
+		if (!project) return validationError('Project required.');
 		return core.usage.clearProjectQuotas(principal, project);
 	});

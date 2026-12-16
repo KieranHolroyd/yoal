@@ -1,7 +1,7 @@
 import * as z from 'zod';
 import type { RequestHandler } from './$types';
 import { auth } from '#lib/server/auth.js';
-import { json, readJson, route } from '#lib/server/api.js';
+import { json, readJson, route, apiError } from '#lib/server/api.js';
 import { membershipRoleIn, rememberOrganization } from '#lib/server/org-membership.js';
 
 /**
@@ -40,7 +40,7 @@ export const POST: RequestHandler = (event) =>
 			);
 		}
 		if (!organization)
-			return json({ error: 'not_found', message: 'That organisation no longer exists.' }, 404);
+			return apiError(404, 'not_found', 'That organisation no longer exists.');
 
 		rememberOrganization(user.id, organizationId);
 		return { org: { id: organization.id, name: organization.name, slug: organization.slug, role } };

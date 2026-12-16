@@ -33,6 +33,8 @@ export interface LogEventView {
 export interface LogQuery {
 	/** Return only events after this cursor. Omit for the newest page. */
 	after?: number;
+	/** Return the newest events before this cursor (an older page). Ignored with `after`. */
+	before?: number;
 	limit?: number;
 	source?: LogSource;
 	buildId?: string;

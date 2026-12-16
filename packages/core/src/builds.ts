@@ -1,8 +1,9 @@
-import { and, asc, desc, eq, inArray, isNull, lt } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lt, or } from 'drizzle-orm';
 import { builds, deployments, gitSources, nodes, projects, releases, settings } from '@yoal/db';
 import {
 	buildCreateSchema,
 	classifyBuildTrust,
+	paginate,
 	contentUrl,
 	gitSourceSchema,
 	type BuildCacheClearResult,
@@ -17,6 +18,7 @@ import {
 } from '@yoal/contracts';
 import type { CoreContext } from './context.ts';
 import { ConflictError, CoreError, NotFoundError, ValidationError } from './errors.ts';
+import { pageCursor } from './pagination.ts';
 import { entriesFromZip } from './artifact.ts';
 import { buildSystemPrincipal } from './iam/system.ts';
 import { decrypt, encrypt, newId } from './util.ts';
@@ -560,7 +562,18 @@ export class BuildService {
 	}
 
 	list(principal: Principal, project: ProjectRow, options: { limit?: number; full?: boolean } = {}): BuildView[] {
+		return this.page(principal, project, options).builds;
+	}
+
+	/** Newest first, one page at a time; the cursor is the last row's `(createdAt, id)` (D341). */
+	page(
+		principal: Principal,
+		project: ProjectRow,
+		options: { limit?: number; full?: boolean; cursor?: string | null } = {},
+	): { builds: BuildView[]; nextCursor: string | null } {
 		this.ctx.iam.require(principal, 'build:read', { type: 'project', id: project.id });
+		const limit = Math.max(1, Math.min(Math.floor(Number(options.limit ?? 50)) || 50, 200));
+		const after = pageCursor('builds', options.cursor, 2);
 		const rows = this.ctx.db
 			.select({
 				id: builds.id,
@@ -579,31 +592,42 @@ export class BuildService {
 			})
 			.from(builds)
 			.leftJoin(releases, eq(releases.id, builds.releaseId))
-			.where(eq(builds.projectId, project.id))
-			.orderBy(desc(builds.createdAt))
-			.limit(Math.min(options.limit ?? 50, 200))
+			.where(
+				and(
+					eq(builds.projectId, project.id),
+					after
+						? or(lt(builds.createdAt, Number(after[0])), and(eq(builds.createdAt, Number(after[0])), lt(builds.id, String(after[1]))))
+						: undefined,
+				),
+			)
+			.orderBy(desc(builds.createdAt), desc(builds.id))
+			.limit(limit + 1)
 			.all();
-		return rows.map((row) =>
-			this.buildView(
-				project,
-				{
-					id: row.id,
-					status: row.status,
-					ref: row.ref,
-					commitSha: row.commitSha,
-					commitMessage: row.commitMessage,
-					deploymentId: row.deploymentId,
-					error: row.error,
-					logTail: row.logTail,
-					log: 'log' in row ? (row.log ?? null) : null,
-					createdAt: row.createdAt,
-					startedAt: row.startedAt,
-					finishedAt: row.finishedAt,
-				},
-				row.releaseSha256 ?? null,
-				options.full,
+		const page = paginate(rows, limit, 'builds', (row) => [row.createdAt, row.id]);
+		return {
+			builds: page.items.map((row) =>
+				this.buildView(
+					project,
+					{
+						id: row.id,
+						status: row.status,
+						ref: row.ref,
+						commitSha: row.commitSha,
+						commitMessage: row.commitMessage,
+						deploymentId: row.deploymentId,
+						error: row.error,
+						logTail: row.logTail,
+						log: 'log' in row ? (row.log ?? null) : null,
+						createdAt: row.createdAt,
+						startedAt: row.startedAt,
+						finishedAt: row.finishedAt,
+					},
+					row.releaseSha256 ?? null,
+					options.full,
+				),
 			),
-		);
+			nextCursor: page.nextCursor,
+		};
 	}
 
 	/**

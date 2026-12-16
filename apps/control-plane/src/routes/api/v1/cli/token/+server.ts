@@ -61,7 +61,7 @@ export const POST: RequestHandler = ({ request }) =>
 		});
 		if (!created?.key)
 			return json(
-				{ error: 'server_error', message: 'Could not create an API key.' },
+				{ error: 'internal', message: 'Could not create an API key.' },
 				500,
 				{ 'cache-control': 'no-store' },
 			);

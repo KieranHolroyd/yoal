@@ -1,6 +1,6 @@
 import type { RequestHandler } from './$types';
 import * as z from 'zod';
-import { MetricsExporter, PROMETHEUS_CONTENT_TYPE, ValidationError, parseAuditTime } from '@yoal/core';
+import { MetricsExporter, PROMETHEUS_CONTENT_TYPE, ValidationError, pageCursor, parseAuditTime } from '@yoal/core';
 import {
 	projectCreateSchema,
 	projectUpdateSchema,
@@ -36,6 +36,7 @@ import {
 	poolBenchRequestSchema,
 	poolCreateSchema,
 	poolUpdateSchema,
+	encodeCursor,
 	type ItemStatus,
 	type ItemVerdict,
 	type OperationKind,
@@ -45,13 +46,31 @@ import {
 	type NodeRole,
 } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
-import { json, readJson, route } from '#lib/server/api.js';
+import { json, readJson, route, methodNotAllowed, notFound, validationError, apiError, pageParams } from '#lib/server/api.js';
 import { requirePrincipal } from '#lib/server/principal.js';
 
 /** The URL names the project/upload; a body may repeat it but must not contradict it. */
 const projectDeploySchema = deployFilesSchema.partial({ project: true });
 const finalizeByIdSchema = finalizeUploadSchema.partial({ uploadId: true });
 const pinSchema = z.object({ pinned: z.boolean().default(true) });
+
+/** A project-log cursor: the direction it reads and the `seq` it starts from (D341). */
+function logPosition(cursor: string | null): { direction: 'older' | 'newer'; seq: number } | null {
+	const key = pageCursor('project-logs', cursor, 2);
+	if (!key) return null;
+	const [direction, seq] = key;
+	if ((direction !== 'older' && direction !== 'newer') || typeof seq !== 'number' || seq < 0)
+		throw new ValidationError('That log cursor is not valid. Start again without one.');
+	return { direction, seq };
+}
+
+/** Older from a newest (or older) page, newer from a forward read; null when nothing is left. */
+function logNextCursor(result: { events: Array<{ seq: number }>; cursor: number; hasMore: boolean }, forward: boolean): string | null {
+	if (!result.hasMore) return null;
+	if (forward) return encodeCursor('project-logs', ['newer', result.cursor]);
+	const oldest = result.events[0];
+	return oldest ? encodeCursor('project-logs', ['older', oldest.seq]) : null;
+}
 
 /**
  * Yoal REST API v1. Every endpoint calls the same service layer as the dashboard, MCP and CLI
@@ -65,7 +84,7 @@ const api: RequestHandler = async (event) => {
 		const principal = requirePrincipal(event);
 		// --- session / status -------------------------------------------------
 		if (segments.length === 0 || (segments.length === 1 && segments[0] === 'whoami')) {
-			if (method !== 'GET') return json({ error: 'method_not_allowed' }, 405);
+			if (method !== 'GET') return methodNotAllowed();
 			return {
 				user: { id: principal.userId, role: principal.role, orgId: principal.orgId, kind: principal.kind },
 				permissions: [...principal.permissions].sort(),
@@ -75,13 +94,13 @@ const api: RequestHandler = async (event) => {
 		}
 
 		if (segments[0] === 'status' && segments.length === 1) {
-			if (method !== 'GET') return json({ error: 'method_not_allowed' }, 405);
+			if (method !== 'GET') return methodNotAllowed();
 			return core.metrics.status(principal);
 		}
 
 		// --- metrics ----------------------------------------------------------
 		if (segments[0] === 'metrics') {
-			if (method !== 'GET') return json({ error: 'method_not_allowed' }, 405);
+			if (method !== 'GET') return methodNotAllowed();
 			// Same renderer as `/metrics`, scoped to the caller's org (docs/METRICS.md).
 			return new Response(await core.metricsExport.render(principal, MetricsExporter.scopeFromPath(segments.slice(1))), {
 				headers: { 'content-type': PROMETHEUS_CONTENT_TYPE, 'cache-control': 'no-store' },
@@ -99,7 +118,7 @@ const api: RequestHandler = async (event) => {
 					const input = await readJson(request, projectCreateSchema);
 					return json(await core.projects.create(principal, input), 201);
 				}
-				return json({ error: 'method_not_allowed' }, 405);
+				return methodNotAllowed();
 			}
 
 			const slug = segments[1]!;
@@ -113,7 +132,7 @@ const api: RequestHandler = async (event) => {
 					await core.projects.softDelete(principal, slug);
 					return json({ ok: true, restorable: true, purgeAfterDays: 7 });
 				}
-				return json({ error: 'method_not_allowed' }, 405);
+				return methodNotAllowed();
 			}
 
 			const action = segments[2]!;
@@ -163,19 +182,23 @@ const api: RequestHandler = async (event) => {
 				return core.scaling.view(principal, project);
 			}
 			if (action === 'function' && segments.length === 3) {
-				if (method !== 'GET') return json({ error: 'method_not_allowed' }, 405);
+				if (method !== 'GET') return methodNotAllowed();
 				const view = core.functions.view(principal, core.projects.requireRow(principal, slug));
-				return view ?? json({ error: 'not_found' }, 404);
+				return view ?? notFound();
 			}
 			if (action === 'logs' && method === 'GET') {
 				const project = core.projects.requireRow(principal, slug);
 				const params = event.url.searchParams;
-				const afterRaw = Number(params.get('after') ?? '');
+				// `?cursor=` (opaque, D341) continues in the direction the previous page read: older
+				// from a newest page, newer from an `after` tail. `after` keeps working as before.
+				const position = logPosition(params.get('cursor'));
+				const afterRaw = position?.direction === 'newer' ? position.seq : Number(params.get('after') ?? '');
 				const limitRaw = Number(params.get('limit') ?? '');
 				const source = params.get('source');
 				const level = params.get('level');
 				const result = core.logs.query(principal, project, {
 					...(Number.isFinite(afterRaw) && afterRaw >= 0 ? { after: Math.floor(afterRaw) } : {}),
+					...(position?.direction === 'older' ? { before: position.seq } : {}),
 					...(Number.isFinite(limitRaw) && limitRaw > 0 ? { limit: Math.floor(limitRaw) } : {}),
 					...(source && (logSources as readonly string[]).includes(source)
 						? { source: source as LogSource }
@@ -198,6 +221,7 @@ const api: RequestHandler = async (event) => {
 					events: result.events,
 					cursor: result.cursor,
 					hasMore: result.hasMore,
+					nextCursor: logNextCursor(result, Number.isFinite(afterRaw) && afterRaw >= 0),
 					note:
 						project.runtime === 'static' && result.events.length === 0
 							? 'Static deployments have no application logs. Build logs appear here when a git build runs.'
@@ -206,10 +230,9 @@ const api: RequestHandler = async (event) => {
 			}
 			if (action === 'deployments') {
 				const project = core.projects.requireRow(principal, slug);
-				if (segments.length === 3 && method === 'GET') {
-					const limit = Number(event.url.searchParams.get('limit') ?? 50);
-					return { deployments: core.deployments.list(principal, project, { limit }) };
-				}
+				if (segments.length === 3 && method === 'GET')
+					// `{ deployments, nextCursor }`; `?cursor=` pages older (docs/API.md §Pagination).
+					return core.deployments.page(principal, project, pageParams(event.url));
 				const deploymentId = segments[3]!;
 				if (segments.length === 4) {
 					if (method === 'GET') return core.deployments.get(principal, project, deploymentId);
@@ -222,7 +245,7 @@ const api: RequestHandler = async (event) => {
 					const { pinned } = pinSchema.parse(await request.json().catch(() => ({})));
 					return core.deployments.setPinned(principal, project, deploymentId, pinned);
 				}
-				return json({ error: 'not_found' }, 404);
+				return notFound();
 			}
 			if (action === 'shares') {
 				const project = core.projects.requireRow(principal, slug);
@@ -236,7 +259,7 @@ const api: RequestHandler = async (event) => {
 					return { ok: true };
 				}
 			}
-			return json({ error: 'not_found' }, 404);
+			return notFound();
 		}
 
 		// --- operations: mass actions and prune (docs/OPERATIONS.md) -------------
@@ -263,7 +286,7 @@ const api: RequestHandler = async (event) => {
 					const operation = core.operations.create(principal, input, { idempotencyKey });
 					return json(await settle(operation), 202);
 				}
-				return json({ error: 'method_not_allowed' }, 405);
+				return methodNotAllowed();
 			}
 			if (segments.length === 2 && segments[1] === 'actions' && method === 'GET')
 				return { actions: core.operations.actions(principal) };
@@ -293,7 +316,7 @@ const api: RequestHandler = async (event) => {
 				}
 				if (segments.length === 3 && segments[2] === 'cancel' && method === 'POST')
 					return { flow: core.flows.cancel(principal, id) };
-				return json({ error: 'not_found' }, 404);
+				return notFound();
 			}
 			if (segments.length === 2 && method === 'GET') {
 				const operation = await settle(core.operations.get(principal, id));
@@ -317,7 +340,7 @@ const api: RequestHandler = async (event) => {
 			}
 			if (segments.length === 3 && segments[2] === 'cancel' && method === 'POST')
 				return core.operations.cancel(principal, id);
-			return json({ error: 'not_found' }, 404);
+			return notFound();
 		}
 
 		// --- uploads ----------------------------------------------------------
@@ -338,7 +361,7 @@ const api: RequestHandler = async (event) => {
 					message: input.message,
 				});
 			}
-			return json({ error: 'not_found' }, 404);
+			return notFound();
 		}
 
 		// --- disks and default storage (platform admin; docs/STORAGE.md, D169) ---------------
@@ -347,21 +370,21 @@ const api: RequestHandler = async (event) => {
 			const sub = segments.slice(1);
 			if (sub.length === 1) {
 				if (method === 'GET') return core.disks.overview(principal);
-				return json({ error: 'method_not_allowed' }, 405);
+				return methodNotAllowed();
 			}
 			if (sub[1] === 'disks') {
 				if (sub.length === 2) {
 					if (method === 'POST') return json(core.disks.add(principal, await readJson(request, diskAddSchema)), 201);
-					return json({ error: 'method_not_allowed' }, 405);
+					return methodNotAllowed();
 				}
 				if (sub.length === 4 && sub[3] === 'profile') {
 					if (method === 'POST') return json(core.disks.profile(principal, sub[2]!), 202);
-					return json({ error: 'method_not_allowed' }, 405);
+					return methodNotAllowed();
 				}
 				if (sub.length === 3) {
 					if (method === 'PATCH') return core.disks.update(principal, sub[2]!, await readJson(request, diskUpdateSchema));
 					if (method === 'DELETE') return core.disks.remove(principal, sub[2]!);
-					return json({ error: 'method_not_allowed' }, 405);
+					return methodNotAllowed();
 				}
 			}
 			// Disk pools (docs/POOLFS.md §7, D268); every write refuses while DISK_POOLS is off.
@@ -369,38 +392,38 @@ const api: RequestHandler = async (event) => {
 				if (sub.length === 2) {
 					if (method === 'GET') return core.pools.overview(principal);
 					if (method === 'POST') return json(core.pools.create(principal, await readJson(request, poolCreateSchema)), 201);
-					return json({ error: 'method_not_allowed' }, 405);
+					return methodNotAllowed();
 				}
 				if (sub.length === 4 && sub[3] === 'bench') {
 					if (method === 'POST') return json(core.pools.bench(principal, sub[2]!, await readJson(request, poolBenchRequestSchema)), 202);
-					return json({ error: 'method_not_allowed' }, 405);
+					return methodNotAllowed();
 				}
 				// The external witness's install script carries the pool token: write permission, audited.
 				if (sub.length === 4 && sub[3] === 'witness') {
 					if (method === 'GET') return core.pools.witnessSetup(principal, sub[2]!);
-					return json({ error: 'method_not_allowed' }, 405);
+					return methodNotAllowed();
 				}
 				// Move the pool's disk and what is stored on it to the member holding its lease (§7.6).
 				if (sub.length === 4 && sub[3] === 'follow') {
 					if (method === 'POST') return core.pools.follow(principal, sub[2]!);
-					return json({ error: 'method_not_allowed' }, 405);
+					return methodNotAllowed();
 				}
 				if (sub.length === 3) {
 					if (method === 'GET') return core.pools.get(principal, sub[2]!);
 					if (method === 'PATCH') return core.pools.update(principal, sub[2]!, await readJson(request, poolUpdateSchema));
 					if (method === 'DELETE') return core.pools.remove(principal, sub[2]!);
-					return json({ error: 'method_not_allowed' }, 405);
+					return methodNotAllowed();
 				}
 			}
 			if (sub[1] === 'defaults' && sub.length === 2) {
 				if (method === 'PUT') return { defaults: core.disks.setDefaults(principal, await readJson(request, storageDefaultsSchema)) };
-				return json({ error: 'method_not_allowed' }, 405);
+				return methodNotAllowed();
 			}
 			if (sub[1] === 'onboarding' && sub.length === 2) {
 				if (method === 'POST') return core.disks.setOnboarding(principal, await readJson(request, storageOnboardingSchema));
-				return json({ error: 'method_not_allowed' }, 405);
+				return methodNotAllowed();
 			}
-			return json({ error: 'not_found' }, 404);
+			return notFound();
 		}
 
 		// --- cluster shares (platform admin; CLUSTERING §5.2, C3) ----------------
@@ -408,7 +431,7 @@ const api: RequestHandler = async (event) => {
 			if (segments.length === 1) {
 				if (method === 'GET') return { shares: core.shares.list(principal) };
 				if (method === 'POST') return json(core.shares.create(principal, await readJson(request, shareCreateSchema)), 201);
-				return json({ error: 'method_not_allowed' }, 405);
+				return methodNotAllowed();
 			}
 			const name = segments[1]!;
 			if (segments.length === 2) {
@@ -416,7 +439,7 @@ const api: RequestHandler = async (event) => {
 				if (method === 'PATCH' || method === 'PUT')
 					return core.shares.update(principal, name, await readJson(request, shareUpdateSchema));
 				if (method === 'DELETE') return core.shares.remove(principal, name);
-				return json({ error: 'method_not_allowed' }, 405);
+				return methodNotAllowed();
 			}
 			if (segments.length === 3 && segments[2] === 'grants' && method === 'PUT')
 				return core.shares.setGrants(principal, name, await readJson(request, shareGrantsSchema));
@@ -426,34 +449,34 @@ const api: RequestHandler = async (event) => {
 				if (segments.length === 3) {
 					if (method === 'POST')
 						return json(core.shares.mount(principal, name, await readJson(request, shareMountCreateSchema)), 201);
-					return json({ error: 'method_not_allowed' }, 405);
+					return methodNotAllowed();
 				}
 				const node = segments[3]!;
 				if (segments.length === 4) {
 					if (method === 'DELETE') return core.shares.unmount(principal, name, node);
-					return json({ error: 'method_not_allowed' }, 405);
+					return methodNotAllowed();
 				}
 				if (segments.length === 5 && segments[4] === 'disk') {
 					if (method === 'PUT') return core.shares.link(principal, name, node, await readJson(request, shareMountLinkSchema));
 					if (method === 'DELETE') return core.shares.unlink(principal, name, node);
-					return json({ error: 'method_not_allowed' }, 405);
+					return methodNotAllowed();
 				}
 			}
-			return json({ error: 'not_found' }, 404);
+			return notFound();
 		}
 
 		// --- topology (platform admin; CLUSTERING §3.6, C0) --------------------
 		if (segments[0] === 'topology') {
-			if (method !== 'GET') return json({ error: 'method_not_allowed' }, 405);
+			if (method !== 'GET') return methodNotAllowed();
 			if (segments.length === 1) return core.topology.view(principal);
 			if (segments.length === 2 && segments[1] === 'blast-radius') {
 				const node = event.url.searchParams.get('node');
 				const zone = event.url.searchParams.get('zone');
 				if (!node && !zone)
-					return json({ error: 'validation', message: 'Pass ?node=<id> or ?zone=<name>.' }, 422);
+					return validationError('Pass ?node=<id> or ?zone=<name>.');
 				return core.topology.blastRadius(principal, node ? { kind: 'node', id: node } : { kind: 'zone', id: zone! });
 			}
-			return json({ error: 'not_found' }, 404);
+			return notFound();
 		}
 
 		// --- scheduling (platform admin; CLUSTERING §3.10, D214) ---------------
@@ -461,7 +484,7 @@ const api: RequestHandler = async (event) => {
 			if (segments.length === 1 && method === 'GET') return core.scheduling.view(principal);
 			if (segments.length === 2 && segments[1] === 'rebalance' && method === 'POST')
 				return core.scheduling.rebalance(principal, await request.json().catch(() => ({})));
-			return json({ error: 'not_found' }, 404);
+			return notFound();
 		}
 
 		// --- links between nodes (platform admin; CLUSTERING §4.6, D216) -------
@@ -469,7 +492,7 @@ const api: RequestHandler = async (event) => {
 			if (segments.length === 1 && method === 'GET') return core.links.view(principal);
 			if (segments.length === 2 && segments[1] === 'test' && method === 'POST')
 				return json(core.links.start(principal, await request.json().catch(() => ({}))), 202);
-			return json({ error: 'not_found' }, 404);
+			return notFound();
 		}
 
 		// --- nodes (platform admin) -------------------------------------------
@@ -479,19 +502,17 @@ const api: RequestHandler = async (event) => {
 				// `roles`: the roles a join with this token may request (HA Wave 5); none by default.
 				const body = (await request.json().catch(() => ({}))) as { name?: string; roles?: unknown };
 				if (body.roles !== undefined && !(Array.isArray(body.roles) && body.roles.every((role) => typeof role === 'string')))
-					return json({ error: 'validation', message: 'roles must be an array of role names.' }, 422);
+					return validationError('roles must be an array of role names.');
 				return json(core.nodes.createJoinToken(principal, body.name, { roles: body.roles as NodeRole[] | undefined }), 201);
 			}
 			// Fleet updates in waves (CLUSTERING §3.11, D217). `rollouts` is not a node id: ids are `nod_…`.
 			if (segments[1] === 'rollouts') {
 				const body = async () => request.json().catch(() => ({}));
-				if (segments.length === 2 && method === 'GET') {
-					const limit = Number(event.url.searchParams.get('limit') ?? 20);
+				if (segments.length === 2 && method === 'GET')
 					return {
 						active: core.nodeRollouts.active(principal),
-						rollouts: core.nodeRollouts.list(principal, Number.isFinite(limit) ? limit : 20),
+						...core.nodeRollouts.page(principal, pageParams(event.url, { defaultLimit: 20, maxLimit: 100 })),
 					};
-				}
 				if (segments.length === 2 && method === 'POST')
 					return json(core.nodeRollouts.start(principal, await body()), 201);
 				if (segments.length === 3 && segments[2] === 'plan' && method === 'POST')
@@ -501,7 +522,7 @@ const api: RequestHandler = async (event) => {
 				if (segments[3] === 'resume' && method === 'POST')
 					return core.nodeRollouts.resume(principal, rolloutId, await body());
 				if (segments[3] === 'cancel' && method === 'POST') return core.nodeRollouts.cancel(principal, rolloutId);
-				return json({ error: 'not_found' }, 404);
+				return notFound();
 			}
 			const nodeId = segments[1]!;
 			if (segments.length === 2 && method === 'PATCH')
@@ -528,12 +549,12 @@ const api: RequestHandler = async (event) => {
 				const body = (await request.json().catch(() => ({}))) as { endpoint?: string | null };
 				return core.nodes.adoptOverlay(principal, nodeId, { endpoint: body.endpoint ?? null });
 			}
-			return json({ error: 'not_found' }, 404);
+			return notFound();
 		}
 
 		// --- audit ------------------------------------------------------------
 		if (segments[0] === 'audit' && segments.length === 1) {
-			if (method !== 'GET') return json({ error: 'method_not_allowed' }, 405);
+			if (method !== 'GET') return methodNotAllowed();
 			// `from`/`to`: epoch ms, ISO 8601 or a date (a date as `to` covers that whole day, UTC).
 			// `cursor`: the previous answer's `nextCursor`, for the next (older) page.
 			const query = event.url.searchParams;
@@ -561,7 +582,7 @@ const api: RequestHandler = async (event) => {
 						projectId?: string | null;
 						type?: 'secret' | 'env';
 					};
-					if (!body.name || body.value === undefined) return json({ error: 'validation', message: 'name and value are required' }, 422);
+					if (!body.name || body.value === undefined) return validationError('name and value are required');
 					return json(
 						await core.secrets.set(principal, {
 							name: body.name,
@@ -577,16 +598,16 @@ const api: RequestHandler = async (event) => {
 				await core.secrets.delete(principal, segments[1]!);
 				return { ok: true };
 			}
-			return json({ error: 'not_found' }, 404);
+			return notFound();
 		}
 
 		// --- domains (v2 table; verification is deferred, D31) ----------------
 		if (segments[0] === 'domains' && method === 'POST') {
 			await readJson(request, domainCreateSchema);
-			return json({ error: 'not_implemented', message: 'Custom domains arrive in v2.' }, 501);
+			return apiError(501, 'not_implemented', 'Custom domains arrive in v2.');
 		}
 
-		return json({ error: 'not_found', path: segments.join('/') }, 404);
+		return apiError(404, 'not_found', `No API route at /api/v1/${segments.join('/')}.`, { path: segments.join('/') });
 	});
 };
 

@@ -11,11 +11,11 @@ import {
 	pipelineVariableSetSchema,
 } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
-import { json, readJson, route } from '#lib/server/api.js';
+import { json, readJson, route, methodNotAllowed, notFound } from '#lib/server/api.js';
 import { requirePrincipal } from '#lib/server/principal.js';
 
 const approveSchema = z.object({ approve: z.boolean().default(true) });
-const notAllowed = () => json({ error: 'method_not_allowed' }, 405);
+const notAllowed = () => methodNotAllowed();
 
 function intParam(url: URL, name: string): number | undefined {
 	const raw = url.searchParams.get(name);
@@ -97,7 +97,7 @@ const handler: RequestHandler = async (event) => {
 						return { run: await pipelines.approveJob(principal, name, id, subId, input.approve) };
 					}
 				}
-				return json({ error: 'not_found' }, 404);
+				return notFound();
 			}
 			case 'triggers':
 				if (method !== 'GET') return notAllowed();
