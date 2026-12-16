@@ -1,5 +1,6 @@
 import { core } from '#lib/server/core.js';
 import { summariseResources } from '../resources.js';
+import { lastHourTrend } from '../trend.server.js';
 import type { RequestHandler } from './$types';
 
 /**
@@ -15,5 +16,7 @@ export const GET: RequestHandler = ({ locals }) => {
 	} catch {
 		return Response.json({ message: 'Forbidden' }, { status: 403 });
 	}
-	return Response.json(summariseResources(nodes), { headers: { 'cache-control': 'no-store' } });
+	const summary = summariseResources(nodes);
+	const body = { ...summary, trend: lastHourTrend(locals.principal, summary) };
+	return Response.json(body, { headers: { 'cache-control': 'no-store' } });
 };

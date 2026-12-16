@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Progress } from '#lib/components/ui/progress/index.js';
+	import Sparkline from '../../dashboards/_lib/viz/Sparkline.svelte';
 	import type { Stat } from './sections.js';
 
 	/** A row of headline numbers in one bordered strip; hairline dividers survive any wrap. */
@@ -45,6 +46,9 @@
 					class="h-1 {meterTone(stat.meter)}"
 					aria-label="{stat.label}: {stat.meter.toFixed(0)}% of budget"
 				/>
+			{/if}
+			{#if stat.trend && stat.trend.filter((value) => value !== null).length > 1}
+				<Sparkline values={stat.trend} color="var(--color-chart-1)" height={28} />
 			{/if}
 			{#if stat.caption}<p class="truncate text-xs text-muted-foreground">{stat.caption}</p>{/if}
 		</div>

@@ -66,14 +66,19 @@ export const TRAFFIC_REPORTING_LAG_MINUTES = 2;
  * Parse `?range=`, falling back to the last hour. Timestamps are bucket-aligned and the range
  * ends on the newest minute every agent has reported.
  */
-export function parseTrafficRange(raw: string | null, now = Date.now()): TrafficRange {
+export function parseTrafficRange(
+	raw: string | null,
+	now = Date.now(),
+	/** Minutes held back from the end; resource history (D518) is written live, so it passes 0. */
+	lagMinutes = TRAFFIC_REPORTING_LAG_MINUTES
+): TrafficRange {
 	const preset =
 		trafficRanges.find((item) => item.key === raw) ??
 		trafficRanges.find((item) => item.key === '1h') ??
 		trafficRanges[0]!;
 	const step = preset.interval === '1h' ? HOUR_MS : MINUTE_MS;
 	// `to` is the start of the last reported minute; the window ends when that minute does.
-	const to = (Math.floor(now / MINUTE_MS) - TRAFFIC_REPORTING_LAG_MINUTES) * MINUTE_MS;
+	const to = (Math.floor(now / MINUTE_MS) - lagMinutes) * MINUTE_MS;
 	const end = to + MINUTE_MS;
 	// Align the start to a whole bucket so an hourly query never pulls in traffic from before
 	// the window (an hourly range can therefore cover up to 59 extra minutes).

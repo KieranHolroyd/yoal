@@ -27,4 +27,6 @@ export interface Stat {
 	icon?: Component<{ class?: string }>;
 	/** 0–100; draws a budget bar under the value (warns at 70, alerts at 85). */
 	meter?: number | null;
+	/** A decorative trend drawn under the value (oldest first); nulls are gaps. */
+	trend?: Array<number | null> | null;
 }

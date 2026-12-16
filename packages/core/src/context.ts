@@ -84,6 +84,7 @@ import type { NodeRolloutService } from './node-rollouts.ts';
 import type { PlatformRollbackService } from './platform-rollback.ts';
 import type { HaVerifyService } from './ha-verify.ts';
 import type { NodeLinkService } from './link-service.ts';
+import type { NodeResourceHistoryService } from './node-resources.ts';
 import type { OverlayMeshService } from './overlay-mesh-service.ts';
 import type { ScalingService } from './scaling-service.ts';
 import type { ReleaseCommandScheduler } from './release-commands.ts';
@@ -315,6 +316,8 @@ export interface CoreContext {
 	haVerify: HaVerifyService;
 	/** Measured links between nodes: passive samples and link tests (CLUSTERING §4.6). */
 	links: NodeLinkService;
+	/** Server resource history from heartbeat stats (D518). */
+	nodeResources: NodeResourceHistoryService;
 	/** Mesh mode's direct node pairs (CLUSTERING §4.7, D240). */
 	overlayMesh: OverlayMeshService;
 	/** Horizontal scaling per app: copies, autoscaling policy, usage and history (SCALING.md). */

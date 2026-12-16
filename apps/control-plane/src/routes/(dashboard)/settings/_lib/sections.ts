@@ -406,7 +406,7 @@ export const SECTIONS: Section[] = [
 		// See `SectionHref`: the route is real, but `resolve()` cannot infer past 25 members.
 		href: '/(dashboard)/nodes' as unknown as SectionHref,
 		path: '/nodes',
-		also: ['/capacity', '/fleet', '/topology'],
+		also: ['/capacity', '/resources', '/fleet', '/topology'],
 		icon: ServerIcon,
 		keywords: [
 			'machines',
