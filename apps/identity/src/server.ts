@@ -20,6 +20,7 @@ import {
 	redirect,
 	renderPage,
 	safeReturnTo,
+	scriptJson,
 	SESSION_COOKIE,
 	sessionCookie,
 } from './http.ts';
@@ -259,8 +260,8 @@ export function createIdentityHandler(options: IdentityHandlerOptions): (request
 			       button.disabled = true;
 			       try {
 			         const email = document.getElementById('email').value;
-			         const returnTo = ${JSON.stringify(returnTo)};
-			         await window.yoalPasskey.submit(${JSON.stringify(poolId)}, ${JSON.stringify(csrf)}, email, returnTo);
+			         const returnTo = ${scriptJson(returnTo)};
+			         await window.yoalPasskey.submit(${scriptJson(poolId)}, ${scriptJson(csrf)}, email, returnTo);
 			       } catch (error) {
 			         alert(error instanceof Error ? error.message : 'Could not use a passkey.');
 			         button.disabled = false;
@@ -633,7 +634,7 @@ export function createIdentityHandler(options: IdentityHandlerOptions): (request
 			   button.hidden = false;
 			   button.addEventListener('click', async () => {
 			     button.disabled = true;
-			     try { await window.yoalPasskey.register(${JSON.stringify(poolId)}, ${JSON.stringify(csrf)}, 'Passkey'); }
+			     try { await window.yoalPasskey.register(${scriptJson(poolId)}, ${scriptJson(csrf)}, 'Passkey'); }
 			     catch (error) { alert(error instanceof Error ? error.message : 'Could not add a passkey.'); button.disabled = false; }
 			   });
 			 })();

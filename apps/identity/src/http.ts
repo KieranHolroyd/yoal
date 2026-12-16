@@ -141,8 +141,20 @@ export function safeReturnTo(
 	}
 	// Browsers strip tab/CR/LF (and other C0 controls) while parsing, so `/\t/host` becomes `//host`.
 	if (!value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return fallback;
-	if (/[\x00-\x1f\x7f]/.test(value)) return fallback;
+	// eslint-disable-next-line no-control-regex -- rejecting control characters is the point
+	if (/[\u0000-\u001f\u007f]/.test(value)) return fallback;
 	return value;
+}
+
+/**
+ * JSON for embedding inside an inline `<script>` element. `JSON.stringify` alone leaves `<`, `>`,
+ * `&` and the U+2028/U+2029 separators intact, so a value such as `</script>` would end the element.
+ */
+export function scriptJson(value: unknown): string {
+	return JSON.stringify(value).replace(
+		/[<>&\u2028\u2029]/g,
+		(char) => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'),
+	);
 }
 
 export function escapeHtml(value: string): string {
