@@ -164,6 +164,22 @@ describe('uptime checks (D423)', () => {
 		core.alerts.deleteRule(owner, rule.id);
 	});
 
+	test('a window over the point cap keeps the newest points, not the oldest', () => {
+		const rule = core.alerts.createRule(owner, uptimeRule());
+		const now = clock;
+		const insert = opened.sqlite.query('INSERT INTO check_results (rule_id, location, at, ok, status, latency_ms, error) VALUES (?, ?, ?, 1, 200, 10, NULL)');
+		opened.sqlite.transaction(() => {
+			for (let i = 0; i < 20_005; i += 1) insert.run(rule.id, 'control', now - i * 60_000);
+		})();
+		const report = core.alerts.uptimeReport(owner, rule.id, 336);
+		expect(report.points).toHaveLength(20_000);
+		expect(report.points.at(-1)?.at).toBe(new Date(now).toISOString());
+		expect(report.points[0]?.at).toBe(new Date(now - 19_999 * 60_000).toISOString());
+		const times = report.points.map((point) => Date.parse(point.at));
+		expect(times).toEqual([...times].sort((a, b) => a - b));
+		core.alerts.deleteRule(owner, rule.id);
+	});
+
 	test('a host resolving to a private address fails the probe', async () => {
 		const rule = core.alerts.createRule(owner, uptimeRule({ name: 'Rebinding', uptime: { url: 'https://evil.private.test/', locations: ['control'] } }));
 		await tick();

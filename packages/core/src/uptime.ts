@@ -298,7 +298,8 @@ export class UptimeService {
 		const since = now - Math.min(Math.max(hours, 1), uptimeLimits.rawRetentionDays * 24) * 3_600_000;
 		const points = this.ctx.sqlite
 			.query<{ at: number; location: string; ok: number; latency_ms: number | null; status: number | null; error: string | null }, [string, number]>(
-				'SELECT at, location, ok, latency_ms, status, error FROM check_results WHERE rule_id = ? AND at >= ? ORDER BY at LIMIT 20000',
+				// Cap on the newest points: take the latest 20 000, then return them oldest first.
+				'SELECT at, location, ok, latency_ms, status, error FROM (SELECT at, location, ok, latency_ms, status, error FROM check_results WHERE rule_id = ? AND at >= ? ORDER BY at DESC LIMIT 20000) ORDER BY at',
 			)
 			.all(rule.id, since);
 		const locations = (rule.spec.uptime?.locations ?? []).map((location) => {
