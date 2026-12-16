@@ -56,6 +56,7 @@
 	import RowMenu from '../../_lib/RowMenu.svelte';
 	import TrafficDashboard from '../../_lib/TrafficDashboard.svelte';
 	import BuildsPanel from './_components/BuildsPanel.svelte';
+	import PullRequestsPanel from './_components/PullRequestsPanel.svelte';
 	import ContainerFiles from './_components/ContainerFiles.svelte';
 	import ContainerPanel from './_components/ContainerPanel.svelte';
 	import ContainerShell from './_components/ContainerShell.svelte';
@@ -593,6 +594,8 @@
 					setTab('logs');
 				}}
 			/>
+		{:else if tab === 'pulls'}
+			<PullRequestsPanel slug={data.project.slug} can={{ manage: data.can.manageEnvironments }} />
 		{:else if tab === 'logs'}
 			<ProjectLogs
 				bind:source={logSource}
