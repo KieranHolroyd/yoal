@@ -283,7 +283,10 @@ export class NodeLogBatcher {
 					}
 				}
 			}
-			if (buffer.records.length === 0 && buffer.dropped === 0) this.buffers.delete(key);
+			// Only drop this buffer: `add` may have evicted it and created a new one for the same key meanwhile.
+			if (buffer.records.length === 0 && buffer.dropped === 0 && this.buffers.get(key) === buffer) {
+				this.buffers.delete(key);
+			}
 		}
 	}
 
@@ -298,7 +301,12 @@ export class NodeLogBatcher {
 	private buffer(target: NodeLogTarget): TargetBuffer {
 		const key = nodeLogTargetKey(target);
 		let buffer = this.buffers.get(key);
-		if (buffer) return buffer;
+		if (buffer) {
+			// Re-insert at the tail so Map order stays least-recently-used first (see the field comment).
+			this.buffers.delete(key);
+			this.buffers.set(key, buffer);
+			return buffer;
+		}
 		if (this.buffers.size >= this.maxTargets) {
 			const oldest = this.buffers.keys().next();
 			if (!oldest.done) {
