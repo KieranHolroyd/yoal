@@ -83,7 +83,9 @@ function parseField(
 			start = limit.min;
 			end = limit.max;
 		} else if (range?.includes('-')) {
-			const [a, b] = range.split('-');
+			const pieces = range.split('-');
+			if (pieces.length !== 2) throw invalid(limit, error);
+			const [a, b] = pieces;
 			if (!isNumber(a) || !isNumber(b)) throw invalid(limit, error);
 			start = Number(a);
 			end = Number(b);
