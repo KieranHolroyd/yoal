@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { classifyBuildTrust } from '@yoal/contracts';
 import { createDb } from '@yoal/db';
 import { buildPrincipal } from './orgs.ts';
 import { createCore } from './index.ts';
@@ -87,5 +88,69 @@ describe('github webhook', () => {
 			code: 'unauthorized',
 			status: 401,
 		});
+	});
+});
+
+describe('build dependency cache isolation and clearing', () => {
+	test('classifyBuildTrust marks only the configured default branch as trusted', () => {
+		expect(classifyBuildTrust('main', 'main')).toBe('trusted');
+		expect(classifyBuildTrust('refs/heads/main', 'main')).toBe('trusted');
+		expect(classifyBuildTrust('production', 'refs/heads/production')).toBe('trusted');
+		expect(classifyBuildTrust('feature/branch', 'main')).toBe('untrusted');
+		expect(classifyBuildTrust('refs/pull/42/head', 'main')).toBe('untrusted');
+		expect(classifyBuildTrust('refs/pull/42/merge', 'main')).toBe('untrusted');
+		expect(classifyBuildTrust('refs/merge-requests/3/head', 'main')).toBe('untrusted');
+		expect(classifyBuildTrust('pull/9/head', 'main')).toBe('untrusted');
+		expect(classifyBuildTrust('refs/tags/v1.0.0', 'main')).toBe('untrusted');
+		expect(classifyBuildTrust('deadbeef1234', 'main')).toBe('untrusted');
+		expect(classifyBuildTrust('refs/pull/1/head', 'refs/pull/1/head')).toBe('untrusted');
+		expect(classifyBuildTrust('', 'main')).toBe('untrusted');
+	});
+
+	test('claim populates projectId, trust level and cacheEpoch', async () => {
+		const { project, builderNodeId } = await projectWithSource();
+
+		core.builds.enqueue(principal, project, { ref: 'main', promote: true });
+		const trustedJob = await core.builds.claim(builderNodeId);
+		expect(trustedJob).not.toBeNull();
+		expect(trustedJob!.projectId).toBe(project.id);
+		expect(trustedJob!.trust).toBe('trusted');
+		expect(trustedJob!.cacheEpoch).toBe(0);
+		await core.builds.report(builderNodeId, trustedJob!.buildId, { status: 'failed', error: 'done' });
+
+		core.builds.enqueue(principal, project, { ref: 'refs/pull/17/head', promote: false });
+		const prJob = await core.builds.claim(builderNodeId);
+		expect(prJob).not.toBeNull();
+		expect(prJob!.projectId).toBe(project.id);
+		expect(prJob!.trust).toBe('untrusted');
+		expect(prJob!.cacheEpoch).toBe(0);
+	});
+
+	test('clearCache increments cacheEpoch per project, updates gitSource view and enforces permissions', async () => {
+		const first = await projectWithSource();
+		const second = await projectWithSource();
+		const viewer = buildPrincipal({ kind: 'user', userId: 'user_viewer', orgId: 'org_1', role: 'viewer' });
+
+		expect(() => core.builds.clearCache(viewer, first.project)).toThrow(/permission|forbidden/i);
+
+		expect(core.builds.gitSource(principal, first.project)?.cacheEpoch).toBe(0);
+		expect(core.builds.gitSource(principal, first.project)?.cacheClearedAt).toBeNull();
+
+		const r1 = core.builds.clearCache(principal, first.project);
+		expect(r1.projectId).toBe(first.project.id);
+		expect(r1.cacheEpoch).toBe(1);
+		expect(r1.clearedAt).toBeTruthy();
+
+		const r2 = core.builds.clearCache(principal, first.project);
+		expect(r2.cacheEpoch).toBe(2);
+
+		// Second project's cache epoch is unaffected.
+		expect(core.builds.gitSource(principal, first.project)?.cacheEpoch).toBe(2);
+		expect(core.builds.gitSource(principal, second.project)?.cacheEpoch).toBe(0);
+
+		// Claimed job receives the new epoch.
+		core.builds.enqueue(principal, first.project, { ref: 'main', promote: true });
+		const job = await core.builds.claim(first.builderNodeId);
+		expect(job?.cacheEpoch).toBe(2);
 	});
 });

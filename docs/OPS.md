@@ -545,6 +545,12 @@ checkout with `YOAL_SOURCE_DIR=/path/to/yoal`.
    clone's environment only; host keys are pinned by `YOAL_GIT_SSH_KNOWN_HOSTS` or recorded on
    first use in `/var/lib/yoal-builder/known_hosts`. `.git`
    directories and the build's scratch `HOME` are never included in the artifact.
+   Git builds keep an isolated per-project, per-trust-level package-manager cache under
+   `$YOAL_BUILD_DIR/caches` (mode `0700` root, D504): the package manager (`bun`, `pnpm`, `yarn` or
+   `npm`) is chosen from the repository's lockfile, only that project and trust scope's `data/`
+   directory is bind-mounted into the unit's scratch `HOME` via a single `BindPaths=` property, and
+   LRU pruning caps each cache (`YOAL_BUILDER_CACHE_MAX_MB`, default 512 MiB) and the node total
+   (`YOAL_BUILDER_CACHE_TOTAL_MAX_MB`, default 4096 MiB; `YOAL_BUILDER_CACHE=false` disables it).
    The same daemon runs **pipeline** jobs ([PIPELINES.md](./PIPELINES.md), D148–D153, D160–D162),
    set in `/etc/yoal/agent.env`: `YOAL_PIPELINES=false` turns them off; `YOAL_PIPELINE_MAX_JOBS`
    (default 1) is how many run at once; `YOAL_PIPELINE_LABELS` adds `runs-on` labels to the
@@ -2474,7 +2480,7 @@ control-plane standby and database replicas are planned in CLUSTERING.md §6–�
 | `TasksMax=`, `LimitNOFILE=` | Prevents fork/descriptor exhaustion. |
 | `LoadCredentialEncrypted=master-key:…` / `LoadCredential=master-key:…` | The master key is placed in the service's credential directory (`%d`), not the environment, and is not readable by other services. When it is sealed (`/etc/yoal/master.key.cred`, §1), systemd decrypts it with the TPM2/host key only into that directory, so no plaintext copy exists on disk; the `yoal-master-key.conf` drop-in clears the unit body's `LoadCredential=` line (an empty assignment resets the list) and adds the encrypted one. Without `systemd-creds`, `/etc/yoal/master.key` stays `0400 root`. ClickHouse gets its `config.xml`/`users.xml` with `LoadCredential=`, so `yoal-clickhouse` never needs to traverse `/etc/yoal`. |
 | `CapabilityBoundingSet=` (empty) | Control plane, agent, ClickHouse, Litestream and drill have no capabilities (ClickHouse logs that it lacks `CAP_SYS_NICE`/`CAP_IPC_LOCK`/`CAP_NET_ADMIN`; it works without them). `yoal-caddy.service` keeps only `CAP_NET_BIND_SERVICE`. |
-| `yoal-builder.service` | Root, because only root can start a transient unit as another user. It keeps only `CAP_CHOWN`/`CAP_DAC_*`/`CAP_FOWNER` (hand a checkout to `yoal-build`, then read and delete it). Each build unit runs as `yoal-build` with `NoNewPrivileges`, `ProtectSystem=strict`, `ReadWritePaths=` its checkout, `InaccessiblePaths=` for `/etc/yoal`, `/var/lib/yoal`, `/run/yoal`, `/srv/yoal` and `/run/yoal-workloads`, no capabilities, and `TasksMax=1024`. The build gets only `HOME`, `PATH` and `CI`, never the daemon's environment. |
+| `yoal-builder.service` | Root, because only root can start a transient unit as another user. It keeps only `CAP_CHOWN`/`CAP_DAC_*`/`CAP_FOWNER` (hand a checkout and its isolated cache `data/` dir to `yoal-build`, then read and delete them). Each build unit runs as `yoal-build` with `NoNewPrivileges`, `ProtectSystem=strict`, `ReadWritePaths=` its checkout, at most one `BindPaths=` mount for its own project/trust/package-manager cache `data/` directory inside scratch `HOME` (D504; `$YOAL_BUILD_DIR/caches` stays `0700 root` so builds cannot traverse sibling caches), `InaccessiblePaths=` for `/etc/yoal`, `/var/lib/yoal`, `/run/yoal`, `/srv/yoal` and `/run/yoal-workloads`, no capabilities, and `TasksMax=1024`. The build gets only `HOME`, `PATH`, `CI` and the single package-manager cache env var, never the daemon's environment. |
 | `ProtectProc=invisible` (control plane, ClickHouse) | Hides other processes. `ProcSubset=pid` is deliberately not set because Bun and ClickHouse read `/proc/cpuinfo` and `/proc/meminfo`; the agent also needs `/proc` for node metrics. |
 | Setgid `/run/yoal` | The alternative to a root socket helper: socket ownership is controlled by directory group inheritance, and no service joins another's primary group. |
 

@@ -62,6 +62,12 @@ export interface BuilderConfig {
 	buildUser: string | null;
 	/** PATH inside the build. */
 	buildPath: string;
+	/** Enable isolated per-project package-manager dependency caches (`YOAL_BUILDER_CACHE`, default on, D504). */
+	cacheEnabled: boolean;
+	/** Per-cache LRU size cap in bytes (`YOAL_BUILDER_CACHE_MAX_MB`, default 512 MiB). */
+	cacheMaxBytes: number;
+	/** Total node-wide git-build cache LRU cap in bytes (`YOAL_BUILDER_CACHE_TOTAL_MAX_MB`, default 4096 MiB). */
+	cacheTotalMaxBytes: number;
 	/** How long to wait before asking again while this node does not have the Builder role. */
 	idlePollMs: number;
 	/** Claim pipeline jobs as well as git builds (`YOAL_PIPELINES`, default on). */
@@ -301,6 +307,9 @@ export function loadConfig(env: Env = process.env, probe: HostProbe = hostProbe)
 		cpuQuota: env.YOAL_BUILDER_CPU_QUOTA?.trim() || '200%',
 		buildUser,
 		buildPath: env.YOAL_BUILDER_PATH?.trim() || DEFAULT_BUILD_PATH,
+		cacheEnabled: truthy(env.YOAL_BUILDER_CACHE, 'YOAL_BUILDER_CACHE') ?? true,
+		cacheMaxBytes: positiveInt(env, 'YOAL_BUILDER_CACHE_MAX_MB', 512) * 1024 * 1024,
+		cacheTotalMaxBytes: positiveInt(env, 'YOAL_BUILDER_CACHE_TOTAL_MAX_MB', 4096) * 1024 * 1024,
 		idlePollMs: positiveInt(env, 'YOAL_BUILDER_IDLE_POLL_MS', 30_000),
 		pipelinesEnabled: truthy(env.YOAL_PIPELINES, 'YOAL_PIPELINES') ?? true,
 		pipelinePollMs: positiveInt(env, 'YOAL_PIPELINE_POLL_MS', 3_000),

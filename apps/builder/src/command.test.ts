@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import {
+	BUILD_INACCESSIBLE_PATHS,
 	BuildValidationError,
 	gitAuthEnv,
 	gitSshEnv,
 	redactSecret,
+	systemdRunArgs,
 } from './command.ts';
 
 describe('clone credentials', () => {
@@ -38,5 +40,61 @@ describe('SSH deploy key', () => {
 		expect(() => gitSshEnv('git@github.com:acme/app.git', { ...ssh, fallbackKnownHostsPath: "/tmp/b'; touch /x'" })).toThrow(
 			BuildValidationError,
 		);
+	});
+});
+
+describe('systemd sandbox cache bind mount', () => {
+	const base = {
+		workDir: '/var/lib/yoal-builder/build-123',
+		writableDir: '/var/lib/yoal-builder/build-123',
+		command: 'bun install && bun run build',
+		user: 'yoal-build',
+		unit: 'yoal-build-1',
+	};
+
+	test('keeps all existing filesystem restrictions and adds only the one BindPaths mount', () => {
+		const withoutCache = systemdRunArgs(base);
+		const withCache = systemdRunArgs({
+			...base,
+			cacheMount: {
+				source: '/var/lib/yoal-builder/caches/prj_1-abc/trusted/bun/data',
+				target: '/var/lib/yoal-builder/build-123/.home/.bun/install/cache',
+			},
+		});
+
+		const added = withCache.filter((arg) => !withoutCache.includes(arg));
+		expect(added).toEqual([
+			'--property=BindPaths=/var/lib/yoal-builder/caches/prj_1-abc/trusted/bun/data:/var/lib/yoal-builder/build-123/.home/.bun/install/cache',
+		]);
+		expect(withCache).toContain('--property=ProtectSystem=strict');
+		expect(withCache).toContain('--property=ReadWritePaths=/var/lib/yoal-builder/build-123');
+		expect(withCache).toContain(
+			`--property=InaccessiblePaths=${BUILD_INACCESSIBLE_PATHS.map((p) => `-${p}`).join(' ')}`,
+		);
+		expect(withCache).toContain('--property=NoNewPrivileges=yes');
+		expect(withCache).toContain('--property=CapabilityBoundingSet=');
+	});
+
+	test('supports BindReadOnlyPaths when readOnly is true and rejects unsafe mount paths', () => {
+		const ro = systemdRunArgs({
+			...base,
+			cacheMount: {
+				source: '/var/lib/yoal-builder/caches/prj_1-abc/trusted/npm/data',
+				target: '/var/lib/yoal-builder/build-123/.home/.npm',
+				readOnly: true,
+			},
+		});
+		expect(ro).toContain(
+			'--property=BindReadOnlyPaths=/var/lib/yoal-builder/caches/prj_1-abc/trusted/npm/data:/var/lib/yoal-builder/build-123/.home/.npm',
+		);
+
+		for (const bad of ['relative/path', '/tmp/a:b', '/tmp/a b', '/tmp/../etc', '/tmp/a\0b']) {
+			expect(() =>
+				systemdRunArgs({ ...base, cacheMount: { source: bad, target: '/var/lib/yoal-builder/build-123/.home/.npm' } }),
+			).toThrow(BuildValidationError);
+			expect(() =>
+				systemdRunArgs({ ...base, cacheMount: { source: '/var/lib/yoal-builder/caches/ok', target: bad } }),
+			).toThrow(BuildValidationError);
+		}
 	});
 });

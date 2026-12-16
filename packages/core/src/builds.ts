@@ -1,9 +1,11 @@
 import { and, asc, desc, eq, inArray, isNull, lt } from 'drizzle-orm';
-import { builds, deployments, gitSources, nodes, projects, releases } from '@yoal/db';
+import { builds, deployments, gitSources, nodes, projects, releases, settings } from '@yoal/db';
 import {
 	buildCreateSchema,
+	classifyBuildTrust,
 	contentUrl,
 	gitSourceSchema,
+	type BuildCacheClearResult,
 	type BuildCreate,
 	type BuildJob,
 	type BuildReport,
@@ -108,6 +110,41 @@ export class BuildService {
 			args: { project: project.slug },
 			result: 'ok',
 		});
+	}
+
+	/**
+	 * Invalidate this project's persistent package-manager caches on every Builder node (D504).
+	 * Bumps a monotonic epoch sent on subsequent `BuildJob` claims; Builders remove cached
+	 * directories from earlier epochs before running the next build.
+	 */
+	clearCache(principal: Principal, project: ProjectRow): BuildCacheClearResult {
+		this.ctx.iam.require(principal, 'build:create', { type: 'project', id: project.id });
+		const current = this.readCacheState(project.id);
+		const now = this.ctx.now();
+		const nextEpoch = current.epoch + 1;
+		const value = JSON.stringify({ epoch: nextEpoch, clearedAt: now });
+		this.ctx.db
+			.insert(settings)
+			.values({ key: this.cacheEpochKey(project.id), value, updatedAt: now })
+			.onConflictDoUpdate({
+				target: settings.key,
+				set: { value, updatedAt: now },
+			})
+			.run();
+		this.ctx.audit.record({
+			principal,
+			action: 'build.cache_clear',
+			resource: 'build',
+			resourceId: project.id,
+			args: { project: project.slug, cacheEpoch: nextEpoch },
+			result: 'ok',
+		});
+		return {
+			projectId: project.id,
+			projectSlug: project.slug,
+			cacheEpoch: nextEpoch,
+			clearedAt: new Date(now).toISOString(),
+		};
 	}
 
 	enqueue(principal: Principal, project: ProjectRow, input: BuildCreate): BuildView {
@@ -270,8 +307,10 @@ export class BuildService {
 		// token for that repository alone, one on a connected forge with a deploy or clone token for
 		// its host; otherwise the Builder uses its own git credentials.
 		const access = await this.ctx.git.cloneAuth(source.orgId, source.repoUrl);
+		const cache = this.readCacheState(row.projectId);
 		return {
 			buildId: row.id,
+			projectId: row.projectId,
 			repoUrl: source.repoUrl,
 			ref: row.ref,
 			commitSha: row.commitSha,
@@ -280,6 +319,8 @@ export class BuildService {
 			outputDir: source.outputDir,
 			uploadUrl,
 			auth: access ? { username: access.username, password: access.token, host: access.host } : null,
+			trust: classifyBuildTrust(row.ref, source.branch),
+			cacheEpoch: cache.epoch,
 		};
 	}
 
@@ -890,7 +931,25 @@ export class BuildService {
 		return this.ctx.db.select({ sha256: releases.sha256 }).from(releases).where(eq(releases.id, releaseId)).get()?.sha256 ?? null;
 	}
 
+	private cacheEpochKey(projectId: string): string {
+		return `build.cacheEpoch.${projectId}`;
+	}
+
+	private readCacheState(projectId: string): { epoch: number; clearedAt: number | null } {
+		const row = this.ctx.db.select().from(settings).where(eq(settings.key, this.cacheEpochKey(projectId))).get();
+		if (!row) return { epoch: 0, clearedAt: null };
+		try {
+			const parsed = JSON.parse(row.value) as { epoch?: unknown; clearedAt?: unknown };
+			const epoch = typeof parsed.epoch === 'number' && Number.isInteger(parsed.epoch) && parsed.epoch >= 0 ? parsed.epoch : 0;
+			const clearedAt = typeof parsed.clearedAt === 'number' && Number.isFinite(parsed.clearedAt) ? parsed.clearedAt : null;
+			return { epoch, clearedAt };
+		} catch {
+			return { epoch: 0, clearedAt: null };
+		}
+	}
+
 	private gitView(project: ProjectRow, row: GitSourceRow): GitSourceView {
+		const cache = this.readCacheState(project.id);
 		return {
 			id: row.id,
 			projectId: project.id,
@@ -904,6 +963,8 @@ export class BuildService {
 			hasWebhookSecret: Boolean(row.webhookSecret),
 			githubAppInstallationId: this.ctx.githubApp.repositoryLink(row.orgId, row.repoUrl).installationId,
 			gitProvider: this.ctx.git.link(row.orgId, row.repoUrl),
+			cacheEpoch: cache.epoch,
+			cacheClearedAt: cache.clearedAt ? new Date(cache.clearedAt).toISOString() : null,
 			createdAt: new Date(row.createdAt).toISOString(),
 			updatedAt: new Date(row.updatedAt).toISOString(),
 		};

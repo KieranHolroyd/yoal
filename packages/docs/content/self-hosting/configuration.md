@@ -355,6 +355,9 @@ The builder builds Git-based deployments. It runs as `yoal-builder.service` on a
 | `YOAL_BUILDER_MEMORY_MAX` | `2G` | Memory limit for one build. |
 | `YOAL_BUILDER_CPU_QUOTA` | `200%` | CPU limit for one build. |
 | `YOAL_BUILDER_PATH` | Yoal's Bun first, then the system paths | `PATH` inside a build. |
+| `YOAL_BUILDER_CACHE` | `true` | Keep an isolated per-project, per-trust-level package-manager cache (`bun`, `pnpm`, `yarn`, `npm`) under `$YOAL_BUILD_DIR/caches`, mounted into each build unit with a single `BindPaths=` entry. Set to `false` to disable. |
+| `YOAL_BUILDER_CACHE_MAX_MB` | `512` | Maximum size in MiB of one project/trust/package-manager cache directory before LRU pruning removes its oldest files. |
+| `YOAL_BUILDER_CACHE_TOTAL_MAX_MB` | `4096` | Maximum combined size in MiB of all git-build caches on the node before LRU pruning evicts the least recently used caches. |
 | `YOAL_BUILDER_POLL_MS` | `5000` | How often the builder asks for work. |
 | `YOAL_BUILDER_IDLE_POLL_MS` | `30000` | How often it checks again while its node does not have the builder role. |
 
