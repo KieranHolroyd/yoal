@@ -29,9 +29,9 @@ export const POST: RequestHandler = (event) =>
 async function readTokenRequest(request: Request): Promise<URLSearchParams> {
 	const type = request.headers.get('content-type') ?? '';
 	if (type.includes('application/json')) {
-		const value = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+		const value = (await request.json().catch(() => ({}))) as Record<string, unknown> | null;
 		const params = new URLSearchParams();
-		for (const [key, entry] of Object.entries(value))
+		for (const [key, entry] of Object.entries(value ?? {}))
 			if (entry !== null && entry !== undefined) params.set(key, String(entry));
 		return params;
 	}
