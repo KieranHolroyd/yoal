@@ -1025,13 +1025,28 @@ impl Filesystem for PoolFs {
         if !self.pool.writable() {
             return reply.error(Errno::EROFS);
         }
-        // Bookkeeping happens under the table lock; the write itself runs after it is dropped.
+        // The write runs without the table lock (bug #71); it lands before the op is logged
+        // (bug #72), because an early-shipped range makes replicas read the primary's bytes.
         let (file, direct) = {
-            let mut handles = self.handles.lock();
-            let Some(h) = handles.get_mut(&fh.0) else {
+            let handles = self.handles.lock();
+            let Some(h) = handles.get(&fh.0) else {
                 return reply.error(Errno::EBADF);
             };
-            if self.pool.log.is_some() {
+            (h.file.clone(), h.direct)
+        };
+        let written = if direct {
+            let mut buf = AlignedBuf::zeroed(data.len());
+            buf.as_mut()[..data.len()].copy_from_slice(data);
+            file.write_all_at(&buf.as_slice()[..data.len()], offset)
+        } else {
+            file.write_all_at(data, offset)
+        };
+        if let Err(e) = written {
+            return reply.error(errno(e));
+        }
+        if self.pool.log.is_some() {
+            let mut handles = self.handles.lock();
+            if let Some(h) = handles.get_mut(&fh.0) {
                 add_range(&mut h.dirty, offset, data.len() as u64);
                 // Ship big backlogs early (no wait), so fsync only waits for the tail.
                 let dirty: u64 = h.dirty.iter().map(|r| r.1).sum();
@@ -1054,20 +1069,8 @@ impl Filesystem for PoolFs {
                     });
                 }
             }
-            (h.file.clone(), h.direct)
-        };
-        if direct {
-            let mut buf = AlignedBuf::zeroed(data.len());
-            buf.as_mut()[..data.len()].copy_from_slice(data);
-            return match file.write_all_at(&buf.as_slice()[..data.len()], offset) {
-                Ok(()) => reply.written(data.len() as u32),
-                Err(e) => reply.error(errno(e)),
-            };
         }
-        match file.write_all_at(data, offset) {
-            Ok(()) => reply.written(data.len() as u32),
-            Err(e) => reply.error(errno(e)),
-        }
+        reply.written(data.len() as u32);
     }
 
     fn flush(
