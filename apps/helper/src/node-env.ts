@@ -154,7 +154,10 @@ export class AgentEnvManager {
 
 		// Back up, then write: the env file keeps its owner and mode; key files are root-only.
 		const backup = `${this.envFile}.previous`;
-		if (existsSync(this.envFile)) copyFileSync(this.envFile, backup);
+		// A `.previous` left by an earlier apply is not this apply's backup: drop it first.
+		rmSync(backup, { force: true });
+		const envExisted = existsSync(this.envFile);
+		if (envExisted) copyFileSync(this.envFile, backup);
 		const fileBackups: Array<{ path: string; existed: boolean }> = [];
 		for (const [key, file] of Object.entries(AGENT_ENV_FILES)) {
 			const existed = existsSync(file.path);
@@ -170,7 +173,8 @@ export class AgentEnvManager {
 		this.writeKeepingOwner(next);
 		this.busy = true;
 		const restore = () => {
-			if (existsSync(backup)) renameSync(backup, this.envFile);
+			if (envExisted) renameSync(backup, this.envFile);
+			else rmSync(this.envFile, { force: true });
 			for (const file of fileBackups) {
 				if (file.existed && existsSync(`${file.path}.previous`)) renameSync(`${file.path}.previous`, file.path);
 				else if (!file.existed) rmSync(file.path, { force: true });
