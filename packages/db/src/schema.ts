@@ -1,3 +1,4 @@
+import { desc, sql } from 'drizzle-orm';
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 /**
@@ -1289,6 +1290,7 @@ export const releases = sqliteTable(
 	(t) => [
 		uniqueIndex('releases_org_sha_idx').on(t.orgId, t.sha256),
 		index('releases_org_idx').on(t.orgId),
+		index('releases_object_key_idx').on(t.objectKey),
 	],
 );
 
@@ -1355,6 +1357,7 @@ export const deployments = sqliteTable(
 		index('deployments_deleted_idx').on(t.deletedAt),
 		index('deployments_release_idx').on(t.releaseId),
 		index('deployments_config_snapshot_idx').on(t.configSnapshotId),
+		index('deployments_project_created_idx').on(t.projectId, desc(t.createdAt), desc(t.id)),
 	],
 );
 
@@ -1407,6 +1410,7 @@ export const shareLinks = sqliteTable(
 		index('share_links_project_idx').on(t.projectId),
 		uniqueIndex('share_links_token_idx').on(t.tokenHash),
 		index('share_links_revoked_idx').on(t.revokedAt),
+		index('share_links_revoked_active_idx').on(t.revokedAt).where(sql`${t.revokedAt} IS NOT NULL`),
 	],
 );
 
@@ -1426,6 +1430,7 @@ export const shareRedemptions = sqliteTable(
 	(t) => [
 		index('redemptions_link_idx').on(t.shareLinkId),
 		index('share_redemptions_expires_idx').on(t.expiresAt),
+		index('share_redemptions_revoked_expires_idx').on(t.expiresAt).where(sql`${t.revokedAt} IS NOT NULL`),
 	],
 );
 
@@ -2212,6 +2217,7 @@ export const builds = sqliteTable(
 		index('builds_project_idx').on(t.projectId),
 		index('builds_status_idx').on(t.status),
 		index('builds_created_idx').on(t.createdAt),
+		index('builds_project_created_idx').on(t.projectId, desc(t.createdAt), desc(t.id)),
 	],
 );
 
@@ -2484,6 +2490,7 @@ export const auditLog = sqliteTable(
 		index('audit_operation_idx').on(t.operationId),
 		index('audit_created_idx').on(t.createdAt),
 		index('audit_action_idx').on(t.action),
+		index('audit_org_created_idx').on(t.orgId, desc(t.createdAt), desc(t.id)),
 	],
 );
 
@@ -4027,6 +4034,7 @@ export const logRecords = sqliteTable(
 		index('log_records_scope_seq_idx').on(t.scopeKind, t.scopeId, t.seq),
 		index('log_records_org_seq_idx').on(t.orgId, t.seq),
 		index('log_records_ts_idx').on(t.ts),
+		index('log_records_org_ts_idx').on(t.orgId, desc(t.ts), desc(t.seq)),
 	],
 );
 
