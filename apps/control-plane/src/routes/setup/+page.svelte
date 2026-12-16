@@ -1,4 +1,9 @@
 <script lang="ts">
+	/*
+	 * Setup links into the dashboard and docs by plain path: this page lives outside the dashboard
+	 * layout, and the check links come from data, so link checks are relaxed here.
+	 */
+	/* eslint svelte/no-navigation-without-resolve: ['error', { ignoreLinks: true }] */
 	import { onMount } from 'svelte';
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
@@ -50,7 +55,9 @@
 		{ id: 'done', label: 'Finish' }
 	];
 	/** The owner is set up but storage is still open (docs/STORAGE.md §4). */
-	const storagePending = $derived(data.phase === 'done' && 'storage' in data && data.storage?.state === 'pending');
+	const storagePending = $derived(
+		data.phase === 'done' && 'storage' in data && data.storage?.state === 'pending'
+	);
 
 	let accountStep = $state<'check' | 'account'>('check');
 	const step = $derived<Step | null>(
@@ -126,7 +133,13 @@
 
 	const submitting = () => {
 		pending = true;
-		return async ({ update, result: actionResult }: { update: (options?: { reset?: boolean }) => Promise<void>; result: { type: string; data?: Record<string, unknown> } }) => {
+		return async ({
+			update,
+			result: actionResult
+		}: {
+			update: (options?: { reset?: boolean }) => Promise<void>;
+			result: { type: string; data?: Record<string, unknown> };
+		}) => {
 			await update({ reset: false });
 			// A verified code completes enrolment: reload the phase from the server.
 			if (actionResult.type === 'success' && actionResult.data?.totpVerified) {
@@ -137,7 +150,13 @@
 		};
 	};
 
-	type Check = { status: 'ok' | 'warn' | 'info'; title: string; detail: string };
+	/** `link` opens the settings page that fixes the check (it asks you to sign in until setup is done). */
+	type Check = {
+		status: 'ok' | 'warn' | 'info';
+		title: string;
+		detail: string;
+		link?: { href: string; label: string };
+	};
 	const checks = $derived.by((): Check[] => {
 		if (!instance) return [];
 		const list: Check[] = [
@@ -163,7 +182,11 @@
 				detail:
 					instance.email === 'smtp'
 						? 'SMTP is configured for sign-in links and invitations.'
-						: 'Not configured. Invitations and sign-in links are written to the server log until you add SMTP (Platform → Notification channels). You sign in with your password or a passkey, so you don’t need email for that.'
+						: 'Not configured. Invitations and sign-in links are written to the server log until you add SMTP. You sign in with your password or a passkey, so you don’t need email for that.',
+				link:
+					instance.email === 'smtp'
+						? undefined
+						: { href: '/settings/notifications', label: 'Set up email' }
 			},
 			{
 				status: 'info',
@@ -171,7 +194,11 @@
 				detail:
 					instance.objectStore === 'r2'
 						? 'Cloudflare R2.'
-						: 'Local disk. Add R2 later for off-site backups (Platform → Platform backups).'
+						: 'Local disk. Add R2 or another S3-compatible bucket later for off-site backups.',
+				link:
+					instance.objectStore === 'r2'
+						? undefined
+						: { href: '/settings/backups', label: 'Configure backups' }
 			},
 			{
 				status: instance.nodes > 0 ? 'ok' : 'warn',
@@ -179,7 +206,8 @@
 				detail:
 					instance.nodes > 0
 						? `${instance.nodes} node${instance.nodes === 1 ? '' : 's'} enrolled.`
-						: 'No node has joined yet. Sites are served once one does (Nodes → Add node).'
+						: 'No node has joined yet. Sites are served once one does.',
+				link: instance.nodes > 0 ? undefined : { href: '/nodes?new=1', label: 'Add a node' }
 			}
 		];
 		if (instance.sharedDomain)
@@ -190,6 +218,11 @@
 			});
 		return list;
 	});
+
+	/** The setup page's first next step (D373): sign the CLI in, then deploy a built folder. */
+	const firstDeploy = $derived(
+		instance ? `yoal login --url ${instance.platformOrigin}\nyoal deploy ./dist` : ''
+	);
 
 	const title = $derived(
 		{
@@ -204,13 +237,15 @@
 	);
 	const description = $derived(
 		{
-			'wrong-host': 'Sign-in cookies and passkeys belong to one address, so setup has to happen there.',
+			'wrong-host':
+				'Sign-in cookies and passkeys belong to one address, so setup has to happen there.',
 			locked: 'Open the setup link the installer printed, or paste it here.',
 			check: 'Here is what this install looks like before you create your account.',
 			account: 'You will own this install: its organisation, its nodes and its settings.',
 			secure:
 				'Owners need a second factor as well as a password. Add a passkey, or an authenticator app if passkeys can’t work here.',
-			storage: 'Choose where databases, object storage, app data and builds live before anything is deployed.',
+			storage:
+				'Choose where databases, object storage, app data and builds live before anything is deployed.',
 			done: 'Your owner account is ready.'
 		}[step ?? data.phase] ?? ''
 	);
@@ -234,10 +269,12 @@
 								i > stepIndex && 'text-muted-foreground'
 							]}
 						>
-							{#if i < stepIndex}<CheckIcon class="size-3.5" aria-hidden="true" />{:else}{i + 1}{/if}
+							{#if i < stepIndex}<CheckIcon class="size-3.5" aria-hidden="true" />{:else}{i +
+									1}{/if}
 						</span>
 						<span class={i === stepIndex ? 'font-medium' : 'text-muted-foreground'}>{s.label}</span>
-						{#if i < steps.length - 1}<span class="h-px w-4 bg-border" aria-hidden="true"></span>{/if}
+						{#if i < steps.length - 1}<span class="h-px w-4 bg-border" aria-hidden="true"
+							></span>{/if}
 					</li>
 				{/each}
 			</ol>
@@ -247,8 +284,9 @@
 	{#if data.phase === 'wrong-host'}
 		<div class="space-y-4">
 			<p class="text-sm text-muted-foreground">
-				This install is configured for <span class="font-medium text-foreground">{data.platformOrigin}</span>.
-				If that address doesn’t load yet, check DNS and TLS first (<code class="text-xs"
+				This install is configured for <span class="font-medium text-foreground"
+					>{data.platformOrigin}</span
+				>. If that address doesn’t load yet, check DNS and TLS first (<code class="text-xs"
 					>systemctl status caddy</code
 				>).
 			</p>
@@ -305,6 +343,15 @@
 						<div class="min-w-0">
 							<p class="font-medium">{check.title}</p>
 							<p class="text-pretty break-words text-muted-foreground">{check.detail}</p>
+							{#if check.link}
+								<a
+									class="mt-1 inline-flex items-center gap-1 text-sm font-medium underline-offset-4 hover:underline"
+									href={check.link.href}
+									target="_blank"
+									rel="noopener"
+									>{check.link.label}<ArrowRightIcon class="size-3.5" aria-hidden="true" /></a
+								>
+							{/if}
 						</div>
 					</li>
 				{/each}
@@ -343,7 +390,9 @@
 					aria-invalid={result?.field === 'email' || undefined}
 					required
 				/>
-				<Field.Description>Your sign-in name, and where invitations and alerts go.</Field.Description>
+				<Field.Description
+					>Your sign-in name, and where invitations and alerts go.</Field.Description
+				>
 			</Field.Field>
 			<div class="grid gap-4 sm:grid-cols-2">
 				<Field.Field data-invalid={result?.field === 'password' || undefined}>
@@ -374,7 +423,9 @@
 						required
 					/>
 				</Field.Field>
-				<Field.Description class="sm:col-span-2">At least 12 characters. A password manager helps.</Field.Description>
+				<Field.Description class="sm:col-span-2"
+					>At least 12 characters. A password manager helps.</Field.Description
+				>
 			</div>
 			<Field.Field data-invalid={result?.field === 'organizationName' || undefined}>
 				<Field.Label for="org-name">Organisation name</Field.Label>
@@ -388,7 +439,9 @@
 					aria-invalid={result?.field === 'organizationName' || undefined}
 					required
 				/>
-				<Field.Description>Projects and members live here. You can rename it later.</Field.Description>
+				<Field.Description
+					>Projects and members live here. You can rename it later.</Field.Description
+				>
 			</Field.Field>
 			{#if result?.claimError}
 				<Alert.Root variant="destructive">
@@ -397,7 +450,9 @@
 				</Alert.Root>
 			{/if}
 			<div class="flex gap-2">
-				<Button variant="outline" size="lg" class="h-10" onclick={() => (accountStep = 'check')}>Back</Button>
+				<Button variant="outline" size="lg" class="h-10" onclick={() => (accountStep = 'check')}
+					>Back</Button
+				>
 				<Button type="submit" size="lg" class="h-10 flex-1" disabled={pending}>
 					Create account
 					<ArrowRightIcon aria-hidden="true" />
@@ -408,14 +463,15 @@
 		<div class="space-y-4">
 			<div class="space-y-2 rounded-lg border p-3 text-sm">
 				<p>
-					Yoal can keep everything on each node's system disk, or you can add more disks. Each disk is
-					<strong>fast</strong> (SSD, NVMe) or <strong>bulk</strong> (spinning disks, arrays, a NAS), and you pick
-					which one databases, object storage, app data and builds use.
+					Yoal can keep everything on each node's system disk, or you can add more disks. Each disk
+					is
+					<strong>fast</strong> (SSD, NVMe) or <strong>bulk</strong> (spinning disks, arrays, a NAS),
+					and you pick which one databases, object storage, app data and builds use.
 				</p>
 				<p class="text-muted-foreground">
 					{data.storage.nodes} node{data.storage.nodes === 1 ? '' : 's'} enrolled ·
-					{data.storage.mounts} extra filesystem{data.storage.mounts === 1 ? '' : 's'} detected. You can change this any time under
-					Platform → Disks.
+					{data.storage.mounts} extra filesystem{data.storage.mounts === 1 ? '' : 's'} detected. You can
+					change this any time under Platform → Disks.
 				</p>
 			</div>
 			<Button size="lg" class="h-10 w-full" href="/settings/storage?onboarding=1">
@@ -423,7 +479,9 @@
 				<ArrowRightIcon aria-hidden="true" />
 			</Button>
 			<form method="POST" action="?/skipStorage">
-				<Button type="submit" variant="outline" size="lg" class="h-10 w-full">Use the system disk for now</Button>
+				<Button type="submit" variant="outline" size="lg" class="h-10 w-full"
+					>Use the system disk for now</Button
+				>
 			</form>
 		</div>
 	{:else if step === 'secure' || step === 'done'}
@@ -451,7 +509,9 @@
 						Add a passkey
 					</Button>
 					{#if passkeyBlocker}
-						<p class="text-xs text-muted-foreground">{passkeyBlocker} Use an authenticator app instead.</p>
+						<p class="text-xs text-muted-foreground">
+							{passkeyBlocker} Use an authenticator app instead.
+						</p>
 					{/if}
 					{#if passkeyError}
 						<Alert.Root variant="destructive">
@@ -472,8 +532,8 @@
 						</div>
 					{:else}
 						<p class="text-sm text-muted-foreground">
-							Recommended: add an authenticator app as a backup, so losing a passkey doesn’t lock you
-							out. It also gives you one-time backup codes.
+							Recommended: add an authenticator app as a backup, so losing a passkey doesn’t lock
+							you out. It also gives you one-time backup codes.
 						</p>
 					{/if}
 					<form method="POST" action="?/startTotp" class="space-y-3" use:enhance={submitting}>
@@ -506,9 +566,10 @@
 					<ol class="list-decimal space-y-4 pl-5 text-sm">
 						<li class="space-y-2">
 							<p>
-								Add Yoal to your authenticator app (1Password, Bitwarden, Google Authenticator…). On a
-								phone, <a class="font-medium underline underline-offset-4" href={enrolment.totpURI}
-									>open the setup link</a
+								Add Yoal to your authenticator app (1Password, Bitwarden, Google Authenticator…). On
+								a phone, <a
+									class="font-medium underline underline-offset-4"
+									href={enrolment.totpURI}>open the setup link</a
 								>; otherwise enter this key:
 							</p>
 							<div class="flex items-center gap-2 rounded-lg border bg-muted/40 p-2.5">
@@ -518,8 +579,12 @@
 						</li>
 						{#if enrolment.backupCodes.length > 0}
 							<li class="space-y-2">
-								<p>Save these backup codes somewhere safe. Each works once; they are shown only now.</p>
-								<div class="grid grid-cols-2 gap-1.5 rounded-lg border bg-muted/40 p-2.5 font-mono text-xs">
+								<p>
+									Save these backup codes somewhere safe. Each works once; they are shown only now.
+								</p>
+								<div
+									class="grid grid-cols-2 gap-1.5 rounded-lg border bg-muted/40 p-2.5 font-mono text-xs"
+								>
 									{#each enrolment.backupCodes as backup (backup)}<span>{backup}</span>{/each}
 								</div>
 								<CopyButton value={enrolment.backupCodes.join('\n')} label="Copy backup codes" />
@@ -565,21 +630,37 @@
 				<div class="space-y-2 rounded-lg border p-3 text-sm">
 					<p class="font-medium">Next steps</p>
 					<ul class="space-y-1 text-muted-foreground">
+						<li class="space-y-1.5">
+							<a
+								class="font-medium text-foreground underline underline-offset-4"
+								href="/docs/getting-started/quickstart">Deploy your first site</a
+							>
+							from the folder you build into:
+							<div class="flex items-center gap-2 rounded-md border bg-muted/40 px-2 py-1.5">
+								<code
+									class="min-w-0 flex-1 overflow-x-auto font-mono text-xs whitespace-pre text-foreground"
+									>{firstDeploy}</code
+								>
+								<CopyButton value={firstDeploy} label="Copy the commands" iconOnly />
+							</div>
+						</li>
 						{#if data.instance.email === 'console'}
 							<li>
-								<a class="underline underline-offset-4" href="/settings/notifications">Set up email</a> so
-								invitations and sign-in links reach people.
+								<a class="underline underline-offset-4" href="/settings/notifications"
+									>Set up email</a
+								> so invitations and sign-in links reach people.
 							</li>
 						{/if}
 						<li>
-							<a class="underline underline-offset-4" href="/settings/backups">Configure backups</a>.
+							<a class="underline underline-offset-4" href="/settings/backups">Configure backups</a
+							>.
 						</li>
 						<li>
 							<a class="underline underline-offset-4" href="/settings/members">Invite your team</a>.
 						</li>
 						<li>
-							<a class="underline underline-offset-4" href="/settings/api-keys">Create an API key</a> or run
-							<code class="text-xs">yoal login --url {data.instance.platformOrigin}</code>.
+							<a class="underline underline-offset-4" href="/settings/api-keys">Create an API key</a
+							> for CI and scripts.
 						</li>
 					</ul>
 				</div>
@@ -590,7 +671,9 @@
 						Optional: send one small ping a day so we can see how Yoal is used and where to add
 						features. It contains counts only — no hostname, address, user, organisation, project or
 						domain name. Off unless you tick it, and changeable later under
-						<a class="underline underline-offset-4" href="/settings/usage-analytics">Platform → Usage reporting</a>.
+						<a class="underline underline-offset-4" href="/settings/usage-analytics"
+							>Platform → Usage reporting</a
+						>.
 					</p>
 					<form
 						method="POST"

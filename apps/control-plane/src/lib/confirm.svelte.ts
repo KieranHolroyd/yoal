@@ -13,6 +13,8 @@ export interface ConfirmRequest {
 	typeToConfirm?: string;
 	/** Skip the default page-data refresh (e.g. when navigating away afterwards). */
 	apply?: boolean;
+	/** `false` skips the standard result toast, for a caller that shows its own (with an Undo). */
+	toast?: boolean;
 	onResult?: (result: ActionResult) => void | Promise<void>;
 }
 

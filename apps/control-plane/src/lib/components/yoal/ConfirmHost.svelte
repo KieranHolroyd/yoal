@@ -22,7 +22,10 @@
 	async function confirm() {
 		if (!request || blocked) return;
 		pending = true;
-		const result = await runAction(request.action, request.fields, { apply: request.apply });
+		const result = await runAction(request.action, request.fields, {
+			apply: request.apply,
+			toast: request.toast
+		});
 		pending = false;
 		await request.onResult?.(result);
 		if (result.type !== 'failure') {

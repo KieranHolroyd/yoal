@@ -1,7 +1,13 @@
 import type { BuildView, DatabaseView, DomainView, StorageView } from '@yoal/contracts';
+import { fail } from '@sveltejs/kit';
+import { hasPermission } from '@yoal/contracts';
+import { ONBOARDING_CARD_ID, onboardingChecklist } from '@yoal/core';
 import type { DeploymentView, NodeView, StatusSummary } from '@yoal/core';
-import type { PageServerLoad } from './$types';
+import type { Actions, PageServerLoad } from './$types';
 import { core } from '#lib/server/core.js';
+import { canConfigurePlatform, currentSection } from '#lib/server/platform-config.js';
+import { userHasSecondFactor } from '#lib/server/second-factor.js';
+import { failStatus, toFormFailure } from '../_lib/errors.js';
 import { trafficRanges, parseTrafficRange, trafficRangeHref } from '#lib/server/traffic-range.js';
 import { buildAttention } from './attention.js';
 import { summariseResources } from './resources.js';
@@ -169,7 +175,45 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
 		.slice(0, 10);
 
+	// --- get started (D370) ----------------------------------------------------------------------
+	// Facts only, read from what this load already has; the steps and their checks live in core.
+
+	const dismissed = core.inbox.notifications
+		.preferences(principal.userId)
+		.dismissedCards.includes(ONBOARDING_CARD_ID);
+	const configuresPlatform = canConfigurePlatform(principal);
+	const newestProject = [...projects].sort(
+		(a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
+	)[0];
+	const checklist = onboardingChecklist({
+		nodesOnline: nodesDenied ? null : nodes.filter((node) => node.status === 'online').length,
+		canAddNode: core.ctx.platformIam.can(principal, 'platform:nodes'),
+		projects: projects.length,
+		firstProjectSlug: newestProject?.slug ?? null,
+		canCreateProject: hasPermission(principal, 'project:create'),
+		deployed:
+			everything.some((project) => project.productionDeploymentId !== null) ||
+			deployments.some(
+				(deployment) => deployment.status === 'active' || deployment.status === 'inactive'
+			),
+		liveDomains: domains
+			? domains.filter((d) => d.status === 'verified' || d.status === 'active').length
+			: null,
+		canCreateDomain: hasPermission(principal, 'domain:create'),
+		// Owners only: `iam:manage-owners` is the owner's own permission (IAM.md I4).
+		ownerSecondFactor: hasPermission(principal, 'iam:manage-owners')
+			? userHasSecondFactor(principal.userId)
+			: null,
+		emailConfigured: configuresPlatform
+			? currentSection('email').configured ||
+				attempt(() => core.email.platformMailRoute() !== null, false)
+			: null,
+		backupsConfigured: configuresPlatform ? currentSection('backups').configured : null
+	});
+
 	return {
+		/** Null once every required step is done, or after this person dismissed the card. */
+		getStarted: dismissed || checklist.complete ? null : checklist,
 		status,
 		projects: [...projects]
 			.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
@@ -211,4 +255,24 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		activity,
 		attention
 	};
+};
+
+export const actions: Actions = {
+	/** Hide the "Get started" card for this person (D370); `restore` is the toast's Undo. */
+	dismissGetStarted: ({ locals }) => {
+		try {
+			core.inbox.notifications.setCardDismissed(locals.principal!, ONBOARDING_CARD_ID, true);
+		} catch (error) {
+			return fail(failStatus(error), toFormFailure(error));
+		}
+		return { dismissed: true };
+	},
+	restoreGetStarted: ({ locals }) => {
+		try {
+			core.inbox.notifications.setCardDismissed(locals.principal!, ONBOARDING_CARD_ID, false);
+		} catch (error) {
+			return fail(failStatus(error), toFormFailure(error));
+		}
+		return { dismissed: false };
+	}
 };

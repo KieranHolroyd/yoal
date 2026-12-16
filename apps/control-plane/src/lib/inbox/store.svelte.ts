@@ -480,10 +480,14 @@ export class InboxStore {
 		this.unread = unread;
 	}
 
+	/**
+	 * `newlyRead` (state `read`) lists what the call took from unread to read, so a caller can
+	 * offer Undo by marking exactly those unread again (D372).
+	 */
 	async mark(
 		ids: string[] | 'all',
 		state: 'read' | 'unread' | 'archive' | 'unarchive'
-	): Promise<void> {
+	): Promise<{ newlyRead: string[] }> {
 		const map = {
 			read: 'read',
 			unread: 'unread',
@@ -506,8 +510,9 @@ export class InboxStore {
 			const result = (await post(
 				`/api/v1/notifications/${state}`,
 				ids === 'all' ? { all: true } : { ids }
-			)) as { unread: number };
+			)) as { unread: number; newlyRead?: string[] };
 			this.unread = result.unread;
+			return { newlyRead: result.newlyRead ?? [] };
 		} catch (error) {
 			this.notifications = before.notifications;
 			this.unread = before.unread;

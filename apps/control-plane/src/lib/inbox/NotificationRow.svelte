@@ -32,7 +32,7 @@
 	const Icon = $derived(topicIcon(notification.topic));
 	const unread = $derived(!notification.readAt);
 
-	async function run(fn: () => Promise<void>, failure: string) {
+	async function run(fn: () => Promise<unknown>, failure: string) {
 		try {
 			await fn();
 		} catch (error) {
