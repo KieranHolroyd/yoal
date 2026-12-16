@@ -899,6 +899,12 @@ export class NodeService {
 			if (input.poolBenchResults?.length) this.ctx.pools.applyBenchResults(node.id, input.poolBenchResults);
 			this.ctx.nodeEnv.applyReport(node.id, input.nodeEnv);
 			if (input.links?.length) this.ctx.links.applySamples(node.id, input.links);
+			// Server resource history (D518): one minute and one hour bucket per beat.
+			try {
+				this.ctx.nodeResources.record(node.id, input.stats, now);
+			} catch (error) {
+				console.error('[heartbeat] resource history:', error);
+			}
 			if (input.linkTestResults?.length) this.ctx.links.applyTestResults(node.id, input.linkTestResults);
 			// Custom domains go `active` once an edge reports serving their certificate.
 			if (input.stats?.certs?.length) {
@@ -1560,6 +1566,7 @@ export class NodeService {
 			this.ctx.nodeCa.revoke(nodeId, 'node removed');
 			this.ctx.db.delete(serviceEndpoints).where(eq(serviceEndpoints.consumerNodeId, nodeId)).run();
 			this.ctx.db.delete(serviceEndpoints).where(eq(serviceEndpoints.upstreamNodeId, nodeId)).run();
+			this.ctx.nodeResources.forgetNode(nodeId);
 			this.ctx.db.delete(nodes).where(eq(nodes.id, nodeId)).run();
 			// A removed node can never confirm a purge an earlier move left for it.
 			this.ctx.moves.forgetNode(nodeId);

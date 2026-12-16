@@ -1,4 +1,5 @@
 import type { NodeView } from '@yoal/core';
+import type { ResourceTrend } from '../_lib/resources/history.js';
 
 /** One node's last heartbeat stats, typed. Missing figures stay null (older agents, non-Linux hosts). */
 export interface NodeResources {
@@ -44,6 +45,8 @@ export interface Hotspot {
 
 export interface ResourceSummary {
 	fleet: FleetResources;
+	/** The last hour, a value a minute, for the sparklines (D518); absent before history exists. */
+	trend?: ResourceTrend | null;
 	nodes: NodeResources[];
 	/** ISO time the summary was built; the page shows how fresh the figures are. */
 	at: string;

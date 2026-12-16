@@ -45,6 +45,7 @@ import { NodeRolloutService } from './node-rollouts.ts';
 import { PlatformRollbackService } from './platform-rollback.ts';
 import { HaVerifyService } from './ha-verify.ts';
 import { NodeLinkService } from './link-service.ts';
+import { NodeResourceHistoryService } from './node-resources.ts';
 import { OverlayMeshService } from './overlay-mesh-service.ts';
 import { ScalingService } from './scaling-service.ts';
 import { ReleaseCommandScheduler } from './release-commands.ts';
@@ -200,6 +201,7 @@ export * from './scheduling-service.ts';
 export * from './node-rollouts.ts';
 export * from './node-rollout-plan.ts';
 export * from './link-service.ts';
+export * from './node-resources.ts';
 export * from './scaling-service.ts';
 export * from './relocation-service.ts';
 export * from './ha-service.ts';
@@ -454,6 +456,8 @@ export interface Core {
 	haVerify: HaVerifyService;
 	/** Measured links between nodes (CLUSTERING §4.6). */
 	links: NodeLinkService;
+	/** Server resource history from heartbeat stats (D518). */
+	nodeResources: NodeResourceHistoryService;
 	/** Mesh mode's direct node pairs (CLUSTERING §4.7). */
 	overlayMesh: OverlayMeshService;
 	/** Horizontal scaling per app (SCALING.md). */
@@ -673,6 +677,7 @@ export function createCore(options: CoreOptions): Core {
 	ctx.platformRollbacks = new PlatformRollbackService(ctx);
 	ctx.haVerify = new HaVerifyService(ctx);
 	ctx.links = new NodeLinkService(ctx);
+	ctx.nodeResources = new NodeResourceHistoryService(ctx);
 	ctx.overlayMesh = new OverlayMeshService(ctx);
 	ctx.scaling = new ScalingService(ctx);
 	ctx.releaseCommands = new ReleaseCommandScheduler(ctx);
@@ -812,6 +817,7 @@ export function createCore(options: CoreOptions): Core {
 		platformRollbacks: ctx.platformRollbacks,
 		haVerify: ctx.haVerify,
 		links: ctx.links,
+		nodeResources: ctx.nodeResources,
 		overlayMesh: ctx.overlayMesh,
 		scaling: ctx.scaling,
 		releaseCommands: ctx.releaseCommands,

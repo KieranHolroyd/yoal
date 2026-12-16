@@ -6,6 +6,7 @@
 	 */
 	export type PageTabRoute =
 		| '/(dashboard)/nodes'
+		| '/(dashboard)/resources'
 		| '/(dashboard)/fleet'
 		| '/(dashboard)/capacity'
 		| '/(dashboard)/topology'

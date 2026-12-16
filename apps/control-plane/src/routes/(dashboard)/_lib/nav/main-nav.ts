@@ -286,10 +286,11 @@ export const MAIN_NAV: MainNavGroup[] = [
 				icon: ServerIcon,
 				also: [
 					{ path: '/capacity', label: 'Capacity' },
+					{ path: '/resources', label: 'Resources' },
 					{ path: '/fleet', label: 'Capacity & links' },
 					{ path: '/topology', label: 'Topology' }
 				],
-				keywords: ['machines', 'servers', 'fleet']
+				keywords: ['machines', 'servers', 'fleet', 'cpu', 'memory', 'disk', 'resources']
 			},
 			{
 				id: 'platform',

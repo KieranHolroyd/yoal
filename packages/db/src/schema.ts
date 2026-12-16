@@ -285,6 +285,31 @@ export const databasePublicAccessEvents = sqliteTable(
 	(t) => [index('database_public_access_events_db').on(t.databaseId, t.id)],
 );
 
+/**
+ * Server resource history from heartbeat stats (D518): minute buckets (`m`, 48 h) and hour
+ * buckets (`h`, 90 days). CPU, memory and load are running sums over `samples` with peaks;
+ * disk is the last value of the bucket.
+ */
+export const nodeResourceHistory = sqliteTable(
+	'node_resource_history',
+	{
+		nodeId: text('node_id').notNull(),
+		resolution: text('resolution').notNull(),
+		at: integer('at').notNull(),
+		samples: integer('samples').notNull().default(0),
+		cpuSum: real('cpu_sum').notNull().default(0),
+		cpuMax: real('cpu_max'),
+		memorySum: real('memory_sum').notNull().default(0),
+		memoryMax: integer('memory_max'),
+		memoryTotalBytes: integer('memory_total_bytes'),
+		loadSum: real('load_sum').notNull().default(0),
+		loadMax: real('load_max'),
+		diskUsedBytes: integer('disk_used_bytes'),
+		diskTotalBytes: integer('disk_total_bytes'),
+	},
+	(t) => [primaryKey({ columns: [t.nodeId, t.resolution, t.at] }), index('node_resource_history_at').on(t.resolution, t.at)],
+);
+
 /** A day of round-trip samples per ordered pair, one a minute, for the Fleet sparkline (D221). */
 export const nodeLinkHistory = sqliteTable(
 	'node_link_history',

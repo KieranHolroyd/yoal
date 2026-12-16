@@ -10,15 +10,11 @@
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
 	import CircleXIcon from '@lucide/svelte/icons/circle-x';
-	import CpuIcon from '@lucide/svelte/icons/cpu';
 	import CylinderIcon from '@lucide/svelte/icons/cylinder';
 	import DatabaseIcon from '@lucide/svelte/icons/database';
 	import FolderKanbanIcon from '@lucide/svelte/icons/folder-kanban';
-	import GaugeIcon from '@lucide/svelte/icons/gauge';
 	import HammerIcon from '@lucide/svelte/icons/hammer';
-	import HardDriveIcon from '@lucide/svelte/icons/hard-drive';
 	import InfoIcon from '@lucide/svelte/icons/info';
-	import MemoryStickIcon from '@lucide/svelte/icons/memory-stick';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import RocketIcon from '@lucide/svelte/icons/rocket';
 	import ServerIcon from '@lucide/svelte/icons/server';
@@ -37,7 +33,8 @@
 	import TrafficDashboard from '../_lib/TrafficDashboard.svelte';
 	import StatStrip from '../_lib/service/StatStrip.svelte';
 	import type { Stat } from '../_lib/service/sections.js';
-	import { formatBytes, formatDuration, formatRelative, plural, shortSha } from '../_lib/format.js';
+	import { formatBytes, formatRelative, plural, shortSha } from '../_lib/format.js';
+	import { liveResourceStats } from '../_lib/resources/live-stats.js';
 	import type { ResourceSummary } from './resources.js';
 	import type { PageProps } from './$types';
 
@@ -165,68 +162,7 @@
 		new Map((resources?.nodes ?? []).map((node) => [node.id, node.stats]))
 	);
 
-	const pctOf = (used: number | null, size: number | null) =>
-		used !== null && size ? (used / size) * 100 : null;
-
-	const resourceStats = $derived.by((): Stat[] => {
-		const fleet = resources?.fleet;
-		if (!fleet || fleet.reporting === 0) return [];
-		const many = fleet.reporting > 1;
-		const memPct = pctOf(fleet.memoryUsedBytes, fleet.memoryTotalBytes);
-		const diskPct = pctOf(fleet.diskUsedBytes, fleet.diskTotalBytes);
-		const hot = (spot: { name: string; pct: number } | null) =>
-			spot ? `busiest: ${spot.name} at ${spot.pct.toFixed(0)}%` : null;
-		return [
-			{
-				label: many ? 'CPU (fleet)' : 'CPU',
-				value: fleet.cpuPercent === null ? '—' : `${fleet.cpuPercent.toFixed(0)}%`,
-				icon: CpuIcon,
-				meter: fleet.cpuPercent,
-				caption:
-					hot(fleet.busiest.cpu) ??
-					(fleet.cpus !== null
-						? `${fleet.cpus} logical ${plural(fleet.cpus, 'CPU')}`
-						: 'Share of all cores in use')
-			},
-			{
-				label: 'Memory',
-				value: formatBytes(fleet.memoryUsedBytes),
-				unit: fleet.memoryTotalBytes ? `/ ${formatBytes(fleet.memoryTotalBytes)}` : undefined,
-				icon: MemoryStickIcon,
-				meter: memPct,
-				caption:
-					hot(fleet.busiest.memory) ??
-					(memPct !== null && fleet.memoryTotalBytes !== null && fleet.memoryUsedBytes !== null
-						? `${memPct.toFixed(0)}% used · ${formatBytes(fleet.memoryTotalBytes - fleet.memoryUsedBytes)} available`
-						: 'Not reported')
-			},
-			{
-				label: 'Disk',
-				value: formatBytes(fleet.diskUsedBytes),
-				unit: fleet.diskTotalBytes ? `/ ${formatBytes(fleet.diskTotalBytes)}` : undefined,
-				icon: HardDriveIcon,
-				meter: diskPct,
-				caption:
-					hot(fleet.busiest.disk) ??
-					(diskPct !== null && fleet.diskTotalBytes !== null && fleet.diskUsedBytes !== null
-						? `${formatBytes(fleet.diskTotalBytes - fleet.diskUsedBytes)} free on the data volume`
-						: 'Not reported')
-			},
-			{
-				label: 'Load (1 min)',
-				value: fleet.load1 === null ? '—' : fleet.load1.toFixed(2),
-				unit: fleet.cpus !== null ? `/ ${fleet.cpus} ${plural(fleet.cpus, 'CPU')}` : undefined,
-				icon: GaugeIcon,
-				meter: fleet.load1 !== null && fleet.cpus ? (fleet.load1 / fleet.cpus) * 100 : null,
-				caption:
-					fleet.uptimeSeconds === null
-						? undefined
-						: many
-							? `Last restart ${formatDuration(fleet.uptimeSeconds)} ago`
-							: `Up ${formatDuration(fleet.uptimeSeconds)}`
-			}
-		];
-	});
+	const resourceStats = $derived(liveResourceStats(resources?.fleet, resources?.trend));
 
 	// --- needs attention ----------------------------------------------------------------------
 
@@ -375,8 +311,14 @@
 								? 'From the node heartbeat'
 								: `Across ${resources.fleet.reporting} online nodes`
 							: `${resources.fleet.reporting} of ${resources.fleet.online} online nodes reporting`}
-						· refreshes every {RESOURCE_POLL_MS / 1000}s
+						· refreshes every {RESOURCE_POLL_MS / 1000}s ·
 					{/if}
+					<a
+						href={resolve('/(dashboard)/resources')}
+						class="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline"
+					>
+						History <ArrowRightIcon class="size-3" />
+					</a>
 				</p>
 			</div>
 			{#if resourceStats.length > 0}

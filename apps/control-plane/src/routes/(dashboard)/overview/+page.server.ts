@@ -11,6 +11,7 @@ import { failStatus, toFormFailure } from '../_lib/errors.js';
 import { trafficRanges, parseTrafficRange, trafficRangeHref } from '#lib/server/traffic-range.js';
 import { buildAttention } from './attention.js';
 import { summariseResources } from './resources.js';
+import { lastHourTrend } from './trend.server.js';
 
 /** One row of the activity feed: a deployment or a git build. */
 export type ActivityItem =
@@ -222,7 +223,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		projectNames,
 		nodes,
 		nodesDenied,
-		resources: nodesDenied ? null : summariseResources(nodes, now),
+		resources: nodesDenied ? null : withTrend(principal, summariseResources(nodes, now), now),
 		capacity,
 		domains: domains
 			? {
@@ -251,6 +252,14 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		attention
 	};
 };
+
+function withTrend(
+	principal: Parameters<typeof lastHourTrend>[0],
+	summary: ReturnType<typeof summariseResources>,
+	now: number
+) {
+	return { ...summary, trend: lastHourTrend(principal, summary, now) };
+}
 
 export const actions: Actions = {
 	/** Hide the "Get started" card for this person (D370); `restore` is the toast's Undo. */
