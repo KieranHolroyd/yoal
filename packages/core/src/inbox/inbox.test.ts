@@ -320,4 +320,80 @@ describe('notices and the snapshot', () => {
 		expect(snapshot.activities.active.map((a) => a.sourceId)).toContain('dep_bus');
 		expect(snapshot.cursor).toBe(inbox.bus.cursor);
 	});
+
+	test('activities list/overview and notifications mark avoid per-row N+1 read queries (D516)', () => {
+		const user = buildPrincipal({ kind: 'user', userId: 'user_batch', orgId: 'org_batch', role: 'owner' });
+		const followedIds = new Set<string>();
+		for (let i = 0; i < 30; i++) {
+			clock += 10;
+			const id = inbox.activities.track({
+				orgId: 'org_batch',
+				source: 'build',
+				sourceId: `bld_batch_${i}`,
+				kind: 'build',
+				title: `Batch build ${i}`,
+				status: i < 20 ? 'running' : 'succeeded',
+			})!;
+			if (i % 2 === 0) {
+				inbox.activities.follow(user, id);
+				followedIds.add(id);
+			}
+		}
+
+		const notifIds: string[] = [];
+		for (let i = 0; i < 30; i++) {
+			clock += 10;
+			const created = inbox.notifications.publish({
+				topic: 'alert.firing',
+				title: `Batch alert ${i}`,
+				audience: { type: 'org', orgId: 'org_batch' },
+			})!;
+			notifIds.push(created.id);
+		}
+		// Pre-mark one read and one snoozed so newlyRead filtering is verified.
+		inbox.notifications.mark(user, [notifIds[0]!], 'read');
+		inbox.notifications.snooze(user, [notifIds[1]!], new Date(clock + 60_000).toISOString());
+
+		const countReads = <T>(fn: () => T): { result: T; queries: number } => {
+			let queries = 0;
+			const origQuery = opened.sqlite.query.bind(opened.sqlite);
+			const mutable = opened.sqlite as unknown as { query: (...args: unknown[]) => unknown };
+			mutable.query = (...args: unknown[]) => {
+				queries++;
+				return (origQuery as (...a: unknown[]) => unknown)(...args);
+			};
+			try {
+				return { result: fn(), queries };
+			} finally {
+				mutable.query = origQuery as (...a: unknown[]) => unknown;
+			}
+		};
+
+		const listed = countReads(() => inbox.activities.list(user, { limit: 30 }));
+		expect(listed.result.activities).toHaveLength(30);
+		expect(listed.result.activities.filter((a) => a.following).map((a) => a.id).sort()).toEqual([...followedIds].sort());
+		expect(listed.queries).toBeLessThanOrEqual(4);
+
+		const overview = countReads(() => inbox.activities.overview(user));
+		expect(overview.result.active).toHaveLength(20);
+		expect(overview.result.recent).toHaveLength(10);
+		expect(
+			[...overview.result.active, ...overview.result.recent]
+				.filter((a) => a.following)
+				.map((a) => a.id)
+				.sort(),
+		).toEqual([...followedIds].sort());
+		expect(overview.queries).toBeLessThanOrEqual(6);
+
+		const markedAll = countReads(() => inbox.notifications.mark(user, 'all', 'read'));
+		expect(markedAll.result.newlyRead).toHaveLength(28);
+		expect(markedAll.result.newlyRead).not.toContain(notifIds[0]!);
+		expect(markedAll.result.newlyRead).not.toContain(notifIds[1]!);
+		expect(markedAll.queries).toBeLessThanOrEqual(8);
+
+		inbox.notifications.mark(user, notifIds, 'unread');
+		const markedIds = countReads(() => inbox.notifications.mark(user, notifIds, 'read'));
+		expect(markedIds.result.newlyRead).toHaveLength(30);
+		expect(markedIds.queries).toBeLessThanOrEqual(8);
+	});
 });

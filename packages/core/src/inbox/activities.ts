@@ -49,6 +49,8 @@ interface ActivityRow {
 	updated_at: number;
 	finished_at: number | null;
 	notified_at: number | null;
+	/** Populated by `#readable` via LEFT JOIN so list/overview avoid per-row follower lookups (D516). */
+	is_following?: number;
 }
 
 /** What a source registers so the centre can stop its work or show its log. */
@@ -355,45 +357,47 @@ export class ActivityService {
 		}
 		return this.ctx.sqlite
 			.query<ActivityRow, Array<string | number | null>>(
-				`SELECT * FROM activities
-				 WHERE ((visibility = 'org' AND org_id = ?) OR (visibility = 'platform' AND ? = 1) OR (visibility = 'private' AND actor_id = ?))
+				`SELECT a.*, (f.activity_id IS NOT NULL) AS is_following
+				 FROM activities a
+				 LEFT JOIN activity_followers f ON f.activity_id = a.id AND f.user_id = ?
+				 WHERE ((a.visibility = 'org' AND a.org_id = ?) OR (a.visibility = 'platform' AND ? = 1) OR (a.visibility = 'private' AND a.actor_id = ?))
 				 ${where}
-				 ORDER BY updated_at DESC LIMIT ?`,
+				 ORDER BY a.updated_at DESC LIMIT ?`,
 			)
-			.all(principal.orgId, platform, principal.userId, ...params, limit);
+			.all(principal.userId, principal.orgId, platform, principal.userId, ...params, limit);
 	}
 
 	list(principal: Principal, raw: unknown = {}): { activities: ActivityView[]; next: string | null } {
 		const query = activityListQuerySchema.parse(raw ?? {});
 		const where: string[] = [];
 		const params: Array<string | number | null> = [];
-		if (query.status === 'active') where.push('AND finished_at IS NULL');
-		if (query.status === 'finished') where.push('AND finished_at IS NOT NULL');
-		if (query.status === 'failed') where.push("AND status IN ('failed','partial')");
+		if (query.status === 'active') where.push('AND a.finished_at IS NULL');
+		if (query.status === 'finished') where.push('AND a.finished_at IS NOT NULL');
+		if (query.status === 'failed') where.push("AND a.status IN ('failed','partial')");
 		if (query.source) {
-			where.push('AND source = ?');
+			where.push('AND a.source = ?');
 			params.push(query.source);
 		}
 		if (query.kind) {
-			where.push('AND kind = ?');
+			where.push('AND a.kind = ?');
 			params.push(query.kind);
 		}
 		if (query.subjectKind) {
-			where.push('AND subject_kind = ?');
+			where.push('AND a.subject_kind = ?');
 			params.push(query.subjectKind);
 		}
 		if (query.subjectId) {
-			where.push('AND subject_id = ?');
+			where.push('AND a.subject_id = ?');
 			params.push(query.subjectId);
 		}
 		if (query.mine) {
-			where.push('AND actor_id = ?');
+			where.push('AND a.actor_id = ?');
 			params.push(principal.userId);
 		}
 		if (query.before) {
 			const before = Date.parse(query.before);
 			if (Number.isFinite(before)) {
-				where.push('AND updated_at < ?');
+				where.push('AND a.updated_at < ?');
 				params.push(before);
 			}
 		}
@@ -407,8 +411,8 @@ export class ActivityService {
 
 	/** Running work plus the most recent finished, for the bell. */
 	overview(principal: Principal): { active: ActivityView[]; recent: ActivityView[] } {
-		const active = this.#readable(principal, 'AND finished_at IS NULL', [], 50).map((row) => this.#view(row, principal));
-		const recent = this.#readable(principal, 'AND finished_at IS NOT NULL', [], inboxLimits.recentActivities).map((row) => this.#view(row, principal));
+		const active = this.#readable(principal, 'AND a.finished_at IS NULL', [], 50).map((row) => this.#view(row, principal));
+		const recent = this.#readable(principal, 'AND a.finished_at IS NOT NULL', [], inboxLimits.recentActivities).map((row) => this.#view(row, principal));
 		return { active, recent };
 	}
 
@@ -547,13 +551,16 @@ export class ActivityService {
 				if (median !== null && row.started_at + median > this.ctx.now()) etaAt = iso(row.started_at + median);
 			}
 		}
-		const following = principal
-			? Boolean(
-					this.ctx.sqlite
-						.query<{ n: number }, [string, string]>('SELECT 1 AS n FROM activity_followers WHERE activity_id = ? AND user_id = ?')
-						.get(row.id, principal.userId),
-				)
-			: false;
+		const following =
+			row.is_following !== undefined
+				? Boolean(row.is_following)
+				: principal
+					? Boolean(
+							this.ctx.sqlite
+								.query<{ n: number }, [string, string]>('SELECT 1 AS n FROM activity_followers WHERE activity_id = ? AND user_id = ?')
+								.get(row.id, principal.userId),
+						)
+					: false;
 		return {
 			id: row.id,
 			orgId: row.org_id,
