@@ -8,6 +8,6 @@ export function docsHomeTarget(homePath: string, search: string): string {
 }
 
 /** The search a docs page should start with, from its `?q=`. */
-export function initialDocsQuery(params: URLSearchParams): string {
+export function initialDocsQuery(params: Pick<URLSearchParams, 'get'>): string {
 	return (params.get('q') ?? '').trim().slice(0, 200);
 }
