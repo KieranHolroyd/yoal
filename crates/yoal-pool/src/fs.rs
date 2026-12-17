@@ -34,6 +34,11 @@ const EARLY_SHIP_BYTES: u64 = 8 << 20;
 thread_local! {
     /// The highest sequence number the current handler logged (see `PoolFs::settle`).
     static PENDING: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    /// Per-thread read buffers, reused across reads. Only the bytes a read returns are ever
+    /// handed back, so a reused buffer needs no zeroing. Each grows to the largest read seen.
+    static READ_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    static READ_BUF_DIRECT: std::cell::RefCell<Option<AlignedBuf>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// A directory snapshot entry: (inode, kind, name).
@@ -51,8 +56,11 @@ struct Handle {
     created: bool,
     /// (size, mtime, mtime_nsec) at open, to tell whether a write handle changed anything.
     at_open: (u64, i64, i64),
-    /// Byte ranges written through the daemon since the last flush/fsync (sync replicas).
+    /// Byte ranges written through the daemon since the last flush/fsync (sync replicas),
+    /// sorted and non-overlapping.
     dirty: Vec<(u64, u64)>,
+    /// Sum of the lengths in `dirty`, kept in step with it.
+    dirty_bytes: u64,
     /// The size when ranges were last shipped (sync pools); None if nothing was shipped.
     shipped: Option<u64>,
     _backing: Option<Arc<BackingId>>,
@@ -196,6 +204,7 @@ impl PoolFs {
                 }
                 let size = h.file.metadata().map(|m| m.len()).unwrap_or(0);
                 h.shipped = Some(size);
+                h.dirty_bytes = 0;
                 Some((h.rel.clone(), size, std::mem::take(&mut h.dirty)))
             })
         };
@@ -336,6 +345,7 @@ impl PoolFs {
                 created,
                 at_open,
                 dirty: Vec::new(),
+                dirty_bytes: 0,
                 shipped: None,
                 _backing: backing_id,
             },
@@ -375,12 +385,14 @@ impl OpenReply {
     }
 }
 
-/// Add a written range, merging with overlapping or adjacent ones.
-fn add_range(v: &mut Vec<(u64, u64)>, off: u64, len: u64) {
+/// Add a written range, merging with overlapping or adjacent ones. `v` stays sorted and `bytes`
+/// stays the sum of its lengths. Only the merged range is inserted, at its sorted position.
+fn add_range(v: &mut Vec<(u64, u64)>, bytes: &mut u64, off: u64, len: u64) {
     if len == 0 {
         return;
     }
     let (mut s, mut e) = (off, off + len);
+    let mut removed = 0u64;
     v.retain(|&(o, l)| {
         let (os, oe) = (o, o + l);
         if oe < s || os > e {
@@ -388,11 +400,14 @@ fn add_range(v: &mut Vec<(u64, u64)>, off: u64, len: u64) {
         } else {
             s = s.min(os);
             e = e.max(oe);
+            removed += l;
             false
         }
     });
-    v.push((s, e - s));
-    v.sort_unstable();
+    let merged = (s, e - s);
+    *bytes = bytes.saturating_sub(removed) + merged.1;
+    let at = v.partition_point(|r| *r < merged);
+    v.insert(at, merged);
 }
 
 fn fd_is_direct(f: &File) -> bool {
@@ -989,25 +1004,39 @@ impl Filesystem for PoolFs {
             };
             (h.file.clone(), h.direct)
         };
+        let need = size as usize;
         if direct {
             // One aligned pread; the kernel already split the request into aligned chunks.
-            let mut buf = AlignedBuf::zeroed(size as usize);
-            return match file.read_at(&mut buf.as_mut()[..size as usize], offset) {
-                Ok(n) => reply.data(&buf.as_slice()[..n]),
-                Err(e) => reply.error(errno(e)),
-            };
+            READ_BUF_DIRECT.with(|cell| {
+                let mut slot = cell.borrow_mut();
+                if slot.as_ref().is_none_or(|b| b.as_slice().len() < need) {
+                    *slot = Some(AlignedBuf::zeroed(need));
+                }
+                let buf = slot.as_mut().expect("buffer set above");
+                match file.read_at(&mut buf.as_mut()[..need], offset) {
+                    Ok(n) => reply.data(&buf.as_slice()[..n]),
+                    Err(e) => reply.error(errno(e)),
+                }
+            });
+            return;
         }
-        let mut buf = vec![0u8; size as usize];
-        let mut got = 0;
-        while got < buf.len() {
-            match file.read_at(&mut buf[got..], offset + got as u64) {
-                Ok(0) => break,
-                Ok(n) => got += n,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) => return reply.error(errno(e)),
+        READ_BUF.with(|cell| {
+            let mut scratch = cell.borrow_mut();
+            if scratch.len() < need {
+                scratch.resize(need, 0);
             }
-        }
-        reply.data(&buf[..got]);
+            let buf = &mut scratch[..need];
+            let mut got = 0;
+            while got < buf.len() {
+                match file.read_at(&mut buf[got..], offset + got as u64) {
+                    Ok(0) => break,
+                    Ok(n) => got += n,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => return reply.error(errno(e)),
+                }
+            }
+            reply.data(&buf[..got]);
+        });
     }
 
     fn write(
@@ -1047,10 +1076,9 @@ impl Filesystem for PoolFs {
         if self.pool.log.is_some() {
             let mut handles = self.handles.lock();
             if let Some(h) = handles.get_mut(&fh.0) {
-                add_range(&mut h.dirty, offset, data.len() as u64);
+                add_range(&mut h.dirty, &mut h.dirty_bytes, offset, data.len() as u64);
                 // Ship big backlogs early (no wait), so fsync only waits for the tail.
-                let dirty: u64 = h.dirty.iter().map(|r| r.1).sum();
-                if dirty > EARLY_SHIP_BYTES
+                if h.dirty_bytes > EARLY_SHIP_BYTES
                     && self.pool.is_primary()
                     && !self.pool.sync_peers().is_empty()
                 {
@@ -1061,6 +1089,7 @@ impl Filesystem for PoolFs {
                         .unwrap_or(0)
                         .max(offset + data.len() as u64);
                     let ranges = std::mem::take(&mut h.dirty);
+                    h.dirty_bytes = 0;
                     h.shipped = Some(size);
                     self.pool.log_op(Op::Write {
                         path: h.rel.as_path().into(),
@@ -1498,5 +1527,35 @@ impl Filesystem for PoolFs {
             return reply.error(errno(io::Error::last_os_error()));
         }
         reply.ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::add_range;
+
+    fn total(v: &[(u64, u64)]) -> u64 {
+        v.iter().map(|r| r.1).sum()
+    }
+
+    #[test]
+    fn dirty_ranges_merge_stay_sorted_and_count_bytes() {
+        let (mut v, mut bytes) = (Vec::new(), 0u64);
+        let ops = [
+            (100, 10),
+            (0, 10),
+            (50, 10),
+            (10, 40),
+            (200, 0),
+            (300, 5),
+            (45, 80),
+        ];
+        for (off, len) in ops {
+            add_range(&mut v, &mut bytes, off, len);
+            assert_eq!(bytes, total(&v), "counter drifted after ({off}, {len})");
+            assert!(v.windows(2).all(|w| w[0] < w[1]), "not sorted: {v:?}");
+        }
+        assert_eq!(v, vec![(0, 125), (300, 5)]);
+        assert_eq!(bytes, 130);
     }
 }

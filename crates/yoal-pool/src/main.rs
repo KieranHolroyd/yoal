@@ -264,27 +264,40 @@ fn mount(path: &Path) -> Result<()> {
     }
 
     // Mover loop.
-    let stop = Arc::new(AtomicBool::new(false));
+    // Dropping or sending on `stop_tx` wakes the mover early for shutdown.
+    let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
     let mover = {
-        let (pool, stop) = (pool.clone(), stop.clone());
+        let pool = pool.clone();
         std::thread::spawn(move || {
-            let every = pool.cfg.tiering.interval.0;
+            // Floored at the old 500 ms tick, so a zero interval cannot spin the loop.
+            let every = pool.cfg.tiering.interval.0.max(Duration::from_millis(500));
             // A draining branch is emptied sooner than the tiering interval (§3.4.1).
             let drain_every = every.min(Duration::from_secs(10));
-            let mut waited = Duration::ZERO;
-            let mut drain_waited = drain_every;
-            while !stop.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(500));
-                waited += Duration::from_millis(500);
-                drain_waited += Duration::from_millis(500);
-                if pool.draining() && drain_waited >= drain_every {
-                    drain_waited = Duration::ZERO;
+            // `draining` comes from config and never changes, so the drain deadline only
+            // matters when a branch is draining.
+            let draining = pool.draining();
+            let start = std::time::Instant::now();
+            let mut next_tier = start + every;
+            let mut next_drain = start;
+            loop {
+                let mut due = next_tier;
+                if draining {
+                    due = due.min(next_drain);
+                }
+                let wait = due.saturating_duration_since(std::time::Instant::now());
+                match stop_rx.recv_timeout(wait) {
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    _ => break,
+                }
+                let now = std::time::Instant::now();
+                if draining && now >= next_drain {
+                    next_drain = now + drain_every;
                     pool.drain_pass();
                 }
-                if waited < every {
+                if now < next_tier {
                     continue;
                 }
-                waited = Duration::ZERO;
+                next_tier = now + every;
                 if pool.cfg.tiering.enabled {
                     pool.run_mover();
                 } else {
@@ -301,7 +314,7 @@ fn mount(path: &Path) -> Result<()> {
     ])?;
     let sig = signals.forever().next();
     info!("signal {sig:?}: unmounting");
-    stop.store(true, Ordering::Relaxed);
+    let _ = stop_tx.send(());
     let _ = mover.join();
     drop(session);
     pool.save_heat();

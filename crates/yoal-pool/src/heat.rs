@@ -25,6 +25,9 @@ pub struct FileHeat {
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Heat {
     pub files: HashMap<PathBuf, FileHeat>,
+    /// Bumped by every change to `files`, so a snapshot can skip an unchanged map. Not saved.
+    #[serde(skip)]
+    generation: u64,
 }
 
 fn decay(score: f64, from: u64, to: u64, half_life: f64) -> f64 {
@@ -35,7 +38,13 @@ fn decay(score: f64, from: u64, to: u64, half_life: f64) -> f64 {
 }
 
 impl Heat {
+    /// Changes every time `files` changes; equal values mean the map is the same as before.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn record_open(&mut self, rel: &Path, now: u64, half_life: f64) {
+        self.generation += 1;
         if self.files.len() >= MAX_ENTRIES && !self.files.contains_key(rel) {
             self.evict_coldest(now, half_life);
         }
@@ -68,6 +77,7 @@ impl Heat {
     }
 
     pub fn mark_moved(&mut self, rel: &Path, now: u64) {
+        self.generation += 1;
         self.files.entry(rel.to_path_buf()).or_default().moved_at = now;
     }
 
@@ -76,7 +86,9 @@ impl Heat {
     }
 
     pub fn remove(&mut self, rel: &Path) {
-        self.files.remove(rel);
+        if self.files.remove(rel).is_some() {
+            self.generation += 1;
+        }
     }
 
     /// Rename a file (O(1)), or a directory and everything under it (a scan).
@@ -84,6 +96,7 @@ impl Heat {
         if !is_dir {
             if let Some(v) = self.files.remove(from) {
                 self.files.insert(to.to_path_buf(), v);
+                self.generation += 1;
             }
             return;
         }
@@ -93,6 +106,9 @@ impl Heat {
             .filter(|k| k.starts_with(from))
             .cloned()
             .collect();
+        if !keys.is_empty() {
+            self.generation += 1;
+        }
         for k in keys {
             let suffix = k.strip_prefix(from).unwrap().to_path_buf();
             let v = self.files.remove(&k).unwrap();
@@ -106,6 +122,7 @@ impl Heat {
     }
 
     fn evict_coldest(&mut self, now: u64, half_life: f64) {
+        self.generation += 1;
         let mut all: Vec<(PathBuf, f64)> = self
             .files
             .iter()
@@ -147,7 +164,8 @@ pub struct Move {
     pub promote: bool,
 }
 
-fn fast_fill(branches: &[BranchState]) -> Option<f64> {
+/// Fraction of the fast tier in use, or None when there is no fast tier.
+pub fn fast_fill(branches: &[BranchState]) -> Option<f64> {
     let (total, free) = branches
         .iter()
         .filter(|b| b.tier == Tier::Fast)
@@ -182,14 +200,14 @@ pub fn plan(
 
     // 1. Demote the coldest files while the fast tier is above the high watermark.
     if fill > cfg.fast_high_watermark {
-        let mut cold: Vec<&FileInfo> = fast_files.iter().filter(|f| eligible(f)).collect();
-        cold.sort_by(|a, b| {
-            heat.score(&a.rel, now, half_life)
-                .partial_cmp(&heat.score(&b.rel, now, half_life))
-                .unwrap()
-                .then(a.mtime.cmp(&b.mtime))
-        });
-        for f in cold {
+        // Score each candidate once; a comparator would decay it on every comparison.
+        let mut cold: Vec<(f64, &FileInfo)> = fast_files
+            .iter()
+            .filter(|f| eligible(f))
+            .map(|f| (heat.score(&f.rel, now, half_life), f))
+            .collect();
+        cold.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.mtime.cmp(&b.1.mtime)));
+        for (_, f) in cold {
             if fill <= cfg.fast_low_watermark {
                 break;
             }
@@ -282,6 +300,35 @@ mod tests {
 
     fn cfg() -> TieringConfig {
         TieringConfig::default()
+    }
+
+    #[test]
+    fn generation_changes_only_when_the_map_changes() {
+        let mut h = Heat::default();
+        let g0 = h.generation();
+        let p = Path::new("a");
+        // Reads never bump it.
+        let _ = h.score(p, 1000, 3600.0);
+        let _ = h.hits_within(p, 3600, 1000);
+        let _ = h.moved_at(p);
+        assert_eq!(h.generation(), g0);
+        // Each mutation does.
+        h.record_open(p, 1000, 3600.0);
+        let g1 = h.generation();
+        assert!(g1 > g0);
+        h.mark_moved(p, 1001);
+        let g2 = h.generation();
+        assert!(g2 > g1);
+        h.rename(p, Path::new("b"), false);
+        let g3 = h.generation();
+        assert!(g3 > g2);
+        // Removing or renaming something absent changes nothing.
+        h.remove(Path::new("missing"));
+        h.rename(Path::new("missing"), Path::new("x"), false);
+        h.rename(Path::new("missing"), Path::new("x"), true);
+        assert_eq!(h.generation(), g3);
+        h.remove(Path::new("b"));
+        assert!(h.generation() > g3);
     }
 
     #[test]

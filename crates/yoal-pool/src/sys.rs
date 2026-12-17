@@ -195,6 +195,15 @@ pub fn syncfs(dir: RawFd) -> io::Result<()> {
 
 /// Entries of a directory (without `.` and `..`), each with its lstat metadata.
 pub fn read_dir(dir: RawFd, rel: &Path) -> io::Result<Vec<(OsString, Metadata)>> {
+    read_dir_where(dir, rel, |_| false)
+}
+
+/// Like `read_dir`, but names for which `skip` returns true are dropped before their lstat.
+pub fn read_dir_where(
+    dir: RawFd,
+    rel: &Path,
+    mut skip: impl FnMut(&OsStr) -> bool,
+) -> io::Result<Vec<(OsString, Metadata)>> {
     let d = open_dir(dir, rel)?;
     let dup = unsafe { libc::dup(d.as_raw_fd()) };
     if dup < 0 {
@@ -216,7 +225,11 @@ pub fn read_dir(dir: RawFd, rel: &Path) -> io::Result<Vec<(OsString, Metadata)>>
         if name == b"." || name == b".." {
             continue;
         }
-        let name = OsStr::from_bytes(name).to_os_string();
+        let name = OsStr::from_bytes(name);
+        if skip(name) {
+            continue;
+        }
+        let name = name.to_os_string();
         if let Ok(m) = lstat(d.as_raw_fd(), Path::new(&name)) {
             out.push((name, m));
         }

@@ -365,6 +365,8 @@ pub struct Pool {
     pub inodes: Mutex<Inodes>,
     open: Mutex<OpenState>,
     pub heat: Mutex<Heat>,
+    /// The `Heat::generation` last written to heat.json (None = never written here).
+    heat_saved: Mutex<Option<u64>>,
     pub stats: Mutex<MoverStats>,
     /// Per draining branch name.
     pub drain: Mutex<HashMap<String, DrainState>>,
@@ -417,6 +419,7 @@ impl Pool {
             inodes: Mutex::new(Inodes::new()),
             open: Mutex::new(OpenState::default()),
             heat: Mutex::new(heat),
+            heat_saved: Mutex::new(None),
             stats: Mutex::new(MoverStats::default()),
             drain: Mutex::new(HashMap::new()),
             move_seq: AtomicU64::new(0),
@@ -539,14 +542,14 @@ impl Pool {
         let mut seen: HashMap<std::ffi::OsString, (usize, fs::Metadata)> = HashMap::new();
         let mut any = false;
         for &i in &self.order {
-            let Ok(entries) = sys::read_dir(self.fd(i), rel) else {
+            // Names a faster branch already provides, and tmp files, are skipped before lstat.
+            let Ok(entries) = sys::read_dir_where(self.fd(i), rel, |name| {
+                name.as_bytes().starts_with(TMP_PREFIX.as_bytes()) || seen.contains_key(name)
+            }) else {
                 continue;
             };
             any = true;
             for (name, m) in entries {
-                if name.as_bytes().starts_with(TMP_PREFIX.as_bytes()) || seen.contains_key(&name) {
-                    continue;
-                }
                 seen.insert(name, (i, m));
             }
         }
@@ -707,15 +710,25 @@ impl Pool {
 
     /// Gather candidates and compute the plan (§3.4).
     pub fn plan(&self) -> Vec<Move> {
+        let states: Vec<BranchState> = self
+            .branch_states()
+            .into_iter()
+            .filter(|b| !self.branches[b.idx].drain)
+            .collect();
+        // Only demotion reads the fast-tier files, and it runs only above the high watermark.
         let mut fast_files = Vec::new();
-        for b in self
-            .branches
-            .iter()
-            .filter(|b| b.tier == Tier::Fast && !b.drain)
-        {
-            walk_files(b.fd(), Path::new(""), &mut |rel, m| {
-                fast_files.push(self.file_info(rel, b.idx, m));
-            });
+        let demote = crate::heat::fast_fill(&states)
+            .is_some_and(|f| f > self.cfg.tiering.fast_high_watermark);
+        if demote {
+            for b in self
+                .branches
+                .iter()
+                .filter(|b| b.tier == Tier::Fast && !b.drain)
+            {
+                walk_files(b.fd(), Path::new(""), &mut |rel, m| {
+                    fast_files.push(self.file_info(rel, b.idx, m));
+                });
+            }
         }
         let tracked: Vec<PathBuf> = {
             let h = self.heat.lock();
@@ -741,11 +754,7 @@ impl Pool {
             &fast_files,
             &bulk_hot,
             &heat,
-            &self
-                .branch_states()
-                .into_iter()
-                .filter(|b| !self.branches[b.idx].drain)
-                .collect::<Vec<_>>(),
+            &states,
             &self.cfg.tiering,
             self.cfg.placement.min_free.0,
             now_secs(),
@@ -1165,15 +1174,25 @@ impl Pool {
         Ok(true)
     }
 
+    /// Write heat.json unless it already holds the current heat map.
     pub fn save_heat(&self) {
         let path = self.cfg.state_dir.join("heat.json");
-        let data = match serde_json::to_vec(&*self.heat.lock()) {
-            Ok(d) => d,
-            Err(e) => return warn!("heat snapshot: {e}"),
+        // Held across the write so two saves cannot land out of order.
+        let mut saved = self.heat_saved.lock();
+        let (generation, data) = {
+            let h = self.heat.lock();
+            if *saved == Some(h.generation()) {
+                return;
+            }
+            match serde_json::to_vec(&*h) {
+                Ok(d) => (h.generation(), d),
+                Err(e) => return warn!("heat snapshot: {e}"),
+            }
         };
         let tmp = path.with_extension("json.tmp");
-        if let Err(e) = write_sync(&tmp, &data).and_then(|_| fs::rename(&tmp, &path)) {
-            warn!("heat snapshot {}: {e}", path.display());
+        match write_sync(&tmp, &data).and_then(|_| fs::rename(&tmp, &path)) {
+            Ok(()) => *saved = Some(generation),
+            Err(e) => warn!("heat snapshot {}: {e}", path.display()),
         }
     }
 
