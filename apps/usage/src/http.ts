@@ -52,6 +52,7 @@ export class RateLimiter {
 	readonly #limit: number;
 	readonly #windowMs: number;
 	readonly #buckets = new Map<string, { count: number; resetAt: number }>();
+	#nextSweepAt = 0;
 
 	constructor(limit = 60, windowMs = 60_000) {
 		this.#limit = limit;
@@ -60,7 +61,10 @@ export class RateLimiter {
 
 	/** True when the request may proceed. */
 	take(key: string, now: number): boolean {
-		if (this.#buckets.size > 10_000) {
+		// Expired buckets are reset on access anyway, so the sweep only bounds memory. Running it at
+		// most once per window keeps a flood of distinct keys from scanning the map on every request.
+		if (this.#buckets.size > 10_000 && now >= this.#nextSweepAt) {
+			this.#nextSweepAt = now + this.#windowMs;
 			for (const [bucketKey, bucket] of this.#buckets) {
 				if (bucket.resetAt <= now) this.#buckets.delete(bucketKey);
 			}
@@ -103,13 +107,41 @@ function authorized(request: Request, token: string | null | undefined): boolean
 	return safeTokenEqual(header.slice(prefix.length).trim(), token);
 }
 
+/**
+ * Read at most `limit` bytes, before any JSON parsing. The reader stops as soon as the running total
+ * passes the limit, so chunked bodies without Content-Length are never buffered whole.
+ */
+async function readCappedBytes(request: Request, limit: number): Promise<Uint8Array | null> {
+	if (!request.body) return new Uint8Array(0);
+	const reader = request.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		total += value.byteLength;
+		if (total > limit) {
+			await reader.cancel();
+			return null;
+		}
+		chunks.push(value);
+	}
+	const out = new Uint8Array(total);
+	let offset = 0;
+	for (const chunk of chunks) {
+		out.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return out;
+}
+
 /** Read at most `limit` bytes, before any JSON parsing. */
 async function readBody(request: Request, limit: number): Promise<{ ok: true; text: string } | { ok: false; response: Response }> {
 	const declared = Number(request.headers.get('content-length') ?? '');
 	if (Number.isFinite(declared) && declared > limit)
 		return { ok: false, response: json({ error: 'body_too_large' }, 413) };
-	const buffer = new Uint8Array(await request.arrayBuffer());
-	if (buffer.byteLength > limit) return { ok: false, response: json({ error: 'body_too_large' }, 413) };
+	const buffer = await readCappedBytes(request, limit);
+	if (buffer === null) return { ok: false, response: json({ error: 'body_too_large' }, 413) };
 	try {
 		return { ok: true, text: new TextDecoder('utf-8', { fatal: true }).decode(buffer) };
 	} catch {

@@ -123,12 +123,17 @@ export async function handleDashboardRequest(request: Request, ctx: DashboardCon
 		return json({ ok: true }, 201);
 	}
 
-	const isData = path === '/api/v1/overview' || path === '/api/v1/installs';
+	const isData = path === '/api/v1/overview' || path === '/api/v1/installs' || path === '/api/v1/versions';
 	if (!isData) return null;
 	if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405);
 	const signedIn = await sessionUser(ctx.usageAuth, request);
 	if (!signedIn) return json({ error: 'unauthorized' }, 401);
 	if (!signedIn.secondFactor) return json({ error: 'second_factor_required' }, 403);
+
+	if (path === '/api/v1/versions') {
+		// The Installs page's version filter only needs this list, not the whole overview.
+		return json({ versions: ctx.store.versionCounts(now(), 400) });
+	}
 
 	if (path === '/api/v1/overview') {
 		const days = windowDays(url);

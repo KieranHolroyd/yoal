@@ -17,6 +17,10 @@ import type { AiGatewayAlias, AiTask } from '@yoal/contracts';
 export const DEFAULT_CACHE_MAX_BYTES = 64 * 1024 * 1024; // 64 MiB
 export const DEFAULT_CACHE_MAX_ENTRY_BYTES = 2 * 1024 * 1024; // 2 MiB
 export const DEFAULT_CACHE_MAX_ENTRIES = 10_000;
+/** SQLite LRU recency is refreshed at most once per this many ms per entry. */
+const LRU_TOUCH_INTERVAL_MS = 60_000;
+/** Minimum gap between full expiry sweeps of the in-memory cache (see `putInMemory`). */
+const PURGE_EXPIRED_INTERVAL_MS = 1_000;
 
 const CACHEABLE_PATHS = new Set([
 	'/v1/chat/completions',
@@ -290,6 +294,7 @@ export class GatewayResponseCache {
 	private readonly maxEntryBytes: number;
 	private readonly maxEntries: number;
 	private readonly now: () => number;
+	private lastPurgeAt = Number.NEGATIVE_INFINITY;
 	private readonly backingStore?: ResponseCacheBackingStore;
 	private totalBytes = 0;
 
@@ -348,7 +353,8 @@ export class GatewayResponseCache {
 	}
 
 	async invalidateAlias(orgId: string, aliasId: string): Promise<void> {
-		for (const [key, entry] of [...this.entries]) {
+		// Deleting the current key while iterating a Map is safe, so no snapshot copy is needed.
+		for (const [key, entry] of this.entries) {
 			if (entry.orgId === orgId && entry.aliasId === aliasId) {
 				this.deleteKey(key);
 			}
@@ -379,7 +385,12 @@ export class GatewayResponseCache {
 		if (this.entries.has(key)) this.deleteKey(key);
 
 		if (this.totalBytes + entry.bytes > this.maxBytes || this.entries.size >= this.maxEntries) {
-			this.purgeExpired(now);
+			// Expired entries are already ignored on read, so a full sweep is only needed now and then;
+			// doing it on every put at capacity made each write O(entries).
+			if (now - this.lastPurgeAt >= PURGE_EXPIRED_INTERVAL_MS) {
+				this.lastPurgeAt = now;
+				this.purgeExpired(now);
+			}
 		}
 		while (
 			this.entries.size > 0 &&
@@ -396,7 +407,7 @@ export class GatewayResponseCache {
 	}
 
 	private purgeExpired(now: number): void {
-		for (const [key, entry] of [...this.entries]) {
+		for (const [key, entry] of this.entries) {
 			if (entry.expiresAt <= now) this.deleteKey(key);
 		}
 	}
@@ -421,6 +432,7 @@ interface SqliteCacheRow {
 	created_at: number;
 	expires_at: number;
 	bytes: number;
+	last_accessed_at: number;
 }
 
 /**
@@ -457,13 +469,32 @@ export class SqliteResponseCacheStore implements ResponseCacheBackingStore {
 			CREATE INDEX IF NOT EXISTS ai_response_cache_lru_idx ON ai_response_cache (last_accessed_at);
 			CREATE INDEX IF NOT EXISTS ai_response_cache_alias_idx ON ai_response_cache (org_id, alias_id);
 			CREATE INDEX IF NOT EXISTS ai_response_cache_expires_idx ON ai_response_cache (expires_at);
+			CREATE TABLE IF NOT EXISTS ai_response_cache_totals (
+				id INTEGER PRIMARY KEY CHECK (id = 1),
+				total_bytes INTEGER NOT NULL
+			);
+			CREATE TRIGGER IF NOT EXISTS ai_response_cache_total_insert AFTER INSERT ON ai_response_cache BEGIN
+				UPDATE ai_response_cache_totals SET total_bytes = total_bytes + NEW.bytes WHERE id = 1;
+			END;
+			CREATE TRIGGER IF NOT EXISTS ai_response_cache_total_update AFTER UPDATE OF bytes ON ai_response_cache BEGIN
+				UPDATE ai_response_cache_totals SET total_bytes = total_bytes - OLD.bytes + NEW.bytes WHERE id = 1;
+			END;
+			CREATE TRIGGER IF NOT EXISTS ai_response_cache_total_delete AFTER DELETE ON ai_response_cache BEGIN
+				UPDATE ai_response_cache_totals SET total_bytes = total_bytes - OLD.bytes WHERE id = 1;
+			END;
 		`);
+		// Re-derive the running total once per open. The triggers keep it exact for writes made
+		// through this schema; this also corrects drift if an older process wrote without them.
+		this.db.run(
+			`INSERT OR REPLACE INTO ai_response_cache_totals (id, total_bytes)
+			 VALUES (1, (SELECT COALESCE(SUM(bytes), 0) FROM ai_response_cache))`,
+		);
 	}
 
 	get(orgId: string, hash: string, now: number): CachedResponseEntry | null {
 		const row = this.db
 			.query<SqliteCacheRow, [string, string]>(
-				`SELECT org_id, hash, alias_id, status, content_type, body, route_name, provider, created_at, expires_at, bytes
+				`SELECT org_id, hash, alias_id, status, content_type, body, route_name, provider, created_at, expires_at, bytes, last_accessed_at
 				 FROM ai_response_cache WHERE org_id = ? AND hash = ?`,
 			)
 			.get(orgId, hash);
@@ -472,7 +503,10 @@ export class SqliteResponseCacheStore implements ResponseCacheBackingStore {
 			this.db.run('DELETE FROM ai_response_cache WHERE org_id = ? AND hash = ?', [orgId, hash]);
 			return null;
 		}
-		this.db.run('UPDATE ai_response_cache SET last_accessed_at = ? WHERE org_id = ? AND hash = ?', [now, orgId, hash]);
+		// LRU recency only needs minute granularity; touching on every hit made each hit a write.
+		if (now - row.last_accessed_at >= LRU_TOUCH_INTERVAL_MS) {
+			this.db.run('UPDATE ai_response_cache SET last_accessed_at = ? WHERE org_id = ? AND hash = ?', [now, orgId, hash]);
+		}
 		return {
 			orgId: row.org_id,
 			aliasId: row.alias_id,
@@ -523,8 +557,7 @@ export class SqliteResponseCacheStore implements ResponseCacheBackingStore {
 			);
 
 			this.db.run('DELETE FROM ai_response_cache WHERE expires_at <= ?', [entry.createdAt]);
-			let total =
-				this.db.query<{ total: number | null }, []>('SELECT SUM(bytes) AS total FROM ai_response_cache').get()?.total ?? 0;
+			let total = this.readTotalBytes();
 			while (total > this.maxBytes) {
 				const victims = this.db
 					.query<{ org_id: string; hash: string; bytes: number }, []>(
@@ -539,6 +572,15 @@ export class SqliteResponseCacheStore implements ResponseCacheBackingStore {
 				}
 			}
 		})();
+	}
+
+	/** Maintained by triggers, so this is one row read instead of a full-table SUM per write. */
+	private readTotalBytes(): number {
+		return (
+			this.db
+				.query<{ total_bytes: number }, []>('SELECT total_bytes FROM ai_response_cache_totals WHERE id = 1')
+				.get()?.total_bytes ?? 0
+		);
 	}
 
 	deleteByAlias(orgId: string, aliasId: string): void {
