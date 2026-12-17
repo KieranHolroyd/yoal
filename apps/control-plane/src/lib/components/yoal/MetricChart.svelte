@@ -59,14 +59,16 @@
 		bucket: number;
 	}
 
-	const dataTop = $derived(
-		Math.max(
-			0,
-			...series.flatMap((item) =>
-				item.values.filter((value): value is number => value !== null && Number.isFinite(value))
-			)
-		)
-	);
+	// A plain loop: no flattened copy of every sample and no spread of the whole window into Math.max.
+	const dataTop = $derived.by(() => {
+		let top = 0;
+		for (const item of series) {
+			for (const value of item.values) {
+				if (value !== null && Number.isFinite(value) && value > top) top = value;
+			}
+		}
+		return top;
+	});
 	// Scale to the data so small values stay readable; the reference line is drawn only when it
 	// falls inside that scale (i.e. when the data gets close to the limit).
 	const top = $derived(max ?? (dataTop > 0 ? dataTop * 1.1 : 1));
