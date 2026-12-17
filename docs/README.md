@@ -79,6 +79,7 @@ or a listed file is gone; D494). Status:
 | [HA-FAST.md](./HA-FAST.md) | shipped | Faster failover, setup, standby takeover and runtime cost. |
 | [HA-CONTROL-STANDBY.md](./HA-CONTROL-STANDBY.md) | current | Operator runbook for the control-plane standby. |
 | [HA-DB-FAILOVER.md](./HA-DB-FAILOVER.md) | shipped | Automatic database failover (W11), off by default. |
+| [HA-REMOVAL.md](./HA-REMOVAL.md) | historical | Parked plan to remove HA; HA mode (D519) was chosen instead. |
 
 ## Identity, access and organisations
 
