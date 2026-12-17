@@ -33,8 +33,6 @@ const MAX_URL_CHARS = 2_048;
 /** The agent's sink refuses a body over 256 KiB; the envelope is a few hundred bytes at most. */
 const MAX_BODY_BYTES = 256 * 1024;
 
-const ENCODER = new TextEncoder();
-
 export default {
 	/**
 	 * Handle one producer invocation's tail events.
@@ -221,7 +219,30 @@ function clipText(value, limit) {
 	return value.length > limit ? value.slice(0, limit) : value;
 }
 
-/** UTF-8 byte length, which is what the sink's 256 KiB cap measures. */
+/**
+ * UTF-8 byte length, which is what the sink's 256 KiB cap measures. Counted without encoding, so
+ * each event is not copied just to be measured. Lone surrogates count as U+FFFD (3 bytes), as
+ * TextEncoder writes them.
+ */
 function byteLength(value) {
-	return ENCODER.encode(value).byteLength;
+	let bytes = 0;
+	for (let index = 0; index < value.length; index += 1) {
+		const code = value.charCodeAt(index);
+		if (code < 0x80) {
+			bytes += 1;
+		} else if (code < 0x800) {
+			bytes += 2;
+		} else if (code >= 0xd800 && code <= 0xdbff && index + 1 < value.length) {
+			const next = value.charCodeAt(index + 1);
+			if (next >= 0xdc00 && next <= 0xdfff) {
+				bytes += 4;
+				index += 1;
+			} else {
+				bytes += 3;
+			}
+		} else {
+			bytes += 3;
+		}
+	}
+	return bytes;
 }
