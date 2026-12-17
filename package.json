@@ -2,7 +2,7 @@
   "name": "yoal",
   "private": true,
   "type": "module",
-  "workspaces": ["apps/*", "packages/*", "spikes/*"],
+  "workspaces": ["apps/*", "packages/*"],
   "scripts": {
     "check": "bun run --filter '*' check && bun scripts/lint-iam.ts",
     "check:migrations": "bun scripts/check-migrations.ts && bun packages/db/scripts/check-schema.ts",
