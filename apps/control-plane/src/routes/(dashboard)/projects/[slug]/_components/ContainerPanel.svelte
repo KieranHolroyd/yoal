@@ -64,8 +64,9 @@
 				{ signal, cache: 'no-store' }
 			),
 		enabled: browser,
-		refetchInterval: 3_000,
-		staleTime: 0,
+		// Rates are computed from the node's own sample times, so a slower cadence only coarsens them.
+		refetchInterval: 5_000,
+		staleTime: 2_000,
 		retry: false
 	}));
 
