@@ -848,11 +848,12 @@ export class PoolManager {
 		status.version = pool.release.version;
 		const unit = this.unitFor(pool);
 		const active = unitState.active;
+		// A unit that is not failed now forgets its cached failure log, whatever state it is in.
+		if (!unitState.failed) this.logCache.delete(unit);
 		if (applied.error) return status;
 		if (!active) {
 			status.state = unitState.failed ? 'failed' : 'stopped';
 			status.error = status.state === 'failed' ? await this.lastLog(unit, unitState.restarts) : null;
-			if (status.state !== 'failed') this.logCache.delete(unit);
 			return status;
 		}
 		if (pool.role === 'witness') {
