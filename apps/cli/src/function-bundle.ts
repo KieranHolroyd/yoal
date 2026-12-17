@@ -518,15 +518,25 @@ async function copyAssets(
 		return made;
 	};
 	let nextCopy = 0;
-	await Promise.all(
+	let failed = false;
+	// allSettled, and a stop flag: no worker may still be writing when the caller cleans up the
+	// temp dir after a failure.
+	const results = await Promise.allSettled(
 		Array.from({ length: Math.min(ASSET_COPY_CONCURRENCY, copies.length) }, async () => {
-			while (nextCopy < copies.length) {
-				const copy = copies[nextCopy++]!;
-				await ensureDir(dirname(copy.target));
-				await copyFile(copy.from, copy.target);
+			try {
+				while (!failed && nextCopy < copies.length) {
+					const copy = copies[nextCopy++]!;
+					await ensureDir(dirname(copy.target));
+					await copyFile(copy.from, copy.target);
+				}
+			} catch (error) {
+				failed = true;
+				throw error;
 			}
 		}),
 	);
+	const rejected = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+	if (rejected) throw rejected.reason;
 	return { files, bytes, warnings };
 }
 
