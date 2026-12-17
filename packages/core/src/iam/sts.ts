@@ -36,8 +36,11 @@ const DEFAULT_TTL_SECONDS = 15 * 60;
 const MAX_TTL_SECONDS = 60 * 60;
 const SKEW_SECONDS = 60;
 const JWKS_TIMEOUT_MS = 10_000;
-/** How long an issuer's fetched key set is trusted before a refetch (a kid miss refetches sooner). */
-const JWKS_TTL_MS = 5 * 60_000;
+/**
+ * How long an issuer's fetched key set is trusted before a refetch (a kid miss refetches sooner).
+ * A key the issuer withdraws stays accepted for at most this long (O036).
+ */
+const JWKS_TTL_MS = 60_000;
 /** Issuers come from configured trusts, but the cache is still bounded. */
 const JWKS_CACHE_MAX = 64;
 
