@@ -200,14 +200,14 @@ pub fn plan(
 
     // 1. Demote the coldest files while the fast tier is above the high watermark.
     if fill > cfg.fast_high_watermark {
-        let mut cold: Vec<&FileInfo> = fast_files.iter().filter(|f| eligible(f)).collect();
-        cold.sort_by(|a, b| {
-            heat.score(&a.rel, now, half_life)
-                .partial_cmp(&heat.score(&b.rel, now, half_life))
-                .unwrap()
-                .then(a.mtime.cmp(&b.mtime))
-        });
-        for f in cold {
+        // Score each candidate once; a comparator would decay it on every comparison.
+        let mut cold: Vec<(f64, &FileInfo)> = fast_files
+            .iter()
+            .filter(|f| eligible(f))
+            .map(|f| (heat.score(&f.rel, now, half_life), f))
+            .collect();
+        cold.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.mtime.cmp(&b.1.mtime)));
+        for (_, f) in cold {
             if fill <= cfg.fast_low_watermark {
                 break;
             }
