@@ -17,7 +17,7 @@
 	import NotificationRow from './NotificationRow.svelte';
 	import { ago, dayLabel } from './format.js';
 	import { markAllRead } from './mark-all-read.js';
-		import { inbox, type InboxTab } from './store.svelte.js';
+	import { inbox, type InboxTab } from './store.svelte.js';
 
 	/**
 	 * The notification centre (docs/NOTIFICATIONS.md §8): one panel for everything the dashboard
