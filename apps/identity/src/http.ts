@@ -309,6 +309,7 @@ export function jsonResponse(value: unknown, status = 200, headers: Record<strin
 
 const attempts = new Map<string, number[]>();
 const MAX_TRACKED_KEYS = 10_000;
+let nextSweepAt = 0;
 
 /** A rolling-window limit for hosted forms and passkey endpoints, keyed by address and client. */
 export function allowAttempt(key: string, limit = 10, windowMs = 60_000): boolean {
@@ -321,7 +322,10 @@ export function allowAttempt(key: string, limit = 10, windowMs = 60_000): boolea
 	recent.push(now);
 	attempts.delete(key);
 	attempts.set(key, recent);
-	if (attempts.size > MAX_TRACKED_KEYS) {
+	// Expired keys only matter for memory (they are filtered on access), so sweep at most once per
+	// window; a flood of distinct live keys would otherwise rescan the whole map on every call.
+	if (attempts.size > MAX_TRACKED_KEYS && now >= nextSweepAt) {
+		nextSweepAt = now + windowMs;
 		for (const [entry, times] of attempts)
 			if (times.every((at) => now - at >= windowMs)) attempts.delete(entry);
 	}
@@ -331,4 +335,5 @@ export function allowAttempt(key: string, limit = 10, windowMs = 60_000): boolea
 /** Tests and long-lived processes can clear the in-memory limiter. */
 export function resetAttempts(): void {
 	attempts.clear();
+	nextSweepAt = 0;
 }
