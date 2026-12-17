@@ -2498,7 +2498,15 @@ export class AiGatewayApp {
 	> {
 		const now = Date.now();
 		const ready = route.copies
-			.filter((c) => c.status === 'ready' && (this.ejectedUntil.get(c.copyId) ?? 0) <= now)
+			.filter((c) => {
+				if (c.status !== 'ready') return false;
+				const until = this.ejectedUntil.get(c.copyId);
+				if (until === undefined) return true;
+				// Drop the ejection once its deadline has passed so the map does not grow per copy id.
+				if (until > now) return false;
+				this.ejectedUntil.delete(c.copyId);
+				return true;
+			})
 			.sort((a, b) => (this.copyInFlight.get(a.copyId) ?? 0) - (this.copyInFlight.get(b.copyId) ?? 0));
 		if (ready.length > 0) return { ok: true, copy: ready[0]! };
 
