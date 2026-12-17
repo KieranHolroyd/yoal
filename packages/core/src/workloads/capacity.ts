@@ -53,7 +53,8 @@ export function capacityInternal(ctx: CoreContext): NodeCapacityView[] {
 					typeof total === 'number' && Number.isFinite(total) ? Math.max(0, Math.floor(total)) : null,
 				reservedDiskBytes: reservedDisk.get(node.id) ?? 0,
 				reservedCpuMillis: reservedCpu.get(node.id) ?? 0,
-				cpuBudgetMillis: ctx.nodes.view(node).cpuBudgetMillis ?? null,
+				// The certificate is not needed for the CPU budget, so skip its per-node lookup (O204).
+				cpuBudgetMillis: ctx.nodes.view(node, null).cpuBudgetMillis ?? null,
 			};
 		});
 }
