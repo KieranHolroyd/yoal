@@ -121,7 +121,7 @@ export class CertificateService {
 	/** The one fingerprint every ingress should report; null when nothing is distributed. */
 	fingerprint(): string | null {
 		if (!this.enabled()) return null;
-		return certificateFleetFingerprint(this.liveRows().map((row) => ({ host: row.host, fingerprint: row.fingerprint })));
+		return certificateFleetFingerprint(this.fingerprintRows());
 	}
 
 	/**
@@ -547,6 +547,18 @@ export class CertificateService {
 	}
 
 	// ------------------------------------------------------------------ internals
+
+	/**
+	 * The host and fingerprint of each live certificate, without the PEM. The fingerprint runs on every
+	 * ingress desired-state build, so it must not read certificate bodies it never uses.
+	 */
+	private fingerprintRows(): Array<{ host: string; fingerprint: string }> {
+		return this.ctx.db
+			.select({ host: ingressCertificates.host, fingerprint: ingressCertificates.fingerprint })
+			.from(ingressCertificates)
+			.where(isNull(ingressCertificates.revokedAt))
+			.all();
+	}
 
 	/**
 	 * Every read path except `distribute` uses this projection: `key_sealed` is not selected at all,
