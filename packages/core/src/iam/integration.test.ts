@@ -418,6 +418,34 @@ describe('access request expiry on read', () => {
 	});
 });
 
+describe('usage rollup', () => {
+	test('audit rows roll up to one count and newest use per principal and permission', () => {
+		const org = 'org_usage';
+		const insert = (id: string, actorId: string, action: string, createdAt: number, actorType = 'user') =>
+			opened.sqlite.run(
+				`INSERT INTO audit_log (id, org_id, actor_type, actor_id, action, resource, result, created_at)
+				 VALUES (?, ?, ?, ?, ?, 'deployment', 'ok', ?)`,
+				[id, org, actorType, actorId, action, createdAt],
+			);
+		insert('aud_1', 'user_usage', 'deployment.create', now - 3_000);
+		insert('aud_2', 'user_usage', 'deployment.create', now - 1_000);
+		insert('aud_3', 'user_other', 'deployment.create', now - 2_000);
+		insert('aud_4', 'user_usage', 'no.such.action', now - 500);
+
+		core.ctx.governance.rollupUsage();
+		const rows = opened.sqlite
+			.query<{ principal_id: string; permission: string; count_30d: number; last_used_at: number }, []>(
+				`SELECT principal_id, permission, count_30d, last_used_at FROM iam_permission_usage
+				 WHERE org_id = 'org_usage' ORDER BY principal_id`,
+			)
+			.all();
+		expect(rows).toEqual([
+			{ principal_id: 'user_other', permission: 'deployment:create', count_30d: 1, last_used_at: now - 2_000 },
+			{ principal_id: 'user_usage', permission: 'deployment:create', count_30d: 2, last_used_at: now - 1_000 },
+		]);
+	});
+});
+
 describe('guardrail template', () => {
 	test('a robots template denies a secret permission to a service account while the owner keeps it', () => {
 		const org = 'org_guardrail';

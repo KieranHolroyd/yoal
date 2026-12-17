@@ -438,12 +438,13 @@ interface PermissionUsageRow {
   count_30d: number;
 }
 
-interface AuditUsageRow {
+interface AuditUsageGroupRow {
   org_id: string;
   actor_type: string;
   actor_id: string | null;
   action: string;
-  created_at: number;
+  n: number;
+  last_at: number;
 }
 
 interface BindingSnapshotRow {
@@ -959,11 +960,16 @@ export class GovernanceService {
 	rollupUsage(): UsageRollupResult {
 		const to = this.ctx.now();
 		const from = to - USAGE_WINDOW_MS;
+		// Grouped in SQL: one row per (org, actor, action) with its count and newest time, instead of
+		// every audit row in the window. Several actions can map to one permission, so the counts
+		// and maxima are folded per permission below, which gives the same totals.
 		const auditRows = this.#sqlite
-			.query<AuditUsageRow, [number, number]>(
-				`SELECT org_id, actor_type, actor_id, action, created_at
+			.query<AuditUsageGroupRow, [number, number]>(
+				`SELECT org_id, actor_type, actor_id, action,
+					COUNT(*) AS n, MAX(created_at) AS last_at
 				FROM audit_log
-				WHERE org_id IS NOT NULL AND created_at >= ? AND created_at <= ?`,
+				WHERE org_id IS NOT NULL AND created_at >= ? AND created_at <= ?
+				GROUP BY org_id, actor_type, actor_id, action`,
 			)
 			.all(from, to);
 
@@ -996,16 +1002,16 @@ export class GovernanceService {
 			const key = `${row.org_id}\u0000${principalType}\u0000${row.actor_id}\u0000${permission}`;
 			const entry = aggregate.get(key);
 			if (entry) {
-				entry.count += 1;
-				entry.lastUsedAt = Math.max(entry.lastUsedAt, row.created_at);
+				entry.count += row.n;
+				entry.lastUsedAt = Math.max(entry.lastUsedAt, row.last_at);
 			} else {
 				aggregate.set(key, {
 					orgId: row.org_id,
 					principalType,
 					principalId: row.actor_id,
 					permission,
-					lastUsedAt: row.created_at,
-					count: 1,
+					lastUsedAt: row.last_at,
+					count: row.n,
 				});
 			}
 		}
