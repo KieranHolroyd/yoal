@@ -111,6 +111,7 @@ const UNSUPPORTED_BINDINGS = [
 ] as const;
 
 const ASSET_EXCLUDES = new Set(['.git', 'node_modules', '.DS_Store']);
+const ASSET_COPY_CONCURRENCY = 8;
 
 /**
  * Bundle the Worker with Yoal's pinned bundler and assemble a deployable directory with a
@@ -460,6 +461,8 @@ async function copyAssets(
 	const warnings: string[] = [];
 	let files = 0;
 	let bytes = 0;
+	// Copies run after the walk has validated every file, with a bounded pool; each directory is created once.
+	const copies: Array<{ from: string; target: string }> = [];
 
 	const walk = async (dir: string, relativeDir: string): Promise<void> => {
 		const entries = await readdir(dir, { withFileTypes: true });
@@ -495,8 +498,7 @@ async function copyAssets(
 					`Too many asset files in "${label}"; the limit is ${CLI_LIMITS.files.toLocaleString('en-US')}.`,
 				);
 			const target = join(destination, ...relativePath.split('/'));
-			await mkdir(dirname(target), { recursive: true });
-			await copyFile(join(dir, entry.name), target);
+			copies.push({ from: join(dir, entry.name), target });
 		}
 	};
 
@@ -505,6 +507,26 @@ async function copyAssets(
 		throw new CliError(`assets.directory "${label}" is empty; there is nothing to upload.`, {
 			code: 'wrangler_config',
 		});
+
+	const madeDirs = new Map<string, Promise<unknown>>();
+	const ensureDir = (dirPath: string): Promise<unknown> => {
+		let made = madeDirs.get(dirPath);
+		if (!made) {
+			made = mkdir(dirPath, { recursive: true });
+			madeDirs.set(dirPath, made);
+		}
+		return made;
+	};
+	let nextCopy = 0;
+	await Promise.all(
+		Array.from({ length: Math.min(ASSET_COPY_CONCURRENCY, copies.length) }, async () => {
+			while (nextCopy < copies.length) {
+				const copy = copies[nextCopy++]!;
+				await ensureDir(dirname(copy.target));
+				await copyFile(copy.from, copy.target);
+			}
+		}),
+	);
 	return { files, bytes, warnings };
 }
 
