@@ -142,3 +142,34 @@ describe('disk work as activities (D315)', () => {
 		expect(row).toMatchObject({ status: 'failed', error: 'mount: wrong fs type' });
 	});
 });
+
+describe('heartbeat inventory writes (O024)', () => {
+	test('an unchanged inventory rewrites nothing; free bytes alone refresh about once a minute', () => {
+		const node = core.nodes.join({ token: core.nodes.createJoinToken(owner, 'store-3').token, name: 'store-3' });
+		opened.sqlite.run('UPDATE nodes SET capabilities_json = ? WHERE id = ?', [JSON.stringify([DISK_MOUNT_CAPABILITY]), node.nodeId]);
+		core.disks.applyInventory(node.nodeId, inventory(false));
+		const disk = core.disks.add(owner, { node: node.nodeId, candidate: `uuid:${UUID}`, name: 'data' });
+		core.disks.applyMountReport(node.nodeId, [{ id: disk.id, mounted: true, error: null }], []);
+		core.disks.applyInventory(node.nodeId, inventory(true));
+		const stamp = () =>
+			opened.sqlite
+				.query<{ free_bytes: number; stats_at: number; updated_at: number }, [string]>(
+					'SELECT free_bytes, stats_at, updated_at FROM node_volumes WHERE id = ?',
+				)
+				.get(disk.id)!;
+		const first = stamp();
+
+		clock += 5_000;
+		core.disks.applyInventory(node.nodeId, inventory(true));
+		expect(stamp()).toEqual(first);
+
+		// Free bytes moved, but the stats stamp is recent: the row is left for the once-a-minute refresh.
+		const moved = { ...inventory(true), mounts: inventory(true).mounts.map((mount) => ({ ...mount, freeBytes: 300_000_000_000 })) };
+		core.disks.applyInventory(node.nodeId, moved);
+		expect(stamp()).toEqual(first);
+
+		clock += 60_000;
+		core.disks.applyInventory(node.nodeId, moved);
+		expect(stamp()).toMatchObject({ free_bytes: 300_000_000_000, stats_at: clock, updated_at: clock });
+	});
+});

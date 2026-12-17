@@ -71,6 +71,8 @@ export type DiskRow = typeof disks.$inferSelect;
 type NodeRow = typeof nodes.$inferSelect;
 
 const MB = 1024 * 1024;
+/** How often an idle ready disk rewrites its free bytes and stats stamp (O024). */
+const DISK_STATS_REFRESH_MS = 60_000;
 const ONBOARDING_KEY = 'storage.onboarding';
 const SHARE_MOUNT_ROOT = '/mnt/yoal-shares';
 
@@ -756,7 +758,10 @@ export class DiskService {
 		const bySource = new Map(inventory.mounts.map((mount) => [mount.sourceKey, mount]));
 		const byPath = new Map(inventory.mounts.map((mount) => [mount.mountPath, mount]));
 		this.ctx.db.transaction(() => {
-			this.ctx.db.update(nodes).set({ diskInventoryJson: JSON.stringify(inventory), updatedAt: now }).where(eq(nodes.id, nodeId)).run();
+			// The heartbeat re-sends the same inventory most beats: rewrite the stored JSON only on a change.
+			const inventoryJson = JSON.stringify(inventory);
+			if (node.diskInventoryJson !== inventoryJson)
+				this.ctx.db.update(nodes).set({ diskInventoryJson: inventoryJson, updatedAt: now }).where(eq(nodes.id, nodeId)).run();
 			for (const row of this.rowsForNode(nodeId)) {
 				if (row.status === 'removing') continue;
 				let mount = bySource.get(row.sourceKey);
@@ -780,6 +785,18 @@ export class DiskService {
 				}
 				if (row.status === 'pending' || row.status === 'failed')
 					this.#finish(`add:${row.id}`, { status: 'succeeded', message: `${row.name} is mounted at ${row.mountPath}.` });
+				const tier = row.tierSet ? row.tier : deriveTier(mount, inventory.devices);
+				// Anything but free bytes changing is written at once. Free bytes alone and the stats
+				// stamp are refreshed about once a minute, so an idle disk is not rewritten every beat.
+				const changed =
+					row.status !== 'ready' ||
+					row.message !== null ||
+					row.sourceKey !== mount.sourceKey ||
+					row.sizeBytes !== mount.sizeBytes ||
+					row.fsType !== mount.fsType ||
+					row.tier !== tier;
+				const statsDue = row.statsAt === null || now - row.statsAt >= DISK_STATS_REFRESH_MS;
+				if (!changed && !statsDue) continue;
 				this.ctx.db
 					.update(disks)
 					.set({
@@ -789,7 +806,7 @@ export class DiskService {
 						sizeBytes: mount.sizeBytes,
 						freeBytes: mount.freeBytes,
 						fsType: mount.fsType,
-						...(row.tierSet ? {} : { tier: deriveTier(mount, inventory.devices) }),
+						...(row.tierSet ? {} : { tier }),
 						statsAt: now,
 						updatedAt: now,
 					})
