@@ -1336,75 +1336,92 @@ export class StorageService {
 
 	/** Live instances placed on a node, as container workloads with the object-storage profile. */
 	desiredForNode(nodeId: string): WorkloadDesired[] {
-		return this.ctx.db
-			.select()
-			.from(storageInstances)
-			.where(and(eq(storageInstances.nodeId, nodeId), isNull(storageInstances.deletedAt)))
-			.all()
-			.map((row) => {
-				const buckets = this.ctx.db.select().from(storageBuckets).where(eq(storageBuckets.storageId, row.id)).all();
-				// Event notifications (D122): the instance gets the `yoal` webhook target only while a
-				// rule watches one of its buckets, so instances without rules never restart for it.
-				const watched = this.ctx.events.watchedBuckets(row.id);
-				const notifyEnv = watched.size > 0 ? rustfsNotifyEnv(this.ctx.events.storageNotifyEndpoint(row.id)) : {};
-				const stsEnv = rustfsStsEnv(this.ctx.config);
-				const attachments = this.liveAttachmentsOf(row.id);
-				const keys = this.desiredKeysOf(row.id, attachments);
-				const users = new Map<string, StorageGrant[]>();
-				for (const item of attachments) users.set(item.accessKeyId, parseGrants(item.grantsJson));
-				for (const key of keys) users.set(key.accessKeyId, parseGrants(key.grantsJson));
-				// Replication links (§12): the peer side gets each link's scoped key.
-				for (const user of this.ctx.storageReplication.peerUsersFor(row.id)) users.set(user.accessKeyId, user.grants);
-				const isolated = featureEnabled(this.ctx.config, 'ORG_NETWORKS');
-				return {
-					id: row.id,
-					projectId: row.id,
-					projectSlug: row.name,
-					deploymentId: row.id,
-					...(isolated ? { orgId: row.orgId, networkName: orgNetworkName(row.orgId) } : {}),
-					runtime: 'container' as const,
-					// Desired, not observed: an instance on this list must run (see DatabaseService).
-					status: 'running' as const,
-					release: null,
-					image: storageImage(row.engine, row.version),
-					...(row.diskId ? { volumeId: row.diskId } : {}),
-					upstream: `127.0.0.1:${row.hostPort}`,
-					memoryMb: row.memoryMb,
-					cpus: row.cpus,
-					port: row.hostPort,
-					healthPath: '/health',
-					socketActivation: false,
-					activationVersion: storageActivationVersion(row, notifyEnv, stsEnv),
-					env: { ...RUSTFS_ENV, ...stsEnv, ...notifyEnv },
-					secrets: [],
-					dataSizeMb: null,
-					objectStorage: {
-						engine: row.engine,
-						version: row.version,
-							buckets: buckets
-							.filter((bucket) => !bucket.deleteRequestedAt)
-							.map((bucket) => ({
-								name: bucket.name,
-								access: bucket.access,
-								versioning: bucket.versioning,
-								lifecycle: parseJson<BucketLifecycleRule[]>(bucket.lifecycleJson, []),
-								cors: parseJson<BucketCorsRule[]>(bucket.corsJson, []),
-								quotaBytes: bucket.quotaBytes,
-								objectLock: parseObjectLock(bucket.objectLockJson),
-								configVersion: bucket.configVersion,
-								notifications: watched.has(bucket.name),
-							})),
-						users: [...users.entries()]
-							.map(([accessKeyId, grants]) => ({ accessKeyId, grants }))
-							.sort((a, b) => a.accessKeyId.localeCompare(b.accessKeyId)),
-						deleteBuckets: buckets
-							.filter((bucket) => bucket.deleteRequestedAt && (!bucket.deleteBlocked || bucket.deleteForce))
-							.map((bucket) => ({ name: bucket.name, force: bucket.deleteForce })),
-						keysVersion: keysVersion(row, attachments, keys, this.ctx.storageReplication.keysFingerprint(row.id)),
-						replication: this.ctx.storageReplication.linksFor(row.id),
-					},
-				};
-			});
+		// One scan of the node's instances, buckets and event rules, and one link list, for the whole build.
+		return this.ctx.storageReplication.withLinkScope(() => {
+			const instances = this.ctx.db
+				.select()
+				.from(storageInstances)
+				.where(and(eq(storageInstances.nodeId, nodeId), isNull(storageInstances.deletedAt)))
+				.all();
+			const bucketsByStorage = new Map<string, StorageBucketRow[]>();
+			if (instances.length > 0) {
+				for (const bucket of this.ctx.db
+					.select()
+					.from(storageBuckets)
+					.where(inArray(storageBuckets.storageId, instances.map((row) => row.id)))
+					.all()) {
+					const list = bucketsByStorage.get(bucket.storageId);
+					if (list) list.push(bucket);
+					else bucketsByStorage.set(bucket.storageId, [bucket]);
+				}
+			}
+			const storageRules = this.ctx.events.storageRuleBuckets();
+			return instances
+				.map((row) => {
+					const buckets = bucketsByStorage.get(row.id) ?? [];
+					// Event notifications (D122): the instance gets the `yoal` webhook target only while a
+					// rule watches one of its buckets, so instances without rules never restart for it.
+					const watched = this.ctx.events.watchedBuckets(row.id, storageRules);
+					const notifyEnv = watched.size > 0 ? rustfsNotifyEnv(this.ctx.events.storageNotifyEndpoint(row.id)) : {};
+					const stsEnv = rustfsStsEnv(this.ctx.config);
+					const attachments = this.liveAttachmentsOf(row.id);
+					const keys = this.desiredKeysOf(row.id, attachments);
+					const users = new Map<string, StorageGrant[]>();
+					for (const item of attachments) users.set(item.accessKeyId, parseGrants(item.grantsJson));
+					for (const key of keys) users.set(key.accessKeyId, parseGrants(key.grantsJson));
+					// Replication links (§12): the peer side gets each link's scoped key.
+					for (const user of this.ctx.storageReplication.peerUsersFor(row.id)) users.set(user.accessKeyId, user.grants);
+					const isolated = featureEnabled(this.ctx.config, 'ORG_NETWORKS');
+					return {
+						id: row.id,
+						projectId: row.id,
+						projectSlug: row.name,
+						deploymentId: row.id,
+						...(isolated ? { orgId: row.orgId, networkName: orgNetworkName(row.orgId) } : {}),
+						runtime: 'container' as const,
+						// Desired, not observed: an instance on this list must run (see DatabaseService).
+						status: 'running' as const,
+						release: null,
+						image: storageImage(row.engine, row.version),
+						...(row.diskId ? { volumeId: row.diskId } : {}),
+						upstream: `127.0.0.1:${row.hostPort}`,
+						memoryMb: row.memoryMb,
+						cpus: row.cpus,
+						port: row.hostPort,
+						healthPath: '/health',
+						socketActivation: false,
+						activationVersion: storageActivationVersion(row, notifyEnv, stsEnv),
+						env: { ...RUSTFS_ENV, ...stsEnv, ...notifyEnv },
+						secrets: [],
+						dataSizeMb: null,
+						objectStorage: {
+							engine: row.engine,
+							version: row.version,
+								buckets: buckets
+								.filter((bucket) => !bucket.deleteRequestedAt)
+								.map((bucket) => ({
+									name: bucket.name,
+									access: bucket.access,
+									versioning: bucket.versioning,
+									lifecycle: parseJson<BucketLifecycleRule[]>(bucket.lifecycleJson, []),
+									cors: parseJson<BucketCorsRule[]>(bucket.corsJson, []),
+									quotaBytes: bucket.quotaBytes,
+									objectLock: parseObjectLock(bucket.objectLockJson),
+									configVersion: bucket.configVersion,
+									notifications: watched.has(bucket.name),
+								})),
+							users: [...users.entries()]
+								.map(([accessKeyId, grants]) => ({ accessKeyId, grants }))
+								.sort((a, b) => a.accessKeyId.localeCompare(b.accessKeyId)),
+							deleteBuckets: buckets
+								.filter((bucket) => bucket.deleteRequestedAt && (!bucket.deleteBlocked || bucket.deleteForce))
+								.map((bucket) => ({ name: bucket.name, force: bucket.deleteForce })),
+							keysVersion: keysVersion(row, attachments, keys, this.ctx.storageReplication.keysFingerprint(row.id)),
+							replication: this.ctx.storageReplication.linksFor(row.id),
+						},
+					};
+				});
+		});
 	}
 
 	/**
