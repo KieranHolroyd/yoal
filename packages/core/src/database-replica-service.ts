@@ -60,6 +60,8 @@ import {
 import { featureEnabled } from './config.ts';
 import type { CoreContext } from './context.ts';
 import type { DatabaseRow } from './databases.ts';
+
+type NodeSummary = Pick<typeof nodes.$inferSelect, 'id' | 'name' | 'zone' | 'privateAddress'>;
 import { ConflictError, CoreError, NotFoundError, ValidationError } from './errors.ts';
 import type {
 	FailoverDatabaseHandler,
@@ -1898,11 +1900,18 @@ export class DatabaseReplicaService {
 		);
 	}
 
-	private nodesById(): Map<string, typeof nodes.$inferSelect> {
-		return new Map(this.ctx.db.select().from(nodes).all().map((node) => [node.id, node]));
+	/** Only the node columns the replica, failover and workload views read; the JSON blobs stay unloaded. */
+	private nodesById(): Map<string, NodeSummary> {
+		return new Map(
+			this.ctx.db
+				.select({ id: nodes.id, name: nodes.name, zone: nodes.zone, privateAddress: nodes.privateAddress })
+				.from(nodes)
+				.all()
+				.map((node) => [node.id, node]),
+		);
 	}
 
-	private view(row: ReplicaRow, database: DatabaseRow, nodesById: Map<string, typeof nodes.$inferSelect>): DatabaseReplicaView {
+	private view(row: ReplicaRow, database: DatabaseRow, nodesById: Map<string, NodeSummary>): DatabaseReplicaView {
 		const node = nodesById.get(row.nodeId);
 		return {
 			id: row.id,
@@ -1937,7 +1946,7 @@ export class DatabaseReplicaService {
 		};
 	}
 
-	private failoverView(row: FailoverRow, nodesById: Map<string, typeof nodes.$inferSelect>): DatabaseFailoverView {
+	private failoverView(row: FailoverRow, nodesById: Map<string, NodeSummary>): DatabaseFailoverView {
 		return {
 			id: row.id,
 			databaseId: row.databaseId,
