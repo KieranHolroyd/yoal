@@ -39,6 +39,10 @@ MAX_BODY_BYTES = int(os.environ.get("YOAL_MAX_BODY_BYTES", str(25 * 1024 * 1024)
 MODEL = WhisperModel(MODEL_DIR, device="cpu", compute_type=COMPUTE_TYPE, cpu_threads=CPU_THREADS, local_files_only=True)
 
 _lock = threading.Lock()
+# One inference at a time. Each decode already uses CPU_THREADS, so concurrent requests would
+# oversubscribe the cores and slow every request down together; queueing them keeps each fast.
+# Held across the lazy segment iteration, which is where decoding actually runs.
+_infer_lock = threading.Lock()
 _metrics = {"requests_total": 0, "errors_total": 0, "audio_seconds_total": 0.0}
 
 
@@ -140,11 +144,12 @@ class Handler(BaseHTTPRequestHandler):
 
             audio = decode_to_16k_f32(audio_bytes)
             task = "translate" if self.path.endswith("/translations") else "transcribe"
-            segments, info = MODEL.transcribe(audio, task=task, language=language, beam_size=1)
-            seg_list = [
-                {"id": i, "start": round(s.start, 3), "end": round(s.end, 3), "text": s.text.strip()}
-                for i, s in enumerate(segments)
-            ]
+            with _infer_lock:
+                segments, info = MODEL.transcribe(audio, task=task, language=language, beam_size=1)
+                seg_list = [
+                    {"id": i, "start": round(s.start, 3), "end": round(s.end, 3), "text": s.text.strip()}
+                    for i, s in enumerate(segments)
+                ]
             text = " ".join(s["text"] for s in seg_list)
             with _lock:
                 _metrics["audio_seconds_total"] += float(info.duration)

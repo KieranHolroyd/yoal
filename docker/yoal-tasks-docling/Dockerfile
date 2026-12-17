@@ -14,7 +14,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# docling reaches torch through easyocr, and PyPI's linux/amd64 torch wheel pulls the CUDA
+# runtime (several GB of nvidia-* packages) this CPU-only image never uses. Install the CPU build
+# first: the requirements install then sees torch already satisfies its constraints and keeps it.
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch torchvision \
+ && pip install --no-cache-dir -r requirements.txt
 
 COPY server.py .
 
