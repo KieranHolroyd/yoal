@@ -726,6 +726,8 @@ export class PoolManager {
 	private readonly runner: PoolCommandRunner;
 	private readonly log: NonNullable<PoolManagerOptions['log']>;
 	private readonly applied = new Map<string, Applied>();
+	/** Last journal lines per failed unit, keyed by its restart count; only failed units are kept. */
+	private readonly logCache = new Map<string, { restarts: number; text: string }>();
 	private applying: Promise<unknown> = Promise.resolve();
 	private benchBusy = false;
 
@@ -829,29 +831,29 @@ export class PoolManager {
 
 	/** Each pool's daemon, read from systemd and the daemon's control socket. */
 	async status(ids: string[]): Promise<PoolStatus[]> {
-		const out: PoolStatus[] = [];
-		for (const id of ids) {
-			if (!POOL_ID.test(id)) continue;
-			const applied = this.applied.get(id);
-			if (!applied) {
-				out.push(blankStatus(id, 0, 'stopped', 'not applied on this node yet'));
-				continue;
-			}
-			out.push(await this.statusOf(applied));
-		}
-		return out;
+		const jobs = ids.filter((id) => POOL_ID.test(id)).map((id) => ({ id, applied: this.applied.get(id) }));
+		// One `systemctl show` for every pool unit, instead of is-active/is-failed per pool.
+		const units = await this.unitStates(jobs.flatMap((job) => (job.applied ? [this.unitFor(job.applied.pool)] : [])));
+		return Promise.all(
+			jobs.map(({ id, applied }) => {
+				if (!applied) return Promise.resolve(blankStatus(id, 0, 'stopped', 'not applied on this node yet'));
+				return this.statusOf(applied, units.get(this.unitFor(applied.pool)) ?? { active: false, failed: false, restarts: 0 });
+			}),
+		);
 	}
 
-	private async statusOf(applied: Applied): Promise<PoolStatus> {
+	private async statusOf(applied: Applied, unitState: UnitState): Promise<PoolStatus> {
 		const { pool } = applied;
 		const status = blankStatus(pool.id, pool.generation, applied.state, applied.error);
 		status.version = pool.release.version;
 		const unit = this.unitFor(pool);
-		const active = await this.isActive(unit);
+		const active = unitState.active;
+		// A unit that is not failed now forgets its cached failure log, whatever state it is in.
+		if (!unitState.failed) this.logCache.delete(unit);
 		if (applied.error) return status;
 		if (!active) {
-			status.state = (await this.isFailed(unit)) ? 'failed' : 'stopped';
-			status.error = status.state === 'failed' ? await this.lastLog(unit) : null;
+			status.state = unitState.failed ? 'failed' : 'stopped';
+			status.error = status.state === 'failed' ? await this.lastLog(unit, unitState.restarts) : null;
 			return status;
 		}
 		if (pool.role === 'witness') {
@@ -947,17 +949,47 @@ export class PoolManager {
 		return (await this.systemctl(['is-active', '--quiet', unit]).catch(() => ({ code: 1 }))).code === 0;
 	}
 
-	private async isFailed(unit: string): Promise<boolean> {
-		return (await this.systemctl(['is-failed', '--quiet', unit]).catch(() => ({ code: 1 }))).code === 0;
+	/** ActiveState and NRestarts for many units in one `systemctl show` spawn. */
+	private async unitStates(units: string[]): Promise<Map<string, UnitState>> {
+		const out = new Map<string, UnitState>();
+		if (units.length === 0) return out;
+		const result = await this.systemctl(['show', ...units, '--no-pager', '--property=Id', '--property=ActiveState', '--property=NRestarts']).catch(() => null);
+		const blocks = result && result.code === 0 ? result.stdout.trim().split(/\r?\n\r?\n+/).filter((block) => block.trim().length > 0) : [];
+		for (let i = 0; i < blocks.length; i++) {
+			const props = new Map<string, string>();
+			for (const line of blocks[i]!.split(/\r?\n/)) {
+				const eq = line.indexOf('=');
+				if (eq > 0) props.set(line.slice(0, eq), line.slice(eq + 1));
+			}
+			const id = props.get('Id');
+			const key = id && units.includes(id) ? id : units[i];
+			if (!key) continue;
+			const state = props.get('ActiveState') ?? 'inactive';
+			out.set(key, {
+				// Same answer as `is-active --quiet` and `is-failed --quiet`.
+				active: state === 'active' || state === 'reloading' || state === 'refreshing',
+				failed: state === 'failed',
+				restarts: Number(props.get('NRestarts') ?? 0) || 0,
+			});
+		}
+		for (const unit of units) if (!out.has(unit)) out.set(unit, { active: false, failed: false, restarts: 0 });
+		return out;
 	}
 
-	private async lastLog(unit: string): Promise<string> {
+	/** The last journal lines of a failed unit, re-read only when its restart count changes. */
+	private async lastLog(unit: string, restarts: number): Promise<string> {
+		const cached = this.logCache.get(unit);
+		if (cached && cached.restarts === restarts) return cached.text;
 		const result = await this.runner([join(dirname(this.paths.systemctl), 'journalctl'), '-u', unit, '-n', '5', '-o', 'cat', '--no-pager'], {
 			timeoutMs: 10_000,
 		}).catch(() => null);
-		return result?.stdout.trim().slice(-1_000) || `${unit} failed`;
+		const text = result?.stdout.trim().slice(-1_000) || `${unit} failed`;
+		this.logCache.set(unit, { restarts, text });
+		return text;
 	}
 }
+
+type UnitState = { active: boolean; failed: boolean; restarts: number };
 
 // ------------------------------------------------------------------ parsing the daemon
 

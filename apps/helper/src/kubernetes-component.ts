@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { K3S_ENTRYPOINT, KUBERNETES_COMPONENT_ROOT, KUBERNETES_IMAGES, type KubernetesTier } from './kubernetes.ts';
 
@@ -217,7 +217,7 @@ async function ensureAirgap(input: {
 }): Promise<void> {
 	const dir = join(input.root, input.minor, 'images');
 	const target = join(dir, `k3s-airgap-images-${input.arch}.tar.zst`);
-	if (existsSync(target) && sha256File(target) === input.expected) return;
+	if (existsSync(target) && (await sha256File(target)) === input.expected) return;
 	const url = airgapUrl(input.minor, input.arch);
 	input.log(`downloading the k3s ${input.minor} airgap bundle`);
 	const response = await input.fetch(url);
@@ -235,8 +235,11 @@ async function ensureAirgap(input: {
 	}
 }
 
-function sha256File(path: string): string {
-	return createHash('sha256').update(readFileSync(path)).digest('hex');
+/** Streams the file through the hash so a large bundle is never held in memory or blocks the loop. */
+async function sha256File(path: string): Promise<string> {
+	const hash = createHash('sha256');
+	for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+	return hash.digest('hex');
 }
 
 /** Podman flags per tier; the same set the helper renders into a machine's Quadlet unit. */

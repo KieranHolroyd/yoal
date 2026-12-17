@@ -114,6 +114,14 @@ export class WireguardManager {
 
 	/** Generate the key pair on the node, or read the existing private key. Public key only. */
 	async keygen(): Promise<{ publicKey: string }> {
+		const privateKey = await this.ensurePrivateKey();
+		const publicKey = (await this.runWg(['pubkey'], `${privateKey}\n`)).stdout.trim();
+		if (!publicKey) throw new WireguardError('wg pubkey returned no key');
+		return { publicKey };
+	}
+
+	/** The node's private key, generated or migrated on first use. Never spawns `wg pubkey`. */
+	private async ensurePrivateKey(): Promise<string> {
 		await fs.mkdir(this.paths.dir, { recursive: true, mode: 0o700 });
 		let privateKey: string;
 		try {
@@ -141,9 +149,7 @@ export class WireguardManager {
 			await fs.writeFile(this.paths.privateKeyPath, `${privateKey}\n`, { mode: 0o600 });
 			await fs.chmod(this.paths.privateKeyPath, 0o600);
 		}
-		const publicKey = (await this.runWg(['pubkey'], `${privateKey}\n`)).stdout.trim();
-		if (!publicKey) throw new WireguardError('wg pubkey returned no key');
-		return { publicKey };
+		return privateKey;
 	}
 
 	/** Apply interface address, MTU, listen port and every peer. Idempotent. */
@@ -151,8 +157,8 @@ export class WireguardManager {
 		const state = parseWireguardState(raw);
 		if (state.mode === 'external' || !state.address) return { peers: 0 };
 		// A node adopted into the overlay after it joined has no key yet; keygen keeps an existing one.
-		await this.keygen();
-		const privateKey = (await fs.readFile(this.paths.privateKeyPath, 'utf8')).trim();
+		// apply never uses the public key, so it does not spawn `wg pubkey` for it.
+		const privateKey = await this.ensurePrivateKey();
 		if (!privateKey) throw new WireguardError('the WireGuard private key is missing; run keygen first');
 		await fs.mkdir(this.paths.dir, { recursive: true, mode: 0o700 });
 		await fs.writeFile(this.paths.configPath, renderConfig(privateKey, state), { mode: 0o600 });
