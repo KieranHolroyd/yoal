@@ -99,13 +99,28 @@
 		requested = true;
 	}
 
-	// A platform rollback (D450) waits for the control node's agent to pick it up; re-read the page
-	// until the updater reports (its run then shows up as a self-update activity like any update).
+	// A platform rollback (D450) waits for the control node's agent to pick it up. Only its own state
+	// is read every few seconds; the page is re-read once when that state moves on (its run then shows
+	// up as a self-update activity like any update).
+	const rollbackPending = $derived(
+		data.rollback.current?.state === 'requested' || data.rollback.current?.state === 'started'
+	);
+	const rollbackPoll = createQuery(() => ({
+		queryKey: ['platform-rollback-state'] as const,
+		queryFn: ({ signal }) =>
+			fetchJson<{ current: { state: string } | null }>('/settings/updates/rollback', {
+				signal,
+				cache: 'no-store'
+			}),
+		enabled: browser && rollbackPending,
+		refetchInterval: 5_000,
+		staleTime: 0,
+		retry: false
+	}));
 	$effect(() => {
-		const state = data.rollback.current?.state;
-		if (state !== 'requested' && state !== 'started') return;
-		const timer = setInterval(() => void invalidateAll(), 5_000);
-		return () => clearInterval(timer);
+		if (!rollbackPending) return;
+		const polled = rollbackPoll.data?.current?.state;
+		if (polled && polled !== data.rollback.current?.state) void invalidateAll();
 	});
 
 	// The page was opened (or reloaded) while a run was already queued or running.

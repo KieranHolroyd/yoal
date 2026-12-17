@@ -40,7 +40,7 @@
 	const previews = createQuery(() => ({
 		queryKey: previewKeys.list(slug),
 		queryFn: ({ signal }) => listPreviews(slug, signal),
-		refetchInterval: (query) => ((query.state.data ?? []).some((preview) => previewActive(preview.state)) ? 3_000 : 30_000)
+		refetchInterval: (query) => ((query.state.data ?? []).some((preview) => previewActive(preview.state)) ? 10_000 : 30_000)
 	}));
 
 	const STATE: Record<PullRequestPreviewState, { label: string; variant: BadgeVariant }> = {

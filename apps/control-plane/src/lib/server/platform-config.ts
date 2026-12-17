@@ -388,9 +388,25 @@ export type { Replication } from './litestream-health.js';
 let replicationCache: { at: number; value: Replication } | null = null;
 let replicationRun: Promise<Replication | null> | null = null;
 
+/**
+ * The backup units' `systemctl show`, shared by callers that poll (the settings pages re-run their
+ * loads every few seconds) for this long. Callers that pass `force` always spawn.
+ */
+const UNIT_REUSE_MS = 5_000;
+let unitCache: { at: number; key: string; states: Promise<Record<string, UnitState> | null> } | null = null;
+
+async function cachedUnitStates(units: string[], force: boolean): Promise<Record<string, UnitState> | null> {
+	const key = units.join(' ');
+	if (!force && unitCache && unitCache.key === key && Date.now() - unitCache.at < UNIT_REUSE_MS) return unitCache.states;
+	const states = unitStates(units);
+	unitCache = { at: Date.now(), key, states };
+	return states;
+}
+
 /** The next status read asks R2 again instead of using the cached answer. */
 export function clearBackupHealthCache(): void {
 	replicationCache = null;
+	unitCache = null;
 }
 
 /**
@@ -529,11 +545,10 @@ export interface BackupHealth {
 }
 
 export async function backupHealth({ force = false } = {}): Promise<BackupHealth> {
-	const states = await unitStates([
-		'yoal-litestream.service',
-		'yoal-restore-drill.timer',
-		'yoal-restore-drill.service'
-	]);
+	const states = await cachedUnitStates(
+		['yoal-litestream.service', 'yoal-restore-drill.timer', 'yoal-restore-drill.service'],
+		force
+	);
 	const litestream = states?.['yoal-litestream.service'] ?? null;
 	const enabled = litestream ? litestream.enabled === 'enabled' : false;
 	return {

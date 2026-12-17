@@ -1,7 +1,9 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { browser } from '$app/env';
 	import { invalidateAll } from '$app/navigation';
+	import { page } from '$app/state';
 	import type { RelocationView, ScalingView } from '@yoal/contracts';
+	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import ArrowRightLeftIcon from '@lucide/svelte/icons/arrow-right-left';
 	import GaugeIcon from '@lucide/svelte/icons/gauge';
 	import HistoryIcon from '@lucide/svelte/icons/history';
@@ -9,6 +11,7 @@
 	import MinusIcon from '@lucide/svelte/icons/minus';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { runAction } from '#lib/actions.js';
+	import { fetchJson } from '#lib/query.js';
 	import Notice from '#lib/components/yoal/Notice.svelte';
 	import StatusBadge from '#lib/components/yoal/StatusBadge.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -26,14 +29,44 @@
 	 * effect at once; nothing here needs a deploy.
 	 */
 	let {
-		scaling,
+		scaling: fromPage,
 		relocation = null,
 		hasVolumes = false,
 		canManage
 	}: { scaling: ScalingView; relocation?: RelocationView | null; hasVolumes?: boolean; canManage: boolean } = $props();
 
-	let targetNode = $state('');
+	const queryClient = useQueryClient();
+	const scalingKey = $derived(['project-scaling', page.params.slug] as const);
 	const moving = $derived(relocation?.active ?? false);
+	const busyCopies = (view: ScalingView) =>
+		moving ||
+		view.rollout?.status === 'rolling' ||
+		view.copies.some((copy) => copy.status === 'pending' || copy.status === 'starting');
+
+	// Only this tab's data is re-read while it can still change (autoscaling on, copies starting or a
+	// rollout moving), not the whole project page. The page data seeds it and wins after an action.
+	const live = createQuery(() => ({
+		queryKey: scalingKey,
+		queryFn: ({ signal }) =>
+			fetchJson<ScalingView | null>(`/api/v1/projects/${encodeURIComponent(page.params.slug ?? '')}/scaling`, {
+				signal,
+				cache: 'no-store'
+			}),
+		enabled: browser,
+		initialData: fromPage,
+		staleTime: 2_000,
+		retry: false,
+		refetchInterval: (query: { state: { data?: ScalingView | null } }) => {
+			const view = query.state.data;
+			return view && (view.policy.enabled || busyCopies(view)) ? 5_000 : false;
+		}
+	}));
+	const scaling = $derived(live.data ?? fromPage);
+	$effect(() => {
+		queryClient.setQueryData(scalingKey, fromPage);
+	});
+
+	let targetNode = $state('');
 	const singleCopy = $derived(scaling.deployed && scaling.replicas === 1 && scaling.copies.length === 1);
 
 	let wanted = $state(1);
@@ -62,9 +95,15 @@
 	// A minimum of 0 still keeps one copy; idle stop takes it to zero (D474).
 	const floor = $derived(scaling.policy.enabled ? Math.max(1, scaling.policy.min) : 1);
 	const top = $derived(scaling.policy.enabled ? Math.min(ceiling, scaling.policy.max) : ceiling);
-	const unsettled = $derived(
-		moving || scaling.rollout?.status === 'rolling' || scaling.copies.some((copy) => copy.status === 'pending' || copy.status === 'starting')
-	);
+	// A relocation lives in the page data, not the scaling view: while one runs, reload the page so
+	// the panel sees it finish.
+	$effect(() => {
+		if (!moving) return;
+		const timer = setInterval(() => {
+			if (document.visibilityState === 'visible') void invalidateAll();
+		}, 5_000);
+		return () => clearInterval(timer);
+	});
 
 	const MODE: Record<ScalingView['mode'], string> = {
 		spread: 'Each copy runs on its own node, and requests are balanced across the copies that are up.',
@@ -94,13 +133,6 @@
 		metric = value;
 	}
 
-	// Copies starting, or a rollout moving: keep the page current without a manual refresh.
-	onMount(() => {
-		const timer = setInterval(() => {
-			if (document.visibilityState === 'visible' && (unsettled || scaling.policy.enabled)) void invalidateAll();
-		}, 5_000);
-		return () => clearInterval(timer);
-	});
 </script>
 
 <div class="flex flex-col gap-5">

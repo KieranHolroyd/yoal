@@ -26,6 +26,11 @@
 
 	/** The node confirms within one agent loop and heartbeat, usually under 20 s. */
 	const POLL_MS = 2_000;
+	/**
+	 * Once stalled, each tick re-runs the whole studio load (every layout and hook), so it backs
+	 * off. It keeps polling: the account is created as soon as the node comes back.
+	 */
+	const STALLED_POLL_MS = 10_000;
 
 	/**
 	 * Past this the node is not just slow: it may be offline, or the database stopped (tasks only
@@ -37,10 +42,17 @@
 	$effect(() => {
 		if (principalState !== 'preparing') return;
 		stalled = false;
-		const timer = setInterval(() => void invalidateAll(), POLL_MS);
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let active = true;
+		const tick = () => {
+			void invalidateAll();
+			if (active) timer = setTimeout(tick, stalled ? STALLED_POLL_MS : POLL_MS);
+		};
+		timer = setTimeout(tick, POLL_MS);
 		const stall = setTimeout(() => (stalled = true), STALL_MS);
 		return () => {
-			clearInterval(timer);
+			active = false;
+			clearTimeout(timer);
 			clearTimeout(stall);
 		};
 	});

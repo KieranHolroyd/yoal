@@ -91,7 +91,7 @@
 			source === 'build' &&
 			activeBuild !== null &&
 			!SETTLED.has(activeBuild.status),
-		refetchInterval: (query) => (query.state.data && SETTLED.has(query.state.data) ? false : 2_000),
+		refetchInterval: (query) => (query.state.data && SETTLED.has(query.state.data) ? false : 5_000),
 		staleTime: 0,
 		retry: 2
 	}));

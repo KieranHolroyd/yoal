@@ -4,6 +4,9 @@ import { core } from '#lib/server/core.js';
 
 const TAIL_LIMIT = 500;
 const FLUSH_MS = 700;
+/** While no rows arrive the poll slows to this, and snaps back to FLUSH_MS on the next row. */
+const IDLE_FLUSH_MS = 2_000;
+const IDLE_STEP_MS = 300;
 const HEARTBEAT_MS = 15_000;
 
 /**
@@ -110,6 +113,7 @@ export const GET: RequestHandler = async ({ locals, params, url, request }) => {
 					status: lastStatus
 				});
 
+				let wait = FLUSH_MS;
 				while (!request.signal.aborted && !closed) {
 					const page = core.logs.query(principal, project, {
 						...filter,
@@ -119,6 +123,9 @@ export const GET: RequestHandler = async ({ locals, params, url, request }) => {
 					if (page.events.length > 0) {
 						cursor = page.cursor;
 						send('logs', { events: page.events, cursor }, cursor);
+						wait = FLUSH_MS;
+					} else {
+						wait = Math.min(IDLE_FLUSH_MS, wait + IDLE_STEP_MS);
 					}
 
 					if (source === 'build' && buildId) {
@@ -146,7 +153,7 @@ export const GET: RequestHandler = async ({ locals, params, url, request }) => {
 						lastPing = Date.now();
 						ping();
 					}
-					await sleep(FLUSH_MS, request.signal);
+					await sleep(wait, request.signal);
 				}
 			} catch (error) {
 				send('server-error', {
