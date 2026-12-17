@@ -56,8 +56,11 @@ struct Handle {
     created: bool,
     /// (size, mtime, mtime_nsec) at open, to tell whether a write handle changed anything.
     at_open: (u64, i64, i64),
-    /// Byte ranges written through the daemon since the last flush/fsync (sync replicas).
+    /// Byte ranges written through the daemon since the last flush/fsync (sync replicas),
+    /// sorted and non-overlapping.
     dirty: Vec<(u64, u64)>,
+    /// Sum of the lengths in `dirty`, kept in step with it.
+    dirty_bytes: u64,
     /// The size when ranges were last shipped (sync pools); None if nothing was shipped.
     shipped: Option<u64>,
     _backing: Option<Arc<BackingId>>,
@@ -201,6 +204,7 @@ impl PoolFs {
                 }
                 let size = h.file.metadata().map(|m| m.len()).unwrap_or(0);
                 h.shipped = Some(size);
+                h.dirty_bytes = 0;
                 Some((h.rel.clone(), size, std::mem::take(&mut h.dirty)))
             })
         };
@@ -341,6 +345,7 @@ impl PoolFs {
                 created,
                 at_open,
                 dirty: Vec::new(),
+                dirty_bytes: 0,
                 shipped: None,
                 _backing: backing_id,
             },
@@ -380,12 +385,14 @@ impl OpenReply {
     }
 }
 
-/// Add a written range, merging with overlapping or adjacent ones.
-fn add_range(v: &mut Vec<(u64, u64)>, off: u64, len: u64) {
+/// Add a written range, merging with overlapping or adjacent ones. `v` stays sorted and `bytes`
+/// stays the sum of its lengths. Only the merged range is inserted, at its sorted position.
+fn add_range(v: &mut Vec<(u64, u64)>, bytes: &mut u64, off: u64, len: u64) {
     if len == 0 {
         return;
     }
     let (mut s, mut e) = (off, off + len);
+    let mut removed = 0u64;
     v.retain(|&(o, l)| {
         let (os, oe) = (o, o + l);
         if oe < s || os > e {
@@ -393,11 +400,14 @@ fn add_range(v: &mut Vec<(u64, u64)>, off: u64, len: u64) {
         } else {
             s = s.min(os);
             e = e.max(oe);
+            removed += l;
             false
         }
     });
-    v.push((s, e - s));
-    v.sort_unstable();
+    let merged = (s, e - s);
+    *bytes = bytes.saturating_sub(removed) + merged.1;
+    let at = v.partition_point(|r| *r < merged);
+    v.insert(at, merged);
 }
 
 fn fd_is_direct(f: &File) -> bool {
@@ -1066,10 +1076,9 @@ impl Filesystem for PoolFs {
         if self.pool.log.is_some() {
             let mut handles = self.handles.lock();
             if let Some(h) = handles.get_mut(&fh.0) {
-                add_range(&mut h.dirty, offset, data.len() as u64);
+                add_range(&mut h.dirty, &mut h.dirty_bytes, offset, data.len() as u64);
                 // Ship big backlogs early (no wait), so fsync only waits for the tail.
-                let dirty: u64 = h.dirty.iter().map(|r| r.1).sum();
-                if dirty > EARLY_SHIP_BYTES
+                if h.dirty_bytes > EARLY_SHIP_BYTES
                     && self.pool.is_primary()
                     && !self.pool.sync_peers().is_empty()
                 {
@@ -1080,6 +1089,7 @@ impl Filesystem for PoolFs {
                         .unwrap_or(0)
                         .max(offset + data.len() as u64);
                     let ranges = std::mem::take(&mut h.dirty);
+                    h.dirty_bytes = 0;
                     h.shipped = Some(size);
                     self.pool.log_op(Op::Write {
                         path: h.rel.as_path().into(),
@@ -1517,5 +1527,26 @@ impl Filesystem for PoolFs {
             return reply.error(errno(io::Error::last_os_error()));
         }
         reply.ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::add_range;
+
+    fn total(v: &[(u64, u64)]) -> u64 {
+        v.iter().map(|r| r.1).sum()
+    }
+
+    #[test]
+    fn dirty_ranges_merge_stay_sorted_and_count_bytes() {
+        let (mut v, mut bytes) = (Vec::new(), 0u64);
+        for (off, len) in [(100, 10), (0, 10), (50, 10), (10, 40), (200, 0), (300, 5), (45, 80)] {
+            add_range(&mut v, &mut bytes, off, len);
+            assert_eq!(bytes, total(&v), "counter drifted after ({off}, {len})");
+            assert!(v.windows(2).all(|w| w[0] < w[1]), "not sorted: {v:?}");
+        }
+        assert_eq!(v, vec![(0, 125), (300, 5)]);
+        assert_eq!(bytes, 130);
     }
 }
