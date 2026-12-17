@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { SignalWaiter } from './waiter.ts';
 import { resolveMx, reverse } from 'node:dns/promises';
-import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import MailComposer from 'nodemailer/lib/mail-composer';
 import {
 	emailAccessRequests,
@@ -1399,6 +1399,21 @@ export class EmailService {
 		return row.some((entry) => entry.expiresAt === null || entry.expiresAt > now);
 	}
 
+	/** The normalized addresses among `addresses` that are suppressed for this org (or platform-wide), in one query. */
+	private suppressedAmong(orgId: string, addresses: string[]): Set<string> {
+		const normalized = [...new Set(addresses.map(normalizeAddress))];
+		const out = new Set<string>();
+		if (normalized.length === 0) return out;
+		const now = this.ctx.now();
+		const rows = this.ctx.db
+			.select({ address: emailSuppressions.address, expiresAt: emailSuppressions.expiresAt })
+			.from(emailSuppressions)
+			.where(and(inArray(emailSuppressions.orgId, [orgId, '*']), inArray(emailSuppressions.address, normalized)))
+			.all();
+		for (const row of rows) if (row.expiresAt === null || row.expiresAt > now) out.add(row.address);
+		return out;
+	}
+
 	private async compose(input: EmailSend, messageId: string): Promise<Buffer> {
 		if (input.raw) return Buffer.from(input.raw.replace(/\r?\n/g, '\r\n'), 'utf8');
 		const fromDomain = domainOf(recipientAddress(input.from));
@@ -1476,11 +1491,12 @@ export class EmailService {
 		}
 
 		const orgId = principal.orgId;
+		const suppressed = this.suppressedAmong(orgId, envelope);
 		const decision = authorizeSend(
 			this.policyOrg(orgId),
 			{ from, recipients: envelope, sizeBytes: mime.byteLength },
 			{ sentToday: this.sentToday(orgId), sentLastSecond: this.sentLastSecond(orgId) },
-			(address) => this.isSuppressed(orgId, address),
+			(address) => suppressed.has(address),
 		);
 		if (!decision.ok) {
 			const status = decision.code === 'rate_limited' || decision.code === 'daily_quota' ? 429 : decision.code === 'email_paused' ? 403 : 422;
@@ -1578,11 +1594,32 @@ export class EmailService {
 	// ------------------------------------------------------------------ message log
 
 	private messageView(row: typeof emailMessages.$inferSelect): EmailMessageView {
-		const recipients = this.ctx.db
-			.select()
-			.from(emailRecipients)
-			.where(eq(emailRecipients.messageId, row.id))
-			.all()
+		const recipients = this.ctx.db.select().from(emailRecipients).where(eq(emailRecipients.messageId, row.id)).all();
+		return this.messageViewWith(row, recipients);
+	}
+
+	/** `messageView` for a page of messages: one recipient query per 400 messages, not one per message. */
+	private messageViews(rows: Array<typeof emailMessages.$inferSelect>): EmailMessageView[] {
+		const byMessage = new Map<string, Array<typeof emailRecipients.$inferSelect>>();
+		const ids = [...new Set(rows.map((row) => row.id))];
+		for (let i = 0; i < ids.length; i += 400) {
+			const recipients = this.ctx.db
+				.select()
+				.from(emailRecipients)
+				.where(inArray(emailRecipients.messageId, ids.slice(i, i + 400)))
+				.all();
+			for (const entry of recipients) {
+				const list = byMessage.get(entry.messageId);
+				if (list) list.push(entry);
+				else byMessage.set(entry.messageId, [entry]);
+			}
+		}
+		return rows.map((row) => this.messageViewWith(row, byMessage.get(row.id) ?? []));
+	}
+
+	private messageViewWith(row: typeof emailMessages.$inferSelect, rows: Array<typeof emailRecipients.$inferSelect>): EmailMessageView {
+		const recipients = rows
+			.slice()
 			.sort((a, b) => a.idx - b.idx)
 			.map((entry) => ({ address: entry.address, status: entry.status as EmailEventKind, lastResponse: entry.lastResponse, updatedAt: iso(entry.updatedAt)! }));
 		return {
@@ -1619,14 +1656,14 @@ export class EmailService {
 			if (ids.length === 0) return [];
 			filters.push(inArray(emailMessages.id, ids));
 		}
-		return this.ctx.db
+		const rows = this.ctx.db
 			.select()
 			.from(emailMessages)
 			.where(and(...filters))
 			.orderBy(desc(emailMessages.createdAt))
 			.limit(limit)
-			.all()
-			.map((row) => this.messageView(row));
+			.all();
+		return this.messageViews(rows);
 	}
 
 	getMessage(principal: Principal, id: string): EmailMessageView {
@@ -2184,7 +2221,17 @@ export class EmailService {
 		const credentials = this.ctx.db.select().from(emailCredentials).where(isNull(emailCredentials.revokedAt)).all();
 		const orgIds = [...new Set([...domains.map((row) => row.orgId), ...credentials.map((row) => row.orgId)])];
 		const now = this.ctx.now();
-		const suppressions = this.ctx.db.select().from(emailSuppressions).all().filter((row) => row.expiresAt === null || row.expiresAt > now);
+		const suppressions = this.ctx.db
+			.select({ orgId: emailSuppressions.orgId, address: emailSuppressions.address })
+			.from(emailSuppressions)
+			.where(or(isNull(emailSuppressions.expiresAt), gt(emailSuppressions.expiresAt, now)))
+			.all();
+		const suppressedByOrg = new Map<string, string[]>();
+		for (const row of suppressions) {
+			const list = suppressedByOrg.get(row.orgId);
+			if (list) list.push(row.address);
+			else suppressedByOrg.set(row.orgId, [row.address]);
+		}
 		return {
 			generation: settings.generation,
 			hostnames: settings.hostnames,
@@ -2217,10 +2264,10 @@ export class EmailService {
 					perDay: policy.perDay,
 					sentToday: this.sentToday(orgId),
 					verifiedAddresses: [...policy.verifiedAddresses],
-					suppressed: suppressions.filter((row) => row.orgId === orgId).map((row) => row.address),
+					suppressed: suppressedByOrg.get(orgId) ?? [],
 				};
 			}),
-			platformSuppressed: suppressions.filter((row) => row.orgId === '*').map((row) => row.address),
+			platformSuppressed: suppressedByOrg.get('*') ?? [],
 		};
 	}
 
