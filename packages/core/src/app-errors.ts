@@ -510,9 +510,14 @@ export interface ParsedEnvelope {
 	ignored: string[];
 }
 
+/** A Buffer over the same bytes (no copy). Callers only read from it. */
+function bytesView(body: Uint8Array): Buffer {
+	return Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+}
+
 /** Parse a Sentry envelope on bytes: `length` is bytes, and a payload may be any UTF-8. */
 export function parseSentryEnvelope(body: Uint8Array): ParsedEnvelope {
-	const buffer = Buffer.from(body);
+	const buffer = bytesView(body);
 	const readLine = (offset: number): { line: string; next: number } => {
 		const end = buffer.indexOf(0x0a, offset);
 		if (end === -1) return { line: buffer.subarray(offset).toString('utf8'), next: buffer.length };
@@ -1594,7 +1599,7 @@ export class AppErrorService {
 			} else {
 				if (input.body.byteLength > APP_ERROR_LIMITS.eventBytes)
 					return { status: 413, error: 'payload_too_large' };
-				const parsed = record(JSON.parse(Buffer.from(input.body).toString('utf8')));
+				const parsed = record(JSON.parse(bytesView(input.body).toString('utf8')));
 				if (!parsed) throw new ValidationError('Malformed Sentry store payload.');
 				if (parsed.type === 'transaction') ignored = ['transaction'];
 				else event = parsed;
