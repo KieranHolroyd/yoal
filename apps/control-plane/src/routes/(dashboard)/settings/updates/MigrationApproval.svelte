@@ -1,10 +1,13 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { page } from '$app/state';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import DatabaseZapIcon from '@lucide/svelte/icons/database-zap';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
+	import SparklesIcon from '@lucide/svelte/icons/sparkles';
 	import type { SelfUpdateApproval, SelfUpdateMethod } from '@yoal/contracts';
+	import { assistant } from '#lib/assistant/assistant.svelte.js';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -13,6 +16,7 @@
 	import * as Field from '#lib/components/ui/field/index.js';
 	import CodeBlock from '../../_lib/CodeBlock.svelte';
 	import Panel from '../../_lib/Panel.svelte';
+	import { explainMigrationApprovalPrompt } from './approval-ask.js';
 
 	/**
 	 * The updater refused a release because it ships destructive migrations (it never runs those
@@ -44,6 +48,7 @@
 	let requesting = $state(false);
 	let form = $state<HTMLFormElement | null>(null);
 
+	const assistantEnabled = $derived(page.data.assistant?.enabled === true);
 	const one = $derived(approval.migrations.length === 1);
 	const statementCount = $derived(
 		approval.migrations.reduce((total, migration) => total + migration.statements.length, 0)
@@ -52,6 +57,10 @@
 	function openDialog() {
 		reviewed = false;
 		open = true;
+	}
+
+	function explainApproval() {
+		assistant.ask(explainMigrationApprovalPrompt(approval, currentVersion));
 	}
 </script>
 
@@ -104,9 +113,20 @@
 				The control database is snapshotted before the update and restored if it rolls back. Managed
 				databases and storage are not touched.
 			</span>
-			<Button class="shrink-0" variant="destructive" {disabled} onclick={openDialog}>
-				<ShieldAlertIcon />Review and approve…
-			</Button>
+			<div class="flex shrink-0 flex-wrap items-center gap-2">
+				{#if assistantEnabled}
+					<Button
+						variant="outline"
+						onclick={explainApproval}
+						title="Ask AI to explain why this update requires approval"
+					>
+						<SparklesIcon aria-hidden="true" />Explain the approval requirement
+					</Button>
+				{/if}
+				<Button variant="destructive" {disabled} onclick={openDialog}>
+					<ShieldAlertIcon />Review and approve…
+				</Button>
+			</div>
 		</div>
 	{/snippet}
 </Panel>
