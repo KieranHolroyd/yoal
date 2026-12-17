@@ -47,7 +47,8 @@ export const PIPELINE_MAX_ENV_VALUE = 32_768;
 export const PIPELINE_MIN_MEMORY_MB = 64;
 export const PIPELINE_MAX_MEMORY_MB = 262_144;
 export const SERVICE_HEALTH_TIMEOUT_MS = 120_000;
-export const BUILDKIT_READY_TIMEOUT_MS = 60_000;
+const BUILDKIT_STATE_EVERY_TICKS = 8;
+const BUILDKIT_READY_TIMEOUT_MS = 60_000;
 const EVENT_LIMIT = 50;
 
 /** Where things live inside the job container. The Builder writes `job.json` into `meta`. */
@@ -885,12 +886,20 @@ export class PipelineJobDriver implements PipelineJobApi {
 			(await this.podman(['container', 'inspect', '--format', '{{.State.Running}}', container])).stdout.trim() === 'true';
 		while (Date.now() < deadline) {
 			this.checkCancelled(record);
-			const ok = service.healthCmd ? (await this.podman(['healthcheck', 'run', container])).code === 0 : await running();
+			// Without a healthcheck, one `running` probe answers both the readiness test and the break test.
+			let runningNow: boolean | null = null;
+			let ok: boolean;
+			if (service.healthCmd) {
+				ok = (await this.podman(['healthcheck', 'run', container])).code === 0;
+			} else {
+				runningNow = await running();
+				ok = runningNow;
+			}
 			if (ok) {
 				this.event(record, `Service ${service.name} is ${service.healthCmd ? 'healthy' : 'running'}`);
 				return;
 			}
-			if (!(await running())) break;
+			if (!(runningNow ?? (await running()))) break;
 			await this.sleep(2_000);
 		}
 		const tail = await this.podman(['logs', '--tail=30', container]);
@@ -973,7 +982,7 @@ export class PipelineJobDriver implements PipelineJobApi {
 		const socket = join(paths.buildkitSocketDir, BUILDKIT.socketName);
 		const container = buildkitContainerName(request.jobId);
 		const deadline = Date.now() + BUILDKIT_READY_TIMEOUT_MS;
-		while (Date.now() < deadline) {
+		for (let tick = 0; Date.now() < deadline; tick += 1) {
 			this.checkCancelled(record);
 			const stat = await fs.stat(socket).catch(() => null);
 			if (stat?.isSocket()) {
@@ -983,8 +992,11 @@ export class PipelineJobDriver implements PipelineJobApi {
 				this.event(record, `BuildKit ${BUILDKIT.version} is ready (${((Date.now() - started) / 1000).toFixed(1)}s)`);
 				return buildctl;
 			}
-			const state = await this.podman(['container', 'inspect', '--format', '{{.State.Running}}', container]);
-			if (state.stdout.trim() !== 'true') break;
+			// The socket is polled every 250 ms; the container state (a podman fork) only every 2 s.
+			if (tick % BUILDKIT_STATE_EVERY_TICKS === 0) {
+				const state = await this.podman(['container', 'inspect', '--format', '{{.State.Running}}', container]);
+				if (state.stdout.trim() !== 'true') break;
+			}
 			await this.sleep(250);
 		}
 		const tail = await this.podman(['logs', '--tail=30', container]);
