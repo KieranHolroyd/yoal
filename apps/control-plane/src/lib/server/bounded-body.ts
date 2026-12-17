@@ -8,7 +8,11 @@ export async function readBoundedText(request: Request, limit: number): Promise<
 	const stream = request.body;
 	if (!stream) return '';
 	const reader = stream.getReader();
-	const chunks: Uint8Array[] = [];
+	// A declared Content-Length within the limit sizes the buffer up front, so the body is copied
+	// once into its final bytes instead of being held as chunks and then concatenated. A wrong
+	// length only costs a growth copy; the running total still enforces `limit`.
+	const declared = Number(request.headers.get('content-length'));
+	let buffer = new Uint8Array(Number.isSafeInteger(declared) && declared > 0 && declared <= limit ? declared : 0);
 	let total = 0;
 	for (;;) {
 		const { done, value } = await reader.read();
@@ -19,15 +23,14 @@ export async function readBoundedText(request: Request, limit: number): Promise<
 			await reader.cancel().catch(() => undefined);
 			return null;
 		}
-		chunks.push(value);
+		if (total > buffer.byteLength) {
+			const grown = new Uint8Array(Math.min(limit, Math.max(total, buffer.byteLength * 2)));
+			grown.set(buffer.subarray(0, total - value.byteLength));
+			buffer = grown;
+		}
+		buffer.set(value, total - value.byteLength);
 	}
-	const bytes = new Uint8Array(total);
-	let offset = 0;
-	for (const chunk of chunks) {
-		bytes.set(chunk, offset);
-		offset += chunk.byteLength;
-	}
-	return new TextDecoder().decode(bytes);
+	return new TextDecoder().decode(buffer.subarray(0, total));
 }
 
 /**

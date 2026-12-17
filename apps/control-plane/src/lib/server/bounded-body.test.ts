@@ -41,3 +41,42 @@ describe('readBoundedText', () => {
 		expect(await readBoundedText(new Request('http://localhost/hook', { method: 'POST' }), 16)).toBe('');
 	});
 });
+
+describe('readBoundedText with a declared Content-Length', () => {
+	function withLength(chunks: string[], length: string): Request {
+		const encoder = new TextEncoder();
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+				controller.close();
+			},
+		});
+		return new Request('http://localhost/hook', {
+			method: 'POST',
+			body: stream,
+			duplex: 'half',
+			headers: { 'content-length': length },
+		} as RequestInit);
+	}
+
+	test('decodes a correctly sized body', async () => {
+		expect(await readBoundedText(withLength(['hello ', 'world'], '11'), 64)).toBe('hello world');
+	});
+
+	test('a Content-Length that is too small still returns the whole body', async () => {
+		expect(await readBoundedText(withLength(['hello ', 'world'], '3'), 64)).toBe('hello world');
+	});
+
+	test('a Content-Length that is too large still decodes only the bytes read', async () => {
+		expect(await readBoundedText(withLength(['abc'], '60'), 64)).toBe('abc');
+	});
+
+	test('a body longer than the limit is refused even when Content-Length is within it', async () => {
+		expect(await readBoundedText(withLength(['abcdef'], '4'), 4)).toBeNull();
+	});
+
+	test('multi-byte characters survive a growth copy', async () => {
+		const text = 'héllo wörld ✓'.repeat(20);
+		expect(await readBoundedText(withLength([text.slice(0, 7), text.slice(7)], '4'), 1024)).toBe(text);
+	});
+});
