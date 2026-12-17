@@ -172,14 +172,21 @@ export function toolFor(tools: AssistantTool[], name: string): AssistantTool | u
 }
 
 /** Convert a zod schema to the JSON Schema an OpenAI-compatible provider expects. */
+const jsonSchemaCache = new WeakMap<z.ZodType, Record<string, unknown>>();
+
 export function jsonSchema(schema: z.ZodType): Record<string, unknown> {
+	// Schemas are long-lived objects (the memoised catalog), so each is converted once.
+	const cached = jsonSchemaCache.get(schema);
+	if (cached) return cached;
+	let json: Record<string, unknown>;
 	try {
-		const json = z.toJSONSchema(schema, { io: 'input' }) as Record<string, unknown>;
+		json = z.toJSONSchema(schema, { io: 'input' }) as Record<string, unknown>;
 		delete json.$schema;
-		return json;
 	} catch {
-		return { type: 'object', additionalProperties: true };
+		json = { type: 'object', additionalProperties: true };
 	}
+	jsonSchemaCache.set(schema, json);
+	return json;
 }
 
 export function providerTools(tools: AssistantTool[]): ProviderTool[] {
