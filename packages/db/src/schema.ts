@@ -753,6 +753,7 @@ export const failoverEvents = sqliteTable(
 		index('failover_events_status_idx').on(t.status, t.updatedAt),
 		index('failover_events_subject_idx').on(t.kind, t.subjectId, t.fromNodeId),
 		index('failover_events_detected_idx').on(t.detectedAt),
+		index('failover_events_kind_applied_idx').on(t.kind, t.appliedAt),
 	],
 );
 
@@ -882,7 +883,7 @@ export const diskProfiles = sqliteTable(
 		createdAt: integer('created_at').notNull().$defaultFn(now),
 		finishedAt: integer('finished_at'),
 	},
-	(t) => [index('volume_profiles_volume_idx').on(t.diskId, t.createdAt), index('volume_profiles_node_status_idx').on(t.nodeId, t.status)],
+	(t) => [index('volume_profiles_volume_idx').on(t.diskId, t.createdAt), index('volume_profiles_node_status_idx').on(t.nodeId, t.status), index('volume_profiles_status_created_idx').on(t.status, t.createdAt)],
 );
 
 /** Disk pools (docs/POOLFS.md §7, D268, 0145): one `yoal-pool` filesystem over several disks. */
@@ -1376,7 +1377,6 @@ export const deployments = sqliteTable(
 	},
 	(t) => [
 		uniqueIndex('deployments_short_idx').on(t.shortId),
-		index('deployments_project_idx').on(t.projectId),
 		index('deployments_status_idx').on(t.status),
 		index('deployments_promoted_idx').on(t.projectId, t.promotedAt),
 		index('deployments_deleted_idx').on(t.deletedAt),
@@ -1950,7 +1950,6 @@ export const storageInstances = sqliteTable(
 		uniqueIndex('storage_instances_org_name_idx').on(t.orgId, t.name),
 		uniqueIndex('storage_instances_node_port_idx').on(t.nodeId, t.hostPort),
 		uniqueIndex('storage_instances_public_host_idx').on(t.publicHost),
-		index('storage_instances_node_idx').on(t.nodeId),
 		index('storage_instances_deleted_idx').on(t.deletedAt),
 		index('storage_instances_purge_node_idx').on(t.purgeNodeId),
 	],
@@ -2066,7 +2065,6 @@ export const brokers = sqliteTable(
 	(t) => [
 		uniqueIndex('brokers_org_name_idx').on(t.orgId, t.name),
 		uniqueIndex('brokers_node_port_idx').on(t.nodeId, t.hostPort),
-		index('brokers_node_idx').on(t.nodeId),
 		index('brokers_deleted_idx').on(t.deletedAt),
 	],
 );
@@ -2183,7 +2181,6 @@ export const storageKeys = sqliteTable(
 	(t) => [
 		uniqueIndex('storage_keys_name_idx').on(t.storageId, t.name),
 		uniqueIndex('storage_keys_key_idx').on(t.accessKeyId),
-		index('storage_keys_storage_idx').on(t.storageId),
 	],
 );
 
@@ -2239,7 +2236,6 @@ export const builds = sqliteTable(
 		previewId: text('preview_id'),
 	},
 	(t) => [
-		index('builds_project_idx').on(t.projectId),
 		index('builds_status_idx').on(t.status),
 		index('builds_created_idx').on(t.createdAt),
 		index('builds_project_created_idx').on(t.projectId, desc(t.createdAt), desc(t.id)),
@@ -2511,7 +2507,6 @@ export const auditLog = sqliteTable(
 		createdAt: integer('created_at').notNull().$defaultFn(now),
 	},
 	(t) => [
-		index('audit_org_idx').on(t.orgId),
 		index('audit_operation_idx').on(t.operationId),
 		index('audit_created_idx').on(t.createdAt),
 		index('audit_action_idx').on(t.action),
@@ -3193,6 +3188,7 @@ export const emailRecipients = sqliteTable(
 		primaryKey({ columns: [t.messageId, t.idx] }),
 		index('email_recipients_org_created_idx').on(t.orgId, t.createdAt),
 		index('email_recipients_address_idx').on(t.orgId, t.address),
+		index('email_recipients_org_lower_address_idx').on(t.orgId, sql`lower(${t.address})`),
 	],
 );
 
@@ -3315,6 +3311,7 @@ export const pipelineRuns = sqliteTable(
 		uniqueIndex('pipeline_runs_number_idx').on(t.repositoryId, t.number),
 		index('pipeline_runs_status_idx').on(t.status),
 		index('pipeline_runs_repo_created_idx').on(t.repositoryId, t.createdAt),
+		index('pipeline_runs_org_created_idx').on(t.orgId, t.createdAt),
 		index('pipeline_runs_concurrency_idx').on(t.repositoryId, t.concurrencyGroup),
 	],
 );
@@ -3585,7 +3582,6 @@ export const k8sClusters = sqliteTable(
 		uniqueIndex('k8s_clusters_org_name_idx').on(t.orgId, t.name),
 		uniqueIndex('k8s_clusters_node_api_port_idx').on(t.nodeId, t.apiPort),
 		uniqueIndex('k8s_clusters_node_ingress_port_idx').on(t.nodeId, t.ingressPort),
-		index('k8s_clusters_node_idx').on(t.nodeId),
 		index('k8s_clusters_deleted_idx').on(t.deletedAt),
 	],
 );
@@ -4057,7 +4053,6 @@ export const logRecords = sqliteTable(
 	},
 	(t) => [
 		index('log_records_scope_seq_idx').on(t.scopeKind, t.scopeId, t.seq),
-		index('log_records_org_seq_idx').on(t.orgId, t.seq),
 		index('log_records_ts_idx').on(t.ts),
 		index('log_records_org_ts_idx').on(t.orgId, desc(t.ts), desc(t.seq)),
 	],
