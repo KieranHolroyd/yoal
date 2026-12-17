@@ -1,7 +1,8 @@
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { featureFlagsForGate, gateDesiredState, nodeHasCapability } from './capability-gate';
 import { featureEnabled } from './config.ts';
-import { ingressNodeIds, isIngressNode, nodeRoles } from './ingress.ts';
+import { firstIngress, ingressNodeIds, isIngressNode, nodeRoles } from './ingress.ts';
+import type { FleetNode } from './desired-state/context.ts';
 import {
 	appVolumes,
 	databaseStudioSessions,
@@ -1709,6 +1710,40 @@ export class NodeService {
 	}
 
 	/**
+	 * The node that runs the identity process (IAM.md §11.2): the pinned one, else the edge, else the
+	 * first online capable node. Shared by `desiredState` and `identityFor`, so they always agree.
+	 */
+	private identityNodeIdOf(
+		fleet: ReadonlyArray<Pick<FleetNode, 'id' | 'status' | 'capabilitiesJson'>>,
+		ingressId: string | null,
+	): string | null {
+		const identityCapable = fleet.filter((row) => capabilities(row.capabilitiesJson).includes(IDENTITY_CAPABILITY));
+		const identityOnline = identityCapable.filter((row) => row.status === 'online');
+		const configuredIdentityNode = this.ctx.sqlite
+			.query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
+			.get(IDENTITY_NODE_SETTING)?.value ?? null;
+		return selectIdentityNode(
+			(identityOnline.length > 0 ? identityOnline : identityCapable).map((row) => row.id),
+			configuredIdentityNode,
+			ingressId,
+		);
+	}
+
+	/**
+	 * The identity projection the node behind `token` should hold: `desiredState(token).identity`,
+	 * read without composing the rest of the node's desired state (O008).
+	 */
+	identityFor(token: string): ReturnType<typeof identityDesiredForNode> {
+		const node = this.authenticate(token);
+		const fleet = this.ctx.db
+			.select({ id: nodes.id, mode: nodes.mode, status: nodes.status, capabilitiesJson: nodes.capabilitiesJson })
+			.from(nodes)
+			.all();
+		const ingressId = firstIngress(fleet, this.ctx.config.edgeNodeId ?? null);
+		return this.identityNodeIdOf(fleet, ingressId) === node.id ? identityDesiredForNode(this.ctx, node.id) : null;
+	}
+
+	/**
 	 * Everything this node must converge to: releases, production and preview routes, redirects,
 	 * revocations. Built fresh on every pull and cached by the agent.
 	 *
@@ -1754,16 +1789,7 @@ export class NodeService {
 		// pins it with the `identity.node_id` setting; otherwise the edge or the first online capable
 		// node wins. Scale-out later places pools individually; this scaffold sends every enabled
 		// pool to that one node.
-		const identityCapable = allNodes.filter((row) => capabilities(row.capabilitiesJson).includes(IDENTITY_CAPABILITY));
-		const identityOnline = identityCapable.filter((row) => row.status === 'online');
-		const configuredIdentityNode = this.ctx.sqlite
-			.query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
-			.get(IDENTITY_NODE_SETTING)?.value ?? null;
-		const identityNodeId = selectIdentityNode(
-			(identityOnline.length > 0 ? identityOnline : identityCapable).map((row) => row.id),
-			configuredIdentityNode,
-			ingressId,
-		);
+		const identityNodeId = this.identityNodeIdOf(allNodes, ingressId);
 
 		// Every HA Wave 1 field passes the capability gate last (HA-PLAN §9 "Mixed versions").
 		const offlineDrill = nodeHasCapability(node, OFFLINE_DRILL_CAPABILITY) ? (this.ctx.nodeDrills?.desiredForNode(node.id) ?? null) : null;

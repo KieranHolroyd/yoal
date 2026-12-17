@@ -336,9 +336,10 @@ const handler: RequestHandler = async (event) => {
 		if (action === 'identity/secrets') {
 			if (method !== 'GET') return json({ error: 'method_not_allowed' }, 405);
 			const node = core.nodes.authenticate(token);
-			const state = await core.nodes.desiredState(token);
-			if (!state.identity) return json({ generation: 0, pools: [] }, 200, { 'cache-control': 'no-store' });
-			const wanted = new Set(state.identity.pools.map((pool) => pool.id));
+			// Only the identity projection is needed, not the node's whole desired state (O008).
+			const identity = core.nodes.identityFor(token);
+			if (!identity) return json({ generation: 0, pools: [] }, 200, { 'cache-control': 'no-store' });
+			const wanted = new Set(identity.pools.map((pool) => pool.id));
 			const clients = core.ctx.sqlite
 				.query<
 					{ id: string; pool_id: string; client_id: string; client_secret_sealed: string | null; org_id: string },
@@ -370,7 +371,7 @@ const handler: RequestHandler = async (event) => {
 				)
 				.all()
 				.filter((provider) => wanted.has(provider.pool_id));
-			const pools = state.identity.pools.map((pool) => ({
+			const pools = identity.pools.map((pool) => ({
 				id: pool.id,
 				orgId: pool.orgId,
 				clients: clients
