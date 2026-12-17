@@ -244,8 +244,10 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 							core.userPools
 								.list(principal)
 								.filter(
-									(pool) => !userPoolAttachments.some((attached) => attached.poolId === pool.id)
+									(pool) =>
+										!pool.disabled && !userPoolAttachments.some((attached) => attached.poolId === pool.id)
 								)
+								// Disabled and attached pools are dropped before their clients are read.
 								.map((pool) => ({
 									name: pool.name,
 									issuer: pool.issuer,
@@ -254,7 +256,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 										.filter((client) => !client.public)
 										.map((client) => ({ name: client.name, clientId: client.clientId }))
 								}))
-								.filter((pool) => !pool.disabled && pool.clients.length > 0),
+								.filter((pool) => pool.clients.length > 0),
 						[]
 					);
 		// App volumes (plan 07) are project-owned and only meaningful for runtime projects.
