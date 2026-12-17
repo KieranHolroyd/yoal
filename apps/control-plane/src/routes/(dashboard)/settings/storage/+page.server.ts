@@ -26,7 +26,7 @@ export const load: PageServerLoad = ({ locals, url }) => {
 	return {
 		overview,
 		pools: pools().enabled() ? pools().overview(principal) : null,
-		shares: core.shares.list(principal).length,
+		shares: core.shares.count(principal),
 		onboarding: url.searchParams.has('onboarding') || overview.onboarding === 'pending'
 	};
 };
