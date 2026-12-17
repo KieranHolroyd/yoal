@@ -81,6 +81,8 @@ const MAX_HISTORY_CHARS = 12_000;
 /** How much of a confirmed cloud shell command's output a later turn sees. */
 const CLOUD_SHELL_HISTORY_CHARS = 6_000;
 const CONFIRM_TTL_MS = 10 * 60_000;
+/** How often a streaming reply is saved to localStorage (the whole history is re-serialised). */
+const STREAM_SAVE_MS = 2_000;
 export const MAX_MESSAGE_CHARS = 8_000;
 
 function id(prefix: string): string {
@@ -209,9 +211,11 @@ class AssistantChatState {
 
 	persist(): void {
 		if (typeof window === 'undefined' || !this.userId) return;
-		// Throttle, not debounce: a long stream still saves every 400 ms.
+		// Throttle, not debounce. Re-serialising every conversation is costly, so while a reply
+		// streams the save runs every 2 s; a finished run saves at once (see handle), and pagehide
+		// flushes whatever is pending.
 		if (this.saveTimer) return;
-		this.saveTimer = setTimeout(() => this.flush(), 400);
+		this.saveTimer = setTimeout(() => this.flush(), this.sending ? STREAM_SAVE_MS : 400);
 	}
 
 	flush(): void {
@@ -550,7 +554,8 @@ class AssistantChatState {
 				this.finishTurn('done', event.durationMs);
 				break;
 		}
-		this.persist();
+		if (event.type === 'run.finished') this.flush();
+		else this.persist();
 	}
 
 	/**

@@ -61,10 +61,11 @@ export function collectPageContext(): AssistantPageContext {
 
 	const add = (element: Element, kind = kindOf(element)) => {
 		if (seen.has(element) || targets.length >= MAX_TARGETS) return;
+		// Cheap string and tree checks first: visible() forces layout and style reads.
 		if (element.closest('#yoal-assistant')) return;
-		if (!visible(element)) return;
 		const label = textOf(element).slice(0, 200);
 		if (!label) return;
+		if (!visible(element)) return;
 		seen.add(element);
 		const id = element.getAttribute('data-yoal-target')?.trim() || undefined;
 		targets.push({

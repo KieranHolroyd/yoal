@@ -78,7 +78,8 @@
 		return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
 	};
 
-	// Refresh while tests run, and slowly otherwise so the latency samples stay current.
+	// Refresh quickly while a unit moves or a link test runs. Idle refreshes re-run the whole HA
+	// doctor on the server, so they run once a minute rather than every 20 s.
 	onMount(() => {
 		let timer: ReturnType<typeof setTimeout>;
 		const tick = () => {
@@ -87,7 +88,7 @@
 					if (document.visibilityState === 'visible') await invalidate('yoal:fleet');
 					tick();
 				},
-				active > 0 || (scheduling?.units ?? []).some((unit) => unit.blocker === 'it is already moving') ? 3_000 : 20_000,
+				active > 0 || (scheduling?.units ?? []).some((unit) => unit.blocker === 'it is already moving') ? 3_000 : 60_000,
 			);
 		};
 		tick();

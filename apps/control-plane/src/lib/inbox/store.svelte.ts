@@ -229,7 +229,8 @@ export class InboxStore {
 			() => {
 				this.#pollTimer = null;
 				if (this.state !== 'polling' && this.state !== 'offline') return;
-				void this.refresh();
+				// A hidden tab skips the snapshot fetch; #onVisible refreshes when it is shown again.
+				if (document.visibilityState === 'visible') void this.refresh();
 				this.#schedulePoll();
 			},
 			this.runningCount > 0 ? BUSY_POLL_MS : POLL_MS

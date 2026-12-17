@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import CopyIcon from '@lucide/svelte/icons/copy';
@@ -17,7 +18,34 @@
 		onnavigate
 	}: { source: string; streaming?: boolean; onnavigate?: (href: string) => void } = $props();
 
-	const blocks = $derived(parseMarkdown(source));
+	/**
+	 * While a reply streams, the text is parsed at most every SAMPLE_MS rather than on every token
+	 * (each parse covers the whole reply so far). The final text is parsed as soon as streaming ends.
+	 */
+	const SAMPLE_MS = 120;
+	let shown = $state(untrack(() => source));
+	let sampleTimer: ReturnType<typeof setTimeout> | null = null;
+	$effect(() => {
+		// Reading `source` here makes every new token re-run this effect.
+		const latest = source;
+		if (!streaming) {
+			if (sampleTimer) clearTimeout(sampleTimer);
+			sampleTimer = null;
+			shown = latest;
+			return;
+		}
+		// A pending sample reads `source` when it fires, so it always picks up the latest text.
+		if (!sampleTimer)
+			sampleTimer = setTimeout(() => {
+				sampleTimer = null;
+				shown = source;
+			}, SAMPLE_MS);
+	});
+	$effect(() => () => {
+		if (sampleTimer) clearTimeout(sampleTimer);
+	});
+
+	const blocks = $derived(parseMarkdown(shown));
 	let copied = $state<number | null>(null);
 
 	async function copyBlock(index: number, text: string) {
