@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import {
 	databaseFailovers,
 	databaseReplicas,
@@ -1093,7 +1093,15 @@ export class DatabaseReplicaService {
 			.select({ failover: databaseFailovers, database: databases })
 			.from(databaseFailovers)
 			.leftJoin(databases, eq(databases.id, databaseFailovers.databaseId))
-			.where(inArray(databaseFailovers.status, ['completed', 'failed']))
+			.where(
+				and(
+					inArray(databaseFailovers.status, ['completed', 'failed']),
+					or(
+						and(eq(databaseFailovers.toNodeId, nodeId), isNull(databaseFailovers.replicaPurgedAt)),
+						and(eq(databaseFailovers.fromNodeId, nodeId), isNull(databaseFailovers.oldPurgedAt)),
+					),
+				),
+			)
 			.all();
 		for (const { failover, database } of failovers) {
 			const currentNode = database?.nodeId ?? null;
@@ -1358,10 +1366,19 @@ export class DatabaseReplicaService {
 			this.finalizeIfDone(row.id);
 			changed = true;
 		}
+		// Only failovers this node can still purge: the SQL predicate is a superset of the JS checks below.
 		for (const failover of this.ctx.db
 			.select()
 			.from(databaseFailovers)
-			.where(inArray(databaseFailovers.status, ['completed', 'failed']))
+			.where(
+				and(
+					inArray(databaseFailovers.status, ['completed', 'failed']),
+					or(
+						and(eq(databaseFailovers.toNodeId, nodeId), isNull(databaseFailovers.replicaPurgedAt)),
+						and(eq(databaseFailovers.fromNodeId, nodeId), isNull(databaseFailovers.oldPurgedAt)),
+					),
+				),
+			)
 			.all()) {
 			const leftover =
 				failover.status === 'completed' && failover.replicaId
