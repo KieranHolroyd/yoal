@@ -110,8 +110,13 @@ export function createDb(options: OpenOptions) {
 	if (options.migrate !== false) migrate(sqlite);
 	// Statistics for the planner (sqlite_stat1) on the low-cardinality status columns and the
 	// multi-column indexes. Bounded by analysis_limit; a no-op when the stats are already fresh.
-	sqlite.run('PRAGMA analysis_limit = 1000');
-	sqlite.run('PRAGMA optimize');
+	// Best effort: a busy or read-only file must not stop the database from opening.
+	try {
+		sqlite.run('PRAGMA analysis_limit = 1000');
+		sqlite.run('PRAGMA optimize');
+	} catch {
+		// The planner works without fresh statistics.
+	}
 	return { sqlite, db: drizzle(sqlite, { schema }) };
 }
 
