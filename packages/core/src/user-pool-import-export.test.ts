@@ -119,3 +119,21 @@ describe('pool export', () => {
 		expect(json).not.toContain('client_secret_sealed');
 	});
 });
+
+describe('group members for a pool (O208)', () => {
+	test('one read returns the same members per group as listGroupMembers, in the same order', async () => {
+		const pool = await createPool();
+		const bea = await core.userPoolEngine.signUp(pool.id, 'bea@example.com', 'correct horse battery', 'Bea');
+		const ada = await core.userPoolEngine.signUp(pool.id, 'Ada@example.com', 'correct horse battery', 'Ada');
+		const admins = core.userPools.createGroup(owner, pool.id, 'admins');
+		const empty = core.userPools.createGroup(owner, pool.id, 'empty');
+		core.userPools.addGroupMember(owner, pool.id, admins.id, bea.user.id);
+		core.userPools.addGroupMember(owner, pool.id, admins.id, ada.user.id);
+
+		const all = core.userPools.listAllGroupMembers(owner, pool.id);
+		expect(all.get(admins.id)).toEqual(core.userPools.listGroupMembers(owner, pool.id, admins.id));
+		expect(all.get(admins.id)!.map((member) => member.email)).toEqual(['ada@example.com', 'bea@example.com']);
+		expect(all.has(empty.id)).toBe(false);
+		expect(core.userPools.listGroupMembers(owner, pool.id, empty.id)).toEqual([]);
+	});
+});
