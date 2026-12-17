@@ -421,6 +421,8 @@ export interface EvaluationReport {
 
 export class AlertService {
 	#running = false;
+	/** Org names shared by the rules of one evaluateDue pass; null outside a pass (no sharing). */
+	#passNames: Map<string, OrgNames> | null = null;
 	#lastPrune = 0;
 	#routingCache: SystemAlertRouting | null = null;
 	#logAlerts: LogAlertEvaluator | null = null;
@@ -1351,6 +1353,7 @@ export class AlertService {
 	async evaluateDue(): Promise<EvaluationReport> {
 		if (this.#running) return { evaluated: 0, failed: 0, notifications: 0, skipped: 'busy' };
 		this.#running = true;
+		this.#passNames = new Map();
 		try {
 			const now = this.ctx.now();
 			this.#prune(now);
@@ -1399,8 +1402,18 @@ export class AlertService {
 			await this.statusPages.publishDue(now).catch((error) => console.error('[alerts] status pages:', (error as Error).message));
 			return report;
 		} finally {
+			this.#passNames = null;
 			this.#running = false;
 		}
+	}
+
+	/** Lookup names for an org, shared across the rules of one evaluateDue pass (O020). */
+	#namesForPass(orgId: string): OrgNames {
+		const cached = this.#passNames?.get(orgId);
+		if (cached) return cached;
+		const names = this.#names(orgId);
+		this.#passNames?.set(orgId, names);
+		return names;
 	}
 
 	/** Evaluate one saved rule now (tests, "evaluate now" button). Returns notifications sent. */
@@ -1425,7 +1438,10 @@ export class AlertService {
 		const links = new Map(observed.map((series) => [fingerprintOf(series.labels), series.link ?? null]));
 		const notes = new Map(observed.map((series) => [fingerprintOf(series.labels), series.note ?? null]));
 		const existing = new Map((this.#instances([row.id]).get(row.id) ?? []).map((instance) => [instance.fingerprint, instance]));
-		const names = this.#names(row.org_id);
+		// Only needed when a series disappears, a state changes or a notification goes out, so it is
+		// loaded lazily; steady-state evaluations never list the org's resources.
+		let loadedNames: OrgNames | undefined;
+		const names = (): OrgNames => (loadedNames ??= this.#namesForPass(row.org_id));
 		const seen = new Set<string>();
 		const next: InstanceRecord[] = [];
 
@@ -1443,7 +1459,7 @@ export class AlertService {
 			const removedLocation = isUptimeAlertKind(spec.kind) && !(spec.uptime?.locations ?? []).includes(previous.labels.location ?? '');
 			const gone = removedLocation || Object.entries(previous.labels).some(([label, value]) => {
 				const kind = ID_LABELS[label as keyof typeof ID_LABELS];
-				return kind !== undefined && value !== '' && !names[kind].has(value);
+				return kind !== undefined && value !== '' && !names()[kind].has(value);
 			});
 			if (gone) {
 				next.push({ ...previous, state: 'normal', lastEvaluatedAt: now, activeSince: null, clearedSince: null, lastSeenAt: 0 });
@@ -1481,7 +1497,7 @@ export class AlertService {
 					value: instance.value,
 					severity: ALERTING.has(instance.state) ? spec.severity : 'info',
 					title: `${row.name}: ${from} → ${instance.state}`,
-					detail: `${labelText(instance.labels, this.#labelNames(instance.labels, names)) || 'Value'} ${formatAlertValue(instance.value, unit)} (${conditionText(spec, unit)}).${notes.get(instance.fingerprint) ? ` ${notes.get(instance.fingerprint)}.` : ''}`,
+					detail: `${labelText(instance.labels, this.#labelNames(instance.labels, names())) || 'Value'} ${formatAlertValue(instance.value, unit)} (${conditionText(spec, unit)}).${notes.get(instance.fingerprint) ? ` ${notes.get(instance.fingerprint)}.` : ''}`,
 				});
 			}
 			const silenced = silences.some((silence) => matchesSilence(silence, row.id, instance.labels));
@@ -1503,7 +1519,7 @@ export class AlertService {
 
 		let sent = 0;
 		if (firing.length > 0) {
-			await this.#notify(row, spec, firing, 'firing', names, unit, now, { link: observation.link, links, notes });
+			await this.#notify(row, spec, firing, 'firing', names(), unit, now, { link: observation.link, links, notes });
 			for (const instance of firing) {
 				instance.notifiedAt = now;
 				instance.notifiedState = instance.state;
@@ -1511,7 +1527,7 @@ export class AlertService {
 			sent++;
 		}
 		if (resolved.length > 0) {
-			await this.#notify(row, spec, resolved, 'resolved', names, unit, now, { link: observation.link, links, notes });
+			await this.#notify(row, spec, resolved, 'resolved', names(), unit, now, { link: observation.link, links, notes });
 			sent++;
 		}
 
