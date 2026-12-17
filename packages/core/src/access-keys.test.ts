@@ -192,6 +192,21 @@ describe('access keys', () => {
 		expect(JSON.stringify(listed)).not.toContain(created.key);
 	});
 
+	test('last-used is recorded at most once a minute, and again after the interval', () => {
+		const owner = principal();
+		const created = core.ctx.accessKeys.create(owner, { name: 'busy' });
+		expect(core.ctx.accessKeys.verify(created.key, { now })).toBeDefined();
+		expect(row(created.accessKey.id).last_used_at).toBe(now);
+		// Inside the interval the write is skipped, so the stored time does not move.
+		expect(core.ctx.accessKeys.verify(created.key, { now: now + 10_000, ip: '203.0.113.9' })).toBeDefined();
+		expect(row(created.accessKey.id).last_used_at).toBe(now);
+		expect(row(created.accessKey.id).last_used_ip_hash).toBeNull();
+		// Past the interval it is recorded again, with the new IP hash.
+		expect(core.ctx.accessKeys.verify(created.key, { now: now + 61_000, ip: '203.0.113.9' })).toBeDefined();
+		expect(row(created.accessKey.id).last_used_at).toBe(now + 61_000);
+		expect(row(created.accessKey.id).last_used_ip_hash).not.toBeNull();
+	});
+
 	test('expired keys stop verifying', () => {
 		const owner = principal();
 		const created = core.ctx.accessKeys.create(owner, { name: 'short', expiresInSeconds: 60 });

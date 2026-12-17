@@ -574,6 +574,9 @@ export class AccessKeyService {
 	}
 
 	#touch(row: AccessKeyRow, ip: string | undefined, now: number): void {
+		// The UPDATE below takes SQLite's write lock even when its guard matches no row, so skip it
+		// (on the row this request already read) inside the interval. The SQL guard still settles races.
+		if (row.last_used_at !== null && row.last_used_at > now - TOUCH_INTERVAL_MS) return;
 		const ipHash = ip ? hashUsageIp(ip) : row.last_used_ip_hash;
 		try {
 			this.#sqlite.run(

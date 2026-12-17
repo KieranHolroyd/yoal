@@ -393,6 +393,89 @@ describe('just-in-time access', () => {
 	});
 });
 
+describe('access request expiry on read', () => {
+	test('a pending request past 24 hours reads as expired, and a fresh one stays pending', () => {
+		const org = 'org_expiry';
+		const requester = principal({ userId: 'user_expiry', orgId: org, role: 'viewer' });
+		const scope = { type: 'project' as const, id: 'prj_alpha' };
+		const old = core.ctx.governance.request(requester, {
+			roleId: 'deployer',
+			scope,
+			durationSeconds: 3600,
+			reason: 'Old',
+		});
+		now += 25 * 60 * 60 * 1000;
+		const fresh = core.ctx.governance.request(requester, {
+			roleId: 'viewer',
+			scope,
+			durationSeconds: 3600,
+			reason: 'Fresh',
+		});
+		const listed = core.ctx.governance.list(requester, {});
+		const statusOf = (id: string) => listed.find((request) => request.id === id)?.status;
+		expect(statusOf(old.id)).toBe('expired');
+		expect(statusOf(fresh.id)).toBe('pending');
+	});
+});
+
+describe('access reviews list', () => {
+	test('status filters before items load, and only the returned reviews carry their items', () => {
+		const org = 'org_reviews';
+		const owner = ownerOf(org);
+		core.ctx.iam.bind(owner, {
+			principalType: 'user',
+			principalId: owner.userId,
+			roleId: 'owner',
+			scope: { type: 'org' },
+		});
+		core.ctx.iam.bind(owner, {
+			principalType: 'user',
+			principalId: 'user_reviewed',
+			roleId: 'viewer',
+			scope: { type: 'org' },
+		});
+		const first = core.ctx.governance.startReview(owner, { name: 'First', scope: { type: 'org' } });
+		now += 1_000;
+		const second = core.ctx.governance.startReview(owner, { name: 'Second', scope: { type: 'org' } });
+		core.ctx.governance.completeReview(owner, first.id);
+
+		const open = core.ctx.governance.listReviews(owner, { status: 'open' });
+		expect(open.map((review) => review.id)).toEqual([second.id]);
+		const all = core.ctx.governance.listReviews(owner);
+		expect(all.map((review) => review.id)).toEqual([second.id, first.id]);
+		expect(all.find((review) => review.id === second.id)?.items.length).toBe(second.items.length);
+		expect(second.items.length).toBeGreaterThan(0);
+	});
+});
+
+describe('usage rollup', () => {
+	test('audit rows roll up to one count and newest use per principal and permission', () => {
+		const org = 'org_usage';
+		const insert = (id: string, actorId: string, action: string, createdAt: number, actorType = 'user') =>
+			opened.sqlite.run(
+				`INSERT INTO audit_log (id, org_id, actor_type, actor_id, action, resource, result, created_at)
+				 VALUES (?, ?, ?, ?, ?, 'deployment', 'ok', ?)`,
+				[id, org, actorType, actorId, action, createdAt],
+			);
+		insert('aud_1', 'user_usage', 'deployment.create', now - 3_000);
+		insert('aud_2', 'user_usage', 'deployment.create', now - 1_000);
+		insert('aud_3', 'user_other', 'deployment.create', now - 2_000);
+		insert('aud_4', 'user_usage', 'no.such.action', now - 500);
+
+		core.ctx.governance.rollupUsage();
+		const rows = opened.sqlite
+			.query<{ principal_id: string; permission: string; count_30d: number; last_used_at: number }, []>(
+				`SELECT principal_id, permission, count_30d, last_used_at FROM iam_permission_usage
+				 WHERE org_id = 'org_usage' ORDER BY principal_id`,
+			)
+			.all();
+		expect(rows).toEqual([
+			{ principal_id: 'user_other', permission: 'deployment:create', count_30d: 1, last_used_at: now - 2_000 },
+			{ principal_id: 'user_usage', permission: 'deployment:create', count_30d: 2, last_used_at: now - 1_000 },
+		]);
+	});
+});
+
 describe('guardrail template', () => {
 	test('a robots template denies a secret permission to a service account while the owner keeps it', () => {
 		const org = 'org_guardrail';

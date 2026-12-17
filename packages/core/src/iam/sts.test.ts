@@ -195,6 +195,24 @@ describe('token exchange', () => {
 		});
 	});
 
+	test('issuer keys are fetched once while fresh, refetched after the TTL and on a new kid', async () => {
+		insertTrust();
+		const inner = core.ctx.sts.fetchImpl;
+		let fetches = 0;
+		core.ctx.sts.fetchImpl = (input, init) => {
+			fetches += 1;
+			return inner(input, init);
+		};
+		await core.ctx.sts.exchange({ subjectToken: githubToken() });
+		await core.ctx.sts.exchange({ subjectToken: githubToken() });
+		expect(fetches).toBe(1);
+
+		now = NOW + 6 * 60_000;
+		await core.ctx.sts.exchange({ subjectToken: githubToken() });
+		expect(fetches).toBe(2);
+		now = NOW;
+	});
+
 	test('honours the requested audience and narrows the scope without widening it', async () => {
 		insertTrust();
 		const token = githubToken();

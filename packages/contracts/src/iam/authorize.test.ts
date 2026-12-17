@@ -148,6 +148,52 @@ describe('restrictions and guardrails', () => {
 	});
 });
 
+describe('withChain', () => {
+	const project: ResourceRef = { type: 'project', id: 'prj_1', projectId: 'prj_1' } as ResourceRef;
+
+	test('the decision matches the full walk, without building the chain', () => {
+		const compiled = grants([
+			binding({ id: 'bind_a', scope: { type: 'project', id: 'prj_2' } }),
+			binding({ id: 'bind_b' }),
+			binding({ id: 'bind_c' }),
+		]);
+		const full = authorize(compiled, { permission: 'project:read', resource: project, context: { now } });
+		const short = authorize(compiled, {
+			permission: 'project:read',
+			resource: project,
+			context: { now },
+			withChain: false,
+		});
+		expect(short).toMatchObject({ allow: full.allow, reason: full.reason, via: full.via });
+		expect(full.chain.length).toBe(3);
+		expect(short.chain).toEqual([]);
+	});
+
+	test('deny reasons are the same with and without the chain', () => {
+		const compiled = grants([binding({ id: 'bind_x', expiresAt: now - 1 })]);
+		const request = { permission: 'project:read' as const, resource: project, context: { now } };
+		expect(authorize(compiled, { ...request, withChain: false })).toMatchObject({
+			allow: false,
+			reason: 'expired',
+		});
+		expect(authorize(compiled, request).reason).toBe('expired');
+	});
+
+	test('a guardrail still beats an allow when the chain is not built', () => {
+		const compiled = grants([binding()], {
+			guardrails: [{ id: 'gr_1', permissions: ['project:read'] }],
+		});
+		expect(
+			authorize(compiled, {
+				permission: 'project:read',
+				resource: { type: 'org', id: 'org_1' } as ResourceRef,
+				context: { now },
+				withChain: false,
+			}),
+		).toMatchObject({ allow: false, reason: 'guardrail', via: 'gr_1' });
+	});
+});
+
 describe('ipInCidr', () => {
 	test('unparseable input fails closed', () => {
 		expect(ipInCidr('::1', '10.0.0.0/8')).toBe(false);

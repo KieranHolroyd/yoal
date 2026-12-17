@@ -209,31 +209,35 @@ export function scopeContains(scope: ScopeRef, resource: ResourceRef): boolean {
  */
 export function authorize(
 	grants: CompiledGrants,
-	request: { permission: Permission; resource: ResourceRef; context?: EvaluationContext },
+	request: {
+		permission: Permission;
+		resource: ResourceRef;
+		context?: EvaluationContext;
+		/**
+		 * Build the per-grant evaluation chain (default). Callers that only read `allow`, `reason`
+		 * and `via` pass `false`: the walk stops at the first allowing grant, and `chain` comes back
+		 * empty. The decision itself (allow, reason, via) is identical either way.
+		 */
+		withChain?: boolean;
+	},
 ): Decision {
+	const withChain = request.withChain ?? true;
 	const chain: GrantEvaluation[] = [];
+	// Outcomes seen so far, so deny reasons are the same whether or not the chain is built.
+	const seen = new Set<GrantEvaluation['outcome']>();
+	let allowed: CompiledGrant | undefined;
 	const candidates = grants.index.get(request.permission) ?? [];
 	const context = request.context;
 
 	for (const grant of candidates) {
-		const inScope = scopeContains(grant.scope, request.resource);
-		if (!inScope) {
-			chain.push(evaluate(grant, 'scope'));
-			continue;
+		const outcome = grantOutcome(grant, grants, request, context);
+		seen.add(outcome);
+		if (withChain) chain.push(evaluate(grant, outcome));
+		// The first allowing grant is the one reported, as the chain's first `allow` always was.
+		if (outcome === 'allow') {
+			allowed ??= grant;
+			if (!withChain) break;
 		}
-		if (grant.expiresAt != null && context && context.now >= grant.expiresAt) {
-			chain.push(evaluate(grant, 'expired'));
-			continue;
-		}
-		if (grant.condition && !conditionHolds(grant.condition, request, grants, context)) {
-			chain.push(evaluate(grant, 'condition'));
-			continue;
-		}
-		if (!restrictionAllows(grants.restriction, request.permission, request.resource)) {
-			chain.push(evaluate(grant, 'restricted'));
-			continue;
-		}
-		chain.push(evaluate(grant, 'allow'));
 	}
 
 	// A guardrail beats every allow, including the platform's (IAM.md §9.2).
@@ -245,17 +249,27 @@ export function authorize(
 		return { allow: false, reason: 'guardrail', via: guardrail.id, chain };
 	}
 
-	const allowed = chain.find((entry) => entry.outcome === 'allow');
 	if (allowed) return { allow: true, reason: 'binding', via: allowed.bindingId, chain };
 
 	if (candidates.length === 0) return { allow: false, reason: 'no-binding', chain };
-	if (chain.some((entry) => entry.outcome === 'restricted'))
-		return { allow: false, reason: 'restricted', chain };
-	if (chain.some((entry) => entry.outcome === 'expired'))
-		return { allow: false, reason: 'expired', chain };
-	if (chain.some((entry) => entry.outcome === 'condition'))
-		return { allow: false, reason: 'condition', chain };
+	if (seen.has('restricted')) return { allow: false, reason: 'restricted', chain };
+	if (seen.has('expired')) return { allow: false, reason: 'expired', chain };
+	if (seen.has('condition')) return { allow: false, reason: 'condition', chain };
 	return { allow: false, reason: 'no-binding', chain };
+}
+
+/** How one candidate grant fares for the request. Checked in the order the chain has always used. */
+function grantOutcome(
+	grant: CompiledGrant,
+	grants: CompiledGrants,
+	request: { permission: Permission; resource: ResourceRef; context?: EvaluationContext },
+	context: EvaluationContext | undefined,
+): GrantEvaluation['outcome'] {
+	if (!scopeContains(grant.scope, request.resource)) return 'scope';
+	if (grant.expiresAt != null && context && context.now >= grant.expiresAt) return 'expired';
+	if (grant.condition && !conditionHolds(grant.condition, request, grants, context)) return 'condition';
+	if (!restrictionAllows(grants.restriction, request.permission, request.resource)) return 'restricted';
+	return 'allow';
 }
 
 function evaluate(grant: CompiledGrant, outcome: GrantEvaluation['outcome']): GrantEvaluation {

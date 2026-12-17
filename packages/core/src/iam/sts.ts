@@ -36,6 +36,13 @@ const DEFAULT_TTL_SECONDS = 15 * 60;
 const MAX_TTL_SECONDS = 60 * 60;
 const SKEW_SECONDS = 60;
 const JWKS_TIMEOUT_MS = 10_000;
+/**
+ * How long an issuer's fetched key set is trusted before a refetch (a kid miss refetches sooner).
+ * A key the issuer withdraws stays accepted for at most this long (O036).
+ */
+const JWKS_TTL_MS = 60_000;
+/** Issuers come from configured trusts, but the cache is still bounded. */
+const JWKS_CACHE_MAX = 64;
 
 export type StsErrorCode = 'invalid_request' | 'invalid_grant';
 
@@ -194,6 +201,7 @@ export class TokenService {
 	fetchImpl: (input: string | URL | Request, init?: RequestInit) => Promise<Response> = (input, init) =>
 		fetch(input, init);
 	#legacyOidc: PipelineOidc | null = null;
+	readonly #jwks = new Map<string, { keys: Array<Record<string, unknown>>; fetchedAt: number }>();
 
 	constructor(private readonly ctx: CoreContext) {
 		this.#sqlite = ctx.sqlite;
@@ -317,7 +325,7 @@ export class TokenService {
 		const alg = parsed.header.alg ?? '';
 		if (alg !== 'RS256' && alg !== 'ES256')
 			throw new StsError('invalid_grant', `Unsupported subject token algorithm ${alg || 'none'}.`);
-		const keys = await this.fetchJwks(issuer);
+		const keys = await this.issuerKeys(issuer, parsed.header.kid);
 		const candidates = parsed.header.kid
 			? keys.filter((key) => key.kid === parsed.header.kid)
 			: keys;
@@ -382,6 +390,31 @@ export class TokenService {
 		const configured = Number(trust.max_ttl_seconds);
 		if (!Number.isFinite(configured) || configured <= 0) return DEFAULT_TTL_SECONDS;
 		return Math.max(1, Math.min(Math.floor(configured), MAX_TTL_SECONDS));
+	}
+
+	/**
+	 * An issuer's signing keys from the cache while fresh. A token whose `kid` the cached set lacks
+	 * refetches, so a rotated key is accepted at once; a failed fetch is never cached.
+	 */
+	private async issuerKeys(
+		issuer: string,
+		kid: string | undefined,
+	): Promise<Array<Record<string, unknown>>> {
+		const now = this.ctx.now();
+		const cached = this.#jwks.get(issuer);
+		if (
+			cached &&
+			now - cached.fetchedAt < JWKS_TTL_MS &&
+			(!kid || cached.keys.some((key) => key.kid === kid))
+		)
+			return cached.keys;
+		const keys = await this.fetchJwks(issuer);
+		if (!this.#jwks.has(issuer) && this.#jwks.size >= JWKS_CACHE_MAX) {
+			const oldest = this.#jwks.keys().next().value;
+			if (oldest !== undefined) this.#jwks.delete(oldest);
+		}
+		this.#jwks.set(issuer, { keys, fetchedAt: now });
+		return keys;
 	}
 
 	/** Fetch an issuer's JWKS. External issuers use `/.well-known/jwks.json`; GitHub uses `.well-known/jwks`. */

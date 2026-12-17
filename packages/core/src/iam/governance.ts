@@ -438,12 +438,13 @@ interface PermissionUsageRow {
   count_30d: number;
 }
 
-interface AuditUsageRow {
+interface AuditUsageGroupRow {
   org_id: string;
   actor_type: string;
   actor_id: string | null;
   action: string;
-  created_at: number;
+  n: number;
+  last_at: number;
 }
 
 interface BindingSnapshotRow {
@@ -959,11 +960,16 @@ export class GovernanceService {
 	rollupUsage(): UsageRollupResult {
 		const to = this.ctx.now();
 		const from = to - USAGE_WINDOW_MS;
+		// Grouped in SQL: one row per (org, actor, action) with its count and newest time, instead of
+		// every audit row in the window. Several actions can map to one permission, so the counts
+		// and maxima are folded per permission below, which gives the same totals.
 		const auditRows = this.#sqlite
-			.query<AuditUsageRow, [number, number]>(
-				`SELECT org_id, actor_type, actor_id, action, created_at
+			.query<AuditUsageGroupRow, [number, number]>(
+				`SELECT org_id, actor_type, actor_id, action,
+					COUNT(*) AS n, MAX(created_at) AS last_at
 				FROM audit_log
-				WHERE org_id IS NOT NULL AND created_at >= ? AND created_at <= ?`,
+				WHERE org_id IS NOT NULL AND created_at >= ? AND created_at <= ?
+				GROUP BY org_id, actor_type, actor_id, action`,
 			)
 			.all(from, to);
 
@@ -996,16 +1002,16 @@ export class GovernanceService {
 			const key = `${row.org_id}\u0000${principalType}\u0000${row.actor_id}\u0000${permission}`;
 			const entry = aggregate.get(key);
 			if (entry) {
-				entry.count += 1;
-				entry.lastUsedAt = Math.max(entry.lastUsedAt, row.created_at);
+				entry.count += row.n;
+				entry.lastUsedAt = Math.max(entry.lastUsedAt, row.last_at);
 			} else {
 				aggregate.set(key, {
 					orgId: row.org_id,
 					principalType,
 					principalId: row.actor_id,
 					permission,
-					lastUsedAt: row.created_at,
-					count: 1,
+					lastUsedAt: row.last_at,
+					count: row.n,
 				});
 			}
 		}
@@ -1176,16 +1182,18 @@ export class GovernanceService {
 			!this.ctx.iam.can(principal, 'iam:review', { type: 'org' })
 		)
 			throw new ForbiddenError('iam:read');
-		const reviews = this.#sqlite
+		// Filter by status and scope before loading items, so only the returned reviews' items are read.
+		const kept = this.#sqlite
 			.query<AccessReviewRow, [string]>(
 				'SELECT * FROM access_reviews WHERE org_id = ? ORDER BY created_at DESC',
 			)
-			.all(principal.orgId);
-		const items = this.#sqlite
-			.query<AccessReviewItemRow, [string]>(
-				'SELECT * FROM access_review_items WHERE org_id = ? ORDER BY created_at, id',
-			)
-			.all(principal.orgId);
+			.all(principal.orgId)
+			.flatMap((review) => {
+				if (options.status && review.status !== options.status) return [];
+				const scope = scopeFromRow(review);
+				return scope ? [{ review, scope }] : [];
+			});
+		const items = this.#reviewItemsFor(principal.orgId, kept.map((entry) => entry.review.id));
 		const byReview = new Map<string, AccessReviewItemRow[]>();
 		for (const item of items) {
 			const list = byReview.get(item.review_id) ?? [];
@@ -1198,23 +1206,30 @@ export class GovernanceService {
 				.listRoles(principal.orgId)
 				.map((role) => [role.id, role.permissions] as const),
 		);
-		const usage = this.#lastUsedByPrincipal(principal.orgId);
+		const usage = this.#lastUsedByPrincipal(principal.orgId, itemPrincipalIds(items));
 
-		return reviews.flatMap((review) => {
-			if (options.status && review.status !== options.status) return [];
-			const scope = scopeFromRow(review);
-			if (!scope) return [];
-			return [
-				this.#reviewView(
-					review,
-					scope,
-					byReview.get(review.id) ?? [],
-					rolePermissions,
-					usage,
-					principal,
-				),
-			];
-		});
+		return kept.map(({ review, scope }) =>
+			this.#reviewView(
+				review,
+				scope,
+				byReview.get(review.id) ?? [],
+				rolePermissions,
+				usage,
+				principal,
+			),
+		);
+	}
+
+	/** Items of the given reviews, in the order the views list them. */
+	#reviewItemsFor(orgId: string, reviewIds: readonly string[]): AccessReviewItemRow[] {
+		if (reviewIds.length === 0) return [];
+		return this.#sqlite
+			.query<AccessReviewItemRow, [string, string]>(
+				`SELECT * FROM access_review_items
+				 WHERE org_id = ? AND review_id IN (SELECT value FROM json_each(?))
+				 ORDER BY created_at, id`,
+			)
+			.all(orgId, JSON.stringify(reviewIds));
 	}
 
 	/**
@@ -1641,10 +1656,20 @@ export class GovernanceService {
 	}
 
 	#expireStale(orgId: string): void {
+		const cutoff = this.ctx.now() - REQUEST_TTL_MS;
+		// Read first: the UPDATE takes the write lock even when nothing matches, and most reads have
+		// nothing stale. The indexed check (org, status, created_at) is the same predicate.
+		const stale = this.#sqlite
+			.query(
+				`SELECT 1 FROM access_requests
+       WHERE org_id = ? AND status = 'pending' AND created_at <= ? LIMIT 1`
+			)
+			.get(orgId, cutoff);
+		if (!stale) return;
 		this.#sqlite.run(
 			`UPDATE access_requests SET status = 'expired'
        WHERE org_id = ? AND status = 'pending' AND created_at <= ?`,
-			[orgId, this.ctx.now() - REQUEST_TTL_MS]
+			[orgId, cutoff]
 		);
 	}
 
@@ -1728,7 +1753,7 @@ export class GovernanceService {
 			scope,
 			items,
 			rolePermissions,
-			this.#lastUsedByPrincipal(principal.orgId),
+			this.#lastUsedByPrincipal(principal.orgId, itemPrincipalIds(items)),
 			principal,
 		);
 	}
@@ -1891,10 +1916,15 @@ export class GovernanceService {
 		);
 	}
 
-	/** Newest use per `(principal_type, principal_id, permission)` in the org's usage rows. */
-	#lastUsedByPrincipal(orgId: string): Map<string, number> {
+	/**
+	 * Newest use per `(principal_type, principal_id, permission)` in the org's usage rows. Pass
+	 * `principalIds` to read only those principals; a view only looks up its items' principals.
+	 */
+	#lastUsedByPrincipal(orgId: string, principalIds?: readonly string[]): Map<string, number> {
 		const out = new Map<string, number>();
+		if (principalIds?.length === 0) return out;
 		try {
+			const scoped = principalIds !== undefined;
 			const rows = this.#sqlite
 				.query<
 					{
@@ -1903,14 +1933,14 @@ export class GovernanceService {
 						permission: string;
 						last_used_at: number;
 					},
-					[string]
+					[string, string, string]
 				>(
 					`SELECT principal_type, principal_id, permission, MAX(last_used_at) AS last_used_at
 					FROM iam_permission_usage
-					WHERE org_id = ?
+					WHERE org_id = ? AND (? = '' OR principal_id IN (SELECT value FROM json_each(?)))
 					GROUP BY principal_type, principal_id, permission`,
 				)
-				.all(orgId);
+				.all(orgId, scoped ? 'scoped' : '', scoped ? JSON.stringify(principalIds) : '[]');
 			for (const row of rows)
 				out.set(
 					usageKey(row.principal_type, row.principal_id, row.permission),
@@ -2033,6 +2063,11 @@ function usagePrincipalType(
 		default:
 			return null;
 	}
+}
+
+/** The distinct principal ids a list of review items names, for scoping the usage read. */
+function itemPrincipalIds(items: readonly { principal_id: string }[]): string[] {
+	return [...new Set(items.map((item) => item.principal_id))];
 }
 
 function usageKey(
