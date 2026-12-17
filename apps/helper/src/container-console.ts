@@ -578,8 +578,12 @@ export class ContainerConsole {
 			this.killTagged(session.id, 'SIGHUP');
 			session.pty.kill('SIGHUP');
 			const done = await Promise.race([session.pty.exited.then(() => true), Bun.sleep(2_000).then(() => false)]);
-			if (!done) session.pty.kill('SIGKILL');
-			this.killTagged(session.id, 'SIGKILL');
+			// A client that exited on its own was already swept by `reap` (its exit handler runs first),
+			// so the host-wide /proc scan is only repeated when the shell had to be force-killed.
+			if (!done) {
+				session.pty.kill('SIGKILL');
+				this.killTagged(session.id, 'SIGKILL');
+			}
 			session.finish(done ? (session.exitCode ?? 0) : -1);
 		}
 		this.sessions.delete(session.id);
