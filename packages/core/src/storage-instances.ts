@@ -1397,7 +1397,7 @@ export class StorageService {
 						objectStorage: {
 							engine: row.engine,
 							version: row.version,
-								buckets: buckets
+							buckets: buckets
 								.filter((bucket) => !bucket.deleteRequestedAt)
 								.map((bucket) => ({
 									name: bucket.name,
