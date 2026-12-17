@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -364,6 +365,54 @@ describe('GatewayResponseCache bounded LRU & optional SQLite backing store', () 
 			await cache2.invalidateAlias('org_1', 'aia_1');
 			expect(await cache2.get('org_1', 'persist_hash')).toBeNull();
 			store2.close();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('SQLite store keeps the running byte total exact across writes, evictions and reopen', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'yoal-ai-cache-total-'));
+		const dbPath = join(dir, 'cache.sqlite');
+		const now = 3_000_000;
+		const mk = (hash: string, size: number) => ({
+			orgId: 'org_1',
+			aliasId: 'aia_1',
+			hash,
+			status: 200,
+			contentType: 'application/json',
+			body: new Uint8Array(size).fill(1),
+			routeName: 'org_1/chat-4b',
+			createdAt: now,
+			expiresAt: now + 60_000,
+			bytes: size + 200,
+		});
+		const readTotals = () => {
+			const raw = new Database(dbPath, { readonly: true });
+			try {
+				const sum = raw.query<{ t: number }, []>('SELECT COALESCE(SUM(bytes), 0) AS t FROM ai_response_cache').get()!.t;
+				const tracked = raw
+					.query<{ t: number }, []>('SELECT total_bytes AS t FROM ai_response_cache_totals WHERE id = 1')
+					.get()!.t;
+				return { sum, tracked };
+			} finally {
+				raw.close();
+			}
+		};
+		try {
+			const store = new SqliteResponseCacheStore(dbPath, { maxBytes: 4096 });
+			for (let i = 0; i < 12; i++) store.set(mk(`h${i}`, 500));
+			const after = readTotals();
+			expect(after.tracked).toBe(after.sum);
+			expect(after.sum).toBeLessThanOrEqual(4096);
+			store.deleteByAlias('org_1', 'aia_1');
+			expect(readTotals()).toEqual({ sum: 0, tracked: 0 });
+			store.set(mk('again', 100));
+			store.close();
+
+			// Reopen re-derives the total from the table, so it stays exact.
+			const reopened = new SqliteResponseCacheStore(dbPath, { maxBytes: 4096 });
+			expect(readTotals().tracked).toBe(readTotals().sum);
+			reopened.close();
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
