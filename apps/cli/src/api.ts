@@ -3638,7 +3638,8 @@ export class ApiClient {
 			'PUT',
 			`/api/v1/storage/${encodeURIComponent(name)}/objects/item?${params.toString()}`,
 			{
-				body: body.slice().buffer as ArrayBuffer,
+				// Hand over the bytes as-is when the view covers its whole buffer; copy only a partial view.
+				body: (body.byteOffset === 0 && body.byteLength === body.buffer.byteLength ? body.buffer : body.slice().buffer) as ArrayBuffer,
 				headers: { 'content-type': contentType },
 			},
 		);
