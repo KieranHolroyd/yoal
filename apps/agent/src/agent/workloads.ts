@@ -154,7 +154,7 @@ export const workloadMethods = {
 	/**
 	 * Workload identity (IAM.md I18). The runtime recovers a token during converge; this loop
 	 * rotates delivered tokens at 50% of their lifetime without touching desired state or restarting
-	 * a unit. `retain` drops workloads that left this node.
+	 * a unit. `retain` drops workloads that left this node (identity tokens and cached member status).
 	 */
 	async identityLoop(this: AgentRuntime): Promise<void> {
 		while (this.running) {
@@ -162,7 +162,10 @@ export const workloadMethods = {
 			if (!this.running || !this.desired) continue;
 			if (this.desired !== this.lastIdentityDesired) {
 				this.lastIdentityDesired = this.desired;
-				this.identity.retain(new Set(this.desired.workloads.map((workload) => workload.id)));
+				const onNode = new Set(this.desired.workloads.map((workload) => workload.id));
+				this.identity.retain(onNode);
+				// Member status probes cached for workloads that left this node (O287).
+				this.memberStatusCache.retain(onNode);
 			}
 			try {
 				await this.identity.refresh(this.workloads.identityWorkloads(), this.shutdownController.signal);
