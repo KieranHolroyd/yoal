@@ -147,9 +147,22 @@
 	});
 
 	const visible = $derived(table.getRowModel().rows);
+	// The last rows handed to `onrows`; a search or sort that leaves the same rows in the same
+	// order does not re-emit, so the page does not re-derive its state for nothing.
+	let emitted: { rows: T[]; to: typeof onrows } | null = null;
 	$effect(() => {
 		onmatch?.(visible.length);
-		onrows?.(visible.map((row) => row.original));
+		const next = visible.map((row) => row.original);
+		if (
+			emitted &&
+			emitted.to === onrows &&
+			emitted.rows.length === next.length &&
+			emitted.rows.every((item, i) => item === next[i])
+		) {
+			return;
+		}
+		emitted = { rows: next, to: onrows };
+		onrows?.(next);
 	});
 
 	function headClassFor(column: DataColumn<T>): string {
