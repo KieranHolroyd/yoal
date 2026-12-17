@@ -155,7 +155,8 @@ export function trafficFromAccessLogs(
 	const where = ["source = 'access'", "scope_kind = 'project'", 'ts >= ?', 'ts <= ?', 'project_id IN (SELECT value FROM json_each(?))'];
 	const params: (string | number)[] = [fromMs, toMsValue, JSON.stringify(query.projectIds)];
 	if (query.orgId !== undefined) {
-		where.unshift('org_id = ?');
+		// Lines ingested without an org carry '' and still belong to these projects.
+		where.unshift("org_id IN (?, '')");
 		params.unshift(query.orgId);
 	}
 	if (query.host) {
