@@ -95,9 +95,15 @@
 	// A minimum of 0 still keeps one copy; idle stop takes it to zero (D474).
 	const floor = $derived(scaling.policy.enabled ? Math.max(1, scaling.policy.min) : 1);
 	const top = $derived(scaling.policy.enabled ? Math.min(ceiling, scaling.policy.max) : ceiling);
-	const unsettled = $derived(
-		moving || scaling.rollout?.status === 'rolling' || scaling.copies.some((copy) => copy.status === 'pending' || copy.status === 'starting')
-	);
+	// A relocation lives in the page data, not the scaling view: while one runs, reload the page so
+	// the panel sees it finish.
+	$effect(() => {
+		if (!moving) return;
+		const timer = setInterval(() => {
+			if (document.visibilityState === 'visible') void invalidateAll();
+		}, 5_000);
+		return () => clearInterval(timer);
+	});
 
 	const MODE: Record<ScalingView['mode'], string> = {
 		spread: 'Each copy runs on its own node, and requests are balanced across the copies that are up.',
