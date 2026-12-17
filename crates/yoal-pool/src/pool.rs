@@ -542,14 +542,15 @@ impl Pool {
         let mut seen: HashMap<std::ffi::OsString, (usize, fs::Metadata)> = HashMap::new();
         let mut any = false;
         for &i in &self.order {
-            let Ok(entries) = sys::read_dir(self.fd(i), rel) else {
+            // Names a faster branch already provides, and tmp files, are skipped before lstat.
+            let Ok(entries) = sys::read_dir_where(self.fd(i), rel, |name| {
+                name.as_bytes().starts_with(TMP_PREFIX.as_bytes())
+                    || seen.contains_key(name)
+            }) else {
                 continue;
             };
             any = true;
             for (name, m) in entries {
-                if name.as_bytes().starts_with(TMP_PREFIX.as_bytes()) || seen.contains_key(&name) {
-                    continue;
-                }
                 seen.insert(name, (i, m));
             }
         }
