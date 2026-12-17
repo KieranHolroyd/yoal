@@ -389,7 +389,8 @@ export class NatsConnection {
 				const start = end + 2;
 				if (this.buffer.length < start + total + 2) return;
 				const body = this.buffer.slice(start, start + total);
-				this.buffer = this.buffer.slice(start + total + 2);
+				// A view, not a copy: the remainder is never written to, so the next frame needs no copy of it.
+				this.buffer = this.buffer.subarray(start + total + 2);
 				this.dispatch({
 					subject: parts[1],
 					sid: parts[2],
@@ -399,7 +400,7 @@ export class NatsConnection {
 				});
 				continue;
 			}
-			this.buffer = this.buffer.slice(end + 2);
+			this.buffer = this.buffer.subarray(end + 2);
 			if (op === 'INFO') {
 				try {
 					this.info = JSON.parse(line.slice(5));
