@@ -154,7 +154,8 @@ export function runLeaseSeconds(ctx: CoreContext, project: ProjectRow, workload:
 	if (!nodeHasCapability(ctx, workload.nodeId, RUN_LEASES_CAPABILITY)) return null;
 	// A worker that cannot move gains nothing from a lease and would only be stopped by it.
 	if (moveBlocker(ctx, project, workload, spec)) return null;
-	const computeNodes = ctx.db.select().from(nodes).all().filter((node) => ctx.nodes.view(node).roles.includes('compute'));
+	// Roles come from the node row alone, so the certificate lookup `view` would otherwise do per node is skipped.
+	const computeNodes = ctx.db.select().from(nodes).all().filter((node) => ctx.nodes.view(node, null).roles.includes('compute'));
 	return computeNodes.length >= 2 ? ttl : null;
 }
 
@@ -418,9 +419,14 @@ export function balanceSnapshot(ctx: CoreContext, exclude: ReadonlySet<string> =
 		.innerJoin(deployments, eq(deployments.id, workloads.deploymentId))
 		.where(and(isNull(projects.deletedAt), eq(deployments.status, 'active')))
 		.all();
-	const replicaRows = featureEnabled(ctx.config, 'MULTI_NODE_REPLICAS')
-		? ctx.db.select().from(workloadReplicas).all()
-		: [];
+	// Copies grouped by workload once, so each workload below reads its own list (same order as a scan).
+	const replicasByWorkload = new Map<string, (typeof workloadReplicas.$inferSelect)[]>();
+	if (featureEnabled(ctx.config, 'MULTI_NODE_REPLICAS'))
+		for (const row of ctx.db.select().from(workloadReplicas).all()) {
+			const list = replicasByWorkload.get(row.workloadId);
+			if (list) list.push(row);
+			else replicasByWorkload.set(row.workloadId, [row]);
+		}
 	const units: BalanceUnit[] = [];
 	for (const { workload, project } of rows) {
 		if (!workload.nodeId || !ACTIVE_STATUSES.includes(workload.status)) continue;
@@ -428,7 +434,7 @@ export function balanceSnapshot(ctx: CoreContext, exclude: ReadonlySet<string> =
 		const spread = effectiveSpread(ctx, resolvedSpread(spec.placement, placementSpecFor(project as ProjectRow), ctx.cluster.get().replicas.spread));
 		const allowed = candidates.filter((candidate) => canHost(ctx, candidate.id, spec, workload.projectId)).map((candidate) => candidate.id);
 		const allowedNodeIds = allowed.length === candidates.length ? null : allowed;
-		const copies = replicaRows.filter((row) => row.workloadId === workload.id);
+		const copies = replicasByWorkload.get(workload.id) ?? [];
 		if (copies.length === 0) {
 			units.push({
 				id: workload.id,
