@@ -3561,8 +3561,13 @@ export class UserPoolEngineService {
 		this.requestWindow.delete(key);
 		this.requestWindow.set(key, recent);
 		if (this.requestWindow.size > 10_000) {
-			for (const [entry, times] of this.requestWindow)
-				if (times.every((at) => now - at >= windowMs)) this.requestWindow.delete(entry);
+			// A successful push moves the key to the end of the Map, so the front holds the least
+			// recently active keys. Sweep expired ones from there and stop at the first still in the window.
+			for (const [entry, times] of this.requestWindow) {
+				const last = times[times.length - 1];
+				if (last !== undefined && now - last < windowMs) break;
+				this.requestWindow.delete(entry);
+			}
 		}
 		return true;
 	}

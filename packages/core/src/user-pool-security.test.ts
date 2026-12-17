@@ -236,3 +236,28 @@ describe('breached-password checks', () => {
 		expect(core.userPools.listUsers(owner, pool.id)).toHaveLength(0);
 	});
 });
+
+describe('request rate limiter', () => {
+	type Limiter = {
+		allowRequest(key: string, limit: number): boolean;
+		requestWindow: Map<string, number[]>;
+	};
+
+	test('sweeps expired keys once the map is large and keeps fresh ones', () => {
+		now = Date.parse('2026-11-09T12:00:00Z');
+		const limiter = core.userPoolEngine as unknown as Limiter;
+		const windowMs = 15 * 60 * 1000;
+
+		// Keys from earlier tests may already sit in the map, so measure from its current size.
+		const before = limiter.requestWindow.size;
+		for (let i = 0; i < 10_001; i += 1) expect(limiter.allowRequest(`fresh-${i}`, 5)).toBe(true);
+		// Every key is still inside the window, so the sweep stops at the first one and drops nothing.
+		expect(limiter.requestWindow.size).toBe(before + 10_001);
+
+		now += windowMs + 1;
+		expect(limiter.allowRequest('after-window', 5)).toBe(true);
+		// Everything older than the window is swept; only the key just admitted remains.
+		expect(limiter.requestWindow.size).toBe(1);
+		expect(limiter.requestWindow.has('after-window')).toBe(true);
+	});
+});
