@@ -14,7 +14,7 @@ migration checks and the unit lane ([CONTRIBUTING.md](../CONTRIBUTING.md)).
 | Lane | Trigger (CI) | Runner | Command | Needs |
 |---|---|---|---|---|
 | Unit | every PR and main push (`ci.yml` → test) | ubuntu-latest | `bun run test:unit` (or `bun test`) | Bun. Telemetry tests need ClickHouse: CI starts one; locally `bun run dev:clickhouse`, or they skip |
-| Coverage | every PR and main push (`ci.yml` → coverage, informational) | ubuntu-latest | `bun run test:coverage` | As the unit lane; writes `coverage/` |
+| Coverage | main push only (`ci.yml` → coverage, informational) | ubuntu-latest | `bun run test:coverage` | As the unit lane; writes `coverage/` |
 | Migrations and schema parity | every PR and main push (`ci.yml` → test) | ubuntu-latest | `bun run check:migrations` | Git history for the append-only check (`YOAL_MIGRATION_BASE_REF`, default `HEAD`) |
 | Control plane REST + MCP OAuth | every PR and main push (`ci.yml` → e2e) | ubuntu-latest | `bun run test:e2e:control-plane` | A free port (`YOAL_E2E_PORT`, default 5173); starts and stops its own dev server |
 | Control plane operations, orgs | manual | your machine | `YOAL_BASE=http://localhost:<port> bun apps/control-plane/tests/{operations,orgs}.e2e.ts` | A dev server you start with `YOAL_DEV_PASSWORD_LOGIN=1` and a fresh data dir |
