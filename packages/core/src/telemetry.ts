@@ -921,6 +921,21 @@ export class TelemetryStore {
 	}
 
 	/**
+	 * The summed response bytes `query` would return for the same input, computed server-side in
+	 * one row. Quota checks only need the total, not one row per hour x host x project.
+	 */
+	async totalBytes(input: TelemetryQuery): Promise<number> {
+		return this.#guarded('totalBytes', 0, async () => {
+			const fromMs = toEpochMs(input.from);
+			const toMs = toEpochMs(input.to);
+			if (toMs < fromMs) return 0;
+			const source = this.#sourceFor(input);
+			const rows = await this.#read(`SELECT toFloat64(sum(bytes)) AS bytes FROM ${source.sql} AS src`, source.params);
+			return readNumber(rows[0]?.['bytes']);
+		});
+	}
+
+	/**
 	 * Dashboard projection of the same hot store. Totals, series, host/project breakdowns and
 	 * top paths/referrers come from three reads instead of one per card.
 	 */
