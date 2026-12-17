@@ -307,18 +307,18 @@ export async function handlePlaygroundInvoke(
 	let task: PlaygroundInvokeTask;
 
 	if (isMultipart) {
-		let rawBytes: Uint8Array;
+		let rawBuffer: ArrayBuffer;
 		try {
-			rawBytes = new Uint8Array(await request.arrayBuffer());
+			rawBuffer = await request.arrayBuffer();
 		} catch {
 			return playgroundError(400, 'Could not read the uploaded file.', 'bad_request');
 		}
-		if (rawBytes.byteLength > limit) {
+		if (rawBuffer.byteLength > limit) {
 			return playgroundError(413, 'File is too large for the playground (max 15 MiB).', 'too_large');
 		}
 		let form: Awaited<ReturnType<Response['formData']>>;
 		try {
-			form = await new Response(rawBytes, {
+			form = await new Response(rawBuffer, {
 				headers: { 'content-type': request.headers.get('content-type') ?? 'multipart/form-data' }
 			}).formData();
 		} catch {

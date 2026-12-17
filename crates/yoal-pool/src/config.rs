@@ -436,7 +436,10 @@ mod tests {
         assert!(toml::from_str::<W>("d = -1").is_err());
         assert!(toml::from_str::<W>("d = -10.5").is_err());
         assert!(toml::from_str::<W>("d = inf").is_err());
-        assert!(toml::from_str::<W>("d = 1.5").is_ok());
+        assert_eq!(
+            toml::from_str::<W>("d = 1.5").unwrap().d.0,
+            Duration::from_millis(1500)
+        );
         assert!(Dur::parse(&format!("{}9s", "9".repeat(400))).is_err());
         assert!(Dur::parse("-5s").is_err());
     }

@@ -138,9 +138,14 @@ export function emptyAiFlowInsights(): AiFlowInsights {
 	};
 }
 
-export function formatDurationSpan(startIso: string | null | undefined, endIso: string | null | undefined): string | null {
-	if (!startIso || !endIso) return null;
-	const ms = Date.parse(endIso) - Date.parse(startIso);
+export function formatDurationSpan(
+	start: string | number | null | undefined,
+	end: string | number | null | undefined
+): string | null {
+	if (start == null || end == null || start === '' || end === '') return null;
+	const startMs = typeof start === 'number' ? start : Date.parse(start);
+	const endMs = typeof end === 'number' ? end : Date.parse(end);
+	const ms = endMs - startMs;
 	if (!Number.isFinite(ms) || ms < 0) return null;
 	if (ms < 1000) return `${Math.round(ms)}ms`;
 	if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;

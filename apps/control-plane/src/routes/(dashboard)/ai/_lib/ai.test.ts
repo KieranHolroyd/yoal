@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
 	aliasTargetWarnings,
 	findRoute,
+	formatDurationSpan,
 	hardwareSuffix,
 	hardwareTone,
 	routeGroups,
@@ -83,5 +84,15 @@ describe('hardware display', () => {
 		const groups = routeGroups(choices);
 		const providerGroup = groups.find((group) => group.label === 'Provider models');
 		expect(providerGroup?.items[0]?.hardware?.label).toBe('Provider');
+	});
+});
+
+describe('formatDurationSpan', () => {
+	test('formats both epoch-ms numbers and ISO timestamps', () => {
+		expect(formatDurationSpan(1_000, 1_450)).toBe('450ms');
+		expect(formatDurationSpan(1_000, 4_250)).toBe('3.3s');
+		expect(formatDurationSpan('2026-12-17T00:00:00Z', '2026-12-17T00:02:15Z')).toBe('2m 15s');
+		expect(formatDurationSpan(null, 2_000)).toBeNull();
+		expect(formatDurationSpan(2_000, 1_000)).toBeNull();
 	});
 });
