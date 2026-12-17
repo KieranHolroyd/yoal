@@ -1,5 +1,7 @@
 <script lang="ts">
+	import { browser } from '$app/env';
 	import { invalidateAll } from '$app/navigation';
+	import { createQuery } from '@tanstack/svelte-query';
 	import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
 	import CircleDashedIcon from '@lucide/svelte/icons/circle-dashed';
 	import CircleMinusIcon from '@lucide/svelte/icons/circle-minus';
@@ -7,6 +9,7 @@
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import type { HaVerifyCheckStatus, HaVerifyView } from '@yoal/contracts';
 	import { askConfirm } from '#lib/confirm.svelte.js';
+	import { fetchJson } from '#lib/query.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import StatusBadge from '#lib/components/yoal/StatusBadge.svelte';
 	import type { Tone } from '#lib/status.js';
@@ -38,20 +41,33 @@
 		skip: 'text-muted-foreground'
 	};
 
-	const state = $derived(STATE[verification.state]);
-	const what = $derived(verification.kind === 'flags' ? 'Turn on' : 'Apply');
-
-	// Re-read the page every few seconds until the run is decided (it finishes server-side).
+	// Only this run's record is re-read every few seconds until it is decided (it finishes
+	// server-side), not the whole HA page load. The page data is refreshed once when it is decided.
+	const polled = createQuery(() => ({
+		queryKey: ['ha-verify', verification.id] as const,
+		queryFn: ({ signal }) =>
+			fetchJson<HaVerifyView | null>('/api/v1/ha/verify', { signal, cache: 'no-store' }),
+		enabled: browser && verification.state === 'running',
+		refetchInterval: (query: { state: { data?: HaVerifyView | null } }) =>
+			query.state.data && query.state.data.state !== 'running' ? false : 4_000,
+		retry: false
+	}));
+	// Only while the page's own run is still running: a cached answer must not outlive a revert.
+	const latest = $derived(
+		verification.state === 'running' && polled.data?.id === verification.id ? polled.data : verification
+	);
 	$effect(() => {
-		if (verification.state !== 'running') return;
-		const timer = setInterval(() => void invalidateAll(), 4_000);
-		return () => clearInterval(timer);
+		if (verification.state !== 'running' || !polled.data) return;
+		if (polled.data.id === verification.id && polled.data.state !== 'running') void invalidateAll();
 	});
+
+	const state = $derived(STATE[latest.state]);
+	const what = $derived(verification.kind === 'flags' ? 'Turn on' : 'Apply');
 
 	function revert() {
 		askConfirm({
 			title: 'Revert this HA change?',
-			description: verification.revertSummary,
+			description: latest.revertSummary,
 			confirmLabel: 'Revert',
 			tone: 'danger',
 			action: '?/revertHaChange',
@@ -63,16 +79,16 @@
 <section class="rounded-xl border bg-card text-sm shadow-xs" aria-labelledby="ha-post-apply-title">
 	<div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-5 pt-4 sm:px-6">
 		<h3 id="ha-post-apply-title" class="font-medium">After {what}</h3>
-		<StatusBadge status={verification.state} label={state.label} tone={state.tone} />
-		<span class="text-xs text-muted-foreground" title={formatDateTime(verification.startedAt)}>
-			started {formatRelative(verification.startedAt)}
+		<StatusBadge status={latest.state} label={state.label} tone={state.tone} />
+		<span class="text-xs text-muted-foreground" title={formatDateTime(latest.startedAt)}>
+			started {formatRelative(latest.startedAt)}
 		</span>
-		{#if verification.state === 'running'}
+		{#if latest.state === 'running'}
 			<LoaderCircleIcon class="size-3.5 animate-spin text-muted-foreground" aria-hidden="true" />
 		{/if}
 	</div>
 	<ul class="space-y-2 px-5 py-3 sm:px-6" aria-live="polite">
-		{#each verification.checks as check (check.id)}
+		{#each latest.checks as check (check.id)}
 			{@const Icon = ICON[check.status]}
 			<li class="flex gap-2.5">
 				<Icon class="mt-0.5 size-4 shrink-0 {ICON_CLASS[check.status]}" aria-hidden="true" />
@@ -85,11 +101,11 @@
 			<li class="text-xs text-muted-foreground">Waiting for the control plane to come back…</li>
 		{/each}
 	</ul>
-	{#if verification.canRevert}
+	{#if latest.canRevert}
 		<div
 			class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t bg-muted/30 px-5 py-3 text-xs sm:px-6"
 		>
-			<span class="text-pretty text-muted-foreground">{verification.revertSummary}</span>
+			<span class="text-pretty text-muted-foreground">{latest.revertSummary}</span>
 			<Button size="sm" variant="destructive" disabled={!canRevert} onclick={revert}>Revert</Button>
 		</div>
 	{/if}
