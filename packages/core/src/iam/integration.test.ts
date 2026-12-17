@@ -418,6 +418,36 @@ describe('access request expiry on read', () => {
 	});
 });
 
+describe('access reviews list', () => {
+	test('status filters before items load, and only the returned reviews carry their items', () => {
+		const org = 'org_reviews';
+		const owner = ownerOf(org);
+		core.ctx.iam.bind(owner, {
+			principalType: 'user',
+			principalId: owner.userId,
+			roleId: 'owner',
+			scope: { type: 'org' },
+		});
+		core.ctx.iam.bind(owner, {
+			principalType: 'user',
+			principalId: 'user_reviewed',
+			roleId: 'viewer',
+			scope: { type: 'org' },
+		});
+		const first = core.ctx.governance.startReview(owner, { name: 'First', scope: { type: 'org' } });
+		now += 1_000;
+		const second = core.ctx.governance.startReview(owner, { name: 'Second', scope: { type: 'org' } });
+		core.ctx.governance.completeReview(owner, first.id);
+
+		const open = core.ctx.governance.listReviews(owner, { status: 'open' });
+		expect(open.map((review) => review.id)).toEqual([second.id]);
+		const all = core.ctx.governance.listReviews(owner);
+		expect(all.map((review) => review.id)).toEqual([second.id, first.id]);
+		expect(all.find((review) => review.id === second.id)?.items.length).toBe(second.items.length);
+		expect(second.items.length).toBeGreaterThan(0);
+	});
+});
+
 describe('usage rollup', () => {
 	test('audit rows roll up to one count and newest use per principal and permission', () => {
 		const org = 'org_usage';

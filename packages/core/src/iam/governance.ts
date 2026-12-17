@@ -1182,16 +1182,18 @@ export class GovernanceService {
 			!this.ctx.iam.can(principal, 'iam:review', { type: 'org' })
 		)
 			throw new ForbiddenError('iam:read');
-		const reviews = this.#sqlite
+		// Filter by status and scope before loading items, so only the returned reviews' items are read.
+		const kept = this.#sqlite
 			.query<AccessReviewRow, [string]>(
 				'SELECT * FROM access_reviews WHERE org_id = ? ORDER BY created_at DESC',
 			)
-			.all(principal.orgId);
-		const items = this.#sqlite
-			.query<AccessReviewItemRow, [string]>(
-				'SELECT * FROM access_review_items WHERE org_id = ? ORDER BY created_at, id',
-			)
-			.all(principal.orgId);
+			.all(principal.orgId)
+			.flatMap((review) => {
+				if (options.status && review.status !== options.status) return [];
+				const scope = scopeFromRow(review);
+				return scope ? [{ review, scope }] : [];
+			});
+		const items = this.#reviewItemsFor(principal.orgId, kept.map((entry) => entry.review.id));
 		const byReview = new Map<string, AccessReviewItemRow[]>();
 		for (const item of items) {
 			const list = byReview.get(item.review_id) ?? [];
@@ -1204,23 +1206,30 @@ export class GovernanceService {
 				.listRoles(principal.orgId)
 				.map((role) => [role.id, role.permissions] as const),
 		);
-		const usage = this.#lastUsedByPrincipal(principal.orgId);
+		const usage = this.#lastUsedByPrincipal(principal.orgId, itemPrincipalIds(items));
 
-		return reviews.flatMap((review) => {
-			if (options.status && review.status !== options.status) return [];
-			const scope = scopeFromRow(review);
-			if (!scope) return [];
-			return [
-				this.#reviewView(
-					review,
-					scope,
-					byReview.get(review.id) ?? [],
-					rolePermissions,
-					usage,
-					principal,
-				),
-			];
-		});
+		return kept.map(({ review, scope }) =>
+			this.#reviewView(
+				review,
+				scope,
+				byReview.get(review.id) ?? [],
+				rolePermissions,
+				usage,
+				principal,
+			),
+		);
+	}
+
+	/** Items of the given reviews, in the order the views list them. */
+	#reviewItemsFor(orgId: string, reviewIds: readonly string[]): AccessReviewItemRow[] {
+		if (reviewIds.length === 0) return [];
+		return this.#sqlite
+			.query<AccessReviewItemRow, [string, string]>(
+				`SELECT * FROM access_review_items
+				 WHERE org_id = ? AND review_id IN (SELECT value FROM json_each(?))
+				 ORDER BY created_at, id`,
+			)
+			.all(orgId, JSON.stringify(reviewIds));
 	}
 
 	/**
@@ -1744,7 +1753,7 @@ export class GovernanceService {
 			scope,
 			items,
 			rolePermissions,
-			this.#lastUsedByPrincipal(principal.orgId),
+			this.#lastUsedByPrincipal(principal.orgId, itemPrincipalIds(items)),
 			principal,
 		);
 	}
@@ -1907,10 +1916,15 @@ export class GovernanceService {
 		);
 	}
 
-	/** Newest use per `(principal_type, principal_id, permission)` in the org's usage rows. */
-	#lastUsedByPrincipal(orgId: string): Map<string, number> {
+	/**
+	 * Newest use per `(principal_type, principal_id, permission)` in the org's usage rows. Pass
+	 * `principalIds` to read only those principals; a view only looks up its items' principals.
+	 */
+	#lastUsedByPrincipal(orgId: string, principalIds?: readonly string[]): Map<string, number> {
 		const out = new Map<string, number>();
+		if (principalIds?.length === 0) return out;
 		try {
+			const scoped = principalIds !== undefined;
 			const rows = this.#sqlite
 				.query<
 					{
@@ -1919,14 +1933,14 @@ export class GovernanceService {
 						permission: string;
 						last_used_at: number;
 					},
-					[string]
+					[string, string?]
 				>(
 					`SELECT principal_type, principal_id, permission, MAX(last_used_at) AS last_used_at
 					FROM iam_permission_usage
-					WHERE org_id = ?
+					WHERE org_id = ?${scoped ? ' AND principal_id IN (SELECT value FROM json_each(?))' : ''}
 					GROUP BY principal_type, principal_id, permission`,
 				)
-				.all(orgId);
+				.all(orgId, ...(scoped ? [JSON.stringify(principalIds)] : []));
 			for (const row of rows)
 				out.set(
 					usageKey(row.principal_type, row.principal_id, row.permission),
@@ -2049,6 +2063,11 @@ function usagePrincipalType(
 		default:
 			return null;
 	}
+}
+
+/** The distinct principal ids a list of review items names, for scoping the usage read. */
+function itemPrincipalIds(items: readonly { principal_id: string }[]): string[] {
+	return [...new Set(items.map((item) => item.principal_id))];
 }
 
 function usageKey(
