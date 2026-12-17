@@ -49,7 +49,10 @@ const MAX_CAPTURE = 256 * 1024;
 const RESULT_HEAD = 4_000;
 const RESULT_TAIL = 8_000;
 const START_WAIT_MS = 120_000;
-const POLL_MS = 2_000;
+// Start-up polls back off from POLL_MIN_MS to POLL_MAX_MS: a warm start is seen quickly, and a
+// first start that downloads its image is checked every few seconds rather than every two.
+const POLL_MIN_MS = 500;
+const POLL_MAX_MS = 4_000;
 
 export interface CloudShellRunDeps {
 	/** One container-console call against the caller's cloud shell (`handleContainerConsole`). */
@@ -156,6 +159,7 @@ async function ensureRunning(
 		started = true;
 	}
 	const deadline = now() + START_WAIT_MS;
+	let interval = POLL_MIN_MS;
 	for (;;) {
 		state = deps.shells.state(principal);
 		if (state.shell?.status === 'running') return { started, node: state.shell.node?.name ?? null };
@@ -168,7 +172,8 @@ async function ensureRunning(
 			throw new Error(
 				'Your cloud shell is still starting (the first start downloads its image). Nothing was run; try again in a minute.'
 			);
-		await sleep(POLL_MS);
+		await sleep(interval);
+		interval = Math.min(interval * 2, POLL_MAX_MS);
 	}
 }
 
@@ -185,6 +190,9 @@ async function readTranscript(response: Response, id: string, signal: AbortSigna
 	let transcript = '';
 	let captured = 0;
 	const end = new RegExp(`\\x1eYOAL-END-${id} \\d+\\x1e`);
+	// The marker is shorter than this overlap, so a marker split across two chunks is still found
+	// while each chunk tests a window instead of the whole 256 KiB transcript.
+	const overlap = Math.max(256, id.length + 64);
 	const onAbort = () => void reader.cancel().catch(() => undefined);
 	signal.addEventListener('abort', onAbort, { once: true });
 	try {
@@ -205,12 +213,14 @@ async function readTranscript(response: Response, id: string, signal: AbortSigna
 				if (event === 'exit') return transcript + output.decode();
 				if (event !== 'data' || data.length === 0) continue;
 				const bytes = Buffer.from(data.join(''), 'base64');
+				const before = transcript.length;
 				if (captured < MAX_CAPTURE) {
 					const kept = bytes.subarray(0, MAX_CAPTURE - captured);
 					captured += kept.length;
 					transcript += output.decode(kept, { stream: true });
 				}
-				if (end.test(transcript)) return transcript + output.decode();
+				if (transcript.length !== before && end.test(transcript.slice(Math.max(0, before - overlap))))
+					return transcript + output.decode();
 			}
 		}
 	} finally {
