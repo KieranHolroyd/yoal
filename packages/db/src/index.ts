@@ -108,6 +108,15 @@ export function createDb(options: OpenOptions) {
 	const sqlite = new Database(options.path, { create: true, strict: true });
 	for (const pragma of DISK_PRAGMAS) sqlite.run(`PRAGMA ${pragma}`);
 	if (options.migrate !== false) migrate(sqlite);
+	// Statistics for the planner (sqlite_stat1) on the low-cardinality status columns and the
+	// multi-column indexes. Bounded by analysis_limit; a no-op when the stats are already fresh.
+	// Best effort: a busy or read-only file must not stop the database from opening.
+	try {
+		sqlite.run('PRAGMA analysis_limit = 1000');
+		sqlite.run('PRAGMA optimize');
+	} catch {
+		// The planner works without fresh statistics.
+	}
 	return { sqlite, db: drizzle(sqlite, { schema }) };
 }
 
