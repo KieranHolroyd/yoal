@@ -67,17 +67,24 @@ function toMs(value: TimeInput): number {
 
 /** The smallest duration whose cumulative weight reaches `q` of the total. */
 export function weightedPercentile(values: [number, number][], q: number): number {
-	if (values.length === 0) return 0;
+	return weightedPercentiles(values, [q])[0]!;
+}
+
+/** Several quantiles of one list, sorting it once. Same results as `weightedPercentile` per quantile. */
+function weightedPercentiles(values: [number, number][], quantiles: readonly number[]): number[] {
+	if (values.length === 0) return quantiles.map(() => 0);
 	const sorted = [...values].sort((a, b) => a[0] - b[0]);
 	const total = sorted.reduce((sum, [, weight]) => sum + weight, 0);
-	if (total <= 0) return 0;
-	const target = q * total;
-	let seen = 0;
-	for (const [value, weight] of sorted) {
-		seen += weight;
-		if (seen >= target) return value;
-	}
-	return sorted[sorted.length - 1]![0];
+	if (total <= 0) return quantiles.map(() => 0);
+	return quantiles.map((q) => {
+		const target = q * total;
+		let seen = 0;
+		for (const [value, weight] of sorted) {
+			seen += weight;
+			if (seen >= target) return value;
+		}
+		return sorted[sorted.length - 1]![0];
+	});
 }
 
 function add(target: Group, status: number, weight: number, bytes: number, duration: number): void {
@@ -91,6 +98,7 @@ function add(target: Group, status: number, weight: number, bytes: number, durat
 }
 
 function totals(value: Group): TrafficTotals {
+	const [durationP50Ms, durationP95Ms] = weightedPercentiles(value.durations, [0.5, 0.95]);
 	return {
 		requests: Math.round(value.requests),
 		bytes: Math.round(value.bytes),
@@ -98,22 +106,21 @@ function totals(value: Group): TrafficTotals {
 		status3xx: Math.round(value.status3xx),
 		status4xx: Math.round(value.status4xx),
 		status5xx: Math.round(value.status5xx),
-		durationP50Ms: weightedPercentile(value.durations, 0.5),
-		durationP95Ms: weightedPercentile(value.durations, 0.95),
+		durationP50Ms: durationP50Ms!,
+		durationP95Ms: durationP95Ms!,
 	};
 }
 
 function breakdown(map: Map<string, Group>): TrafficBreakdownRow[] {
 	return [...map.entries()]
 		.map(([key, value]) => {
-			const finished = totals(value);
 			return {
 				key,
-				requests: finished.requests,
-				bytes: finished.bytes,
-				status4xx: finished.status4xx,
-				status5xx: finished.status5xx,
-				durationP95Ms: finished.durationP95Ms,
+				requests: Math.round(value.requests),
+				bytes: Math.round(value.bytes),
+				status4xx: Math.round(value.status4xx),
+				status5xx: Math.round(value.status5xx),
+				durationP95Ms: weightedPercentile(value.durations, 0.95),
 			};
 		})
 		.sort((a, b) => b.requests - a.requests);
