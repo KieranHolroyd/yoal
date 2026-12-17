@@ -382,11 +382,12 @@ export class OperationService {
 		let last = '';
 		while (!options.signal?.aborted) {
 			const row = this.row(id);
-			const operation = this.view(row);
-			const fingerprint = `${row.status}:${row.phase}:${row.total}:${row.done}:${row.failed}:${JSON.stringify(operation.summary.statuses)}`;
+			// Cheap fingerprint (row counters + per-status item counts, index-only). The full view,
+			// which aggregates flags, is only built when something it reports has changed.
+			const fingerprint = `${row.status}:${row.phase}:${row.total}:${row.done}:${row.failed}:${JSON.stringify(this.statusCounts(id))}`;
 			if (fingerprint !== last) {
 				last = fingerprint;
-				yield { type: 'progress', operation };
+				yield { type: 'progress', operation: this.view(row) };
 			}
 			for (;;) {
 				const page = this.ctx.sqlite
@@ -421,8 +422,9 @@ export class OperationService {
 	async wait(principal: Principal, id: string, timeoutMs: number): Promise<OperationView> {
 		const deadline = Date.now() + timeoutMs;
 		for (;;) {
-			const view = this.get(principal, id);
-			if (isTerminalOperation(view.status) || view.status === 'planned' || Date.now() >= deadline) return view;
+			// Poll the row only; the full view (summary aggregation) is built once, on return.
+			const row = this.requireVisible(principal, id);
+			if (isTerminalOperation(row.status) || row.status === 'planned' || Date.now() >= deadline) return this.view(row);
 			const pending = this.running.get(id);
 			if (pending) await Promise.race([pending, sleep(Math.min(POLL_MS, Math.max(deadline - Date.now(), 0)))]);
 			else await sleep(POLL_MS);
@@ -741,6 +743,18 @@ export class OperationService {
 
 	private params(row: OperationRow): OperationParams {
 		return row.params_json ? (JSON.parse(row.params_json) as OperationParams) : {};
+	}
+
+	/** Item counts per status, zero-filled, from the status index (no flag parsing). */
+	private statusCounts(id: string): OperationSummary['statuses'] {
+		const statuses = Object.fromEntries(itemStatuses.map((status) => [status, 0])) as OperationSummary['statuses'];
+		const rows = this.ctx.sqlite
+			.query<{ status: ItemStatus; n: number }, [string]>(
+				'SELECT status, COUNT(*) AS n FROM operation_items WHERE operation_id = ? GROUP BY status',
+			)
+			.all(id);
+		for (const row of rows) statuses[row.status] += row.n;
+		return statuses;
 	}
 
 	private count(id: string, where: string): number {
