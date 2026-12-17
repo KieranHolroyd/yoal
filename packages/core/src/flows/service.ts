@@ -492,10 +492,10 @@ export class FlowService {
 		let row = this.requireReadable(principal, id);
 		let last = '';
 		while (!options.signal?.aborted) {
-			const view = this.view(row);
 			const fingerprint = `${row.updated_at}:${row.status}:${row.step}`;
 			if (fingerprint !== last) {
 				last = fingerprint;
+				const view = this.view(row);
 				if (isTerminalFlow(row.status)) {
 					yield { type: 'done', flow: view };
 					return;
