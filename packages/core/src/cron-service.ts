@@ -1,6 +1,6 @@
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { brokers, databases, pipelineRepositories, projects as projectsTable, workloads } from '@yoal/db';
 import {
 	canAdministerPlatform,
@@ -571,7 +571,14 @@ export class CronService {
 			.select({ projectId: workloads.projectId, specJson: workloads.specJson, runtime: workloads.runtime, runtimeName: workloads.runtimeName, slug: projectsTable.slug })
 			.from(workloads)
 			.innerJoin(projectsTable, eq(projectsTable.id, workloads.projectId))
-			.where(and(eq(projectsTable.orgId, principal.orgId), isNull(projectsTable.deletedAt)))
+			// Filter on the same runtime the JS check below reads, so other runtimes' spec_json is never loaded.
+			.where(
+				and(
+					eq(projectsTable.orgId, principal.orgId),
+					isNull(projectsTable.deletedAt),
+					sql`coalesce(${workloads.runtimeName}, ${workloads.runtime}) = 'function'`,
+				),
+			)
 			.all();
 		for (const row of functionRows) {
 			if ((row.runtimeName ?? row.runtime) !== 'function') continue;
@@ -717,9 +724,13 @@ export class CronService {
 
 	/** Schedules with at least `threshold` consecutive failed occurrences, for the `cron_failing` alert. */
 	failing(threshold: number): Array<{ orgId: string; id: string; name: string; consecutiveFailures: number; lastError: string | null }> {
+		// One statement: the last error is a correlated subquery, not one query per failing schedule.
 		return this.ctx.sqlite
-			.query<{ org_id: string; id: string; name: string; consecutive_failures: number }, [number]>(
-				'SELECT org_id, id, name, consecutive_failures FROM cron_schedules WHERE enabled = 1 AND consecutive_failures >= ? ORDER BY org_id, name',
+			.query<{ org_id: string; id: string; name: string; consecutive_failures: number; last_error: string | null }, [number]>(
+				`SELECT s.org_id, s.id, s.name, s.consecutive_failures,
+					(SELECT r.error FROM cron_runs r WHERE r.schedule_id = s.id AND r.status IN ('failed', 'timeout')
+						ORDER BY r.created_at DESC LIMIT 1) AS last_error
+				FROM cron_schedules s WHERE s.enabled = 1 AND s.consecutive_failures >= ? ORDER BY s.org_id, s.name`,
 			)
 			.all(Math.max(1, threshold))
 			.map((row) => ({
@@ -727,10 +738,7 @@ export class CronService {
 				id: row.id,
 				name: row.name,
 				consecutiveFailures: row.consecutive_failures,
-				lastError:
-					this.ctx.sqlite
-						.query<{ error: string | null }, [string]>("SELECT error FROM cron_runs WHERE schedule_id = ? AND status IN ('failed', 'timeout') ORDER BY created_at DESC LIMIT 1")
-						.get(row.id)?.error ?? null,
+				lastError: row.last_error ?? null,
 			}));
 	}
 
