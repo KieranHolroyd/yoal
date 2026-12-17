@@ -261,7 +261,7 @@ export class IamService {
 	}
 
 	can(principal: Principal, permission: Permission, resource: ResourceRef): boolean {
-		return this.decide(principal, permission, resource).allow;
+		return this.decide(principal, permission, resource, false).allow;
 	}
 
 	/**
@@ -292,9 +292,12 @@ export class IamService {
 		return items.filter((item) => {
 			const ref = resourceOf(item);
 			if (Array.isArray(ref)) {
-				return ref.some((resource) => authorize(compiled, { permission, resource, context }).allow);
+				return ref.some(
+					(resource) => authorize(compiled, { permission, resource, context, withChain: false }).allow,
+				);
 			}
-			return authorize(compiled, { permission, resource: ref as ResourceRef, context }).allow;
+			return authorize(compiled, { permission, resource: ref as ResourceRef, context, withChain: false })
+				.allow;
 		});
 	}
 
@@ -312,7 +315,7 @@ export class IamService {
 					403,
 				);
 		}
-		const decision = this.decide(principal, permission, resource);
+		const decision = this.decide(principal, permission, resource, false);
 		if (!decision.allow)
 			throw new ForbiddenError(permission, decision.reason, decision.via, {
 				role: principal.role,
@@ -523,11 +526,18 @@ export class IamService {
 		return added;
 	}
 
-	private decide(principal: Principal, permission: Permission, resource: ResourceRef): Decision {
+	/** `withChain` is false on the allow/deny-only paths; `explain` keeps the full chain. */
+	private decide(
+		principal: Principal,
+		permission: Permission,
+		resource: ResourceRef,
+		withChain = true,
+	): Decision {
 		return authorize(this.compiledFor(principal), {
 			permission,
 			resource,
 			context: { now: this.ctx.now(), credential: principal.credential },
+			withChain,
 		});
 	}
 
