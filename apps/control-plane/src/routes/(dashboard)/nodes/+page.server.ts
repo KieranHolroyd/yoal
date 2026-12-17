@@ -31,7 +31,7 @@ export const load: PageServerLoad = ({ locals }) => {
 	const disksByNode: Record<string, DiskView[]> = {};
 	if (!denied) {
 		try {
-			for (const node of core.disks.overview(principal).nodes) disksByNode[node.id] = node.disks;
+			Object.assign(disksByNode, core.disks.disksByNode(principal));
 		} catch {
 			// Platform viewers without storage read keep the rest of the page.
 		}

@@ -26,6 +26,8 @@ const SECTIONS: PlatformSettingSection[] = ['signin', 'certificates', 'platform'
 export const load: PageServerLoad = ({ locals, url }) => {
 	const principal = requireOwnerPage(locals);
 	const nodeRows = core.ctx.db.select({ id: nodes.id, name: nodes.name }).from(nodes).all();
+	// The edge node picker, in the order the table returned (read before the sort below).
+	const edgeNodeOptions = nodeRows.map((node) => ({ value: node.id, label: `${node.name} (${node.id})` }));
 	const scopeParam = url.searchParams.get('node');
 	const scope = scopeParam && nodeRows.some((node) => node.id === scopeParam) ? scopeParam : 'fleet';
 	return {
@@ -56,14 +58,7 @@ export const load: PageServerLoad = ({ locals, url }) => {
 					description,
 					input,
 					// The edge node is picked from the fleet.
-					options:
-						key === 'YOAL_EDGE_NODE_ID'
-							? core.ctx.db
-									.select({ id: nodes.id, name: nodes.name })
-									.from(nodes)
-									.all()
-									.map((node) => ({ value: node.id, label: `${node.name} (${node.id})` }))
-							: (options ?? null),
+					options: key === 'YOAL_EDGE_NODE_ID' ? edgeNodeOptions : (options ?? null),
 					placeholder: placeholder ?? null,
 					defaultText,
 					secret: PLATFORM_CONFIG_SECRET_KEYS.has(key)

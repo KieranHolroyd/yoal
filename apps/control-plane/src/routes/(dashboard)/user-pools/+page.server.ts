@@ -63,8 +63,8 @@ export const load: PageServerLoad = ({ locals }) => {
 		if (manageUsers) {
 			users[pool.id] = core.userPools.listUsers(principal, pool.id);
 			groups[pool.id] = core.userPools.listGroups(principal, pool.id);
-			for (const group of groups[pool.id]!)
-				groupMembers[group.id] = core.userPools.listGroupMembers(principal, pool.id, group.id);
+			const membersByGroup = core.userPools.listAllGroupMembers(principal, pool.id);
+			for (const group of groups[pool.id]!) groupMembers[group.id] = membersByGroup.get(group.id) ?? [];
 		}
 	}
 

@@ -1,4 +1,4 @@
-import { and, eq, inArray, or } from 'drizzle-orm';
+import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import { backupTargets, disks, nodes, shareGrants, shareMounts, shares } from '@yoal/db';
 import {
 	shareCreateSchema,
@@ -59,6 +59,12 @@ export class ShareService {
 	list(principal: Principal): ShareView[] {
 		this.assertRead(principal);
 		return this.views(this.ctx.db.select().from(shares).all()).sort((a, b) => a.name.localeCompare(b.name));
+	}
+
+	/** How many shares `list()` would return, without building their views (O260). */
+	count(principal: Principal): number {
+		this.assertRead(principal);
+		return this.ctx.db.select({ count: sql<number>`count(*)` }).from(shares).get()?.count ?? 0;
 	}
 
 	get(principal: Principal, name: string): ShareView {

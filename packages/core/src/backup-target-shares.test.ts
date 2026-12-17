@@ -156,3 +156,10 @@ describe('share mount guard', () => {
 		expect(shareGrantCovers('/team/', 'team/x')).toBe(true);
 	});
 });
+
+describe('share count (O260)', () => {
+	test('count() matches the length of list() for the same principal', () => {
+		expect(core.shares.count(admin)).toBe(core.shares.list(admin).length);
+		expect(core.shares.count(admin)).toBeGreaterThan(0);
+	});
+});

@@ -173,3 +173,19 @@ describe('heartbeat inventory writes (O024)', () => {
 		expect(stamp()).toMatchObject({ free_bytes: 300_000_000_000, stats_at: clock, updated_at: clock });
 	});
 });
+
+describe('disksByNode (O049)', () => {
+	test('lists each node’s disks exactly as overview() shows them, without the storage page reads', () => {
+		const node = core.nodes.join({ token: core.nodes.createJoinToken(owner, 'lean').token, name: 'lean' });
+		opened.sqlite.run('UPDATE nodes SET capabilities_json = ? WHERE id = ?', [
+			JSON.stringify([DISK_MOUNT_CAPABILITY, VOLUME_PROFILE_CAPABILITY]),
+			node.nodeId,
+		]);
+		core.disks.applyInventory(node.nodeId, inventory(false));
+		core.disks.add(owner, { node: node.nodeId, candidate: `uuid:${UUID}`, name: 'data' });
+		const overviewNode = core.disks.overview(owner).nodes.find((item) => item.id === node.nodeId)!;
+		const byNode = core.disks.disksByNode(owner);
+		expect(byNode[node.nodeId]).toEqual(overviewNode.disks);
+		expect(byNode[node.nodeId]!.length).toBeGreaterThan(0);
+	});
+});

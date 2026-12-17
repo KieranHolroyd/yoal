@@ -2662,6 +2662,29 @@ export class UserPoolEngineService {
 			.map(groupMemberView);
 	}
 
+	/**
+	 * Every group's members in a pool in one query, keyed by group id (O208). Each list has the
+	 * order `listGroupMembers` gives it; a group with no members is absent from the map.
+	 */
+	listPoolGroupMembers(poolId: string): Map<string, UserPoolGroupMemberView[]> {
+		const byGroup = new Map<string, UserPoolGroupMemberView[]>();
+		const rows = this.ctx.sqlite
+			.query<UserPoolGroupMemberRow & { group_id: string }, [string]>(
+				`SELECT m.group_id, m.user_id, u.email, u.name, m.created_at
+				   FROM user_pool_group_members m
+				   JOIN user_pool_users u ON u.id = m.user_id AND u.pool_id = m.pool_id
+				  WHERE m.pool_id = ?
+				  ORDER BY u.email COLLATE NOCASE`
+			)
+			.all(poolId);
+		for (const row of rows) {
+			const members = byGroup.get(row.group_id) ?? [];
+			members.push(groupMemberView(row));
+			byGroup.set(row.group_id, members);
+		}
+		return byGroup;
+	}
+
 	addGroupMember(poolId: string, groupId: string, userId: string): void {
 		const group = this.requireGroup(poolId, groupId);
 		const user = this.requireUser(poolId, userId);

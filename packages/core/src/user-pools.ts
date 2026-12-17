@@ -445,6 +445,13 @@ export class UserPoolService {
 		return this.ctx.userPoolEngine.listGroupMembers(row.id, groupId);
 	}
 
+	/** Every group's members in one pool, keyed by group id, with one read (O208). */
+	listAllGroupMembers(principal: Principal, poolId: string): Map<string, UserPoolGroupMemberView[]> {
+		const row = this.#row(principal, poolId);
+		this.#require(principal, 'userPool:manage-users', row);
+		return this.ctx.userPoolEngine.listPoolGroupMembers(row.id);
+	}
+
 	createGroup(principal: Principal, poolId: string, name: string): UserPoolGroupView {
 		const row = this.#row(principal, poolId);
 		this.#require(principal, 'userPool:manage-users', row);

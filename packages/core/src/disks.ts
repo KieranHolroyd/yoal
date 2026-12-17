@@ -128,6 +128,27 @@ export class DiskService {
 		};
 	}
 
+	/**
+	 * Each node's disks as `overview()` would show them, without the tier totals, default targets
+	 * and onboarding state that only the Platform → Storage page reads (O049).
+	 */
+	disksByNode(principal: Principal): Record<string, DiskView[]> {
+		this.assertRead(principal);
+		this.expireProfiles();
+		const rows = this.allRows();
+		const nodeRows = this.ctx.db.select().from(nodes).all();
+		const names = new Map(nodeRows.map((node) => [node.id, node.name]));
+		const savedDefaults = new Map(this.ctx.db.select().from(storageDefaults).all().map((row) => [row.kind, row.target]));
+		const batch = this.loadViewBatch(rows, savedDefaults);
+		const byNode: Record<string, DiskView[]> = {};
+		for (const node of nodeRows)
+			byNode[node.id] = rows
+				.filter((row) => row.nodeId === node.id)
+				.sort((a, b) => a.name.localeCompare(b.name))
+				.map((row) => this.view(row, names, batch));
+		return byNode;
+	}
+
 	/** What a create form may offer for `kind`. Safe for any signed-in user (no nodes, paths or capacity). */
 	choices(kind: StorageKind): StorageChoices {
 		const ready = new Set(this.allRows().filter((row) => row.status === 'ready').map((row) => row.tier));
