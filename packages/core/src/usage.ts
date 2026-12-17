@@ -392,7 +392,7 @@ export class UsageService {
 		const from = to - DAYS * DAY_MS;
 		try {
 			// Hourly buckets summed directly: the dashboard report would also run top-path queries.
-			if (projectId) return sumBytes(await telemetry.query({ projectId, from, to, interval: '1h' }));
+			if (projectId) return await telemetry.totalBytes({ projectId, from, to, interval: '1h' });
 			const projectIds = this.ctx.db
 				.select({ id: projects.id })
 				.from(projects)
@@ -400,16 +400,12 @@ export class UsageService {
 				.all()
 				.map((row) => row.id);
 			if (projectIds.length === 0) return 0;
-			return sumBytes(await telemetry.query({ projectIds, from, to, interval: '1h' }));
+			return await telemetry.totalBytes({ projectIds, from, to, interval: '1h' });
 		} catch (error) {
 			console.error('[usage] egress query failed:', error);
 			return 0;
 		}
 	}
-}
-
-function sumBytes(points: Array<{ bytes: number }>): number {
-	return points.reduce((total, point) => total + point.bytes, 0);
 }
 
 function warningsFor(metrics: QuotaUsageMetrics, limits: OrgQuota): QuotaUsageView['warnings'] {

@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import {
 	databaseFailovers,
 	databaseReplicas,
@@ -60,6 +60,8 @@ import {
 import { featureEnabled } from './config.ts';
 import type { CoreContext } from './context.ts';
 import type { DatabaseRow } from './databases.ts';
+
+type NodeSummary = Pick<typeof nodes.$inferSelect, 'id' | 'name' | 'zone' | 'privateAddress'>;
 import { ConflictError, CoreError, NotFoundError, ValidationError } from './errors.ts';
 import type {
 	FailoverDatabaseHandler,
@@ -1091,7 +1093,15 @@ export class DatabaseReplicaService {
 			.select({ failover: databaseFailovers, database: databases })
 			.from(databaseFailovers)
 			.leftJoin(databases, eq(databases.id, databaseFailovers.databaseId))
-			.where(inArray(databaseFailovers.status, ['completed', 'failed']))
+			.where(
+				and(
+					inArray(databaseFailovers.status, ['completed', 'failed']),
+					or(
+						and(eq(databaseFailovers.toNodeId, nodeId), isNull(databaseFailovers.replicaPurgedAt)),
+						and(eq(databaseFailovers.fromNodeId, nodeId), isNull(databaseFailovers.oldPurgedAt)),
+					),
+				),
+			)
 			.all();
 		for (const { failover, database } of failovers) {
 			const currentNode = database?.nodeId ?? null;
@@ -1356,10 +1366,19 @@ export class DatabaseReplicaService {
 			this.finalizeIfDone(row.id);
 			changed = true;
 		}
+		// Only failovers this node can still purge: the SQL predicate is a superset of the JS checks below.
 		for (const failover of this.ctx.db
 			.select()
 			.from(databaseFailovers)
-			.where(inArray(databaseFailovers.status, ['completed', 'failed']))
+			.where(
+				and(
+					inArray(databaseFailovers.status, ['completed', 'failed']),
+					or(
+						and(eq(databaseFailovers.toNodeId, nodeId), isNull(databaseFailovers.replicaPurgedAt)),
+						and(eq(databaseFailovers.fromNodeId, nodeId), isNull(databaseFailovers.oldPurgedAt)),
+					),
+				),
+			)
 			.all()) {
 			const leftover =
 				failover.status === 'completed' && failover.replicaId
@@ -1898,11 +1917,18 @@ export class DatabaseReplicaService {
 		);
 	}
 
-	private nodesById(): Map<string, typeof nodes.$inferSelect> {
-		return new Map(this.ctx.db.select().from(nodes).all().map((node) => [node.id, node]));
+	/** Only the node columns the replica, failover and workload views read; the JSON blobs stay unloaded. */
+	private nodesById(): Map<string, NodeSummary> {
+		return new Map(
+			this.ctx.db
+				.select({ id: nodes.id, name: nodes.name, zone: nodes.zone, privateAddress: nodes.privateAddress })
+				.from(nodes)
+				.all()
+				.map((node) => [node.id, node]),
+		);
 	}
 
-	private view(row: ReplicaRow, database: DatabaseRow, nodesById: Map<string, typeof nodes.$inferSelect>): DatabaseReplicaView {
+	private view(row: ReplicaRow, database: DatabaseRow, nodesById: Map<string, NodeSummary>): DatabaseReplicaView {
 		const node = nodesById.get(row.nodeId);
 		return {
 			id: row.id,
@@ -1937,7 +1963,7 @@ export class DatabaseReplicaService {
 		};
 	}
 
-	private failoverView(row: FailoverRow, nodesById: Map<string, typeof nodes.$inferSelect>): DatabaseFailoverView {
+	private failoverView(row: FailoverRow, nodesById: Map<string, NodeSummary>): DatabaseFailoverView {
 		return {
 			id: row.id,
 			databaseId: row.databaseId,

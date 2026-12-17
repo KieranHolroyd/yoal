@@ -546,17 +546,18 @@ export class DatabaseMemberService {
 	 */
 	async reconcilePromotions(now = this.ctx.now()): Promise<number> {
 		let changed = 0;
-		const rows = this.ctx.sqlite
-			.query<{ database_id: string; node_id: string; generation: number; role: string; lsn: string | null; observed_at: number }, []>(
-				`SELECT database_id, node_id, generation, role, lsn, observed_at FROM database_member_status
-				 WHERE role = 'primary' ORDER BY database_id, generation DESC`,
-			)
-			.all();
 		const fresh = now - DATABASE_REPLICA_REPORT_STALE_SECONDS * 1000;
+		const rows = this.ctx.sqlite
+			.query<{ database_id: string; node_id: string; generation: number; role: string; lsn: string | null; observed_at: number }, [number]>(
+				`SELECT database_id, node_id, generation, role, lsn, observed_at FROM database_member_status
+				 WHERE role = 'primary' AND observed_at >= ? ORDER BY database_id, generation DESC`,
+			)
+			.all(fresh);
 		const byDatabase = new Map<string, typeof rows>();
 		for (const row of rows) {
-			if (row.observed_at < fresh) continue;
-			byDatabase.set(row.database_id, [...(byDatabase.get(row.database_id) ?? []), row]);
+			const group = byDatabase.get(row.database_id);
+			if (group) group.push(row);
+			else byDatabase.set(row.database_id, [row]);
 		}
 		for (const [databaseId, reports] of byDatabase) {
 			const database = this.ctx.db.select().from(databases).where(eq(databases.id, databaseId)).get();
@@ -589,6 +590,10 @@ export class DatabaseMemberService {
 			}
 			const report = atTop[0]!;
 			if (report.generation < database.primaryGeneration) continue;
+			// Steady state: the report names the primary the row already records at the same generation.
+			// reconcilePromotionReport would apply it with no alerts and nothing to move, and the lease
+			// evidence is only read when the generation differs, so skip the object-store GET.
+			if (report.generation === database.primaryGeneration && report.node_id === database.nodeId) continue;
 			const leaseRecord = await this.#readLease(databaseId);
 			const evidence =
 				leaseRecord && leaseRecord.lease.generation === report.generation
