@@ -80,10 +80,28 @@ export function modelFacts(model: AiModelView): HardwareModelFacts {
 	};
 }
 
+/**
+ * The server and shared-model lists that the route pickers and the flow insights both read. A page
+ * that needs both reads them once and passes them to each (O077).
+ */
+export interface AiRouteSources {
+	servers: ReturnType<typeof core.ai.listServers>;
+	shared: ReturnType<typeof core.ai.gateway.listSharedModels>;
+}
+
+export function readRouteSources(principal: Principal): AiRouteSources {
+	return {
+		servers: safely(() => core.ai.listServers(principal), []),
+		shared: safely(() => core.ai.gateway.listSharedModels(principal), [])
+	};
+}
+
 /** Every route name the viewer could put in `model`, grouped for pickers, with hardware (D463). */
-export function routeChoices(principal: Principal): RouteChoices {
-	const shared = safely(() => core.ai.gateway.listSharedModels(principal), []);
-	const servers = safely(() => core.ai.listServers(principal), []);
+export function routeChoices(
+	principal: Principal,
+	sources: AiRouteSources = readRouteSources(principal)
+): RouteChoices {
+	const { shared, servers } = sources;
 	const aliases = safely(() => core.ai.providers.listAliases(principal), []);
 	const providers = safely(() => core.ai.providers.listProviders(principal), []);
 	const models = safely(() => core.ai.listModels(principal), []);
@@ -162,12 +180,11 @@ export function areaFacts(principal: Principal) {
  */
 export async function loadAiFlowInsights(
 	principal: Principal,
-	options: { logLimit?: number } = {}
+	options: { logLimit?: number } = {},
+	sources: AiRouteSources = readRouteSources(principal)
 ): Promise<AiFlowInsights> {
-	const servers = safely(() => core.ai.listServers(principal), []);
-	const shared = safely(() => core.ai.gateway.listSharedModels(principal), []).filter(
-		(item) => item.enabledForOrg
-	);
+	const { servers } = sources;
+	const shared = sources.shared.filter((item) => item.enabledForOrg);
 	const jobs = safely(() => core.ai.products.listJobs(principal, 100), []);
 	const rules = safely(() => core.ai.products.listUploadRules(principal), []);
 	const runs = safely(() => core.ai.products.listUploadRuns(principal, undefined, 50), []);
