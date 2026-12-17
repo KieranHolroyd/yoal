@@ -111,6 +111,7 @@ export interface PipelineWebhookResult {
 /** A repository without workflows is asked again after this, unless a push touches them (D172). */
 const AUTO_SETUP_RECHECK_MS = 10 * 60_000;
 const WORKFLOW_DIR = '.yoal/workflows';
+const WORKFLOW_READ_CONCURRENCY = 8;
 
 /** Where a delivery for an unknown repository came from, so it may add it to Pipelines (D172, D177). */
 export interface AutoRegisterSource {
@@ -439,20 +440,27 @@ export class PipelineService {
 		} catch (error) {
 			return { ref, source: 'repository', error: error instanceof Error ? error.message : String(error), files: implicitResults(new Set()) };
 		}
-		const files: WorkflowLintResult[] = [];
-		for (const path of entries) {
+		const lintOne = async (path: string): Promise<WorkflowLintResult> => {
 			let reason = 'it could not be read (files over 1 MB are not returned)';
 			try {
 				const file = await this.ctx.git.readPath(row.orgId, at, path, ref);
-				if (file?.kind === 'file' && file.text !== null) {
-					files.push(lintWorkflowText(file.text, path, parseYaml));
-					continue;
-				}
+				if (file?.kind === 'file' && file.text !== null) return lintWorkflowText(file.text, path, parseYaml);
 			} catch (error) {
 				reason = error instanceof Error ? error.message : String(error);
 			}
-			files.push({ file: path, ok: false, issues: [{ path: '', message: `${path}: ${reason}` }], name: null, jobs: [], uses: [] });
-		}
+			return { file: path, ok: false, issues: [{ path: '', message: `${path}: ${reason}` }], name: null, jobs: [], uses: [] };
+		};
+		// Files are read a few at a time; results keep the listing order.
+		const files: WorkflowLintResult[] = new Array(entries.length);
+		let nextIndex = 0;
+		const lintWorker = async (): Promise<void> => {
+			while (nextIndex < entries.length) {
+				const index = nextIndex++;
+				const path = entries[index];
+				if (path !== undefined) files[index] = await lintOne(path);
+			}
+		};
+		await Promise.all(Array.from({ length: Math.min(WORKFLOW_READ_CONCURRENCY, entries.length) }, lintWorker));
 		return { ref, source: 'repository', error: null, files: [...files, ...implicitResults(new Set(entries))] };
 	}
 
