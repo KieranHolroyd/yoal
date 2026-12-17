@@ -334,7 +334,8 @@ export class PipelineExecutor {
 				logs.system(-1, `Service ${name} is ${hasHealthCmd ? 'healthy' : 'running'}`);
 				return;
 			}
-			const running = await capture(['podman', 'container', 'inspect', '--format', '{{.State.Running}}', container]);
+			// Without a healthCmd the readiness check above already is the running-state inspect, so reuse it.
+			const running = hasHealthCmd ? await capture(['podman', 'container', 'inspect', '--format', '{{.State.Running}}', container]) : result;
 			if (running.stdout.trim() !== 'true') break;
 			await Bun.sleep(2_000);
 		}
