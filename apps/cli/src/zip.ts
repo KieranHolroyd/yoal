@@ -11,7 +11,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import * as zlib from 'node:zlib';
-import { deflateRawSync } from 'node:zlib';
+import { promisify } from 'node:util';
 import { CliError } from './errors.ts';
 import { formatBytes } from './output.ts';
 
@@ -231,7 +231,7 @@ export async function zipDirectory(root: string, options: { spa?: boolean } = {}
 	let entries = await readEntries(collected.files);
 	if (options.spa) entries = applySpaConfig(entries);
 	return {
-		zip: buildZip(entries),
+		zip: await buildZip(entries),
 		files: collected.files,
 		fileCount: collected.files.length,
 		totalBytes: collected.totalBytes,
@@ -251,31 +251,54 @@ interface PreparedEntry {
 	executable: boolean;
 }
 
+const deflateRawAsync = promisify(zlib.deflateRaw);
+const ZIP_DEFLATE_CONCURRENCY = 16;
+
 /** Build a standard (non-ZIP64) archive. The artifact limits keep us below 4 GiB. */
-export function buildZip(entries: ZipEntry[]): Uint8Array {
+export async function buildZip(entries: ZipEntry[]): Promise<Uint8Array> {
 	const sorted = [...entries].sort((a, b) => a.path.localeCompare(b.path));
 	const seen = new Set<string>();
-	const prepared: PreparedEntry[] = [];
-	const chunks: Buffer[] = [];
-	let offset = 0;
-
+	const names: string[] = [];
 	for (const entry of sorted) {
 		const name = entry.path.replaceAll('\\', '/');
 		if (!name || name.startsWith('/') || name.split('/').some((part) => part === '..' || part === ''))
 			throw new CliError(`Invalid file path in archive: "${entry.path}".`);
 		if (seen.has(name)) throw new CliError(`Duplicate file in archive: "${name}".`);
 		seen.add(name);
+		names.push(name);
+	}
 
-		const data = Buffer.from(entry.data.buffer, entry.data.byteOffset, entry.data.byteLength);
-		let method = 0;
-		let payload = data;
-		if (data.byteLength > 0 && !STORED_EXTENSIONS.has(extensionOf(name))) {
-			const deflated = deflateRawSync(data, { level: 6 });
-			if (deflated.byteLength < data.byteLength) {
-				method = 8;
-				payload = deflated;
+	// Deflate on the libuv pool with bounded concurrency instead of blocking the event loop per file.
+	const compressed = new Array<{ method: number; payload: Buffer }>(sorted.length);
+	let nextIndex = 0;
+	await Promise.all(
+		Array.from({ length: Math.min(ZIP_DEFLATE_CONCURRENCY, sorted.length) }, async () => {
+			while (nextIndex < sorted.length) {
+				const i = nextIndex++;
+				const name = names[i]!;
+				const data = Buffer.from(sorted[i]!.data.buffer, sorted[i]!.data.byteOffset, sorted[i]!.data.byteLength);
+				let method = 0;
+				let payload = data;
+				if (data.byteLength > 0 && !STORED_EXTENSIONS.has(extensionOf(name))) {
+					const deflated = await deflateRawAsync(data, { level: 6 });
+					if (deflated.byteLength < data.byteLength) {
+						method = 8;
+						payload = deflated;
+					}
+				}
+				compressed[i] = { method, payload };
 			}
-		}
+		}),
+	);
+
+	const prepared: PreparedEntry[] = [];
+	const chunks: Buffer[] = [];
+	let offset = 0;
+
+	for (const [i, entry] of sorted.entries()) {
+		const name = names[i]!;
+		const data = Buffer.from(entry.data.buffer, entry.data.byteOffset, entry.data.byteLength);
+		const { method, payload } = compressed[i]!;
 		const crc = crc32(data);
 		const nameBuffer = Buffer.from(name, 'utf8');
 		const { time, date } = dosDateTime(entry.mtimeMs ?? Date.now());
