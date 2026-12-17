@@ -14,7 +14,8 @@
 	const lo = $derived(Math.min(0, ...present));
 	const hi = $derived(Math.max(lo + 1e-9, ...present));
 
-	const scaleX = (index: number) => (index / Math.max(1, values.length - 1)) * WIDTH;
+	// A one-unit inset each side, like the old chart margin, so the line's end caps are not clipped.
+	const scaleX = (index: number) => 1 + (index / Math.max(1, values.length - 1)) * (WIDTH - 2);
 	// Same domain as before: the baseline is the minimum, the top is 5% above the maximum, and
 	// the plot keeps a one-unit inset top and bottom.
 	const scaleY = (value: number) => {
