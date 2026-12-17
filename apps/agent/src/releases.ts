@@ -618,6 +618,11 @@ export class ReleaseManager {
 		}
 	}
 
+	/** Number of releases on disk, without building or sorting the list (metrics). */
+	releaseCount(): number {
+		return this.ready ? this.sizes.size : 0;
+	}
+
 	/** Actual releases on disk, for heartbeats. */
 	listReleases(): ReleaseInfo[] {
 		if (!this.ready) return [];

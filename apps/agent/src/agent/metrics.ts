@@ -12,7 +12,7 @@ export const metricsMethods = {
 		const measurements: Array<[string, string, 'counter' | 'gauge', number]> = [
 			['yoal_agent_caddy_up', 'Whether the Caddy admin API is reachable.', 'gauge', this.caddyOk ? 1 : 0],
 			['yoal_agent_routes', 'Routes in the current desired state.', 'gauge', this.desired?.routes.length ?? 0],
-			['yoal_agent_releases', 'Verified releases on disk.', 'gauge', this.releases.listReleases().length],
+			['yoal_agent_releases', 'Verified releases on disk.', 'gauge', this.releases.releaseCount()],
 			[
 				'yoal_agent_workloads_total',
 				'Workloads reported by this node.',
