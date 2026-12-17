@@ -102,15 +102,21 @@ export async function verifyYoalToken(
 		],
 	];
 	for (const [kind, accepted] of attempts) {
-		for (const audience of accepted) {
-			try {
-				const claims = await ctx.signingKeys.verify(kind, token, { audience });
-				const identity = yoalTokenIdentity(kind, claims);
-				if (identity && serviceAccountUsable(ctx, identity)) return identity;
-			} catch {
-				// Wrong purpose, audience, signature, issuer or expiry: try the next attempt.
-			}
+		if (accepted.length === 0) continue;
+		// One signature check per purpose. The audience is matched against the verified claims below,
+		// so a token for the second audience is not verified twice. An empty audience is no check,
+		// as `verify` has always treated it.
+		let claims: JwtClaims;
+		try {
+			claims = await ctx.signingKeys.verify(kind, token);
+		} catch {
+			// Wrong purpose, signature, issuer or expiry: try the next purpose.
+			continue;
 		}
+		const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+		if (!accepted.some((audience) => !audience || audiences.includes(audience))) continue;
+		const identity = yoalTokenIdentity(kind, claims);
+		if (identity && serviceAccountUsable(ctx, identity)) return identity;
 	}
 	return null;
 }
