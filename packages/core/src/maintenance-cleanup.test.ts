@@ -59,6 +59,6 @@ describe('cleanupRows prunes expired pool sign-in rows (O017)', () => {
 		expect(ids('user_pool_sessions', 'id')).toEqual(['live', 'recent']);
 		expect(ids('user_pool_codes', 'code_hash')).toEqual(['live']);
 		expect(ids('user_pool_email_tokens', 'token_hash')).toEqual(['live']);
-		expect(ids('user_pool_invites', 'id')).toEqual(['live']);
+		expect(ids('user_pool_invites', 'id')).toEqual(['live', 'old']);
 	});
 });

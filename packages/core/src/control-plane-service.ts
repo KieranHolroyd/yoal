@@ -364,6 +364,9 @@ export class ControlPlaneService {
 	 */
 	report(report: ControlReport & { nodeId: string }): void {
 		const now = this.ctx.now();
+		// This row may be the one #record skips rewriting; forget what it wrote so the next record
+		// writes again (O023).
+		if (report.nodeId === this.#nodeId) this.#recorded = null;
 		this.ctx.db
 			.insert(controlState)
 			.values({
