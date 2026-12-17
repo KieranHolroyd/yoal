@@ -104,8 +104,9 @@
 		}
 	});
 
-	// Listen for the first event: re-read the page every few seconds while this target is waiting
-	// and the tab is visible, for up to 15 minutes.
+	// Listen for the first event: re-read the page every 10 seconds while this target is waiting
+	// and the tab is visible, for up to 15 minutes. (The whole page reloads: the connected flag
+	// comes from its service view, so a narrower read would need its own endpoint.)
 	const listening = $derived(target && target.enabled && !connected ? target.id : null);
 	$effect(() => {
 		if (!listening) return;
@@ -114,7 +115,7 @@
 			if (Date.now() - started > 15 * 60_000) return clearInterval(timer);
 			if (document.visibilityState !== 'visible') return;
 			void invalidateAll().then(() => (lastChecked = Date.now()));
-		}, 4000);
+		}, 10_000);
 		return () => clearInterval(timer);
 	});
 
