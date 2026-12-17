@@ -386,3 +386,35 @@ describe('app volumes (plan 07)', () => {
 		await expect(fs.stat(join(f.unitDir, 'yoal-workload-wld_abc123.service'))).rejects.toThrow();
 	});
 });
+
+describe('batched workload status (H4)', () => {
+	test('queries multiple workloads in a single systemctl show spawn', async () => {
+		const f = await fixture();
+		f.runner.show = [
+			'Id=yoal-workload-wld_one.service',
+			'ActiveState=active',
+			'NRestarts=0',
+			'MemoryCurrent=4194304',
+			'CPUUsageNSec=123456',
+			'',
+			'Id=yoal-workload-wld_two.service',
+			'ActiveState=inactive',
+			'NRestarts=2',
+			'MemoryCurrent=[not set]',
+			'CPUUsageNSec=[not set]',
+			'',
+			'Id=yoal-workload-wld_three.service',
+			'ActiveState=active',
+			'NRestarts=5',
+			'MemoryCurrent=1048576',
+		].join('\n');
+
+		const results = await f.driver.statusBatch(['wld_one', 'wld_two', 'wld_three']);
+		expect(f.runner.count('show')).toBe(1);
+		expect(results).toEqual([
+			{ id: 'wld_one', status: 'running', restarts: 0, memoryBytes: 4194304, cpuNanos: 123456 },
+			{ id: 'wld_two', status: 'stopped', restarts: 2 },
+			{ id: 'wld_three', status: 'failed', restarts: 5, memoryBytes: 1048576 },
+		]);
+	});
+});

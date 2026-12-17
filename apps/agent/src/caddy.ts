@@ -67,11 +67,14 @@ export class CaddyAdmin {
 		return parseUpstreamRequests(await response.json().catch(() => null));
 	}
 
-	/** GET /config/ — used as the liveness probe before every heartbeat. */
+	/**
+	 * Liveness probe against Caddy's admin API (docs/IDLE-COST.md H6). Probes `/id/catch-all`
+	 * instead of `GET /config/` so Caddy never serialises its entire route table just to say it is
+	 * alive: both 200 (Yoal config loaded) and 404 (bootstrap config) prove the admin socket works;
+	 * only a socket error or 5xx fails.
+	 */
 	async health(signal?: AbortSignal): Promise<void> {
-		const response = await this.request('GET', '/config/', undefined, signal, HEALTH_TIMEOUT_MS);
-		// The config can be large and we do not need it for a liveness check.
-		await response.body?.cancel().catch(() => undefined);
+		await this.hasId('catch-all', signal);
 	}
 
 	/**

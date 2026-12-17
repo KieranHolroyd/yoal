@@ -1,4 +1,5 @@
 import { and, eq } from 'drizzle-orm';
+import { KeyedSignalWaiter } from './waiter.ts';
 import { nodes, workloadReplicas, workloads } from '@yoal/db';
 import {
 	JOBS_CAPABILITY,
@@ -124,6 +125,8 @@ const LIST_RUNS_MAX = 200;
 const ACTIVE = "('queued', 'running')";
 
 export class JobService {
+	private readonly queuedWaiters = new KeyedSignalWaiter();
+
 	constructor(private readonly ctx: CoreContext) {
 		ctx.quota.registerCounter('jobs', ({ orgId, projectId }) =>
 			projectId
@@ -477,6 +480,30 @@ export class JobService {
 		);
 	}
 
+	/**
+	 * Park until a queued run for `nodeId` is due (`run_at <= now`), or timeout/abort
+	 * (docs/IDLE-COST.md H5). Honors future retry `run_at` timestamps by capping the sleep to the
+	 * earliest queued `run_at` when one exists.
+	 */
+	async waitForQueued(nodeId: string, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+		const deadline = Date.now() + timeoutMs;
+		while (!signal?.aborted) {
+			const row = this.ctx.sqlite
+				.query<{ nextRunAt: number | null }, [string]>("SELECT MIN(run_at) AS nextRunAt FROM job_runs WHERE node_id = ? AND status = 'queued'")
+				.get(nodeId);
+			const now = this.ctx.now();
+			if (row?.nextRunAt !== null && row?.nextRunAt !== undefined && row.nextRunAt <= now) return true;
+			const remaining = deadline - Date.now();
+			if (remaining <= 0) return false;
+			const waitMs =
+				row?.nextRunAt !== null && row?.nextRunAt !== undefined
+					? Math.min(remaining, Math.max(1, row.nextRunAt - now))
+					: remaining;
+			await this.queuedWaiters.wait(nodeId, waitMs, signal);
+		}
+		return false;
+	}
+
 	/** Extend the leases the node still holds; name the runs it should stop. */
 	heartbeat(nodeId: string, input: AgentJobHeartbeat): AgentJobHeartbeatResponse {
 		const now = this.ctx.now();
@@ -668,6 +695,7 @@ export class JobService {
 				finished,
 			],
 		);
+		if (input.status === 'queued' && input.target?.nodeId) this.queuedWaiters.notify(input.target.nodeId);
 		return runView(this.runById(id)!);
 	}
 

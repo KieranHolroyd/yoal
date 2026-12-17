@@ -1589,6 +1589,10 @@ export class NodeService {
 		return this.ctx.projects.stateVersion();
 	}
 
+	waitForStateChange(sinceVersion: number, timeoutMs: number, signal?: AbortSignal): Promise<number> {
+		return this.ctx.projects.waitForBump(sinceVersion, timeoutMs, signal);
+	}
+
 	bump(): void {
 		this.ctx.projects.bump();
 	}

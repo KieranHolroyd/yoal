@@ -165,8 +165,10 @@ export const heartbeatMethods = {
 				if (requested) log('info', 'Requested a storage move from yoal-storage.service');
 			})
 			.catch((error: unknown) => log('warn', `Could not request a storage move: ${errorText(error)}`));
-		// The endpoint is Caddy's answer from the state file; refresh it so the fleet view matches.
-		await this.refreshIngressHealth().catch((error) => log('warn', `Ingress health update failed: ${errorText(error)}`));
+		// The endpoint is Caddy's answer from the state file; refresh if the 5 s loop hasn't just done so (H6).
+		if (Date.now() - this.lastIngressHealthAt >= 2_500) {
+			await this.refreshIngressHealth().catch((error) => log('warn', `Ingress health update failed: ${errorText(error)}`));
+		}
 		const controlReport = this.controlReadyzUrl ? await readControlReport(this.controlReadyzUrl) : null;
 		// Probe `yoal-dataplane.service` on every heartbeat so the control plane's `agent-dataplane`
 		// and `agent-cache` doctor checks see live process & cache telemetry (HA-PLANES H30/H32).

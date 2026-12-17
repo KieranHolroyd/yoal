@@ -254,25 +254,31 @@ export class UsageService {
 	}
 
 	/**
-	 * One snapshot per org per UTC day for the trend. Maintenance calls this every sweep; the
-	 * existence check makes it a cheap no-op after the first call of the day.
+	 * One snapshot per org per UTC day for the trend. Maintenance calls this every sweep; asking
+	 * SQLite only for orgs missing today's snapshot avoids scanning four full tables into JS on
+	 * every 60 s tick (docs/IDLE-COST.md H5).
 	 */
 	async captureSnapshots(): Promise<number> {
-		const orgs = new Set<string>();
-		for (const row of this.ctx.db.select({ orgId: projects.orgId }).from(projects).all()) orgs.add(row.orgId);
-		for (const row of this.ctx.db.select({ orgId: usageSnapshots.orgId }).from(usageSnapshots).all()) orgs.add(row.orgId);
-		for (const row of this.ctx.db.select({ orgId: orgQuotas.orgId }).from(orgQuotas).all()) orgs.add(row.orgId);
-		// Quota-only orgs (no projects yet) are rare but cheap to include.
-		for (const row of this.ctx.db.select({ orgId: databases.orgId }).from(databases).all()) orgs.add(row.orgId);
 		const day = new Date(this.ctx.now()).toISOString().slice(0, 10);
+		const missing = this.ctx.sqlite
+			.query<{ org_id: string }, [string]>(
+				`SELECT org_id FROM (
+					SELECT DISTINCT org_id FROM projects
+					UNION
+					SELECT DISTINCT org_id FROM usage_snapshots
+					UNION
+					SELECT DISTINCT org_id FROM org_quotas
+					UNION
+					SELECT DISTINCT org_id FROM databases
+				)
+				WHERE org_id NOT IN (
+					SELECT org_id FROM usage_snapshots WHERE project_id = '' AND day = ?
+				)`,
+			)
+			.all(day);
+		if (missing.length === 0) return 0;
 		let captured = 0;
-		for (const orgId of orgs) {
-			const existing = this.ctx.db
-				.select({ day: usageSnapshots.day })
-				.from(usageSnapshots)
-				.where(and(eq(usageSnapshots.orgId, orgId), eq(usageSnapshots.projectId, ''), eq(usageSnapshots.day, day)))
-				.get();
-			if (existing) continue;
+		for (const { org_id: orgId } of missing) {
 			try {
 				const metrics = await this.metrics(orgId, null);
 				this.ctx.db

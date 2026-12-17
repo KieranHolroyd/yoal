@@ -56,6 +56,11 @@ export interface FunctionSchedulerOptions {
 	 * WebSocket when it closes. Absent in tests that do not exercise it.
 	 */
 	inFlight?: (signal: AbortSignal) => Promise<Map<string, number>>;
+	/**
+	 * Optional fresh status snapshot from `WorkloadRuntime.refreshReports()`, avoiding a duplicate
+	 * helper call when the heartbeat just queried systemd (docs/IDLE-COST.md H4).
+	 */
+	cachedStatus?: (workloadId: string) => WorkloadStatus | null;
 }
 
 const DEFAULT_WATCHDOG_INTERVAL_MS = 5_000;
@@ -93,7 +98,7 @@ interface CronStateFile {
 }
 
 export class FunctionScheduler {
-	private readonly helper: Pick<HelperApi, 'status' | 'stop' | 'restart'>;
+	private readonly helper: Pick<HelperApi, 'status' | 'statusBatch' | 'stop' | 'restart'>;
 	private readonly socketDir: string;
 	private readonly statePath: string | null;
 	private readonly probeHealth: (workload: WorkloadDesired, signal: AbortSignal) => Promise<boolean>;
@@ -107,6 +112,7 @@ export class FunctionScheduler {
 	private readonly cronIntervalMs: number;
 	private readonly activityEnabled: boolean;
 	private readonly inFlight: FunctionSchedulerOptions['inFlight'] | null;
+	private readonly cachedStatus: FunctionSchedulerOptions['cachedStatus'] | null;
 	/** How often `run` takes a pass: the faster of the two cadences (5 s with the defaults). */
 	private readonly loopIntervalMs: number;
 
@@ -144,6 +150,7 @@ export class FunctionScheduler {
 		this.cronIntervalMs = options.cronIntervalMs ?? DEFAULT_CRON_INTERVAL_MS;
 		this.activityEnabled = options.activityEnabled ?? true;
 		this.inFlight = options.inFlight ?? null;
+		this.cachedStatus = options.cachedStatus ?? null;
 		this.loopIntervalMs = Math.max(1, Math.min(this.watchdogIntervalMs, this.cronIntervalMs));
 	}
 
@@ -221,10 +228,26 @@ export class FunctionScheduler {
 		}
 	}
 
-	/** Helper state per workload; a failure is logged and leaves the workload "unknown". */
+	/** Helper state per workload; reuses fresh heartbeat snapshots and batches misses (H4). */
 	private async readStatuses(workloads: WorkloadDesired[]): Promise<Map<string, WorkloadStatus>> {
 		const statuses = new Map<string, WorkloadStatus>();
+		const missing: WorkloadDesired[] = [];
 		for (const workload of workloads) {
+			const cached = this.cachedStatus?.(workload.id) ?? null;
+			if (cached !== null) statuses.set(workload.id, cached);
+			else missing.push(workload);
+		}
+		if (missing.length === 0) return statuses;
+		if (this.helper.statusBatch && missing.length > 1) {
+			try {
+				const batch = await this.helper.statusBatch(missing.map((w) => w.id));
+				for (const item of batch) statuses.set(item.id, item.status);
+				return statuses;
+			} catch {
+				// Fall back to per-workload reads so one bad unit does not hide the rest.
+			}
+		}
+		for (const workload of missing) {
 			try {
 				const status = await this.helper.status(workload.id);
 				statuses.set(workload.id, status.status);

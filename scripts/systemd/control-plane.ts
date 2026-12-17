@@ -104,7 +104,8 @@ TimeoutStopSec=${input.timeoutStopSec ?? 10}
 KillSignal=SIGTERM
 LimitNOFILE=65535
 TasksMax=256
-MemoryMax=1G
+# Headroom above the ~820 MB Bun footprint keeps JSC below its ~80% continuous-GC threshold (docs/IDLE-COST.md H1).
+MemoryMax=2G
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes

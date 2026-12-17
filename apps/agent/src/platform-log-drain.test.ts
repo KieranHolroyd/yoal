@@ -80,3 +80,35 @@ describe('platform log drain refusals', () => {
 		expect(agentPosts).toHaveLength(1);
 	});
 });
+
+describe('batched platform log drain (H6)', () => {
+	test('reads all units in a single batch IPC call when supported', async () => {
+		let batchCalls = 0;
+		let singleCalls = 0;
+		const helper: PlatformLogReader = {
+			async platformLogs() {
+				singleCalls += 1;
+				return { entries: [], nextCursor: null };
+			},
+			async platformLogsBatch(cursors): Promise<Record<string, HelperLogResult>> {
+				batchCalls += 1;
+				if (!cursors.caddy) {
+					return {
+						caddy: {
+							entries: [{ cursor: 'caddy:0', ts: 1_000, priority: 6, message: 'started' }],
+							nextCursor: 'caddy:0',
+						},
+					};
+				}
+				return {};
+			},
+		};
+		const posted: NodeLogBatch[] = [];
+		const drain = drainWith(helper, join(dir, 'batch.json'), fakeControl([], posted), ['yoal-agent', 'caddy']);
+		expect(await drain.drain()).toBe(1);
+		expect(await drain.drain()).toBe(0);
+		expect(batchCalls).toBe(2);
+		expect(singleCalls).toBe(0);
+		expect(posted).toHaveLength(1);
+	});
+});

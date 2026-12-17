@@ -84,6 +84,8 @@ export interface HelperApi {
 	}): Promise<HelperWorkloadStatus>;
 	remove(id: string): Promise<void>;
 	status(id: string): Promise<HelperWorkloadStatus>;
+	/** Batched status for many workloads in one helper call (docs/IDLE-COST.md H4). */
+	statusBatch?(ids: string[]): Promise<HelperWorkloadStatus[]>;
 	/** Stop one workload's service; its `.socket` unit keeps listening (FN4 scale to zero). */
 	stop(id: string): Promise<void>;
 	/** Restart a socket-activated workload's service, then its socket (FN5 watchdog). */
@@ -91,6 +93,11 @@ export interface HelperApi {
 	/** Rotate one workload's 0400 identity token file without restarting it (IAM.md I18). */
 	setIdentity?(id: string, token: string): Promise<void>;
 	logs(id: string, options?: LogReadOptions): Promise<HelperLogResult>;
+	/** Batched workload log read in one helper IPC call (docs/IDLE-COST.md H6). */
+	logsBatch?(
+		cursors: Record<string, string | null>,
+		lines?: number,
+	): Promise<{ results: Record<string, HelperLogResult>; errors: Record<string, string> }>;
 	/** Delete a purged database's unit and data dir (D59). Idempotent. */
 	purge(id: string): Promise<void>;
 	/** Stream a `pg_dump -Fc` artifact from the helper (docs/DATABASES.md §9). */
@@ -1042,6 +1049,24 @@ export class HelperClient
 		return parseStatus(asRecord(body).workload);
 	}
 
+	/**
+	 * Query many workloads in a single helper request (one `systemctl show` spawn). Falls back to
+	 * per-id `status` if talking to an older helper that answers 404.
+	 */
+	async statusBatch(ids: string[]): Promise<HelperWorkloadStatus[]> {
+		if (ids.length === 0) return [];
+		try {
+			const body = asRecord(await this.request('POST', '/v1/workloads/status', { ids }, STATUS_TIMEOUT_MS));
+			const items = Array.isArray(body.workloads) ? body.workloads : [];
+			return items.map((item) => parseStatus(item));
+		} catch (error) {
+			if (error instanceof HelperError && error.status === 404) {
+				return Promise.all(ids.map((id) => this.status(id)));
+			}
+			throw error;
+		}
+	}
+
 	async logs(id: string, options: LogReadOptions = {}): Promise<HelperLogResult> {
 		const params = new URLSearchParams({ lines: String(options.lines ?? 200) });
 		if (options.cursor) params.set('cursor', options.cursor);
@@ -1078,6 +1103,49 @@ export class HelperClient
 			entries: entries.map((value) => parseLogEntry(value)),
 			nextCursor: typeof record.nextCursor === 'string' ? record.nextCursor : null,
 		};
+	}
+
+	/** Batched workload log read in a single IPC call (docs/IDLE-COST.md H6). */
+	async logsBatch(
+		cursors: Record<string, string | null>,
+		lines = 200,
+	): Promise<{ results: Record<string, HelperLogResult>; errors: Record<string, string> }> {
+		const body = asRecord(await this.request('POST', '/v1/workloads/logs/batch', { cursors, lines }, LOG_TIMEOUT_MS));
+		const rawResults = asRecord(body.results ?? {});
+		const rawErrors = asRecord(body.errors ?? {});
+		const results: Record<string, HelperLogResult> = {};
+		for (const [id, value] of Object.entries(rawResults)) {
+			const record = asRecord(value);
+			const entries = Array.isArray(record.entries) ? record.entries : [];
+			results[id] = {
+				entries: entries.map((item) => parseLogEntry(item)),
+				nextCursor: typeof record.nextCursor === 'string' ? record.nextCursor : null,
+			};
+		}
+		const errors: Record<string, string> = {};
+		for (const [id, value] of Object.entries(rawErrors)) {
+			if (typeof value === 'string') errors[id] = value;
+		}
+		return { results, errors };
+	}
+
+	/** Batched platform log read in a single IPC call (docs/IDLE-COST.md H6). */
+	async platformLogsBatch(
+		cursors: Record<string, string | null>,
+		lines = 200,
+	): Promise<Record<string, HelperLogResult>> {
+		const body = asRecord(await this.request('POST', '/v1/platform-logs/batch', { cursors, lines }, LOG_TIMEOUT_MS));
+		const rawResults = asRecord(body.results ?? {});
+		const results: Record<string, HelperLogResult> = {};
+		for (const [unit, value] of Object.entries(rawResults)) {
+			const record = asRecord(value);
+			const entries = Array.isArray(record.entries) ? record.entries : [];
+			results[unit] = {
+				entries: entries.map((item) => parseLogEntry(item)),
+				nextCursor: typeof record.nextCursor === 'string' ? record.nextCursor : null,
+			};
+		}
+		return results;
 	}
 
 	/**

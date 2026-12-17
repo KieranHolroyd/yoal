@@ -336,4 +336,51 @@ describe('helper HTTP surface', () => {
 		}
 		await expect(fs.stat(config.socketPath)).rejects.toThrow();
 	});
+
+	test('serves batched workload status and batched log reads (H4, H6)', async () => {
+		const runtime = new FakeRuntime();
+		const platformReads: string[] = [];
+		Object.assign(runtime, {
+			platformLogs: async (unit: string, options: { cursor?: string; lines?: number } = {}) => {
+				platformReads.push(unit);
+				if (unit === 'caddy') {
+					return {
+						entries: [{ cursor: 'c=1', ts: 1_700_000_000_000, priority: 6, message: 'ready' }],
+						nextCursor: 'c=1',
+					};
+				}
+				return { entries: [], nextCursor: options.cursor ?? null };
+			},
+		});
+		const handle = handler(runtime);
+
+		const statusRes = await handle(post('/v1/workloads/status', { ids: ['wld_one', 'wld_two'] }));
+		expect(statusRes.status).toBe(200);
+		expect(await statusRes.json()).toEqual({
+			ok: true,
+			workloads: [
+				{ id: 'wld_one', status: 'running', restarts: 2 },
+				{ id: 'wld_two', status: 'running', restarts: 2 },
+			],
+		});
+
+		const logRes = await handle(post('/v1/workloads/logs/batch', { cursors: { wld_one: null, wld_two: 's=0' }, lines: 50 }));
+		expect(logRes.status).toBe(200);
+		const logBody = (await logRes.json()) as { ok: boolean; results: Record<string, unknown>; errors: Record<string, string> };
+		expect(logBody.ok).toBe(true);
+		expect(Object.keys(logBody.results).sort()).toEqual(['wld_one', 'wld_two']);
+		expect(logBody.errors).toEqual({});
+
+		const platRes = await handle(post('/v1/platform-logs/batch', { cursors: { caddy: null, 'yoal-agent': 'a=0' }, lines: 50 }));
+		expect(platRes.status).toBe(200);
+		const platBody = (await platRes.json()) as { ok: boolean; results: Record<string, unknown> };
+		expect(platBody.ok).toBe(true);
+		// Unchanged empty units are omitted from the batch response.
+		expect(Object.keys(platBody.results)).toEqual(['caddy']);
+		expect(platformReads).toEqual(['caddy', 'yoal-agent']);
+
+		// Rejects non-allowlisted platform units.
+		const badPlat = await handle(post('/v1/platform-logs/batch', { cursors: { sshd: null } }));
+		expect(badPlat.status).toBe(400);
+	});
 });

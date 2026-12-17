@@ -8,7 +8,7 @@ import {
 	type NodeLogRecord,
 	type PlatformLogUnit,
 } from '@yoal/contracts';
-import type { HelperLogEntry, HelperLogResult, LogReadOptions } from './helper-client.ts';
+import { HelperError, type HelperLogEntry, type HelperLogResult, type LogReadOptions } from './helper-client.ts';
 import { joinMultilineEntries, parseJoinedLogMessage } from './log-drain.ts';
 import { LogRecordsPostError, postNodeLogBatch } from './log-records.ts';
 
@@ -23,6 +23,8 @@ const STATE_VERSION = 1;
 /** The helper's platform log verb (`GET /v1/platform-logs/<unit>`); `HelperClient` implements it. */
 export interface PlatformLogReader {
 	platformLogs(unit: PlatformLogUnit, options?: LogReadOptions): Promise<HelperLogResult>;
+	/** Batched read across all units in one helper IPC call (docs/IDLE-COST.md H6). */
+	platformLogsBatch?(cursors: Record<string, string | null>, lines?: number): Promise<Record<string, HelperLogResult>>;
 }
 
 export interface PlatformLogDrainOptions {
@@ -92,6 +94,7 @@ export class PlatformLogDrain {
 	private readonly failing = new Set<PlatformLogUnit>();
 	private readonly warned = new Set<string>();
 	private disabled = false;
+	private batchUnsupported = false;
 	private readonly helper: PlatformLogReader;
 	private readonly controlUrl: string;
 	private readonly nodeToken: string;
@@ -140,6 +143,39 @@ export class PlatformLogDrain {
 			this.log('info', 'Platform log drain re-enabled by the control plane');
 		}
 		let stored = 0;
+		// Batch all platform units into one helper IPC call on idle ticks (docs/IDLE-COST.md H6).
+		if (!this.batchUnsupported && this.helper.platformLogsBatch && this.units.length > 1) {
+			const cursors: Record<string, string | null> = {};
+			for (const unit of this.units) cursors[unit] = state.cursors[unit] ?? null;
+			let batch: Record<string, HelperLogResult> | null = null;
+			try {
+				batch = await this.helper.platformLogsBatch(cursors, LINES_PER_READ);
+			} catch (error) {
+				if (error instanceof HelperError && error.status === 404) {
+					this.batchUnsupported = true;
+				} else {
+					const text = errorText(error);
+					if (!this.warned.has(text)) {
+						this.warned.add(text);
+						this.log('warn', `Could not read platform logs batch: ${text}`);
+					}
+					return 0;
+				}
+			}
+			if (batch) {
+				if (this.failing.size > 0) {
+					this.failing.clear();
+					this.warned.clear();
+				}
+				for (const unit of this.units) {
+					const first = batch[unit];
+					if (!first) continue;
+					stored += await this.drainUnit(state, unit, first);
+					if (this.disabled) break;
+				}
+				return stored;
+			}
+		}
 		for (const unit of this.units) {
 			stored += await this.drainUnit(state, unit);
 			if (this.disabled) break;
@@ -152,23 +188,27 @@ export class PlatformLogDrain {
 		return this.state?.cursors[unit] ?? null;
 	}
 
-	private async drainUnit(state: CursorState, unit: PlatformLogUnit): Promise<number> {
+	private async drainUnit(state: CursorState, unit: PlatformLogUnit, firstPage?: HelperLogResult): Promise<number> {
 		let stored = 0;
 		for (let page = 0; page < MAX_PAGES_PER_TICK; page += 1) {
 			const cursor = state.cursors[unit];
 			let result: HelperLogResult;
-			try {
-				result = await this.helper.platformLogs(unit, { ...(cursor ? { cursor } : {}), lines: LINES_PER_READ });
-			} catch (error) {
-				// An older helper (404), no helper in dev or a journal hiccup: warn once per distinct
-				// error, not once per unit every 5 s.
-				this.failing.add(unit);
-				const text = errorText(error);
-				if (!this.warned.has(text)) {
-					this.warned.add(text);
-					this.log('warn', `Could not read platform logs (${unit}): ${text}`);
+			if (page === 0 && firstPage) {
+				result = firstPage;
+			} else {
+				try {
+					result = await this.helper.platformLogs(unit, { ...(cursor ? { cursor } : {}), lines: LINES_PER_READ });
+				} catch (error) {
+					// An older helper (404), no helper in dev or a journal hiccup: warn once per distinct
+					// error, not once per unit every 5 s.
+					this.failing.add(unit);
+					const text = errorText(error);
+					if (!this.warned.has(text)) {
+						this.warned.add(text);
+						this.log('warn', `Could not read platform logs (${unit}): ${text}`);
+					}
+					return stored;
 				}
-				return stored;
 			}
 			if (this.failing.delete(unit) && this.failing.size === 0) this.warned.clear();
 			if (result.entries.length === 0) {

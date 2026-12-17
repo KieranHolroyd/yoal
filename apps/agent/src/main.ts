@@ -1,17 +1,22 @@
 /**
  * The `yoal-agent` entry point: subcommand dispatch and the node agent start-up. The agent itself is
  * `AgentRuntime` in agent/agent-runtime.ts, with one file per concern beside it (agent/README.md).
+ *
+ * Every subcommand is dynamically imported so the single multi-call binary (`yoal-agent`,
+ * `yoal-agent mail|identity|dataplane|ai-gateway|studio|builder|storage|pipeline-step|join`) only
+ * evaluates the module graph it actually needs (docs/IDLE-COST.md H7).
  */
 
-import { loadConfig } from './config.ts';
-import { controlSocketFetch } from './control-socket.ts';
-import { AgentRuntime } from './agent/agent-runtime.ts';
-import { runJoinCli, runAiGatewayEntry } from './agent/subcommands.ts';
-import { errorText } from './agent/util.ts';
-
-export { advertisedCapabilities } from './agent/capabilities.ts';
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
 
 async function main(): Promise<void> {
+	const [{ loadConfig }, { controlSocketFetch }, { AgentRuntime }] = await Promise.all([
+		import('./config.ts'),
+		import('./control-socket.ts'),
+		import('./agent/agent-runtime.ts'),
+	]);
 	const config = loadConfig();
 	// Edge node: reach the control plane on its socket, never through our own Caddy (D105).
 	if (config.controlSocket) globalThis.fetch = controlSocketFetch(globalThis.fetch, config.controlUrl, config.controlSocket);
@@ -52,6 +57,7 @@ if (import.meta.main) {
 	} else if (subcommand('ai-gateway') >= 0) {
 		// The OpenAI-compatible inference gateway (docs/AI.md §7.1), run by yoal-ai-gateway.service
 		// on ingress nodes in its own cgroup. It reads only the node token and control-plane address.
+		const { runAiGatewayEntry } = await import('./agent/subcommands.ts');
 		await runAiGatewayEntry().catch((error: unknown) => {
 			console.error(`[yoal-agent ai-gateway] fatal: ${errorText(error)}`);
 			process.exit(1);
@@ -86,6 +92,7 @@ if (import.meta.main) {
 			process.exitCode = 1;
 		});
 	} else if (joinIndex >= 0) {
+		const { runJoinCli } = await import('./agent/subcommands.ts');
 		await runJoinCli(process.argv.slice(joinIndex + 1)).catch((error: unknown) => {
 			console.error(`yoal-agent join: ${errorText(error)}`);
 			process.exitCode = 1;

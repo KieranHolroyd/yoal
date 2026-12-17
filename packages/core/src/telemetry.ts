@@ -1295,6 +1295,11 @@ export class TelemetryStore {
 		});
 	}
 
+	/** Earliest hour still complete in the 1-minute tables (never re-roll the shrinking oldest hour). */
+	completeRollupFloor(nowMs = this.#now()): number {
+		return Math.ceil((nowMs - this.#rawRetentionHours * HOUR_MS) / HOUR_MS) * HOUR_MS;
+	}
+
 	/**
 	 * Roll closed hours of 1-minute data into the hourly tables. Inserting a newer version of an
 	 * hour replaces the earlier rollup, so repeated rollups are idempotent. By default only hours
@@ -1304,10 +1309,11 @@ export class TelemetryStore {
 	 */
 	async rollupHourly(from?: TimeInput, to?: TimeInput): Promise<number> {
 		return this.#guarded('rollupHourly', 0, async () => {
-			const fromMs =
-				from === undefined ? Math.ceil((this.#now() - this.#rawRetentionHours * HOUR_MS) / HOUR_MS) * HOUR_MS : toEpochMs(from);
-			const toMs = to === undefined ? this.#now() : toEpochMs(to);
-			if (toMs <= fromMs) return 0;
+			const nowMs = this.#now();
+			const fromMs = from === undefined ? this.completeRollupFloor(nowMs) : toEpochMs(from);
+			const toMs = to === undefined ? nowMs : toEpochMs(to);
+			const toHourStartMs = Math.floor(toMs / HOUR_MS) * HOUR_MS;
+			if (toHourStartMs <= fromMs) return 0;
 			return this.#serialize(async () => {
 				const client = this.#write();
 				const params = { from: chDateTime(fromMs), to: chDateTime(toMs), version: this.#nextVersion() };

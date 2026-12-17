@@ -458,6 +458,24 @@ export function initInbox(mayAct: () => boolean): void {
 		refresh: () => syncSelfUpdate()
 	});
 	core.inbox.activities.registerSource('platform-config', { refresh: () => syncPlatformConfig() });
+	let mirrorTimer: ReturnType<typeof setTimeout> | null = null;
+	const scheduleMirror = (delayMs: number) => {
+		if (mirrorTimer) clearTimeout(mirrorTimer);
+		mirrorTimer = setTimeout(runMirror, delayMs);
+		mirrorTimer.unref?.();
+	};
+	const runMirror = () => {
+		mirrorTimer = null;
+		tick();
+		// Poll every 2 s only while an update or platform-config run is in flight; otherwise back off
+		// to 30 s so idle nodes do not read and parse status files synchronously every 2 s (H5).
+		const busy =
+			updatePending() ||
+			Boolean(readUpdateStatus()?.running) ||
+			Boolean(readConfigStatus()?.running);
+		scheduleMirror(busy ? 2_000 : 30_000);
+	};
+
 	updateRequestHooks.push((principal, target) => {
 		const run: StoredRun = {
 			sourceId: `req-${Date.now()}`,
@@ -467,6 +485,7 @@ export function initInbox(mayAct: () => boolean): void {
 		};
 		writeSetting(RUN_KEY, run);
 		syncSelfUpdate();
+		scheduleMirror(2_000);
 	});
 	configRequestHooks.push((principal, id, action, section) => {
 		core.inbox.activities.track({
@@ -487,6 +506,7 @@ export function initInbox(mayAct: () => boolean): void {
 			actor: { type: 'user', id: principal.userId },
 			href: section ? `/settings/${section}` : '/settings'
 		});
+		scheduleMirror(2_000);
 	});
 
 	const tick = () => {
@@ -498,18 +518,7 @@ export function initInbox(mayAct: () => boolean): void {
 			console.error('[inbox] host mirror failed:', (error as Error).message);
 		}
 	};
-	// Fast while something is in flight, slow otherwise.
-	let last = 0;
-	setInterval(() => {
-		const busy =
-			updatePending() ||
-			Boolean(readUpdateStatus()?.running) ||
-			Boolean(readConfigStatus()?.running);
-		if (!busy && Date.now() - last < 30_000) return;
-		last = Date.now();
-		tick();
-	}, 2_000).unref?.();
-	setTimeout(tick, 1_000).unref?.();
+	scheduleMirror(1_000);
 	setInterval(() => {
 		if (mayAct()) void announceUpdate().catch(() => undefined);
 	}, 15 * 60_000).unref?.();

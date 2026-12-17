@@ -1,4 +1,5 @@
 import { and, eq, isNull } from 'drizzle-orm';
+import { KeyedSignalWaiter } from './waiter.ts';
 import { brokers, databases, nodes, workloadReplicas, workloads } from '@yoal/db';
 import {
 	CRON_DB_CAPABILITY,
@@ -145,6 +146,7 @@ const PARSERS: { [K in NodeTaskKind]: (raw: unknown) => Extract<NodeTaskSpec, { 
 
 export class NodeTaskService {
 	private readonly finishedListeners: Array<(task: { id: string; origin: string | null }) => void> = [];
+	private readonly pendingWaiters = new KeyedSignalWaiter();
 
 	constructor(private readonly ctx: CoreContext) {}
 
@@ -345,6 +347,18 @@ export class NodeTaskService {
 		);
 	}
 
+	/** Park until a task is queued for `nodeId`, or timeout/abort (docs/IDLE-COST.md H5). */
+	async waitForPending(nodeId: string, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+		const deadline = Date.now() + timeoutMs;
+		while (!signal?.aborted) {
+			if (this.hasPending(nodeId)) return true;
+			const remaining = deadline - Date.now();
+			if (remaining <= 0) return false;
+			await this.pendingWaiters.wait(nodeId, remaining, signal);
+		}
+		return false;
+	}
+
 	complete(nodeId: string, input: AgentNodeTaskResult): { ok: true } {
 		const now = this.ctx.now();
 		for (const item of input.results) {
@@ -413,6 +427,7 @@ export class NodeTaskService {
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)`,
 			[id, principal.orgId, target.nodeId, spec.kind, target.type, target.id, target.name, JSON.stringify(spec.input), principal.userId, now, origin],
 		);
+		this.pendingWaiters.notify(target.nodeId);
 		const row = this.ctx.sqlite.query<TaskRow, [string]>('SELECT * FROM node_tasks WHERE id = ?').get(id)!;
 		return toView(row);
 	}

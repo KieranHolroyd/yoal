@@ -288,6 +288,9 @@ export class AgentRuntime {
 	healthWord: string | null = null;
 	healthWordWritten = false;
 	latestIngressHealth: IngressHealth | null = null;
+	/** Epoch ms of the last ingress-health computation and full disk release stat (H6). */
+	lastIngressHealthAt = 0;
+	lastReleaseStatAt = 0;
 	/** Cached fingerprint of the certificate this node serves (a TLS handshake is not free). */
 	fingerprintRead: { value: string | null; at: number } | null = null;
 	readonly lameDuck: LameDuck;
@@ -668,6 +671,8 @@ export class AgentRuntime {
 			activityEnabled: Boolean(config.caddyAccessLog),
 			// Open requests and WebSockets keep a host up (D476).
 			inFlight: (signal) => this.caddy.upstreamRequests(signal),
+			// Reuse fresh heartbeat status snapshots (< 5 s old) to avoid duplicate systemctl spawns (H4).
+			cachedStatus: (id) => this.workloads.freshStatus(id, 5_000),
 			log,
 		});
 		this.kubernetes = new KubernetesSync({

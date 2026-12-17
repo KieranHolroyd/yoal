@@ -84,6 +84,8 @@ export interface HelperRuntime {
 	): Promise<HelperWorkloadStatus>;
 	remove(id: string): Promise<void>;
 	status(id: string): Promise<HelperWorkloadStatus>;
+	/** Batched status for many workloads in a single `systemctl show` spawn (docs/IDLE-COST.md H4). */
+	statusBatch?(ids: string[]): Promise<HelperWorkloadStatus[]>;
 	/** Stop one workload's service; the `.socket` unit keeps listening (FN4). Idempotent. */
 	stop(id: string): Promise<void>;
 	/** Restart a socket-activated workload's service, then its socket (FN5). Idempotent. */
@@ -794,6 +796,18 @@ export function createHandler(
 				return json({ ok: true, workload: status });
 			}
 
+			if (path === '/v1/workloads/status') {
+				if (method !== 'POST') return methodNotAllowed('POST');
+				const body = assertRecord(await readJson(request, maxBodyBytes), 'request');
+				if (!Array.isArray(body.ids) || body.ids.length > 500)
+					throw new ValidationError('ids must be an array of at most 500');
+				const ids = body.ids.map((id, index) => assertId(assertString(id, `ids[${index}]`, { max: 128 }), 'workload id'));
+				const workloads = runtime.statusBatch
+					? await runtime.statusBatch(ids)
+					: await Promise.all(ids.map((id) => runtime.status(id)));
+				return json({ ok: true, workloads });
+			}
+
 			const match = /^\/v1\/workloads\/([^/]+)$/.exec(path);
 			if (match) {
 				const raw = match[1]!;
@@ -1120,6 +1134,68 @@ export function createHandler(
 				}
 				await runtime.purge(id);
 				return json({ ok: true, purged: id });
+			}
+
+			// Batched platform log read (docs/IDLE-COST.md H6): all units in one IPC round-trip.
+			if (path === '/v1/platform-logs/batch') {
+				if (method !== 'POST') return methodNotAllowed('POST');
+				if (!runtime.platformLogs) return json({ error: 'not_found', path }, 404);
+				const body = assertRecord(await readJson(request, maxBodyBytes), 'request');
+				const cursors = assertRecord(body.cursors, 'cursors');
+				const entries = Object.entries(cursors);
+				if (entries.length > 64) throw new ValidationError('cursors must contain at most 64 units');
+				const lines = Number(body.lines ?? 200);
+				if (!Number.isFinite(lines) || lines < 1 || lines > 1_000)
+					throw new ValidationError('lines must be between 1 and 1000');
+				const limit = Math.floor(lines);
+				const results: Record<string, HelperLogResult> = {};
+				for (const [unit, rawCursor] of entries) {
+					if (!platformLogMatches(unit)) throw new ValidationError(`unit "${unit}" is not a platform log unit`);
+					let cursor: string | undefined;
+					if (rawCursor !== null && rawCursor !== undefined) {
+						if (typeof rawCursor !== 'string' || rawCursor.length > 512)
+							throw new ValidationError(`cursors.${unit} must be a string of 512 characters or fewer`);
+						cursor = rawCursor.trim() || undefined;
+					}
+					const result = await runtime.platformLogs(unit, { cursor, lines: limit });
+					if (result.entries.length > 0 || (result.nextCursor && result.nextCursor !== cursor)) {
+						results[unit] = result;
+					}
+				}
+				return json({ ok: true, results });
+			}
+
+			// Batched workload log read (docs/IDLE-COST.md H6): all workloads in one IPC round-trip.
+			if (path === '/v1/workloads/logs/batch') {
+				if (method !== 'POST') return methodNotAllowed('POST');
+				const body = assertRecord(await readJson(request, maxBodyBytes), 'request');
+				const cursors = assertRecord(body.cursors, 'cursors');
+				const entries = Object.entries(cursors);
+				if (entries.length > 500) throw new ValidationError('cursors must contain at most 500 workloads');
+				const lines = Number(body.lines ?? 200);
+				if (!Number.isFinite(lines) || lines < 1 || lines > 1_000)
+					throw new ValidationError('lines must be between 1 and 1000');
+				const limit = Math.floor(lines);
+				const results: Record<string, HelperLogResult> = {};
+				const errors: Record<string, string> = {};
+				for (const [rawId, rawCursor] of entries) {
+					const id = assertId(rawId, 'workload id');
+					let cursor: string | undefined;
+					if (rawCursor !== null && rawCursor !== undefined) {
+						if (typeof rawCursor !== 'string' || rawCursor.length > 512)
+							throw new ValidationError(`cursors.${id} must be a string of 512 characters or fewer`);
+						cursor = rawCursor.trim() || undefined;
+					}
+					try {
+						const result = await runtime.logs(id, { cursor, lines: limit });
+						if (result.entries.length > 0 || (result.nextCursor && result.nextCursor !== cursor)) {
+							results[id] = result;
+						}
+					} catch (error) {
+						errors[id] = error instanceof Error ? error.message : String(error);
+					}
+				}
+				return json({ ok: true, results, errors });
 			}
 
 			// Platform unit logs (docs/LOGS.md §5, LP5): the unit is an allow-list key, never a unit name.

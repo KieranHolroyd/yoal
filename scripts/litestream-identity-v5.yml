@@ -14,6 +14,17 @@
 logging:
   level: warn
 
+# L0 files are compacted into L1, then pruned after l0-retention. Upstream defaults check every 15 s
+# (paging a full S3 listing on every tick) and compact L1 every 30 s, which spent ~17-21% of a core
+# on an idle 3.8 MB DB (docs/IDLE-COST.md H2). Checking every 5 m and compacting L1 every 2 m keeps
+# the same 1 s RPO and >= 5 m L0 follower safety window while cutting listing/compaction work ~20x.
+l0-retention: 5m
+l0-retention-check-interval: 5m
+levels:
+  - interval: 2m
+  - interval: 10m
+  - interval: 1h
+
 dbs:
   - path: /var/lib/yoal/identity/identity.db
     # Its own state directory: 0.3 keeps `.<db>-litestream` beside the database in another layout,

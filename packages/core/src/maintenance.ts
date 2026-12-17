@@ -13,7 +13,14 @@ import {
 } from './iam/keys.ts';
 
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
+/** Full complete-window ClickHouse rollup on boot and every 6 h (docs/IDLE-COST.md H3). */
+export const TELEMETRY_FULL_ROLLUP_INTERVAL_MS = 6 * HOUR_MS;
+/** Re-roll the just-closed hour for this long after an hour boundary to catch late spooled batches. */
+export const TELEMETRY_LATE_GRACE_MS = 5 * MINUTE_MS;
+/** Run the 8-table ClickHouse prune scan every 10 m instead of every 60 s. */
+export const TELEMETRY_PRUNE_INTERVAL_MS = 10 * MINUTE_MS;
 /** A node back from an offline alert older than this is not announced (see resolveRecoveredNodes). */
 const RECOVERY_NOTICE_WINDOW_MS = DAY_MS;
 /** How long after a promote the 5xx comparison keeps running (DESIGN §8 "5xx spike after promote"). */
@@ -66,6 +73,54 @@ export interface MaintenanceReport {
 	} | null;
 }
 
+export interface TelemetryMaintenanceState {
+	lastFullRollupAt: number;
+	lastRolledHour: number;
+	lastPruneAt: number;
+}
+
+export interface TelemetryMaintenancePlan {
+	/** `null` skips `rollupHourly` on this tick; `undefined` rolls the full complete window; a number rolls `[fromMs, now]`. */
+	rollupFromMs: number | undefined | null;
+	fullRollup: boolean;
+	prune: boolean;
+	currentHourStart: number;
+}
+
+/**
+ * Decide what ClickHouse work a 60-second maintenance tick should do (docs/IDLE-COST.md H3).
+ *
+ * `rollupHourly` only aggregates *closed* hours (`bucket < toStartOfHour(now)`). Re-rolling the
+ * entire 48-hour raw retention window every minute wastes ~10–15% of a core on merges. Instead:
+ * - On boot and every 6 hours, roll the full complete window as a safety backstop.
+ * - When a new hour closes, roll from one hour before the previous rolled hour (clamped to the
+ *   complete-hour floor so we never re-roll the shrinking oldest hour).
+ * - For 5 minutes after an hour closes, re-roll only that just-closed hour so late agent spools
+ *   are folded in.
+ * - On the remaining ~55 minutes of each hour, skip the rollup completely.
+ * - Run the 8-table prune scan every 10 minutes instead of every minute.
+ */
+export function planTelemetryMaintenance(
+	now: number,
+	completeFloorMs: number,
+	state: TelemetryMaintenanceState,
+): TelemetryMaintenancePlan {
+	const currentHourStart = Math.floor(now / HOUR_MS) * HOUR_MS;
+	const prune = now - state.lastPruneAt >= TELEMETRY_PRUNE_INTERVAL_MS;
+	if (now - state.lastFullRollupAt >= TELEMETRY_FULL_ROLLUP_INTERVAL_MS) {
+		return { rollupFromMs: undefined, fullRollup: true, prune, currentHourStart };
+	}
+	if (currentHourStart > state.lastRolledHour) {
+		const windowStart = Math.max(completeFloorMs, state.lastRolledHour - HOUR_MS);
+		return { rollupFromMs: windowStart, fullRollup: false, prune, currentHourStart };
+	}
+	if (now - currentHourStart <= TELEMETRY_LATE_GRACE_MS) {
+		const windowStart = Math.max(completeFloorMs, currentHourStart - HOUR_MS);
+		return { rollupFromMs: windowStart, fullRollup: false, prune, currentHourStart };
+	}
+	return { rollupFromMs: null, fullRollup: false, prune, currentHourStart };
+}
+
 /**
  * The single periodic job (every 60 s): trash purge, expired uploads, offline detection, alerting
  * and telemetry rollups. Keeping it idempotent makes restarts and multiple control planes safe.
@@ -73,6 +128,11 @@ export interface MaintenanceReport {
 export class MaintenanceService {
 	/** When each node was first seen heartbeating with Caddy down (it reports itself offline). */
 	private readonly caddyDownSince = new Map<string, number>();
+	private readonly telemetryState: TelemetryMaintenanceState = {
+		lastFullRollupAt: -Infinity,
+		lastRolledHour: -Infinity,
+		lastPruneAt: -Infinity,
+	};
 
 	constructor(private readonly ctx: CoreContext) {}
 
@@ -316,9 +376,24 @@ export class MaintenanceService {
 		let telemetry: MaintenanceReport['telemetry'];
 		if (this.ctx.telemetry && (await this.ctx.telemetry.ready())) {
 			try {
-				const rolledUp = await this.ctx.telemetry.rollupHourly();
+				const now = this.ctx.now();
+				const plan = planTelemetryMaintenance(
+					now,
+					this.ctx.telemetry.completeRollupFloor(now),
+					this.telemetryState,
+				);
+				let rolledUp = 0;
+				if (plan.rollupFromMs !== null) {
+					rolledUp = await this.ctx.telemetry.rollupHourly(plan.rollupFromMs, now);
+					this.telemetryState.lastRolledHour = plan.currentHourStart;
+					if (plan.fullRollup) this.telemetryState.lastFullRollupAt = now;
+				}
 				const archivedDay = await this.archiveTelemetry();
-				const pruned = await this.ctx.telemetry.prune();
+				let pruned = { raw: 0, hourly: 0 };
+				if (plan.prune) {
+					pruned = await this.ctx.telemetry.prune();
+					this.telemetryState.lastPruneAt = now;
+				}
 				telemetry = { rolledUp, pruned, ...(archivedDay ? { archivedDay } : {}) };
 			} catch (error) {
 				console.error('[maintenance] telemetry failed:', error);

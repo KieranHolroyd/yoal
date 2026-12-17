@@ -3678,18 +3678,70 @@ END $$;`];
 		};
 	}
 
+	/**
+	 * Actual service state for many workloads in a single `systemctl show u1 u2 …` spawn
+	 * (docs/IDLE-COST.md H4). Preserves input order.
+	 */
+	async statusBatch(ids: string[]): Promise<HelperWorkloadStatus[]> {
+		if (ids.length === 0) return [];
+		for (const id of ids) assertId(id, 'workload id');
+		const manifests = await Promise.all(ids.map((id) => this.readComposeManifest(id)));
+		const unitNames: string[] = [];
+		const unitSet = new Set<string>();
+		const unitsByIndex = ids.map((id, index) => {
+			const manifest = manifests[index];
+			const units = manifest
+				? manifest.map((service) => serviceUnitName(this.composeServiceId(id, service)))
+				: [serviceUnitName(id)];
+			for (const u of units) {
+				if (!unitSet.has(u)) {
+					unitSet.add(u);
+					unitNames.push(u);
+				}
+			}
+			return units;
+		});
+		const byUnit = await this.unitStatuses(unitNames);
+		return Promise.all(
+			ids.map(async (id, index) => {
+				const manifest = manifests[index];
+				const units = unitsByIndex[index]!;
+				if (manifest) {
+					return aggregateComposeStatus(
+						id,
+						units.map((u) => byUnit.get(u) ?? { status: 'stopped', restarts: 0 }),
+					);
+				}
+				const unit = byUnit.get(units[0]!) ?? { status: 'stopped', restarts: 0 };
+				const tls = id.startsWith('db_') ? await readDatabaseTlsState(this.runtimeDir, id) : null;
+				return {
+					id,
+					status: unit.status,
+					restarts: unit.restarts,
+					...(unit.memoryBytes !== undefined ? { memoryBytes: unit.memoryBytes } : {}),
+					...(unit.cpuNanos !== undefined ? { cpuNanos: unit.cpuNanos } : {}),
+					...(tls ? { tls } : {}),
+				};
+			}),
+		);
+	}
+
 	/** One unit's ActiveState/NRestarts/memory, without the workload envelope. */
-	private async unitStatus(unit: string): Promise<{
-		status: WorkloadStatus;
-		restarts: number;
-		memoryBytes?: number;
-		cpuNanos?: number;
-	}> {
+	private async unitStatus(unit: string): Promise<UnitStatusSummary> {
+		const map = await this.unitStatuses([unit]);
+		return map.get(unit) ?? { status: 'stopped', restarts: 0 };
+	}
+
+	/** Many units' ActiveState/NRestarts/memory in one `systemctl show` spawn. */
+	private async unitStatuses(units: string[]): Promise<Map<string, UnitStatusSummary>> {
+		const out = new Map<string, UnitStatusSummary>();
+		if (units.length === 0) return out;
 		const result = await this.systemctl(
 			[
 				'show',
-				unit,
+				...units,
 				'--no-pager',
+				'--property=Id',
 				'--property=ActiveState',
 				'--property=SubState',
 				'--property=NRestarts',
@@ -3699,60 +3751,34 @@ END $$;`];
 			],
 			{ allowFailure: true },
 		);
-		if (result.code !== 0) return { status: 'stopped', restarts: 0 };
-		const properties = parseProperties(result.stdout);
-		const active = properties.ActiveState ?? '';
-		const restarts = parseRestarts(properties.NRestarts);
-		const memoryBytes = parseMemory(properties.MemoryCurrent);
-		const cpuNanos = parseCpuNanos(properties.CPUUsageNSec);
-		let status: WorkloadStatus;
-		switch (active) {
-			case 'active':
-			case 'reloading':
-				status = 'running';
-				break;
-			case 'activating':
-				status = 'starting';
-				break;
-			case 'failed':
-				status = 'failed';
-				break;
-			case 'deactivating':
-			case 'inactive':
-			case '':
-				status = 'stopped';
-				break;
-			default:
-				status = 'pending';
+		if (result.code !== 0) {
+			for (const unit of units) out.set(unit, { status: 'stopped', restarts: 0 });
+			return out;
 		}
-		// A systemd restart loop shows up as `failed` only between attempts; NRestarts makes it
-		// visible to the control plane even when the unit is momentarily active.
-		if (status === 'running' && restarts >= 5) status = 'failed';
-		return {
-			status,
-			restarts,
-			...(memoryBytes !== null ? { memoryBytes } : {}),
-			...(cpuNanos !== null ? { cpuNanos } : {}),
-		};
+		const blocks = result.stdout
+			.trim()
+			.split(/\r?\n\r?\n+/)
+			.filter((block) => block.trim().length > 0);
+		for (let i = 0; i < blocks.length; i++) {
+			const properties = parseProperties(blocks[i]!);
+			const key = properties.Id && units.includes(properties.Id) ? properties.Id : units[i];
+			if (!key) continue;
+			out.set(key, parseUnitStatusSummary(properties));
+		}
+		for (const unit of units) {
+			if (!out.has(unit)) out.set(unit, { status: 'stopped', restarts: 0 });
+		}
+		return out;
 	}
 
 	/** A compose stack is running when every service is; the worst status wins. */
 	private async composeStatus(id: string, services: string[]): Promise<HelperWorkloadStatus> {
-		const rank: Record<WorkloadStatus, number> = { running: 0, starting: 1, stopped: 2, pending: 3, failed: 4 };
-		let status: WorkloadStatus = 'stopped';
-		let restarts = 0;
-		let memoryBytes = 0;
-		let seenMemory = false;
-		for (const service of services) {
-			const unit = await this.unitStatus(serviceUnitName(this.composeServiceId(id, service)));
-			if (rank[unit.status] > rank[status]) status = unit.status;
-			restarts += unit.restarts;
-			if (unit.memoryBytes !== undefined) {
-				memoryBytes += unit.memoryBytes;
-				seenMemory = true;
-			}
-		}
-		return { id, status, restarts, ...(seenMemory ? { memoryBytes } : {}) };
+		const units = services.map((service) => serviceUnitName(this.composeServiceId(id, service)));
+		const byUnit = await this.unitStatuses(units);
+		return aggregateComposeStatus(
+			id,
+			units.map((u) => byUnit.get(u) ?? { status: 'stopped', restarts: 0 }),
+		);
 	}
 
 	/**
@@ -4349,6 +4375,66 @@ function identifier(value: string): boolean {
 function validateSocketMode(mode: string): string {
 	if (!/^0[0-7]{3}$/.test(mode)) throw new ValidationError('socketMode must be an octal mode like 0660');
 	return mode;
+}
+
+interface UnitStatusSummary {
+	status: WorkloadStatus;
+	restarts: number;
+	memoryBytes?: number;
+	cpuNanos?: number;
+}
+
+function parseUnitStatusSummary(properties: Record<string, string>): UnitStatusSummary {
+	const active = properties.ActiveState ?? '';
+	const restarts = parseRestarts(properties.NRestarts);
+	const memoryBytes = parseMemory(properties.MemoryCurrent);
+	const cpuNanos = parseCpuNanos(properties.CPUUsageNSec);
+	let status: WorkloadStatus;
+	switch (active) {
+		case 'active':
+		case 'reloading':
+			status = 'running';
+			break;
+		case 'activating':
+			status = 'starting';
+			break;
+		case 'failed':
+			status = 'failed';
+			break;
+		case 'deactivating':
+		case 'inactive':
+		case '':
+			status = 'stopped';
+			break;
+		default:
+			status = 'pending';
+	}
+	// A systemd restart loop shows up as `failed` only between attempts; NRestarts makes it
+	// visible to the control plane even when the unit is momentarily active.
+	if (status === 'running' && restarts >= 5) status = 'failed';
+	return {
+		status,
+		restarts,
+		...(memoryBytes !== null ? { memoryBytes } : {}),
+		...(cpuNanos !== null ? { cpuNanos } : {}),
+	};
+}
+
+function aggregateComposeStatus(id: string, units: UnitStatusSummary[]): HelperWorkloadStatus {
+	const rank: Record<WorkloadStatus, number> = { running: 0, starting: 1, stopped: 2, pending: 3, failed: 4 };
+	let status: WorkloadStatus = 'stopped';
+	let restarts = 0;
+	let memoryBytes = 0;
+	let seenMemory = false;
+	for (const unit of units) {
+		if (rank[unit.status] > rank[status]) status = unit.status;
+		restarts += unit.restarts;
+		if (unit.memoryBytes !== undefined) {
+			memoryBytes += unit.memoryBytes;
+			seenMemory = true;
+		}
+	}
+	return { id, status, restarts, ...(seenMemory ? { memoryBytes } : {}) };
 }
 
 function parseProperties(stdout: string): Record<string, string> {

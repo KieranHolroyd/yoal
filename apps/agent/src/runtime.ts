@@ -224,6 +224,8 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 	private lock: Promise<void> = Promise.resolve();
 	private stateLoaded = false;
 	private dirty = false;
+	/** Epoch ms of the last successful `refreshReports()` pass, for snapshot reuse (H4). */
+	private lastRefreshedAt = 0;
 
 	constructor(options: WorkloadRuntimeOptions) {
 		this.helper = options.helper;
@@ -266,20 +268,53 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 		return [...this.reports.values()].sort((a, b) => a.id.localeCompare(b.id));
 	}
 
+	/**
+	 * Cached workload status from the most recent `refreshReports()` pass if newer than `maxAgeMs`,
+	 * or null when stale/absent. Lets `FunctionScheduler` reuse heartbeat snapshots instead of
+	 * spawning a second `systemctl show` every 5 s (docs/IDLE-COST.md H4).
+	 */
+	freshStatus(id: string, maxAgeMs: number, now = this.now()): WorkloadStatus | null {
+		if (this.lastRefreshedAt <= 0 || now - this.lastRefreshedAt > maxAgeMs) return null;
+		return this.reports.get(id)?.status ?? null;
+	}
+
 	/** Desired workloads with workload identity enabled, for the token refresh loop. */
 	identityWorkloads(): WorkloadDesired[] {
 		return [...this.desiredById.values()].filter((workload) => workload.identity);
 	}
 
 	/**
-	 * Refresh from systemd just before a heartbeat. Parallel, best effort: a helper hiccup keeps
-	 * the last known report rather than blanking the fleet view.
+	 * Refresh from systemd just before a heartbeat. Uses a single batched helper call when the
+	 * helper supports it (`statuses`), falling back to per-id calls otherwise. Best effort: a
+	 * helper hiccup keeps the last known report rather than blanking the fleet view.
 	 */
 	async refreshReports(): Promise<WorkloadRuntimeReport[]> {
+		const ids = [...this.reports.keys()];
+		if (ids.length === 0) return [];
+		const fetched = new Map<string, HelperWorkloadStatus>();
+		if (this.helper.statusBatch) {
+			try {
+				for (const actual of await this.helper.statusBatch(ids)) fetched.set(actual.id, actual);
+			} catch {
+				// Fall back to best-effort per-id queries if the batched call hiccuped.
+			}
+		}
+		if (fetched.size === 0) {
+			await Promise.all(
+				ids.map(async (id) => {
+					try {
+						fetched.set(id, await this.helper.status(id));
+					} catch {
+						// Keep the previous report; the next heartbeat retries.
+					}
+				}),
+			);
+		}
 		await Promise.all(
-			[...this.reports.keys()].map(async (id) => {
+			ids.map(async (id) => {
+				const actual = fetched.get(id);
+				if (!actual) return;
 				try {
-					const actual = await this.helper.status(id);
 					// An ephemeral runner whose job finished exits cleanly (`stopped`). That is the
 					// normal cycle, not an outage: report it as starting and replace it right away.
 					// A `failed` runner (bad credential, broken image) takes the normal retry backoff.
@@ -314,6 +349,7 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 				}
 			}),
 		);
+		if (fetched.size > 0) this.lastRefreshedAt = this.now();
 		if (this.recycleDue.size > 0) void this.recycleRunners();
 		return this.currentReports();
 	}

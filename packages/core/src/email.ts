@@ -1,4 +1,5 @@
 import { generateKeyPairSync } from 'node:crypto';
+import { SignalWaiter } from './waiter.ts';
 import { resolveMx, reverse } from 'node:dns/promises';
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import MailComposer from 'nodemailer/lib/mail-composer';
@@ -266,6 +267,7 @@ export class EmailService {
 	private readonly cloudflare: CloudflareClient | null;
 	private readonly zoneName: string | null;
 	private readonly envMailDomain: string | null;
+	private readonly outboxWaiters = new SignalWaiter();
 
 	constructor(
 		private readonly ctx: CoreContext,
@@ -1554,6 +1556,7 @@ export class EmailService {
 					.run();
 			this.ctx.db.insert(emailOutbox).values({ messageId, orgId, payloadJson: JSON.stringify(payload), createdAt: now, claimedAt: null }).run();
 		})();
+		this.outboxWaiters.notify();
 	}
 
 	/** Each message succeeds or fails on its own; only the batch envelope is validated up front. */
@@ -2239,6 +2242,33 @@ export class EmailService {
 			.where(inArray(emailOutbox.messageId, rows.map((row) => row.messageId)))
 			.run();
 		return rows.map((row) => JSON.parse(row.payloadJson) as MailInject);
+	}
+
+	/**
+	 * Claim outbox messages, or park until a message is queued (or an unacked claim expires) up to
+	 * `timeoutMs` (docs/IDLE-COST.md H5).
+	 */
+	async waitAndClaimOutbox(nodeId: string, limit: number, timeoutMs: number, signal?: AbortSignal): Promise<MailInject[]> {
+		const initial = this.claimOutbox(nodeId, limit);
+		if (initial.length > 0 || timeoutMs <= 0 || signal?.aborted) return initial;
+		const deadline = Date.now() + timeoutMs;
+		while (!signal?.aborted) {
+			const remaining = deadline - Date.now();
+			if (remaining <= 0) break;
+			// If an earlier claim is in flight, cap the wait so an unacked message re-claims on time.
+			const row = this.ctx.sqlite
+				.query<{ oldestClaimed: number | null }, []>('SELECT MIN(claimed_at) AS oldestClaimed FROM email_outbox WHERE claimed_at IS NOT NULL')
+				.get();
+			const waitMs =
+				row?.oldestClaimed !== null && row?.oldestClaimed !== undefined
+					? Math.min(remaining, Math.max(1, row.oldestClaimed + CLAIM_TIMEOUT_MS - this.ctx.now()))
+					: remaining;
+			await this.outboxWaiters.wait(waitMs, signal);
+			if (signal?.aborted) break;
+			const claimed = this.claimOutbox(nodeId, limit);
+			if (claimed.length > 0) return claimed;
+		}
+		return [];
 	}
 
 	ackOutbox(nodeId: string, messageIds: string[]): number {

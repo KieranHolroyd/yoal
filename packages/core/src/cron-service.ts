@@ -661,14 +661,29 @@ export class CronService {
 			.all(now - cronLimits.pickupMs)) {
 			if (this.finish(row, { status: 'failed', error: 'The run was never started. Is the control plane dispatching?', retryable: true }, now, { owner: null })) failed += 1;
 		}
-		let removed = this.ctx.sqlite.run('DELETE FROM cron_runs WHERE schedule_id NOT IN (SELECT id FROM cron_schedules)').changes;
-		removed += this.ctx.sqlite.run(
-			`DELETE FROM cron_runs WHERE id IN (SELECT id FROM (
-				SELECT id, ROW_NUMBER() OVER (PARTITION BY schedule_id ORDER BY created_at DESC, rowid DESC) AS position
-				FROM cron_runs WHERE status NOT IN ${ACTIVE}
-			) WHERE position > ?)`,
-			[cronLimits.runsKept],
+		// Skip orphan/trim scans completely when there are no runs (docs/IDLE-COST.md H5).
+		const hasRuns = this.ctx.sqlite.query<{ n: number }, []>('SELECT 1 AS n FROM cron_runs LIMIT 1').get();
+		if (!hasRuns) return { failed, removed: 0 };
+		let removed = this.ctx.sqlite.run(
+			'DELETE FROM cron_runs WHERE NOT EXISTS (SELECT 1 FROM cron_schedules s WHERE s.id = cron_runs.schedule_id)',
 		).changes;
+		// Only run the window sort on schedules that actually exceed `runsKept`.
+		const overCap = this.ctx.sqlite
+			.query<{ schedule_id: string }, [number]>(
+				`SELECT schedule_id FROM cron_runs WHERE status NOT IN ${ACTIVE} GROUP BY schedule_id HAVING COUNT(*) > ?`,
+			)
+			.all(cronLimits.runsKept);
+		for (const { schedule_id: scheduleId } of overCap) {
+			removed += this.ctx.sqlite.run(
+				`DELETE FROM cron_runs WHERE id IN (
+					SELECT id FROM cron_runs
+					WHERE schedule_id = ? AND status NOT IN ${ACTIVE}
+					ORDER BY created_at DESC, rowid DESC
+					LIMIT -1 OFFSET ?
+				)`,
+				[scheduleId, cronLimits.runsKept],
+			).changes;
+		}
 		return { failed, removed };
 	}
 

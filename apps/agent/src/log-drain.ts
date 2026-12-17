@@ -7,7 +7,7 @@ import {
 	type RuntimeLogBatch,
 	type WorkloadDesired,
 } from '@yoal/contracts';
-import type { HelperApi, HelperLogEntry } from './helper-client.ts';
+import { HelperError, type HelperApi, type HelperLogEntry, type HelperLogResult } from './helper-client.ts';
 
 const DEFAULT_INTERVAL_MS = 2_000;
 const LINES_PER_READ = 200;
@@ -42,6 +42,7 @@ export class WorkloadLogDrain {
 	private readonly cursors = new Map<string, string>();
 	private readonly warned = new Set<string>();
 	private loaded = false;
+	private batchUnsupported = false;
 	private lastDesiredState: DesiredState | null = null;
 	private cachedDesiredWorkloads: WorkloadDesired[] = [];
 	private readonly helper: HelperApi;
@@ -97,6 +98,46 @@ export class WorkloadLogDrain {
 		let stored = 0;
 		let dirty = false;
 		try {
+			// Batch all workloads into one helper IPC call on idle ticks (docs/IDLE-COST.md H6).
+			// Older helpers that answer 404 fall back transparently to per-workload reads.
+			if (!this.batchUnsupported && this.helper.logsBatch && desired.length > 1) {
+				const cursors: Record<string, string | null> = {};
+				for (const workload of desired) cursors[workload.id] = this.cursors.get(workload.id) ?? null;
+				let batch: { results: Record<string, HelperLogResult>; errors: Record<string, string> } | null = null;
+				try {
+					batch = await this.helper.logsBatch(cursors, LINES_PER_READ);
+				} catch (error) {
+					if (error instanceof HelperError && error.status === 404) {
+						this.batchUnsupported = true;
+					} else {
+						throw error;
+					}
+				}
+				if (batch) {
+					for (const workload of desired) {
+						const err = batch.errors[workload.id];
+						if (err !== undefined) {
+							if (!this.warned.has(workload.id)) {
+								this.warned.add(workload.id);
+								this.log('warn', `Could not read logs for ${workload.projectSlug}: ${err}`);
+							}
+							continue;
+						}
+						this.warned.delete(workload.id);
+						const first = batch.results[workload.id];
+						if (!first) continue;
+						try {
+							const result = await this.drainOne(workload, first);
+							stored += result.sent;
+							if (result.cursorChanged) dirty = true;
+						} catch (error) {
+							this.log('warn', `Log drain failed for ${workload.projectSlug}: ${errorText(error)}`);
+						}
+					}
+					return stored;
+				}
+			}
+
 			for (const workload of desired) {
 				try {
 					const result = await this.drainOne(workload);
@@ -172,28 +213,35 @@ export class WorkloadLogDrain {
 		await fs.rename(temp, this.statePath);
 	}
 
-	private async drainOne(workload: WorkloadDesired): Promise<{ sent: number; cursorChanged: boolean }> {
+	private async drainOne(
+		workload: WorkloadDesired,
+		firstPage?: HelperLogResult,
+	): Promise<{ sent: number; cursorChanged: boolean }> {
 		let sent = 0;
 		let cursorChanged = false;
 		let dropped = 0;
 		for (let page = 0; page < MAX_PAGES_PER_TICK; page += 1) {
 			const cursor = this.cursors.get(workload.id);
-			let result;
-			try {
-				result = await this.helper.logs(workload.id, {
-					...(cursor ? { cursor } : {}),
-					lines: LINES_PER_READ,
-				});
-			} catch (error) {
-				// A missing unit or an old helper is expected in dev. Warn once per workload, not every 2 s.
-				if (!this.warned.has(workload.id)) {
-					this.warned.add(workload.id);
-					this.log(
-						'warn',
-						`Could not read logs for ${workload.projectSlug}: ${errorText(error)}`,
-					);
+			let result: HelperLogResult;
+			if (page === 0 && firstPage) {
+				result = firstPage;
+			} else {
+				try {
+					result = await this.helper.logs(workload.id, {
+						...(cursor ? { cursor } : {}),
+						lines: LINES_PER_READ,
+					});
+				} catch (error) {
+					// A missing unit or an old helper is expected in dev. Warn once per workload, not every 2 s.
+					if (!this.warned.has(workload.id)) {
+						this.warned.add(workload.id);
+						this.log(
+							'warn',
+							`Could not read logs for ${workload.projectSlug}: ${errorText(error)}`,
+						);
+					}
+					return { sent, cursorChanged };
 				}
-				return { sent, cursorChanged };
 			}
 			this.warned.delete(workload.id);
 			if (result.entries.length === 0) {

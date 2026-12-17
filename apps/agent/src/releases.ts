@@ -514,6 +514,16 @@ export class ReleaseManager {
 		return join(this.sitesDir, projectId);
 	}
 
+	/**
+	 * Fast in-memory presence check backed by the store's own release map (populated in `init()`,
+	 * updated by `ensureRelease()` and `gc()`). Returns null before `init()` so callers can fall
+	 * back to `hasRelease()` (docs/IDLE-COST.md H6).
+	 */
+	hasCachedRelease(sha256: string): boolean | null {
+		if (!this.ready) return null;
+		return this.sizes.has(sha256);
+	}
+
 	async hasRelease(sha256: string): Promise<boolean> {
 		try {
 			const stat = await fs.stat(this.releasePath(sha256));

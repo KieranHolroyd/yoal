@@ -13,6 +13,7 @@ import {
 	placementSpecSchema,
 } from '@yoal/contracts';
 import { featureEnabled } from './config.ts';
+import { SignalWaiter } from './waiter.ts';
 import { effectiveAccessMode } from './access.ts';
 import type { CoreContext } from './context.ts';
 import { ConflictError, NotFoundError, ValidationError } from './errors.ts';
@@ -111,6 +112,8 @@ export const projectOwnedTables = [
 ] as const;
 
 export class ProjectService {
+	private readonly versionWaiters = new SignalWaiter();
+
 	constructor(private readonly ctx: CoreContext) {}
 
 	private get contentDomain(): string {
@@ -576,6 +579,20 @@ export class ProjectService {
 			'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT), updated_at = excluded.updated_at',
 			['state_version', '2', now],
 		);
+		this.versionWaiters.notify();
+	}
+
+	/** Wait until `stateVersion()` moves past `sinceVersion`, or timeout/abort (docs/IDLE-COST.md H5). */
+	async waitForBump(sinceVersion: number, timeoutMs: number, signal?: AbortSignal): Promise<number> {
+		const deadline = Date.now() + timeoutMs;
+		while (!signal?.aborted) {
+			const current = this.stateVersion();
+			if (current !== sinceVersion) return current;
+			const remaining = deadline - Date.now();
+			if (remaining <= 0) return current;
+			await this.versionWaiters.wait(remaining, signal);
+		}
+		return this.stateVersion();
 	}
 
 	stateVersion(): number {

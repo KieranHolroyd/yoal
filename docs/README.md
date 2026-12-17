@@ -24,6 +24,7 @@ or a listed file is gone; D494). Status:
 | [ROADMAP.md](./ROADMAP.md) | current | What comes next, and pointers to the execution plans. |
 | [API.md](./API.md) | current | REST API v1 reference: authentication, scopes, endpoints. |
 | [OPS.md](./OPS.md) | current | Operator runbook for a single-VPS install: install, upgrade, recovery, backups, restore drills. |
+| [IDLE-COST.md](./IDLE-COST.md) | current | Where an idle node spends CPU (measured on prod 2026-12-17), the cost model per hot path, and the optimisation order. |
 | [TESTING.md](./TESTING.md) | current | The managed-data container lane and the function-suite node lane in detail. |
 | [SPIKES.md](./SPIKES.md) | historical | v0 spike results (2026-11-03): runtimes, Caddy, Podman, memory figures. |
 | [EDGE.md](./EDGE.md) | historical | The public edge VPS as configured on 2026-11-03. |

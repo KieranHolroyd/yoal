@@ -54,11 +54,7 @@ const handler: RequestHandler = async (event) => {
 			);
 			const wait = Math.min(Number(url.searchParams.get('wait') ?? 0), 25);
 			if (clientVersion === current && wait > 0) {
-				const deadline = Date.now() + wait * 1000;
-				while (Date.now() < deadline && !request.signal.aborted) {
-					await Bun.sleep(1000);
-					if (core.nodes.stateVersion() !== current) break;
-				}
+				await core.nodes.waitForStateChange(current, wait * 1000, request.signal);
 			}
 			if (clientVersion === core.nodes.stateVersion())
 				return new Response(null, {
@@ -170,9 +166,7 @@ const handler: RequestHandler = async (event) => {
 			if (method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
 			const node = core.nodes.authenticate(token);
 			const wait = Math.min(Math.max(Number(url.searchParams.get('wait') ?? 0) || 0, 0), 25);
-			const deadline = Date.now() + wait * 1000;
-			while (!core.nodeTasks.hasPending(node.id) && Date.now() < deadline && !request.signal.aborted)
-				await Bun.sleep(250);
+			if (wait > 0) await core.nodeTasks.waitForPending(node.id, wait * 1000, request.signal);
 			return json(core.nodeTasks.lease(node.id), 200, { 'cache-control': 'no-store' });
 		}
 
@@ -188,9 +182,7 @@ const handler: RequestHandler = async (event) => {
 			if (method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
 			const node = core.nodes.authenticate(token);
 			const wait = Math.min(Math.max(Number(url.searchParams.get('wait') ?? 0) || 0, 0), 25);
-			const deadline = Date.now() + wait * 1000;
-			while (!core.jobs.hasQueued(node.id) && Date.now() < deadline && !request.signal.aborted)
-				await Bun.sleep(250);
+			if (wait > 0) await core.jobs.waitForQueued(node.id, wait * 1000, request.signal);
 			return json(core.jobs.lease(node.id), 200, { 'cache-control': 'no-store' });
 		}
 
@@ -229,13 +221,8 @@ const handler: RequestHandler = async (event) => {
 			if (method !== 'GET') return json({ error: 'method_not_allowed' }, 405);
 			const node = core.nodes.authenticate(token);
 			const limit = Number(url.searchParams.get('limit') ?? 50);
-			const wait = Math.min(Number(url.searchParams.get('wait') ?? 0), 25);
-			let messages = core.email.claimOutbox(node.id, limit);
-			const deadline = Date.now() + wait * 1000;
-			while (messages.length === 0 && Date.now() < deadline && !request.signal.aborted) {
-				await Bun.sleep(500);
-				messages = core.email.claimOutbox(node.id, limit);
-			}
+			const wait = Math.min(Math.max(Number(url.searchParams.get('wait') ?? 0) || 0, 0), 25);
+			const messages = await core.email.waitAndClaimOutbox(node.id, limit, wait * 1000, request.signal);
 			return json({ messages }, 200, { 'cache-control': 'no-store' });
 		}
 

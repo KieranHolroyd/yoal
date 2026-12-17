@@ -89,6 +89,7 @@ export const edgeMethods = {
 			return;
 		}
 		this.latestIngressHealth = await this.computeIngressHealth();
+		this.lastIngressHealthAt = Date.now();
 		await this.writeIngressHealthWord(ingressHealthWord(this.latestIngressHealth));
 	},
 
@@ -105,10 +106,18 @@ export const edgeMethods = {
 				certificateFingerprint: null,
 			};
 		const missingReleases: string[] = [];
+		const now = Date.now();
+		// Use the release store's in-memory set on normal ticks and re-stat disk once a minute so
+		// an externally deleted release dir is still caught without statting every release every 5 s (H6).
+		const verifyOnDisk = now - this.lastReleaseStatAt >= 60_000;
 		if (applied) {
 			for (const release of applied.releases) {
-				if (!(await this.releases.hasRelease(release.sha256))) missingReleases.push(release.sha256);
+				const present = verifyOnDisk
+					? await this.releases.hasRelease(release.sha256)
+					: (this.releases.hasCachedRelease(release.sha256) ?? (await this.releases.hasRelease(release.sha256)));
+				if (!present) missingReleases.push(release.sha256);
 			}
+			if (verifyOnDisk) this.lastReleaseStatAt = now;
 		}
 		return ingressHealth({
 			draining: this.lameDuck.draining,
@@ -116,7 +125,7 @@ export const edgeMethods = {
 			desiredStateVersion: this.desired?.version ?? null,
 			appliedStateVersion: applied?.version ?? null,
 			lastConvergedAt: this.lastReconcileSuccessAt > 0 ? this.lastReconcileSuccessAt : null,
-			now: Date.now(),
+			now,
 			missingReleases,
 			expectedCertificateFingerprint: this.ingress?.certificateFingerprint ?? null,
 			loadedCertificateFingerprint: await this.servedCertificateFingerprint(),
@@ -175,23 +184,18 @@ export const edgeMethods = {
 	},
 
 	async checkCaddy(this: AgentRuntime): Promise<void> {
+		// One tiny `/id/catch-all` call proves both Caddy liveness and whether our config survived
+		// a Caddy restart (docs/IDLE-COST.md H6). A restarted Caddy comes back with the bootstrap
+		// Caddyfile (404 on the sentinel id), so `hasId` returns false without throwing.
 		try {
-			await this.caddy.health(this.shutdownController.signal);
+			const hasSentinel = await this.caddy.hasId(CONVERGED_SENTINEL_ID, this.shutdownController.signal);
 			this.caddyOk = true;
-		} catch {
-			this.caddyOk = false;
-			return;
-		}
-		// A restarted Caddy comes back with the bootstrap Caddyfile and none of our routes. Our
-		// config always carries the `catch-all` id, so its absence means we must re-apply.
-		if (this.convergedVersion === null) return;
-		try {
-			if (!(await this.caddy.hasId(CONVERGED_SENTINEL_ID, this.shutdownController.signal))) {
+			if (this.convergedVersion !== null && !hasSentinel) {
 				log('warn', 'Caddy lost the Yoal config (restart?); re-applying routes');
 				this.convergedVersion = null;
 			}
 		} catch {
-			// A transient admin error is not proof of a restart; the next check will tell.
+			this.caddyOk = false;
 		}
 	},
 };
