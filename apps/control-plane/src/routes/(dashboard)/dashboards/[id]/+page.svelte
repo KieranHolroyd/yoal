@@ -158,8 +158,19 @@
 	$effect(() => {
 		const every = parseDuration(refresh);
 		if (!every || !browser) return;
-		const timer = setInterval(refreshNow, Math.max(every, 5_000));
-		return () => clearInterval(timer);
+		// Background tabs skip the tick (no ClickHouse queries nobody can see); returning to the
+		// tab refreshes once so the panels are current when it is looked at again.
+		const timer = setInterval(() => {
+			if (!document.hidden) refreshNow();
+		}, Math.max(every, 5_000));
+		const onVisible = () => {
+			if (!document.hidden) refreshNow();
+		};
+		document.addEventListener('visibilitychange', onVisible);
+		return () => {
+			clearInterval(timer);
+			document.removeEventListener('visibilitychange', onVisible);
+		};
 	});
 
 	const fetchingCount = useIsFetching({ queryKey: ['observability', 'query'] });
