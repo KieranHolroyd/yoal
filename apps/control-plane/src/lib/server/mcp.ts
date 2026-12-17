@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { McpServer, createMcpHandler } from '@modelcontextprotocol/server';
-import { effectivePermissions, type Permission, type Principal, type Role } from '@yoal/contracts';
+import { FEATURE_FLAG_NAMES, effectivePermissions, type Permission, type Principal, type Role } from '@yoal/contracts';
 import { core } from './core';
+import { featureEnabled } from '@yoal/core';
 import { pipelineTools } from './mcp-pipelines';
 import { aiTools } from './mcp-ai';
 import {
@@ -186,7 +187,28 @@ function toolVisible(granted: ReadonlySet<Permission>, definition: YoalToolDefin
  */
 export function visibleTools(principal: Principal): YoalToolDefinition[] {
 	const granted = compiledPermissions(principal);
-	return yoalToolDefinitions(principal).filter((definition) => toolVisible(granted, definition));
+	return catalogFor(principal).filter((definition) => toolVisible(granted, definition));
+}
+
+/**
+ * The captured full catalog for one principal, memoised so a chat turn (and each confirmation)
+ * does not rebuild ~260 tool registrations. The key is the whole principal plus the feature
+ * flags, because the registration closures capture the principal and feature gates are read while
+ * registering. Bounded like the other permission caches.
+ */
+const catalogCache = new Map<string, YoalToolDefinition[]>();
+
+function catalogFor(principal: Principal): YoalToolDefinition[] {
+	const features = FEATURE_FLAG_NAMES.map((name) => (featureEnabled(core.ctx.config, name) ? '1' : '0')).join('');
+	const key = `${features}|${JSON.stringify(principal, (_key, value: unknown) =>
+		value instanceof Set ? [...(value as Set<unknown>)].map(String).sort() : value,
+	)}`;
+	const cached = catalogCache.get(key);
+	if (cached) return cached;
+	const definitions = yoalToolDefinitions(principal);
+	if (catalogCache.size >= 200) catalogCache.clear();
+	catalogCache.set(key, definitions);
+	return definitions;
 }
 
 /** Names-only form for `tools/list`; cached by principal and `iamVersion` (IAM.md §5.2). */
