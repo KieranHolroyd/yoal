@@ -196,18 +196,26 @@ export function visibleTools(principal: Principal): YoalToolDefinition[] {
  * flags, because the registration closures capture the principal and feature gates are read while
  * registering. Bounded like the other permission caches.
  */
-const catalogCache = new Map<string, YoalToolDefinition[]>();
+const catalogCache = new Map<string, { at: number; definitions: YoalToolDefinition[] }>();
+/** Few entries and a short life: a catalogue is large, and registration may read other settings. */
+const CATALOG_CACHE_MAX = 16;
+const CATALOG_CACHE_MS = 60_000;
 
 function catalogFor(principal: Principal): YoalToolDefinition[] {
 	const features = FEATURE_FLAG_NAMES.map((name) => (featureEnabled(core.ctx.config, name) ? '1' : '0')).join('');
 	const key = `${features}|${JSON.stringify(principal, (_key, value: unknown) =>
 		value instanceof Set ? [...(value as Set<unknown>)].map(String).sort() : value,
 	)}`;
+	const now = Date.now();
 	const cached = catalogCache.get(key);
-	if (cached) return cached;
+	if (cached && now - cached.at < CATALOG_CACHE_MS) return cached.definitions;
 	const definitions = yoalToolDefinitions(principal);
-	if (catalogCache.size >= 200) catalogCache.clear();
-	catalogCache.set(key, definitions);
+	catalogCache.delete(key);
+	if (catalogCache.size >= CATALOG_CACHE_MAX) {
+		const oldest = catalogCache.keys().next().value;
+		if (oldest !== undefined) catalogCache.delete(oldest);
+	}
+	catalogCache.set(key, { at: now, definitions });
 	return definitions;
 }
 
