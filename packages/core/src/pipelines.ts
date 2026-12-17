@@ -1311,6 +1311,12 @@ export class PipelineService {
 			.from(pipelineSecrets)
 			.where(eq(pipelineSecrets.repositoryId, repository.id))
 			.all();
+		const secretNamesByEnvironment = new Map<string, string[]>();
+		for (const secret of secrets) {
+			const names = secretNamesByEnvironment.get(secret.environment);
+			if (names) names.push(secret.name);
+			else secretNamesByEnvironment.set(secret.environment, [secret.name]);
+		}
 		return this.ctx.db
 			.select()
 			.from(pipelineEnvironments)
@@ -1321,7 +1327,7 @@ export class PipelineService {
 				name: row.name,
 				allowedRefs: parse<string[]>(row.allowedRefsJson, []),
 				requireApproval: row.requireApproval,
-				secretNames: secrets.filter((s) => s.environment === row.name).map((s) => s.name),
+				secretNames: secretNamesByEnvironment.get(row.name) ?? [],
 				updatedAt: new Date(row.updatedAt).toISOString(),
 			}));
 	}
