@@ -89,20 +89,21 @@ export async function bundlePythonWorker(
 
 	const sourceRoot = dirname(settings.entry);
 	const vendorRoot = join(settings.projectRoot, PYTHON_VENDOR_DIR);
-	const modules: WorkerModule[] = [];
+	// Collect every module's path first, so an over-limit bundle is refused before any file is read.
+	const pending: Array<{ name: string; type: WorkerModule['type']; path: string }> = [];
 	const warnings: string[] = [];
 
 	// Source: the entry's directory, minus a vendor directory that happens to live inside it.
 	for (const path of await walk(sourceRoot, (dir) => dir !== vendorRoot)) {
 		if (!path.endsWith('.py')) continue;
-		modules.push({ name: posix(relative(sourceRoot, path)), type: 'python', data: await readFile(path) });
+		pending.push({ name: posix(relative(sourceRoot, path)), type: 'python', path });
 	}
 
 	const vendorInfo = await stat(vendorRoot).catch(() => null);
 	if (vendorInfo?.isDirectory()) {
 		for (const path of await walk(vendorRoot, (dir) => !basename(dir).endsWith('.dist-info'))) {
 			const name = `${PYTHON_VENDOR_DIR}/${posix(relative(vendorRoot, path))}`;
-			modules.push({ name, type: path.endsWith('.py') ? 'python' : 'data', data: await readFile(path) });
+			pending.push({ name, type: path.endsWith('.py') ? 'python' : 'data', path });
 		}
 	} else {
 		const hasProject = await stat(join(settings.projectRoot, 'pyproject.toml')).catch(() => null);
@@ -114,12 +115,14 @@ export async function bundlePythonWorker(
 	}
 
 	const main = posix(relative(sourceRoot, settings.entry));
-	modules.sort((a, b) => a.name.localeCompare(b.name));
-	if (modules.length > PYTHON_MAX_MODULES)
+	pending.sort((a, b) => a.name.localeCompare(b.name));
+	if (pending.length > PYTHON_MAX_MODULES)
 		throw new CliError(
-			`This Python Worker has ${modules.length} files; Yoal Functions load at most ${PYTHON_MAX_MODULES}. Trim python_modules/ (drop unused packages) or deploy the app as a process app instead.`,
+			`This Python Worker has ${pending.length} files; Yoal Functions load at most ${PYTHON_MAX_MODULES}. Trim python_modules/ (drop unused packages) or deploy the app as a process app instead.`,
 			{ code: 'bundle_too_large' },
 		);
+	const modules: WorkerModule[] = [];
+	for (const module of pending) modules.push({ name: module.name, type: module.type, data: await readFile(module.path) });
 	log(`Python Worker: ${modules.length} modules (${modules.filter((module) => module.name.startsWith(`${PYTHON_VENDOR_DIR}/`)).length} vendored).`);
 	return { main, modules, warnings };
 }

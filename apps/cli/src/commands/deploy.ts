@@ -285,7 +285,7 @@ export async function deployCommand(
 			log('No wrangler config found; uploading the directory as a prebuilt function bundle.');
 		}
 		if (!wranglerConfig && args.boolean('spa')) entries = applySpaConfig(entries);
-		const zip = buildZip(entries);
+		const zip = await buildZip(entries);
 		const fileCount = entries.length;
 		const totalBytes = entries.reduce((sum, entry) => sum + entry.data.byteLength, 0);
 		log(

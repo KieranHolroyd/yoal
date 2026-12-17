@@ -76,7 +76,7 @@ describe('file modes (D324)', () => {
 		const collected = await collectFiles(dir);
 		expect(collected.files.find((file) => file.path === 'server')?.executable).toBe(true);
 		expect(collected.files.find((file) => file.path === 'keep.txt')?.executable).toBeUndefined();
-		const zip = buildZip(await readEntries(collected.files));
+		const zip = await buildZip(await readEntries(collected.files));
 		expect(modes(zip)).toMatchObject({ server: 0o755, 'keep.txt': 0o644 });
 	});
 });

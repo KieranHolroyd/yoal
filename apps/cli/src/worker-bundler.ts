@@ -389,6 +389,8 @@ function moduleRulesPlugin(rules: ModuleRule[], collected: Map<string, WorkerMod
 		patterns: rule.globs.map(globToRegExp),
 	}));
 	const RESOLVING = Symbol.for('yoal-module-rule');
+	// A file imported from several modules is read and hashed once per build, keyed by its rule type too.
+	const generated = new Map<string, string>();
 	return {
 		name: 'yoal-module-rules',
 		setup(build: PluginBuild) {
@@ -412,14 +414,19 @@ function moduleRulesPlugin(rules: ModuleRule[], collected: Map<string, WorkerMod
 					file = resolved.path;
 				}
 
-				let data: Uint8Array;
-				try {
-					data = await readFile(file);
-				} catch (error) {
-					return { errors: [{ text: `Could not read ${args.path}: ${messageOf(error)}` }] };
+				const memoKey = `${rule.type}\0${file}`;
+				let name = generated.get(memoKey);
+				if (!name) {
+					let data: Uint8Array;
+					try {
+						data = await readFile(file);
+					} catch (error) {
+						return { errors: [{ text: `Could not read ${args.path}: ${messageOf(error)}` }] };
+					}
+					name = `${createHash('sha1').update(data).digest('hex')}-${basename(file)}`;
+					collected.set(name, { name, type: rule.type, data });
+					generated.set(memoKey, name);
 				}
-				const name = `${createHash('sha1').update(data).digest('hex')}-${basename(file)}`;
-				collected.set(name, { name, type: rule.type, data });
 				return { path: `./${name}`, external: true, watchFiles: [file] };
 			});
 		},

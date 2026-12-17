@@ -147,7 +147,7 @@ async function putObject(argv: string[]): Promise<void> {
 	// node:fs rather than Bun.file so the published CLI runs under Node as well as Bun.
 	const info = await stat(file).catch(() => null);
 	if (!info?.isFile()) throw new CliError(`No such file: ${file}`);
-	const body = new Uint8Array(await readFile(file));
+	const body = await readFile(file);
 	const contentType = args.string('content-type') || contentTypeFor(file);
 	const client = await authenticatedClient();
 	const object = await client.uploadObject(name, bucket, key, body, contentType);
