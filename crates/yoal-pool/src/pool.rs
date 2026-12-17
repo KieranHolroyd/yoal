@@ -710,15 +710,25 @@ impl Pool {
 
     /// Gather candidates and compute the plan (§3.4).
     pub fn plan(&self) -> Vec<Move> {
+        let states: Vec<BranchState> = self
+            .branch_states()
+            .into_iter()
+            .filter(|b| !self.branches[b.idx].drain)
+            .collect();
+        // Only demotion reads the fast-tier files, and it runs only above the high watermark.
         let mut fast_files = Vec::new();
-        for b in self
-            .branches
-            .iter()
-            .filter(|b| b.tier == Tier::Fast && !b.drain)
-        {
-            walk_files(b.fd(), Path::new(""), &mut |rel, m| {
-                fast_files.push(self.file_info(rel, b.idx, m));
-            });
+        let demote = crate::heat::fast_fill(&states)
+            .is_some_and(|f| f > self.cfg.tiering.fast_high_watermark);
+        if demote {
+            for b in self
+                .branches
+                .iter()
+                .filter(|b| b.tier == Tier::Fast && !b.drain)
+            {
+                walk_files(b.fd(), Path::new(""), &mut |rel, m| {
+                    fast_files.push(self.file_info(rel, b.idx, m));
+                });
+            }
         }
         let tracked: Vec<PathBuf> = {
             let h = self.heat.lock();
@@ -744,11 +754,7 @@ impl Pool {
             &fast_files,
             &bulk_hot,
             &heat,
-            &self
-                .branch_states()
-                .into_iter()
-                .filter(|b| !self.branches[b.idx].drain)
-                .collect::<Vec<_>>(),
+            &states,
             &self.cfg.tiering,
             self.cfg.placement.min_free.0,
             now_secs(),

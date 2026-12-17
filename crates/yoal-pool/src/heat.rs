@@ -164,7 +164,8 @@ pub struct Move {
     pub promote: bool,
 }
 
-fn fast_fill(branches: &[BranchState]) -> Option<f64> {
+/// Fraction of the fast tier in use, or None when there is no fast tier.
+pub fn fast_fill(branches: &[BranchState]) -> Option<f64> {
     let (total, free) = branches
         .iter()
         .filter(|b| b.tier == Tier::Fast)
