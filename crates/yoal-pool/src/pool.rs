@@ -365,6 +365,8 @@ pub struct Pool {
     pub inodes: Mutex<Inodes>,
     open: Mutex<OpenState>,
     pub heat: Mutex<Heat>,
+    /// The `Heat::generation` last written to heat.json (None = never written here).
+    heat_saved: Mutex<Option<u64>>,
     pub stats: Mutex<MoverStats>,
     /// Per draining branch name.
     pub drain: Mutex<HashMap<String, DrainState>>,
@@ -417,6 +419,7 @@ impl Pool {
             inodes: Mutex::new(Inodes::new()),
             open: Mutex::new(OpenState::default()),
             heat: Mutex::new(heat),
+            heat_saved: Mutex::new(None),
             stats: Mutex::new(MoverStats::default()),
             drain: Mutex::new(HashMap::new()),
             move_seq: AtomicU64::new(0),
@@ -1165,15 +1168,25 @@ impl Pool {
         Ok(true)
     }
 
+    /// Write heat.json unless it already holds the current heat map.
     pub fn save_heat(&self) {
         let path = self.cfg.state_dir.join("heat.json");
-        let data = match serde_json::to_vec(&*self.heat.lock()) {
-            Ok(d) => d,
-            Err(e) => return warn!("heat snapshot: {e}"),
+        // Held across the write so two saves cannot land out of order.
+        let mut saved = self.heat_saved.lock();
+        let (generation, data) = {
+            let h = self.heat.lock();
+            if *saved == Some(h.generation()) {
+                return;
+            }
+            match serde_json::to_vec(&*h) {
+                Ok(d) => (h.generation(), d),
+                Err(e) => return warn!("heat snapshot: {e}"),
+            }
         };
         let tmp = path.with_extension("json.tmp");
-        if let Err(e) = write_sync(&tmp, &data).and_then(|_| fs::rename(&tmp, &path)) {
-            warn!("heat snapshot {}: {e}", path.display());
+        match write_sync(&tmp, &data).and_then(|_| fs::rename(&tmp, &path)) {
+            Ok(()) => *saved = Some(generation),
+            Err(e) => warn!("heat snapshot {}: {e}", path.display()),
         }
     }
 
