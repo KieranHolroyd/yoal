@@ -422,19 +422,24 @@ export class FlowService {
 
 	list(principal: Principal, filter: FlowListFilter = {}): FlowRunView[] {
 		const limit = Math.min(Math.max(Math.floor(filter.limit ?? 50), 1), 200);
+		// The org scope is built here, not as one bound OR, so flow_runs_org_idx (org_id, created_at)
+		// serves the ORDER BY ... LIMIT. Platform admins see unowned runs too; `allOrgs` sees all.
+		const orgScope = principal.platformAdmin
+			? filter.allOrgs
+				? { sql: '1 = 1', params: [] as string[] }
+				: { sql: '(org_id = ? OR org_id IS NULL)', params: [principal.orgId] }
+			: { sql: 'org_id = ?', params: [principal.orgId] };
 		const rows = this.ctx.sqlite
 			.query<FlowRunRow, (string | number | null)[]>(
 				`SELECT * FROM flow_runs
-				 WHERE (org_id = ? OR (org_id IS NULL AND ? = 1) OR ? = 1)
+				 WHERE ${orgScope.sql}
 				   AND (? IS NULL OR kind = ?) AND (? IS NULL OR status = ?)
 				   AND (? IS NULL OR (subject_kind = ? AND subject_id = ?))
 				 ORDER BY created_at DESC, rowid DESC
 				 LIMIT ?`,
 			)
 			.all(
-				principal.orgId,
-				principal.platformAdmin ? 1 : 0,
-				filter.allOrgs && principal.platformAdmin ? 1 : 0,
+				...orgScope.params,
 				filter.kind ?? null,
 				filter.kind ?? null,
 				filter.status ?? null,
@@ -487,10 +492,10 @@ export class FlowService {
 		let row = this.requireReadable(principal, id);
 		let last = '';
 		while (!options.signal?.aborted) {
-			const view = this.view(row);
 			const fingerprint = `${row.updated_at}:${row.status}:${row.step}`;
 			if (fingerprint !== last) {
 				last = fingerprint;
+				const view = this.view(row);
 				if (isTerminalFlow(row.status)) {
 					yield { type: 'done', flow: view };
 					return;

@@ -1751,23 +1751,31 @@ export class PipelineEngine {
 		const run = this.requireRun(job.runId);
 		const repository = this.requireRepository(run.repositoryId);
 		const scopes = [this.cacheScope(run), `ref:refs/heads/${repository.defaultBranch}`];
-		const ready = (scope: string) =>
-			this.ctx.db
+		const readyWhere = (scope: string) =>
+			and(
+				eq(pipelineCaches.repositoryId, repository.id),
+				eq(pipelineCaches.scope, scope),
+				eq(pipelineCaches.version, input.version),
+				eq(pipelineCaches.status, 'ready'),
+			);
+		for (const scope of [...new Set(scopes)]) {
+			// The exact key is unique per (repository, scope, key, version): one indexed row.
+			const exact = this.ctx.db
 				.select()
 				.from(pipelineCaches)
-				.where(
-					and(
-						eq(pipelineCaches.repositoryId, repository.id),
-						eq(pipelineCaches.scope, scope),
-						eq(pipelineCaches.version, input.version),
-						eq(pipelineCaches.status, 'ready'),
-					),
-				)
-				.all();
-		for (const scope of [...new Set(scopes)]) {
-			const rows = ready(scope).sort((a, b) => b.createdAt - a.createdAt);
+				.where(and(readyWhere(scope), eq(pipelineCaches.key, input.key)))
+				.get();
+			// Restore prefixes only need the ready rows when the exact key is missing.
+			const rows = exact
+				? []
+				: this.ctx.db
+						.select()
+						.from(pipelineCaches)
+						.where(readyWhere(scope))
+						.all()
+						.sort((a, b) => b.createdAt - a.createdAt);
 			const hit =
-				rows.find((row) => row.key === input.key) ??
+				exact ??
 				input.restoreKeys.map((prefix) => rows.find((row) => row.key.startsWith(prefix))).find(Boolean);
 			if (hit) {
 				this.ctx.db.update(pipelineCaches).set({ lastUsedAt: this.ctx.now() }).where(eq(pipelineCaches.id, hit.id)).run();
