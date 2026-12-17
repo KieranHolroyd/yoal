@@ -7,8 +7,9 @@ import { DrainMiner, type DrainMinerSnapshot } from './log-patterns.ts';
  * indexer, with its templates persisted to the data dir so a restart keeps pattern ids warm.
  *
  * The snapshot is written every `LOG_PATTERN_SNAPSHOT_INTERVAL_MS` and on shutdown, atomically
- * (temp file + rename), and only once the miner has learnt something, so an idle process never
- * overwrites a good snapshot with an empty one. A missing, unreadable or malformed snapshot just
+ * (temp file + rename). The periodic save is skipped while the miner has not changed since the
+ * last successful write, and a miner with no templates is never written, so an idle process
+ * neither rewrites the file nor overwrites a good snapshot with an empty one. A missing, unreadable or malformed snapshot just
  * means a cold miner: pattern ids are template hashes, so they stay stable either way.
  */
 
@@ -43,7 +44,7 @@ export function saveLogPatternSnapshot(miner: DrainMiner, path: string): boolean
 
 export interface LogPatternMinerHandle {
 	miner: DrainMiner;
-	/** Write the snapshot now (shutdown). Never throws; errors go to `onError`. */
+	/** Write the snapshot now, even when unchanged (shutdown). Never throws; errors go to `onError`. */
 	save(): void;
 	/** Stop the periodic save. */
 	stop(): void;
@@ -62,14 +63,22 @@ export function attachLogPatternMiner(
 	const miner = options.miner ?? new DrainMiner();
 	restoreLogPatternSnapshot(miner, path);
 	indexer.setPatternMiner(miner);
-	const save = (): void => {
+	// The revision the file on disk reflects. Restore bumps the miner's revision, so the baseline is
+	// read after it: a freshly restored miner counts as saved until something is learnt.
+	let savedRevision = miner.revision;
+	const write = (): void => {
 		try {
-			saveLogPatternSnapshot(miner, path);
+			const revision = miner.revision;
+			if (saveLogPatternSnapshot(miner, path)) savedRevision = revision;
 		} catch (error) {
 			options.onError?.(error);
 		}
 	};
-	const timer = setInterval(save, options.intervalMs ?? LOG_PATTERN_SNAPSHOT_INTERVAL_MS);
+	const save = (): void => write();
+	const saveIfChanged = (): void => {
+		if (miner.revision !== savedRevision) write();
+	};
+	const timer = setInterval(saveIfChanged, options.intervalMs ?? LOG_PATTERN_SNAPSHOT_INTERVAL_MS);
 	timer.unref?.();
 	return { miner, save, stop: () => clearInterval(timer) };
 }
