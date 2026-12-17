@@ -124,7 +124,9 @@
 {:else if scheduling && links}
 	<div class="flex flex-col gap-6">
 		<FleetDoctorCard report={doctor} />
-		<HaRolesCard {roles} />
+		{#if data.features.ha}
+			<HaRolesCard {roles} />
+		{/if}
 		<Card.Root>
 			<Card.Header>
 				<Card.Title>Capacity</Card.Title>

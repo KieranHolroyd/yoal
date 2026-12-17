@@ -45,7 +45,8 @@ export const load: PageServerLoad = ({ locals, url }) => {
 				defaultText
 			}))
 		},
-		sections: SECTIONS.map((section) => ({
+		// HA mode off (D519): the control-plane addresses card is HA-only, so it is not shown.
+		sections: SECTIONS.filter((section) => section !== 'ha' || core.ctx.cluster.haModeEnabled()).map((section) => ({
 			section,
 			current: currentSection(section),
 			settings: PLATFORM_SETTINGS.filter((spec) => spec.section === section).map(

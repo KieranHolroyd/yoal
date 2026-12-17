@@ -14,6 +14,8 @@ import { noteAuthRateLimit } from '#lib/server/auth-rate-limits.js';
 import { hashRequestIp } from '#lib/server/password-reset.js';
 import { isSelfUpdateRequest } from '#lib/server/self-update-request.js';
 import { isControlStandby, sqlite } from '#lib/server/db.js';
+import { HA_MODE_OFF_MESSAGE, haModeGate } from '#lib/server/ha-mode.js';
+import { apiError } from '#lib/server/api.js';
 import { needsSetup, setupUrl } from '#lib/server/setup.js';
 import { currentSetupToken } from '#lib/server/setup-token.js';
 import { core } from '#lib/server/core.js';
@@ -379,6 +381,12 @@ const handleRequest: Handle = async ({ event, resolve }) => {
 				{ status: controlGate.status, headers: controlGate.headers },
 			),
 		);
+
+	// HA mode off (D519): HA's REST endpoints and pages are refused, so a single-host install never
+	// reaches them. The switch is on Platform → Clustering.
+	const haGate = haModeGate(event.url.pathname, core.ctx.cluster.haModeEnabled());
+	if (haGate?.kind === 'api') return withFrameProtection(apiError(409, 'ha_mode_off', HA_MODE_OFF_MESSAGE));
+	if (haGate?.kind === 'page') return withFrameProtection(new Response(null, { status: 303, headers: { location: haGate.location } }));
 
 	// Hosted user-pool pages are the pool's own sign-in surface. They use a per-pool cookie and
 	// must keep working when the platform is signed out or fails over, so the platform session,

@@ -18,11 +18,12 @@
 			variant="link"
 			class="h-auto p-0 align-baseline"
 			href={`${resolve('/(dashboard)/alerts')}?tab=system`}>Alerts → System alerts</Button
-		>, the ingress driver on <Button
-			variant="link"
-			class="h-auto p-0 align-baseline"
-			href={resolve('/(dashboard)/settings/high-availability')}>High availability</Button
-		>, and assistant turn limits on <Button
+		>,{#if data.features.ha}
+			the ingress driver on <Button
+				variant="link"
+				class="h-auto p-0 align-baseline"
+				href={resolve('/(dashboard)/settings/high-availability')}>High availability</Button
+			>,{/if} and assistant turn limits on <Button
 			variant="link"
 			class="h-auto p-0 align-baseline"
 			href={resolve('/(dashboard)/settings/assistant')}>Assistant</Button

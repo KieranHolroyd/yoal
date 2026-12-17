@@ -54,6 +54,11 @@
 	// Mesh mode (docs/CLUSTERING.md §4.7, D240).
 	// svelte-ignore state_referenced_locally -- seeded once; saving reloads the page data
 	let meshOn = $state(data.config.overlay.mode === 'mesh');
+	// HA mode (D519).
+	// svelte-ignore state_referenced_locally -- seeded once; saving reloads the page data
+	let haOn = $state(data.haMode.enabled);
+	let haPending = $state(false);
+	const haHeld = $derived(data.haMode.holds.length > 0);
 	let overlayPending = $state(false);
 	const nodeName = (id: string) => data.mesh.names[id] ?? id;
 	const pairLabels: Record<string, string> = { direct: 'Direct', probing: 'Probing', relayed: 'Via hub' };
@@ -72,25 +77,74 @@
 	description="How machines network with each other and follow new releases. Most installs change nothing here: the high availability setup writes the settings it needs."
 />
 
-<!-- Failover has its own page; this one only says where it is and whether it is on. -->
-<div class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-4 py-3">
-	<div class="flex min-w-0 items-start gap-3">
-		<ShieldCheckIcon class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-		<div class="min-w-0">
-			<p class="flex flex-wrap items-center gap-2 text-sm font-medium">
-				Failover
-				<Badge variant={data.failover.enabled ? 'success' : 'neutral'}>{data.failover.enabled ? 'On' : 'Off'}</Badge>
+<!-- HA mode (D519): one switch for every high availability page, check and alert. -->
+<form
+	method="POST"
+	action="?/haMode"
+	class="mb-5"
+	use:enhance={() => {
+		haPending = true;
+		return async ({ update }) => {
+			await update({ reset: false });
+			haPending = false;
+			haOn = data.haMode.enabled;
+		};
+	}}
+>
+	<Panel
+		title="High availability mode"
+		icon={ShieldCheckIcon}
+		description="Off, this install runs as a single host: no High availability page, no HA checks in the fleet doctor, and no failover or HA alerts. On, every HA feature is back, as it was left."
+	>
+		{#if data.haRedirected && !data.haMode.enabled}
+			<p class="mb-3 rounded-md border bg-muted/30 px-3 py-2 text-sm">
+				High availability is turned off on this install. Turn HA mode on to open it.
 			</p>
-			<p class="text-xs text-muted-foreground">
-				{data.failover.enabled
-					? `Copies on a machine silent for ${data.failover.policy.replicaGraceSeconds}s move to another one.`
-					: 'A lost machine is reported, not acted on. The high availability setup turns this on.'}
-				Its status, history and drills are on the High availability page.
-			</p>
-		</div>
-	</div>
-	<Button variant="outline" size="sm" href={resolve('/(dashboard)/settings/high-availability')}>Open high availability</Button>
-</div>
+		{/if}
+		<Field.Field orientation="horizontal" class="gap-2">
+			<input type="hidden" name="enabled" value={haOn ? 'true' : ''} />
+			<Switch id="ha-mode" bind:checked={haOn} disabled={haPending || (haHeld && haOn)} />
+			<Field.Content>
+				<Field.Label for="ha-mode" class="flex flex-wrap items-center gap-2 font-normal">
+					HA mode
+					<Badge variant={data.haMode.enabled ? 'success' : 'neutral'}>{data.haMode.enabled ? 'On' : 'Off'}</Badge>
+				</Field.Label>
+				<Field.Description>
+					{#if haHeld}
+						High availability is in use here, so HA mode stays on until each of these is turned off:
+					{:else if data.haMode.enabled}
+						{data.failover.enabled
+							? `Failover is on: copies on a machine silent for ${data.failover.policy.replicaGraceSeconds}s move to another one.`
+							: 'Failover is off: a lost machine is reported, not acted on.'}
+						Set up, status, drills and history are on the High availability page.
+					{:else}
+						Turn it on when this install has, or will have, more than one machine to keep serving through
+						the loss of one. Nothing HA has stored is deleted while it is off.
+					{/if}
+				</Field.Description>
+				{#if haHeld}
+					<ul class="mt-1 list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+						{#each data.haMode.holds as hold (hold.id)}
+							<li><span class="text-foreground">{hold.title}.</span> {hold.fix}</li>
+						{/each}
+					</ul>
+				{/if}
+			</Field.Content>
+		</Field.Field>
+		{#if result?.section === 'ha' && result.message}<p class="mt-3 text-sm text-destructive">{result.message}</p>{/if}
+		{#if result?.section === 'ha' && result.success}<p class="mt-3 text-sm text-success">{result.success}</p>{/if}
+		{#snippet footer()}
+			<div class="flex justify-end gap-2">
+				{#if data.haMode.enabled}
+					<Button variant="outline" size="sm" href={resolve('/(dashboard)/settings/high-availability')}
+						>Open high availability</Button
+					>
+				{/if}
+				<Button type="submit" size="sm" disabled={haPending || haOn === data.haMode.enabled}>Save HA mode</Button>
+			</div>
+		{/snippet}
+	</Panel>
+</form>
 
 <form
 	method="POST"

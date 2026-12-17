@@ -13,9 +13,10 @@ export const load: PageServerLoad = ({ locals }) => {
 		for (const node of view.nodes)
 			blast[node.id] = core.topology.blastRadius(principal, { kind: 'node', id: node.id });
 		// HA roles (D444): control plane, arbiter, database primaries and replicas, last change.
+		// HA mode off (D519): no HA role map or badges on a single-host install.
 		let roles = null;
 		try {
-			roles = core.haRoles.view(principal);
+			if (core.ctx.cluster.haModeEnabled()) roles = core.haRoles.view(principal);
 		} catch {
 			// Read alongside the topology; a failure leaves the card empty, not the page.
 		}

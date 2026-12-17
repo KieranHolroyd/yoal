@@ -2561,6 +2561,41 @@ an org owner.
 
 ---
 
+### 12.9 HA mode (D519)
+
+High availability is a lot of surface for an install that runs on one host. **HA mode** is one
+switch for all of it: `cluster.ha.enabled`, on Platform → Clustering (platform admins, live, no
+restart).
+
+| HA mode off | What a person sees |
+|---|---|
+| Navigation | No Platform → High availability entry, in the sidebar, the Platform pane or Jump to |
+| Overview, Fleet, Topology, Nodes | No HA card, findings, role map, badges, or HA setup banner |
+| Fleet doctor (`/api/v1/doctor`, `yoal doctor`, Fleet) | HA checks are left out entirely; backups, drains, updates, edge, certificates and mesh stay |
+| System alerts | `failover` and `ha` kinds are not sent, not recorded and not listed |
+| Environment → Values | No control-plane addresses card |
+| REST | `/api/v1/ha/*`, `/api/v1/cluster/certificates/*`, `/api/v1/databases/<name>/{failover,switchover,durability,members}` and `/api/v1/projects/<slug>/ha-target` answer `409 ha_mode_off`; `/settings/high-availability` redirects to Clustering |
+| MCP | `get_ha_status`, `get_ha_init_plan`, `get_ha_checks` and `list_ha_drills` answer the same refusal |
+
+Read replicas, manual promote, drain, moves, multi-node replicas, mesh and fleet rollouts are not
+HA mode: they work either way.
+
+**It cannot hide HA that is running.** These hold it on, and turning it off is refused with each
+one named and how to stop it: a feature flag in `HA_MODE_FLAGS` (`INGRESS_SET`,
+`SHARED_CERTIFICATES`, `CONTROL_STANDBY`, `SYNC_REPLICA`, `DB_AUTO_PROMOTE`, `PITR_REWIND`,
+`STEERING`, `REGIONS`, `AGENT_DATAPLANE`, `SLO_OBJECTS`, `EXTERNAL_PROBER`), an HA profile or
+plane, a steering driver other than `direct`, `failover.enabled`, or a database with automatic
+failover or `sync` durability. Because the gates read the effective mode, an install that runs HA
+always reaches the commands it needs to stand it down.
+
+**Default.** An install that never chose resolves to on exactly when something holds it, so a
+fresh single host starts off and an existing HA install stays on. Only an explicit choice is
+stored; saving another section never freezes a derived value. Applying an HA profile or plane
+(`yoal ha init`, the guided setup) turns it on.
+
+It hides and refuses; it never deletes. Turning it on again shows every HA row, setting and history
+as it was left.
+
 ## 13. Data model changes
 
 Everything lands in the control plane's one SQLite database (D9). `packages/db/src/index.ts` applies

@@ -1,6 +1,7 @@
 import {
 	CLUSTER_CONFIG_KEY,
 	clusterConfigSchema,
+	HA_MODE_FLAGS,
 	clusterConfigUpdateSchema,
 	PLATFORM_HOST_PORTS,
 	profileFromHaPlanes,
@@ -8,6 +9,8 @@ import {
 	resolveHaPlanes,
 	type ClusterConfig,
 	type ClusterConfigUpdate,
+	type HaModeHold,
+	type HaModeView,
 	type HaPlanes,
 	type Principal,
 } from '@yoal/contracts';
@@ -25,6 +28,8 @@ import { haBlockers } from './ha-preflight.ts';
  */
 export class ClusterConfigService {
 	#cache: ClusterConfig | null = null;
+	/** The stored HA mode choice (D519); null when nobody has chosen. Kept apart from the effective value. */
+	#chosen: boolean | null = null;
 
 	constructor(private readonly ctx: CoreContext) {}
 
@@ -44,7 +49,7 @@ export class ClusterConfigService {
 		const planes = resolveHaPlanes(rawHa as { profile?: ClusterConfig['ha']['profile']; planes?: Partial<HaPlanes> }, {
 			controlStandby: featureEnabled(this.ctx.config, 'CONTROL_STANDBY'),
 		});
-		this.#cache = clusterConfigSchema.parse({
+		const parsed = clusterConfigSchema.parse({
 			overlay: {},
 			endpoints: {},
 			replicas: {},
@@ -59,7 +64,75 @@ export class ClusterConfigService {
 			...rawObj,
 			ha: { ...rawHa, planes },
 		});
+		this.#chosen = typeof rawHa.enabled === 'boolean' ? rawHa.enabled : null;
+		// HA mode is what was chosen, but never off while HA runs here (an install that never chose
+		// starts on only if it already runs HA, so a single host starts off).
+		parsed.ha.enabled = this.#chosen === true || this.#holds(parsed).length > 0;
+		this.#cache = parsed;
 		return this.#cache;
+	}
+
+	/**
+	 * HA mode (D519) as Platform → Clustering shows it: the effective value, the stored choice, and
+	 * what is holding it on. Read fresh (not from the cache) because a database can be armed
+	 * without a cluster configuration save.
+	 */
+	haMode(): HaModeView {
+		const config = this.get();
+		const holds = this.#holds(config);
+		return { enabled: config.ha.enabled || holds.length > 0, chosen: this.#chosen, holds };
+	}
+
+	/** Whether HA surfaces, checks and alerts are shown (D519). Cached: cheap enough for every request. */
+	haModeEnabled(): boolean {
+		return this.get().ha.enabled;
+	}
+
+	/** Everything in force that is high availability, each with how to stop it. */
+	#holds(config: ClusterConfig): HaModeHold[] {
+		const holds: HaModeHold[] = [];
+		for (const flag of HA_MODE_FLAGS)
+			if (featureEnabled(this.ctx.config, flag))
+				holds.push({
+					id: `flag:${flag}`,
+					title: `YOAL_FEATURE_${flag} is on`,
+					fix: `Remove YOAL_FEATURE_${flag} from yoal.env (Platform → Environment → Switches) and restart the control plane.`,
+				});
+		const planes = config.ha.planes;
+		if (config.ha.profile !== 'single' || planes.workloads !== 'single' || planes.agent !== 'standard' || planes.controlPlane !== 'single')
+			holds.push({
+				id: 'profile',
+				title: `The HA profile is ${config.ha.profile} (workloads ${planes.workloads}, agent ${planes.agent}, control plane ${planes.controlPlane})`,
+				fix: 'Set the profile back to single: `yoal ha init --profile single`, or Platform → High availability.',
+			});
+		if (config.steering.driver !== 'direct' || config.steering.stacked.length > 0)
+			holds.push({
+				id: 'steering',
+				title: `Traffic steering uses ${[config.steering.driver, ...config.steering.stacked].join(' + ')}`,
+				fix: 'Set the steering driver back to direct with nothing stacked.',
+			});
+		if (config.failover.enabled)
+			holds.push({
+				id: 'failover',
+				title: 'Automatic failover is on',
+				fix: 'Turn automatic failover off (cluster setting failover.enabled).',
+			});
+		try {
+			const armed = this.ctx.sqlite
+				.query<{ name: string; failover_mode: string; durability: string }, []>(
+					"SELECT name, failover_mode, durability FROM databases WHERE deleted_at IS NULL AND (failover_mode = 'auto' OR durability = 'sync') ORDER BY name LIMIT 20",
+				)
+				.all();
+			for (const row of armed)
+				holds.push({
+					id: `database:${row.name}`,
+					title: `Database ${row.name} has ${[row.failover_mode === 'auto' ? 'automatic failover' : '', row.durability === 'sync' ? 'synchronous durability' : ''].filter(Boolean).join(' and ')}`,
+					fix: `Set ${row.name} back to manual failover and async durability (\`yoal db failover ${row.name} --disarm\`, \`yoal db durability ${row.name} --async\`).`,
+				});
+		} catch {
+			// No databases table yet (first boot, narrow test databases): nothing is armed.
+		}
+		return holds;
 	}
 
 	/** The configuration for a surface: platform admins only. */
@@ -102,9 +175,24 @@ export class ClusterConfigService {
 					: { workloads: sentHa.profile, agent: 'ha', controlPlane: current.ha.planes.controlPlane }
 				: current.ha.planes;
 		const nextProfile = sentHa.planes ? profileFromHaPlanes(nextPlanes) : (sentHa.profile ?? current.ha.profile);
+		// Applying an HA profile or plane is an HA action, so it turns HA mode on with it (D519).
+		const appliesHa =
+			nextProfile !== 'single' ||
+			nextPlanes.workloads !== 'single' ||
+			nextPlanes.agent !== 'standard' ||
+			nextPlanes.controlPlane !== 'single';
+		// The raw JSON editor sends the whole document back, `ha.enabled` included: echoing the
+		// derived value unchanged is not a choice, so it stays derived.
+		const choosing = sentHa.enabled !== undefined && !(this.#chosen === null && sentHa.enabled === current.ha.enabled);
+		const nextChosen: boolean | null = choosing
+			? sentHa.enabled!
+			: appliesHa && (sentHa.profile !== undefined || sentHa.planes !== undefined)
+				? true
+				: this.#chosen;
 		const mergedHa = {
 			...current.ha,
 			...sentHa,
+			enabled: nextChosen === true,
 			profile: nextProfile,
 			planes: nextPlanes,
 			...(sentHa.appliedByPlane !== undefined
@@ -139,6 +227,13 @@ export class ClusterConfigService {
 						.join(' ')}`,
 				);
 		}
+		// HA mode can hide HA, never running HA: turning it off is refused while anything holds it on.
+		const holds = this.#holds(merged.data);
+		if (sentHa.enabled === false && holds.length > 0)
+			throw new ValidationError(
+				`HA mode cannot be turned off while high availability is in use here: ${holds.map((hold) => `${hold.title}. ${hold.fix}`).join(' ')}`,
+			);
+		merged.data.ha.enabled = nextChosen === true || holds.length > 0;
 		if (merged.data.endpoints.portMin >= merged.data.endpoints.portMax)
 			throw new ValidationError('The endpoint port range must have min < max.');
 		const { driver, stacked } = merged.data.steering;
@@ -156,9 +251,10 @@ export class ClusterConfigService {
 			);
 		this.ctx.sqlite.run(
 			'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
-			[CLUSTER_CONFIG_KEY, JSON.stringify(merged.data), this.ctx.now()],
+			[CLUSTER_CONFIG_KEY, JSON.stringify(storedConfig(merged.data, nextChosen)), this.ctx.now()],
 		);
 		this.#cache = merged.data;
+		this.#chosen = nextChosen;
 		// The edge's health-check interval is in every replicated route: re-render desired state.
 		// Ingress settings are in the edge's desired state too (listeners, PROXY, health port).
 		if (
@@ -182,4 +278,10 @@ export class ClusterConfigService {
 		});
 		return merged.data;
 	}
+}
+
+/** What is written: the effective HA mode is derived on read, so only an explicit choice is stored. */
+function storedConfig(config: ClusterConfig, chosen: boolean | null): unknown {
+	const { enabled: _effective, ...ha } = config.ha;
+	return { ...config, ha: chosen === null ? ha : { ...ha, enabled: chosen } };
 }

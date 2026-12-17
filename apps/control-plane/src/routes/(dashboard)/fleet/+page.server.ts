@@ -13,7 +13,8 @@ export const load: PageServerLoad = ({ locals, depends }) => {
 	const hints = navHints(principal);
 	// The doctor needs `platform:ha` and the role map `platform:read`; each is null without it (D440, D444).
 	const doctor = readOrNull(() => core.fleetDoctor.report(principal));
-	const roles = readOrNull(() => core.haRoles.view(principal));
+	// HA mode off (D519): no HA role map on a single-host install.
+	const roles = core.ctx.cluster.haModeEnabled() ? readOrNull(() => core.haRoles.view(principal)) : null;
 	try {
 		return { hints, scheduling: core.scheduling.view(principal), links: core.links.view(principal), doctor, roles, denied: false };
 	} catch {

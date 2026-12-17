@@ -311,9 +311,34 @@ dashboard keeps the button off until the count is 0.
 
 ## Platform → Clustering
 
-**Platform → Clustering** holds the cluster tunables. It is available to platform owners only, and most installs change nothing on it: the [high availability setup](#platform--high-availability) writes the settings it needs.
+**Platform → Clustering** holds the cluster tunables.
 
-The page has two panels with their own controls, **Overlay network** ([mesh mode](#mesh-mode)) and **Node updates** (how the fleet follows a new release), and a line saying whether failover is on. Everything else is under **Raw cluster configuration**, which is closed until you open it: a JSON editor for the whole document. The JSON is validated against the schema. An unknown section is rejected; an unknown key inside a section is ignored. Changes apply to the next join, placement, failover check or maintenance sweep.
+### HA mode
+
+The first panel on the page, **High availability mode**, is one switch for everything high availability adds. It is for installs that run on one host and do not want to see it.
+
+With HA mode **off**:
+
+- **Hidden in the dashboard:** the **High availability** page and its sidebar and Jump to entries, the HA card and findings on Platform → Overview, the HA role map on Fleet and Topology, the HA banner on Machines, and the control-plane addresses card on Environment → Values.
+- **Fleet doctor:** it leaves its HA checks out.
+- **System alerts:** **Failover** and **Observability and HA targets** alerts are not sent and not listed.
+- **API, CLI and MCP:** the HA API endpoints (`/api/v1/ha/*`, shared certificates, a database's failover, switchover, durability and members, a project's HA target) answer `409 ha_mode_off`, so `yoal ha …` and the HA MCP tools stop with the same message.
+
+Read replicas, manual promote, drains, moves, multi-node replicas, mesh mode and fleet updates are not part of HA mode and keep working.
+
+HA mode can't hide high availability that is running. While any of these is in force the switch stays on, and the panel lists each one with how to turn it off:
+
+- an HA feature flag (`YOAL_FEATURE_INGRESS_SET`, `SHARED_CERTIFICATES`, `CONTROL_STANDBY`, `SYNC_REPLICA`, `DB_AUTO_PROMOTE`, `PITR_REWIND`, `STEERING`, `REGIONS`, `AGENT_DATAPLANE`, `SLO_OBJECTS` or `EXTERNAL_PROBER`)
+- an HA profile
+- a steering driver
+- automatic failover
+- a database armed for automatic failover or synchronous durability
+
+A new install starts with HA mode off. An install that already runs HA starts with it on. Running `yoal ha init` turns it on. Turning it off deletes nothing: turn it on again and every HA setting and history entry is where you left it.
+
+### Cluster tunables It is available to platform owners only, and most installs change nothing on it: the [high availability setup](#platform--high-availability) writes the settings it needs.
+
+Below HA mode are two panels with their own controls: **Overlay network** ([mesh mode](#mesh-mode)) and **Node updates** (how the fleet follows a new release). Everything else is under **Raw cluster configuration**, which is closed until you open it: a JSON editor for the whole document. The JSON is validated against the schema. An unknown section is rejected; an unknown key inside a section is ignored. Changes apply to the next join, placement, failover check or maintenance sweep.
 
 These are the keys that code reads today:
 
@@ -327,6 +352,7 @@ These are the keys that code reads today:
 | `replicas.max` | `20` | Most copies one app may run |
 | `replicas.spread` | `node` | `node` or `zone` |
 | `replicas.healthIntervalSeconds` | `5` | Seconds between the edge's health checks of each copy, when the app declares a health path |
+| `ha.enabled` | off on a new install | [HA mode](#ha-mode): show or hide every high availability page, check and alert |
 | `replicas.failoverGraceSeconds` | `120` | Seconds without a heartbeat before automatic failover moves a node's copies |
 | `failover.enabled` | `false` | Turn automatic failover on (see [automatic failover](#automatic-failover)); a drain moves copies either way |
 | `failover.graceSeconds` | `120` | Seconds without a heartbeat before a node counts as lost for databases and ingress |
@@ -342,6 +368,8 @@ These are the keys that code reads today:
 > Earlier releases also accepted `overlay.maxHubs`, `endpoints.requireMtls`, `endpoints.forwarder`, `database.defaultMode` and `shares.mountRoot`, but nothing read them. They are no longer part of the configuration. A saved document that still has them at their old defaults saves as before, and the keys are dropped. Any other value is rejected with the reason.
 
 ## Platform → High availability
+
+This page exists only while [HA mode](#ha-mode) is on.
 
 **High availability** is in the **Platform** group of the main sidebar, and under **Fleet** in the Platform pane. It is available to platform operators and admins. Applying a profile, changing a machine, running a drill, rotating the CA and moving apps need a platform admin. The page has four tabs: **Overview**, **Drills**, **History** and **Advanced**.
 

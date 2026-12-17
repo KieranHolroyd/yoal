@@ -1,6 +1,7 @@
 import * as z from 'zod';
 import { ingressSettingsSchema, steeringDriverKinds } from './ingress.ts';
 import { nodeRolloutOptionsSchema } from './node-rollout.ts';
+import type { FeatureName } from './features.ts';
 import { overlayModes } from './overlay.ts';
 import { replicaSpreads } from './replica.ts';
 
@@ -259,7 +260,56 @@ export const haAppliedByPlaneSchema = z.object({
 });
 export type HaAppliedByPlane = z.infer<typeof haAppliedByPlaneSchema>;
 
+/**
+ * HA mode (D519): one install-wide switch for everything high availability adds to the dashboard,
+ * the API, alerts and the fleet doctor. Off, a single-host install sees no HA pages, cards, checks
+ * or alerts; on, every HA surface is back. It hides and refuses, it never deletes: HA rows, flags
+ * and settings are kept, so turning it on again restores them as they were.
+ *
+ * The switch cannot hide HA that is running. `ClusterConfigService` reports it on (and refuses to
+ * turn it off) while any of these is in force, with each one named:
+ * - a feature flag in `HA_MODE_FLAGS` (env-only, so it forces the mode on until the line goes);
+ * - an HA profile or plane other than single/standard;
+ * - a steering driver other than `direct`, or automatic failover;
+ * - a database armed for automatic failover or synchronous durability.
+ */
+export const HA_MODE_FLAGS = [
+	'INGRESS_SET',
+	'SHARED_CERTIFICATES',
+	'CONTROL_STANDBY',
+	'SYNC_REPLICA',
+	'DB_AUTO_PROMOTE',
+	'PITR_REWIND',
+	'STEERING',
+	'REGIONS',
+	'AGENT_DATAPLANE',
+	'SLO_OBJECTS',
+	'EXTERNAL_PROBER',
+] as const satisfies readonly FeatureName[];
+
+/** Something that keeps HA mode on: shown on Platform → Clustering next to the switch. */
+export interface HaModeHold {
+	/** `flag:INGRESS_SET`, `profile`, `steering`, `failover`, `database:<name>`. */
+	id: string;
+	/** What is in force, in words. */
+	title: string;
+	/** How to stop it, so the switch can go off. */
+	fix: string;
+}
+
+/** HA mode as surfaces read it: the stored choice, what it resolves to, and what holds it on. */
+export interface HaModeView {
+	/** The effective mode: every gate reads this. */
+	enabled: boolean;
+	/** What the operator chose; null on an install that never chose (then derived, see `get`). */
+	chosen: boolean | null;
+	/** Non-empty means HA is running here, so the mode is on and cannot be turned off. */
+	holds: HaModeHold[];
+}
+
 const ha = z.object({
+	/** HA mode (D519). The service resolves an unset value; see `HA_MODE_FLAGS`. */
+	enabled: z.boolean().default(false),
 	profile: z.enum(haProfiles).default('single'),
 	planes: haPlanesSchema.default({ ...DEFAULT_HA_PLANES }),
 	applied: haProfileAppliedSchema.nullable().default(null),
@@ -321,6 +371,7 @@ const sectionUpdates = {
 	steering: steering.partial().optional(),
 	ha: z
 		.object({
+			enabled: z.boolean().optional(),
 			profile: z.enum(haProfiles).optional(),
 			planes: haPlanesUpdateSchema.optional(),
 			applied: haProfileAppliedSchema.nullable().optional(),

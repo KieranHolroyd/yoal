@@ -97,6 +97,8 @@ function updateFacts(principal: Principal): UpdateFacts | null {
 }
 
 function haFacts(principal: Principal): HaFacts | null {
+	// HA mode off (D519): no HA card and no HA findings on a single-host install.
+	if (!core.ctx.cluster.haModeEnabled()) return null;
 	const view = attempt(() => core.ha.view(principal));
 	if (!view) return null;
 	const warnings = view.findings.filter((finding) => finding.severity === 'warning');

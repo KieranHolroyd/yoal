@@ -4,17 +4,39 @@ import { failStatus, formBoolean, formString, toFormFailure } from '../../_lib/e
 import { requireOwnerPage } from '../_platform.server.js';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = ({ locals }) => {
+export const load: PageServerLoad = ({ locals, url }) => {
 	const principal = requireOwnerPage(locals);
 	const names = Object.fromEntries(core.nodes.overlayGraph().nodes.map((node) => [node.id, node.name]));
 	return {
 		config: core.cluster.get(),
+		/** HA mode (D519): the switch, and whatever holds it on. */
+		haMode: core.cluster.haMode(),
+		/** Sent here from an HA page while HA mode is off (`ha-mode.ts`). */
+		haRedirected: url.searchParams.get('ha') === 'off',
 		failover: core.failover.status(principal),
 		mesh: { ...core.overlayMesh.view(principal), names }
 	};
 };
 
 export const actions: Actions = {
+	/** HA mode (D519): show or hide every HA page, check and alert. Off is refused while HA runs. */
+	haMode: async ({ request, locals }) => {
+		const principal = requireOwnerPage(locals);
+		const data = await request.formData();
+		const enabled = formBoolean(data, 'enabled');
+		try {
+			core.cluster.update(principal, { ha: { enabled } });
+		} catch (caught) {
+			return fail(failStatus(caught), { ...toFormFailure(caught), section: 'ha' });
+		}
+		return {
+			success: enabled
+				? 'HA mode is on. High availability is under Platform → High availability.'
+				: 'HA mode is off. High availability pages, checks and alerts are hidden.',
+			section: 'ha'
+		};
+	},
+
 	save: async ({ request, locals }) => {
 		const principal = requireOwnerPage(locals);
 		const data = await request.formData();

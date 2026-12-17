@@ -1,8 +1,15 @@
 import * as z from 'zod';
 import { haCertificateSources, haInitSteeringDrivers, haProfiles } from '@yoal/contracts';
+import { CoreError } from '@yoal/core';
 import { core } from '../core';
+import { HA_MODE_OFF_MESSAGE } from '../ha-mode';
 import { requires, run, type McpToolContext } from './registry';
 import { type HaInitSteering } from './helpers';
+
+/** HA tools answer `ha_mode_off` while HA mode is off (D519), like the REST endpoints they mirror. */
+function requireHaMode(): void {
+	if (!core.ctx.cluster.haModeEnabled()) throw new CoreError('ha_mode_off', HA_MODE_OFF_MESSAGE, 409);
+}
 
 /** Nodes, fleet, HA and the organisation list: platform reads only (docs/CLUSTERING.md §12.4). */
 export function registerFleetTools({ tool, principal }: McpToolContext): void {
@@ -32,12 +39,15 @@ export function registerFleetTools({ tool, principal }: McpToolContext): void {
 			scopeChallenge: requires('project:read'),
 		},
 		async () =>
-			run(() => ({
-				...core.failover.status(principal),
-				planes: core.cluster.get().ha.planes,
-				haTargets: core.slos.targets(principal),
-				...(core.regions.enabled() ? { regions: core.regions.view(principal) } : {}),
-			})),
+			run(() => {
+				requireHaMode();
+				return {
+					...core.failover.status(principal),
+					planes: core.cluster.get().ha.planes,
+					haTargets: core.slos.targets(principal),
+					...(core.regions.enabled() ? { regions: core.regions.view(principal) } : {}),
+				};
+			}),
 	);
 
 	tool(
@@ -63,6 +73,7 @@ export function registerFleetTools({ tool, principal }: McpToolContext): void {
 		},
 		async ({ profile, workloads, agent, controlPlane, steering, certificates, standbyRegion }) =>
 			run(() => {
+				requireHaMode();
 				const planes = {
 					...(workloads ? { workloads } : {}),
 					...(agent ? { agent } : {}),
@@ -100,6 +111,7 @@ export function registerFleetTools({ tool, principal }: McpToolContext): void {
 		},
 		async ({ mode, profile, workloads, agent, controlPlane }) =>
 			run(() => {
+				requireHaMode();
 				if (mode === 'doctor') return core.haDoctor.doctor(principal);
 				const current = core.cluster.get().ha.planes;
 				const hasPlanes = workloads !== undefined || agent !== undefined || controlPlane !== undefined;
@@ -128,7 +140,11 @@ export function registerFleetTools({ tool, principal }: McpToolContext): void {
 			annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
 			scopeChallenge: requires('project:read'),
 		},
-		async ({ limit }) => run(() => ({ scenarios: core.haDrills.catalogue(principal).scenarios, runs: core.haDrills.list(principal, limit) })),
+		async ({ limit }) =>
+			run(() => {
+				requireHaMode();
+				return { scenarios: core.haDrills.catalogue(principal).scenarios, runs: core.haDrills.list(principal, limit) };
+			}),
 	);
 
 	tool(

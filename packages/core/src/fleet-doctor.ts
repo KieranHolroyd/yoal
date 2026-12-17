@@ -73,9 +73,12 @@ export class FleetDoctorService {
 		const checks: FleetDoctorCheck[] = [];
 		const workloadsHa = ha.planes?.workloads !== undefined && ha.planes.workloads !== 'single';
 		const anyHa = workloadsHa || ha.planes?.agent === 'ha' || ha.planes?.controlPlane === 'ha';
+		// HA mode off (D519): a single-host install is not shown HA's gaps at all, not even as warnings.
+		const haMode = this.ctx.cluster.haModeEnabled();
 		for (const check of ha.checks) {
 			if (check.status === 'skip' || check.id === 'backups') continue;
 			const area = fleetAreaForHaCheck(check);
+			if (area === 'ha' && !haMode) continue;
 			const entry = fromHa(check, area, hrefForHa(check, area));
 			// An HA gap on an install that runs no HA plane is worth seeing, not a failure (D441).
 			if (area === 'ha' && !anyHa && entry.status === 'fail') entry.status = 'warn';

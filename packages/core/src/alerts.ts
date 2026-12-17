@@ -37,6 +37,7 @@ import {
 	type Principal,
 	type QueryResult,
 	SYSTEM_ALERT_ROUTING_KEY,
+	HA_MODE_ALERT_KINDS,
 	canAdministerPlatform,
 	knownAlertChannels,
 	systemAlertCatalog,
@@ -1098,9 +1099,16 @@ export class AlertService {
 		return this.#routingCache;
 	}
 
+	/** HA mode (D519); a context without the cluster service (narrow tests) keeps every kind. */
+	#haMode(): boolean {
+		return this.ctx.cluster?.haModeEnabled?.() ?? true;
+	}
+
 	/** Where a built-in alert goes, or null when its kind is turned off. */
 	systemRoute(key: string): Notifier[] | null {
 		const kind = systemAlertKindOf(key);
+		// HA mode off (D519): HA's alerts are neither sent nor recorded on a single-host install.
+		if (kind && HA_MODE_ALERT_KINDS.includes(kind) && !this.#haMode()) return null;
 		const route = kind ? this.#routing()[kind] : undefined;
 		if (route && !route.enabled) return null;
 		const channels = route?.channels ?? [];
@@ -1155,8 +1163,9 @@ export class AlertService {
 				"SELECT fingerprint, title, at FROM alert_events WHERE kind = 'system' AND org_id IS NULL AND at >= ? ORDER BY at DESC",
 			)
 			.all(now - EVENT_RETENTION_MS);
+		const haMode = this.#haMode();
 		return {
-			alerts: systemAlertCatalog.map((info) => {
+			alerts: systemAlertCatalog.filter((info) => haMode || !HA_MODE_ALERT_KINDS.includes(info.kind)).map((info) => {
 				const mine = recent.filter((event) => event.fingerprint !== null && systemAlertKindOf(event.fingerprint) === info.kind);
 				const route = routing[info.kind];
 				return {

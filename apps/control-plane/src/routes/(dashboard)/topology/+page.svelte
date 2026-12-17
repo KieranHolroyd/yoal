@@ -168,13 +168,17 @@
 			</Card.Content>
 		</Card.Root>
 
-		<HaRolesCard {roles} />
+		{#if data.features.ha}
+			<HaRolesCard {roles} />
+		{/if}
 
 		<p class="text-xs text-muted-foreground">
 			This page only reads. Change a machine's zone, roles and labels under
-			<a class="underline underline-offset-4" href={resolve('/(dashboard)/nodes')}>Machines</a> → Edit; spread
-			copies across zones with
-			<a class="underline underline-offset-4" href={resolve('/(dashboard)/settings/high-availability')}>High availability</a>.
+			<a class="underline underline-offset-4" href={resolve('/(dashboard)/nodes')}>Machines</a> → Edit{#if data.features.ha}; spread
+				copies across zones with
+				<a class="underline underline-offset-4" href={resolve('/(dashboard)/settings/high-availability')}
+					>High availability</a
+				>{/if}.
 		</p>
 	</div>
 {/if}

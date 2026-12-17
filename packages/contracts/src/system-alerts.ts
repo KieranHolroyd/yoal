@@ -210,6 +210,12 @@ export const systemAlertCatalog: SystemAlertInfo[] = [
 	},
 ];
 
+/**
+ * Built-in alert kinds that belong to high availability. With HA mode off (D519) they are neither
+ * sent nor recorded, and Alerts → System alerts does not list them.
+ */
+export const HA_MODE_ALERT_KINDS: readonly SystemAlertKind[] = ['failover', 'ha'];
+
 /** Map an alert key to its kind; unknown keys are treated as their own always-on kind. */
 export function systemAlertKindOf(key: string): SystemAlertKind | null {
 	// W15 keys are dotted (`ha.effective_below_target:<id>`), so the colon prefix is the whole key.

@@ -38,6 +38,8 @@ export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 	}
 
 	const platformHostname = new URL(platformOrigin).hostname;
+	/** HA mode (D519): read once per request from the cached cluster configuration. */
+	const haMode = core.ctx.cluster.haModeEnabled();
 	const verification = principal.verification;
 	const stepUp = verification
 		? {
@@ -116,7 +118,8 @@ export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 				core.ctx.platformIam.canAdminister(principal) &&
 				hasPermission(principal, 'iam:manage-owners'),
 			manageStorage: core.ctx.platformIam.can(principal, 'platform:storage'),
-			manageHa: core.ctx.platformIam.can(principal, 'platform:ha'),
+			/** Platform → High availability and every HA control; hidden while HA mode is off (D519). */
+			manageHa: haMode && core.ctx.platformIam.can(principal, 'platform:ha'),
 			manageUpdates: core.ctx.platformIam.can(principal, 'platform:updates'),
 			manageQuotas: core.ctx.platformIam.can(principal, 'platform:quotas'),
 			/** Platform → Organisations and creating an org for someone else (docs/ORGANISATIONS.md O11). */
@@ -141,7 +144,12 @@ export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 			/** Shown once a node has the optional component or the org has a cluster (docs/KUBERNETES.md §11). */
 			kubernetes: kubernetesAreaVisible(principal, features.KUBERNETES),
 			/** A person's own terminal with the CLI (D236), for roles holding `cloudShell:use`. */
-			cloudShell: features.CLOUD_SHELL && hasPermission(principal, 'cloudShell:use')
+			cloudShell: features.CLOUD_SHELL && hasPermission(principal, 'cloudShell:use'),
+			/**
+			 * HA mode (D519, Platform → Clustering): off, every HA page, card, badge and control is
+			 * hidden, so a single-host install never sees high availability.
+			 */
+			ha: haMode
 		},
 		/** Optional in-dashboard assistant; hidden until an owner configures a provider. */
 		assistant: assistantStatus(),
