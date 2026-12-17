@@ -544,8 +544,7 @@ impl Pool {
         for &i in &self.order {
             // Names a faster branch already provides, and tmp files, are skipped before lstat.
             let Ok(entries) = sys::read_dir_where(self.fd(i), rel, |name| {
-                name.as_bytes().starts_with(TMP_PREFIX.as_bytes())
-                    || seen.contains_key(name)
+                name.as_bytes().starts_with(TMP_PREFIX.as_bytes()) || seen.contains_key(name)
             }) else {
                 continue;
             };
