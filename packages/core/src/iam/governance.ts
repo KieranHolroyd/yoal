@@ -1933,14 +1933,14 @@ export class GovernanceService {
 						permission: string;
 						last_used_at: number;
 					},
-					[string, string?]
+					[string, string, string]
 				>(
 					`SELECT principal_type, principal_id, permission, MAX(last_used_at) AS last_used_at
 					FROM iam_permission_usage
-					WHERE org_id = ?${scoped ? ' AND principal_id IN (SELECT value FROM json_each(?))' : ''}
+					WHERE org_id = ? AND (? = '' OR principal_id IN (SELECT value FROM json_each(?)))
 					GROUP BY principal_type, principal_id, permission`,
 				)
-				.all(orgId, ...(scoped ? [JSON.stringify(principalIds)] : []));
+				.all(orgId, scoped ? 'scoped' : '', scoped ? JSON.stringify(principalIds) : '[]');
 			for (const row of rows)
 				out.set(
 					usageKey(row.principal_type, row.principal_id, row.permission),
