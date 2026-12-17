@@ -473,7 +473,9 @@ const handleRequest: Handle = async ({ event, resolve }) => {
 			role: event.locals.principal.role,
 			kind: event.locals.principal.kind,
 			sessionFactor: (session.session as { secondFactor?: string | null }).secondFactor,
-			hasFactor: requiresSecondFactor && userHasSecondFactor(session.user.id),
+			// A session that already proved a factor is satisfied without the lookup (secondFactorState).
+			hasFactor:
+				requiresSecondFactor && !(session.session as { secondFactor?: string | null }).secondFactor && userHasSecondFactor(session.user.id),
 			requireTwoFactor: Boolean(policy?.require2fa),
 		});
 		if (state !== 'satisfied') return withFrameProtection(secondFactorRequired(event));

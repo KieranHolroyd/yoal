@@ -407,10 +407,12 @@ export const auth = betterAuth({
 			const policy = session.session.activeOrganizationId
 				? core.authPolicy.forOrg(session.session.activeOrganizationId)
 				: null;
+			// A proven session never needs the owner/policy lookup (the check below is `!sessionFactor` too).
 			const requiresSecondFactor =
-				(enforceOwnerSecondFactor && userIsOwner(session.user.id, session.session.activeOrganizationId)) ||
-				Boolean(policy?.require2fa);
-			if (requiresSecondFactor && !sessionFactor) {
+				!sessionFactor &&
+				((enforceOwnerSecondFactor && userIsOwner(session.user.id, session.session.activeOrganizationId)) ||
+					Boolean(policy?.require2fa));
+			if (requiresSecondFactor) {
 				if (secondFactorAttemptsExhausted(session.session.id)) {
 					revokeSession(session.session.id);
 					throw new APIError('TOO_MANY_REQUESTS', {
@@ -465,11 +467,11 @@ export const auth = betterAuth({
 				const policy = session?.session.activeOrganizationId
 					? core.authPolicy.forOrg(session.session.activeOrganizationId)
 					: null;
-				const requiresSecondFactor = session
-					? (enforceOwnerSecondFactor && userIsOwner(session.user.id, session.session.activeOrganizationId)) ||
-						Boolean(policy?.require2fa)
-					: false;
-				if (!session || proven || !requiresSecondFactor) return;
+				if (!session || proven) return;
+				const requiresSecondFactor =
+					(enforceOwnerSecondFactor && userIsOwner(session.user.id, session.session.activeOrganizationId)) ||
+					Boolean(policy?.require2fa);
+				if (!requiresSecondFactor) return;
 				if (recordSecondFactorFailure(session.session.id)) revokeSession(session.session.id);
 				return;
 			}
