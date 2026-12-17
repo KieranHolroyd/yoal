@@ -636,7 +636,7 @@ export class UserPoolService {
 			clientSecrets: []
 		};
 
-		const existingEmails = new Set(this.ctx.userPoolEngine.listUsers(row.id).map((user) => user.email));
+		const existingEmails = new Set(this.ctx.userPoolEngine.listUserEmails(row.id).map((user) => user.email));
 		const seen = new Set<string>();
 		const creates: NormalizedImportUser[] = [];
 		for (const user of normalized.users) {
@@ -741,7 +741,7 @@ export class UserPoolService {
 		// Groups are created only when the name is free; membership is mapped by email across both
 		// the existing users and the rows this import just created.
 		const emailToId = new Map(
-			this.ctx.userPoolEngine.listUsers(row.id).map((user) => [user.email, user.id])
+			this.ctx.userPoolEngine.listUserEmails(row.id).map((user) => [user.email, user.id])
 		);
 		for (const group of normalized.groups) {
 			if (this.#groupNameExists(row.id, group.name)) {
