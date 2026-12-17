@@ -38,22 +38,44 @@ function bearerToken(request) {
 	return authorization.replace(/^Bearer\s+/i, '').trim() || null;
 }
 
-async function verifySignature(token, jwks) {
+/**
+ * Parsed JWKS and imported CryptoKeys, keyed by the AUTH_JWKS text. The text only changes when the
+ * pool's key set is rotated, so a new text starts a new entry and the old one is dropped. Bounded
+ * to a few entries so an isolate that sees several pools cannot grow this without limit.
+ */
+const MAX_JWKS_ENTRIES = 8;
+const jwksCache = new Map();
+
+function jwksEntry(text) {
+	let entry = jwksCache.get(text);
+	if (entry) return entry;
+	entry = { keys: JSON.parse(text || '[]'), imported: new Map() };
+	if (jwksCache.size >= MAX_JWKS_ENTRIES) jwksCache.clear();
+	jwksCache.set(text, entry);
+	return entry;
+}
+
+function importKeyFor(entry, jwk) {
+	let pending = entry.imported.get(jwk);
+	if (!pending) {
+		pending = crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+		// A rejected import is not cached, so a later request retries it and gets the same null.
+		pending.catch(() => entry.imported.delete(jwk));
+		entry.imported.set(jwk, pending);
+	}
+	return pending;
+}
+
+async function verifySignature(token, entry) {
 	const parts = token.split('.');
 	if (parts.length !== 3) return null;
 	const [encodedHeader, encodedPayload, encodedSignature] = parts;
 	const header = decodeJson(encodedHeader);
 	if (header.alg !== 'ES256') return null;
-	const keys = Array.isArray(jwks) ? jwks : [];
+	const keys = Array.isArray(entry.keys) ? entry.keys : [];
 	const jwk = keys.find((key) => key && key.kid === header.kid) ?? keys[0];
 	if (!jwk) return null;
-	const key = await crypto.subtle.importKey(
-		'jwk',
-		jwk,
-		{ name: 'ECDSA', namedCurve: 'P-256' },
-		false,
-		['verify']
-	);
+	const key = await importKeyFor(entry, jwk);
 	const valid = await crypto.subtle.verify(
 		{ name: 'ECDSA', hash: 'SHA-256' },
 		key,
@@ -68,8 +90,8 @@ export class Auth extends WorkerEntrypoint {
 		try {
 			const token = bearerToken(request);
 			if (!token) return null;
-			const jwks = JSON.parse(this.env.AUTH_JWKS || '[]');
-			const claims = await verifySignature(token, jwks);
+			const entry = jwksEntry(this.env.AUTH_JWKS);
+			const claims = await verifySignature(token, entry);
 			if (!claims) return null;
 			if (claims.iss !== this.env.AUTH_ISSUER) return null;
 			if (claims.typ !== 'access') return null;

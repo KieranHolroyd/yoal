@@ -8,7 +8,10 @@ const ORIGINAL_NOW = Date.now;
 class FakeStorage {
 	map = new Map<string, unknown>();
 
-	async get(key: string) {
+	async get(key: string | string[]) {
+		if (Array.isArray(key)) {
+			return new Map(key.filter((name) => this.map.has(name)).map((name) => [name, this.map.get(name)]));
+		}
 		return this.map.get(key);
 	}
 
@@ -16,8 +19,8 @@ class FakeStorage {
 		this.map.set(key, value);
 	}
 
-	async delete(key: string) {
-		this.map.delete(key);
+	async delete(key: string | string[]) {
+		for (const name of Array.isArray(key) ? key : [key]) this.map.delete(name);
 	}
 
 	async list(options: { prefix?: string; startAfter?: string; limit?: number } = {}) {
@@ -92,5 +95,53 @@ describe('KVNamespaceObject GET/PUT/DELETE', () => {
 		expect(await get.text()).toBe('hello');
 		expect(get.headers.get('CF-Expiration')).toBe('1000000120');
 		expect(get.headers.get('CF-KV-Metadata')).toBe('{"owner":"ada"}');
+	});
+});
+
+describe('KVNamespaceObject bulkGet', () => {
+	async function bulk(object: KVNamespaceObject, body: unknown) {
+		return object.fetch(
+			new Request(url('/bulk/get'), {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(body),
+			}),
+		);
+	}
+
+	test('returns live values, nulls for missing keys, and drops expired keys', async () => {
+		const { object, storage } = makeObject();
+		fakeNow(1_000_000_000_000);
+		await object.fetch(putRequest('a', 'alpha'));
+		await object.fetch(putRequest('b', 'beta', { ttl: 10 }));
+		await object.fetch(putRequest('c', 'gamma'));
+		fakeNow(1_000_000_060_000);
+
+		const response = await bulk(object, { keys: ['a', 'b', 'missing', 'c', 'a'] });
+		expect(await response.json()).toEqual({ a: 'alpha', b: null, missing: null, c: 'gamma' });
+		expect(storage.map.has('b')).toBe(false);
+		expect(storage.map.has('a')).toBe(true);
+	});
+
+	test('raises an earlier non-json error before a later invalid key', async () => {
+		const { object } = makeObject();
+		await object.fetch(putRequest('text', 'not json'));
+		const response = await bulk(object, { keys: ['text', ''], type: 'json' });
+		expect(response.status).toBe(400);
+		expect(await response.text()).toBe('At least one of the requested keys corresponds to a non-json value');
+	});
+
+	test('raises the invalid key error when no earlier key fails', async () => {
+		const { object } = makeObject();
+		const response = await bulk(object, { keys: ['ok', '..'] });
+		expect(response.status).toBe(400);
+		expect(await response.text()).toBe('Illegal key name "..". Please use a different name.');
+	});
+
+	test('rejects non-string keys in request order', async () => {
+		const { object } = makeObject();
+		const response = await bulk(object, { keys: ['ok', 7] });
+		expect(response.status).toBe(400);
+		expect(await response.text()).toBe('Keys must be strings');
 	});
 });

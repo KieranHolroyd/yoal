@@ -149,6 +149,40 @@ function parseMetadata(request) {
 	}
 }
 
+/** The error a key would raise on its own, or null. Validation has no side effects. */
+function keyProblem(key) {
+	if (typeof key !== 'string') return new KvHttpError(400, 'Keys must be strings');
+	try {
+		validateKey(key);
+		return null;
+	} catch (error) {
+		return error;
+	}
+}
+
+/**
+ * Batched readEntry: one storage.get for the keys, then one delete for any that have expired.
+ * Returns a Map of key to live entry; missing and expired keys are absent from the Map.
+ */
+async function readEntries(storage, keys) {
+	const entries = new Map();
+	if (keys.length === 0) return entries;
+	const stored = await storage.get([...new Set(keys)]);
+	const now = Date.now();
+	const expired = [];
+	for (const key of new Set(keys)) {
+		const entry = stored.get(key);
+		if (entry === undefined || entry === null) continue;
+		if (typeof entry.e === 'number' && entry.e <= now) {
+			expired.push(key);
+			continue;
+		}
+		entries.set(key, entry);
+	}
+	if (expired.length > 0) await storage.delete(expired);
+	return entries;
+}
+
 /** Fetch a live entry, deleting it lazily if its expiry has passed. */
 async function readEntry(storage, key) {
 	const entry = await storage.get(key);
@@ -318,13 +352,23 @@ export class KVNamespaceObject {
 		}
 		const withMetadata = payload?.withMetadata === true;
 
+		// Keys are checked up front, and storage is read only for the keys before the first bad one,
+		// so the same error is raised at the same point and the same expired keys are removed as the
+		// one-key-at-a-time loop did. The bad key's error is thrown in request order below.
+		const problems = keys.map(keyProblem);
+		const firstProblem = problems.findIndex((problem) => problem !== null);
+		const entries = await readEntries(
+			this.state.storage,
+			firstProblem === -1 ? keys : keys.slice(0, firstProblem),
+		);
+
 		// A null prototype keeps a key named "__proto__" an ordinary result entry.
 		const result = Object.create(null);
 		let totalBytes = 0;
-		for (const key of keys) {
-			if (typeof key !== 'string') throw new KvHttpError(400, 'Keys must be strings');
-			validateKey(key);
-			const entry = await readEntry(this.state.storage, key);
+		for (let index = 0; index < keys.length; index += 1) {
+			const key = keys[index];
+			if (problems[index] !== null) throw problems[index];
+			const entry = entries.get(key) ?? null;
 			let value = null;
 			if (entry !== null) {
 				const text = valueAsText(entry);
