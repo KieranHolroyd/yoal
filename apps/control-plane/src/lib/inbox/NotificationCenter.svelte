@@ -17,8 +17,7 @@
 	import NotificationRow from './NotificationRow.svelte';
 	import { ago, dayLabel } from './format.js';
 	import { markAllRead } from './mark-all-read.js';
-	import { useNow } from './now.svelte.js';
-	import { inbox, type InboxTab } from './store.svelte.js';
+		import { inbox, type InboxTab } from './store.svelte.js';
 
 	/**
 	 * The notification centre (docs/NOTIFICATIONS.md §8): one panel for everything the dashboard
@@ -29,7 +28,20 @@
 	 * - **Activity**: everything running now (server jobs and browser uploads in one list), then
 	 *   what finished recently, with progress, steps, stop and "notify me".
 	 */
-	const now = useNow(1000);
+	// The 1 s clock runs only while the sheet is open (it is mounted on every dashboard page, and
+	// nothing reads it while closed). Its value is refreshed on open so the first frame is current.
+	let clock = $state(Date.now());
+	$effect(() => {
+		if (!inbox.open) return;
+		clock = Date.now();
+		const timer = setInterval(() => (clock = Date.now()), 1000);
+		return () => clearInterval(timer);
+	});
+	const now = {
+		get value() {
+			return clock;
+		}
+	};
 	const close = () => (inbox.open = false);
 
 	const visible = $derived(inbox.notifications.filter((n) => !n.archivedAt && !n.snoozedUntil));

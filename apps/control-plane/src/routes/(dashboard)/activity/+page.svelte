@@ -22,6 +22,9 @@
 	 */
 	let { data }: PageProps = $props();
 	const now = useNow(1000);
+	// Finished rows only show "Finished x ago", which changes at minute granularity, so they get a
+	// slow clock; only running rows (elapsed timers and ETAs) take the 1 s tick.
+	const coarseNow = useNow(15_000);
 	const tabs = $derived(activityTabs(data.permissions));
 
 	const matches = (activity: ActivityView): boolean => {
@@ -147,7 +150,7 @@
 		<div class="divide-y rounded-xl border bg-card">
 			{#each rows as activity (activity.id)}
 				<div class="px-1 py-1">
-					<ActivityRow {activity} now={now.value} />
+					<ActivityRow {activity} now={isTerminalActivity(activity.status) ? coarseNow.value : now.value} />
 				</div>
 			{/each}
 		</div>

@@ -38,23 +38,29 @@
 
 	let log = $state<{ lines: string[]; truncated: boolean } | null>(null);
 	let logTimer: ReturnType<typeof setTimeout> | null = null;
+	// Set when the page unmounts: a fetch already in flight must not re-arm the poll afterwards.
+	let logStopped = false;
 	async function loadLog() {
-		if (!activity.hasLog) return;
+		if (!activity.hasLog || logStopped) return;
 		try {
 			const response = await fetch(`/api/v1/activities/${encodeURIComponent(activity.id)}/log`, {
 				cache: 'no-store'
 			});
-			if (response.ok) log = await response.json();
+			if (response.ok && !logStopped) log = await response.json();
 		} catch {
 			/* keep the last log */
 		}
+		if (logStopped) return;
 		if (logTimer) clearTimeout(logTimer);
 		if (!isTerminalActivity(activity.status)) logTimer = setTimeout(loadLog, 2000);
 	}
 	$effect(() => {
+		logStopped = false;
 		if (data.activity.hasLog) void loadLog();
 		return () => {
+			logStopped = true;
 			if (logTimer) clearTimeout(logTimer);
+			logTimer = null;
 		};
 	});
 
