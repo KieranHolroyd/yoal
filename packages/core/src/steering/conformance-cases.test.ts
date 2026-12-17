@@ -126,6 +126,31 @@ describe('steering conformance', () => {
 	};
 	for (const testCase of steeringConformanceCases(subject)) test(`dns-failover: ${testCase.name}`, testCase.run);
 
+	test('dns-failover observe reuses the reconcile listing within the window and sees writes', async () => {
+		const h = dnsDriver();
+		let listed = 0;
+		const original = h.provider.listRecords.bind(h.provider);
+		h.provider.listRecords = async (name: string) => {
+			listed += 1;
+			return original(name);
+		};
+		const lease = { epoch: 1, holds: () => true };
+		await h.driver.apply(lease); // writes both ingress records; nothing cached for the written name
+		const afterWrites = listed;
+		const first = (await h.driver.observe()) as { observed: Record<string, Array<{ content: string }>> };
+		expect(listed).toBe(afterWrites + 1); // a write dropped the cache, so observe lists fresh
+		expect(first.observed['sites.test']?.map((record) => record.content).sort()).toEqual(['192.0.2.10', '192.0.2.11']);
+
+		await h.driver.apply(lease); // no changes: reconcile lists and caches the listing
+		const beforeObserve = listed;
+		await h.driver.observe();
+		expect(listed).toBe(beforeObserve); // reused within the window
+
+		h.clock.now += 16_000;
+		await h.driver.observe();
+		expect(listed).toBe(beforeObserve + 1); // window expired
+	});
+
 	test('SteeringService returns direct and the registered dns-failover driver', () => {
 		const service = new SteeringService({} as CoreContext, { ...STEERING_DRIVER_FACTORIES, 'dns-failover': () => dns.driver });
 		expect(service.driver('direct').kind).toBe('direct');
