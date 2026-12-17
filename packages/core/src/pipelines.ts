@@ -170,19 +170,20 @@ export class PipelineService {
 			.orderBy(asc(pipelineRepositories.name))
 			.all();
 		if (rows.length === 0) return [];
-		// One indexed lookup per repository (pipeline_runs_repo_created_idx) instead of a
-		// window scan over every run in the org.
-		const latestRunStmt = this.ctx.sqlite.query<{ id: string }, [string, string]>(
-			`SELECT id FROM pipeline_runs
-			WHERE repository_id = ? AND org_id = ?
-			ORDER BY created_at DESC, rowid DESC
-			LIMIT 1`,
-		);
-		const latestIds: string[] = [];
-		for (const row of rows) {
-			const latest = latestRunStmt.get(row.id, principal.orgId);
-			if (latest) latestIds.push(latest.id);
-		}
+		// One statement, but an indexed LIMIT 1 lookup per repository (pipeline_runs_repo_created_idx)
+		// instead of a window scan over every run in the org (O043).
+		const latestIds = this.ctx.sqlite
+			.query<{ id: string | null }, [string, string]>(
+				`SELECT (
+					SELECT p.id FROM pipeline_runs p
+					WHERE p.repository_id = j.value AND p.org_id = ?
+					ORDER BY p.created_at DESC, p.rowid DESC
+					LIMIT 1
+				) AS id
+				FROM json_each(?) j`,
+			)
+			.all(principal.orgId, JSON.stringify(rows.map((row) => row.id)))
+			.flatMap((row) => (row.id === null ? [] : [row.id]));
 		const latestByRepo = new Map<string, PipelineRunRow>();
 		for (let i = 0; i < latestIds.length; i += 400) {
 			for (const run of this.ctx.db
