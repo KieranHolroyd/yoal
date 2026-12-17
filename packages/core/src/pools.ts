@@ -678,12 +678,17 @@ export class PoolService {
 		}
 	}
 
+	/** Node id to display name, read from the nodes table. Callers on a tick should reuse one map. */
+	private nodeNames(): Map<string, string> {
+		return new Map(this.ctx.db.select({ id: nodes.id, name: nodes.name }).from(nodes).all().map((row) => [row.id, row.name]));
+	}
+
 	/** Alerts for the failover controller's tick (docs/ALERTS.md): failed daemons, no primary, lag. */
 	alerts(now: number = this.ctx.now()): PoolAlert[] {
 		if (!this.enabled()) return [];
-		this.expireRollouts(now);
+		const names = this.nodeNames();
+		this.expireRollouts(now, names);
 		const out: PoolAlert[] = [];
-		const names = new Map(this.ctx.db.select({ id: nodes.id, name: nodes.name }).from(nodes).all().map((row) => [row.id, row.name]));
 		for (const pool of this.rows()) {
 			const members = this.members(pool.id);
 			const statuses = members.map((member) => ({ member, status: statusOf(member), fresh: member.statusAt !== null && now - member.statusAt <= STALE_MS }));
@@ -825,6 +830,8 @@ export class PoolService {
 	failoverTick(input: { now: number; lost: (nodeId: string) => boolean; automatic: boolean; fenced: (write: () => void) => void }): PoolAlert[] {
 		if (!this.enabled()) return [];
 		const out: PoolAlert[] = [];
+		// Node names are read once per tick, and only if some pool has a pending move.
+		let names: Map<string, string> | null = null;
 		for (const pool of this.rows()) {
 			const key = `pool:${pool.id}:failover`;
 			const target = this.pendingFailover(pool, input.now, input.lost);
@@ -832,7 +839,7 @@ export class PoolService {
 				out.push({ key, title: `Disk pool ${pool.name} is served from its lease holder`, detail: 'Nothing to move.', severity: 'info', status: 'resolved' });
 				continue;
 			}
-			const names = new Map(this.ctx.db.select({ id: nodes.id, name: nodes.name }).from(nodes).all().map((row) => [row.id, row.name]));
+			names ??= this.nodeNames();
 			const from = names.get(target.from) ?? target.from;
 			const to = names.get(target.to) ?? target.to;
 			if (!input.automatic) {
@@ -1366,10 +1373,9 @@ export class PoolService {
 	}
 
 	/** Fail a create or update whose members have not all started its generation in time; pool state is untouched. */
-	private expireRollouts(now: number): void {
+	private expireRollouts(now: number, names: Map<string, string>): void {
 		const inbox = this.ctx.inbox;
 		if (!inbox) return;
-		const names = new Map(this.ctx.db.select({ id: nodes.id, name: nodes.name }).from(nodes).all().map((row) => [row.id, row.name]));
 		for (const pool of this.rows()) {
 			const opened = this.openRollouts(pool.id);
 			if (!opened.length) continue;

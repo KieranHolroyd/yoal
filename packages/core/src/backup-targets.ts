@@ -657,16 +657,21 @@ export class BackupTargetService {
 	/** Defaults visible to the org (its own and the platform's) and where each service goes now. */
 	locations(principal: Principal): BackupLocationsView {
 		this.ctx.iam.require(principal, 'database:read', { type: 'org' });
-		const names = new Map(
-			this.ctx.db
+		const order = (service: string) => backupDefaultServices.indexOf(service as BackupDefaultService);
+		const visibleDefaults = this.defaultRows(principal.orgId).filter((row) => (backupDefaultServices as readonly string[]).includes(row.service));
+		// Names are needed only for the targets the defaults point at, not every target on the install.
+		const defaultTargetIds = [...new Set(visibleDefaults.map((row) => row.targetId))];
+		const names = new Map<string, string>();
+		for (let i = 0; i < defaultTargetIds.length; i += 400) {
+			for (const row of this.ctx.db
 				.select({ id: backupTargets.id, name: backupTargets.name })
 				.from(backupTargets)
-				.all()
-				.map((row) => [row.id, row.name] as const),
-		);
-		const order = (service: string) => backupDefaultServices.indexOf(service as BackupDefaultService);
-		const defaults: BackupTargetDefaultView[] = this.defaultRows(principal.orgId)
-			.filter((row) => (backupDefaultServices as readonly string[]).includes(row.service))
+				.where(inArray(backupTargets.id, defaultTargetIds.slice(i, i + 400)))
+				.all()) {
+				names.set(row.id, row.name);
+			}
+		}
+		const defaults: BackupTargetDefaultView[] = visibleDefaults
 			.sort((a, b) => (a.orgId === null ? 1 : 0) - (b.orgId === null ? 1 : 0) || order(a.service) - order(b.service))
 			.map((row) => ({
 				service: row.service as BackupDefaultService,

@@ -29,6 +29,7 @@ import { ConflictError, CoreError, NotFoundError, ValidationError } from './erro
 import { compareLsn } from './database-replicas.ts';
 import { buildSystemPrincipal } from './iam/system.ts';
 import { storedRegionValues } from './ha-preflight.ts';
+import { rolesFor } from './nodes.ts';
 import { maxPlannedLag, pickStandbyNode, regionLeaseGate, regionPlanHash, regionSteeringSet, type StandbyCandidate } from './regions.ts';
 import { newId, parseJson } from './util.ts';
 
@@ -104,7 +105,7 @@ export class RegionService {
 					name: row.name,
 					zone: row.zone,
 					online: row.status === 'online',
-					roles: this.ctx.nodes.view(row).roles,
+					roles: rolesFor(row),
 				})),
 				primary: control !== null && regionOfNode.get(control) === name,
 				databases: {
@@ -187,7 +188,7 @@ export class RegionService {
 			zone: row.zone,
 			region: row.region,
 			status: row.status,
-			roles: this.ctx.nodes.view(row).roles,
+			roles: rolesFor(row),
 			overlay: Boolean(row.privateAddress),
 			replicaCapable: parseJson<string[]>(row.capabilitiesJson, []).includes(DATABASE_REPLICAS_CAPABILITY),
 			freeMemoryMb: free.get(row.id) ?? 0,

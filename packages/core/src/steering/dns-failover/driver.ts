@@ -5,6 +5,7 @@ import {
 	isDnsName,
 	normalizeDnsName,
 	type DnsProvider,
+	type DnsRecord,
 	type DnsRecordInput,
 	type DnsRecordType,
 } from '../dns/provider.ts';
@@ -112,6 +113,8 @@ export interface DnsFailoverDriverOptions {
 }
 
 const RETRY_DEFAULTS = [5_000, 15_000, 45_000, 60_000];
+/** How long `observe()` may reuse a provider listing that the reconcile pass took. */
+const LISTING_REUSE_MS = 15_000;
 
 export class DnsFailoverDriver implements SteeringDriver {
 	readonly kind = 'dns-failover' as const;
@@ -126,6 +129,15 @@ export class DnsFailoverDriver implements SteeringDriver {
 	/** The ingress ids seen last pass, so a departed node's streaks are forgotten. */
 	#seenNodes: Set<string> = new Set();
 	#retryAt = 0;
+	/**
+	 * The latest provider listing per managed name, taken by the reconcile pass. The read-only
+	 * `observe()` reuses it for a short window instead of listing the same names again every tick.
+	 * A name is dropped as soon as a write to it is attempted, so the reuse never hides a change
+	 * this driver made. Bounded by the number of managed names.
+	 */
+	#listings = new Map<string, { at: number; records: DnsRecord[] }>();
+	/** Bumped whenever a pass drops a listing, so an in-flight observe() does not re-cache a stale one. */
+	#listingEpoch = 0;
 	#retryIndex = 0;
 
 	constructor(options: DnsFailoverDriverOptions) {
@@ -171,15 +183,27 @@ export class DnsFailoverDriver implements SteeringDriver {
 		const records = this.#options.state.load().records ?? [];
 		if (!this.#options.provider) return { provider: null, nodes: nodes.map((node) => node.id), records };
 		const observed: Record<string, Array<{ id: string; type: string; content: string; ttl: number; proxied: boolean }>> = {};
+		const now = this.#options.now();
 		try {
-			for (const target of this.#options.records)
-				observed[normalizeDnsName(target.name)] = (await this.#options.provider.listRecords(target.name)).map((record) => ({
+			for (const target of this.#options.records) {
+				const key = normalizeDnsName(target.name);
+				const cached = this.#listings.get(key);
+				let listed: DnsRecord[];
+				if (cached && now - cached.at < LISTING_REUSE_MS) {
+					listed = cached.records;
+				} else {
+					const epoch = this.#listingEpoch;
+					listed = await this.#options.provider.listRecords(target.name);
+					if (epoch === this.#listingEpoch) this.#listings.set(key, { at: now, records: listed });
+				}
+				observed[key] = listed.map((record) => ({
 					id: record.id,
 					type: record.type,
 					content: record.content,
 					ttl: record.ttl,
 					proxied: record.proxied,
 				}));
+			}
 		} catch (error) {
 			return { provider: this.#options.provider.kind, nodes: nodes.map((node) => node.id), records, error: message(error) };
 		}
@@ -378,6 +402,11 @@ export class DnsFailoverDriver implements SteeringDriver {
 				report.failed += 1;
 				continue;
 			}
+			// Writes below change this name's records, so the cached listing is dropped now and only
+			// re-cached at the end of the pass when nothing was attempted for it.
+			this.#listings.delete(name);
+			this.#listingEpoch += 1;
+			const attemptsBefore = report.written + report.failed;
 			const ttl = target.proxied ? 1 : target.ttl;
 			// A name is pruned only when every intended entry is confirmed present. Otherwise a failed
 			// create would delete its predecessor and leave the name empty (negative answers outlive
@@ -511,6 +540,7 @@ export class DnsFailoverDriver implements SteeringDriver {
 					});
 				}
 			}
+			if (report.written + report.failed === attemptsBefore) this.#listings.set(name, { at: now, records: observed });
 		}
 
 		if (failure) {
