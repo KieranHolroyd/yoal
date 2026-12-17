@@ -124,6 +124,19 @@ describe('ReleaseManager', () => {
 		};
 	}
 
+	test('releaseCount matches listReleases and is zero before init', async () => {
+		const dir = await tempDir();
+		const manager = new ReleaseManager(dir);
+		expect(manager.releaseCount()).toBe(0);
+		await manager.init();
+		expect(manager.releaseCount()).toBe(0);
+		await fs.mkdir(join(dir, 'releases', PROD), { recursive: true });
+		await fs.mkdir(join(dir, 'releases', PREVIEW), { recursive: true });
+		await manager.init();
+		expect(manager.releaseCount()).toBe(manager.listReleases().length);
+		expect(manager.releaseCount()).toBe(2);
+	});
+
 	test('gc keeps production symlinks and every local release, and drops the rest', async () => {
 		const dir = await tempDir();
 		const manager = new ReleaseManager(dir);
