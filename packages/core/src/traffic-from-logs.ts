@@ -23,6 +23,11 @@ import type {
 export interface AccessTrafficQuery {
 	/** Projects to read; an empty list matches nothing. */
 	projectIds: string[];
+	/**
+	 * The org that owns `projectIds`. Lets the query use `log_records_org_ts_idx` (org, ts) instead
+	 * of scanning every org's lines in the window; omit it and the query is unscoped.
+	 */
+	orgId?: string;
 	/** Only this host (the `site:<host>` stream). */
 	host?: string;
 	from: TimeInput;
@@ -149,6 +154,10 @@ export function trafficFromAccessLogs(
 
 	const where = ["source = 'access'", "scope_kind = 'project'", 'ts >= ?', 'ts <= ?', 'project_id IN (SELECT value FROM json_each(?))'];
 	const params: (string | number)[] = [fromMs, toMsValue, JSON.stringify(query.projectIds)];
+	if (query.orgId !== undefined) {
+		where.unshift('org_id = ?');
+		params.unshift(query.orgId);
+	}
 	if (query.host) {
 		where.push('stream = ?');
 		params.push(`site:${query.host}`);
