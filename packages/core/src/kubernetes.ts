@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, lte } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import {
 	brokers,
 	databases,
@@ -108,6 +108,8 @@ export type KubernetesClusterRow = typeof k8sClusters.$inferSelect;
 export type KubernetesMachineRow = typeof k8sMachines.$inferSelect;
 
 const ACTIVE: KubernetesStatus[] = ['pending', 'starting', 'running', 'degraded'];
+/** How often the orphan pod-log sweep (a full k8s_pod_logs scan) may run. */
+const ORPHAN_POD_LOG_SWEEP_MS = 60 * 60_000;
 /** Presigned snapshot URLs live this long; a stuck snapshot fails after six hours. */
 const BACKUP_TASK_TTL_SECONDS = 6 * 60 * 60;
 const BACKUP_STUCK_MS = 6 * 60 * 60_000;
@@ -151,7 +153,15 @@ interface RestartProgress {
 	confirmed: string[];
 }
 
+/** Servers first, then by ordinal (the order liveMachines returns). */
+function machineOrder(a: KubernetesMachineRow, b: KubernetesMachineRow): number {
+	return a.role === b.role ? a.ordinal - b.ordinal : a.role === 'server' ? -1 : 1;
+}
+
 export class KubernetesService {
+	/** When the orphan pod-log sweep last ran (in-process; the sweep is idempotent). */
+	private lastOrphanPodLogSweepAt = Number.NEGATIVE_INFINITY;
+
 	constructor(private readonly ctx: CoreContext) {}
 
 	// ---------------------------------------------------------------- reads
@@ -193,17 +203,20 @@ export class KubernetesService {
 			.select()
 			.from(nodes)
 			.all()
-			.filter((node) => parseJson<string[]>(node.capabilitiesJson, []).includes(KUBERNETES_CAPABILITY))
-			.map((node) => {
+			.flatMap((node) => {
+				// Parse each node's capabilities once: the filter and the tiers read the same list.
 				const caps = parseJson<string[]>(node.capabilitiesJson, []);
+				if (!caps.includes(KUBERNETES_CAPABILITY)) return [];
 				const labels = parseJson<Record<string, string>>(node.labelsJson, {});
 				const dedication = parseKubernetesDedication(labels[KUBERNETES_DEDICATED_LABEL]);
-				return {
-					id: node.id,
-					name: node.name,
-					tiers: tiersOf(caps),
-					dedicatedTo: dedication ? (dedication.orgId ?? 'platform') : null,
-				};
+				return [
+					{
+						id: node.id,
+						name: node.name,
+						tiers: tiersOf(caps),
+						dedicatedTo: dedication ? (dedication.orgId ?? 'platform') : null,
+					},
+				];
 			})
 			.sort((a, b) => a.name.localeCompare(b.name));
 	}
@@ -222,27 +235,30 @@ export class KubernetesService {
 			.from(nodes)
 			.all()
 			.sort((a, b) => a.name.localeCompare(b.name))
-			.map((node) => {
-				const report = this.setting<KubernetesComponentReport>(`kubernetes.component.report.${node.id}`);
-				const request = this.setting<KubernetesComponentRequest & { requestedAt: number }>(`kubernetes.component.request.${node.id}`);
-				const result = this.setting<KubernetesComponentResult & { action: 'install' | 'remove'; at: number }>(
-					`kubernetes.component.result.${node.id}`,
-				);
-				const labels = parseJson<Record<string, string>>(node.labelsJson, {});
-				const dedication = parseKubernetesDedication(labels[KUBERNETES_DEDICATED_LABEL]);
-				return {
-					nodeId: node.id,
-					nodeName: node.name,
-					installed: Boolean(report && !report.error && report.minors.length > 0),
-					minors: report?.minors ?? [],
-					tiers: report?.tiers ?? [],
-					error: report?.error ?? null,
-					pending: request ? { action: request.action, requestedAt: iso(request.requestedAt) } : null,
-					lastResult: result ? { action: result.action, ok: result.ok, message: result.message, at: iso(result.at) } : null,
-					dedicatedTo: dedication ? (dedication.orgId ?? 'platform') : null,
-					machines: machineCounts.get(node.id) ?? 0,
-				};
-			});
+			.map((node) => this.componentView(node, machineCounts.get(node.id) ?? 0));
+	}
+
+	/** One node's component view; `machines` is its live Kubernetes machine count. */
+	private componentView(node: typeof nodes.$inferSelect, machines: number): KubernetesComponentView {
+		const report = this.setting<KubernetesComponentReport>(`kubernetes.component.report.${node.id}`);
+		const request = this.setting<KubernetesComponentRequest & { requestedAt: number }>(`kubernetes.component.request.${node.id}`);
+		const result = this.setting<KubernetesComponentResult & { action: 'install' | 'remove'; at: number }>(
+			`kubernetes.component.result.${node.id}`,
+		);
+		const labels = parseJson<Record<string, string>>(node.labelsJson, {});
+		const dedication = parseKubernetesDedication(labels[KUBERNETES_DEDICATED_LABEL]);
+		return {
+			nodeId: node.id,
+			nodeName: node.name,
+			installed: Boolean(report && !report.error && report.minors.length > 0),
+			minors: report?.minors ?? [],
+			tiers: report?.tiers ?? [],
+			error: report?.error ?? null,
+			pending: request ? { action: request.action, requestedAt: iso(request.requestedAt) } : null,
+			lastResult: result ? { action: result.action, ok: result.ok, message: result.message, at: iso(result.at) } : null,
+			dedicatedTo: dedication ? (dedication.orgId ?? 'platform') : null,
+			machines,
+		};
 	}
 
 	/** Ask a node to install or remove the component. Platform admins, interactive sessions only. */
@@ -288,7 +304,12 @@ export class KubernetesService {
 			result: 'ok',
 		});
 		this.ctx.projects.bump();
-		return this.components(principal).find((item) => item.nodeId === nodeId)!;
+		const machines = this.ctx.db
+			.select({ id: k8sMachines.id })
+			.from(k8sMachines)
+			.where(and(eq(k8sMachines.nodeId, nodeId), isNull(k8sMachines.removedAt)))
+			.all().length;
+		return this.componentView(node, machines);
 	}
 
 	componentRequestForNode(nodeId: string): KubernetesComponentRequest | null {
@@ -1408,18 +1429,40 @@ export class KubernetesService {
 
 	applyHeartbeat(nodeId: string, reports: Array<{ id: string; status: WorkloadStatus; restarts: number }>): void {
 		const touched = new Set<string>();
+		// One read for every machine the heartbeat names; kept current below so a repeated id compares
+		// against what this heartbeat already wrote.
+		const ids = [...new Set(reports.map((report) => report.id).filter((id) => this.isMachineId(id)))];
+		const machines = new Map<string, typeof k8sMachines.$inferSelect>(
+			ids.length > 0
+				? this.ctx.db
+						.select()
+						.from(k8sMachines)
+						.where(inArray(k8sMachines.id, ids))
+						.all()
+						.map((row): [string, typeof row] => [row.id, row])
+				: [],
+		);
+		// A restart progress row is read once per cluster; noteRestartReport is a no-op without one.
+		const restartPending = new Map<string, boolean>();
 		for (const report of reports) {
 			if (!this.isMachineId(report.id)) continue;
-			const machine = this.machineById(report.id);
+			const machine = machines.get(report.id);
 			if (!machine || machine.nodeId !== nodeId || machine.removedAt) continue;
 			const status: KubernetesStatus = report.status === 'running' && report.restarts >= RESTART_LIMIT ? 'failed' : report.status;
-			this.noteRestartReport(machine.clusterId, machine.id, status);
+			let pending = restartPending.get(machine.clusterId);
+			if (pending === undefined) {
+				pending = this.setting(`kubernetes.restart.${machine.clusterId}`) !== null;
+				restartPending.set(machine.clusterId, pending);
+			}
+			if (pending) this.noteRestartReport(machine.clusterId, machine.id, status);
 			if (status !== machine.status || report.restarts !== machine.restarts) {
+				const updatedAt = this.ctx.now();
 				this.ctx.db
 					.update(k8sMachines)
-					.set({ status, restarts: report.restarts, updatedAt: this.ctx.now() })
+					.set({ status, restarts: report.restarts, updatedAt })
 					.where(eq(k8sMachines.id, machine.id))
 					.run();
+				machines.set(machine.id, { ...machine, status, restarts: report.restarts, updatedAt });
 				touched.add(machine.clusterId);
 			}
 		}
@@ -1466,6 +1509,7 @@ export class KubernetesService {
 						for (const table of [k8sRoutes, k8sAttachments, k8sAccessKeys])
 							this.ctx.db.delete(table).where(eq(table.clusterId, cluster.id)).run();
 						this.ctx.db.delete(k8sLogEvents).where(eq(k8sLogEvents.clusterId, cluster.id)).run();
+						this.ctx.db.delete(k8sPodLogs).where(eq(k8sPodLogs.clusterId, cluster.id)).run();
 						this.ctx.db.delete(k8sClusters).where(eq(k8sClusters.id, cluster.id)).run();
 					})();
 					this.ctx.audit.record({
@@ -1498,11 +1542,13 @@ export class KubernetesService {
 		// A suspended or deleting org's clusters keep running (they hold state) but are unreachable
 		// from outside: no API or ingress hosts (docs/ORGANISATIONS.md O10e).
 		const inactiveOrgs = this.ctx.orgs.inactiveOrgIds();
+		// Every live machine in one read, grouped per cluster in the same order liveMachines gives.
+		const machinesByCluster = this.liveMachinesByCluster();
 		for (const cluster of live) {
 			if (cluster.restoreBackupId) continue;
 			if (inactiveOrgs.has(cluster.orgId)) continue;
 			const serverNodes = [
-				...new Set(this.liveMachines(cluster.id).filter((machine) => machine.role === 'server').map((machine) => machine.nodeId)),
+				...new Set((machinesByCluster.get(cluster.id) ?? []).filter((machine) => machine.role === 'server').map((machine) => machine.nodeId)),
 			];
 			const local = serverNodes.includes(nodeId);
 			if (!local && !isEdge) continue;
@@ -1531,21 +1577,18 @@ export class KubernetesService {
 
 	/** Memory reserved by live machines per node (D42 admission). */
 	reservedByNode(): Map<string, number> {
-		const totals = new Map<string, number>();
-		const clusters = new Map(
-			this.ctx.db
-				.select()
-				.from(k8sClusters)
-				.where(isNull(k8sClusters.deletedAt))
-				.all()
-				.map((row) => [row.id, row]),
-		);
-		for (const machine of this.ctx.db.select().from(k8sMachines).where(isNull(k8sMachines.removedAt)).all()) {
-			const cluster = clusters.get(machine.clusterId);
-			if (!cluster || !ACTIVE.includes(cluster.status)) continue;
-			totals.set(machine.nodeId, (totals.get(machine.nodeId) ?? 0) + cluster.memoryMb);
-		}
-		return totals;
+		// One grouped sum over live machines of live, active clusters (the inner join drops machines
+		// whose cluster is gone, as the per-row lookup did).
+		const rows = this.ctx.db
+			.select({ nodeId: k8sMachines.nodeId, memoryMb: sql<number>`sum(${k8sClusters.memoryMb})` })
+			.from(k8sMachines)
+			.innerJoin(k8sClusters, eq(k8sClusters.id, k8sMachines.clusterId))
+			.where(
+				and(isNull(k8sMachines.removedAt), isNull(k8sClusters.deletedAt), inArray(k8sClusters.status, ACTIVE)),
+			)
+			.groupBy(k8sMachines.nodeId)
+			.all();
+		return new Map(rows.map((row) => [row.nodeId, Number(row.memoryMb)]));
 	}
 
 	/** Memory reserved by an org's live clusters (quota accounting). */
@@ -1816,15 +1859,19 @@ export class KubernetesService {
 		}
 		for (const backup of this.ctx.db.select().from(k8sBackups).where(eq(k8sBackups.status, 'pending')).all())
 			if (now - backup.createdAt > BACKUP_STUCK_MS) this.finishBackup(backup.id, { status: 'failed', error: 'The node did not take the snapshot within six hours.' });
+		// A cluster's newest good snapshot is kept whatever its age; looked up once per cluster.
+		const newestOkByCluster = new Map<string, string | undefined>();
 		for (const backup of this.ctx.db.select().from(k8sBackups).where(lte(k8sBackups.expiresAt, now)).all()) {
-			// A cluster's newest good snapshot is kept whatever its age.
-			const newest = this.ctx.db
-				.select()
-				.from(k8sBackups)
-				.where(and(eq(k8sBackups.clusterId, backup.clusterId), eq(k8sBackups.status, 'ok')))
-				.all()
-				.sort((a, b) => b.createdAt - a.createdAt)[0];
-			if (newest?.id === backup.id) continue;
+			if (!newestOkByCluster.has(backup.clusterId)) {
+				const newest = this.ctx.db
+					.select()
+					.from(k8sBackups)
+					.where(and(eq(k8sBackups.clusterId, backup.clusterId), eq(k8sBackups.status, 'ok')))
+					.all()
+					.sort((a, b) => b.createdAt - a.createdAt)[0];
+				newestOkByCluster.set(backup.clusterId, newest?.id);
+			}
+			if (newestOkByCluster.get(backup.clusterId) === backup.id) continue;
 			const recorded = this.ctx.backupTargets.openRecorded(backup);
 			if (recorded.available && !recorded.writeOnly) await recorded.store.delete(backup.objectKey).catch(() => undefined);
 			this.ctx.db.delete(k8sBackups).where(eq(k8sBackups.id, backup.id)).run();
@@ -2005,9 +2052,13 @@ export class KubernetesService {
 	/** Component requests a node never answered, and restarts that never finished (D315). */
 	private expireActivities(): void {
 		const now = this.ctx.now();
+		// Range predicates (the prefix's last character is '.', so '/' is its exclusive upper bound) let
+		// the primary-key index serve the lookup; LIKE cannot use it on a BINARY-collated key.
 		const rows = this.ctx.sqlite
 			.query<{ key: string; value: string }, []>(
-				"SELECT key, value FROM settings WHERE key LIKE 'kubernetes.component.request.%' OR key LIKE 'kubernetes.restart.%'",
+				`SELECT key, value FROM settings
+				 WHERE (key >= 'kubernetes.component.request.' AND key < 'kubernetes.component.request/')
+				    OR (key >= 'kubernetes.restart.' AND key < 'kubernetes.restart/')`,
 			)
 			.all();
 		for (const row of rows) {
@@ -2432,7 +2483,12 @@ export class KubernetesService {
 			removed += this.ctx.sqlite
 				.query('DELETE FROM k8s_pod_logs WHERE cluster_id = ? AND ts < ?')
 				.run(cluster.id, now - cluster.logRetentionDays * DAY_MS).changes;
-		removed += this.ctx.sqlite.query('DELETE FROM k8s_pod_logs WHERE cluster_id NOT IN (SELECT id FROM k8s_clusters)').run().changes;
+		// Orphans (logs of clusters purged before applyPurged deleted them) are rare and the sweep is a
+		// full-table scan, so it runs at most hourly; the purge itself now deletes a cluster's logs.
+		if (now - this.lastOrphanPodLogSweepAt >= ORPHAN_POD_LOG_SWEEP_MS) {
+			this.lastOrphanPodLogSweepAt = now;
+			removed += this.ctx.sqlite.query('DELETE FROM k8s_pod_logs WHERE cluster_id NOT IN (SELECT id FROM k8s_clusters)').run().changes;
+		}
 		removed += this.ctx.sqlite.query('DELETE FROM k8s_log_events WHERE ts < ?').run(now - 30 * DAY_MS).changes;
 		return removed;
 	}
@@ -2746,7 +2802,19 @@ export class KubernetesService {
 			.from(k8sMachines)
 			.where(and(eq(k8sMachines.clusterId, clusterId), isNull(k8sMachines.removedAt)))
 			.all()
-			.sort((a, b) => (a.role === b.role ? a.ordinal - b.ordinal : a.role === 'server' ? -1 : 1));
+			.sort(machineOrder);
+	}
+
+	/** Live machines of every cluster in one read, each list sorted as liveMachines sorts it. */
+	private liveMachinesByCluster(): Map<string, KubernetesMachineRow[]> {
+		const byCluster = new Map<string, KubernetesMachineRow[]>();
+		for (const machine of this.ctx.db.select().from(k8sMachines).where(isNull(k8sMachines.removedAt)).all()) {
+			const list = byCluster.get(machine.clusterId) ?? [];
+			list.push(machine);
+			byCluster.set(machine.clusterId, list);
+		}
+		for (const list of byCluster.values()) list.sort(machineOrder);
+		return byCluster;
 	}
 
 	private machineById(id: string): KubernetesMachineRow | undefined {
@@ -2987,7 +3055,11 @@ export class KubernetesService {
 const MANAGED_LABELS = 'app.kubernetes.io/managed-by: yoal';
 
 /** ClusterRoleBindings for the three token groups (K9). Re-applied by k3s on every start. */
+let rbacManifest: string | null = null;
+
+/** Built once: the groups and roles are constants, and every manifest read used to rebuild it. */
 export function renderRbacManifest(): string {
+	if (rbacManifest !== null) return rbacManifest;
 	const docs = (Object.keys(KUBERNETES_GROUPS) as KubernetesAccessRole[]).map((role) =>
 		[
 			'apiVersion: rbac.authorization.k8s.io/v1',
@@ -3006,7 +3078,8 @@ export function renderRbacManifest(): string {
 			`  name: "${KUBERNETES_GROUPS[role]}"`,
 		].join('\n'),
 	);
-	return `${docs.join('\n---\n')}\n`;
+	rbacManifest = `${docs.join('\n---\n')}\n`;
+	return rbacManifest;
 }
 
 /** One ClusterRoleBinding per live access key, bound to the key's user `yoal:key:<id>` (K19). */
