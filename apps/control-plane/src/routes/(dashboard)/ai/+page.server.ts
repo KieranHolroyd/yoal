@@ -1,7 +1,8 @@
 import { redirect } from '@sveltejs/kit';
 import { core } from '#lib/server/core.js';
 import { formString } from '../_lib/errors.js';
-import { attempt, safely } from './_lib/area.server.js';
+import { attempt, loadAiFlowInsights, safely } from './_lib/area.server.js';
+import { emptyAiFlowInsights } from './_lib/ai.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /** Old `/ai?tab=…` links land on the section that replaced the tab. */
@@ -25,7 +26,14 @@ export const load: PageServerLoad = async ({ locals, url, parent }) => {
 	const principal = locals.principal!;
 	const { aiArea } = await parent();
 	if (!aiArea.can.read)
-		return { servers: [], shared: [], usage: null, keyCount: 0, enabledModels: 0 };
+		return {
+			servers: [],
+			shared: [],
+			usage: null,
+			keyCount: 0,
+			enabledModels: 0,
+			insights: emptyAiFlowInsights()
+		};
 
 	return {
 		servers: safely(() => core.ai.listServers(principal), []),
@@ -38,7 +46,8 @@ export const load: PageServerLoad = async ({ locals, url, parent }) => {
 		enabledModels: safely(
 			() => core.ai.listCatalogue(principal).filter((entry) => entry.enabled).length,
 			0
-		)
+		),
+		insights: await loadAiFlowInsights(principal, { logLimit: 12 })
 	};
 };
 

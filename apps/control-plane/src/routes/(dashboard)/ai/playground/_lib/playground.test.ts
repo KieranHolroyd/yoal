@@ -11,6 +11,7 @@ import {
 	type SavedPrompt
 } from './saved-prompts.ts';
 import { chatEventsFromData, createChatStreamParser, type ChatStreamEvent } from './sse.ts';
+import { invokeTask } from './invoke.ts';
 import { streamChat } from './stream.ts';
 
 const chunk = (delta: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
@@ -252,5 +253,52 @@ describe('saved prompts', () => {
 		expect(readSavedPrompts('k', store)).toEqual([
 			{ id: 'a', name: 'ok', system: '', user: '', temperature: null, maxTokens: null, models: [], savedAt: 0 }
 		]);
+	});
+});
+
+describe('invokeTask', () => {
+	test('sends multipart FormData when a file is attached and returns parsed JSON', async () => {
+		let sentBody: unknown;
+		const file = new File([new Uint8Array([1, 2, 3])], 'cat.png', { type: 'image/png' });
+		const res = await invokeTask({
+			url: '/ai/playground/invoke',
+			signal: new AbortController().signal,
+			input: { task: 'moderate', model: 'nsfw', file, threshold: 0.65 },
+			fetch: (async (_url: string, init?: RequestInit) => {
+				sentBody = init?.body;
+				return Response.json(
+					{ id: 'modr_1', results: [{ flagged: false }] },
+					{ headers: { 'x-yoal-request-id': 'req_abc' } }
+				);
+			}) as unknown as typeof fetch
+		});
+		expect(sentBody).toBeInstanceOf(FormData);
+		expect((sentBody as FormData).get('task')).toBe('moderate');
+		expect((sentBody as FormData).get('model')).toBe('nsfw');
+		expect((sentBody as FormData).get('threshold')).toBe('0.65');
+		expect(res.aborted).toBe(false);
+		if (!res.aborted && res.kind === 'json') {
+			expect(res.requestId).toBe('req_abc');
+			expect(res.data.id).toBe('modr_1');
+		}
+	});
+
+	test('returns audio Blob and duration header for speak requests', async () => {
+		const res = await invokeTask({
+			url: '/ai/playground/invoke',
+			signal: new AbortController().signal,
+			input: { task: 'speak', model: 'tts', text: 'Hello', voice: 'af_heart', speed: 1.1 },
+			fetch: (async () =>
+				new Response(new Uint8Array([0x52, 0x49, 0x46, 0x46]), {
+					status: 200,
+					headers: { 'content-type': 'audio/wav', 'x-yoal-audio-seconds': '0.85' }
+				})) as unknown as typeof fetch
+		});
+		expect(res.aborted).toBe(false);
+		if (!res.aborted && res.kind === 'audio') {
+			expect(res.audioSeconds).toBe(0.85);
+			expect(res.contentType).toBe('audio/wav');
+			expect(res.blob.size).toBe(4);
+		}
 	});
 });

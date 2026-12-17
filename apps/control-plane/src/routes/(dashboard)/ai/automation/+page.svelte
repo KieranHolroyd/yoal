@@ -1,12 +1,16 @@
 <script lang="ts">
+	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import BanIcon from '@lucide/svelte/icons/ban';
+	import FileCode2Icon from '@lucide/svelte/icons/file-code-2';
 	import FileScanIcon from '@lucide/svelte/icons/file-scan';
 	import ListChecksIcon from '@lucide/svelte/icons/list-checks';
 	import PlusIcon from '@lucide/svelte/icons/plus';
+	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import WorkflowIcon from '@lucide/svelte/icons/workflow';
 	import type { AiJobView, AiUploadRuleView, AiUploadRunView } from '@yoal/contracts';
+	import CopyButton from '#lib/components/yoal/CopyButton.svelte';
 	import DataTable, { type DataColumn } from '#lib/components/yoal/DataTable.svelte';
 	import FormDialog from '#lib/components/yoal/FormDialog.svelte';
 	import StatusBadge from '#lib/components/yoal/StatusBadge.svelte';
@@ -25,10 +29,12 @@
 	import PageHeader from '../../_lib/PageHeader.svelte';
 	import Panel from '../../_lib/Panel.svelte';
 	import RowMenu from '../../_lib/RowMenu.svelte';
+	import StatStrip from '../../_lib/service/StatStrip.svelte';
 	import { formatRelative } from '../../_lib/format.js';
 	import AiGate from '../_lib/AiGate.svelte';
+	import RecentAiLogs from '../_lib/RecentAiLogs.svelte';
 	import RoutePicker from '../_lib/RoutePicker.svelte';
-	import { aiStatusTone, taskLabel } from '../_lib/ai.js';
+	import { aiStatusTone, compact, formatDurationSpan, taskLabel } from '../_lib/ai.js';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -65,9 +71,59 @@
 	let model = $state('yoal/nsfw');
 	let outcome = $state<'none' | 'quarantine' | 'approve'>('quarantine');
 	let toggling = $state<string | null>(null);
+	let selectedJobId = $state<string | null>(null);
+	let refreshing = $state(false);
 
 	const buckets = $derived(data.storages.find((item) => item.name === storage)?.buckets ?? []);
 	const ruleNames = $derived(new Map(data.rules.map((rule) => [rule.id, rule.name])));
+	const selectedJob = $derived(
+		selectedJobId ? (data.jobs.find((job) => job.id === selectedJobId) ?? null) : null
+	);
+
+	const queueStats = $derived.by(() => {
+		const q = data.insights.queues;
+		const activeJobs = q.queuedJobs + q.runningJobs;
+		const totalRuns = q.approvedRuns + q.flaggedRuns + q.failedRuns;
+		return [
+			{
+				label: 'Batch jobs active',
+				value: compact(activeJobs),
+				caption: `${q.queuedJobs} queued · ${q.runningJobs} running · ${q.completedJobs} done${q.failedJobs ? ` · ${q.failedJobs} failed` : ''}`
+			},
+			{
+				label: 'Pending batch items',
+				value: compact(q.queuedItems),
+				caption: `${compact(q.completedItems)} done · ${compact(q.failedItems)} failed`
+			},
+			{
+				label: 'Upload rules',
+				value: `${q.activeRules}/${q.totalRules}`,
+				caption: q.queuedRuns > 0 ? `${q.queuedRuns} upload${q.queuedRuns === 1 ? '' : 's'} queued` : 'queue clear'
+			},
+			{
+				label: 'Uploads checked',
+				value: compact(totalRuns),
+				caption: `${q.approvedRuns} approved · ${q.flaggedRuns} flagged${q.failedRuns ? ` · ${q.failedRuns} failed` : ''}`
+			}
+		];
+	});
+
+	async function refreshPage() {
+		refreshing = true;
+		try {
+			await invalidateAll();
+		} finally {
+			refreshing = false;
+		}
+	}
+
+	function jobOutputLines(job: AiJobView): string[] {
+		if (!job.resultsJsonl) return [];
+		return job.resultsJsonl
+			.split('\n')
+			.map((line) => line.trim())
+			.filter(Boolean);
+	}
 
 	function openCreate() {
 		storage = data.storages[0]?.name ?? '';
@@ -224,10 +280,11 @@
 {/snippet}
 
 {#snippet jobProgressCell(row: AiJobView)}
-	<div class="w-40 space-y-1">
+	{@const pending = Math.max(0, row.totalItems - row.completedItems - row.failedItems)}
+	<div class="w-48 space-y-1">
 		<Progress value={row.completedItems + row.failedItems} max={Math.max(1, row.totalItems)} />
 		<p class="text-xs text-muted-foreground tabular-nums">
-			{row.completedItems}/{row.totalItems} done{row.failedItems
+			{row.completedItems}/{row.totalItems} done{pending > 0 ? ` · ${pending} queued` : ''}{row.failedItems
 				? ` · ${row.failedItems} failed`
 				: ''}
 		</p>
@@ -235,41 +292,83 @@
 {/snippet}
 
 {#snippet jobCreatedCell(row: AiJobView)}
-	{formatRelative(row.createdAt)}
-{/snippet}
-
-{#snippet jobActionsCell(row: AiJobView)}
-	{#if row.status === 'queued' || row.status === 'running'}
-		<RowMenu label="Job actions">
-			<DropdownMenu.Item variant="destructive" onclick={() => cancelJob(row)}>
-				<BanIcon />
-				Cancel
-			</DropdownMenu.Item>
-		</RowMenu>
+	{@const span = formatDurationSpan(row.startedAt ?? row.createdAt, row.finishedAt)}
+	<span class="block">{formatRelative(row.createdAt)}</span>
+	{#if span}
+		<span class="block text-xs text-muted-foreground tabular-nums">{span}</span>
 	{/if}
 {/snippet}
 
+{#snippet jobActionsCell(row: AiJobView)}
+	<div class="flex items-center justify-end gap-1">
+		{#if row.resultsJsonl || row.outputPrefix || row.error}
+			<Button
+				variant={selectedJobId === row.id ? 'secondary' : 'ghost'}
+				size="sm"
+				onclick={() => (selectedJobId = selectedJobId === row.id ? null : row.id)}
+			>
+				<FileCode2Icon />
+				Output
+			</Button>
+		{/if}
+		{#if row.status === 'queued' || row.status === 'running'}
+			<RowMenu label="Job actions">
+				<DropdownMenu.Item variant="destructive" onclick={() => cancelJob(row)}>
+					<BanIcon />
+					Cancel
+				</DropdownMenu.Item>
+			</RowMenu>
+		{/if}
+	</div>
+{/snippet}
+
 {#snippet runRow(run: AiUploadRunView)}
-	<li class="flex items-center gap-3 px-4 py-2.5">
-		<StatusBadge
-			status={run.status === 'completed' ? (run.flagged ? 'flagged' : 'approved') : run.status}
-			tone={run.status === 'failed'
-				? 'danger'
-				: run.flagged
-					? 'warning'
-					: run.status === 'completed'
-						? 'success'
-						: 'info'}
-		/>
-		<div class="min-w-0 flex-1">
-			<p class="truncate font-mono text-xs">{run.bucket}/{run.objectKey}</p>
-			<p class="truncate text-xs text-muted-foreground">
-				{ruleNames.get(run.ruleId) ?? run.ruleId}{run.movedToKey
-					? ` · moved to ${run.movedToKey}`
-					: ''}{run.error ? ` · ${run.error}` : ''}
-			</p>
+	{@const span = formatDurationSpan(run.createdAt, run.finishedAt)}
+	<li class="space-y-2 px-4 py-2.5">
+		<div class="flex items-center gap-3">
+			<StatusBadge
+				status={run.status === 'completed' ? (run.flagged ? 'flagged' : 'approved') : run.status}
+				tone={run.status === 'failed'
+					? 'danger'
+					: run.flagged
+						? 'warning'
+						: run.status === 'completed'
+							? 'success'
+							: 'info'}
+			/>
+			<div class="min-w-0 flex-1">
+				<p class="truncate font-mono text-xs">{run.bucket}/{run.objectKey}</p>
+				<p class="truncate text-xs text-muted-foreground">
+					{ruleNames.get(run.ruleId) ?? run.ruleId}{run.movedToKey
+						? ` · moved to ${run.movedToKey}`
+						: ''}{run.sidecarKey ? ` · sidecar ${run.sidecarKey}` : ''}{span
+						? ` · ${span}`
+						: ''}{run.error ? ` · ${run.error}` : ''}
+				</p>
+			</div>
+			<span class="shrink-0 text-xs text-muted-foreground">{formatRelative(run.createdAt)}</span>
 		</div>
-		<span class="shrink-0 text-xs text-muted-foreground">{formatRelative(run.createdAt)}</span>
+		{#if run.result || run.error}
+			<details class="rounded-md border bg-muted/30">
+				<summary
+					class="cursor-pointer select-none px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+				>
+					Previous output log
+				</summary>
+				<div class="space-y-2 border-t px-3 py-2">
+					{#if run.error}
+						<p class="font-mono text-xs text-destructive">{run.error}</p>
+					{/if}
+					{#if run.result}
+						{@const formatted = JSON.stringify(run.result, null, 2)}
+						<div class="flex justify-end">
+							<CopyButton value={formatted} label="Copy JSON" variant="ghost" size="xs" />
+						</div>
+						<pre class="max-h-56 overflow-auto font-mono text-xs text-foreground/90">{formatted}</pre>
+					{/if}
+				</div>
+			</details>
+		{/if}
 	</li>
 {/snippet}
 
@@ -279,6 +378,12 @@
 		title="Automation"
 		description="Check every new upload to a bucket, and follow batch jobs started from the API or CLI."
 	>
+		{#if area.enabled && area.can.read}
+			<Button variant="outline" onclick={refreshPage} disabled={refreshing}>
+				<RefreshCwIcon class={refreshing ? 'animate-spin' : ''} />
+				Refresh
+			</Button>
+		{/if}
 		{#if area.enabled && area.can.policies && data.storages.length > 0}
 			<Button onclick={openCreate}>
 				<PlusIcon />
@@ -288,6 +393,10 @@
 	</PageHeader>
 
 	<AiGate {area}>
+		<section class="space-y-2">
+			<h2 class="text-sm font-medium">Queues & pipeline health</h2>
+			<StatStrip stats={queueStats} label="AI automation queues and upload pipeline counts" />
+		</section>
 		<Panel
 			title="Upload rules"
 			icon={FileScanIcon}
@@ -353,6 +462,54 @@
 				/>
 			{/if}
 		</Panel>
+
+		{#if selectedJob}
+			{@const lines = jobOutputLines(selectedJob)}
+			<Panel
+				title={`Job output · ${taskLabel(selectedJob.task)}`}
+				icon={FileCode2Icon}
+				count={lines.length}
+				description={`${selectedJob.model} · job ${selectedJob.id}${selectedJob.outputPrefix ? ` · output prefix ${selectedJob.outputPrefix}` : ''}`}
+			>
+				{#snippet actions()}
+					<div class="flex items-center gap-1">
+						{#if selectedJob.resultsJsonl}
+							<CopyButton
+								value={selectedJob.resultsJsonl}
+								label="Copy JSONL"
+								variant="ghost"
+								size="sm"
+							/>
+						{/if}
+						<Button variant="ghost" size="sm" onclick={() => (selectedJobId = null)}>Close</Button>
+					</div>
+				{/snippet}
+				<div class="space-y-3">
+					{#if selectedJob.error}
+						<p class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 font-mono text-xs text-destructive">
+							{selectedJob.error}
+						</p>
+					{/if}
+					{#if lines.length > 0}
+						<pre class="max-h-96 overflow-auto rounded-md border bg-muted/30 p-3 font-mono text-xs leading-relaxed">{selectedJob.resultsJsonl}</pre>
+					{:else}
+						<p class="text-sm text-muted-foreground">
+							No inline JSONL output recorded for this job{selectedJob.outputPrefix
+								? ` (check storage prefix ${selectedJob.outputPrefix})`
+								: ''}.
+						</p>
+					{/if}
+				</div>
+			</Panel>
+		{/if}
+
+		<RecentAiLogs
+			logs={data.insights.recentLogs}
+			canRead={data.insights.canReadLogs}
+			title="Recent AI pipeline & gateway logs"
+			onRefresh={refreshPage}
+			{refreshing}
+		/>
 	</AiGate>
 </div>
 

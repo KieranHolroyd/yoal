@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 	import BotIcon from '@lucide/svelte/icons/bot';
@@ -16,6 +17,7 @@
 	import Panel from '../_lib/Panel.svelte';
 	import AiGate from './_lib/AiGate.svelte';
 	import GatewayUrl from './_lib/GatewayUrl.svelte';
+	import RecentAiLogs from './_lib/RecentAiLogs.svelte';
 	import SharedModels from './_lib/SharedModels.svelte';
 	import { aiStatusTone, compact, engineLabel, taskLabel } from './_lib/ai.js';
 	import type { PageProps } from './$types';
@@ -81,6 +83,53 @@
 			caption: 'transcribed or spoken'
 		}
 	]);
+
+	const flowStats = $derived.by(() => {
+		const q = data.insights.queues;
+		const s = data.insights.servers;
+		const logs = data.insights.recentLogs;
+		const activeJobs = q.queuedJobs + q.runningJobs;
+		const logErrors = logs.filter(
+			(entry) => entry.severity === 'error' || entry.severity === 'fatal'
+		).length;
+		const routeParts = [
+			s.starting ? `${s.starting} starting` : null,
+			s.stopped ? `${s.stopped} stopped` : null,
+			s.failed ? `${s.failed} failed` : null
+		].filter(Boolean);
+		return [
+			{
+				label: 'Model routes',
+				value: `${s.ready}/${s.total}`,
+				caption: routeParts.length > 0 ? routeParts.join(' · ') : s.total > 0 ? 'all ready' : 'none configured'
+			},
+			{
+				label: 'Batch queue',
+				value: compact(activeJobs),
+				caption: `${compact(q.queuedItems)} pending · ${compact(q.completedItems)} done${q.failedItems ? ` · ${compact(q.failedItems)} failed` : ''}`
+			},
+			{
+				label: 'Upload pipeline',
+				value: `${q.activeRules}/${q.totalRules}`,
+				caption: `${q.queuedRuns} queued · ${q.approvedRuns} ok · ${q.flaggedRuns} flagged${q.failedRuns ? ` · ${q.failedRuns} failed` : ''}`
+			},
+			{
+				label: 'Recent logs',
+				value: compact(logs.length),
+				caption: logErrors > 0 ? `${logErrors} error${logErrors === 1 ? '' : 's'} in last 7d` : 'no errors in last 7d'
+			}
+		];
+	});
+
+	let refreshing = $state(false);
+	async function refreshInsights() {
+		refreshing = true;
+		try {
+			await invalidateAll();
+		} finally {
+			refreshing = false;
+		}
+	}
 </script>
 
 <svelte:head>
@@ -162,6 +211,19 @@
 			<StatStrip {stats} label="Gateway usage, last 30 days" />
 		</section>
 
+		<section class="space-y-2">
+			<div class="flex items-baseline justify-between">
+				<h2 class="text-sm font-medium">Data flows & queues</h2>
+				<div class="flex items-center gap-3 text-xs text-muted-foreground">
+					<a class="hover:text-foreground" href={resolve('/(dashboard)/ai/automation')}
+						>Queues & automation →</a
+					>
+					<a class="hover:text-foreground" href={resolve('/(dashboard)/ai/logs')}>Logs →</a>
+				</div>
+			</div>
+			<StatStrip stats={flowStats} label="AI queues, pipelines and route readiness" />
+		</section>
+
 		<div class="grid gap-6 lg:grid-cols-2">
 			<Panel title="Your servers" icon={BotIcon} count={data.servers.length} flush>
 				{#snippet actions()}
@@ -226,5 +288,12 @@
 				{/if}
 			</Panel>
 		</div>
+
+		<RecentAiLogs
+			logs={data.insights.recentLogs}
+			canRead={data.insights.canReadLogs}
+			onRefresh={refreshInsights}
+			{refreshing}
+		/>
 	</AiGate>
 </div>

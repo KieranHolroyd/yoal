@@ -3,24 +3,33 @@ import { aiUploadRuleCreateSchema } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
 import { formBoolean, formString } from '../../_lib/errors.js';
 import { fieldErrorsFrom, optionalNumber } from '../../databases/_lib/forms.server.js';
-import { attempt, routeChoices, safely } from '../_lib/area.server.js';
+import { attempt, loadAiFlowInsights, routeChoices, safely } from '../_lib/area.server.js';
+import { emptyAiFlowInsights } from '../_lib/ai.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /** Upload rules that check new bucket objects, and batch jobs (docs/AI.md §10, AI23–AI24). */
 export const load: PageServerLoad = async ({ locals, parent }) => {
 	const principal = locals.principal!;
 	const { aiArea } = await parent();
-	const empty = { rules: [], runs: [], jobs: [], storages: [], choices: routeChoices(principal) };
+	const empty = {
+		rules: [],
+		runs: [],
+		jobs: [],
+		storages: [],
+		choices: routeChoices(principal),
+		insights: emptyAiFlowInsights()
+	};
 	if (!aiArea.can.read) return empty;
 	return {
 		...empty,
 		rules: safely(() => core.ai.products.listUploadRules(principal), []),
-		runs: safely(() => core.ai.products.listUploadRuns(principal, undefined, 25), []),
+		runs: safely(() => core.ai.products.listUploadRuns(principal, undefined, 50), []),
 		jobs: safely(() => core.ai.products.listJobs(principal, 50), []),
 		storages: safely(() => core.storage.list(principal), []).map((storage) => ({
 			name: storage.name,
 			buckets: storage.buckets.map((bucket) => bucket.name)
-		}))
+		})),
+		insights: await loadAiFlowInsights(principal, { logLimit: 15 })
 	};
 };
 

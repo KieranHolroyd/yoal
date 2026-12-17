@@ -59,6 +59,96 @@ export interface ModelChoice {
 	hardware?: RouteHardware;
 }
 
+export interface AiFlowLogEntry {
+	id: string;
+	ts: number;
+	severity: string;
+	scopeName: string;
+	source: string;
+	body: string;
+	model: string | null;
+	status: string | null;
+	durationMs: string | null;
+	errorCode: string | null;
+}
+
+export interface AiRouteStatus {
+	route: string;
+	status: string;
+	engine: string;
+	tasks: string[];
+	scope: 'dedicated' | 'shared';
+}
+
+export interface AiFlowInsights {
+	queues: {
+		queuedJobs: number;
+		runningJobs: number;
+		completedJobs: number;
+		failedJobs: number;
+		queuedItems: number;
+		completedItems: number;
+		failedItems: number;
+		activeRules: number;
+		totalRules: number;
+		queuedRuns: number;
+		approvedRuns: number;
+		flaggedRuns: number;
+		failedRuns: number;
+	};
+	servers: {
+		ready: number;
+		starting: number;
+		stopped: number;
+		failed: number;
+		total: number;
+		routes: AiRouteStatus[];
+	};
+	recentLogs: AiFlowLogEntry[];
+	canReadLogs: boolean;
+}
+
+export function emptyAiFlowInsights(): AiFlowInsights {
+	return {
+		queues: {
+			queuedJobs: 0,
+			runningJobs: 0,
+			completedJobs: 0,
+			failedJobs: 0,
+			queuedItems: 0,
+			completedItems: 0,
+			failedItems: 0,
+			activeRules: 0,
+			totalRules: 0,
+			queuedRuns: 0,
+			approvedRuns: 0,
+			flaggedRuns: 0,
+			failedRuns: 0
+		},
+		servers: {
+			ready: 0,
+			starting: 0,
+			stopped: 0,
+			failed: 0,
+			total: 0,
+			routes: []
+		},
+		recentLogs: [],
+		canReadLogs: false
+	};
+}
+
+export function formatDurationSpan(startIso: string | null | undefined, endIso: string | null | undefined): string | null {
+	if (!startIso || !endIso) return null;
+	const ms = Date.parse(endIso) - Date.parse(startIso);
+	if (!Number.isFinite(ms) || ms < 0) return null;
+	if (ms < 1000) return `${Math.round(ms)}ms`;
+	if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+	const mins = Math.floor(ms / 60_000);
+	const secs = Math.round((ms % 60_000) / 1000);
+	return `${mins}m ${secs}s`;
+}
+
 export const TASK_LABELS: Record<string, string> = {
 	chat: 'Chat',
 	embed: 'Embeddings',

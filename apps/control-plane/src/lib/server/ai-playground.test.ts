@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import type { Principal } from '@yoal/contracts';
 import {
 	gatewayChatBody,
+	gatewayInvokeBody,
+	handlePlaygroundInvoke,
 	handlePlaygroundStream,
 	PLAYGROUND_MAX_BODY_BYTES,
 	type AiPlaygroundDeps
@@ -132,5 +134,87 @@ describe('gatewayChatBody', () => {
 			stream: true,
 			stream_options: { include_usage: true }
 		});
+	});
+});
+
+describe('handlePlaygroundInvoke', () => {
+	const invokeJson = (body: unknown) =>
+		new Request('https://dash.example.test/ai/playground/invoke', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify(body)
+		});
+
+	test('proxies multipart image uploads to /moderations and /read with the minted token', async () => {
+		const { value, seen } = deps({}, () =>
+			Response.json({
+				id: 'modr_1',
+				model: 'yoal/nsfw',
+				results: [{ flagged: false, categories: { sexual: false }, category_scores: { sexual: 0.02 } }]
+			})
+		);
+		const form = new FormData();
+		form.set('task', 'moderate');
+		form.set('model', 'yoal/nsfw');
+		form.set('threshold', '0.6');
+		form.set('file', new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' }), 'sample.png');
+
+		const res = await handlePlaygroundInvoke(value, {
+			principal,
+			request: new Request('https://dash.example.test/ai/playground/invoke', { method: 'POST', body: form })
+		});
+		expect(res.status).toBe(200);
+		expect(seen.url).toBe('https://ai.example.test/v1/moderations');
+		expect(new Headers(seen.init?.headers).get('authorization')).toBe('Bearer jwt-token');
+		expect(seen.init?.body).toBeInstanceOf(FormData);
+		const forwarded = seen.init?.body as FormData;
+		expect(forwarded.get('model')).toBe('yoal/nsfw');
+		expect(forwarded.get('threshold')).toBe('0.6');
+		expect(forwarded.get('file')).toBeInstanceOf(Blob);
+		const json = (await res.json()) as { results: Array<{ flagged: boolean }> };
+		expect(json.results[0]?.flagged).toBe(false);
+	});
+
+	test('proxies speak JSON to /audio/speech and returns audio bytes with duration header', async () => {
+		const wav = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x01]);
+		const { value, seen } = deps({}, () =>
+			new Response(wav, {
+				status: 200,
+				headers: { 'content-type': 'audio/wav', 'x-yoal-audio-seconds': '1.25' }
+			})
+		);
+		const res = await handlePlaygroundInvoke(value, {
+			principal,
+			request: invokeJson({ task: 'speak', model: 'tts', input: 'Hello world', voice: 'af_heart', speed: 1.1 })
+		});
+		expect(res.status).toBe(200);
+		expect(seen.url).toBe('https://ai.example.test/v1/audio/speech');
+		expect(res.headers.get('content-type')).toBe('audio/wav');
+		expect(res.headers.get('x-yoal-audio-seconds')).toBe('1.25');
+		expect(new Uint8Array(await res.arrayBuffer())).toEqual(wav);
+	});
+
+	test('maps JSON tasks (embed, rerank, moderate URL) and rejects invalid tasks/auth', async () => {
+		expect(gatewayInvokeBody({ task: 'moderate', model: 'nsfw', url: 'https://a.test/i.png', threshold: 0.5 })).toEqual({
+			model: 'nsfw',
+			input: [{ type: 'image_url', image_url: { url: 'https://a.test/i.png' } }],
+			threshold: 0.5
+		});
+		expect(gatewayInvokeBody({ task: 'embed', model: 'bge', input: ['one', 'two'] })).toEqual({
+			model: 'bge',
+			input: ['one', 'two']
+		});
+		expect(
+			gatewayInvokeBody({ task: 'rerank', model: 'reranker', query: 'q', documents: ['a', 'b'], top_n: 1 })
+		).toEqual({
+			model: 'reranker',
+			query: 'q',
+			documents: ['a', 'b'],
+			top_n: 1
+		});
+
+		const { value } = deps();
+		expect((await handlePlaygroundInvoke(value, { principal: undefined, request: invokeJson({ task: 'embed', model: 'm', input: ['a'] }) })).status).toBe(401);
+		expect((await handlePlaygroundInvoke(value, { principal, request: invokeJson({ task: 'unknown', model: 'm' }) })).status).toBe(400);
 	});
 });

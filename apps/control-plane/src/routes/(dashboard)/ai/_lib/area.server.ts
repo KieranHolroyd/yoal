@@ -9,7 +9,17 @@ import {
 import { core } from '#lib/server/core.js';
 import { features } from '#lib/server/config.js';
 import { failStatus, toFormFailure } from '../../_lib/errors.js';
-import { findRoute, type AiCan, type RouteChoice, type RouteChoices } from './ai.js';
+import {
+	findRoute,
+	type AiCan,
+	type AiFlowInsights,
+	type AiFlowLogEntry,
+	type AiRouteStatus,
+	type RouteChoice,
+	type RouteChoices
+} from './ai.js';
+
+export type { AiFlowInsights, AiFlowLogEntry, AiRouteStatus };
 
 /** What the viewer may do anywhere in the AI area (docs/AI.md §11.7). */
 export function aiCan(principal: Principal): AiCan {
@@ -143,5 +153,143 @@ export function areaFacts(principal: Principal) {
 		enabled: features.AI,
 		gatewayBaseUrl: core.ai.gateway.gatewayBaseUrl(),
 		can
+	};
+}
+
+/**
+ * Snapshot of AI data flows for the Overview, Playground and Automation pages: batch job queues,
+ * upload-rule pipelines, live server readiness and recent gateway/server output logs.
+ */
+export async function loadAiFlowInsights(
+	principal: Principal,
+	options: { logLimit?: number } = {}
+): Promise<AiFlowInsights> {
+	const servers = safely(() => core.ai.listServers(principal), []);
+	const shared = safely(() => core.ai.gateway.listSharedModels(principal), []).filter(
+		(item) => item.enabledForOrg
+	);
+	const jobs = safely(() => core.ai.products.listJobs(principal, 100), []);
+	const rules = safely(() => core.ai.products.listUploadRules(principal), []);
+	const runs = safely(() => core.ai.products.listUploadRuns(principal, undefined, 50), []);
+
+	let queuedJobs = 0;
+	let runningJobs = 0;
+	let completedJobs = 0;
+	let failedJobs = 0;
+	let queuedItems = 0;
+	let completedItems = 0;
+	let failedItems = 0;
+	for (const job of jobs) {
+		if (job.status === 'queued') queuedJobs += 1;
+		else if (job.status === 'running') runningJobs += 1;
+		else if (job.status === 'completed') completedJobs += 1;
+		else if (job.status === 'failed') failedJobs += 1;
+		if (job.status === 'queued' || job.status === 'running') {
+			queuedItems += Math.max(0, job.totalItems - job.completedItems - job.failedItems);
+		}
+		completedItems += job.completedItems;
+		failedItems += job.failedItems;
+	}
+
+	let queuedRuns = 0;
+	let approvedRuns = 0;
+	let flaggedRuns = 0;
+	let failedRuns = 0;
+	for (const run of runs) {
+		if (run.status === 'queued') queuedRuns += 1;
+		else if (run.status === 'failed') failedRuns += 1;
+		else if (run.flagged) flaggedRuns += 1;
+		else approvedRuns += 1;
+	}
+
+	const routes: AiRouteStatus[] = [
+		...servers.map((server) => ({
+			route: server.name,
+			status: server.status,
+			engine: server.engine,
+			tasks: server.tasks,
+			scope: 'dedicated' as const
+		})),
+		...shared.map((item) => ({
+			route: item.routeName,
+			status: item.status,
+			engine: item.engine,
+			tasks: item.tasks,
+			scope: 'shared' as const
+		}))
+	];
+
+	let ready = 0;
+	let starting = 0;
+	let stopped = 0;
+	let failed = 0;
+	for (const item of routes) {
+		if (item.status === 'ready') ready += 1;
+		else if (item.status === 'stopped') stopped += 1;
+		else if (item.status === 'failed') failed += 1;
+		else starting += 1;
+	}
+
+	const canReadLogs = hasPermission(principal, 'logs:read');
+	let recentLogs: AiFlowLogEntry[] = [];
+	if (canReadLogs) {
+		try {
+			const aiScopes = core.logExplorer
+				.readableScopes(principal)
+				.filter((scope) => scope.kind === 'ai' && !scope.deleted)
+				.map((scope) => ({ kind: scope.kind, id: scope.id }));
+			if (aiScopes.length > 0) {
+				const now = Date.now();
+				const found = await core.logExplorer.search(principal, {
+					scopes: aiScopes,
+					from: now - 7 * 86_400_000,
+					to: now,
+					limit: options.logLimit ?? 25,
+					order: 'desc'
+				});
+				recentLogs = found.records.map((rec) => ({
+					id: rec.id,
+					ts: rec.ts,
+					severity: rec.severity,
+					scopeName: rec.scopeName ?? (rec.scope.id === principal.orgId ? 'ai:gateway' : rec.scope.id),
+					source: rec.source,
+					body: rec.body,
+					model: rec.attributes['ai.route'] ?? rec.attributes['ai.model'] ?? null,
+					status: rec.attributes['http.status'] ?? null,
+					durationMs: rec.attributes['duration_ms'] ?? null,
+					errorCode: rec.attributes['error.code'] ?? null
+				}));
+			}
+		} catch {
+			recentLogs = [];
+		}
+	}
+
+	return {
+		queues: {
+			queuedJobs,
+			runningJobs,
+			completedJobs,
+			failedJobs,
+			queuedItems,
+			completedItems,
+			failedItems,
+			activeRules: rules.filter((rule) => rule.enabled).length,
+			totalRules: rules.length,
+			queuedRuns,
+			approvedRuns,
+			flaggedRuns,
+			failedRuns
+		},
+		servers: {
+			ready,
+			starting,
+			stopped,
+			failed,
+			total: routes.length,
+			routes
+		},
+		recentLogs,
+		canReadLogs
 	};
 }
