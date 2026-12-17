@@ -411,7 +411,7 @@ export class OperationService {
 				if (contiguous.length < page.length) break;
 			}
 			if (isTerminalOperation(row.status) || (options.untilPlanned !== false && row.status === 'planned')) {
-				yield { type: 'done', operation };
+				yield { type: 'done', operation: this.view(row) };
 				return;
 			}
 			await sleep(POLL_MS, options.signal);
