@@ -136,6 +136,25 @@ describe('consumer discovery', () => {
 });
 
 describe('the promotion reader', () => {
+	test('a steady-state primary report skips the lease read', async () => {
+		(core.ctx as { arbiter: unknown }).arbiter = new MemoryConditionalStore();
+		const original = ObjectStoreDatabaseLeaseStore.prototype.read;
+		let reads = 0;
+		ObjectStoreDatabaseLeaseStore.prototype.read = function (this: ObjectStoreDatabaseLeaseStore, databaseId: string) {
+			reads += 1;
+			return original.call(this, databaseId);
+		};
+		try {
+			opened.sqlite.run('UPDATE databases SET primary_generation = 4, node_id = ? WHERE id = ?', [primary.nodeId, database.id]);
+			report(primary.nodeId, 'primary', 4);
+			expect(await core.databaseMembers.reconcilePromotions()).toBe(0);
+			expect(reads).toBe(0);
+			expect(row()).toMatchObject({ generation: 4, nodeId: primary.nodeId });
+		} finally {
+			ObjectStoreDatabaseLeaseStore.prototype.read = original;
+		}
+	});
+
 	test('never lowers a generation', async () => {
 		const a = addNode();
 		addReplica(a, 5433);
