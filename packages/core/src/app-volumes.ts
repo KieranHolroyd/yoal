@@ -1,4 +1,4 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import {
 	appVolumeAttachments,
 	appVolumes,
@@ -33,6 +33,7 @@ import { ConflictError, CoreError, NotFoundError, ValidationError } from './erro
 import { newId, parseJson } from './util.ts';
 import type { ProjectRow } from './projects.ts';
 import type { DiskRow } from './disks.ts';
+import type { BackupTargetChoiceView } from '@yoal/contracts';
 
 export type AppVolumeRow = typeof appVolumes.$inferSelect;
 export type AppVolumeAttachmentRow = typeof appVolumeAttachments.$inferSelect;
@@ -128,13 +129,23 @@ export class AppVolumeService {
 		this.ctx.iam.require(principal, 'project:read', { type: 'project', id: project.id });
 		const filters = [eq(appVolumes.orgId, principal.orgId), eq(appVolumes.projectId, project.id)];
 		if (!options.includeDeleted) filters.push(isNull(appVolumes.deletedAt));
-		return this.ctx.db
+		const rows = this.ctx.db
 			.select()
 			.from(appVolumes)
 			.where(and(...filters))
 			.all()
-			.sort((a, b) => a.name.localeCompare(b.name))
-			.map((row) => this.toView(row, project));
+			.sort((a, b) => a.name.localeCompare(b.name));
+		if (rows.length === 0) return [];
+		// One attachments query and one backup choice resolver for the whole list, not per volume.
+		const attachments = this.#attachmentsFor(rows.map((row) => row.id));
+		const backupChoice = this.ctx.backupTargets.choiceResolver(
+			principal.orgId,
+			'app-volumes',
+			rows.map((row) => row.backupTargetId),
+		);
+		return rows.map((row) =>
+			this.toView(row, project, { attachments: attachments.get(row.id) ?? [], backupTarget: backupChoice(row.backupTargetId) }),
+		);
 	}
 
 	get(
@@ -609,13 +620,41 @@ export class AppVolumeService {
 
 	// ---------------------------------------------------------------- internals
 
-	private toView(row: AppVolumeRow, project: ProjectRow): AppVolumeView {
-		const attachments = this.ctx.db
-			.select()
-			.from(appVolumeAttachments)
-			.where(eq(appVolumeAttachments.volumeId, row.id))
-			.all()
-			.sort((a, b) => a.createdAt - b.createdAt);
+	/** Attachments for many volumes in chunked IN queries, each group ordered as `toView` expects. */
+	#attachmentsFor(volumeIds: readonly string[]): Map<string, AppVolumeAttachmentRow[]> {
+		const grouped = new Map<string, AppVolumeAttachmentRow[]>();
+		for (let i = 0; i < volumeIds.length; i += 400) {
+			for (const row of this.ctx.db
+				.select()
+				.from(appVolumeAttachments)
+				.where(inArray(appVolumeAttachments.volumeId, volumeIds.slice(i, i + 400)))
+				.all()) {
+				const group = grouped.get(row.volumeId);
+				if (group) group.push(row);
+				else grouped.set(row.volumeId, [row]);
+			}
+		}
+		for (const group of grouped.values()) group.sort((a, b) => a.createdAt - b.createdAt);
+		return grouped;
+	}
+
+	/**
+	 * `prefetched` carries the attachments and backup choice a batch caller already resolved; a
+	 * single-volume read leaves it out and loads both here.
+	 */
+	private toView(
+		row: AppVolumeRow,
+		project: ProjectRow,
+		prefetched?: { attachments: AppVolumeAttachmentRow[]; backupTarget: BackupTargetChoiceView },
+	): AppVolumeView {
+		const attachments =
+			prefetched?.attachments ??
+			this.ctx.db
+				.select()
+				.from(appVolumeAttachments)
+				.where(eq(appVolumeAttachments.volumeId, row.id))
+				.all()
+				.sort((a, b) => a.createdAt - b.createdAt);
 		const disk = this.ctx.disks.byId(row.diskId);
 		let status = row.status as AppVolumeStatus;
 		let message = row.message;
@@ -651,7 +690,7 @@ export class AppVolumeService {
 			writer: writer ? { workloadId: writer.workloadId, environment: writer.environment } : null,
 			attachments: attachments.map((item) => this.attachmentView(item, row)),
 			snapshots: this.snapshots(row.id),
-			backupTarget: this.ctx.backupTargets.choiceFor(row.orgId, 'app-volumes', row.backupTargetId),
+			backupTarget: prefetched?.backupTarget ?? this.ctx.backupTargets.choiceFor(row.orgId, 'app-volumes', row.backupTargetId),
 			backupTargetIsOwn: row.backupTargetId !== null,
 			createdAt: new Date(row.createdAt).toISOString(),
 			updatedAt: new Date(row.updatedAt).toISOString(),
