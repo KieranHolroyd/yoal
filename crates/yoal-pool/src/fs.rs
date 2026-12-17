@@ -34,6 +34,11 @@ const EARLY_SHIP_BYTES: u64 = 8 << 20;
 thread_local! {
     /// The highest sequence number the current handler logged (see `PoolFs::settle`).
     static PENDING: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    /// Per-thread read buffers, reused across reads. Only the bytes a read returns are ever
+    /// handed back, so a reused buffer needs no zeroing. Each grows to the largest read seen.
+    static READ_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    static READ_BUF_DIRECT: std::cell::RefCell<Option<AlignedBuf>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// A directory snapshot entry: (inode, kind, name).
@@ -989,25 +994,39 @@ impl Filesystem for PoolFs {
             };
             (h.file.clone(), h.direct)
         };
+        let need = size as usize;
         if direct {
             // One aligned pread; the kernel already split the request into aligned chunks.
-            let mut buf = AlignedBuf::zeroed(size as usize);
-            return match file.read_at(&mut buf.as_mut()[..size as usize], offset) {
-                Ok(n) => reply.data(&buf.as_slice()[..n]),
-                Err(e) => reply.error(errno(e)),
-            };
+            READ_BUF_DIRECT.with(|cell| {
+                let mut slot = cell.borrow_mut();
+                if slot.as_ref().is_none_or(|b| b.as_slice().len() < need) {
+                    *slot = Some(AlignedBuf::zeroed(need));
+                }
+                let buf = slot.as_mut().expect("buffer set above");
+                match file.read_at(&mut buf.as_mut()[..need], offset) {
+                    Ok(n) => reply.data(&buf.as_slice()[..n]),
+                    Err(e) => reply.error(errno(e)),
+                }
+            });
+            return;
         }
-        let mut buf = vec![0u8; size as usize];
-        let mut got = 0;
-        while got < buf.len() {
-            match file.read_at(&mut buf[got..], offset + got as u64) {
-                Ok(0) => break,
-                Ok(n) => got += n,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) => return reply.error(errno(e)),
+        READ_BUF.with(|cell| {
+            let mut scratch = cell.borrow_mut();
+            if scratch.len() < need {
+                scratch.resize(need, 0);
             }
-        }
-        reply.data(&buf[..got]);
+            let buf = &mut scratch[..need];
+            let mut got = 0;
+            while got < buf.len() {
+                match file.read_at(&mut buf[got..], offset + got as u64) {
+                    Ok(0) => break,
+                    Ok(n) => got += n,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => return reply.error(errno(e)),
+                }
+            }
+            reply.data(&buf[..got]);
+        });
     }
 
     fn write(
