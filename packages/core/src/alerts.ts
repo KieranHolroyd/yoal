@@ -515,20 +515,28 @@ export class AlertService {
 	}
 
 	#names(orgId: string): OrgNames {
+		return this.#readNames(orgId).names;
+	}
+
+	/** Lookup names for an org; `complete` is false when any list failed and came back empty. */
+	#readNames(orgId: string): { names: OrgNames; complete: boolean } {
 		const principal = this.#orgPrincipal(orgId);
+		let complete = true;
 		const attempt = <T extends { id: string; name: string }>(read: () => T[]): Map<string, string> => {
 			try {
 				return new Map(read().map((item) => [item.id, item.name]));
 			} catch {
+				complete = false;
 				return new Map();
 			}
 		};
-		return {
+		const names = {
 			project: attempt(() => this.ctx.projects.list(principal)),
 			database: attempt(() => this.ctx.databases.list(principal)),
 			storage: attempt(() => this.ctx.storage.list(principal)),
 			broker: attempt(() => this.ctx.brokers.list(principal)),
 		};
+		return { names, complete };
 	}
 
 	#labelNames(labels: Record<string, string>, names: OrgNames): Record<string, string> {
@@ -1411,8 +1419,10 @@ export class AlertService {
 	#namesForPass(orgId: string): OrgNames {
 		const cached = this.#passNames?.get(orgId);
 		if (cached) return cached;
-		const names = this.#names(orgId);
-		this.#passNames?.set(orgId, names);
+		// A failed list is not cached: one bad read must not make every rule of the org in this pass
+		// treat its series as gone.
+		const { names, complete } = this.#readNames(orgId);
+		if (complete) this.#passNames?.set(orgId, names);
 		return names;
 	}
 
