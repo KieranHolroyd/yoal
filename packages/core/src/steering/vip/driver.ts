@@ -192,13 +192,18 @@ export class VipDriver implements SteeringDriver {
 		const byId = new Map(nodes.map((node) => [node.id, node]));
 		// The helper is the authority on what is running: a control-plane restart, a reboot or a
 		// driver re-selection must not leave a demoted node advertising the address.
+		// One helper round trip per node, in parallel; results are read back in node order.
+		const probes = await Promise.all(
+			nodes.map((node) =>
+				this.#options.control.status(node.id).then(
+					(status) => ({ id: node.id, status }),
+					() => null, // a node without a reachable helper is simply not known to be running
+				),
+			),
+		);
 		const running = new Set<string>();
-		for (const node of nodes) {
-			try {
-				if ((await this.#options.control.status(node.id)).running) running.add(node.id);
-			} catch {
-				/* a node without a reachable helper is simply not known to be running */
-			}
+		for (const probe of probes) {
+			if (probe?.status.running) running.add(probe.id);
 		}
 		const eligible = nodes
 			.filter((node) => node.capable && isHealthy(node, now) && !isDraining(node) && this.#address(node) !== null)
@@ -300,14 +305,22 @@ export class VipDriver implements SteeringDriver {
 		const serving = this.#serving ?? healthy;
 		const statuses: Record<string, VipControlStatus | { error: string }> = {};
 		let holder: string | null = null;
-		for (const node of nodes) {
-			try {
-				const status = await this.#options.control.status(node.id);
-				statuses[node.id] = status;
-				if (!holder && (status.addressPresent || (status.running && node.id === this.#master))) holder = node.id;
-			} catch (error) {
-				statuses[node.id] = { error: message(error) };
+		// Parallel helper round trips; the holder is still the first node in order that qualifies.
+		const probes = await Promise.all(
+			nodes.map((node) =>
+				this.#options.control.status(node.id).then(
+					(status) => ({ node, status }) as const,
+					(error: unknown) => ({ node, error }) as const,
+				),
+			),
+		);
+		for (const probe of probes) {
+			if ('error' in probe) {
+				statuses[probe.node.id] = { error: message(probe.error) };
+				continue;
 			}
+			statuses[probe.node.id] = probe.status;
+			if (!holder && (probe.status.addressPresent || (probe.status.running && probe.node.id === this.#master))) holder = probe.node.id;
 		}
 		return {
 			kind: this.kind,
