@@ -1641,10 +1641,20 @@ export class GovernanceService {
 	}
 
 	#expireStale(orgId: string): void {
+		const cutoff = this.ctx.now() - REQUEST_TTL_MS;
+		// Read first: the UPDATE takes the write lock even when nothing matches, and most reads have
+		// nothing stale. The indexed check (org, status, created_at) is the same predicate.
+		const stale = this.#sqlite
+			.query(
+				`SELECT 1 FROM access_requests
+       WHERE org_id = ? AND status = 'pending' AND created_at <= ? LIMIT 1`
+			)
+			.get(orgId, cutoff);
+		if (!stale) return;
 		this.#sqlite.run(
 			`UPDATE access_requests SET status = 'expired'
        WHERE org_id = ? AND status = 'pending' AND created_at <= ?`,
-			[orgId, this.ctx.now() - REQUEST_TTL_MS]
+			[orgId, cutoff]
 		);
 	}
 

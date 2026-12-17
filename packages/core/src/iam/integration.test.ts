@@ -393,6 +393,31 @@ describe('just-in-time access', () => {
 	});
 });
 
+describe('access request expiry on read', () => {
+	test('a pending request past 24 hours reads as expired, and a fresh one stays pending', () => {
+		const org = 'org_expiry';
+		const requester = principal({ userId: 'user_expiry', orgId: org, role: 'viewer' });
+		const scope = { type: 'project' as const, id: 'prj_alpha' };
+		const old = core.ctx.governance.request(requester, {
+			roleId: 'deployer',
+			scope,
+			durationSeconds: 3600,
+			reason: 'Old',
+		});
+		now += 25 * 60 * 60 * 1000;
+		const fresh = core.ctx.governance.request(requester, {
+			roleId: 'viewer',
+			scope,
+			durationSeconds: 3600,
+			reason: 'Fresh',
+		});
+		const listed = core.ctx.governance.list(requester, {});
+		const statusOf = (id: string) => listed.find((request) => request.id === id)?.status;
+		expect(statusOf(old.id)).toBe('expired');
+		expect(statusOf(fresh.id)).toBe('pending');
+	});
+});
+
 describe('guardrail template', () => {
 	test('a robots template denies a secret permission to a service account while the owner keeps it', () => {
 		const org = 'org_guardrail';
