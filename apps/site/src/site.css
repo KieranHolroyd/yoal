@@ -992,6 +992,7 @@ h3 {
 .step {
 	display: flex;
 	gap: 1.25rem;
+	min-width: 0; /* a grid item: let the install command scroll instead of widening the page */
 	padding: 1.5rem;
 	border: 1px solid var(--line);
 	border-radius: var(--radius);

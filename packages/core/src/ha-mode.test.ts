@@ -129,6 +129,57 @@ describe('HA mode switch', () => {
 	});
 });
 
+describe('turning HA mode off', () => {
+	test('a plane left on is named by its plane, not as a single profile', () => {
+		const { core } = install({}, { ha: { profile: 'single', planes: { workloads: 'single', agent: 'ha', controlPlane: 'single' } } });
+		const [hold] = core.ctx.cluster.haMode().holds;
+		expect(hold?.id).toBe('profile');
+		expect(hold?.title).toBe('An HA plane is on (agent ha)');
+	});
+
+	test('it resets planes, steering and failover, and hands back the flags still on', async () => {
+		const { core, sqlite } = install(
+			{ INGRESS_SET: true, AGENT_DATAPLANE: true },
+			{
+				ha: { profile: 'single', planes: { workloads: 'single', agent: 'ha', controlPlane: 'single' } },
+				steering: { driver: 'dns-failover' },
+				failover: { enabled: true },
+			},
+		);
+		const off = await core.ctx.cluster.turnHaModeOff(admin);
+		expect(off.flags).toEqual(['INGRESS_SET', 'AGENT_DATAPLANE']);
+		expect(off.left).toEqual([]);
+		expect(off.notes.length).toBe(1);
+		const config = core.ctx.cluster.get();
+		expect(config.ha.planes).toEqual({ workloads: 'single', agent: 'standard', controlPlane: 'single' });
+		expect(config.steering.driver).toBe('direct');
+		expect(config.failover.enabled).toBe(false);
+		expect(storedHa(sqlite).enabled).toBe(false);
+		// Only the yoal.env lines hold it on now; they go with the restart.
+		expect(core.ctx.cluster.haMode().holds.map((hold) => hold.id)).toEqual(['flag:INGRESS_SET', 'flag:AGENT_DATAPLANE']);
+	});
+
+	test('it disarms a database armed for automatic failover', async () => {
+		const { core, sqlite } = install();
+		const nodeId = core.nodes.join({ token: core.nodes.createJoinToken(admin, 'n1').token, name: 'n1' }).nodeId;
+		sqlite.run(
+			`INSERT INTO databases (id, org_id, name, version, node_id, host_port, memory_mb, owner_secret, monitor_secret, created_by, created_at, updated_at, failover_mode)
+			 VALUES ('db_1', 'org_1', 'orders', '17', ?, 15432, 512, 'x', 'x', 'user_1', ?, ?, 'auto')`,
+			[nodeId, NOW, NOW],
+		);
+		const off = await core.ctx.cluster.turnHaModeOff(admin);
+		expect(off.left).toEqual([]);
+		expect(sqlite.query<{ failover_mode: string }, []>("SELECT failover_mode FROM databases WHERE id = 'db_1'").get()?.failover_mode).toBe('manual');
+		expect(core.ctx.cluster.haModeEnabled()).toBe(false);
+	});
+
+	test('with no flags on, the mode is off at once', async () => {
+		const { core } = install({}, { ha: { profile: 'ha' } });
+		expect((await core.ctx.cluster.turnHaModeOff(admin)).flags).toEqual([]);
+		expect(core.ctx.cluster.haMode()).toEqual({ enabled: false, chosen: false, holds: [] });
+	});
+});
+
 describe('what HA mode hides', () => {
 	test('HA alert kinds are neither routed nor listed while it is off', () => {
 		const { core } = install();

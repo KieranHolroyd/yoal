@@ -13,6 +13,8 @@ export interface PageContext {
 	siteUrl: string | null;
 	/** Number of MCP tools, shown in the agents section. */
 	toolCount: number;
+	/** The MCP tool areas, read from the README's tool table. */
+	toolAreas: string[];
 }
 
 export function esc(text: string): string {
@@ -53,7 +55,14 @@ const ICON = {
 	lock: I('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'),
 	eye: I('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>'),
 	bell: I('<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4l2-2Z"/><path d="M10 21h4"/>'),
-	undo: I('<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>')
+	undo: I('<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>'),
+	branch: I('<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-11 7.5"/>'),
+	image: I('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v5M8 13h8M8 16h5"/>'),
+	clock: I('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+	spark: I('<path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><path d="m12 8 1.5 2.5L16 12l-2.5 1.5L12 16l-1.5-2.5L8 12l2.5-1.5L12 8Z"/>'),
+	wheel: I('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3v6.5M12 14.5V21M4.2 7.5l5.6 3.2M14.2 13.3l5.6 3.2M4.2 16.5l5.6-3.2M14.2 10.7l5.6-3.2"/>'),
+	logs: I('<path d="M5 6h14M5 10h14M5 14h9M5 18h6"/><circle cx="18" cy="17" r="2.5"/><path d="m20 19 1.5 1.5"/>'),
+	mesh: I('<circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M7 6h10M6 8l5 8.5M18 8l-5 8.5"/>')
 };
 
 function copyBlock(command: string, label: string): string {
@@ -79,7 +88,7 @@ function hero(ctx: PageContext): string {
 			</div>
 			<ul class="hero-facts">
 				<li>Bun, SQLite and Caddy</li>
-				<li>No Kubernetes</li>
+				<li>No Kubernetes required</li>
 				<li>Agent-native over MCP</li>
 			</ul>
 		</div>
@@ -148,7 +157,7 @@ function why(): string {
 		[
 			ICON.pulse,
 			'Operable',
-			'Prometheus metrics, traffic and error telemetry, alerts, Litestream backups with a monthly restore drill, and self-update with rollback from the dashboard.'
+			'Prometheus metrics, a Logs Explorer, error tracking, alerts and a notification inbox, Litestream backups with a monthly restore drill, and self-update with rollback from the dashboard.'
 		]
 	];
 	return `<section class="section" id="why">
@@ -189,6 +198,7 @@ function releases(): string {
 				<li>${ICON.check}<span>Precompressed <code>br</code> and <code>gzip</code>, SPA mode, custom 404s</span></li>
 				<li>${ICON.check}<span>Public, password or platform-login access, plus share links you can revoke instantly</span></li>
 				<li>${ICON.check}<span>Wildcard TLS via DNS-01, so new subdomains need no DNS changes or new certs</span></li>
+				<li>${ICON.check}<span>Builds from GitHub, GitLab, Gitea or Forgejo, with a preview for every pull request</span></li>
 			</ul>
 		</div>
 		<div class="releases" aria-label="Example deployment list">
@@ -212,25 +222,6 @@ ${rows
 }
 
 function agents(ctx: PageContext): string {
-	const areas = [
-		'Projects',
-		'Deploy',
-		'Releases',
-		'Environments',
-		'Functions',
-		'Volumes',
-		'Databases',
-		'Backups',
-		'Queues',
-		'Event rules',
-		'Storage',
-		'Access',
-		'Logs',
-		'Dashboards',
-		'Alerts',
-		'Email',
-		'Platform'
-	];
 	return `<section class="section dark" id="agents">
 	<div class="wrap split reverse">
 		<div>
@@ -247,8 +238,12 @@ function agents(ctx: PageContext): string {
 		<div class="agent-card">
 			<p class="card-label">Connect Claude Code</p>
 			${copyBlock('claude mcp add --transport http yoal https://control.example.com/mcp', 'MCP command')}
-			<p class="card-label">What it can reach</p>
-			<ul class="chips">${areas.map((area) => `<li>${area}</li>`).join('')}</ul>
+${
+	ctx.toolAreas.length
+		? `			<p class="card-label">What it can reach</p>
+			<ul class="chips">${ctx.toolAreas.map((area) => `<li>${esc(area)}</li>`).join('')}</ul>`
+		: ''
+}
 			<p class="card-note">Prefer to stay in the browser? The optional in-dashboard assistant uses the same tools with any OpenAI-compatible model, and holds destructive actions for your click.</p>
 		</div>
 	</div>
@@ -259,12 +254,16 @@ function platform(): string {
 	const items: [string, string, string, string?][] = [
 		[ICON.globe, 'Static sites', 'Preview URLs, promote and rollback, access control and share links.'],
 		[ICON.bolt, 'Functions', 'Workers-compatible functions on pinned workerd, with cron triggers. No Wrangler needed.'],
-		[ICON.box, 'Apps and containers', 'Sandboxed systemd process apps, Podman containers, git builds and custom domains.', 'Preview'],
-		[ICON.db, 'Databases', 'Postgres 16 to 18, MySQL, MariaDB, MongoDB, Valkey, Redis and ClickHouse, with backups and a built-in studio.'],
-		[ICON.bucket, 'Object storage', 'S3-compatible buckets with scoped credentials, usage charts and soft delete.'],
-		[ICON.queue, 'Queues', 'Managed NATS JetStream with peek, send, redrive and event rules.'],
+		[ICON.box, 'Apps and containers', 'Sandboxed process apps, Podman containers and Compose stacks, with volumes, replicas and a container console.', 'Preview'],
+		[ICON.branch, 'Git and pipelines', 'Build from GitHub, GitLab, Gitea or Forgejo, preview every pull request, and run workflows in GitHub Actions syntax.'],
+		[ICON.image, 'Container registry', 'A built-in image registry with deploy on push, OIDC trusts, mirrors and signatures.'],
+		[ICON.db, 'Databases', 'Postgres 16 to 18, MySQL, MariaDB, MongoDB, Valkey, Redis and ClickHouse, with backups, point-in-time recovery for Postgres and a built-in studio.'],
+		[ICON.bucket, 'Object storage', 'S3-compatible buckets with scoped credentials, an object browser, usage charts and soft delete.'],
+		[ICON.queue, 'Queues and cron', 'Managed NATS JetStream with redrive and event rules, plus cron schedules and jobs that call your URLs, functions, apps and databases.'],
 		[ICON.mail, 'Email', 'Outbound mail from your verified domains through Yoal’s own MTA, with DKIM.'],
-		[ICON.eye, 'Errors and telemetry', 'Sentry-compatible error tracking, traffic, logs and custom dashboards.']
+		[ICON.spark, 'AI gateway', 'One OpenAI-compatible endpoint for CPU model servers and external providers, with scoped keys, budgets and usage.'],
+		[ICON.wheel, 'Kubernetes', 'Managed k3s clusters on your own nodes, for workloads that need the Kubernetes API.', 'Preview'],
+		[ICON.eye, 'Logs and errors', 'One Logs Explorer for every source, OTLP ingest, Sentry-compatible error tracking and custom dashboards.']
 	];
 	return `<section class="section" id="platform">
 	<div class="wrap">
@@ -290,10 +289,12 @@ ${items
 
 function operate(): string {
 	const items: [string, string, string][] = [
-		[ICON.bell, 'Alerts that reach you', 'Offline nodes, disk, certificates, backups and 5xx spikes after a promote, sent by email, webhook, Discord, Slack, Telegram, ntfy, SMS or Web Push.'],
-		[ICON.undo, 'Recovery you have rehearsed', 'Litestream backups to R2, a scripted restore, a monthly restore drill and an encrypted recovery kit.'],
+		[ICON.bell, 'Alerts that reach you', 'Offline nodes, disk, certificates, backups and 5xx spikes after a promote, sent by email, webhook, Discord, Slack, Telegram, ntfy, SMS or Web Push, and kept in the dashboard’s inbox.'],
+		[ICON.logs, 'Logs you can question', 'Apps, builds, jobs, databases and edge requests in one place, with live tail, patterns, and Compare and Why? for a sudden spike.'],
+		[ICON.undo, 'Recovery you have rehearsed', 'Litestream backups of the platform, scheduled database backups to the target you choose, a monthly restore drill and an encrypted recovery kit.'],
 		[ICON.layers, 'Updates that roll back', 'Signed releases, stable and canary channels, and an atomic release switch that rolls itself back if a health check fails.'],
-		[ICON.split, 'More than one machine', 'Node agents reconcile desired state over WireGuard. If a worker goes down, its sites answer with a branded 503 and Retry-After.']
+		[ICON.split, 'More than one machine', 'Node agents reconcile desired state over WireGuard, with private networks per organisation and a drain that moves work off a node. A downed worker’s sites answer with a branded 503.'],
+		[ICON.mesh, 'High availability, when you want it', 'An opt-in control-plane standby, database replicas and failover drills, behind one switch and hidden on single-server installs. Failover is manual by default.']
 	];
 	return `<section class="section alt" id="operate">
 	<div class="wrap">
@@ -327,15 +328,15 @@ function install(ctx: PageContext): string {
 				<span class="step-n">1</span>
 				<div class="step-body">
 					<h3>Install the platform</h3>
-					<p>On Debian or Ubuntu with Caddy installed. The installer checks the host, lays out users and secrets, and rolls back if anything fails. Add <code>--dry-run</code> to see the plan first.</p>
+					<p>On a Debian or Ubuntu server, as root. The installer brings Caddy and Podman itself, lays out users and secrets, and rolls back if anything fails. Add <code>--check</code> to inspect the server first, or <code>--dry-run</code> to see the plan.</p>
 					${copyBlock(`curl -fsSL https://raw.githubusercontent.com/KieranHolroyd/yoal/main/install.sh | sudo sh`, 'install command')}
 				</div>
 			</li>
 			<li class="step">
 				<span class="step-n">2</span>
 				<div class="step-body">
-					<h3>Log in from your machine</h3>
-					<p>Approve the CLI in your browser. For CI, use an API key instead.</p>
+					<h3>Create your account and log in</h3>
+					<p>Open the setup link the installer prints to create the owner account, then approve the CLI in your browser. For CI, use an API key instead.</p>
 					${copyBlock(`npm install -g @yoal/cli && yoal login --url https://control.example.com`, 'login command')}
 				</div>
 			</li>
@@ -348,7 +349,7 @@ function install(ctx: PageContext): string {
 				</div>
 			</li>
 		</ol>
-		<p class="install-foot">Want every build as it lands? Install from the canary channel with <code>sh -s -- --canary</code>. The full runbook is in the <a href="${esc(ctx.docsUrl)}">docs</a>.</p>
+		<p class="install-foot">Want every build as it lands? Install from the canary channel with <code>sh -s -- --canary</code>. No terminal to hand? The dashboard’s cloud shell has the CLI signed in already. The full runbook is in the <a href="${esc(ctx.docsUrl)}">docs</a>.</p>
 	</div>
 </section>`;
 }

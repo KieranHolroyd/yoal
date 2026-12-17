@@ -64,10 +64,9 @@
 - **One brain, five surfaces.** The dashboard, optional in-dashboard assistant, REST API, MCP
   server and `yoal` CLI all call the same service layer, so no surface can do more than another
   and every action is audited the same way.
-- **Operable.** Prometheus metrics, traffic and error telemetry, alerts (email, webhook, chat, SMS
-  and push),
-  Litestream backups to R2, a monthly restore drill, a recovery kit, and self-update with rollback
-  from the dashboard.
+- **Operable.** Prometheus metrics, a Logs Explorer, traffic and error telemetry, alerts (email,
+  webhook, chat, SMS and push) and a notification inbox, Litestream backups to R2, a monthly
+  restore drill, a recovery kit, and self-update with rollback from the dashboard.
 
 ## What works today
 
@@ -81,9 +80,16 @@
 | **Recover** | Litestream → R2, scripted restore, monthly drill, age-encrypted recovery kit, atomic release switch with automatic rollback |
 | **Managed services** | Postgres 16–18 databases (MySQL, MariaDB, MongoDB, Valkey, Redis and ClickHouse too, with lifecycle, credential rotation and the studio) and RustFS S3-compatible object storage as tier-3 containers: attachments with scoped credentials, Railway-style env suggestions from `.env`/code, one-click linking, usage charts, soft delete and restore, human-only credential reveal, scheduled/verified backups and restore-to-new, PgBouncer pooling, an extension allowlist with slow queries, a native database studio with a data grid and query editor for every engine (read-only by default, write mode with `database:update`), and staged credential rotation ([DATABASES.md](./docs/DATABASES.md), [OBJECT-STORAGE.md](./docs/OBJECT-STORAGE.md)) |
 | **Functions** | Workers-compatible functions on a pinned workerd runtime, bundled by Yoal (no Wrangler needed), with cron triggers and `yoal wrangler dev` for local runs ([FUNCTIONS.md](./docs/FUNCTIONS.md)) |
+| **Git & pipelines** | Deploy from GitHub (via Yoal's GitHub App), GitLab, Gitea or Forgejo; a preview for every pull request; workflows in GitHub Actions syntax on builder nodes; a built-in container registry with deploy on push, OIDC trusts, mirrors and signatures ([PIPELINES.md](./docs/PIPELINES.md), [REGISTRY.md](./docs/REGISTRY.md), [FORGES.md](./docs/FORGES.md)) |
+| **Cron & jobs** | Cron schedules that call URLs, database functions, queues, functions, apps and jobs; scheduled one-off and recurring jobs with concurrency and timeout limits ([CRON.md](./docs/CRON.md)) |
+| **Logs** | A Logs Explorer over app output, builds, jobs, pipelines, databases, storage, brokers, clusters and edge requests: one query language, live tail, patterns, Compare and Why?, OTLP/HTTP ingest and drains ([LOGS.md](./docs/LOGS.md)) |
+| **AI** | One OpenAI-compatible gateway for CPU model servers (embeddings, OCR, moderation, speech, chat) and external providers, with scoped keys, budgets, aliases and usage ([AI.md](./docs/AI.md)) |
 | **Queues & email** | Managed NATS JetStream brokers with queues, peek/send/redrive/purge and event rules ([BROKERS.md](./docs/BROKERS.md)); outbound email from verified domains through Yoal's own MTA, with DKIM, suppressions and activity ([EMAIL.md](./docs/EMAIL.md)) |
 | **Assistant** | Optional in-dashboard chat over the same MCP tools, one agent with every tool, click-to-confirm destructive actions, and a guided tour that navigates and spotlights elements ([ASSISTANT.md](./docs/ASSISTANT.md)) |
-| **v2 preview** | Sandboxed systemd process apps, Podman Quadlet containers, git builds on a builder node, custom domains with TXT verification, named environments, per-node workload budgets |
+| **Cloud shell** | A browser terminal per person with the `yoal` CLI signed in and a persistent home disk ([CLOUD-SHELL.md](./docs/CLOUD-SHELL.md)) |
+| **v2 preview** | Sandboxed systemd process apps, Podman Quadlet containers, Compose stacks, git builds on a builder node, custom domains with TXT verification, named environments, per-node workload budgets |
+| **Kubernetes preview** | Managed k3s tenant clusters on nodes with the optional component, with routes, backups and pod logs ([KUBERNETES.md](./docs/KUBERNETES.md)) |
+| **HA (opt-in)** | Behind one switch and hidden on single-server installs: a warm control-plane standby, Postgres replicas with failover, shared certificates, node drain and failover drills. Failover is manual by default ([CLUSTERING.md](./docs/CLUSTERING.md)) |
 
 ## Quick start
 
@@ -373,8 +379,8 @@ The full checklist is in [`docs/ROADMAP.md`](docs/ROADMAP.md). The headlines:
 - **v2:** process apps and containers in installer and release builds, env and secrets UI, git
   builds with GitHub webhooks, custom domains with Cloudflare auto-records, pluggable object
   stores (Garage, MinIO, replication).
-- **Clustering & HA:** hardware-aware placement, zones and roles, a private overlay, shared
-  drives, multi-ingress, a control-plane standby and database replicas
+- **Clustering & HA:** the opt-in standby, replicas and drills are in; next are verified
+  automatic failover, hardware-aware placement, zones, shared drives and multi-ingress by default
   ([`docs/CLUSTERING.md`](docs/CLUSTERING.md)).
 - **Later:** custom roles UI, templates and scaffolding for agents.
 

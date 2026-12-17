@@ -23,7 +23,7 @@
 	let { data, form }: PageProps = $props();
 	// svelte-ignore state_referenced_locally -- the page intentionally seeds the editor once
 	let text = $state(JSON.stringify(data.config, null, 2));
-	const result = $derived(form as { success?: string; message?: string; section?: string } | null);
+	const result = $derived(form as { success?: string; message?: string; section?: string; notes?: string[] } | null);
 	// Open after a JSON save, so its result (or its validation error) is on screen.
 	let rawOpen = $state(false);
 	$effect(() => {
@@ -94,7 +94,7 @@
 	<Panel
 		title="High availability mode"
 		icon={ShieldCheckIcon}
-		description="Off, this install runs as a single host: no High availability page, no HA checks in the fleet doctor, and no failover or HA alerts. On, every HA feature is back, as it was left."
+		description="Off, this install runs as a single host: no High availability page, no HA checks in the fleet doctor, and no failover or HA alerts. Turning it off also turns off whatever runs HA here. HA records are kept."
 	>
 		{#if data.haRedirected && !data.haMode.enabled}
 			<p class="mb-3 rounded-md border bg-muted/30 px-3 py-2 text-sm">
@@ -103,15 +103,18 @@
 		{/if}
 		<Field.Field orientation="horizontal" class="gap-2">
 			<input type="hidden" name="enabled" value={haOn ? 'true' : ''} />
-			<Switch id="ha-mode" bind:checked={haOn} disabled={haPending || (haHeld && haOn)} />
+			<Switch id="ha-mode" bind:checked={haOn} disabled={haPending} />
 			<Field.Content>
 				<Field.Label for="ha-mode" class="flex flex-wrap items-center gap-2 font-normal">
 					HA mode
 					<Badge variant={data.haMode.enabled ? 'success' : 'neutral'}>{data.haMode.enabled ? 'On' : 'Off'}</Badge>
 				</Field.Label>
 				<Field.Description>
-					{#if haHeld}
-						High availability is in use here, so HA mode stays on until each of these is turned off:
+					{#if haHeld && !haOn}
+						Saving turns each of these off, then restarts the control plane if a yoal.env switch is
+						among them:
+					{:else if haHeld}
+						High availability is in use here. Turning HA mode off turns each of these off:
 					{:else if data.haMode.enabled}
 						{data.failover.enabled
 							? `Failover is on: copies on a machine silent for ${data.failover.policy.replicaGraceSeconds}s move to another one.`
@@ -133,6 +136,11 @@
 		</Field.Field>
 		{#if result?.section === 'ha' && result.message}<p class="mt-3 text-sm text-destructive">{result.message}</p>{/if}
 		{#if result?.section === 'ha' && result.success}<p class="mt-3 text-sm text-success">{result.success}</p>{/if}
+		{#if result?.section === 'ha' && result.notes?.length}
+			<ul class="mt-2 list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+				{#each result.notes as note (note)}<li>{note}</li>{/each}
+			</ul>
+		{/if}
 		{#snippet footer()}
 			<div class="flex justify-end gap-2">
 				{#if data.haMode.enabled}

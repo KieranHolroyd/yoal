@@ -32,17 +32,28 @@ function write(path: string, data: string | Uint8Array) {
 	writeFileSync(path, data);
 }
 
-/** The MCP tool count, read from the README's tool table so the page can't drift from it. */
-export function countTools(readme: string): number {
+/** The rows of the README's MCP tool table (`| Area | Tools |`), without the header. */
+function toolRows(readme: string): string[] {
 	const start = readme.indexOf('## For agents');
 	const end = readme.indexOf('### In-dashboard', start);
-	if (start === -1 || end === -1) return 0;
-	const rows = readme
+	if (start === -1 || end === -1) return [];
+	return readme
 		.slice(start, end)
 		.split('\n')
 		.filter((line) => line.startsWith('| ') && !line.startsWith('| Area'));
-	const names = new Set(rows.flatMap((row) => row.match(/`[a-z_]+`/g) ?? []));
+}
+
+/** The MCP tool count, read from the README's tool table so the page can't drift from it. */
+export function countTools(readme: string): number {
+	const names = new Set(toolRows(readme).flatMap((row) => row.match(/`[a-z_]+`/g) ?? []));
 	return names.size;
+}
+
+/** The tool areas from the same table, without the "(while the feature is on)" notes. */
+export function toolAreas(readme: string): string[] {
+	return toolRows(readme)
+		.map((row) => row.split('|')[1]?.replace(/\(.*?\)/g, '').trim() ?? '')
+		.filter((area) => area.length > 0);
 }
 
 export async function buildSite(options: BuildOptions): Promise<{ outDir: string; ms: number }> {
@@ -81,8 +92,10 @@ export async function buildSite(options: BuildOptions): Promise<{ outDir: string
 		// Not fatal: the badge just shows 0.0.0.
 	}
 
-	const toolCount = countTools(readFileSync(join(REPO_ROOT, 'README.md'), 'utf8'));
+	const readme = readFileSync(join(REPO_ROOT, 'README.md'), 'utf8');
+	const toolCount = countTools(readme);
 	if (toolCount === 0) throw new Error('could not count MCP tools in README.md');
+	const areas = toolAreas(readme);
 
 	write(
 		join(out, 'index.html'),
@@ -92,7 +105,8 @@ export async function buildSite(options: BuildOptions): Promise<{ outDir: string
 			repoUrl: REPO_URL,
 			docsUrl: options.docsUrl ?? DEFAULT_DOCS_URL,
 			siteUrl,
-			toolCount
+			toolCount,
+			toolAreas: areas
 		})
 	);
 

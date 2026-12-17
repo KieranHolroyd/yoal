@@ -1,8 +1,11 @@
 import {
 	CLUSTER_CONFIG_KEY,
 	clusterConfigSchema,
+	DEFAULT_HA_PLANES,
 	HA_MODE_FLAGS,
 	clusterConfigUpdateSchema,
+	haInitPlanesPlan,
+	haPlaneNames,
 	PLATFORM_HOST_PORTS,
 	profileFromHaPlanes,
 	RESERVED_LATER_HOST_PORTS,
@@ -10,6 +13,7 @@ import {
 	type ClusterConfig,
 	type ClusterConfigUpdate,
 	type HaModeHold,
+	type HaModeOffResult,
 	type HaModeView,
 	type HaPlanes,
 	type Principal,
@@ -19,6 +23,7 @@ import type { CoreContext } from './context.ts';
 import { CoreError, ValidationError } from './errors.ts';
 import { assertRegionWrites } from './region-gate.ts';
 import { haBlockers } from './ha-preflight.ts';
+import { buildSystemPrincipal } from './iam/system.ts';
 
 /**
  * Cluster configuration (Platform → Clustering). One settings row, cached and re-read on save.
@@ -96,26 +101,36 @@ export class ClusterConfigService {
 				holds.push({
 					id: `flag:${flag}`,
 					title: `YOAL_FEATURE_${flag} is on`,
-					fix: `Remove YOAL_FEATURE_${flag} from yoal.env (Platform → Environment → Switches) and restart the control plane.`,
+					fix: 'Turning HA mode off removes it from yoal.env and restarts the control plane.',
 				});
 		const planes = config.ha.planes;
-		if (config.ha.profile !== 'single' || planes.workloads !== 'single' || planes.agent !== 'standard' || planes.controlPlane !== 'single')
+		// Name the planes that run HA: the profile follows the workloads plane only, so "the profile
+		// is single" can be true while the agent or control plane still runs HA.
+		const onPlanes = [
+			planes.workloads !== 'single' ? `workloads ${planes.workloads}` : '',
+			planes.agent !== 'standard' ? `agent ${planes.agent}` : '',
+			planes.controlPlane !== 'single' ? `control plane ${planes.controlPlane}` : '',
+		].filter(Boolean);
+		if (config.ha.profile !== 'single' || onPlanes.length > 0)
 			holds.push({
 				id: 'profile',
-				title: `The HA profile is ${config.ha.profile} (workloads ${planes.workloads}, agent ${planes.agent}, control plane ${planes.controlPlane})`,
-				fix: 'Set the profile back to single: `yoal ha init --profile single`, or Platform → High availability.',
+				title:
+					onPlanes.length > 0
+						? `${onPlanes.length === 1 ? 'An HA plane is' : 'HA planes are'} on (${onPlanes.join(', ')})`
+						: `The HA profile is ${config.ha.profile}`,
+				fix: 'Turning HA mode off sets every plane back to single (as `yoal ha init --profile single`).',
 			});
 		if (config.steering.driver !== 'direct' || config.steering.stacked.length > 0)
 			holds.push({
 				id: 'steering',
 				title: `Traffic steering uses ${[config.steering.driver, ...config.steering.stacked].join(' + ')}`,
-				fix: 'Set the steering driver back to direct with nothing stacked.',
+				fix: 'Turning HA mode off sets steering back to direct with nothing stacked.',
 			});
 		if (config.failover.enabled)
 			holds.push({
 				id: 'failover',
 				title: 'Automatic failover is on',
-				fix: 'Turn automatic failover off (cluster setting failover.enabled).',
+				fix: 'Turning HA mode off turns automatic failover off.',
 			});
 		try {
 			const armed = this.ctx.sqlite
@@ -127,7 +142,7 @@ export class ClusterConfigService {
 				holds.push({
 					id: `database:${row.name}`,
 					title: `Database ${row.name} has ${[row.failover_mode === 'auto' ? 'automatic failover' : '', row.durability === 'sync' ? 'synchronous durability' : ''].filter(Boolean).join(' and ')}`,
-					fix: `Set ${row.name} back to manual failover and async durability (\`yoal db failover ${row.name} --disarm\`, \`yoal db durability ${row.name} --async\`).`,
+					fix: `Turning HA mode off sets ${row.name} back to manual failover and async durability.`,
 				});
 		} catch {
 			// No databases table yet (first boot, narrow test databases): nothing is armed.
@@ -142,7 +157,80 @@ export class ClusterConfigService {
 		return this.get();
 	}
 
-	update(principal: Principal, input: unknown): ClusterConfig {
+	/**
+	 * Turn HA mode off and everything that holds it on (D519): disarm every database's automatic
+	 * failover and synchronous durability, put every HA plane back to single (reverting what
+	 * `ha init` recorded it changed), steering back to direct and automatic failover off, all in one
+	 * cluster write. The `HA_MODE_FLAGS` still on come back in `flags`: only the root helper can
+	 * take them out of yoal.env, so the caller queues that and the restart. Until the control plane
+	 * restarts without them the mode reads on, held by those flags alone. HA records are kept.
+	 */
+	async turnHaModeOff(principal: Principal): Promise<HaModeOffResult> {
+		if (!this.ctx.platformIam.canAdminister(principal))
+			throw new CoreError('forbidden', 'Only a platform admin role signed in to the dashboard can turn HA mode off.', 403);
+		const left: HaModeHold[] = [];
+		const notes: string[] = [];
+		// Databases first: `setDurability` needs SYNC_REPLICA, which is still on until the restart.
+		let armed: { org_id: string; name: string; failover_mode: string; durability: string }[] = [];
+		try {
+			armed = this.ctx.sqlite
+				.query<{ org_id: string; name: string; failover_mode: string; durability: string }, []>(
+					"SELECT org_id, name, failover_mode, durability FROM databases WHERE deleted_at IS NULL AND (failover_mode = 'auto' OR durability = 'sync') ORDER BY name",
+				)
+				.all();
+		} catch {
+			// No databases table yet: nothing is armed.
+		}
+		for (const row of armed) {
+			const system = buildSystemPrincipal('system:ha-mode', row.org_id);
+			try {
+				if (row.failover_mode === 'auto') await this.ctx.failoverPolicies.disarm(system, row.name);
+				if (row.durability === 'sync') await this.ctx.databaseMembers.setDurability(system, row.name, { durability: 'async' });
+			} catch (error) {
+				left.push({
+					id: `database:${row.name}`,
+					title: `Database ${row.name} could not be set back to manual failover and async durability: ${error instanceof Error ? error.message : String(error)}`,
+					fix: `Run \`yoal db failover ${row.name} --disarm\` and \`yoal db durability ${row.name} --async\`, then turn HA mode off again.`,
+				});
+			}
+		}
+		const current = this.get();
+		if (current.steering.driver !== 'direct' || current.steering.stacked.length > 0)
+			notes.push(
+				'Steering is back to direct, but what a driver put at the provider (a keepalived VIP, DNS records, a balancer pool or webhook target) stays: withdraw it by hand.',
+			);
+		const plan = haInitPlanesPlan({ ...DEFAULT_HA_PLANES }, {}, {
+			applied: current.ha.applied,
+			appliedByPlane: current.ha.appliedByPlane,
+			currentPlanes: current.ha.planes,
+			targetedPlanes: [...haPlaneNames],
+		});
+		this.update(
+			principal,
+			{
+				...plan.cluster,
+				steering: { driver: 'direct', stacked: [] },
+				failover: { enabled: false },
+				ha: { ...plan.cluster.ha, enabled: false },
+			},
+			{ turningOff: true },
+		);
+		this.ctx.audit.record({
+			principal,
+			action: 'ha.mode.off',
+			resource: 'platform',
+			resourceId: 'ha',
+			args: { databases: armed.map((row) => row.name), left: left.map((hold) => hold.id) },
+			result: 'ok',
+		});
+		return {
+			flags: HA_MODE_FLAGS.filter((flag) => featureEnabled(this.ctx.config, flag)),
+			left,
+			notes,
+		};
+	}
+
+	update(principal: Principal, input: unknown, options: { turningOff?: boolean } = {}): ClusterConfig {
 		if (!this.ctx.platformIam.canAdminister(principal))
 			throw new CoreError(
 				'forbidden',
@@ -228,10 +316,11 @@ export class ClusterConfigService {
 				);
 		}
 		// HA mode can hide HA, never running HA: turning it off is refused while anything holds it on.
+		// `turnHaModeOff` takes the rest down itself (the flags after this write, by a restart).
 		const holds = this.#holds(merged.data);
-		if (sentHa.enabled === false && holds.length > 0)
+		if (sentHa.enabled === false && holds.length > 0 && !options.turningOff)
 			throw new ValidationError(
-				`HA mode cannot be turned off while high availability is in use here: ${holds.map((hold) => `${hold.title}. ${hold.fix}`).join(' ')}`,
+				`HA mode cannot be turned off here while high availability is in use (${holds.map((hold) => hold.title).join('; ')}). Turn it off with the HA mode switch on Platform → Clustering, which turns each of these off.`,
 			);
 		merged.data.ha.enabled = nextChosen === true || holds.length > 0;
 		if (merged.data.endpoints.portMin >= merged.data.endpoints.portMax)

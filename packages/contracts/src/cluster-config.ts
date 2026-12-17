@@ -303,8 +303,18 @@ export interface HaModeView {
 	enabled: boolean;
 	/** What the operator chose; null on an install that never chose (then derived, see `get`). */
 	chosen: boolean | null;
-	/** Non-empty means HA is running here, so the mode is on and cannot be turned off. */
+	/** Non-empty means HA is running here, so the mode is on; turning it off turns each of these off. */
 	holds: HaModeHold[];
+}
+
+/** What turning HA mode off did (`ClusterConfigService.turnHaModeOff`). */
+export interface HaModeOffResult {
+	/** `HA_MODE_FLAGS` still on in the running control plane: the caller removes them from yoal.env and restarts. */
+	flags: FeatureName[];
+	/** Holds that could not be turned off here (a database refused), each with its own fix. */
+	left: HaModeHold[];
+	/** Things done that need a hand at a provider (a steering driver's VIP, DNS records, pool). */
+	notes: string[];
 }
 
 const ha = z.object({

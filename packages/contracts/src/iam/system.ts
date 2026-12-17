@@ -42,6 +42,12 @@ export const systemPrincipals = {
 		// `DatabaseReplicaService.add`/`remove` and `DatabaseMemberService.switchover` check `database:update`.
 		permissions: ['database:read', 'database:update'],
 	},
+	'system:ha-mode': {
+		name: 'system:ha-mode',
+		description: 'Disarms automatic failover and synchronous durability on every database when HA mode is turned off (D519).',
+		// `DatabaseFailoverPolicyService.disarm` and `DatabaseMemberService.setDurability` check `database:update`.
+		permissions: ['database:read', 'database:update'],
+	},
 	'system:cloud-shell': {
 		name: 'system:cloud-shell',
 		description: "Stops idle cloud shells and revokes the access key each one's CLI signed in with.",

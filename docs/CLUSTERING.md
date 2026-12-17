@@ -2580,21 +2580,33 @@ restart).
 Read replicas, manual promote, drain, moves, multi-node replicas, mesh and fleet rollouts are not
 HA mode: they work either way.
 
-**It cannot hide HA that is running.** These hold it on, and turning it off is refused with each
-one named and how to stop it: a feature flag in `HA_MODE_FLAGS` (`INGRESS_SET`,
+**It cannot hide HA that is running.** These hold it on, each listed by name beside the switch: a feature flag in `HA_MODE_FLAGS` (`INGRESS_SET`,
 `SHARED_CERTIFICATES`, `CONTROL_STANDBY`, `SYNC_REPLICA`, `DB_AUTO_PROMOTE`, `PITR_REWIND`,
 `STEERING`, `REGIONS`, `AGENT_DATAPLANE`, `SLO_OBJECTS`, `EXTERNAL_PROBER`), an HA profile or
 plane, a steering driver other than `direct`, `failover.enabled`, or a database with automatic
 failover or `sync` durability. Because the gates read the effective mode, an install that runs HA
 always reaches the commands it needs to stand it down.
 
+**Turning it off turns them off** (`ClusterConfigService.turnHaModeOff`). The switch disarms every
+database's automatic failover and sets `sync` durability back to `async` (as `system:ha-mode`),
+puts every plane back to single and reverts what `ha init` recorded it changed (as
+`yoal ha init --profile single`), and sets steering to `direct` and `failover.enabled` to false, in
+one cluster write recorded as `ha.mode.off`. The `HA_MODE_FLAGS` lines still on are then removed
+from yoal.env through the root helper (the Platform → Environment → Switches request), which
+restarts the control plane; until it is back the mode reads on, held by those lines alone. Where
+the helper cannot write (more than one control-plane host, an unmanaged install) the page names
+the lines to remove by hand. A database that refuses is left and named with its command. Steering
+at a provider (a VIP, DNS records, a balancer pool) is not withdrawn: the page says so. Only the
+switch does this: `ha.enabled: false` sent any other way (the JSON editor, the API) is still
+refused while something holds the mode on.
+
 **Default.** An install that never chose resolves to on exactly when something holds it, so a
 fresh single host starts off and an existing HA install stays on. Only an explicit choice is
 stored; saving another section never freezes a derived value. Applying an HA profile or plane
 (`yoal ha init`, the guided setup) turns it on.
 
-It hides and refuses; it never deletes. Turning it on again shows every HA row, setting and history
-as it was left.
+It never deletes: HA rows and history are kept, and turning it on again shows them. What it turned
+off stays off until HA is set up again (`yoal ha init`, the guided setup).
 
 ## 13. Data model changes
 
