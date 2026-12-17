@@ -1875,6 +1875,8 @@ export class KubernetesService {
 			const recorded = this.ctx.backupTargets.openRecorded(backup);
 			if (recorded.available && !recorded.writeOnly) await recorded.store.delete(backup.objectKey).catch(() => undefined);
 			this.ctx.db.delete(k8sBackups).where(eq(k8sBackups.id, backup.id)).run();
+			// Rows can change during the await (a user deletes a backup): look the newest up again.
+			newestOkByCluster.delete(backup.clusterId);
 		}
 	}
 
