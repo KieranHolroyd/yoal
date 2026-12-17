@@ -11,10 +11,11 @@ import {
 } from '@yoal/contracts';
 import { featureEnabled } from './config.ts';
 import type { CoreContext } from './context.ts';
-import { nodeHasCapability } from './capability-gate.ts';
+import { nodeCapabilityList, nodeHasCapability } from './capability-gate.ts';
 import { ConflictError, ForbiddenError } from './errors.ts';
 import { ingressNodeIds, nodeRoles } from './ingress.ts';
 import { nodeAddress } from './steering/snapshot.ts';
+import { rolesFor } from './nodes.ts';
 import {
 	STEERING_DRIVER_FACTORIES,
 	type SteeringDriverContext,
@@ -44,16 +45,20 @@ export class IngressSetService {
 
 	/** The ids whose node serves the edge payload. */
 	nodes(): string[] {
-		const all = this.ctx.db.select({ id: nodes.id, mode: nodes.mode, rolesJson: nodes.rolesJson }).from(nodes).all();
+		const all = this.ctx.db
+			.select({ id: nodes.id, mode: nodes.mode, rolesJson: nodes.rolesJson, capabilitiesJson: nodes.capabilitiesJson })
+			.from(nodes)
+			.all();
 		const compatible = ingressNodeIds(all, this.ctx.config.edgeNodeId ?? null);
 		if (!featureEnabled(this.ctx.config, 'INGRESS_SET')) return compatible;
 		// A role member must also declare `ingress-set`: the payload includes listeners and TLS, and
-		// an older agent would silently keep serving on its env-configured address.
+		// an older agent would silently keep serving on its env-configured address. The capability is
+		// read from the same rows, not one query per node.
 		return [
 			...new Set([
 				...compatible,
 				...all
-					.filter((node) => nodeRoles(node).includes('ingress') && this.capable(node.id))
+					.filter((node) => nodeRoles(node).includes('ingress') && nodeHasCapability(node, INGRESS_SET_CAPABILITY))
 					.map((node) => node.id),
 			]),
 		];
@@ -306,21 +311,38 @@ export class SteeringService {
 
 	private snapshot(): SteeringNode[] {
 		const set = new Set(this.ctx.ingressSet.nodes());
-		const rows = this.ctx.db.select().from(nodes).all();
+		// Narrow select: the steering view needs only these columns, not the wide hardware, stats,
+		// WireGuard, edge and storage JSON, and roles/capabilities come from their JSON directly.
+		const rows = this.ctx.db
+			.select({
+				id: nodes.id,
+				name: nodes.name,
+				zone: nodes.zone,
+				region: nodes.region,
+				status: nodes.status,
+				mode: nodes.mode,
+				canBuild: nodes.canBuild,
+				rolesJson: nodes.rolesJson,
+				capabilitiesJson: nodes.capabilitiesJson,
+				wgEndpoint: nodes.wgEndpoint,
+				publicAddress: nodes.publicAddress,
+				lastHeartbeatAt: nodes.lastHeartbeatAt,
+			})
+			.from(nodes)
+			.all();
 		// HA-PLAN H26/H18: across regions, every driver offers the active region's ingress, and the
 		// other regions' only while it has none online. One region (or REGIONS off): unchanged.
 		const ingress = new Set(this.ctx.regions.steeringIngress(rows.filter((row) => set.has(row.id))).map((row) => row.id));
 		return rows
 			.map((row) => {
-				const view = this.ctx.nodes.view(row);
 				return {
 					id: row.id,
 					name: row.name,
 					zone: row.zone,
 					region: regionOf(row),
 					status: row.status,
-					roles: view.roles,
-					capabilities: view.capabilities,
+					roles: rolesFor(row),
+					capabilities: nodeCapabilityList(row.capabilitiesJson),
 					ingress: ingress.has(row.id),
 					capable: nodeHasCapability(row, INGRESS_SET_CAPABILITY),
 					address: nodeAddress(row),
