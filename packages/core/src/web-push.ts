@@ -280,8 +280,13 @@ export class PushSubscriptionStore {
 		return rows.map((row) => ({ ...device(row), p256dh: row.p256dh, auth: row.auth }));
 	}
 
+	/** Number of subscriptions `all()` returns, counted in SQL (no key material is loaded). */
 	count(): number {
-		return this.all().length;
+		try {
+			return this.sqlite.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id IN (SELECT id FROM "user")').get()?.n ?? 0;
+		} catch {
+			return this.sqlite.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM push_subscriptions').get()?.n ?? 0;
+		}
 	}
 
 	remove(id: string, userId?: string): boolean {

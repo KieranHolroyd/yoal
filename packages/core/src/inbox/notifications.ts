@@ -72,6 +72,13 @@ const DIGEST_MAX_ITEMS = 50;
 /** Queued email older than this is dropped unsent (the bell still has it). */
 const DIGEST_QUEUE_DAYS = 7;
 
+/** A stored preferences document, or the defaults when there is none or it does not validate. */
+function parsePreferences(json: string | undefined): NotificationPreferences {
+	if (json === undefined) return structuredClone(defaultNotificationPreferences);
+	const parsed = notificationPreferencesSchema.safeParse(parseJson(json, {}));
+	return parsed.success ? parsed.data : structuredClone(defaultNotificationPreferences);
+}
+
 function clip(value: string | null | undefined, max: number): string | null {
 	if (value === null || value === undefined) return null;
 	const trimmed = value.trim();
@@ -349,10 +356,31 @@ export class NotificationService {
 		return row && this.visibleTo(principal, row) ? this.#view(row) : null;
 	}
 
-	/** Unread, not archived, not snoozed. Capped at 999 (the badge shows 99+). */
+	/**
+	 * Unread, not archived, not snoozed. Capped at 999 (the badge shows 99+).
+	 * Visibility depends only on the audience columns and own-actor fields, so the rows are
+	 * counted per distinct audience shape (GROUP BY) and each shape is checked once in JS: no
+	 * payloads are loaded and no page loop runs.
+	 */
 	unreadCount(principal: Principal): number {
 		const filter = this.#filterSql('unread', this.ctx.now());
-		return this.#candidates(principal, filter.sql, filter.params, 999).length;
+		const platform = this.#platformReader(principal);
+		const shapes = this.ctx.sqlite
+			.query<
+				Pick<NotificationRow, 'audience_type' | 'audience_id' | 'audience_permission' | 'actor_user_id' | 'notify_actor'> & { total: number },
+				Array<string | number | null>
+			>(
+				`SELECT n.audience_type, n.audience_id, n.audience_permission, n.actor_user_id, n.notify_actor, COUNT(*) AS total
+				 FROM notifications n
+				 LEFT JOIN notification_receipts r ON r.notification_id = n.id AND r.user_id = ?
+				 WHERE ((n.audience_type = 'user' AND n.audience_id = ?) OR (n.audience_type = 'org' AND n.audience_id = ?) OR (n.audience_type = 'platform' AND ? = 1))
+				 ${filter.sql}
+				 GROUP BY n.audience_type, n.audience_id, n.audience_permission, n.actor_user_id, n.notify_actor`,
+			)
+			.all(principal.userId, principal.userId, principal.orgId, platform, ...filter.params);
+		let total = 0;
+		for (const shape of shapes) if (this.visibleTo(principal, shape)) total += shape.total;
+		return Math.min(total, 999);
 	}
 
 	// ── receipts ──────────────────────────────────────────────────────────────────────────────
@@ -460,12 +488,32 @@ export class NotificationService {
 			const row = this.ctx.sqlite
 				.query<{ preferences_json: string }, [string]>('SELECT preferences_json FROM notification_preferences WHERE user_id = ?')
 				.get(userId);
-			if (!row) return structuredClone(defaultNotificationPreferences);
-			const parsed = notificationPreferencesSchema.safeParse(parseJson(row.preferences_json, {}));
-			return parsed.success ? parsed.data : structuredClone(defaultNotificationPreferences);
+			return parsePreferences(row?.preferences_json);
 		} catch {
 			return structuredClone(defaultNotificationPreferences);
 		}
+	}
+
+	/** `preferences()` for many people in one query (chunked), keyed by user id. */
+	#preferencesFor(userIds: string[]): Map<string, NotificationPreferences> {
+		const out = new Map<string, NotificationPreferences>();
+		const unique = [...new Set(userIds)];
+		for (let i = 0; i < unique.length; i += 400) {
+			const chunk = unique.slice(i, i + 400);
+			try {
+				const rows = this.ctx.sqlite
+					.query<{ user_id: string; preferences_json: string }, string[]>(
+						`SELECT user_id, preferences_json FROM notification_preferences WHERE user_id IN (${chunk.map(() => '?').join(', ')})`,
+					)
+					.all(...chunk);
+				for (const row of rows) out.set(row.user_id, parsePreferences(row.preferences_json));
+			} catch {
+				// Same fallback as preferences(): these people get the defaults.
+			}
+		}
+		// Anyone without a stored row (or whose chunk failed) gets the defaults, as preferences() does.
+		for (const userId of unique) if (!out.has(userId)) out.set(userId, parsePreferences(undefined));
+		return out;
 	}
 
 	setPreferences(principal: Principal, raw: unknown): NotificationPreferences {
@@ -555,8 +603,9 @@ export class NotificationService {
 		);
 		const pushTo: string[] = [];
 		const mailTo: string[] = [];
+		const preferencesByUser = this.#preferencesFor(people.map((person) => person.userId));
 		for (const person of people) {
-			const preferences = this.preferences(person.userId);
+			const preferences = preferencesByUser.get(person.userId) ?? structuredClone(defaultNotificationPreferences);
 			const wantsMail = Boolean(email && person.email && topicChannelEnabled(preferences, row.topic, 'email'));
 			// Quiet hours (D437): push is skipped, email is held and sent as one message when they end.
 			const toDigest = Boolean(email && person.email && topicInDigest(preferences, row.topic));
