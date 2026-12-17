@@ -2517,6 +2517,14 @@ export class UserPoolEngineService {
 			.map(userView);
 	}
 
+	/** Id and email for every user in a pool, for lookups that need neither the view nor its metadata. */
+	listUserEmails(poolId: string): Array<{ id: string; email: string }> {
+		this.requirePool(poolId);
+		return this.ctx.sqlite
+			.query<{ id: string; email: string }, [string]>('SELECT id, email FROM user_pool_users WHERE pool_id = ?')
+			.all(poolId);
+	}
+
 	/** Every user row with its encoded password hash, for the pool export. */
 	listUsersForExport(poolId: string): UserPoolExportUser[] {
 		this.requirePool(poolId);
