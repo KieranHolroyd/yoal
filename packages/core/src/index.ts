@@ -692,6 +692,12 @@ export function createCore(options: CoreOptions): Core {
 	ctx.haRoles = new HaRolesService(ctx);
 	ctx.haDrills = new HaDrillRunner(ctx);
 	ctx.ingressSet = new IngressSetService(ctx);
+	// Existing multi-node installs pick up cross-node AI mTLS service endpoints on upgrade.
+	try {
+		ctx.ai.gateway.reconcileIngressEndpoints();
+	} catch (error) {
+		console.warn('AI ingress endpoint reconcile failed:', error instanceof Error ? error.message : error);
+	}
 	// Lane E's driver needs the core context (provider, probes, persisted streaks), so it is
 	// registered here rather than in the context-free registry.
 	ctx.steering = new SteeringService(ctx, {

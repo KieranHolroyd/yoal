@@ -721,3 +721,82 @@ describe('AI alias exact-match cache settings & cache-hit usage ledger (D506)', 
 		expect(csv).toContain(',4,0,3,100,50,');
 	});
 });
+
+describe('Cross-node AI gateway mTLS service endpoints (docs/AI.md §7.1)', () => {
+	const h = makeHarness();
+	afterAll(() => h.cleanup());
+
+	test('provisions a loopback endpoint on ingress and an overlay provider on the worker node for remote AI servers', async () => {
+		const { createHash } = await import('node:crypto');
+		const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+		const now = Date.now();
+		h.core.ctx.db
+			.insert(nodes)
+			.values([
+				{
+					id: 'nod_ingress',
+					name: 'edge-1',
+					mode: 'edge',
+					status: 'online',
+					privateAddress: '10.10.10.1',
+					publicAddress: '10.10.10.1:8080',
+					tokenHash: sha('tok_edge'),
+					sliceMemoryMb: 8_192,
+					capabilitiesJson: JSON.stringify(['brokers', AI_SERVERS_CAPABILITY]),
+					lastHeartbeatAt: now,
+					createdAt: now,
+					updatedAt: now,
+				},
+				{
+					id: 'nod_worker',
+					name: 'worker-1',
+					mode: 'worker',
+					status: 'online',
+					privateAddress: '10.10.10.2',
+					publicAddress: '10.10.10.2:8080',
+					tokenHash: sha('tok_worker'),
+					sliceMemoryMb: 16_384,
+					capabilitiesJson: JSON.stringify(['brokers', AI_SERVERS_CAPABILITY]),
+					lastHeartbeatAt: now,
+					createdAt: now,
+					updatedAt: now,
+				},
+			])
+			.run();
+
+		h.core.ai.enableCatalogueEntry(h.admin, 'falconsai-nsfw-int8');
+		const server = h.core.ai.createServer(h.admin, {
+			name: 'remote-nsfw',
+			model: 'nsfw',
+			nodeId: 'nod_worker',
+			memoryMb: 512,
+			cpus: 2,
+		});
+
+		const ingressDesired = await h.core.nodes.desiredState('tok_edge');
+		const workerDesired = await h.core.nodes.desiredState('tok_worker');
+
+		const ep = ingressDesired.serviceEndpoints.find((e) => e.kind === 'ai' && e.serviceId === server.id);
+		expect(ep).toBeDefined();
+		expect(ep!.upstream.nodeId).toBe('nod_worker');
+		expect(ep!.upstream.address).toBe('10.10.10.2');
+		expect(ep!.upstream.port).toBe(server.hostPort!);
+
+		const provider = workerDesired.serviceProviders.find((p) => p.listenPort === server.hostPort);
+		expect(provider).toBeDefined();
+		expect(provider!.listenAddress).toBe('10.10.10.2');
+		expect(provider!.targetPort).toBe(server.hostPort!);
+
+		// The ingress AI gateway dials the local loopback tunnel, never the worker's raw IP.
+		const route = ingressDesired.aiGateway!.routes.find((r) => r.serverId === server.id);
+		expect(route).toBeDefined();
+		expect(route!.copies[0]!.upstreamUrl).toBe(`http://127.0.0.1:${ep!.localPort}`);
+
+		// Deleting the server cleans up the ingress service endpoint and worker overlay provider.
+		h.core.ai.deleteServer(h.admin, server.id);
+		const afterIngress = await h.core.nodes.desiredState('tok_edge');
+		const afterWorker = await h.core.nodes.desiredState('tok_worker');
+		expect(afterIngress.serviceEndpoints.find((e) => e.serviceId === server.id)).toBeUndefined();
+		expect(afterWorker.serviceProviders.find((p) => p.listenPort === server.hostPort)).toBeUndefined();
+	});
+});

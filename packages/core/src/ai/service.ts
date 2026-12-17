@@ -519,6 +519,7 @@ export class AiService {
 			args: { route: `yoal/${input.name}`, model: model.name, nodeId, memoryMb, idleMode: idle.mode },
 			result: 'ok',
 		});
+		this.gateway.reconcileIngressEndpoints();
 		this.ctx.projects.bump('platform');
 
 		const created = this.ctx.db.select().from(aiServers).where(eq(aiServers.id, id)).get()!;
@@ -786,6 +787,7 @@ export class AiService {
 			result: 'ok',
 		});
 
+		this.gateway.reconcileIngressEndpoints();
 		this.ctx.projects.bump(principal.orgId);
 		const created = this.ctx.db.select().from(aiServers).where(eq(aiServers.id, id)).get()!;
 		return this.toServerView(created);
@@ -933,6 +935,7 @@ export class AiService {
 			result: 'ok',
 		});
 
+		this.gateway.reconcileIngressEndpoints();
 		if (row.orgId) this.ctx.projects.bump(row.orgId);
 	}
 

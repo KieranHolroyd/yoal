@@ -58,6 +58,7 @@ export async function runHelper(options: RunHelperOptions = {}): Promise<void> {
 		journalctlPath: config.journalctlPath,
 		log: (level, message) => log(level, message),
 	});
+	const firewall = new NetworkManager();
 	const driver = new SystemdDriver({
 		runner: spawnRunner(),
 		unitDir: config.unitDir,
@@ -78,6 +79,9 @@ export async function runHelper(options: RunHelperOptions = {}): Promise<void> {
 		containerSubids: DEFAULT_SUBID_FILES,
 		socketMode: config.workloadSocketMode,
 		socketGroup: config.workloadSocketGroup,
+		aiEgressGuard: async () => {
+			await firewall.applyAiEgressGuard();
+		},
 	});
 
 	let helper: RunningHelper | null = null;
@@ -111,7 +115,6 @@ export async function runHelper(options: RunHelperOptions = {}): Promise<void> {
 		systemctlPath: config.systemctlPath,
 		log: (level, message) => log(level, `node update: ${message}`),
 	});
-	const firewall = new NetworkManager();
 	const publicDb = new PublicDbManager();
 	const wireguard = new WireguardManager({ firewall });
 	containers = new ContainerConsole({

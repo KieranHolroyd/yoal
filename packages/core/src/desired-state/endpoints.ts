@@ -1,4 +1,4 @@
-import { databaseReplicas, databases, nodeCertificates, nodes, serviceEndpoints, storageInstances } from '@yoal/db';
+import { aiServers, databaseReplicas, databases, nodeCertificates, nodes, serviceEndpoints, storageInstances } from '@yoal/db';
 import {
 	CONTAINER_GATEWAY_ADDRESS,
 	ENDPOINTS_GATEWAY_CAPABILITY,
@@ -54,6 +54,7 @@ export class EndpointState {
 	#databaseConsumersByDbId: Map<string, string[]> | null = null;
 	#databasesById: Map<string, DatabaseSummary> | null = null;
 	#storagePortById: Map<string, number> | null = null;
+	#aiServerPortById: Map<string, number> | null = null;
 	#replicasLoaded = false;
 	#replicaById = new Map<string, ReplicaSummary>();
 	#replicasByDbId = new Map<string, ReplicaSummary[]>();
@@ -107,9 +108,11 @@ export class EndpointState {
 			const certs = this.certSerialByNodeId();
 			const trust = gateway ? this.trustForProvider(nodeId) : undefined;
 			const hasDatabaseRows = rows.some((row) => row.serviceKind === 'database');
-			const hasStorageRows = rows.some((row) => row.serviceKind !== 'database');
+			const hasStorageRows = rows.some((row) => row.serviceKind === 'storage');
+			const hasAiRows = rows.some((row) => row.serviceKind === 'ai');
 			const dbs = hasDatabaseRows ? this.databasesById() : null;
 			const storagePorts = hasStorageRows ? this.storagePortById() : null;
+			const aiPorts = hasAiRows ? this.aiServerPortById() : null;
 			if (hasDatabaseRows) this.ensureReplicasLoaded();
 			for (const row of rows) {
 				const targetPort =
@@ -117,7 +120,9 @@ export class EndpointState {
 						? row.role === 'pool'
 							? dbs!.get(row.serviceId)?.poolerPort
 							: (this.#replicaById.get(row.serviceId)?.hostPort ?? dbs!.get(row.serviceId)?.hostPort)
-						: storagePorts!.get(row.serviceId);
+						: row.serviceKind === 'storage'
+							? storagePorts!.get(row.serviceId)
+							: aiPorts!.get(row.serviceId);
 				if (!targetPort) continue;
 				const consumerSerial = certs.get(row.consumerNodeId);
 				// The primary's listener is also the replication listener: a replica on another node is
@@ -398,6 +403,19 @@ export class EndpointState {
 			this.#storagePortById = new Map(rows.map((row) => [row.id, row.hostPort]));
 		}
 		return this.#storagePortById;
+	}
+
+	private aiServerPortById(): Map<string, number> {
+		if (!this.#aiServerPortById) {
+			const rows = this.ctx.db
+				.select({ id: aiServers.id, hostPort: aiServers.hostPort })
+				.from(aiServers)
+				.all();
+			this.#aiServerPortById = new Map(
+				rows.filter((row): row is { id: string; hostPort: number } => typeof row.hostPort === 'number').map((row) => [row.id, row.hostPort]),
+			);
+		}
+		return this.#aiServerPortById;
 	}
 
 	private ensureReplicasLoaded(): void {

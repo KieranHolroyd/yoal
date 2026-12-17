@@ -3,6 +3,7 @@ import {
 	type AiEngineId,
 	AI_INTERNAL_NETWORK,
 	AI_MODELS_ROOT,
+	AI_SERVER_BRIDGE,
 	BROKER_ENGINES,
 	DATABASE_ENGINES,
 	STORAGE_ENGINES,
@@ -214,13 +215,19 @@ function description(workload: WorkloadDesired): string {
 
 /** Quadlet `.network`: Quadlet turns it into `<name>-network.service`. */
 export function renderNetworkUnit(networkName: string = WORKLOAD_NETWORK): string {
-	const internal = networkName === AI_INTERNAL_NETWORK ? 'Internal=true\n' : '';
+	// AI model servers use a dedicated non-internal bridge with DNS disabled and a fixed interface
+	// name so `PublishPort=127.0.0.1:<port>:<containerPort>` works under Netavark while
+	// `table inet yoal-ai-egress` drops all container-initiated outbound/host traffic (AI8).
+	const aiExtras =
+		networkName === AI_INTERNAL_NETWORK
+			? `DisableDNS=true\nPodmanArgs=--interface-name ${AI_SERVER_BRIDGE}\n`
+			: '';
 	return `${UNIT_HEADER}[Unit]
 Description=Yoal workloads container network ${networkName}
 
 [Network]
 NetworkName=${networkName}
-${internal}`;
+${aiExtras}`;
 }
 
 export function renderSliceUnit(memoryMb: number, cpuWeight = 200): string {
@@ -1569,7 +1576,7 @@ export function renderBrokerUnit(options: {
  * Hardening properties:
  *  - Read-only rootfs and read-only weights mount under `/var/lib/yoal/models/<manifestHash>`
  *  - `UserNS=auto:size=65536`, `DropCapability=all`, `NoNewPrivileges=true`
- *  - Attached strictly to `yoal-ai-internal.network` (`Internal=true`: zero outbound egress)
+ *  - Attached strictly to `yoal-ai.network` (`yoal-ai0`, DNS disabled, nftables egress drop)
  *  - Published on host loopback only (`127.0.0.1:<port>:<containerPort>`)
  *  - `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` always enforced
  */
@@ -1582,7 +1589,7 @@ const AI_SERVER_STOP_TIMEOUT_SECONDS = 30;
  * re-applied to running servers on upgrade; the helper does not depend on that package, so a unit
  * test pins the rendered unit to this number and an agent test checks the two agree.
  */
-export const AI_SERVER_UNIT_REVISION = 3;
+export const AI_SERVER_UNIT_REVISION = 4;
 
 /** Engines whose image runs a Python server as PID 1 (docker/yoal-tasks*, docker/yoal-whisper). */
 const PYTHON_PID1_ENGINES: ReadonlySet<AiEngineId> = new Set<AiEngineId>(['yoal-tasks', 'yoal-tasks-docling', 'whisper']);

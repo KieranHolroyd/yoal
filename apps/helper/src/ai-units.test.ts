@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import {
 	AI_INTERNAL_NETWORK,
 	AI_MODELS_ROOT,
+	AI_SERVER_BRIDGE,
 	parseWorkload,
 } from './validate.ts';
 import { AI_SERVER_UNIT_REVISION, renderContainerUnit, renderNetworkUnit } from './units.ts';
@@ -79,7 +80,7 @@ describe('Helper AI server validation & Quadlet rendering (AI8)', () => {
 			secretsDir: null,
 		});
 		const hash = createHash('sha256').update(unit).digest('hex');
-		expect({ revision: AI_SERVER_UNIT_REVISION, hash }).toEqual({ revision: 3, hash: '2299d6654532770a34cd537f9749b70a4f4dcceba72030e47acfb804a99a99af' });
+		expect({ revision: AI_SERVER_UNIT_REVISION, hash }).toEqual({ revision: 4, hash: '18dbd61da7084387d8e4aa87e707339263efb26ff71e6f6f6d0963b8453ff1c4' });
 	});
 
 	test('renders read-only, UserNS=auto, internal no-egress network and read-only weights mount', () => {
@@ -109,7 +110,10 @@ describe('Helper AI server validation & Quadlet rendering (AI8)', () => {
 		expect(unit).toContain('ShmSize=64m');
 
 		const netUnit = renderNetworkUnit(AI_INTERNAL_NETWORK);
-		expect(netUnit).toContain('Internal=true');
+		expect(netUnit).toContain(`NetworkName=${AI_INTERNAL_NETWORK}`);
+		expect(netUnit).toContain('DisableDNS=true');
+		expect(netUnit).toContain(`PodmanArgs=--interface-name ${AI_SERVER_BRIDGE}`);
+		expect(netUnit).not.toContain('Internal=true');
 	});
 
 	test('rejects forbidden args, dev mode env, disallowed images and non-ais_ ids', () => {

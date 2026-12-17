@@ -765,8 +765,19 @@ export const BROKER_ID_PREFIX = 'mq_';
 export const AI_SERVER_ID_PREFIX = 'ais_';
 /** Host directory holding verified content-addressed model weight revisions (docs/AI.md AI6). */
 export const AI_MODELS_ROOT = '/var/lib/yoal/models';
-/** Internal Podman network with `Internal=true` (zero outbound internet egress, AI8). */
-export const AI_INTERNAL_NETWORK = 'yoal-ai-internal';
+/**
+ * Dedicated Podman bridge network for AI model servers (AI8).
+ *
+ * Uses a normal (non-`Internal=true`) bridge with a fixed host interface (`AI_SERVER_BRIDGE`) and
+ * DNS disabled, paired with an nftables egress guard (`table inet yoal-ai-egress`) that drops all
+ * container-initiated traffic leaving the bridge. Podman's `Internal=true` breaks host-loopback
+ * `PublishPort=127.0.0.1:<port>:<containerPort>` forwarding under Netavark (connections time out).
+ * Renamed from `yoal-ai-internal` so upgraded nodes create the non-internal bridge cleanly without
+ * hitting "network is in use" while existing model containers migrate off the old internal network.
+ */
+export const AI_INTERNAL_NETWORK = 'yoal-ai';
+/** Fixed Linux bridge interface name for `AI_INTERNAL_NETWORK`, referenced by `yoal-ai-egress`. */
+export const AI_SERVER_BRIDGE = 'yoal-ai0';
 
 export const AI_ENGINE_IDS = ['vllm', 'llama.cpp', 'tei', 'yoal-tasks', 'yoal-tasks-docling', 'whisper', 'custom'] as const;
 export type AiEngineId = (typeof AI_ENGINE_IDS)[number];

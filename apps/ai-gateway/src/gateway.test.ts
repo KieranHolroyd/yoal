@@ -1347,4 +1347,120 @@ describe('AiGatewayApp (N2)', () => {
 		expect(res.status).toBe(504);
 		expect(((await res.json()) as { error: { code: string } }).error.code).toBe('timeout');
 	});
+
+	test('accepts multipart/form-data, raw image/* bytes, and direct base64 JSON on image endpoints without ejecting healthy copies on bad URLs', async () => {
+		const seen: Array<{ url: string; contentType: string | null; bodyBytes: number; threshold?: number }> = [];
+		const mockFetch = (async (url: string | URL, init?: RequestInit) => {
+			const u = String(url);
+			const ct = new Headers(init?.headers).get('content-type');
+			if (u === 'http://fake-nsfw/tasks/classify-image') {
+				let bodyBytes = 0;
+				let threshold: number | undefined;
+				if (ct === 'application/json') {
+					const parsed = JSON.parse(String(init?.body ?? '{}')) as { data: string; threshold?: number };
+					bodyBytes = Buffer.from(parsed.data, 'base64').byteLength;
+					threshold = parsed.threshold;
+				} else if (init?.body instanceof Uint8Array) {
+					bodyBytes = init.body.byteLength;
+				}
+				seen.push({ url: u, contentType: ct, bodyBytes, threshold });
+				return Response.json({
+					model: 'nsfw',
+					scores: { normal: 0.96, nsfw: 0.04 },
+					flagged: false,
+					flagged_labels: [],
+					threshold: threshold ?? 0.7,
+				});
+			}
+			if (u === 'http://fake-ocr/tasks/ocr') {
+				const parsed = JSON.parse(String(init?.body ?? '{}')) as { data: string; mime: string };
+				seen.push({ url: u, contentType: parsed.mime, bodyBytes: Buffer.from(parsed.data, 'base64').byteLength });
+				return Response.json({ pages: [{ index: 1, text: 'hello ocr' }], usage: { pages: 1 } });
+			}
+			return new Response('not found', { status: 404 });
+		}) as unknown as typeof fetch;
+
+		const state = buildTestState(rawKey, pubJwk);
+		state.routes.find((r) => r.routeName === 'yoal/nsfw')!.copies[0]!.status = 'ready';
+		const app = new AiGatewayApp(state, { fetchFn: mockFetch });
+		const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+		// 1. multipart/form-data to /v1/moderations with threshold
+		const form = new FormData();
+		form.set('model', 'yoal/nsfw');
+		form.set('threshold', '0.5');
+		form.set('file', new Blob([pngBytes], { type: 'image/png' }), 'test.png');
+		const multiRes = await app.handle(
+			new Request('http://ai.sites.test/v1/moderations', {
+				method: 'POST',
+				headers: { authorization: `Bearer ${rawKey}` },
+				body: form,
+			}),
+		);
+		expect(multiRes.status).toBe(200);
+		const multiBody = (await multiRes.json()) as { results: Array<{ flagged: boolean; yoal: { threshold: number } }> };
+		expect(multiBody.results[0]!.flagged).toBe(false);
+		expect(multiBody.results[0]!.yoal.threshold).toBe(0.5);
+		expect(seen[0]!.bodyBytes).toBe(pngBytes.byteLength);
+		expect(seen[0]!.threshold).toBe(0.5);
+
+		// 2. Raw image/png binary upload with ?model=yoal/nsfw
+		const rawRes = await app.handle(
+			new Request('http://ai.sites.test/v1/moderations?model=yoal/nsfw', {
+				method: 'POST',
+				headers: { authorization: `Bearer ${rawKey}`, 'content-type': 'image/png' },
+				body: pngBytes,
+			}),
+		);
+		expect(rawRes.status).toBe(200);
+		expect(seen[1]!.contentType).toBe('image/png');
+		expect(seen[1]!.bodyBytes).toBe(pngBytes.byteLength);
+
+		// 3. Direct base64 JSON `{ model, image }` on /v1/moderations
+		const b64Res = await app.handle(
+			new Request('http://ai.sites.test/v1/moderations', {
+				method: 'POST',
+				headers: { authorization: `Bearer ${rawKey}`, 'content-type': 'application/json' },
+				body: JSON.stringify({ model: 'yoal/nsfw', image: Buffer.from(pngBytes).toString('base64'), mime: 'image/png' }),
+			}),
+		);
+		expect(b64Res.status).toBe(200);
+		expect(seen[2]!.bodyBytes).toBe(pngBytes.byteLength);
+
+		// 4. Multipart upload to /v1/read
+		const ocrForm = new FormData();
+		ocrForm.set('model', 'pp-ocrv5');
+		ocrForm.set('image', new Blob([pngBytes], { type: 'image/png' }), 'doc.png');
+		const ocrRes = await app.handle(
+			new Request('http://ai.sites.test/v1/read', {
+				method: 'POST',
+				headers: { authorization: `Bearer ${rawKey}` },
+				body: ocrForm,
+			}),
+		);
+		expect(ocrRes.status).toBe(200);
+		expect(((await ocrRes.json()) as { pages: Array<{ text: string }> }).pages[0]!.text).toBe('hello ocr');
+
+		// 5. SSRF-blocked external URL does NOT eject the healthy copy for the next caller
+		const badRes = await app.handle(
+			new Request('http://ai.sites.test/v1/moderations', {
+				method: 'POST',
+				headers: { authorization: `Bearer ${rawKey}`, 'content-type': 'application/json' },
+				body: JSON.stringify({
+					model: 'yoal/nsfw',
+					input: [{ type: 'image_url', image_url: { url: 'http://127.0.0.1:8080/secret.png' } }],
+				}),
+			}),
+		);
+		expect(badRes.status).toBe(502);
+
+		const afterBad = await app.handle(
+			new Request('http://ai.sites.test/v1/moderations?model=yoal/nsfw', {
+				method: 'POST',
+				headers: { authorization: `Bearer ${rawKey}`, 'content-type': 'image/png' },
+				body: pngBytes,
+			}),
+		);
+		expect(afterBad.status).toBe(200);
+	});
 });

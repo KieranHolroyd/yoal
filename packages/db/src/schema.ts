@@ -489,13 +489,13 @@ export const haVerifications = sqliteTable(
 	(t) => [index('ha_verifications_started_idx').on(t.startedAt)],
 );
 
-/** A consumer-side loopback port for one remote database or storage instance (C2). */
+/** A consumer-side loopback port for one remote database, storage instance or AI model server (C2). */
 export const serviceEndpoints = sqliteTable(
 	'service_endpoints',
 	{
 		id: text('id').primaryKey(),
 		consumerNodeId: text('consumer_node_id').notNull(),
-		serviceKind: text('service_kind', { enum: ['database', 'storage'] }).notNull(),
+		serviceKind: text('service_kind', { enum: ['database', 'storage', 'ai'] }).notNull(),
 		serviceId: text('service_id').notNull(),
 		/** `primary` (the attachment), `pool` (its PgBouncer) or `read` (a stable read port). */
 		role: text('role', { enum: ['primary', 'pool', 'read'] }).notNull().default('primary'),

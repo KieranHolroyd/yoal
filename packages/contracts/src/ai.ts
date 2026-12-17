@@ -25,8 +25,10 @@ export const AI_SERVER_PORT_MAX = 14999;
  *
  * 1: initial template. 2: `RunInit=true` and a 30 s stop timeout (broke every start: no
  * `catatonit` on the host). 3: no init; SIGINT stop for the Python images, 30 s stop timeout.
+ * 4: move off `Internal=true` (`yoal-ai-internal`, which broke Netavark `PublishPort`) onto
+ * `yoal-ai` (`yoal-ai0`, DNS disabled + nftables egress drop).
  */
-export const AI_SERVER_UNIT_REVISION = 3;
+export const AI_SERVER_UNIT_REVISION = 4;
 
 export const aiTasks = [
 	'chat',

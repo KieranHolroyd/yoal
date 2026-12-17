@@ -494,6 +494,8 @@ export interface SystemdDriverOptions {
 	 * agent serves; the helper mounts that one directory into the replica container, read-only.
 	 */
 	replicationDir?: string;
+	/** Applies `table inet yoal-ai-egress` before an AI model container starts (AI8). */
+	aiEgressGuard?: () => Promise<void>;
 }
 
 export function defaultChown(): (path: string, uid: number, gid: number) => Promise<void> {
@@ -543,6 +545,7 @@ export class SystemdDriver {
 	private readonly chown: (path: string, uid: number, gid: number) => Promise<void>;
 	private readonly restorePollMs: number;
 	private readonly replicationDir: string;
+	private readonly aiEgressGuard: (() => Promise<void>) | null;
 	/**
 	 * Databases a PITR restore is writing into. `apply` refuses them until the restore ends, so the
 	 * agent's reconcile cannot restart a target whose data dir is being replaced.
@@ -596,6 +599,7 @@ export class SystemdDriver {
 			options.replicationDir ?? '/var/lib/yoal/agent/replication',
 			'replicationDir',
 		);
+		this.aiEgressGuard = options.aiEgressGuard ?? null;
 	}
 
 	unitPaths(id: string): UnitPaths {
@@ -1065,9 +1069,10 @@ export class SystemdDriver {
 					? await this.writeRegistryConfig(workload, registryFiles, workloadRuntimeDir)
 					: await this.writeKeyValueConfig(workload, env, workloadRuntimeDir, studioPassword);
 			if (serverConfigPath) changed = serverConfigPath.changed || changed;
-			// Ensure the internal no-egress Podman network exists for AI model servers (AI8).
+			// Ensure the dedicated Podman bridge and zero-egress nftables guard exist for AI servers (AI8).
 			if (workload.aiServer) {
 				if (await this.ensureNetworkUnit(AI_INTERNAL_NETWORK)) changed = true;
+				await this.aiEgressGuard?.();
 			}
 			// App containers (and AI model servers) run in their own user namespace; Podman needs the id range first.
 			if (this.containerSubids && !workload.database && !workload.objectStorage && !workload.broker && !workload.registry)

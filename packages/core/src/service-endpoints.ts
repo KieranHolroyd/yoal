@@ -111,6 +111,9 @@ export class ServiceEndpointService {
 		// An ingress reaches a publicly exposed database on another node through the same endpoint
 		// an attachment would use (docs/DATABASES.md §19.4, D241).
 		services.push(...this.ctx.databasePublicAccess.endpointServicesFor(consumerNodeId));
+		// An ingress reaches AI model servers on other nodes over the same mTLS overlay endpoint
+		// so model servers keep loopback-only PublishPort (docs/AI.md §7.1).
+		services.push(...this.ctx.ai.gateway.endpointServicesFor(consumerNodeId));
 		const readKeys = new Map(readServices.map((service) => [service.serviceId, service.upstreamsKey]));
 		const existingRows = this.ctx.db
 			.select()

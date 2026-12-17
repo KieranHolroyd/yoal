@@ -48,4 +48,31 @@ describe('NetworkManager forward CIDRs', () => {
 			await fs.rm(dir, { recursive: true, force: true });
 		}
 	});
+
+	test('renders AI egress guard dropping container-initiated traffic on yoal-ai0 and allows AI provider ports on overlay', async () => {
+		const dir = await fs.mkdtemp(join(tmpdir(), 'yoal-network-ai-'));
+		const argvs: string[][] = [];
+		const runner = async (argv: string[]) => {
+			argvs.push(argv);
+			if (argv[0] === 'ufw' || argv[0] === 'firewall-cmd') return { code: 1, stdout: '', stderr: '' };
+			return { code: 0, stdout: '', stderr: '' };
+		};
+		const manager = new NetworkManager({
+			paths: { configPath: join(dir, 'yoal.nft'), nftPath: 'nft', ufwPath: 'ufw', firewallCmdPath: 'firewall-cmd' },
+			runner,
+		});
+		try {
+			await manager.applyAiEgressGuard();
+			const rules = await fs.readFile(join(dir, 'yoal-ai-egress.nft'), 'utf8');
+			expect(rules).toContain('table inet yoal-ai-egress');
+			expect(rules).toContain('iifname "yoal-ai0" ct state established,related accept');
+			expect(rules).toContain('iifname "yoal-ai0" drop');
+			expect(argvs.some((argv) => argv[0] === 'nft' && argv.includes('-c'))).toBe(true);
+
+			const overlay = manager.renderNftables();
+			expect(overlay).toContain('tcp dport 14800-14999 accept');
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
 });

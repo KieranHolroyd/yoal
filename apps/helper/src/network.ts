@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { AI_SERVER_BRIDGE } from './validate.ts';
 import { defaultRunner, type CommandRunner } from './wireguard.ts';
 
 /**
@@ -22,6 +23,8 @@ export type OverlayPort = number | readonly [number, number];
  * exposes nothing without one. Mirrors `DATABASE_PORT_MIN/MAX` and `STORAGE_PORT_MIN/MAX`.
  */
 export const OVERLAY_PROVIDER_PORTS: readonly OverlayPort[] = [
+	/** AI model server host ports (mirrors `AI_SERVER_PORT_MIN/MAX`, docs/AI.md §7.1). */
+	[14800, 14999],
 	[15432, 16431],
 	[19000, 19999],
 	/** mTLS database member RPC (HA-PLANES H31, mirrors `MEMBER_RPC_DEFAULT_PORT`). */
@@ -189,6 +192,47 @@ table inet yoal-endpoints {
 \t\ttype filter hook input priority -10; policy accept;
 \t\tiifname "lo" accept
 \t\tct state new tcp dport { ${ports} } fib daddr . iif type != local drop
+\t}
+}
+`;
+	}
+
+	/**
+	 * Zero-egress guard for AI model servers (docs/AI.md §6.3, AI8). Model containers run on a
+	 * standard Podman bridge (`yoal-ai0`) so host-loopback `PublishPort` works under Netavark
+	 * (`Internal=true` breaks port publishing); this table drops every container-initiated packet
+	 * leaving the bridge (both routed internet egress and connections to the host) while allowing
+	 * replies to host-initiated loopback requests (`established,related`). Its own table, so it
+	 * applies regardless of whether ufw, firewalld or nftables manages the host.
+	 */
+	async applyAiEgressGuard(bridge = AI_SERVER_BRIDGE): Promise<{ table: string }> {
+		const path = this.aiEgressGuardPath();
+		await fs.mkdir(dirname(path), { recursive: true, mode: 0o755 });
+		await fs.writeFile(path, this.renderAiEgressGuard(bridge), { mode: 0o644 });
+		const check = await this.runner([this.paths.nftPath, '-c', '-f', path]);
+		if (check.code !== 0) throw new Error(`nftables check failed: ${check.stderr.trim()}`);
+		await this.expect([this.paths.nftPath, '-f', path], 'nftables ai egress guard');
+		return { table: 'inet yoal-ai-egress' };
+	}
+
+	aiEgressGuardPath(): string {
+		return join(dirname(this.paths.configPath), 'yoal-ai-egress.nft');
+	}
+
+	renderAiEgressGuard(bridge = AI_SERVER_BRIDGE): string {
+		if (!/^[a-zA-Z0-9._-]{1,15}$/.test(bridge)) throw new Error(`invalid AI bridge interface "${bridge}"`);
+		return `table inet yoal-ai-egress
+delete table inet yoal-ai-egress
+table inet yoal-ai-egress {
+\tchain forward {
+\t\ttype filter hook forward priority -10; policy accept;
+\t\tiifname "${bridge}" ct state established,related accept
+\t\tiifname "${bridge}" drop
+\t}
+\tchain input {
+\t\ttype filter hook input priority -10; policy accept;
+\t\tiifname "${bridge}" ct state established,related accept
+\t\tiifname "${bridge}" drop
 \t}
 }
 `;

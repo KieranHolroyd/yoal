@@ -8,7 +8,7 @@ import * as z from 'zod';
  * grant. Failover changes the endpoint's upstream, not the consumer's environment.
  */
 
-export const serviceKinds = ['database', 'storage'] as const;
+export const serviceKinds = ['database', 'storage', 'ai'] as const;
 export type ServiceKind = (typeof serviceKinds)[number];
 
 export const endpointPortRange = { min: 21_000, max: 21_999 } as const;

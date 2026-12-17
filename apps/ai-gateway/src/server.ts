@@ -174,6 +174,141 @@ function errorJson(
 /** Largest usage POST the control plane accepts (`aiUsageBatchSchema`); bigger backlogs go in chunks. */
 const USAGE_POST_MAX_RECORDS = 2000;
 
+/** Gateway paths that accept image/PDF payloads via JSON, `multipart/form-data`, or raw binary bytes. */
+const MEDIA_UPLOAD_PATHS = new Set(['/v1/moderations', '/v1/read', '/v1/images/detect', '/v1/images/redact']);
+
+/** Client-supplied media input failed validation or SSRF egress check; never ejects a healthy model copy. */
+class MediaInputError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = 'MediaInputError';
+	}
+}
+
+async function resolveMediaInput(
+	input: { url?: string; data?: string; mime?: string },
+	maxBytes: number,
+	fetchFn: typeof fetch,
+): Promise<{ bytes: Uint8Array; mime: string }> {
+	try {
+		return await resolveMediaBytes(input, maxBytes, fetchFn);
+	} catch (error) {
+		throw new MediaInputError(error instanceof Error ? error.message : String(error));
+	}
+}
+
+function isRawMediaContentType(contentType: string): boolean {
+	const mime = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+	return mime.startsWith('image/') || mime === 'application/pdf' || mime === 'application/octet-stream';
+}
+
+function parseOptionalNumber(raw: unknown): number | undefined {
+	if (typeof raw !== 'string' || !raw.trim()) return undefined;
+	const n = Number(raw);
+	return Number.isFinite(n) ? n : undefined;
+}
+
+/**
+ * Normalise `multipart/form-data` or raw binary uploads (`image/*`, `application/pdf`,
+ * `application/octet-stream`) on media routes into the standard JSON body shape so auth,
+ * routing, rate limits, policies, aliases and usage metering run identically.
+ */
+async function parseMediaUploadBody(
+	req: Request,
+	url: URL,
+	path: string,
+	rawBytes: Uint8Array,
+	contentType: string,
+): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; code: string; message: string }> {
+	const lowerCt = contentType.toLowerCase();
+	if (lowerCt.includes('multipart/form-data')) {
+		let form: Awaited<ReturnType<Response['formData']>>;
+		try {
+			form = await new Response(rawBytes, { headers: { 'content-type': contentType } }).formData();
+		} catch {
+			return { ok: false, code: 'invalid_multipart', message: 'Request body must be valid multipart/form-data.' };
+		}
+		const modelField = form.get('model');
+		const model =
+			(typeof modelField === 'string' && modelField.trim()) ||
+			url.searchParams.get('model')?.trim() ||
+			req.headers.get('x-yoal-model')?.trim() ||
+			'';
+		const mediaItems: Array<{ data: string; mime: string }> = [];
+		for (const fieldName of ['file', 'image', 'input'] as const) {
+			for (const entry of form.getAll(fieldName)) {
+				if (entry instanceof Blob) {
+					const bytes = new Uint8Array(await entry.arrayBuffer());
+					if (bytes.byteLength === 0) continue;
+					mediaItems.push({
+						data: Buffer.from(bytes).toString('base64'),
+						mime: entry.type || 'application/octet-stream',
+					});
+				}
+			}
+		}
+		if (mediaItems.length === 0) {
+			return {
+				ok: false,
+				code: 'invalid_input',
+				message: 'Multipart upload must include a non-empty "file" or "image" part.',
+			};
+		}
+		const out: Record<string, unknown> = {
+			model,
+			input: path === '/v1/moderations' ? mediaItems : mediaItems[0]!,
+		};
+		const threshold = parseOptionalNumber(form.get('threshold') ?? url.searchParams.get('threshold'));
+		if (threshold !== undefined) out.threshold = threshold;
+		const maxPages = parseOptionalNumber(form.get('max_pages') ?? url.searchParams.get('max_pages'));
+		if (maxPages !== undefined) out.max_pages = maxPages;
+		const mode = form.get('mode') ?? url.searchParams.get('mode');
+		if (typeof mode === 'string' && mode.trim()) out.mode = mode.trim();
+		const radius = parseOptionalNumber(form.get('radius') ?? url.searchParams.get('radius'));
+		if (radius !== undefined) out.radius = radius;
+		const format = form.get('format') ?? url.searchParams.get('format');
+		if (typeof format === 'string' && format.trim()) out.format = format.trim();
+		const labels = form.getAll('labels').filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+		if (labels.length > 0) out.labels = labels.flatMap((l) => l.split(',').map((s) => s.trim()).filter(Boolean));
+		const boxesRaw = form.get('boxes');
+		if (typeof boxesRaw === 'string' && boxesRaw.trim()) {
+			try {
+				const parsed = JSON.parse(boxesRaw);
+				if (Array.isArray(parsed)) out.boxes = parsed;
+			} catch {
+				return { ok: false, code: 'invalid_input', message: 'Form field "boxes" must be valid JSON.' };
+			}
+		}
+		return { ok: true, body: out };
+	}
+
+	if (isRawMediaContentType(contentType)) {
+		if (rawBytes.byteLength === 0) {
+			return { ok: false, code: 'invalid_input', message: 'Request body must not be empty.' };
+		}
+		const model = url.searchParams.get('model')?.trim() || req.headers.get('x-yoal-model')?.trim() || '';
+		const mime = contentType.split(';')[0]?.trim().toLowerCase() || 'application/octet-stream';
+		const item = { data: Buffer.from(rawBytes).toString('base64'), mime };
+		const out: Record<string, unknown> = {
+			model,
+			input: path === '/v1/moderations' ? [item] : item,
+		};
+		const threshold = parseOptionalNumber(url.searchParams.get('threshold'));
+		if (threshold !== undefined) out.threshold = threshold;
+		const maxPages = parseOptionalNumber(url.searchParams.get('max_pages'));
+		if (maxPages !== undefined) out.max_pages = maxPages;
+		const mode = url.searchParams.get('mode');
+		if (mode?.trim()) out.mode = mode.trim();
+		const radius = parseOptionalNumber(url.searchParams.get('radius'));
+		if (radius !== undefined) out.radius = radius;
+		const format = url.searchParams.get('format');
+		if (format?.trim()) out.format = format.trim();
+		return { ok: true, body: out };
+	}
+
+	return { ok: false, code: 'invalid_json', message: 'Request body must be valid JSON.' };
+}
+
 /**
  * Pure-HTTP OpenAI-compatible AI inference gateway (docs/AI.md §7, N2).
  *
@@ -547,28 +682,49 @@ export class AiGatewayApp {
 		}
 
 		let body: Record<string, unknown>;
-		try {
-			const rawBytes = new Uint8Array(await req.arrayBuffer());
-			if (rawBytes.byteLength > caller.limits.maxRequestBytes) {
-				return errorJson(
-					413,
-					'request_too_large',
-					`Request body exceeds ${caller.limits.maxRequestBytes} byte limit.`,
-					requestId,
-				);
+		const rawBytes = new Uint8Array(await req.arrayBuffer());
+		if (rawBytes.byteLength > caller.limits.maxRequestBytes) {
+			return errorJson(
+				413,
+				'request_too_large',
+				`Request body exceeds ${caller.limits.maxRequestBytes} byte limit.`,
+				requestId,
+			);
+		}
+		const contentType = req.headers.get('content-type') ?? '';
+		if (
+			MEDIA_UPLOAD_PATHS.has(path) &&
+			(contentType.toLowerCase().includes('multipart/form-data') || isRawMediaContentType(contentType))
+		) {
+			const parsed = await parseMediaUploadBody(req, url, path, rawBytes, contentType);
+			if (!parsed.ok) return errorJson(400, parsed.code, parsed.message, requestId);
+			body = parsed.body;
+		} else {
+			try {
+				body = JSON.parse(new TextDecoder().decode(rawBytes)) as Record<string, unknown>;
+			} catch {
+				return errorJson(400, 'invalid_json', 'Request body must be valid JSON.', requestId);
 			}
-			body = JSON.parse(new TextDecoder().decode(rawBytes)) as Record<string, unknown>;
-		} catch {
-			return errorJson(400, 'invalid_json', 'Request body must be valid JSON.', requestId);
 		}
 
-		const requestedModel = typeof body.model === 'string' ? body.model.trim() : '';
+		const requestedModel =
+			(typeof body.model === 'string' ? body.model.trim() : '') ||
+			(MEDIA_UPLOAD_PATHS.has(path)
+				? url.searchParams.get('model')?.trim() || req.headers.get('x-yoal-model')?.trim() || ''
+				: '');
 		this.note(requestId, {
 			...(requestedModel ? { model: requestedModel } : {}),
 			...(caller.policy?.logging === 'full' ? { body } : {}),
 		});
 		if (!requestedModel) {
-			return errorJson(400, 'missing_model', 'Request body must include a "model" string.', requestId);
+			return errorJson(
+				400,
+				'missing_model',
+				MEDIA_UPLOAD_PATHS.has(path)
+					? 'Specify "model" in the JSON body, multipart form, ?model= query parameter, or X-Yoal-Model header.'
+					: 'Request body must include a "model" string.',
+				requestId,
+			);
 		}
 
 		const task = this.taskForPath(path);
@@ -890,7 +1046,10 @@ export class AiGatewayApp {
 		} catch (error) {
 			decCopy();
 			reservation.release(0);
-			this.ejectedUntil.set(copy.copyId, Date.now() + 30_000);
+			const isMediaInput = error instanceof MediaInputError;
+			if (!isMediaInput) {
+				this.ejectedUntil.set(copy.copyId, Date.now() + 30_000);
+			}
 			this.usage.record({
 				orgId: caller.orgId,
 				projectId: caller.projectId,
@@ -902,9 +1061,13 @@ export class AiGatewayApp {
 				latencyMs: performance.now() - startedAt,
 			});
 			const isTimeout = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
-			this.noteUpstreamError(requestId, error, { server: route.serverId, copy: copy.copyId, ejectedSeconds: 30 });
+			this.noteUpstreamError(requestId, error, {
+				server: route.serverId,
+				copy: copy.copyId,
+				...(isMediaInput ? {} : { ejectedSeconds: 30 }),
+			});
 			return {
-				retryableReason: isTimeout ? 'timeout' : 'unavailable',
+				retryableReason: isMediaInput ? undefined : isTimeout ? 'timeout' : 'unavailable',
 				response: errorJson(
 					isTimeout ? 504 : 502,
 					isTimeout ? 'timeout' : 'model_unavailable',
@@ -1526,43 +1689,84 @@ export class AiGatewayApp {
 		decCopy: () => void,
 		signal?: AbortSignal,
 	): Promise<Response> {
-		// OpenAI `/v1/moderations` multimodal input shape: `{ model, input: [{ type: 'image_url', image_url: { url } }] }`
-		const rawInputs = Array.isArray(body.input) ? body.input : [body.input];
-		const imageUrls: string[] = [];
+		// Supports OpenAI multimodal `{ input: [{ type: 'image_url', image_url: { url } }] }`,
+		// Yoal `{ input: { data, mime } | { url } }`, top-level `{ image | image_url }`,
+		// and normalised multipart/raw image uploads.
+		const rawInputs =
+			body.input !== undefined
+				? Array.isArray(body.input)
+					? body.input
+					: [body.input]
+				: typeof body.image === 'string' || typeof body.image_url === 'string'
+					? [
+							{
+								...(typeof body.image_url === 'string' ? { url: body.image_url } : {}),
+								...(typeof body.image === 'string'
+									? body.image.startsWith('data:')
+										? { url: body.image }
+										: { data: body.image }
+									: {}),
+								...(typeof body.mime === 'string' ? { mime: body.mime } : {}),
+							},
+						]
+					: [];
+		const mediaInputs: Array<{ url?: string; data?: string; mime?: string }> = [];
 		for (const item of rawInputs) {
 			if (typeof item === 'object' && item !== null) {
-				const rec = item as { type?: string; image_url?: { url?: string } | string };
+				const rec = item as {
+					type?: string;
+					image_url?: { url?: string } | string;
+					url?: string;
+					data?: string;
+					mime?: string;
+				};
 				if (rec.type === 'image_url') {
 					const u = typeof rec.image_url === 'string' ? rec.image_url : rec.image_url?.url;
-					if (u) imageUrls.push(u);
+					if (u) mediaInputs.push({ url: u });
+				} else if (typeof rec.data === 'string' || typeof rec.url === 'string') {
+					mediaInputs.push({
+						...(typeof rec.url === 'string' ? { url: rec.url } : {}),
+						...(typeof rec.data === 'string' ? { data: rec.data } : {}),
+						...(typeof rec.mime === 'string' ? { mime: rec.mime } : {}),
+					});
 				}
 			}
 		}
-		if (imageUrls.length === 0) {
+		if (mediaInputs.length === 0) {
 			decCopy();
 			reservation.release(0);
 			return errorJson(
 				400,
 				'invalid_input',
-				'Image moderation requires at least one `{ type: "image_url", image_url: { url } }` item.',
+				'Image moderation requires an image upload (multipart/form-data or image/*) or JSON `{ input: [{ type: "image_url", image_url: { url } }] }`.',
 				requestId,
 			);
 		}
 		const maxImages = caller.policy?.maxImages ?? 10;
-		if (imageUrls.length > maxImages) {
+		if (mediaInputs.length > maxImages) {
 			decCopy();
 			reservation.release(0);
 			return errorJson(400, 'request_too_large', `At most ${maxImages} images per moderation request.`, requestId);
 		}
 
+		const threshold = typeof body.threshold === 'number' ? body.threshold : undefined;
 		const results: Array<Record<string, unknown>> = [];
-		for (const imgUrl of imageUrls) {
-			const media = await resolveMediaBytes({ url: imgUrl }, caller.limits.maxRequestBytes, this.fetchFn);
+		for (const mediaInput of mediaInputs) {
+			const media = await resolveMediaInput(mediaInput, caller.limits.maxRequestBytes, this.fetchFn);
+			const useJson = threshold !== undefined;
 			const res = await this.fetchFn(`${copy.upstreamUrl}/tasks/classify-image`, {
 				method: 'POST',
 				signal,
-				headers: { 'content-type': media.mime },
-				body: media.bytes,
+				headers: {
+					'content-type': useJson
+						? 'application/json'
+						: media.mime === 'application/json'
+							? 'application/octet-stream'
+							: media.mime,
+				},
+				body: useJson
+					? JSON.stringify({ data: Buffer.from(media.bytes).toString('base64'), threshold })
+					: media.bytes,
 			});
 			if (!res.ok) {
 				decCopy();
@@ -1598,7 +1802,7 @@ export class AiGatewayApp {
 			serverId: route.serverId,
 			route: route.routeName,
 			task: 'moderate',
-			images: imageUrls.length,
+			images: mediaInputs.length,
 			latencyMs: performance.now() - startedAt,
 		});
 
@@ -1632,8 +1836,11 @@ export class AiGatewayApp {
 		decCopy: () => void,
 		signal?: AbortSignal,
 	): Promise<Response> {
-		const input = (body.input ?? {}) as { url?: string; data?: string; mime?: string };
-		const media = await resolveMediaBytes(input, caller.limits.maxRequestBytes, this.fetchFn);
+		const input = (body.input ?? {
+			url: typeof body.image_url === 'string' ? body.image_url : undefined,
+			data: typeof body.image === 'string' ? body.image : undefined,
+		}) as { url?: string; data?: string; mime?: string };
+		const media = await resolveMediaInput(input, caller.limits.maxRequestBytes, this.fetchFn);
 		const policyMaxPages = caller.policy?.maxPdfPages ?? 50;
 		const maxPages = typeof body.max_pages === 'number' ? Math.min(policyMaxPages, Math.max(1, body.max_pages)) : policyMaxPages;
 
@@ -1691,7 +1898,7 @@ export class AiGatewayApp {
 			url: typeof body.image_url === 'string' ? body.image_url : undefined,
 			data: typeof body.image === 'string' ? body.image : undefined,
 		}) as { url?: string; data?: string; mime?: string };
-		const media = await resolveMediaBytes(rawInput, caller.limits.maxRequestBytes, this.fetchFn);
+		const media = await resolveMediaInput(rawInput, caller.limits.maxRequestBytes, this.fetchFn);
 		const res = await this.fetchFn(`${copy.upstreamUrl}/tasks/detect-image`, {
 			method: 'POST',
 			signal,
@@ -1745,7 +1952,7 @@ export class AiGatewayApp {
 			url: typeof body.image_url === 'string' ? body.image_url : undefined,
 			data: typeof body.image === 'string' ? body.image : undefined,
 		}) as { url?: string; data?: string; mime?: string };
-		const media = await resolveMediaBytes(rawInput, caller.limits.maxRequestBytes, this.fetchFn);
+		const media = await resolveMediaInput(rawInput, caller.limits.maxRequestBytes, this.fetchFn);
 		// Image redaction runs strictly inside the sandboxed `yoal-tasks` container, never in the gateway (Q5).
 		const res = await this.fetchFn(`${copy.upstreamUrl}/tasks/redact-image`, {
 			method: 'POST',
@@ -2325,6 +2532,12 @@ export class AiGatewayApp {
 					: '/health';
 			const deadline = Date.now() + copy.coldStartTimeoutSeconds * 1000;
 			while (Date.now() < deadline) {
+				// Pick up a fresh upstreamUrl if desired state reloaded while waking (e.g., new service endpoint).
+				const latestUrl =
+					this.state.routes
+						.flatMap((r) => r.copies)
+						.find((c) => c.serverId === copy.serverId)?.upstreamUrl ?? copy.upstreamUrl;
+				if (latestUrl !== copy.upstreamUrl) copy.upstreamUrl = latestUrl;
 				try {
 					const probe = await this.fetchFn(`${copy.upstreamUrl}${healthPath}`, {
 						method: 'GET',

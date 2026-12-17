@@ -7,6 +7,7 @@ import {
 	aiSharedOrgSettings,
 	aiUsageHourly,
 	nodes,
+	serviceEndpoints,
 } from '@yoal/db';
 import {
 	AI_KEY_PREFIX,
@@ -46,6 +47,7 @@ import {
 } from '@yoal/contracts';
 import { featureEnabled } from '../config.ts';
 import type { CoreContext } from '../context.ts';
+import type { EndpointService } from '../endpoints.ts';
 import { CoreError, ForbiddenError, NotFoundError, ValidationError } from '../errors.ts';
 import type { ProjectRow } from '../projects.ts';
 import { newId, parseJson, sha256Hex } from '../util.ts';
@@ -471,6 +473,7 @@ export class AiGatewayService {
 			})
 			.run();
 
+		this.reconcileIngressEndpoints();
 		return { serverId, modelId: modelRow.id };
 	}
 
@@ -900,6 +903,46 @@ export class AiGatewayService {
 
 	// ---------------------------------------------------------------- Desired-state projection (ingress nodes ONLY — Q3)
 
+	/**
+	 * Remote AI model servers an ingress node needs a C2/H24 mTLS service endpoint for (docs/AI.md §7.1).
+	 * Model servers publish only on their host loopback (`127.0.0.1:<hostPort>`), so an ingress gateway
+	 * on a different node dials the server through a local loopback endpoint over the WireGuard overlay.
+	 */
+	endpointServicesFor(consumerNodeId: string): EndpointService[] {
+		if (!featureEnabled(this.ctx.config, 'AI')) return [];
+		if (!this.ctx.ingressSet.nodes().includes(consumerNodeId)) return [];
+		return this.ctx.db
+			.select({ id: aiServers.id, nodeId: aiServers.nodeId, hostPort: aiServers.hostPort })
+			.from(aiServers)
+			.where(isNull(aiServers.deletedAt))
+			.all()
+			.filter(
+				(row): row is { id: string; nodeId: string; hostPort: number } =>
+					typeof row.nodeId === 'string' &&
+					row.nodeId !== consumerNodeId &&
+					typeof row.hostPort === 'number',
+			)
+			.map((row) => ({
+				kind: 'ai' as const,
+				serviceId: row.id,
+				upstreamNodeId: row.nodeId,
+				upstreamPort: row.hostPort,
+			}));
+	}
+
+	/** Re-plan every ingress node's cross-node AI service endpoints (mirrors DatabasePublicAccessService). */
+	reconcileIngressEndpoints(): void {
+		if (!featureEnabled(this.ctx.config, 'AI') || !featureEnabled(this.ctx.config, 'SERVICE_ENDPOINTS')) return;
+		if (!this.ctx.ingressSet || !this.ctx.endpoints) return;
+		for (const nodeId of this.ctx.ingressSet.nodes()) {
+			try {
+				this.ctx.endpoints.reconcile(null, nodeId);
+			} catch (error) {
+				console.error('[ai] ingress endpoint reconcile failed:', error);
+			}
+		}
+	}
+
 	desiredForNode(nodeId: string, isIngress: boolean): AiGatewayDesired | null {
 		if (!isIngress || !featureEnabled(this.ctx.config, 'AI')) return null;
 
@@ -927,6 +970,16 @@ export class AiGatewayService {
 				: [],
 		);
 
+		const endpointPorts = new Map(
+			this.ctx.db
+				.select({ serviceId: serviceEndpoints.serviceId, localPort: serviceEndpoints.localPort, role: serviceEndpoints.role })
+				.from(serviceEndpoints)
+				.where(and(eq(serviceEndpoints.consumerNodeId, nodeId), eq(serviceEndpoints.serviceKind, 'ai')))
+				.all()
+				.filter((row) => row.role === 'primary')
+				.map((row) => [row.serviceId, row.localPort]),
+		);
+
 		const disabledShared = new Map<string, string[]>();
 		for (const row of this.ctx.db
 			.select()
@@ -946,10 +999,13 @@ export class AiGatewayService {
 			if (!model) continue;
 
 			const serverNode = nodesById.get(server.nodeId);
-			const upstreamHost =
+			const localEndpointPort = server.nodeId !== nodeId ? endpointPorts.get(server.id) : undefined;
+			const upstreamUrl =
 				server.nodeId === nodeId
-					? '127.0.0.1'
-					: serverNode?.privateAddress || serverNode?.publicAddress || '127.0.0.1';
+					? `http://127.0.0.1:${server.hostPort}`
+					: localEndpointPort !== undefined
+						? `http://127.0.0.1:${localEndpointPort}`
+						: `http://${serverNode?.privateAddress || '127.0.0.1'}:${server.hostPort}`;
 			const idle = parseJson<AiServerIdle>(server.idleJson, {
 				mode: 'always',
 				afterSeconds: 900,
@@ -986,7 +1042,7 @@ export class AiGatewayService {
 					{
 						copyId: server.id,
 						serverId: server.id,
-						upstreamUrl: `http://${upstreamHost}:${server.hostPort}`,
+						upstreamUrl,
 						status: copyStatus,
 						idleMode: idle.mode,
 						coldStartTimeoutSeconds: idle.coldStartTimeoutSeconds,
@@ -1004,7 +1060,7 @@ export class AiGatewayService {
 					routeName,
 					shortName: server.name,
 					engine: server.engine as AiEngineId,
-					upstreamUrl: `http://${upstreamHost}:${server.hostPort}`,
+					upstreamUrl,
 					nativePaths: [...driver.nativePaths],
 					deniedAdminPaths: [...driver.deniedAdminPaths],
 					status: copyStatus,
