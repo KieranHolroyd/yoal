@@ -269,7 +269,8 @@ fn mount(path: &Path) -> Result<()> {
     let mover = {
         let pool = pool.clone();
         std::thread::spawn(move || {
-            let every = pool.cfg.tiering.interval.0;
+            // Floored at the old 500 ms tick, so a zero interval cannot spin the loop.
+            let every = pool.cfg.tiering.interval.0.max(Duration::from_millis(500));
             // A draining branch is emptied sooner than the tiering interval (§3.4.1).
             let drain_every = every.min(Duration::from_secs(10));
             // `draining` comes from config and never changes, so the drain deadline only
