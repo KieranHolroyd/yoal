@@ -66,9 +66,12 @@ export class GatewayAuthIndex {
 		}
 
 		// 2. IAM `yoal_ai_` key lookup by SHA-256 (zero control-plane round trip).
-		const shaHex = createHash('sha256').update(token).digest('hex');
-		const shaB64 = createHash('sha256').update(token).digest('base64url');
-		const key = this.keysBySha256.get(shaHex) ?? this.keysByB64Url.get(shaB64);
+		// One digest per request; the base64url form is only derived when a better-auth key exists
+		// and the hex lookup missed (hex has priority, so the result is unchanged).
+		const digest = createHash('sha256').update(token).digest();
+		const key =
+			this.keysBySha256.get(digest.toString('hex')) ??
+			(this.keysByB64Url.size > 0 ? this.keysByB64Url.get(digest.toString('base64url')) : undefined);
 		if (!key) {
 			return { ok: false, status: 401, code: 'invalid_api_key', message: 'Invalid or revoked AI API key.' };
 		}
