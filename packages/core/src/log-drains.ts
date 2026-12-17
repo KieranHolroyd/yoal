@@ -442,11 +442,13 @@ export class LogDrainService {
 
 	async #deliver(id: string): Promise<number> {
 		let shipped = 0;
+		// Heads are read once per pass: rows that land mid-pass are picked up by the next tick.
+		const heads = this.#heads();
 		for (let round = 0; round < BATCHES_PER_TICK; round += 1) {
 			const row = this.ctx.sqlite.query<DrainRow, [string]>('SELECT * FROM log_drains WHERE id = ?').get(id);
 			if (!row || row.enabled !== 1) break;
 			const from: Cursors = { log: row.log_cursor, service: row.service_cursor, broker: row.broker_cursor };
-			const batch = this.#readBatch(row);
+			const batch = this.#readBatch(row, heads);
 			if (batch.lines.length === 0) {
 				this.#moveCursors(row, from, batch.next, {});
 				break;
@@ -516,8 +518,7 @@ export class LogDrainService {
 		return { log: head('log_events'), service: head('service_log_events'), broker: head('broker_log_events') };
 	}
 
-	#readBatch(row: DrainRow): Batch {
-		const heads = this.#heads();
+	#readBatch(row: DrainRow, heads: Cursors): Batch {
 		const sources = parseJson<LogDrainSource[]>(row.sources_json, []);
 		const levels = row.min_level ? LEVELS.slice(Math.max(0, LEVELS.indexOf(row.min_level))) : null;
 		const projectSources = sources.length ? PROJECT_SOURCES.filter((source) => sources.includes(source)) : [...PROJECT_SOURCES];
