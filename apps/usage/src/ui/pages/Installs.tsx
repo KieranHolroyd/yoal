@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ApiError, formatCount, formatDateTime, getJson, relativeTime, type InstallPage, type Overview } from '../api.ts';
+import { ApiError, formatCount, formatDateTime, getJson, relativeTime, type InstallPage } from '../api.ts';
 import { Card, Notice, PageHead } from '../components.tsx';
 import { useRouter } from '../router.tsx';
 
@@ -15,8 +15,8 @@ export function Installs({ onUnauthorized }: { onUnauthorized: () => void }) {
 	const [error, setError] = useState<string | null>(null);
 
 	useEffect(() => {
-		getJson<Overview>('/api/v1/overview?days=400')
-			.then((data) => setVersions(data.stats.versions.map((row) => row.name)))
+		getJson<{ versions: Array<{ name: string; installs: number }> }>('/api/v1/versions')
+			.then((data) => setVersions(data.versions.map((row) => row.name)))
 			.catch(() => undefined);
 	}, []);
 

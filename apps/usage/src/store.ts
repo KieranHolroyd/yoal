@@ -66,8 +66,13 @@ export interface UsageInstallPage {
 export const INSTALL_ID_HINT_LENGTH = 12;
 
 const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000;
 
 export class UsageStore {
+	/** Bumped on every write, so the memoised latest-payload read is never served across a write. */
+	private writeVersion = 0;
+	private latestMemo: { key: string; pings: UsagePing[] } | null = null;
+
 	constructor(
 		private readonly db: Database,
 		private readonly retentionDays = 400
@@ -129,6 +134,7 @@ export class UsageStore {
 				)
 				.run(ping.installId, receivedAt, receivedAt, ping.version, ping.version, ping.os, ping.arch);
 			this.prune(receivedAt);
+			this.writeVersion += 1;
 			return { stored: true };
 		})();
 	}
@@ -136,11 +142,25 @@ export class UsageStore {
 	/** Drop raw pings past the retention window; per-install latest state survives in `installs`. */
 	prune(now = Date.now()): number {
 		const cutoff = now - this.retentionDays * DAY_MS;
-		return this.db.query('DELETE FROM pings WHERE received_at < ?').run(cutoff).changes;
+		const changes = this.db.query('DELETE FROM pings WHERE received_at < ?').run(cutoff).changes;
+		if (changes > 0) this.writeVersion += 1;
+		return changes;
 	}
 
-	/** Everyone's latest ping inside the window, for the stats view. One row per install. */
+	/**
+	 * Everyone's latest ping inside the window, for the stats view. One row per install.
+	 * Memoised on (window, minute, write version): the parse of every install's payload is the cost
+	 * of an overview load, and the window edge is only ever a minute stale.
+	 */
 	private latestPayloads(now: number, days: number): UsagePing[] {
+		const key = `${days}:${Math.floor(now / MINUTE_MS)}:${this.writeVersion}`;
+		if (this.latestMemo?.key === key) return this.latestMemo.pings;
+		const pings = this.queryLatestPayloads(now, days);
+		this.latestMemo = { key, pings };
+		return pings;
+	}
+
+	private queryLatestPayloads(now: number, days: number): UsagePing[] {
 		const since = now - days * DAY_MS;
 		const rows = this.db
 			.query<{ payload_json: string }, [number]>(
@@ -253,6 +273,16 @@ export class UsageStore {
 		};
 	}
 
+	/** Top versions among installs seen in the window. The dashboard's version filter uses the same list. */
+	versionCounts(now = Date.now(), days = 30): Array<{ name: string; installs: number }> {
+		const since = now - days * DAY_MS;
+		return this.db
+			.query<{ name: string; installs: number }, [number]>(
+				`SELECT last_version AS name, COUNT(*) AS installs FROM installs WHERE last_seen_at >= ? GROUP BY last_version ORDER BY installs DESC, name LIMIT 20`
+			)
+			.all(since);
+	}
+
 	stats(now = Date.now(), days = 30): UsageStats {
 		const since = now - days * DAY_MS;
 		const payloads = this.latestPayloads(now, days);
@@ -307,7 +337,7 @@ export class UsageStore {
 				inWindow: this.count('SELECT COUNT(*) AS count FROM pings WHERE received_at >= ?', since),
 				last24h: this.count('SELECT COUNT(*) AS count FROM pings WHERE received_at >= ?', now - DAY_MS)
 			},
-			versions: grouped('last_version').slice(0, 20),
+			versions: this.versionCounts(now, days),
 			os: grouped('os'),
 			arch: grouped('arch'),
 			metrics,
