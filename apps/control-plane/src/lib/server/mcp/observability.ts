@@ -61,7 +61,11 @@ export function registerObservabilityTools({ tool, principal, era }: McpToolCont
 					return { points: [], note: 'Telemetry is not enabled on this install.' };
 				// Telemetry is global; only this org's projects are visible to this principal.
 				const projectId = project ? core.projects.requireRow(principal, project).id : undefined;
-				const orgProjects = new Set(core.projects.list(principal, { includeDeleted: true }).map((row) => row.id));
+				// A single project is already membership-checked by requireRow and filtered in the query,
+				// so the org-wide project list is only needed when no project was named.
+				const orgProjects = projectId
+					? undefined
+					: new Set(core.projects.list(principal, { includeDeleted: true }).map((row) => row.id));
 				const now = Date.now();
 				const points = await core.ctx.telemetry.query({
 					host,
@@ -70,7 +74,13 @@ export function registerObservabilityTools({ tool, principal, era }: McpToolCont
 					to: to ? new Date(to) : new Date(now),
 					interval,
 				});
-				return { points: points.filter((point) => point.projectId !== null && orgProjects.has(point.projectId)) };
+				return {
+					points: points.filter((point) =>
+						projectId
+							? point.projectId === projectId
+							: point.projectId !== null && orgProjects!.has(point.projectId),
+					),
+				};
 			}),
 	);
 
