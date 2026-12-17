@@ -22,6 +22,7 @@ import type { WorkloadRow } from './workloads.ts';
 
 type ScalingRow = typeof workloadScaling.$inferSelect;
 type UsageRow = typeof workloadUsage.$inferSelect;
+type WorkloadReplicaRow = typeof workloadReplicas.$inferSelect;
 
 /** A usage sample older than this says nothing about the copy now. */
 export const USAGE_FRESH_MS = 90_000;
@@ -69,6 +70,15 @@ export class ScalingService {
 				.all()
 				.map((row) => [row.copyId, row]),
 		);
+		this.ctx.db.transaction(() => this.#writeUsage(samples, nodeId, now, previous));
+	}
+
+	#writeUsage(
+		samples: ReadonlyArray<{ id: string; memoryBytes?: number; cpuNanos?: number }>,
+		nodeId: string,
+		now: number,
+		previous: Map<string, UsageRow>,
+	): void {
 		for (const sample of samples) {
 			const last = previous.get(sample.id);
 			const elapsedMs = last && last.nodeId === nodeId ? now - last.sampledAt : 0;
@@ -137,14 +147,13 @@ export class ScalingService {
 			};
 		// Ask about a second copy: with one copy every mode looks the same.
 		const { mode, blocker } = this.ctx.workloads.scalingMode(project, { ...spec, replicas: Math.max(2, spec.replicas) }, workload);
-		const copies = workload ? this.#copies(workload, spec) : [];
+		// One read of the copy rows serves both the copy list and the waiting count (O203).
+		const replicaRows = workload
+			? this.ctx.db.select().from(workloadReplicas).where(eq(workloadReplicas.workloadId, workload.id)).all()
+			: [];
+		const copies = workload ? this.#copies(workload, spec, replicaRows) : [];
 		const waiting = workload
-			? this.ctx.db
-					.select()
-					.from(workloadReplicas)
-					.where(eq(workloadReplicas.workloadId, workload.id))
-					.all()
-					.filter((copy) => copy.deploymentId !== null && copy.deploymentId !== workload.deploymentId).length
+			? replicaRows.filter((copy) => copy.deploymentId !== null && copy.deploymentId !== workload.deploymentId).length
 			: 0;
 		return {
 			project: project.slug,
@@ -495,16 +504,15 @@ export class ScalingService {
 		return this.ctx.db.select().from(workloadUsage).where(eq(workloadUsage.workloadId, workloadId)).all();
 	}
 
-	#copies(workload: WorkloadRow, spec: WorkloadSpec): ScalingCopyView[] {
-		const nodeRows = new Map(this.ctx.db.select().from(nodes).all().map((node) => [node.id, node]));
+	#copies(workload: WorkloadRow, spec: WorkloadSpec, replicaRows: WorkloadReplicaRow[]): ScalingCopyView[] {
 		const usage = new Map(this.#usage(workload.id).map((row) => [row.copyId, row]));
 		const now = this.ctx.now();
-		const rows = this.ctx.db
-			.select()
-			.from(workloadReplicas)
-			.where(eq(workloadReplicas.workloadId, workload.id))
-			.all()
-			.sort((a, b) => a.replicaIndex - b.replicaIndex);
+		const rows = [...replicaRows].sort((a, b) => a.replicaIndex - b.replicaIndex);
+		// Only the nodes the copies sit on (O203), not the whole fleet.
+		const nodeIds = [...new Set([...rows.map((row) => row.nodeId), workload.nodeId].filter((id): id is string => id !== null))];
+		const nodeRows = new Map(
+			nodeIds.length === 0 ? [] : this.ctx.db.select().from(nodes).where(inArray(nodes.id, nodeIds)).all().map((node) => [node.id, node]),
+		);
 		// Without rows every copy shares the workload's node (one copy, a function, a runner pool).
 		const placed =
 			rows.length > 0
@@ -591,7 +599,12 @@ export class ScalingService {
 		project: ProjectRow,
 		result: { from: number; to: number; added: Array<{ index: number; nodeId: string }>; removed: Array<{ index: number; nodeId: string }> },
 	): ScaleResult {
-		const names = new Map(this.ctx.db.select({ id: nodes.id, name: nodes.name }).from(nodes).all().map((node) => [node.id, node.name]));
+		const touched = [...new Set([...result.added, ...result.removed].map((copy) => copy.nodeId))];
+		const names = new Map(
+			touched.length === 0
+				? []
+				: this.ctx.db.select({ id: nodes.id, name: nodes.name }).from(nodes).where(inArray(nodes.id, touched)).all().map((node) => [node.id, node.name]),
+		);
 		const named = (copy: { index: number; nodeId: string }) => ({ ...copy, nodeName: names.get(copy.nodeId) ?? copy.nodeId });
 		return { project: project.slug, from: result.from, to: result.to, added: result.added.map(named), removed: result.removed.map(named) };
 	}
