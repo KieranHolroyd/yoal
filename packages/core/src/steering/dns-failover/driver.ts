@@ -136,6 +136,8 @@ export class DnsFailoverDriver implements SteeringDriver {
 	 * this driver made. Bounded by the number of managed names.
 	 */
 	#listings = new Map<string, { at: number; records: DnsRecord[] }>();
+	/** Bumped whenever a pass drops a listing, so an in-flight observe() does not re-cache a stale one. */
+	#listingEpoch = 0;
 	#retryIndex = 0;
 
 	constructor(options: DnsFailoverDriverOptions) {
@@ -190,8 +192,9 @@ export class DnsFailoverDriver implements SteeringDriver {
 				if (cached && now - cached.at < LISTING_REUSE_MS) {
 					listed = cached.records;
 				} else {
+					const epoch = this.#listingEpoch;
 					listed = await this.#options.provider.listRecords(target.name);
-					this.#listings.set(key, { at: now, records: listed });
+					if (epoch === this.#listingEpoch) this.#listings.set(key, { at: now, records: listed });
 				}
 				observed[key] = listed.map((record) => ({
 					id: record.id,
@@ -402,6 +405,7 @@ export class DnsFailoverDriver implements SteeringDriver {
 			// Writes below change this name's records, so the cached listing is dropped now and only
 			// re-cached at the end of the pass when nothing was attempted for it.
 			this.#listings.delete(name);
+			this.#listingEpoch += 1;
 			const attemptsBefore = report.written + report.failed;
 			const ttl = target.proxied ? 1 : target.ttl;
 			// A name is pruned only when every intended entry is confirmed present. Otherwise a failed
