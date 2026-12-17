@@ -47,6 +47,8 @@ import { platformEnvChange, readPlatformEnv, recordPlatformEnv, recordedConfigDi
 const EPOCH_FILE = 'ha-control-epoch.json';
 const ENROLMENT_FILE = 'ha-control-enrolment.json';
 const REPLICA_FILE = 'ha-control-replica.json';
+/** How often an otherwise unchanged primary refreshes its recorded lease expiry (O023). */
+const CONTROL_RECORD_REFRESH_MS = 60_000;
 
 export interface ControlPlaneEnrolmentInput {
 	nodeId: string;
@@ -69,6 +71,16 @@ export class ControlPlaneService {
 	#nodeId: string;
 	#failure: string | null = null;
 	#lastSnapshot: ControlStandbySnapshot | null = null;
+	/** What this process last wrote for its control state, so an idle primary does not rewrite it (O023). */
+	#recorded: {
+		role: string;
+		epoch: number;
+		holderNodeId: string | null;
+		canPromote: boolean;
+		replicationLagSeconds: number | null;
+		leaseExpiresAt: number | null;
+		writtenAt: number;
+	} | null = null;
 	#enrolment: ControlEnrolmentRecord | null = null;
 	#lastEnvSync = 0;
 	/** A lease tick is in flight; the next interval skips instead of overlapping it. */
@@ -352,6 +364,9 @@ export class ControlPlaneService {
 	 */
 	report(report: ControlReport & { nodeId: string }): void {
 		const now = this.ctx.now();
+		// This row may be the one #record skips rewriting; forget what it wrote so the next record
+		// writes again (O023).
+		if (report.nodeId === this.#nodeId) this.#recorded = null;
 		this.ctx.db
 			.insert(controlState)
 			.values({
@@ -599,6 +614,7 @@ export class ControlPlaneService {
 		await rename(temporary, path);
 		if (!this.#readOnlyProcess && this.#runtime?.snapshot().role === 'primary') {
 			this.ctx.db.update(nodes).set({ haEpoch: durable, updatedAt: this.ctx.now() }).where(eq(nodes.id, this.#nodeId)).run();
+			this.#recorded = null;
 		}
 	}
 
@@ -633,8 +649,31 @@ export class ControlPlaneService {
 		// A standby must not write its followed database. Its live status is served from memory and
 		// the primary's row is the one readers use. A read-only process holding the lease restarts
 		// before it writes (D303).
-		if (snapshot.role !== 'primary' || this.#readOnlyProcess) return;
+		if (snapshot.role !== 'primary' || this.#readOnlyProcess) {
+			// Forget what was written: another process may write these rows while this one follows.
+			this.#recorded = null;
+			return;
+		}
 		const now = this.ctx.now();
+		const last = this.#recorded;
+		const unchanged =
+			last !== null &&
+			last.role === snapshot.role &&
+			last.epoch === snapshot.epoch &&
+			last.holderNodeId === snapshot.lease.holderNodeId &&
+			last.canPromote === snapshot.canPromote &&
+			last.replicationLagSeconds === snapshot.replica.lagSeconds;
+		// Every renewal moves the lease expiry, so that alone is refreshed at most once a minute (O023).
+		if (unchanged && (last.leaseExpiresAt === snapshot.lease.expiresAt || now - last.writtenAt < CONTROL_RECORD_REFRESH_MS)) return;
+		this.#recorded = {
+			role: snapshot.role,
+			epoch: snapshot.epoch,
+			holderNodeId: snapshot.lease.holderNodeId,
+			canPromote: snapshot.canPromote,
+			replicationLagSeconds: snapshot.replica.lagSeconds,
+			leaseExpiresAt: snapshot.lease.expiresAt,
+			writtenAt: now,
+		};
 		this.ctx.db.update(nodes).set({ haEpoch: snapshot.epoch, updatedAt: now }).where(eq(nodes.id, this.#nodeId)).run();
 		this.ctx.db
 			.insert(controlState)

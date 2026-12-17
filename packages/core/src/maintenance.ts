@@ -703,6 +703,12 @@ export class MaintenanceService {
 		this.ctx.db.delete(shareLinks).where(lt(shareLinks.revokedAt, cutoff)).run();
 		// Password lockout rows for addresses that stopped failing (incl. unknown ones) (bug #47).
 		this.ctx.userPoolEngine.pruneLockouts();
+		// Pool sign-in rows past expiry are already rejected by every lookup, so they only grow the
+		// database. Keep them one day past expiry, then drop them (O017). Invites are not pruned: the
+		// pool's invite list shows expired and used invites.
+		const expired = this.ctx.now() - DAY_MS;
+		for (const table of ['user_pool_sessions', 'user_pool_codes', 'user_pool_email_tokens'])
+			this.ctx.sqlite.run(`DELETE FROM ${table} WHERE expires_at < ?`, [expired]);
 	}
 
 	/** Managed databases near their storage budget or connection limit (D57). */

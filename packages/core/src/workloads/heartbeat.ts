@@ -15,9 +15,13 @@ export function applyHeartbeat(
 	actualStateVersion?: number,
 ): void {
 	applyReplicaReports(ctx, nodeId, reports, actualStateVersion);
-	for (const report of aggregateReplicaReports(reports)) {
-		const row = ctx.db.select().from(workloads).where(eq(workloads.id, report.id)).get();
-		if (!row || row.nodeId !== nodeId) continue;
+	const aggregated = aggregateReplicaReports(reports);
+	if (aggregated.length === 0) return;
+	// One read of this node's workloads (indexed by node) instead of a lookup per reported workload (O090).
+	const owned = new Map(ctx.db.select().from(workloads).where(eq(workloads.nodeId, nodeId)).all().map((row) => [row.id, row]));
+	for (const report of aggregated) {
+		const row = owned.get(report.id);
+		if (!row) continue;
 		const status: WorkloadStatus =
 			report.status === 'running' && report.restarts >= 5 ? 'failed' : report.status;
 		// A surge move ends here: the new copy is up, so the route follows it and the old node
