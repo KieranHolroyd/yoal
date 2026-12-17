@@ -1326,9 +1326,9 @@ export class AiGatewayApp {
 			const accept = req.headers.get('accept');
 			if (accept) headers.set('accept', accept);
 
-			// Stream the request body upstream instead of buffering it; the Content-Length pre-check above
-			// is the only size guard on this path, as before.
-			const rawBody = req.method === 'GET' || req.method === 'HEAD' ? undefined : (req.body ?? undefined);
+			// Buffered, not streamed: a streamed body goes upstream chunked (no Content-Length), which some
+			// engines reject (O073 review).
+			const rawBody = req.method === 'GET' || req.method === 'HEAD' ? undefined : new Uint8Array(await req.arrayBuffer());
 			const upstream = await this.fetchFn(`${direct.upstreamUrl}${path}${url.search}`, {
 				method: req.method,
 				headers,
