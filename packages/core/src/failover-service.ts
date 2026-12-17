@@ -26,7 +26,7 @@ import { CoreError } from './errors.ts';
 import { canAdvance } from './failover.ts';
 import { IngressHealth } from './ingress-health.ts';
 import { ControlPlaneLease, SqliteLeaseStore, type LeaseDecision } from './lease.ts';
-import { OFFLINE_AFTER_MS } from './nodes.ts';
+import { OFFLINE_AFTER_MS, rolesFor } from './nodes.ts';
 import { buildSystemPrincipal } from './iam/system.ts';
 import { newId, parseJson, randomToken } from './util.ts';
 import { partitionByPrimaryRegion } from './regions.ts';
@@ -361,8 +361,23 @@ export class FailoverService {
 		const graceMs = config.failover.graceSeconds * 1000;
 		const replicaGraceMs = config.replicas.failoverGraceSeconds * 1000;
 		const facts = new Map<string, NodeFact>();
-		for (const row of this.ctx.db.select().from(nodes).all()) {
-			const view = this.ctx.nodes.view(row);
+		// Narrow select: only roles are needed from each node, so skip the wide JSON columns
+		// and the per-node certificate lookup that nodes.view() would perform.
+		const rows = this.ctx.db
+			.select({
+				id: nodes.id,
+				name: nodes.name,
+				zone: nodes.zone,
+				status: nodes.status,
+				mode: nodes.mode,
+				canBuild: nodes.canBuild,
+				rolesJson: nodes.rolesJson,
+				lastHeartbeatAt: nodes.lastHeartbeatAt,
+				createdAt: nodes.createdAt,
+			})
+			.from(nodes)
+			.all();
+		for (const row of rows) {
 			const silentMs = Math.max(0, now - (row.lastHeartbeatAt ?? row.createdAt));
 			facts.set(row.id, {
 				id: row.id,
@@ -370,7 +385,7 @@ export class FailoverService {
 				zone: row.zone,
 				status: row.status,
 				mode: row.mode,
-				roles: view.roles,
+				roles: rolesFor(row),
 				lastHeartbeatAt: row.lastHeartbeatAt,
 				silentMs,
 				lost: silentMs >= graceMs,
