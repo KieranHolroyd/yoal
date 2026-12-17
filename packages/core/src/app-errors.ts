@@ -120,6 +120,21 @@ export class AppErrorPayloadTooLarge extends Error {
 	}
 }
 
+interface TargetStats {
+	unresolved: number;
+	events24h: number;
+	last_seen_at: number | null;
+	first_seen_at: number | null;
+}
+
+interface TargetFacts {
+	project: { slug: string; name: string } | undefined;
+	key: { id: string; public_key: string } | null;
+	stats: TargetStats;
+	daily: number[];
+	usage: AppErrorUsageView;
+}
+
 interface ProjectRow {
 	dsn_project_id: number;
 	project_id: string;
@@ -510,9 +525,14 @@ export interface ParsedEnvelope {
 	ignored: string[];
 }
 
+/** A Buffer over the same bytes (no copy). Callers only read from it. */
+function bytesView(body: Uint8Array): Buffer {
+	return Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+}
+
 /** Parse a Sentry envelope on bytes: `length` is bytes, and a payload may be any UTF-8. */
 export function parseSentryEnvelope(body: Uint8Array): ParsedEnvelope {
-	const buffer = Buffer.from(body);
+	const buffer = bytesView(body);
 	const readLine = (offset: number): { line: string; next: number } => {
 		const end = buffer.indexOf(0x0a, offset);
 		if (end === -1) return { line: buffer.subarray(offset).toString('utf8'), next: buffer.length };
@@ -842,6 +862,7 @@ export class AppErrorService {
 			};
 		}
 		const placeholders = projectIds.map(() => '?').join(', ');
+		const facts = this.#targetFacts(targets, now);
 		const counts = this.ctx.sqlite
 			.query<{ status: AppErrorStatus; n: number }, Array<string>>(
 				`SELECT status, COUNT(*) AS n FROM app_error_issues WHERE project_id IN (${placeholders}) GROUP BY status`,
@@ -891,7 +912,7 @@ export class AppErrorService {
 			.all(...projectIds, dayStart);
 		return {
 			autoLink: this.#autoLinkForOrg(principal.orgId),
-			targets: targets.map((row) => this.#targetView(row)),
+			targets: targets.map((row) => this.#targetView(row, facts.get(row.project_id))),
 			summary,
 			daily: this.#bucketsFor(dailyRows, dayStart, DAY, 14),
 			newDaily: this.#bucketsFor(newRows, dayStart, DAY, 14),
@@ -1594,7 +1615,7 @@ export class AppErrorService {
 			} else {
 				if (input.body.byteLength > APP_ERROR_LIMITS.eventBytes)
 					return { status: 413, error: 'payload_too_large' };
-				const parsed = record(JSON.parse(Buffer.from(input.body).toString('utf8')));
+				const parsed = record(JSON.parse(bytesView(input.body).toString('utf8')));
 				if (!parsed) throw new ValidationError('Malformed Sentry store payload.');
 				if (parsed.type === 'transaction') ignored = ['transaction'];
 				else event = parsed;
@@ -1987,44 +2008,86 @@ export class AppErrorService {
 		return out;
 	}
 
-	#targetView(row: ProjectRow): AppErrorTargetView {
-		const project =
-			row.kind === 'project'
-				? this.ctx.sqlite
-						.query<{ slug: string; name: string }, [string]>('SELECT slug, name FROM projects WHERE id = ?')
-						.get(row.project_id)
-				: undefined;
-		const key = this.#activeKey(row.project_id);
-		const now = this.ctx.now();
-		const stats = this.ctx.sqlite
-			.query<{
-				unresolved: number;
-				events24h: number;
-				last_seen_at: number | null;
-				first_seen_at: number | null;
-			}, [string, string, number, string, string]>(
-				`SELECT
-				   (SELECT COUNT(*) FROM app_error_issues WHERE project_id = ? AND status = 'unresolved') AS unresolved,
-				   (SELECT COALESCE(SUM(h.count), 0) FROM app_error_hourly h
-				      JOIN app_error_issues i ON i.id = h.issue_id
-				     WHERE i.project_id = ? AND h.hour >= ?) AS events24h,
-				   (SELECT MAX(last_seen_at) FROM app_error_issues WHERE project_id = ?) AS last_seen_at,
-				   (SELECT MIN(first_seen_at) FROM app_error_issues WHERE project_id = ?) AS first_seen_at`,
+	/**
+	 * Per-target facts for many targets in a fixed number of grouped queries (O076), instead of
+	 * several queries per target. Each value matches the single-target query it replaces.
+	 */
+	#targetFacts(rows: ProjectRow[], now: number): Map<string, TargetFacts> {
+		const out = new Map<string, TargetFacts>();
+		if (rows.length === 0) return out;
+		const ids = rows.map((row) => row.project_id);
+		const marks = ids.map(() => '?').join(', ');
+		const projects = new Map<string, { slug: string; name: string }>();
+		const projectIds = rows.filter((row) => row.kind === 'project').map((row) => row.project_id);
+		if (projectIds.length > 0)
+			for (const project of this.ctx.sqlite
+				.query<{ id: string; slug: string; name: string }, string[]>(`SELECT id, slug, name FROM projects WHERE id IN (${projectIds.map(() => '?').join(', ')})`)
+				.all(...projectIds))
+				projects.set(project.id, { slug: project.slug, name: project.name });
+		const keys = new Map<string, { id: string; public_key: string }>();
+		for (const key of this.ctx.sqlite
+			.query<{ id: string; public_key: string; project_id: string }, string[]>(
+				`SELECT id, public_key, project_id FROM app_error_keys WHERE project_id IN (${marks}) AND revoked_at IS NULL ORDER BY created_at DESC`,
 			)
-			.get(row.project_id, row.project_id, now - 24 * HOUR, row.project_id, row.project_id)!;
+			.all(...ids))
+			if (!keys.has(key.project_id)) keys.set(key.project_id, { id: key.id, public_key: key.public_key });
+		const stats = new Map<string, TargetStats>();
+		for (const row of this.ctx.sqlite
+			.query<{ project_id: string; unresolved: number; last_seen_at: number | null; first_seen_at: number | null }, string[]>(
+				`SELECT project_id, SUM(CASE WHEN status = 'unresolved' THEN 1 ELSE 0 END) AS unresolved,
+				   MAX(last_seen_at) AS last_seen_at, MIN(first_seen_at) AS first_seen_at
+				 FROM app_error_issues WHERE project_id IN (${marks}) GROUP BY project_id`,
+			)
+			.all(...ids))
+			stats.set(row.project_id, { unresolved: row.unresolved, events24h: 0, last_seen_at: row.last_seen_at, first_seen_at: row.first_seen_at });
+		for (const row of this.ctx.sqlite
+			.query<{ project_id: string; n: number }, Array<string | number>>(
+				`SELECT i.project_id AS project_id, COALESCE(SUM(h.count), 0) AS n FROM app_error_hourly h
+				 JOIN app_error_issues i ON i.id = h.issue_id
+				 WHERE i.project_id IN (${marks}) AND h.hour >= ? GROUP BY i.project_id`,
+			)
+			.all(...ids, now - 24 * HOUR)) {
+			const entry = stats.get(row.project_id);
+			if (entry) entry.events24h = row.n;
+			else stats.set(row.project_id, { unresolved: 0, events24h: row.n, last_seen_at: null, first_seen_at: null });
+		}
 		const dayStart = Math.floor(now / DAY) * DAY - 6 * DAY;
-		const daily = this.#bucketsFor(
-			this.ctx.sqlite
-				.query<{ hour: number; n: number }, [string, number]>(
-					`SELECT h.hour AS hour, SUM(h.count) AS n FROM app_error_hourly h
-					 JOIN app_error_issues i ON i.id = h.issue_id
-					 WHERE i.project_id = ? AND h.hour >= ? GROUP BY h.hour`,
-				)
-				.all(row.project_id, dayStart),
-			dayStart,
-			DAY,
-			7,
-		);
+		const dailyRows = new Map<string, Array<{ hour: number; n: number }>>();
+		for (const row of this.ctx.sqlite
+			.query<{ project_id: string; hour: number; n: number }, Array<string | number>>(
+				`SELECT i.project_id AS project_id, h.hour AS hour, SUM(h.count) AS n FROM app_error_hourly h
+				 JOIN app_error_issues i ON i.id = h.issue_id
+				 WHERE i.project_id IN (${marks}) AND h.hour >= ? GROUP BY i.project_id, h.hour`,
+			)
+			.all(...ids, dayStart)) {
+			const list = dailyRows.get(row.project_id) ?? [];
+			list.push({ hour: row.hour, n: row.n });
+			dailyRows.set(row.project_id, list);
+		}
+		const month = monthKey(now);
+		const usage = new Map<string, { accepted: number; dropped: number; ignored: number }>();
+		for (const row of this.ctx.sqlite
+			.query<{ project_id: string; accepted: number; dropped: number; ignored: number }, Array<string>>(
+				`SELECT project_id, accepted, dropped, ignored FROM app_error_usage WHERE project_id IN (${marks}) AND month = ?`,
+			)
+			.all(...ids, month))
+			usage.set(row.project_id, row);
+		for (const row of rows) {
+			const id = row.project_id;
+			out.set(id, {
+				project: projects.get(id),
+				key: keys.get(id) ?? null,
+				stats: stats.get(id) ?? { unresolved: 0, events24h: 0, last_seen_at: null, first_seen_at: null },
+				daily: this.#bucketsFor(dailyRows.get(id) ?? [], dayStart, DAY, 7),
+				usage: toUsage(id, month, usage.get(id)),
+			});
+		}
+		return out;
+	}
+
+	#targetView(row: ProjectRow, prefetched?: TargetFacts): AppErrorTargetView {
+		const facts = prefetched ?? this.#targetFacts([row], this.ctx.now()).get(row.project_id)!;
+		const { project, key, stats, daily } = facts;
 		return {
 			id: row.project_id,
 			kind: row.kind,
@@ -2041,7 +2104,7 @@ export class AppErrorService {
 			autoLinked: row.auto_linked === 1,
 			sampleRate: row.sample_rate,
 			notify: row.notify === 1,
-			usage: this.#usageFor(row.project_id),
+			usage: facts.usage,
 			unresolved: stats.unresolved,
 			events24h: stats.events24h,
 			lastSeenAt: stats.last_seen_at,
