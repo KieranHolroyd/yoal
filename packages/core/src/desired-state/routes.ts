@@ -1,5 +1,5 @@
-import { eq, sql } from 'drizzle-orm';
-import { configSnapshots, deployments, releases, slugRedirects, workloads } from '@yoal/db';
+import { eq, inArray, or, sql } from 'drizzle-orm';
+import { configSnapshots, deployments, releases, slugRedirects, workloadReplicas, workloads } from '@yoal/db';
 import {
 	UNAVAILABLE_UPSTREAM,
 	contentUrl,
@@ -58,7 +58,7 @@ export function loginUrlFor(platformOrigin: string, mode: string, projectId: str
 export class RouteState extends DesiredStatePart {
 	/** Every deployment of every project this node serves gets its immutable preview URL. */
 	deploymentRoutes(): DeploymentRoutes {
-		const { node, nodeById, arrivingHere, targetOf, projectRows, holdsCopy } = this.state;
+		const { node, nodeById, arrivingHere, targetOf, projectRows } = this.state;
 		const routes: RouteSpec[] = [];
 		/**
 		 * The edge-only part of each policy (service tokens, whether a person could still match and
@@ -114,12 +114,26 @@ export class RouteState extends DesiredStatePart {
 		const baseByDeployment = new Map<string, Omit<RouteSpec, 'host' | 'access' | 'accessMode'>>();
 		/** Compose stacks per deployment: extra service hosts are emitted for the production pointer. */
 		const composeByDeployment = new Map<string, import('@yoal/contracts').ComposeSpec>();
+		// Only this node's workloads are read: placed here, moving away from here, or with a copy here
+		// (`holdsCopy`, the same predicate as the JS check it replaces, pushed into SQL).
 		const workloadByProject = new Map(
 			this.ctx.db
 				.select()
 				.from(workloads)
+				.where(
+					or(
+						eq(workloads.nodeId, node.id),
+						eq(workloads.movingFromNodeId, node.id),
+						inArray(
+							workloads.projectId,
+							this.ctx.db
+								.select({ projectId: workloadReplicas.projectId })
+								.from(workloadReplicas)
+								.where(eq(workloadReplicas.nodeId, node.id)),
+						),
+					),
+				)
 				.all()
-				.filter((row) => row.nodeId === node.id || row.movingFromNodeId === node.id || holdsCopy(row.projectId))
 				.map((row) => [row.projectId, row]),
 		);
 		const ingress = new IngressState(this.state);

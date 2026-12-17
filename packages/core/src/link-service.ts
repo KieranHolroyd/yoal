@@ -300,6 +300,8 @@ export class NodeLinkService {
 		if (pairs.length === 0) throw new ConflictError('A link test needs two nodes on the managed overlay.');
 		const now = this.ctx.now();
 		const result: LinkTestStartResult = { queued: [], skipped: [] };
+		// The overlay graph reads nodes and mesh states, neither written in this loop: build it once (O057).
+		let overlayGraph: ReturnType<CoreContext["nodes"]["overlayGraph"]> | null = null;
 		for (const [a, b] of pairs) {
 			const reason =
 				a.status === 'offline' || b.status === 'offline'
@@ -333,7 +335,7 @@ export class NodeLinkService {
 			this.ctx.db
 				.insert(nodeLinks)
 				.values({ fromNodeId: a.id, toNodeId: b.id, path: (() => {
-					const graph = this.ctx.nodes.overlayGraph();
+					const graph = (overlayGraph ??= this.ctx.nodes.overlayGraph());
 					return overlayPath(a.id, b.id, graph.nodes, graph.options);
 				})(), ...values })
 				.onConflictDoUpdate({ target: [nodeLinks.fromNodeId, nodeLinks.toNodeId], set: values })

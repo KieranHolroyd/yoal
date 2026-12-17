@@ -1,4 +1,4 @@
-import { eq, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or } from 'drizzle-orm';
 import { projects, workloadReplicas, workloads } from '@yoal/db';
 import {
 	appHostPorts,
@@ -87,14 +87,17 @@ export function nodeAppPortClaims(
 	nodeId: string,
 	excludeProjectId?: string | null,
 ): Map<number, PortHolder> {
+	// Only rows that can hold a port on `nodeId` are read: a workload placed there, moving away from
+	// there, or with a copy there. The same predicate as the JS check below, pushed into SQL.
+	const copiesHere = ctx.db.select({ workloadId: workloadReplicas.workloadId }).from(workloadReplicas).where(eq(workloadReplicas.nodeId, nodeId));
 	const live = ctx.db
 		.select({ id: workloads.id, projectId: workloads.projectId, nodeId: workloads.nodeId, movingFromNodeId: workloads.movingFromNodeId, specJson: workloads.specJson, slug: projects.slug })
 		.from(workloads)
 		.innerJoin(projects, eq(projects.id, workloads.projectId))
-		.where(isNull(projects.deletedAt))
+		.where(and(isNull(projects.deletedAt), or(eq(workloads.nodeId, nodeId), eq(workloads.movingFromNodeId, nodeId), inArray(workloads.id, copiesHere))))
 		.all();
 	const copyNodes = new Map<string, Set<string>>();
-	for (const row of ctx.db.select({ workloadId: workloadReplicas.workloadId, nodeId: workloadReplicas.nodeId }).from(workloadReplicas).all()) {
+	for (const row of ctx.db.select({ workloadId: workloadReplicas.workloadId, nodeId: workloadReplicas.nodeId }).from(workloadReplicas).where(eq(workloadReplicas.nodeId, nodeId)).all()) {
 		const set = copyNodes.get(row.workloadId) ?? new Set<string>();
 		set.add(row.nodeId);
 		copyNodes.set(row.workloadId, set);

@@ -49,6 +49,16 @@ describe('node settings', () => {
 	});
 });
 
+describe('identity projection (O008)', () => {
+	test('identityFor matches desiredState().identity and is null off the identity node', async () => {
+		const plain = joinNode('plain-node');
+		const direct = core.nodes.identityFor(plain.token);
+		const composed = (await core.nodes.desiredState(plain.token)).identity ?? null;
+		expect(direct).toEqual(composed);
+		expect(direct).toBeNull();
+	});
+});
+
 describe('node removal', () => {
 	const now = Date.now();
 

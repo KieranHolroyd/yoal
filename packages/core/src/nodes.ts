@@ -1,7 +1,8 @@
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { featureFlagsForGate, gateDesiredState, nodeHasCapability } from './capability-gate';
 import { featureEnabled } from './config.ts';
-import { ingressNodeIds, isIngressNode, nodeRoles } from './ingress.ts';
+import { firstIngress, ingressNodeIds, isIngressNode, nodeRoles } from './ingress.ts';
+import type { FleetNode } from './desired-state/context.ts';
 import {
 	appVolumes,
 	databaseStudioSessions,
@@ -14,7 +15,7 @@ import {
 	nodeCertificates,
 	serviceEndpoints,
 	workloads,
-	type nodes as nodesTable,
+	nodes as nodesTable,
 } from '@yoal/db';
 import {
 	HA_WORKER_ROLES,
@@ -1663,30 +1664,83 @@ export class NodeService {
 	 * endpoint on top (`overlayGraph`).
 	 */
 	overlayNodes(): OverlayNode[] {
+		// Only the columns the peer graph reads: the JSON blobs (stats, hardware, status) stay unread.
 		return this.ctx.db
-			.select()
-			.from(nodes)
+			.select({
+				id: nodesTable.id,
+				name: nodesTable.name,
+				mode: nodesTable.mode,
+				canBuild: nodesTable.canBuild,
+				rolesJson: nodesTable.rolesJson,
+				zone: nodesTable.zone,
+				networkMode: nodesTable.networkMode,
+				privateAddress: nodesTable.privateAddress,
+				wgPublicKey: nodesTable.wgPublicKey,
+				publicAddress: nodesTable.publicAddress,
+				wgEndpoint: nodesTable.wgEndpoint,
+				lanEndpoint: nodesTable.lanEndpoint,
+				privateNetwork: nodesTable.privateNetwork,
+				capabilitiesJson: nodesTable.capabilitiesJson,
+				createdAt: nodesTable.createdAt,
+			})
+			.from(nodesTable)
 			.all()
-			.map((row) => ({
-				id: row.id,
-				name: row.name,
-				zone: row.zone,
-				roles: rolesFor(row),
-				networkMode: row.networkMode,
-				privateAddress: row.privateAddress,
-				wgPublicKey: row.wgPublicKey,
-				publicAddress: row.publicAddress,
-				wgEndpoint: row.wgEndpoint,
-				lanEndpoint: row.lanEndpoint,
-				privateNetwork: row.privateNetwork,
-				// Only nodes with the Kubernetes component carry a machine subnet (docs/KUBERNETES.md §10).
-				machineSubnet: capabilities(row.capabilitiesJson).includes(KUBERNETES_CAPABILITY)
-					? machineSubnetFor(row.privateAddress)
-					: null,
-				acceptsSubnets: capabilities(row.capabilitiesJson).includes(WG_SUBNETS_CAPABILITY),
-				meshCapable: capabilities(row.capabilitiesJson).includes(WG_MESH_CAPABILITY),
-				joinedAt: row.createdAt,
-			}));
+			.map((row) => {
+				// Parsed once per row: the three capability answers below read the same list.
+				const caps = capabilities(row.capabilitiesJson);
+				return {
+					id: row.id,
+					name: row.name,
+					zone: row.zone,
+					roles: rolesFor(row),
+					networkMode: row.networkMode,
+					privateAddress: row.privateAddress,
+					wgPublicKey: row.wgPublicKey,
+					publicAddress: row.publicAddress,
+					wgEndpoint: row.wgEndpoint,
+					lanEndpoint: row.lanEndpoint,
+					privateNetwork: row.privateNetwork,
+					// Only nodes with the Kubernetes component carry a machine subnet (docs/KUBERNETES.md §10).
+					machineSubnet: caps.includes(KUBERNETES_CAPABILITY) ? machineSubnetFor(row.privateAddress) : null,
+					acceptsSubnets: caps.includes(WG_SUBNETS_CAPABILITY),
+					meshCapable: caps.includes(WG_MESH_CAPABILITY),
+					joinedAt: row.createdAt,
+				};
+			});
+	}
+
+	/**
+	 * The node that runs the identity process (IAM.md §11.2): the pinned one, else the edge, else the
+	 * first online capable node. Shared by `desiredState` and `identityFor`, so they always agree.
+	 */
+	private identityNodeIdOf(
+		fleet: ReadonlyArray<Pick<FleetNode, 'id' | 'status' | 'capabilitiesJson'>>,
+		ingressId: string | null,
+	): string | null {
+		const identityCapable = fleet.filter((row) => capabilities(row.capabilitiesJson).includes(IDENTITY_CAPABILITY));
+		const identityOnline = identityCapable.filter((row) => row.status === 'online');
+		const configuredIdentityNode = this.ctx.sqlite
+			.query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
+			.get(IDENTITY_NODE_SETTING)?.value ?? null;
+		return selectIdentityNode(
+			(identityOnline.length > 0 ? identityOnline : identityCapable).map((row) => row.id),
+			configuredIdentityNode,
+			ingressId,
+		);
+	}
+
+	/**
+	 * The identity projection the node behind `token` should hold: `desiredState(token).identity`,
+	 * read without composing the rest of the node's desired state (O008).
+	 */
+	identityFor(token: string): ReturnType<typeof identityDesiredForNode> {
+		const node = this.authenticate(token);
+		const fleet = this.ctx.db
+			.select({ id: nodes.id, mode: nodes.mode, status: nodes.status, capabilitiesJson: nodes.capabilitiesJson })
+			.from(nodes)
+			.all();
+		const ingressId = firstIngress(fleet, this.ctx.config.edgeNodeId ?? null);
+		return this.identityNodeIdOf(fleet, ingressId) === node.id ? identityDesiredForNode(this.ctx, node.id) : null;
 	}
 
 	/**
@@ -1735,16 +1789,7 @@ export class NodeService {
 		// pins it with the `identity.node_id` setting; otherwise the edge or the first online capable
 		// node wins. Scale-out later places pools individually; this scaffold sends every enabled
 		// pool to that one node.
-		const identityCapable = allNodes.filter((row) => capabilities(row.capabilitiesJson).includes(IDENTITY_CAPABILITY));
-		const identityOnline = identityCapable.filter((row) => row.status === 'online');
-		const configuredIdentityNode = this.ctx.sqlite
-			.query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
-			.get(IDENTITY_NODE_SETTING)?.value ?? null;
-		const identityNodeId = selectIdentityNode(
-			(identityOnline.length > 0 ? identityOnline : identityCapable).map((row) => row.id),
-			configuredIdentityNode,
-			ingressId,
-		);
+		const identityNodeId = this.identityNodeIdOf(allNodes, ingressId);
 
 		// Every HA Wave 1 field passes the capability gate last (HA-PLAN §9 "Mixed versions").
 		const offlineDrill = nodeHasCapability(node, OFFLINE_DRILL_CAPABILITY) ? (this.ctx.nodeDrills?.desiredForNode(node.id) ?? null) : null;
@@ -1884,7 +1929,7 @@ function capabilities(json: string | null): string[] {
 const RESERVED_LABEL_PREFIX = 'yoal.io/';
 
 /** Operator-set roles, or the mode/can_build derivation older rows rely on. */
-export function rolesFor(row: typeof nodesTable.$inferSelect): NodeRole[] {
+export function rolesFor(row: Pick<typeof nodesTable.$inferSelect, 'mode' | 'canBuild' | 'rolesJson'>): NodeRole[] {
 	const stored = parseJson<unknown>(row.rolesJson, null);
 	if (Array.isArray(stored)) {
 		const roles = [...new Set(stored.filter((value): value is NodeRole => nodeRoleSchema.safeParse(value).success))];
