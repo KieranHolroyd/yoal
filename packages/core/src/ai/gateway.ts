@@ -1,7 +1,8 @@
-import { and, eq, gte, inArray, isNull, lte, or } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, lte, or } from 'drizzle-orm';
 import {
 	aiKeyLimits,
 	aiModels,
+	aiPolicies,
 	aiProjectAttachments,
 	aiServers,
 	aiSharedOrgSettings,
@@ -53,7 +54,7 @@ import type { ProjectRow } from '../projects.ts';
 import { newId, parseJson, sha256Hex } from '../util.ts';
 import { computeManifestHash, getEngineDriver } from './engines.ts';
 import { aiBudgetPeriods, notifyAiBudgets, syncAiLimitWindows } from './limits.ts';
-import type { AiProductService } from './products.ts';
+import { type AiProductService, effectivePolicyFromRows } from './products.ts';
 import type { AiProviderService } from './providers.ts';
 
 interface AccessKeyJoinedRow {
@@ -946,7 +947,11 @@ export class AiGatewayService {
 	desiredForNode(nodeId: string, isIngress: boolean): AiGatewayDesired | null {
 		if (!isIngress || !featureEnabled(this.ctx.config, 'AI')) return null;
 
-		const allNodes = this.ctx.db.select().from(nodes).all();
+		// Only the columns read below: placement counts and the private address of a server's node.
+		const allNodes = this.ctx.db
+			.select({ id: nodes.id, status: nodes.status, mode: nodes.mode, privateAddress: nodes.privateAddress })
+			.from(nodes)
+			.all();
 		const nodesById = new Map(allNodes.map((n) => [n.id, n]));
 		const liveIngressCount = Math.max(
 			1,
@@ -1075,26 +1080,35 @@ export class AiGatewayService {
 		const dayStart = Math.floor(now / 86_400_000) * 86_400_000;
 		const monthStart = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), 1);
 
+		// Month spend per key, summed in SQL so only one row per key crosses into JS.
 		const spendByKey = new Map<string, { dayTokens: number; monthTokens: number; dayReqs: number }>();
-		const usageRows = this.ctx.db
-			.select()
-			.from(aiUsageHourly)
-			.where(gte(aiUsageHourly.hour, monthStart))
-			.all();
-		for (const u of usageRows) {
-			if (!u.keyId) continue;
-			const cur = spendByKey.get(u.keyId) ?? { dayTokens: 0, monthTokens: 0, dayReqs: 0 };
-			const toks = u.inputTokens + u.outputTokens;
-			cur.monthTokens += toks;
-			if (u.hour >= dayStart) {
-				cur.dayTokens += toks;
-				cur.dayReqs += u.requests;
-			}
-			spendByKey.set(u.keyId, cur);
+		const spendRows = this.ctx.sqlite
+			.query<{ key_id: string; month_tokens: number | null; day_tokens: number | null; day_reqs: number | null }, [number, number, number]>(
+				`SELECT key_id, SUM(input_tokens + output_tokens) AS month_tokens,
+				        SUM(CASE WHEN hour >= ? THEN input_tokens + output_tokens ELSE 0 END) AS day_tokens,
+				        SUM(CASE WHEN hour >= ? THEN requests ELSE 0 END) AS day_reqs
+				 FROM ai_usage_hourly WHERE hour >= ? AND key_id != '' GROUP BY key_id`,
+			)
+			.all(dayStart, dayStart, monthStart);
+		for (const row of spendRows) {
+			spendByKey.set(row.key_id, {
+				dayTokens: row.day_tokens ?? 0,
+				monthTokens: row.month_tokens ?? 0,
+				dayReqs: row.day_reqs ?? 0,
+			});
 		}
 
 		const limitRows = this.ctx.db.select().from(aiKeyLimits).all();
 		const limitsById = new Map(limitRows.map((l) => [l.keyId, l]));
+		// Every org's policy rows in one query, newest first, so each key resolves without its own query.
+		const policiesByOrg = new Map<string, Array<typeof aiPolicies.$inferSelect>>();
+		if (this.products) {
+			for (const policy of this.ctx.db.select().from(aiPolicies).orderBy(desc(aiPolicies.updatedAt)).all()) {
+				const list = policiesByOrg.get(policy.orgId);
+				if (list) list.push(policy);
+				else policiesByOrg.set(policy.orgId, [policy]);
+			}
+		}
 		const rawKeys = this.ctx.sqlite
 			.query<AccessKeyJoinedRow, []>(
 				`SELECT id, org_id, name, prefix, start, hash, hash_scheme, allowed_cidrs, expires_at, last_used_at, revoked_at, created_at
@@ -1107,7 +1121,9 @@ export class AiGatewayService {
 			const lim = limitsById.get(row.id);
 			if (!lim) continue;
 			const spend = spendByKey.get(row.id);
-			const policy = this.products?.effectivePolicyForKey(row.org_id, lim.projectId, row.id);
+			const policy = this.products
+				? effectivePolicyFromRows(policiesByOrg.get(row.org_id) ?? [], lim.projectId, row.id)
+				: undefined;
 			keys.push({
 				id: row.id,
 				orgId: row.org_id,

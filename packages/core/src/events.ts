@@ -450,16 +450,12 @@ export class EventService {
 		return `${this.ctx.config.platformOrigin}/api/webhooks/storage/${instanceId}`;
 	}
 
-	/** Buckets of one instance that an enabled rule watches; drives the bucket's desired state. */
-	watchedBuckets(storageId: string): Set<string> {
-		const rows = this.ctx.sqlite
-			.query<{ filter_json: string }, []>("SELECT filter_json FROM event_rules WHERE source = 'storage' AND enabled = 1")
-			.all();
-		const out = new Set<string>();
-		for (const row of rows) {
-			const filter = parseJson<StoredFilter>(row.filter_json, {});
-			if (filter.storageId === storageId && filter.bucket) out.add(filter.bucket);
-		}
+	/**
+	 * Buckets of one instance that an enabled rule watches; drives the bucket's desired state.
+	 * Pass `storageRules` (from `storageRuleBuckets()`) to reuse one scan across many instances.
+	 */
+	watchedBuckets(storageId: string, storageRules: Map<string, Set<string>> = this.storageRuleBuckets()): Set<string> {
+		const out = new Set<string>(storageRules.get(storageId) ?? []);
 		try {
 			for (const bucket of this.ctx.ai.products.watchedBuckets(storageId)) {
 				out.add(bucket);
@@ -468,51 +464,74 @@ export class EventService {
 		return out;
 	}
 
+	/** Enabled storage-source rule buckets keyed by instance id: one scan of event_rules. */
+	storageRuleBuckets(): Map<string, Set<string>> {
+		const rows = this.ctx.sqlite
+			.query<{ filter_json: string }, []>("SELECT filter_json FROM event_rules WHERE source = 'storage' AND enabled = 1")
+			.all();
+		const out = new Map<string, Set<string>>();
+		for (const row of rows) {
+			const filter = parseJson<StoredFilter>(row.filter_json, {});
+			if (!filter.storageId || !filter.bucket) continue;
+			let buckets = out.get(filter.storageId);
+			if (!buckets) out.set(filter.storageId, (buckets = new Set<string>()));
+			buckets.add(filter.bucket);
+		}
+		return out;
+	}
+
 	// ---------------------------------------------------------------- node protocol
 
 	/** Pending deliveries for live brokers on this node, leased to the caller. */
 	lease(nodeId: string, limit = LEASE_LIMIT): AgentEventLease {
-		const now = this.ctx.now();
-		const rows = this.ctx.sqlite
-			.query<DeliveryRow, [string, number, number, number]>(
-				`SELECT d.* FROM event_deliveries d JOIN brokers b ON b.id = d.broker_id
-				 WHERE b.node_id = ? AND b.deleted_at IS NULL AND d.status = 'pending'
-				   AND d.next_attempt_at <= ? AND d.leased_until <= ?
-				 ORDER BY d.created_at LIMIT ?`,
-			)
-			.all(nodeId, now, now, Math.min(Math.max(limit, 1), LEASE_LIMIT));
-		const until = now + EVENT_LEASE_SECONDS * 1000;
-		const update = this.ctx.sqlite.prepare('UPDATE event_deliveries SET leased_until = ?, attempts = attempts + 1 WHERE id = ? AND leased_until <= ?');
-		const items: AgentEventLease['items'] = [];
-		for (const row of rows) {
-			// The conditional update is the lease: a second caller in the same window gets nothing.
-			if (update.run(until, row.id, now).changes === 0) continue;
-			items.push({ id: row.id, brokerId: row.broker_id, queue: row.queue, body: parseJson(row.body_json, null) });
-		}
-		return { items, leaseSeconds: EVENT_LEASE_SECONDS };
+		// One transaction per call: the select and every lease update commit together (one WAL commit).
+		return this.ctx.sqlite.transaction((): AgentEventLease => {
+			const now = this.ctx.now();
+			const rows = this.ctx.sqlite
+				.query<DeliveryRow, [string, number, number, number]>(
+					`SELECT d.* FROM event_deliveries d JOIN brokers b ON b.id = d.broker_id
+					 WHERE b.node_id = ? AND b.deleted_at IS NULL AND d.status = 'pending'
+					   AND d.next_attempt_at <= ? AND d.leased_until <= ?
+					 ORDER BY d.created_at LIMIT ?`,
+				)
+				.all(nodeId, now, now, Math.min(Math.max(limit, 1), LEASE_LIMIT));
+			const until = now + EVENT_LEASE_SECONDS * 1000;
+			// `query` caches the prepared statement across calls, unlike `prepare` on every lease.
+			const update = this.ctx.sqlite.query('UPDATE event_deliveries SET leased_until = ?, attempts = attempts + 1 WHERE id = ? AND leased_until <= ?');
+			const items: AgentEventLease['items'] = [];
+			for (const row of rows) {
+				// The conditional update is the lease: a second caller in the same window gets nothing.
+				if (update.run(until, row.id, now).changes === 0) continue;
+				items.push({ id: row.id, brokerId: row.broker_id, queue: row.queue, body: parseJson(row.body_json, null) });
+			}
+			return { items, leaseSeconds: EVENT_LEASE_SECONDS };
+		})();
 	}
 
 	ack(nodeId: string, input: AgentEventAck): { ok: true } {
-		const now = this.ctx.now();
-		for (const result of input.results) {
-			const row = this.ctx.sqlite
-				.query<DeliveryRow & { node_id: string }, [string]>(
-					'SELECT d.*, b.node_id FROM event_deliveries d JOIN brokers b ON b.id = d.broker_id WHERE d.id = ?',
-				)
-				.get(result.id);
-			if (!row || row.node_id !== nodeId || row.status !== 'pending') continue;
-			if (result.ok) {
-				this.ctx.sqlite.run("UPDATE event_deliveries SET status = 'delivered', delivered_at = ?, leased_until = 0, last_error = NULL WHERE id = ?", [now, row.id]);
-				continue;
+		// All results of one request commit together; per-result reads stay in order, as before.
+		this.ctx.sqlite.transaction(() => {
+			const now = this.ctx.now();
+			for (const result of input.results) {
+				const row = this.ctx.sqlite
+					.query<DeliveryRow & { node_id: string }, [string]>(
+						'SELECT d.*, b.node_id FROM event_deliveries d JOIN brokers b ON b.id = d.broker_id WHERE d.id = ?',
+					)
+					.get(result.id);
+				if (!row || row.node_id !== nodeId || row.status !== 'pending') continue;
+				if (result.ok) {
+					this.ctx.sqlite.run("UPDATE event_deliveries SET status = 'delivered', delivered_at = ?, leased_until = 0, last_error = NULL WHERE id = ?", [now, row.id]);
+					continue;
+				}
+				const error = (result.error ?? 'publish failed').slice(0, 500);
+				if (now - row.created_at >= EVENT_EXPIRY_MS) {
+					this.ctx.sqlite.run("UPDATE event_deliveries SET status = 'failed', leased_until = 0, last_error = ? WHERE id = ?", [error, row.id]);
+					continue;
+				}
+				const backoff = Math.min(1000 * 2 ** Math.max(0, row.attempts - 1), RETRY_MAX_MS);
+				this.ctx.sqlite.run('UPDATE event_deliveries SET next_attempt_at = ?, leased_until = 0, last_error = ? WHERE id = ?', [now + backoff, error, row.id]);
 			}
-			const error = (result.error ?? 'publish failed').slice(0, 500);
-			if (now - row.created_at >= EVENT_EXPIRY_MS) {
-				this.ctx.sqlite.run("UPDATE event_deliveries SET status = 'failed', leased_until = 0, last_error = ? WHERE id = ?", [error, row.id]);
-				continue;
-			}
-			const backoff = Math.min(1000 * 2 ** Math.max(0, row.attempts - 1), RETRY_MAX_MS);
-			this.ctx.sqlite.run('UPDATE event_deliveries SET next_attempt_at = ?, leased_until = 0, last_error = ? WHERE id = ?', [now + backoff, error, row.id]);
-		}
+		})();
 		return { ok: true };
 	}
 

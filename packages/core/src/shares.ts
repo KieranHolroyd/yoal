@@ -30,6 +30,7 @@ import { newId, parseJson } from './util.ts';
 
 type ShareRow = typeof shares.$inferSelect;
 type MountRow = typeof shareMounts.$inferSelect;
+type ShareGrantRow = typeof shareGrants.$inferSelect;
 type NodeRow = typeof nodes.$inferSelect;
 
 /** Agent capability that mounts `shareMounts` (contracts `nodeCapabilities`). */
@@ -57,12 +58,7 @@ export class ShareService {
 
 	list(principal: Principal): ShareView[] {
 		this.assertRead(principal);
-		return this.ctx.db
-			.select()
-			.from(shares)
-			.all()
-			.map((row) => this.view(row))
-			.sort((a, b) => a.name.localeCompare(b.name));
+		return this.views(this.ctx.db.select().from(shares).all()).sort((a, b) => a.name.localeCompare(b.name));
 	}
 
 	get(principal: Principal, name: string): ShareView {
@@ -574,17 +570,8 @@ export class ShareService {
 		return ids.map((id) => names.get(id) ?? id).sort();
 	}
 
-	private mountViews(share: ShareRow): ShareMountView[] {
-		const rows = this.mountRows(share.id);
+	private mountViews(share: ShareRow, rows: MountRow[], nodeNames: Map<string, string>): ShareMountView[] {
 		if (rows.length === 0) return [];
-		const nodeNames = new Map(
-			this.ctx.db
-				.select({ id: nodes.id, name: nodes.name })
-				.from(nodes)
-				.where(inArray(nodes.id, rows.map((row) => row.nodeId)))
-				.all()
-				.map((node) => [node.id, node.name]),
-		);
 		return rows
 			.map((row) => {
 				const disk = this.ctx.disks.byId(row.diskId);
@@ -606,12 +593,47 @@ export class ShareService {
 	}
 
 	private view(row: ShareRow): ShareView {
-		const grants = this.ctx.db
-			.select()
-			.from(shareGrants)
-			.where(eq(shareGrants.shareId, row.id))
-			.all()
-			.map((grant) => ({ orgId: grant.orgId, mode: grant.mode, pathPrefix: grant.pathPrefix }));
+		return this.views([row])[0]!;
+	}
+
+	/**
+	 * Share views for many shares with one query each for grants, mounts and node names, instead of
+	 * three queries per share. Each share keeps the same fields and order as `view` did one by one.
+	 */
+	private views(rows: ShareRow[]): ShareView[] {
+		if (rows.length === 0) return [];
+		const ids = rows.map((row) => row.id);
+		const grantsByShare = new Map<string, Array<{ orgId: string; mode: ShareGrantRow['mode']; pathPrefix: string }>>();
+		for (const grant of this.ctx.db.select().from(shareGrants).where(inArray(shareGrants.shareId, ids)).all()) {
+			const list = grantsByShare.get(grant.shareId) ?? [];
+			list.push({ orgId: grant.orgId, mode: grant.mode, pathPrefix: grant.pathPrefix });
+			grantsByShare.set(grant.shareId, list);
+		}
+		const mountsByShare = new Map<string, MountRow[]>();
+		for (const mount of this.ctx.db.select().from(shareMounts).where(inArray(shareMounts.shareId, ids)).all()) {
+			const list = mountsByShare.get(mount.shareId) ?? [];
+			list.push(mount);
+			mountsByShare.set(mount.shareId, list);
+		}
+		const nodeIds = [...new Set([...mountsByShare.values()].flat().map((mount) => mount.nodeId))];
+		const nodeNames = new Map<string, string>(
+			nodeIds.length === 0
+				? []
+				: this.ctx.db
+						.select({ id: nodes.id, name: nodes.name })
+						.from(nodes)
+						.where(inArray(nodes.id, nodeIds))
+						.all()
+						.map((node) => [node.id, node.name]),
+		);
+		return rows.map((row) => this.viewOf(row, grantsByShare.get(row.id) ?? [], this.mountViews(row, mountsByShare.get(row.id) ?? [], nodeNames)));
+	}
+
+	private viewOf(
+		row: ShareRow,
+		grants: Array<{ orgId: string; mode: ShareGrantRow['mode']; pathPrefix: string }>,
+		mounts: ShareMountView[],
+	): ShareView {
 		return {
 			id: row.id,
 			name: row.name,
@@ -625,7 +647,7 @@ export class ShareService {
 			hasCredentials: Boolean(row.credentialsSealed),
 			username: row.credentialsUsername,
 			grants,
-			mounts: this.mountViews(row),
+			mounts,
 			createdAt: isoOrEpoch(row.createdAt),
 			updatedAt: isoOrEpoch(row.updatedAt),
 		};

@@ -42,6 +42,39 @@ const DEFAULT_MODERATION: AiPolicyModeration = {
 	threshold: 0.7,
 };
 
+/**
+ * Effective policy from one org's policy rows (nearest wins: key → project → org, AI17).
+ * `rows` must be ordered by `updatedAt` descending, as `effectivePolicyForKey` loads them. Pure, so
+ * a caller that resolves many keys can load the rows once and reuse them.
+ */
+export function effectivePolicyFromRows(
+	rows: Array<typeof aiPolicies.$inferSelect>,
+	projectId: string | null,
+	keyId: string,
+): AiGatewayPolicy | undefined {
+	if (rows.length === 0) return undefined;
+
+	const orgPol = rows.find((r) => r.scope === 'org');
+	const projPol = projectId ? rows.find((r) => r.scope === 'project' && r.targetId === projectId) : undefined;
+	const keyPol = rows.find((r) => r.scope === 'key' && r.targetId === keyId);
+	const chain = [orgPol, projPol, keyPol].filter((p): p is typeof aiPolicies.$inferSelect => Boolean(p));
+	if (chain.length === 0) return undefined;
+
+	let moderation: AiPolicyModeration = { ...DEFAULT_MODERATION };
+	let logging: AiLoggingMode = 'off';
+	let maxImages = 10;
+	let maxPdfPages = 50;
+
+	for (const pol of chain) {
+		const m = parseJson<AiPolicyModeration>(pol.moderationJson, DEFAULT_MODERATION);
+		moderation = { ...moderation, ...m };
+		logging = pol.logging as AiLoggingMode;
+		maxImages = pol.maxImages;
+		maxPdfPages = pol.maxPdfPages;
+	}
+	return { moderation, logging, maxImages, maxPdfPages };
+}
+
 export interface AiJobItemInvoker {
 	(item: {
 		task: AiJobTask;
@@ -194,27 +227,7 @@ export class AiProductService {
 			.where(eq(aiPolicies.orgId, orgId))
 			.orderBy(desc(aiPolicies.updatedAt))
 			.all();
-		if (rows.length === 0) return undefined;
-
-		const orgPol = rows.find((r) => r.scope === 'org');
-		const projPol = projectId ? rows.find((r) => r.scope === 'project' && r.targetId === projectId) : undefined;
-		const keyPol = rows.find((r) => r.scope === 'key' && r.targetId === keyId);
-		const chain = [orgPol, projPol, keyPol].filter((p): p is typeof aiPolicies.$inferSelect => Boolean(p));
-		if (chain.length === 0) return undefined;
-
-		let moderation: AiPolicyModeration = { ...DEFAULT_MODERATION };
-		let logging: AiLoggingMode = 'off';
-		let maxImages = 10;
-		let maxPdfPages = 50;
-
-		for (const pol of chain) {
-			const m = parseJson<AiPolicyModeration>(pol.moderationJson, DEFAULT_MODERATION);
-			moderation = { ...moderation, ...m };
-			logging = pol.logging as AiLoggingMode;
-			maxImages = pol.maxImages;
-			maxPdfPages = pol.maxPdfPages;
-		}
-		return { moderation, logging, maxImages, maxPdfPages };
+		return effectivePolicyFromRows(rows, projectId, keyId);
 	}
 
 	// ---------------------------------------------------------------- Async AI Jobs (AI23)

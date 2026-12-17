@@ -42,7 +42,19 @@ const LAGGING_INTERVALS = 2;
  *
  * Progress, lag and errors come back on the heartbeat (`storageReplication`).
  */
+type ActiveLink = {
+	row: ReplicationRow;
+	source: InstanceRow;
+	target: InstanceRow;
+	local: InstanceRow;
+	peer: InstanceRow;
+	direction: 'push' | 'pull';
+};
+
 export class StorageReplicationService {
+	/** Set only inside `withLinkScope`; a desired-state build reuses one link list for all instances. */
+	private linkScope: ActiveLink[] | null = null;
+
 	constructor(private readonly ctx: CoreContext) {}
 
 	// ---------------------------------------------------------------- surfaces
@@ -300,15 +312,27 @@ export class StorageReplicationService {
 	 * Links that can run now: both ends live and on different nodes, with a key. The runner side
 	 * (`local`) is the source unless the target sits on an edge node.
 	 */
-	private activeLinks(): Array<{
-		row: ReplicationRow;
-		source: InstanceRow;
-		target: InstanceRow;
-		local: InstanceRow;
-		peer: InstanceRow;
-		direction: 'push' | 'pull';
-	}> {
-		const out = [];
+	private activeLinks(): ActiveLink[] {
+		return this.linkScope ?? this.computeActiveLinks();
+	}
+
+	/**
+	 * Runs a synchronous desired-state build with the active-link list computed once, instead of
+	 * once per instance it serves (`peerUsersFor`, `linksFor` and `peerSecretsFor` each need it).
+	 * The scope ends with the build, so nothing stale survives into the next one.
+	 */
+	withLinkScope<T>(build: () => T): T {
+		if (this.linkScope) return build();
+		this.linkScope = this.computeActiveLinks();
+		try {
+			return build();
+		} finally {
+			this.linkScope = null;
+		}
+	}
+
+	private computeActiveLinks(): ActiveLink[] {
+		const out: ActiveLink[] = [];
 		for (const row of this.ctx.db.select().from(storageReplication).all()) {
 			if (!row.accessKeyId || !row.secretSealed) continue;
 			const source = this.instance(row.sourceId);
