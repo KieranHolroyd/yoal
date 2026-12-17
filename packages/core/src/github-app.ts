@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, or } from 'drizzle-orm';
 import { githubInstallations, settings } from '@yoal/db';
 import {
 	githubAppManifest,
@@ -374,10 +374,15 @@ export class GithubAppService {
 	/** The org's installations, plus every unclaimed one for platform admins. */
 	installations(principal: Principal): GithubInstallationView[] {
 		this.ctx.iam.require(principal, 'build:read', { type: 'org' });
-		const rows = this.ctx.db.select().from(githubInstallations).all();
 		const admin = this.ctx.platformIam.canAdminister(principal);
-		return rows
-			.filter((row) => row.orgId === principal.orgId || (admin && row.orgId === null))
+		const visible = admin
+			? or(eq(githubInstallations.orgId, principal.orgId), isNull(githubInstallations.orgId))
+			: eq(githubInstallations.orgId, principal.orgId);
+		return this.ctx.db
+			.select()
+			.from(githubInstallations)
+			.where(visible)
+			.all()
 			.sort((a, b) => a.accountLogin.localeCompare(b.accountLogin))
 			.map((row) => this.installationView(row));
 	}
