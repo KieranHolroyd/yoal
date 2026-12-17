@@ -201,8 +201,6 @@ export class ClickHouseLogStore implements LogStore {
 		// `from`, so every field's sparkline has the same FACET_SPARKLINE_BUCKETS slots.
 		const intervalMs = Math.max(1_000, Math.ceil((read.to - read.from + 1) / FACET_SPARKLINE_BUCKETS));
 		const bucketOf = (ts: number) => Math.min(FACET_SPARKLINE_BUCKETS - 1, Math.max(0, Math.floor((ts - read.from) / intervalMs)));
-		const summaries: LogFieldSummary[] = [];
-
 		const collect = async (
 			kind: LogFieldSummary['kind'],
 			names: string[],
@@ -210,8 +208,9 @@ export class ClickHouseLogStore implements LogStore {
 			sparkQuery: CompiledLogQuery,
 			label: (name: string) => string,
 			fixedType?: (name: string) => 'string' | 'number',
-		) => {
-			if (names.length === 0) return;
+		): Promise<LogFieldSummary[]> => {
+			const summaries: LogFieldSummary[] = [];
+			if (names.length === 0) return summaries;
 			const [values, sparks] = await Promise.all([this.#run(valuesQuery), this.#run(sparkQuery)]);
 			const byName = new Map<string, LogFieldSummary>();
 			for (const name of names)
@@ -230,30 +229,36 @@ export class ClickHouseLogStore implements LogStore {
 					(summary.topValues.length > 0 && summary.topValues.every((entry) => /^-?\d+(\.\d+)?$/.test(entry.value)) ? 'number' : 'string');
 				summaries.push(summary);
 			}
+			return summaries;
 		};
 
-		await collect(
+		// The three groups are independent, so they run concurrently; concatenating in the original
+		// builtin, attribute, resource order keeps the output identical to the sequential version.
+		const [builtinSummaries, attributeSummaries, resourceSummaries] = await Promise.all([
+		collect(
 			'builtin',
 			builtins,
 			compileBuiltinFacets(read, builtins, top, options),
 			compileBuiltinSparklines(read, builtins, intervalMs, options),
 			(name) => name,
 			(name) => FACET_BUILTINS.find((facet) => facet.name === name)?.type ?? 'string',
-		);
-		await collect(
+		),
+		collect(
 			'attribute',
 			attributeKeys,
 			compileMapFacets(read, 'attributes', attributeKeys, top, options),
 			compileMapSparklines(read, 'attributes', attributeKeys, intervalMs, options),
 			(key) => `@${key}`,
-		);
-		await collect(
+		),
+		collect(
 			'resource',
 			resourceKeys,
 			compileMapFacets(read, 'resource', resourceKeys, top, options),
 			compileMapSparklines(read, 'resource', resourceKeys, intervalMs, options),
 			(key) => `resource.${key}`,
-		);
+		),
+		]);
+		const summaries = [...builtinSummaries, ...attributeSummaries, ...resourceSummaries];
 		return { fields: summaries, total, engine: 'clickhouse', warnings: this.#warnings(read) };
 	}
 

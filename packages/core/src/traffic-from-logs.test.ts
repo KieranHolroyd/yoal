@@ -161,3 +161,16 @@ describe('MetricsService without telemetry', () => {
 		expect(other.estimated).toBeUndefined();
 	});
 });
+
+describe('trafficFromAccessLogs org scope', () => {
+	test('an orgId predicate reads only that org, and matches the unscoped answer for the owner', () => {
+		access({ project: projectId, ts: t0 + 5_000, status: 200, duration: 20 });
+		const base = { projectIds: [projectId], from: window.from, to: window.to, interval: '1m' as const };
+		const scoped = trafficFromAccessLogs(opened.sqlite, { ...base, orgId: 'org_1' }, () => 1);
+		const unscoped = trafficFromAccessLogs(opened.sqlite, base, () => 1);
+		expect(scoped.lines).toBeGreaterThan(0);
+		expect(scoped.report).toEqual(unscoped.report);
+		const other = trafficFromAccessLogs(opened.sqlite, { ...base, orgId: 'org_9' }, () => 1);
+		expect(other.lines).toBe(0);
+	});
+});

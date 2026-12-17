@@ -201,7 +201,7 @@ export class MetricsService {
 			installed: telemetry?.installed ?? false,
 		};
 		try {
-			const estimate = trafficFromAccessLogs(this.ctx.sqlite, { ...target, ...window }, (projectId) => {
+			const estimate = trafficFromAccessLogs(this.ctx.sqlite, { ...target, ...window, orgId }, (projectId) => {
 				try {
 					return this.ctx.logSettings?.effective(orgId, projectId).edgeSampleRate ?? DEFAULT_LOG_EDGE_SAMPLE_RATE;
 				} catch {

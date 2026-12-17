@@ -257,6 +257,8 @@ export class DrainMiner implements LogPatternMiner {
 	private readonly maxLineChars: number;
 	private readonly maxTokens: number;
 	private readonly scopes = new Map<string, ScopeState>();
+	/** Bumped on every mutation (mined line, restore, forget), so a saver can skip unchanged state. */
+	private changes = 0;
 
 	constructor(options: DrainMinerOptions = {}) {
 		const depth = options.depth ?? 4;
@@ -272,6 +274,7 @@ export class DrainMiner implements LogPatternMiner {
 
 	/** Mine one line for a scope (e.g. `org:project:prj_…`) and return its template. */
 	patternFor(scopeKey: string, body: string): LogPatternMatch {
+		this.changes += 1;
 		const tokens = this.tokenize(body);
 		const scope = this.scope(scopeKey);
 		const leaf = this.leafFor(scope, tokens);
@@ -296,7 +299,13 @@ export class DrainMiner implements LogPatternMiner {
 
 	/** Drop one scope's templates (e.g. when a project is deleted). */
 	forget(scopeKey: string): void {
+		this.changes += 1;
 		this.scopes.delete(scopeKey);
+	}
+
+	/** Changes so far; equal values mean the templates are unchanged since then. */
+	get revision(): number {
+		return this.changes;
 	}
 
 	stats(): { scopes: number; templates: number } {
@@ -322,6 +331,7 @@ export class DrainMiner implements LogPatternMiner {
 	 */
 	restore(snapshot: DrainMinerSnapshot): void {
 		if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.scopes)) return;
+		this.changes += 1;
 		for (const entry of snapshot.scopes) {
 			if (!entry || typeof entry.key !== 'string' || !Array.isArray(entry.templates)) continue;
 			this.scopes.delete(entry.key);
