@@ -383,14 +383,19 @@ export class IamService {
 			} else add(type, row.principal_id, row);
 		}
 		const out: WhoCanEntry[] = [];
+		// Org guardrails and each candidate's groups are loaded once, not per candidate.
+		const guardrailRows = this.guardrailRows(orgId);
+		const groupsByUser = this.groupIdsOf([...candidates.values()].map((candidate) => candidate.id));
 		for (const candidate of candidates.values()) {
 			const decision = authorize(
 				compileGrants({
 					orgId,
 					bindings: this.bindingsFromRows(orgId, candidate.rows),
-					guardrails: this.guardrails(
+					guardrails: this.guardrailsFor(
+						guardrailRows,
 						{ kind: candidate.type === 'user' ? 'user' : 'serviceAccount', userId: candidate.id, orgId } as Principal,
 						candidate.type,
+						groupsByUser.get(candidate.id) ?? new Set(),
 					),
 				}),
 				{ permission, resource, context: { now: this.ctx.now() } },
@@ -1220,22 +1225,47 @@ export class IamService {
 	}
 
 	private guardrails(principal: Principal, type: BindingPrincipalType): Guardrail[] {
-		let rows: GuardrailRow[];
+		const rows = this.guardrailRows(principal.orgId);
+		if (rows.length === 0) return [];
+		return this.guardrailsFor(rows, principal, type, this.groupIdsOf([principal.userId]).get(principal.userId) ?? new Set());
+	}
+
+	/** The org's enabled guardrail rows, or none when the table is absent (a bare test database). */
+	private guardrailRows(orgId: string): GuardrailRow[] {
 		try {
-			rows = this.#sqlite
+			return this.#sqlite
 				.query<GuardrailRow, [string]>(
 					'SELECT * FROM iam_guardrails WHERE enabled = 1 AND (org_id = ? OR org_id IS NULL)',
 				)
-				.all(principal.orgId);
+				.all(orgId);
 		} catch {
 			return [];
 		}
-		const groupIds = new Set(
-			this.#sqlite
-				.query<{ group_id: string }, [string]>('SELECT group_id FROM iam_group_members WHERE user_id = ?')
-				.all(principal.userId)
-				.map((row) => row.group_id),
-		);
+	}
+
+	/** Group ids per user, for the given users only. One query, however many users. */
+	private groupIdsOf(userIds: readonly string[]): Map<string, Set<string>> {
+		const out = new Map<string, Set<string>>();
+		if (userIds.length === 0) return out;
+		for (const row of this.#sqlite
+			.query<{ user_id: string; group_id: string }, [string]>(
+				'SELECT user_id, group_id FROM iam_group_members WHERE user_id IN (SELECT value FROM json_each(?))',
+			)
+			.all(JSON.stringify(userIds))) {
+			const set = out.get(row.user_id) ?? new Set<string>();
+			set.add(row.group_id);
+			out.set(row.user_id, set);
+		}
+		return out;
+	}
+
+	/** A principal's guardrails out of already-loaded org rows. */
+	private guardrailsFor(
+		rows: readonly GuardrailRow[],
+		principal: Principal,
+		type: BindingPrincipalType,
+		groupIds: ReadonlySet<string>,
+	): Guardrail[] {
 		return rows.flatMap((row) => {
 			if (!selectorMatches(row.principal_selector_json, type, principal.userId, groupIds)) return [];
 			const scope =
