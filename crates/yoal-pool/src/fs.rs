@@ -1541,7 +1541,15 @@ mod tests {
     #[test]
     fn dirty_ranges_merge_stay_sorted_and_count_bytes() {
         let (mut v, mut bytes) = (Vec::new(), 0u64);
-        let ops = [(100, 10), (0, 10), (50, 10), (10, 40), (200, 0), (300, 5), (45, 80)];
+        let ops = [
+            (100, 10),
+            (0, 10),
+            (50, 10),
+            (10, 40),
+            (200, 0),
+            (300, 5),
+            (45, 80),
+        ];
         for (off, len) in ops {
             add_range(&mut v, &mut bytes, off, len);
             assert_eq!(bytes, total(&v), "counter drifted after ({off}, {len})");
