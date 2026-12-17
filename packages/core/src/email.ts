@@ -1496,7 +1496,7 @@ export class EmailService {
 			this.policyOrg(orgId),
 			{ from, recipients: envelope, sizeBytes: mime.byteLength },
 			{ sentToday: this.sentToday(orgId), sentLastSecond: this.sentLastSecond(orgId) },
-			(address) => suppressed.has(address),
+			(address) => suppressed.has(normalizeAddress(address)),
 		);
 		if (!decision.ok) {
 			const status = decision.code === 'rate_limited' || decision.code === 'daily_quota' ? 429 : decision.code === 'email_paused' ? 403 : 422;
