@@ -197,6 +197,35 @@ async function resolveMediaInput(
 	}
 }
 
+/**
+ * Read a request body chunk by chunk and stop as soon as the running total passes `maxBytes`, so
+ * chunked uploads without Content-Length are not buffered whole before the size check. Returns
+ * `null` when the body is over the limit.
+ */
+async function readRequestBytesCapped(req: Request, maxBytes: number): Promise<Uint8Array | null> {
+	if (!req.body) return new Uint8Array(0);
+	const reader = req.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		total += value.byteLength;
+		if (total > maxBytes) {
+			await reader.cancel();
+			return null;
+		}
+		chunks.push(value);
+	}
+	const out = new Uint8Array(total);
+	let offset = 0;
+	for (const chunk of chunks) {
+		out.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return out;
+}
+
 function isRawMediaContentType(contentType: string): boolean {
 	const mime = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
 	return mime.startsWith('image/') || mime === 'application/pdf' || mime === 'application/octet-stream';
@@ -682,8 +711,8 @@ export class AiGatewayApp {
 		}
 
 		let body: Record<string, unknown>;
-		const rawBytes = new Uint8Array(await req.arrayBuffer());
-		if (rawBytes.byteLength > caller.limits.maxRequestBytes) {
+		const rawBytes = await readRequestBytesCapped(req, caller.limits.maxRequestBytes);
+		if (rawBytes === null) {
 			return errorJson(
 				413,
 				'request_too_large',
@@ -1297,7 +1326,9 @@ export class AiGatewayApp {
 			const accept = req.headers.get('accept');
 			if (accept) headers.set('accept', accept);
 
-			const rawBody = req.method === 'GET' || req.method === 'HEAD' ? undefined : new Uint8Array(await req.arrayBuffer());
+			// Stream the request body upstream instead of buffering it; the Content-Length pre-check above
+			// is the only size guard on this path, as before.
+			const rawBody = req.method === 'GET' || req.method === 'HEAD' ? undefined : (req.body ?? undefined);
 			const upstream = await this.fetchFn(`${direct.upstreamUrl}${path}${url.search}`, {
 				method: req.method,
 				headers,
@@ -2153,8 +2184,8 @@ export class AiGatewayApp {
 		caller: AuthenticatedCaller,
 		requestId: string,
 	): Promise<Response> {
-		const rawBytes = new Uint8Array(await req.arrayBuffer());
-		if (rawBytes.byteLength > caller.limits.maxRequestBytes) {
+		const rawBytes = await readRequestBytesCapped(req, caller.limits.maxRequestBytes);
+		if (rawBytes === null) {
 			return errorJson(413, 'request_too_large', 'Audio upload exceeds request byte limit.', requestId);
 		}
 		const contentType = req.headers.get('content-type') ?? 'application/octet-stream';
