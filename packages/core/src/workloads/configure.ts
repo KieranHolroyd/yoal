@@ -38,8 +38,19 @@ import {
 	requireProject,
 } from './spec.ts';
 
-/** Persist the project-level spec (validated); placement is still resolved at deploy time. */
-export function setSpec(ctx: CoreContext, principal: Principal, project: ProjectRow, input: WorkloadSpecInput): WorkloadView | null {
+/**
+ * Persist the project-level spec (validated); placement is still resolved at deploy time. A saved
+ * spec normally re-applies to the running workload at once. A deploy passes `live: false`: it
+ * records the workload itself when the deployment lands, so a deploy that fails or is superseded
+ * never changes what runs.
+ */
+export function setSpec(
+	ctx: CoreContext,
+	principal: Principal,
+	project: ProjectRow,
+	input: WorkloadSpecInput,
+	options: { live?: boolean } = {},
+): WorkloadView | null {
 	ctx.iam.require(principal, 'project:update', { type: 'project', id: project.id });
 	const runtime = effectiveRuntime(project);
 	if (runtime === 'static')
@@ -51,7 +62,7 @@ export function setSpec(ctx: CoreContext, principal: Principal, project: Project
 	// The digest is Yoal's to set at deploy time (R1); an input never carries one.
 	const { imageDigest: _ignored, ...specInput } = input as WorkloadSpecInput & { imageDigest?: string };
 	assertReleasePhaseSpec(ctx.config, specInput as Partial<WorkloadSpec>, projectSpec(ctx, project));
-	let spec = workloadSpecSchema.parse({ ...specInput, runtime });
+	let spec = withoutComposeDigests(workloadSpecSchema.parse({ ...specInput, runtime }));
 	if (spec.compose)
 		spec = {
 			...spec,
@@ -87,10 +98,12 @@ export function setSpec(ctx: CoreContext, principal: Principal, project: Project
 		const kept = workloadSpecSchema.safeParse({ ...spec, replicas: runningDigest.replicas });
 		if (kept.success) spec = kept.data;
 	}
-	const pinnedSpec: WorkloadSpec =
+	const pinnedSpec: WorkloadSpec = withRunningComposeDigests(
 		runningDigest?.imageDigest && runningDigest.image === spec.image
 			? { ...spec, imageDigest: runningDigest.imageDigest }
-			: spec;
+			: spec,
+		runningDigest,
+	);
 	// The running copy keeps the variable overrides of the environment it was deployed to (D384).
 	const liveSpec = existing ? withEnvScope(ctx, project, pinnedSpec, liveEnvScope(ctx, existing)) : pinnedSpec;
 	ctx.quota.assertCanAdmitMemory(
@@ -103,6 +116,10 @@ export function setSpec(ctx: CoreContext, principal: Principal, project: Project
 		.set({ workloadJson: JSON.stringify(spec), updatedAt: ctx.now() })
 		.where(eq(projects.id, project.id))
 		.run();
+	if (options.live === false) {
+		ctx.projects.bump(project.orgId);
+		return view(ctx, requireProject(ctx, project.id));
+	}
 	if (existing)
 		ctx.db
 			.update(workloads)
@@ -122,6 +139,33 @@ export function setSpec(ctx: CoreContext, principal: Principal, project: Project
 	ctx.projects.bump(project.orgId);
 	if (existing && wantedReplicas !== spec.replicas) scaleCopies(ctx, requireProject(ctx, project.id), wantedReplicas);
 	return view(ctx, project);
+}
+
+/** A compose service's digest is Yoal's to set at deploy time; a saved spec never carries one. */
+function withoutComposeDigests(spec: WorkloadSpec): WorkloadSpec {
+	if (!spec.compose?.services.some((service) => service.imageDigest)) return spec;
+	return {
+		...spec,
+		compose: { ...spec.compose, services: spec.compose.services.map(({ imageDigest: _digest, ...service }) => service) },
+	};
+}
+
+/**
+ * Saving the spec of a running stack keeps each service's pinned digest while its image is
+ * unchanged, exactly like a container's (R1): editing a variable neither restarts a service onto a
+ * moved tag nor drops the pin. A service whose image changed runs by tag until the next deploy.
+ */
+function withRunningComposeDigests(spec: WorkloadSpec, running: WorkloadSpec | undefined): WorkloadSpec {
+	if (!spec.compose || !running?.compose) return spec;
+	const pinned = new Map(running.compose.services.map((service) => [service.name, service]));
+	let changed = false;
+	const services = spec.compose.services.map((service) => {
+		const live = pinned.get(service.name);
+		if (!live?.imageDigest || live.image !== service.image) return service;
+		changed = true;
+		return { ...service, imageDigest: live.imageDigest };
+	});
+	return changed ? { ...spec, compose: { ...spec.compose, services } } : spec;
 }
 
 /**

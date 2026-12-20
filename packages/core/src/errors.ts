@@ -23,6 +23,17 @@ export class ConflictError extends CoreError {
 	}
 }
 
+/**
+ * A deploy that started before a newer one of the same app had already landed. It is refused
+ * instead of applied, so an app only ever runs its latest deploy (docs/COMPOSE.md, "Latest wins").
+ */
+export class SupersededError extends CoreError {
+	constructor(message: string) {
+		super('superseded', message, 409);
+		this.name = 'SupersededError';
+	}
+}
+
 export class ValidationError extends CoreError {
 	constructor(message: string, readonly issues: unknown[] = []) {
 		super('validation', message, 422);

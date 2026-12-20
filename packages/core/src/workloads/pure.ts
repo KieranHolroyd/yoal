@@ -1,5 +1,6 @@
 /** Pure workload helpers: no context, no database. */
 import {
+	composeServiceImage,
 	parseWorkloadReplicaId,
 	pinnedImageReference,
 	BUN_DEFAULT_COMMAND,
@@ -118,6 +119,22 @@ export function activationVersion(spec: WorkloadSpec, databases = ''): string {
 export function desiredImage(spec: Pick<WorkloadSpec, 'image' | 'imageDigest'>): string | undefined {
 	if (!spec.image) return undefined;
 	return spec.imageDigest ? pinnedImageReference(spec.image, spec.imageDigest) : spec.image;
+}
+
+/**
+ * The compose block a node renders: every service names the image it runs, pinned to the digest
+ * its deploy resolved. The digest travels inside `image` (never as its own field), so a node on an
+ * older agent or helper receives exactly the shape it already validates.
+ */
+export function desiredCompose(spec: ComposeSpec): ComposeSpec {
+	if (!spec.services.some((service) => service.imageDigest)) return spec;
+	return {
+		...spec,
+		services: spec.services.map(({ imageDigest, ...service }) => ({
+			...service,
+			image: composeServiceImage({ image: service.image, imageDigest }),
+		})),
+	};
 }
 
 /** Capabilities a node reported in its last heartbeat; empty for agents that predate them. */

@@ -118,8 +118,8 @@ export class WorkloadService {
 	}
 
 	/** Persist the project-level spec (validated); placement is still resolved at deploy time. */
-	setSpec(principal: Principal, project: ProjectRow, input: WorkloadSpecInput): WorkloadView | null {
-		return setSpec(this.ctx, principal, project, input);
+	setSpec(principal: Principal, project: ProjectRow, input: WorkloadSpecInput, options: { live?: boolean } = {}): WorkloadView | null {
+		return setSpec(this.ctx, principal, project, input, options);
 	}
 
 	/**

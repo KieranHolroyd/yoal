@@ -11,6 +11,7 @@ import {
 	parseImageReference,
 	workloadSpecSchema,
 	type BuildView,
+	type ComposeSpec,
 	type Principal,
 	type WorkloadIngress,
 	type WorkloadSpec,
@@ -18,7 +19,7 @@ import {
 import { entriesFromFiles, type FileEntry } from './artifact.ts';
 import { assertComposeSupported, parseComposeDocument } from './compose.ts';
 import type { CoreContext } from './context.ts';
-import { ConflictError, NotFoundError, ValidationError } from './errors.ts';
+import { ConflictError, NotFoundError, SupersededError, ValidationError } from './errors.ts';
 import { buildSystemPrincipal } from './iam/system.ts';
 import { resolveImageDigest } from './oci-client.ts';
 import type { PreparedRelease } from './releases.ts';
@@ -119,6 +120,10 @@ type DeploymentOptions = {
 	environment?: string;
 	/** Set by `deployEntries` only: the digest the container image resolved to (R1). */
 	imageDigest?: string;
+	/** Set by `deployEntries` only: the compose stack with each service pinned to its digest. */
+	compose?: ComposeSpec;
+	/** The deploy's place in its project's order, taken before its first await (latest wins). */
+	ticket?: number;
 };
 type EnvironmentLike = Pick<EnvironmentRow, 'slug' | 'isProduction' | 'name'>;
 
@@ -130,6 +135,33 @@ export const COMPOSE_MARKER_PATH = 'yoal-compose.json';
 /** Release + config snapshot; immutable, preview URL always, production pointer moved explicitly (D13, D17). */
 export class DeploymentService {
 	constructor(private readonly ctx: CoreContext) {}
+
+	/**
+	 * Latest wins. Every deploy takes a ticket the moment it starts, before anything awaits; the
+	 * ticket of the last one that changed what a project runs is kept per project. A deploy that
+	 * started before one that already landed (or before a promote or rollback) is refused when it
+	 * finishes, instead of replacing the newer version with an older one. Concurrent deploys finish
+	 * in any order (registry lookups, release uploads), so without this the slowest one would win.
+	 * In-process only: deploys are served by the one active control plane.
+	 */
+	private deployTickets = 0;
+	private readonly landedTickets = new Map<string, number>();
+
+	private takeTicket(): number {
+		this.deployTickets += 1;
+		return this.deployTickets;
+	}
+
+	private assertLatest(project: ProjectRow, ticket: number): void {
+		if ((this.landedTickets.get(project.id) ?? 0) > ticket)
+			throw new SupersededError(
+				`A newer deployment of "${project.slug}" started after this one and has already landed, so this one was not applied. Only the latest deploy runs.`,
+			);
+	}
+
+	private markLanded(projectId: string, ticket: number): void {
+		if (ticket > (this.landedTickets.get(projectId) ?? 0)) this.landedTickets.set(projectId, ticket);
+	}
 
 	private contentDomain(): string {
 		return this.ctx.config.contentDomain;
@@ -150,25 +182,57 @@ export class DeploymentService {
 			return undefined;
 		}
 		if (!spec?.image || spec.runner) return undefined;
-		const parsed = parseImageReference(spec.image);
+		return this.pinImage(project, spec.image);
+	}
+
+	/**
+	 * The digest one image reference points at now, or undefined when it runs by tag: a
+	 * `localhost/` image, unit tests without a transport, or a registry that cannot be asked.
+	 */
+	private async pinImage(project: ProjectRow, image: string, label = image): Promise<string | undefined> {
+		const parsed = parseImageReference(image);
 		if (!parsed || parsed.registry === 'localhost') return undefined;
 		if (parsed.digest) return parsed.digest;
 		// Unit tests never reach a real registry unless they inject a transport.
 		const transport = this.ctx.config.registryFetch ?? (process.env.NODE_ENV === 'test' ? null : fetch);
 		if (!transport) return undefined;
 		try {
-			const bearerToken = this.ctx.registry.bearerForImage(project.orgId, spec.image);
-			return await resolveImageDigest(spec.image, {
+			const bearerToken = this.ctx.registry.bearerForImage(project.orgId, image);
+			return await resolveImageDigest(image, {
 				fetch: transport,
 				...(bearerToken
 					? { bearerToken }
-					: { credentials: this.ctx.registryCredentials.loginForImage(project.orgId, spec.image) }),
+					: { credentials: this.ctx.registryCredentials.loginForImage(project.orgId, image) }),
 			});
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			console.warn(`[deployments] ${project.slug}: running ${spec.image} by tag, not pinned: ${message}`);
+			console.warn(`[deployments] ${project.slug}: running ${label} by tag, not pinned: ${message}`);
 			return undefined;
 		}
+	}
+
+	/**
+	 * A compose stack with every service pinned to the digest its tag points at now, like a
+	 * container (R1): a redeploy of a moved tag (`:latest`) runs the new image instead of whatever
+	 * the node cached, and a rollback restores the exact images. Undefined for other runtimes and
+	 * when no service could be pinned; a service that cannot be resolved runs by tag.
+	 */
+	private async resolveComposePins(project: ProjectRow): Promise<ComposeSpec | undefined> {
+		if (effectiveRuntime(project) !== 'compose') return undefined;
+		let compose: ComposeSpec | undefined;
+		try {
+			compose = this.ctx.workloads.projectSpec(project)?.compose;
+		} catch {
+			return undefined;
+		}
+		if (!compose) return undefined;
+		const services = await Promise.all(
+			compose.services.map(async (service) => {
+				const digest = await this.pinImage(project, service.image, `${service.name} (${service.image})`);
+				return digest ? { ...service, imageDigest: digest } : service;
+			}),
+		);
+		return services.some((service) => service.imageDigest) ? { ...compose, services } : undefined;
 	}
 
 	/**
@@ -178,21 +242,33 @@ export class DeploymentService {
 	async deployImage(
 		principal: Principal,
 		project: ProjectRow,
-		input: { image: string; promote?: boolean; message?: string; environment?: string },
+		input: {
+			image: string;
+			promote?: boolean;
+			message?: string;
+			environment?: string;
+			/** The release's one file; defaults to `yoal-image.json` naming the image. */
+			marker?: { path: string; content: Record<string, unknown> };
+		},
 	): Promise<DeploymentView> {
 		this.ctx.iam.require(principal, 'deployment:create', { type: 'project', id: project.id });
 		if (effectiveRuntime(project) !== 'container')
 			throw new ValidationError(`"${project.slug}" is not a container project; only containers deploy an image.`);
 		const image = input.image.trim();
 		if (!parseImageReference(image)) throw new ValidationError(`"${image}" is not a valid image reference.`);
+		// Before the spec changes, so the order of deploys is the order their images were saved in.
+		const ticket = this.takeTicket();
 		const current = this.ctx.workloads.projectSpec(project);
-		this.ctx.workloads.setSpec(principal, project, { ...(current ?? { runtime: 'container' }), image } as WorkloadSpec);
+		// The running workload changes only when this deployment lands (`create`), never before.
+		this.ctx.workloads.setSpec(principal, project, { ...(current ?? { runtime: 'container' }), image } as WorkloadSpec, { live: false });
 		const fresh = this.ctx.db.select().from(projects).where(eq(projects.id, project.id)).get() ?? project;
-		const marker = new TextEncoder().encode(`${JSON.stringify({ image }, null, 2)}\n`);
-		return this.deployEntries(principal, fresh as ProjectRow, entriesFromFiles([{ path: IMAGE_MARKER_PATH, data: marker }]), {
+		const marker = input.marker ?? { path: IMAGE_MARKER_PATH, content: { image } };
+		const data = new TextEncoder().encode(`${JSON.stringify(marker.content, null, 2)}\n`);
+		return this.deployEntries(principal, fresh as ProjectRow, entriesFromFiles([{ path: marker.path, data }]), {
 			promote: input.promote,
 			message: input.message,
 			environment: input.environment,
+			ticket,
 		});
 	}
 
@@ -237,21 +313,30 @@ export class DeploymentService {
 					`Route host "${route.host}" is already the production host of another project. Choose a different label.`,
 				);
 		}
+		// Before the spec changes, so the order of deploys is the order their files were saved in.
+		const ticket = this.takeTicket();
 		const current = this.ctx.workloads.projectSpec(project);
-		this.ctx.workloads.setSpec(principal, project, {
-			...(current ?? {}),
-			runtime: 'compose',
-			compose,
-			// The stack's shared env/secrets stay; a compose file does not carry credentials.
-			env: current?.env ?? {},
-			secrets: current?.secrets ?? [],
-		} as WorkloadSpec);
+		// The running stack changes only when this deployment lands (`create`), never before.
+		this.ctx.workloads.setSpec(
+			principal,
+			project,
+			{
+				...(current ?? {}),
+				runtime: 'compose',
+				compose,
+				// The stack's shared env/secrets stay; a compose file does not carry credentials.
+				env: current?.env ?? {},
+				secrets: current?.secrets ?? [],
+			} as WorkloadSpec,
+			{ live: false },
+		);
 		const fresh = this.ctx.db.select().from(projects).where(eq(projects.id, project.id)).get() ?? project;
 		const marker = new TextEncoder().encode(`${JSON.stringify({ compose }, null, 2)}\n`);
 		return this.deployEntries(principal, fresh as ProjectRow, entriesFromFiles([{ path: COMPOSE_MARKER_PATH, data: marker }]), {
 			promote: input.promote,
 			message: input.message,
 			environment: input.environment,
+			ticket,
 		});
 	}
 
@@ -262,6 +347,8 @@ export class DeploymentService {
 		options: DeploymentOptions & { precompress?: boolean } = {},
 	): Promise<DeploymentView> {
 		this.ctx.iam.require(principal, 'deployment:create', { type: 'project', id: project.id });
+		// Take a place in the project's deploy order before the first await (latest wins).
+		options = { ...options, ticket: options.ticket ?? this.takeTicket() };
 		// Quotas first, so a refused deploy stores nothing: over the egress quota new deploys pause
 		// (docs/QUOTAS.md), and a deploy that adds a preview needs room under `previews`.
 		await this.ctx.quota.assertCanCreateDeployment(project.orgId, project.id);
@@ -272,6 +359,8 @@ export class DeploymentService {
 		// Pin a container image to its digest before anything is stored (R1, docs/REGISTRY.md §5.1).
 		const imageDigest = await this.resolveImagePin(project);
 		if (imageDigest) options = { ...options, imageDigest };
+		const compose = await this.resolveComposePins(project);
+		if (compose) options = { ...options, compose };
 		// G5: own-registry images must carry a trusted signature when the policy says so. Outside the
 		// pin's fallback on purpose: `enforce` refuses the deploy instead of running the tag.
 		const image = effectiveRuntime(project) === 'container' ? this.ctx.workloads.projectSpec(project)?.image : undefined;
@@ -323,15 +412,18 @@ export class DeploymentService {
 		const promoteProduction = promote && environment.isProduction;
 		// D384: the deployment snapshots its environment's variables (the base plus overrides, D17).
 		const envScope: EnvScope = envScopeFor(environment, promote);
+		// Latest wins: an app runs one version, so a deploy that started before the last one to land
+		// must not replace it. Checked and recorded synchronously, with the writes below.
+		const ticket = options.ticket ?? this.takeTicket();
+		if (runtime !== 'static') this.assertLatest(project, ticket);
+		const planInput: Partial<WorkloadSpec> = {
+			...(options.imageDigest ? { imageDigest: options.imageDigest } : {}),
+			...(options.compose ? { compose: options.compose } : {}),
+		};
 		const workload =
 			runtime === 'static'
 				? null
-				: this.ctx.workloads.plan(
-						principal,
-						project,
-						options.imageDigest ? { imageDigest: options.imageDigest } : undefined,
-						{ envScope },
-					);
+				: this.ctx.workloads.plan(principal, project, Object.keys(planInput).length > 0 ? planInput : undefined, { envScope });
 		const nodeId = workload?.nodeId ?? this.nodeForPlacement(project.placement);
 		this.assertPreviewRoom(project, environment, promote);
 		const row: typeof deployments.$inferInsert = {
@@ -372,7 +464,10 @@ export class DeploymentService {
 			},
 			() => {
 				this.ctx.db.insert(deployments).values(row).run();
-				if (workload) this.ctx.workloads.record(project, id, workload);
+				if (workload) {
+					this.ctx.workloads.record(project, id, workload);
+					this.markLanded(project.id, ticket);
+				}
 				if (promote) {
 					if (promoteProduction)
 						this.ctx.db
@@ -1051,6 +1146,7 @@ export class DeploymentService {
 		options: { environment?: string; message?: string } = {},
 	): Promise<DeploymentView> {
 		this.ctx.iam.require(principal, 'deployment:create', { type: 'project', id: project.id });
+		const ticket = this.takeTicket();
 		const environment = this.resolveEnvironment(project, options.environment);
 		const currentId = environment.isProduction ? project.productionDeploymentId : environment.deploymentId;
 		const current = currentId ? this.ctx.db.select().from(deployments).where(eq(deployments.id, currentId)).get() : undefined;
@@ -1060,6 +1156,7 @@ export class DeploymentService {
 		if (!release) throw new ConflictError('The release behind the current deployment is gone; deploy again.');
 		await this.ctx.quota.assertCanCreateDeployment(project.orgId, project.id);
 		const imageDigest = await this.resolveImagePin(project);
+		const compose = await this.resolveComposePins(project);
 		const prepared = {
 			release,
 			config: this.configFor(current),
@@ -1070,6 +1167,8 @@ export class DeploymentService {
 			environment: environment.isProduction ? undefined : environment.slug,
 			message: options.message ?? `Redeploy of ${current.shortId}`,
 			...(imageDigest ? { imageDigest } : {}),
+			...(compose ? { compose } : {}),
+			ticket,
 		});
 		if (imageDigest) await this.ctx.registry.pinDeployment(this.ctx.workloads.projectSpec(project)?.image, imageDigest, view.id);
 		return view;
@@ -1228,7 +1327,13 @@ export class DeploymentService {
 		const environment = this.ctx.environments.ensureProduction(project);
 		this.ctx.environments.setDeployment(environment, deploymentId);
 		// Rollback restores the runtime spec and placement recorded on that deployment (D17).
-		if (deploymentId && project.runtime !== 'static') this.ctx.workloads.syncDeployment(project, deploymentId, options);
+		if (deploymentId && project.runtime !== 'static') {
+			this.ctx.workloads.syncDeployment(project, deploymentId, options);
+			// A person's promote or rollback is what runs now: a deploy still in flight from before it
+			// must not land on top of it afterwards. An automatic rollback is not: a fix that was
+			// already deploying when the rollout failed still lands.
+			if (!options.auto) this.markLanded(project.id, this.takeTicket());
+		}
 		this.ctx.projects.bump(project.orgId);
 	}
 

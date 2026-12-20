@@ -207,6 +207,8 @@ only. A CI key is minted with `image:push` (+ `deployment:create` for push-to-de
    `Pull=newer`, and the UI flags it "not pinned".
 4. Rollback and promote reuse the stored digest. "Redeploy" re-resolves, which is how a moved tag
    gets picked up deliberately.
+5. Compose stacks pin every service the same way (D520): `compose.services[].imageDigest` on the
+   deployment, sent to the node inside `image` as `<repo>@sha256:…`.
 
 ### 5.2 Credentials on the node (R2, R9)
 

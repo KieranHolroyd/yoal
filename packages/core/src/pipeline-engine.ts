@@ -67,7 +67,7 @@ import {
 } from '@yoal/contracts';
 import { capLogTs, textRowAccess } from './log-ingest-guard.ts';
 import type { CoreContext } from './context.ts';
-import { ConflictError, CoreError, NotFoundError, ValidationError } from './errors.ts';
+import { ConflictError, CoreError, NotFoundError, SupersededError, ValidationError } from './errors.ts';
 import { entriesFromZip } from './artifact.ts';
 import { newId } from './util.ts';
 import { PipelineOidc } from './pipeline-oidc.ts';
@@ -1915,19 +1915,21 @@ export class PipelineEngine {
 		const { run, project, principal } = this.deployTarget(job, input.project);
 		const message = input.message ?? `${run.workflowName} #${run.number} (${run.sha.slice(0, 7)})`;
 		const id = newId('pdp_');
+		this.assertNewestRun(run, project);
 		if (input.image) {
 			if (project.runtime !== 'container')
 				throw new ValidationError(`Project "${project.slug}" is ${project.runtime}; image deploys need a container project.`);
 			// Keep everything else about the workload; only the image changes (it is pinned at deploy, R1).
-			const current = parse<Record<string, unknown>>(project.workloadJson, {});
-			this.ctx.workloads.setSpec(principal, project, { ...current, runtime: 'container', image: input.image } as never);
-			const manifest = new TextEncoder().encode(
-				JSON.stringify({ image: input.image, run: run.id, sha: run.sha, workflow: run.workflowPath }, null, 2),
-			);
-			const fresh = this.ctx.projects.requireById(principal, project.id);
-			const deployment = await this.ctx.deployments.deployEntries(principal, fresh, [{ path: 'yoal-pipeline.json', data: manifest }], {
+			// `deployImage` saves it and deploys in one ordered step, so a slower deploy that started
+			// earlier never lands on top of this one.
+			const deployment = await this.ctx.deployments.deployImage(principal, project, {
+				image: input.image,
 				promote: input.promote,
 				message,
+				marker: {
+					path: 'yoal-pipeline.json',
+					content: { image: input.image, run: run.id, sha: run.sha, workflow: run.workflowPath },
+				},
 			});
 			this.ctx.db
 				.insert(pipelineDeploys)
@@ -1950,8 +1952,9 @@ export class PipelineEngine {
 		if (row.status !== 'pending') throw new ConflictError(`Deploy is already ${row.status}.`);
 		const project = this.ctx.db.select().from(projects).where(eq(projects.id, row.projectId)).get();
 		if (!project) throw new NotFoundError('Project');
-		const { principal } = this.deployTarget(job, project.slug);
+		const { run, principal } = this.deployTarget(job, project.slug);
 		try {
+			this.assertNewestRun(run, project);
 			const zip = await this.ctx.objectStore.get(row.objectKey);
 			const deployment = await this.ctx.deployments.deployEntries(principal, project, entriesFromZip(zip), {
 				promote: row.promote,
@@ -1967,6 +1970,28 @@ export class PipelineEngine {
 		} finally {
 			await this.ctx.objectStore.delete(row.objectKey).catch(() => undefined);
 		}
+	}
+
+	/**
+	 * Latest wins across runs: an older run of the same workflow on the same ref must not deploy
+	 * over a project a newer run has already deployed (runs reach their deploy step in any order).
+	 * A re-run is a person's choice to deploy that commit again, so it is never refused.
+	 */
+	private assertNewestRun(run: PipelineRunRow, project: { id: string; slug: string }): void {
+		if (run.attempt > 1) return;
+		const newer = this.ctx.sqlite
+			.query<{ number: number }, [string, string, string, string, number]>(
+				`SELECT r.number FROM pipeline_deploys d
+				 JOIN pipeline_jobs j ON j.id = d.job_id
+				 JOIN pipeline_runs r ON r.id = j.run_id
+				 WHERE d.project_id = ? AND d.status = 'done' AND r.repository_id = ? AND r.workflow_path = ? AND r.ref = ? AND r.number > ?
+				 ORDER BY r.number DESC LIMIT 1`,
+			)
+			.get(project.id, run.repositoryId, run.workflowPath, run.ref, run.number);
+		if (newer)
+			throw new SupersededError(
+				`Run #${newer.number} of ${run.workflowName} already deployed "${project.slug}", so run #${run.number} does not deploy over it. Only the latest run deploys; re-run this one to deploy it anyway.`,
+			);
 	}
 
 	private audit(principal: Principal, job: PipelineJobRow, project: string, deploymentId: string): void {

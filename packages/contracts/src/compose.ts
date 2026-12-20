@@ -1,5 +1,5 @@
 import * as z from 'zod';
-import { parseImageReference } from './registry.ts';
+import { imageDigestSchema, parseImageReference, pinnedImageReference } from './registry.ts';
 
 /** Kept local so `workload.ts` can import this module without a cycle. */
 const envNameSchema = z
@@ -52,8 +52,14 @@ export type ComposeVolume = z.infer<typeof composeVolumeSchema>;
 export const composeServiceSchema = z
 	.strictObject({
 		name: composeServiceNameSchema,
-		/** Pinned image reference (`name:tag` or `name@sha256:…`). */
+		/** Image reference as written in the file (`name:tag` or `name@sha256:…`). */
 		image: z.string().trim().min(1).max(512),
+		/**
+		 * The digest `image` resolved to when this deployment was made, so the stack runs exactly
+		 * that image and a redeploy of a moved tag runs the new one. Set by Yoal at deploy time,
+		 * never by an input; absent when the image could not be resolved (it then runs by tag).
+		 */
+		imageDigest: imageDigestSchema.optional(),
 		/** Overrides the image command; argv, never a shell string. */
 		command: z.array(z.string().min(1).max(1024)).min(1).max(64).optional(),
 		/** Plain variables for this service only. */
@@ -85,6 +91,11 @@ export const composeServiceSchema = z
 			ctx.addIssue({ code: 'custom', path: ['volumes'], message: 'Each mount path is used once.' });
 	});
 export type ComposeService = z.infer<typeof composeServiceSchema>;
+
+/** The image reference a node runs for a service: pinned to its digest once a deploy resolved one. */
+export function composeServiceImage(service: Pick<ComposeService, 'image' | 'imageDigest'>): string {
+	return service.imageDigest ? pinnedImageReference(service.image, service.imageDigest) : service.image;
+}
 
 /**
  * One exposed service. `host` is the public hostname that reaches this service; omitted means the

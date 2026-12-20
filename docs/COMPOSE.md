@@ -143,10 +143,30 @@ normalised stack; the services live in the deployment's workload snapshot. Promo
 environment pointers work like every other runtime. A preview URL serves the primary route only;
 secondary service hosts follow the production pointer.
 
+## Latest wins
+
+An app runs only its latest deploy (D520). This holds for compose stacks and level-3 containers
+(and process and function apps, which share the path):
+
+- **Pinned images.** Every deploy and redeploy resolves each service's tag to a digest, the way a
+  container image is pinned (R1). The node runs `repo@sha256:…`, so redeploying the same file
+  after `:latest` moved runs the new image instead of whatever the node had cached, and a
+  rollback restores the exact images. The project keeps the tags from the file; only the
+  deployment is pinned. A `localhost/` image, or one whose registry cannot be asked, runs by tag
+  (the control-plane log says which). Saving variables restarts the stack on the same digests.
+- **Ordering.** Deploys can finish in any order (registry lookups, uploads). Each takes its place
+  when it starts; one that finishes after a newer deploy has landed, or after a promote or
+  rollback, is refused with `409 superseded` and changes nothing. Git builds follow queue order
+  (a late older build is marked cancelled, "Superseded"), and pipeline runs follow run number per
+  workflow and branch; re-running an older run deploys it on purpose.
+- **Nothing changes early.** A deploy saves the new file as the project's spec but the running
+  stack only changes when its deployment lands, so a deploy that fails or is superseded leaves
+  the old one running.
+
 ## Limits and next steps
 
-- No image digest pinning yet: services run the tag in the file. Pinning each image is the next
-  step and will use the same registry path as level 3.
+- Compose images from Yoal's own registry are not held by a registry pin yet (one pin per
+  deployment today), so retention may collect an image only an old stack still uses.
 - No per-service custom domains or path-based routing. Both need a verified domain record per
   service rather than a hostname string in the compose file.
 - No `build:`, no host mounts, no privileged containers, no compose `secrets`/`configs`.

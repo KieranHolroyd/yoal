@@ -18,7 +18,7 @@ import type { CoreContext } from '../context.ts';
 import { workloadGetsIdentity } from '../iam/workload-identity.ts';
 import type { ProjectRow } from '../projects.ts';
 import type { WorkloadRow } from './types.ts';
-import { upstreamFor, activationVersion, desiredImage } from './pure.ts';
+import { upstreamFor, activationVersion, desiredImage, desiredCompose } from './pure.ts';
 import { attachmentsVersion } from './attachments.ts';
 import { copyCandidates } from './candidates.ts';
 import { copyPlacements, copyRelease, awaitingRelease as isAwaitingRelease } from './copies.ts';
@@ -136,8 +136,9 @@ export function desiredForNode(ctx: CoreContext, nodeId: string): WorkloadDesire
 				...(worker ? { ingress: 'none' as const } : {}),
 				...(spec.runner ? { runner: { provider: 'github' as const } } : {}),
 				...(spec.function ? { function: spec.function } : {}),
-				// Compose services, volumes and routes. Host ports were assigned at deploy time.
-				...(spec.compose ? { compose: spec.compose } : {}),
+				// Compose services, volumes and routes. Host ports were assigned at deploy time, and
+				// each service runs the digest its deploy resolved (sent as the image reference).
+				...(spec.compose ? { compose: desiredCompose(spec.compose) } : {}),
 				// A marker only; the token arrives through activation. Old agents never see it.
 				...(identityNode && workloadGetsIdentity(spec) ? { identity: true as const } : {}),
 			};

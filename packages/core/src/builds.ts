@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, lt, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or } from 'drizzle-orm';
 import { builds, deployments, gitSources, nodes, projects, releases, settings } from '@yoal/db';
 import {
 	buildCreateSchema,
@@ -17,7 +17,7 @@ import {
 	type Principal,
 } from '@yoal/contracts';
 import type { CoreContext } from './context.ts';
-import { ConflictError, CoreError, NotFoundError, ValidationError } from './errors.ts';
+import { ConflictError, CoreError, NotFoundError, SupersededError, ValidationError } from './errors.ts';
 import { pageCursor } from './pagination.ts';
 import { entriesFromZip } from './artifact.ts';
 import { buildSystemPrincipal } from './iam/system.ts';
@@ -379,9 +379,15 @@ export class BuildService {
 		// A preview build (D400) deploys into its preview: the `pr-<n>` environment, or the preview
 		// app (a project of its own). A preview closed while it built takes nothing.
 		const previewTarget = row.previewId ? this.ctx.previews.buildTarget(row.previewId) : null;
+		const newer = input.status === 'succeeded' && !row.previewId ? this.newerLandedBuild(project as ProjectRow, row) : null;
 		if (input.status === 'succeeded' && row.previewId && !previewTarget) {
 			patch.status = 'cancelled';
 			patch.error = 'The pull request was closed before the build finished.';
+			await this.cleanupObject(objectKey);
+		} else if (newer) {
+			// Latest wins: builds finish in any order, and an app runs only its latest version.
+			patch.status = 'cancelled';
+			patch.error = `Superseded: a newer build (${newer.ref}${newer.commitSha ? ` ${newer.commitSha.slice(0, 7)}` : ''}) already deployed.`;
 			await this.cleanupObject(objectKey);
 		} else if (input.status === 'succeeded') {
 			try {
@@ -414,8 +420,9 @@ export class BuildService {
 				});
 			} catch (error) {
 				// A malformed archive or a rejected release is a failed build, not a server error:
-				// record it on the row so the dashboard can explain what happened.
-				patch.status = 'failed';
+				// record it on the row so the dashboard can explain what happened. A deploy that a
+				// newer one overtook is cancelled, not failed: nothing is wrong with it.
+				patch.status = error instanceof SupersededError ? 'cancelled' : 'failed';
 				patch.error = this.errorText(error);
 				patch.finishedAt = now;
 				this.ctx.audit.record({
@@ -469,6 +476,31 @@ export class BuildService {
 		});
 		this.ctx.projects.bump(row.orgId);
 		return this.view(project, { ...row, ...patch } as BuildRow);
+	}
+
+	/**
+	 * A newer build of the same app that has already deployed, if any. An app with a workload runs
+	 * one version, so a build queued earlier that finishes later must not replace it. Static sites
+	 * keep every build as its own deployment and are not affected.
+	 */
+	private newerLandedBuild(project: ProjectRow, row: BuildRow): BuildRow | null {
+		if (effectiveRuntime(project) === 'static') return null;
+		return (
+			this.ctx.db
+				.select()
+				.from(builds)
+				.where(
+					and(
+						eq(builds.projectId, row.projectId),
+						isNull(builds.previewId),
+						eq(builds.status, 'succeeded'),
+						isNotNull(builds.deploymentId),
+						or(gt(builds.createdAt, row.createdAt), and(eq(builds.createdAt, row.createdAt), gt(builds.id, row.id))),
+					),
+				)
+				.orderBy(desc(builds.createdAt), desc(builds.id))
+				.get() ?? null
+		);
 	}
 
 	/**

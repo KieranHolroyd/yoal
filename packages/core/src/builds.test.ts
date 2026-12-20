@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { classifyBuildTrust } from '@yoal/contracts';
 import { createDb } from '@yoal/db';
+import { zipSync } from 'fflate';
 import { buildPrincipal } from './orgs.ts';
 import { createCore } from './index.ts';
 import { LocalObjectStore } from './object-store.ts';
@@ -152,5 +153,57 @@ describe('build dependency cache isolation and clearing', () => {
 		core.builds.enqueue(principal, first.project, { ref: 'main', promote: true });
 		const job = await core.builds.claim(first.builderNodeId);
 		expect(job?.cacheEpoch).toBe(2);
+	});
+});
+
+describe('latest build wins', () => {
+	test('an app build that finishes after a newer build deployed is cancelled, not deployed', async () => {
+		const slug = 'build-latest';
+		await core.projects.create(principal, { name: slug, slug, runtime: 'process', placement: 'auto', productionAccess: 'public', previewAccess: 'platform' });
+		core.workloads.setSpec(principal, core.projects.requireRow(principal, slug), {
+			runtime: 'process',
+			command: ['bun', 'run', 'start'],
+			port: 3000,
+			memoryMb: 128,
+			cpus: 1,
+			healthPath: '/',
+			socketActivation: true,
+			env: {},
+			secrets: [],
+		});
+		core.builds.upsertGitSource(principal, core.projects.requireRow(principal, slug), {
+			repoUrl: 'https://github.com/acme/app.git',
+			branch: 'main',
+			rootDir: '.',
+			buildCommand: 'bun install',
+			outputDir: '.',
+			enabled: true,
+		});
+		const builders = ['latest-a', 'latest-b'].map((name) => {
+			const node = core.nodes.join({ token: core.nodes.createJoinToken(principal, name).token, name });
+			core.nodes.setBuilder(principal, node.nodeId, true);
+			return node.nodeId;
+		});
+		const older = core.builds.enqueue(principal, core.projects.requireRow(principal, slug), { ref: 'main', promote: true });
+		clock += 1_000;
+		const newer = core.builds.enqueue(principal, core.projects.requireRow(principal, slug), { ref: 'main', promote: true });
+		const olderJob = await core.builds.claim(builders[0]!);
+		const newerJob = await core.builds.claim(builders[1]!);
+		expect([olderJob?.buildId, newerJob?.buildId]).toEqual([older.id, newer.id]);
+		const release = (text: string) =>
+			zipSync({ 'index.js': new TextEncoder().encode(text), 'package.json': new TextEncoder().encode('{"name":"app"}') });
+
+		// The newer build finishes first and deploys; the older one finishing later must not replace it.
+		await store.put(`builds/${newer.id}.zip`, release('console.log("new")'));
+		const landed = await core.builds.report(builders[1]!, newer.id, { status: 'succeeded' });
+		await store.put(`builds/${older.id}.zip`, release('console.log("old")'));
+		const late = await core.builds.report(builders[0]!, older.id, { status: 'succeeded' });
+
+		expect(landed.status).toBe('succeeded');
+		expect(late.status).toBe('cancelled');
+		expect(late.error).toMatch(/Superseded/);
+		const project = core.projects.requireRow(principal, slug);
+		expect(project.productionDeploymentId).toBe(landed.deploymentId!);
+		expect(core.workloads.view(project)?.deploymentId).toBe(landed.deploymentId!);
 	});
 });
