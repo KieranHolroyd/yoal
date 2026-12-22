@@ -1,1 +1,1 @@
-{"name":"@yoal-spike/cimd-bun","private":true,"type":"module","dependencies":{"@better-auth/cimd":"1.7.15","better-auth":"1.7.15"}}
+{"name":"@yoal-spike/cimd-bun","private":true,"type":"module","dependencies":{"@better-auth/cimd":"1.7.15","better-auth":"1.7.16"}}
