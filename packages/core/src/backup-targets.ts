@@ -871,7 +871,7 @@ export class BackupTargetService {
 	objectStore(target: BackupTargetView): ObjectStore {
 		if (target.kind === 'local' || target.kind === 'share') {
 			if (!target.path) throw new ValidationError('A local backup target needs a path.');
-			return new LocalObjectStore(
+			const store = new LocalObjectStore(
 				target.pathPrefix ? join(target.path, target.pathPrefix) : target.path,
 				this.ctx.config.platformOrigin,
 				this.ctx.config.objectStoreSecret,
@@ -881,6 +881,8 @@ export class BackupTargetService {
 					? { mountPoint: target.path, notMounted: shareNotMountedMessage(target) }
 					: {},
 			);
+			store.uploadOrigin = () => this.ctx.directUploads.uploadOrigin();
+			return store;
 		}
 		const row = this.ctx.db.select().from(backupTargets).where(eq(backupTargets.id, target.id)).get();
 		if (target.kind === 'azure' || target.kind === 'gcs') {

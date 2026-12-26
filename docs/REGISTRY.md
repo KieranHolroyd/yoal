@@ -136,8 +136,9 @@ ownership, links, pins and a usage snapshot, the same split as storage buckets.
   and, like public S3 (D64), the registry authenticates with bearer tokens, never cookies, so the
   content domain's cookie scope gains nothing. The slug `registry` is reserved.
 - **The DNS record must be DNS-only (grey cloud).** Cloudflare's proxy caps request bodies (about
-  100 MB on Free and Pro), and Docker and Podman usually send a whole layer in one PATCH. The
-  installer and Settings warn if the record is proxied. *(Verify the cap in spike S2.)*
+  100 MB on Free and Pro), and Docker and Podman usually send a whole layer in one PATCH. Turn on
+  **Direct uploads** for the registry in Platform → Domains & HTTPS and Yoal creates and maintains
+  that record (D521, [EDGE.md](./EDGE.md) "Direct uploads"). *(Verify the cap in spike S2.)*
 - The Caddy route copies the S3 route (`compileProxyRoute`): no `max_size`, `flush_interval -1`,
   `response_header_timeout 5m`, `Host` preserved, and an upstream on the registry node over the
   overlay. Blob bytes never pass through the control plane, so the 520 MB `BODY_SIZE_LIMIT` does

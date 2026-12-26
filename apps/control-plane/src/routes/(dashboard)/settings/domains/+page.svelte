@@ -18,6 +18,7 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import ConfigProgress from '../ConfigProgress.svelte';
 	import SettingsHeader from '../_lib/SettingsHeader.svelte';
+	import DirectUploads from './_DirectUploads.svelte';
 	import type { PageProps } from './$types';
 
 	interface DnsProbe {
@@ -35,6 +36,7 @@
 		checked?: boolean;
 		newOrigin?: string;
 		hostChanges?: boolean;
+		directError?: string;
 	}
 
 	let { data, form }: PageProps = $props();
@@ -360,4 +362,8 @@
 			</form>
 		</Card.Content>
 	</Card.Root>
+
+	{#if !data.current.ipOnly && !data.current.temporaryContent}
+		<DirectUploads view={data.directUploads} error={result?.directError ?? null} />
+	{/if}
 </div>

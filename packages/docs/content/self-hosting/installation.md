@@ -98,6 +98,19 @@ Give the token to Yoal in one of two ways:
 
 Without a token, the wildcard certificate for sites cannot be issued.
 
+### Uploads over 100 MB behind Cloudflare
+
+Cloudflare's proxy refuses uploads over 100 MB on its Free and Pro plans. If your records are proxied, large image pushes, S3 uploads and deploys fail with a `413` error. Open **Platform → Domains & HTTPS** and turn on **Direct uploads** for the services that need it:
+
+- **Container registry**: image layers pushed with Docker or Podman.
+- **Public object storage**: every public S3 endpoint.
+- **Deploys, builds and backups**: archives sent to the server's own storage, through `uploads.<content domain>`.
+
+Yoal creates a DNS-only record for each address and keeps it up to date. Sites and the dashboard stay behind Cloudflare. Without a Cloudflare token, the page shows which records to add yourself.
+
+> [!WARNING]
+> A DNS-only record publishes your server's IP address, and those addresses do not get Cloudflare's DDoS protection. If your firewall only admits Cloudflare, open port 443 to your clients first.
+
 ## Check the server first
 
 `--check` verifies the prerequisites and changes nothing. It downloads nothing, installs no packages and writes no files:

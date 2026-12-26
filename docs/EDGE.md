@@ -91,6 +91,37 @@ Certificates are issued by Let's Encrypt over **ACME DNS-01** and renewed by Cad
 `examplecloud.com`, `*.examplecloud.com`, and `control.example.com` are separate certificates;
 the wildcard covers exactly one label.
 
+## Direct uploads
+
+Cloudflare's proxy refuses a request body over 100 MB on Free and Pro (200 MB on Business), and no
+origin setting changes that. **Platform → Domains & HTTPS → Direct uploads** (D521) takes the hosts
+that need more out of the proxy, one service at a time. All are off by default.
+
+| Service | Hosts | What it carries |
+|---|---|---|
+| `registry` | the registry host, `registry.<contentDomain>` by default | image layers (`docker push` sends a layer in one request) |
+| `storage` | `<name>--s3.<contentDomain>` for every public instance | S3 uploads |
+| `uploads` | `uploads.<contentDomain>` | signed `PUT`s to the control plane: deploy archives, build output, pipeline artifacts and caches, and backups to a local or share target |
+
+- **Records.** With a Cloudflare DNS token, Yoal creates a DNS-only record per host with the same
+  addresses as the `*.<contentDomain>` record (the API returns the origin even when it is proxied).
+  The exact name beats the wildcard, so sites and the dashboard stay proxied. TTL is 60 s. A
+  10-second loop follows a storage instance made public or private, a changed registry host and a DNS
+  failover; with nothing changed it checks for drift every 10 minutes.
+- **Records Yoal did not make.** A DNS-only record is left alone. A proxied one that points at this
+  install is switched to DNS-only, and proxied again when the service is turned off. A proxied one
+  that points elsewhere is reported as a conflict and never changed.
+- **Without a token** nothing is written: the page says which record to add and checks it in public DNS.
+- **The upload host** serves `/api/objects/*` and `/api/backup-targets/*/objects/*` and nothing else;
+  the dashboard is never reachable on the content domain. Upload URLs move to it only when its record
+  is DNS-only, has been for a minute, and every ingress agent has the `direct-uploads` capability.
+  Until then they use the platform address, which works below the cap. Signed downloads never move.
+  With an S3 or R2 platform store, uploads already go straight to the bucket.
+- **The cost.** A DNS-only record publishes the ingress address, and those hosts have no Cloudflare
+  DDoS protection or WAF. A firewall that only admits Cloudflare must also admit clients on 443.
+- **API.** `GET`/`PATCH`/`POST /api/v1/platform/direct-uploads` (API.md).
+- **Not covered:** uploads to your own apps. Give such an app a custom domain with a DNS-only record.
+
 ## Upstreams
 
 - `control.example.com` → `unix//run/yoal/control.sock` (adapter-bun on the control-plane socket).

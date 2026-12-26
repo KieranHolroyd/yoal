@@ -432,6 +432,47 @@ describe('request ids (docs/LOGS.md LP6)', () => {
 	});
 });
 
+describe('direct uploads (D521)', () => {
+	function build(uploadHost: string | undefined, platform?: { host: string; upstream: string }): Json[] {
+		const value = state();
+		if (uploadHost) value.uploadHost = uploadHost;
+		return routes(
+			buildCaddyConfig({
+				state: value,
+				listen: [':8080'],
+				dataDir: '/data',
+				agentSocket: '/run/yoal-agent/agent.sock',
+				caddyAdminSocket: '/var/lib/caddy/admin.sock',
+				...(platform ? { platform } : {}),
+			}),
+		);
+	}
+	const find = (all: Json[], id: string) => all.find((route) => route['@id'] === id);
+
+	test('serves only the signed object paths, through the platform upstream', () => {
+		const all = build('uploads.example.com', { host: 'control.example.net', upstream: 'unix//run/yoal/control.sock' });
+		const route = find(all, 'direct-uploads')!;
+		const [match] = route.match as Array<{ host: string[]; path_regexp: { pattern: string } }>;
+		expect(match!.host).toEqual(['uploads.example.com']);
+		const pattern = new RegExp(match!.path_regexp.pattern);
+		for (const path of ['/api/objects/uploads/a.zip', '/api/backup-targets/bt_1/objects/db/a.dump']) expect(pattern.test(path)).toBe(true);
+		for (const path of ['/', '/login', '/api/v1/projects', '/api/objects', '/api/backup-targets/bt_1', '/x/api/objects/a']) expect(pattern.test(path)).toBe(false);
+		expect(route.handle).toEqual(find(all, 'platform')!.handle);
+	});
+
+	test('keeps the TLS relay of an ingress that does not run the control plane', () => {
+		const all = build('uploads.example.com', { host: 'control.example.net', upstream: 'https://203.0.113.1' });
+		const proxy = (find(all, 'direct-uploads')!.handle as Json[]).find((handler) => handler.handler === 'reverse_proxy')!;
+		expect(proxy.upstreams).toEqual([{ dial: '203.0.113.1:443' }]);
+		expect((proxy.transport as Json).tls).toEqual({ server_name: 'control.example.net' });
+	});
+
+	test('adds nothing while off, or on a node without the platform route', () => {
+		expect(find(build(undefined, { host: 'control.example.net', upstream: 'unix//run/yoal/control.sock' }), 'direct-uploads')).toBeUndefined();
+		expect(find(build('uploads.example.com'), 'direct-uploads')).toBeUndefined();
+	});
+});
+
 describe('ingress-set overlay listener', () => {
 	function servers(compiled: Json): Json {
 		return ((compiled.apps as Json).http as Json).servers as Json;

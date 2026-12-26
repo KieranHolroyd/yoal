@@ -231,7 +231,7 @@
 		bind:open={registryOpen}
 		icon={ServerIcon}
 		title="Platform registry"
-		description="zot runs on the chosen node; its host must point at your ingress (DNS-only: proxied uploads are size-capped)."
+		description="zot runs on the chosen node; its host must point at your ingress. Behind Cloudflare, turn on Direct uploads in Platform → Domains & HTTPS so large layers are not refused."
 		action="?/registry"
 		submitLabel="Save"
 	>

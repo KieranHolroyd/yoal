@@ -192,6 +192,16 @@ sudo yoal-platform-config domains --platform-host <server-ip>
 
 See [Domains and environments](/deploying/domains-and-environments) for the settings themselves.
 
+## An upload or image push fails with 413
+
+If your DNS records are proxied through Cloudflare, it refuses uploads over 100 MB on its Free and Pro plans. `docker push` reports `413 Request Entity Too Large`, and `yoal deploy` fails while uploading. Turn on **Direct uploads** in **Platform → Domains & HTTPS** for the service you upload to. The page lists each address with its status:
+
+- **Direct**: uploads skip Cloudflare. A computer that looked the name up earlier can take a few minutes to notice.
+- **Conflict**: a proxied record you made points somewhere else. Remove it or make it DNS-only, then select **Check records**.
+- **Failed**: Cloudflare refused the change. The message says why; usually the token cannot edit that zone.
+
+For deploys, the page can also say the address is not used yet, for example because an ingress node needs an agent update.
+
 ## A deploy fails at finalize
 
 `yoal deploy` uploads a zip, then finalizes it. The finalize step validates the bundle and reports

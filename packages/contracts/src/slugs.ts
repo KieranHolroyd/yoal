@@ -19,6 +19,8 @@ export const RESERVED_SLUGS: ReadonlySet<string> = new Set([
 	'mx1', 'smtp', 'bounces',
 	// The platform registry's default host is `registry.<contentDomain>` (docs/REGISTRY.md §3.3).
 	'registry',
+	// Direct uploads to the control plane (docs/EDGE.md, D521).
+	'uploads',
 ]);
 
 export type SlugProblem = 'length' | 'characters' | 'double-hyphen' | 'reserved' | 'taken';

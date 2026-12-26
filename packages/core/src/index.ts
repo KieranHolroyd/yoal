@@ -3,7 +3,7 @@ import type { YoalDb } from '@yoal/db';
 import type { CoreConfig } from './config.ts';
 import { featureEnabled } from './config.ts';
 import type { CoreContext } from './context.ts';
-import type { ConditionalStore } from './object-store.ts';
+import { LocalObjectStore, type ConditionalStore } from './object-store.ts';
 import { AuditService } from './audit.ts';
 import { QuotaService } from './quota.ts';
 import { UsageService } from './usage.ts';
@@ -31,6 +31,7 @@ import { AlertService } from './alerts.ts';
 import { TopologyService } from './topology.ts';
 import { ServiceEndpointService } from './service-endpoints.ts';
 import { DatabasePublicAccessService } from './database-public-access.ts';
+import { DirectUploadService } from './direct-uploads.ts';
 import { NodeCaService } from './node-ca.ts';
 import { ShareService } from './shares.ts';
 import { RegistryCredentialService } from './registry-credentials.ts';
@@ -438,6 +439,8 @@ export interface Core {
 	databaseReplicas: DatabaseReplicaService;
 	/** Public database access from outside Yoal (docs/DATABASES.md §19, D241). */
 	databasePublicAccess: DatabasePublicAccessService;
+	/** DNS-only hosts for large uploads (docs/EDGE.md, D521). */
+	directUploads: DirectUploadService;
 	/** Bucket replication (CLUSTERING §10.2, C9). */
 	storageReplication: StorageReplicationService;
 	/** Ingress HA status (CLUSTERING §7, C5). */
@@ -663,6 +666,10 @@ export function createCore(options: CoreOptions): Core {
 	ctx.topology = new TopologyService(ctx);
 	ctx.endpoints = new ServiceEndpointService(ctx);
 	ctx.databasePublicAccess = new DatabasePublicAccessService(ctx);
+	ctx.directUploads = new DirectUploadService(ctx);
+	// Signed PUTs to a local store go through the control plane, so they follow the upload host.
+	if (options.config.objectStore instanceof LocalObjectStore)
+		options.config.objectStore.uploadOrigin = () => ctx.directUploads.uploadOrigin();
 	ctx.nodeCa = new NodeCaService(ctx);
 	ctx.shares = new ShareService(ctx);
 	ctx.registryCredentials = new RegistryCredentialService(ctx);
@@ -814,6 +821,7 @@ export function createCore(options: CoreOptions): Core {
 		registry: ctx.registry,
 		databaseReplicas: ctx.databaseReplicas,
 		databasePublicAccess: ctx.databasePublicAccess,
+		directUploads: ctx.directUploads,
 		storageReplication: ctx.storageReplication,
 		ingress: ctx.ingress,
 		failover: ctx.failover,

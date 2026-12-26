@@ -65,6 +65,7 @@ import {
 	KUBERNETES_CAPABILITY,
 	RELEASE_PHASE_CAPABILITY,
 	OFFLINE_DRILL_CAPABILITY,
+	DIRECT_UPLOADS_CAPABILITY,
 	WG_MESH_CAPABILITY,
 	WG_SUBNETS_CAPABILITY,
 	machineSubnetFor,
@@ -1844,6 +1845,12 @@ export class NodeService {
 				// The registry host streams like public S3: no body limit, no buffering (G1).
 				...this.ctx.registry.routesForNode(node.id, isIngress, state.proxyAddress),
 			],
+			// Direct uploads (D521): only on an ingress with `direct-uploads`, only while the service is on.
+			...(() => {
+				const uploadHost =
+					isIngress && nodeHasCapability(node, DIRECT_UPLOADS_CAPABILITY) ? this.ctx.directUploads.desiredUploadHost() : null;
+				return uploadHost ? { uploadHost } : {};
+			})(),
 			// The registry's pull-through cache (G4): Podman mirrors docker.io/ghcr.io/quay.io through it.
 			registryMirror: this.ctx.registry.mirrorForNodes(),
 			storagePurges: this.ctx.storage.purgesForNode(node.id),

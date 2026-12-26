@@ -12,14 +12,21 @@ function errorText(error: unknown): string {
 }
 
 async function main(): Promise<void> {
-	const [{ loadConfig }, { controlSocketFetch }, { AgentRuntime }] = await Promise.all([
+	const [{ loadConfig }, { controlSocketFetch }, { AgentRuntime }, { directUploadHost }] = await Promise.all([
 		import('./config.ts'),
 		import('./control-socket.ts'),
 		import('./agent/agent-runtime.ts'),
+		import('@yoal/contracts'),
 	]);
 	const config = loadConfig();
 	// Edge node: reach the control plane on its socket, never through our own Caddy (D105).
-	if (config.controlSocket) globalThis.fetch = controlSocketFetch(globalThis.fetch, config.controlUrl, config.controlSocket);
+	if (config.controlSocket)
+		globalThis.fetch = controlSocketFetch(
+			globalThis.fetch,
+			config.controlUrl,
+			config.controlSocket,
+			config.contentDomain ? directUploadHost(config.contentDomain) : null,
+		);
 	const runtime = new AgentRuntime(config);
 	await runtime.run();
 }

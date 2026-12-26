@@ -72,6 +72,18 @@ export class CloudflareDnsProvider implements DnsProvider {
 		this.#zoneId = config.zoneId ?? null;
 	}
 
+	/** Whether the token can see the configured zone; an unreachable or throttled API still throws. */
+	async hasZone(): Promise<boolean> {
+		if (this.#zoneId) return true;
+		const name = this.config.zoneName;
+		if (!name) return false;
+		const zones = await this.#request<CloudflareZone[]>(`/zones?name=${encodeURIComponent(name)}&per_page=1`, 'GET');
+		const zone = zones.find((candidate) => normalizeDnsName(candidate.name) === name);
+		if (!zone) return false;
+		this.#zoneId = zone.id;
+		return true;
+	}
+
 	async listRecords(name: string): Promise<DnsRecord[]> {
 		const zoneId = await this.#zone();
 		const query = `name=${encodeURIComponent(normalizeDnsName(name))}&per_page=100`;

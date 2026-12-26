@@ -11,6 +11,7 @@ import {
 	validateDomainSettings,
 	type DomainSettings
 } from '@yoal/contracts';
+import { core } from '#lib/server/core.js';
 import { interfaceAddresses, probeDomains, primaryAddress, serverAddresses, type DnsProbe } from '#lib/server/dns-probe.js';
 import { enforceOwnerSecondFactor, userHasTotp } from '#lib/server/second-factor.js';
 import { configState, queueConfig, requireOwnerPage } from '../_platform.server.js';
@@ -43,7 +44,7 @@ function localAddresses(platformHost: string): Set<string> {
 }
 
 export const load: PageServerLoad = ({ locals }) => {
-	requireOwnerPage(locals);
+	const principal = requireOwnerPage(locals);
 	const settings = current();
 	const address = primaryAddress(localAddresses(settings.platformHost));
 	return {
@@ -61,6 +62,8 @@ export const load: PageServerLoad = ({ locals }) => {
 		}),
 		/** Changing the dashboard host breaks passkeys (they are bound to it), so owners need TOTP first. */
 		needsAuthenticator: enforceOwnerSecondFactor && !userHasTotp(locals.user!.id),
+		/** DNS-only hosts for large uploads (D521). */
+		directUploads: core.directUploads.view(principal),
 		serverAddress: address,
 		temporaryDomain: address && isIpv4(address) ? temporaryContentDomain(address) : null
 	};
@@ -99,6 +102,32 @@ async function dnsFor(settings: DomainSettings): Promise<{ platform: DnsProbe | 
 }
 
 export const actions: Actions = {
+	/** Which services take uploads on DNS-only hosts; applied at once, without the root helper. */
+	direct: async ({ request, locals }) => {
+		const principal = requireOwnerPage(locals);
+		const data = await request.formData();
+		try {
+			await core.directUploads.update(principal, {
+				registry: data.get('registry') === '1',
+				storage: data.get('storage') === '1',
+				uploads: data.get('uploads') === '1'
+			});
+			return { directSaved: true };
+		} catch (cause) {
+			return fail(400, { directError: (cause as Error).message });
+		}
+	},
+
+	directRefresh: async ({ locals }) => {
+		const principal = requireOwnerPage(locals);
+		try {
+			await core.directUploads.refresh(principal);
+			return { directSaved: true };
+		} catch (cause) {
+			return fail(400, { directError: (cause as Error).message });
+		}
+	},
+
 	/** Look the proposed names up in public DNS, without changing anything. */
 	check: async ({ request, locals }) => {
 		requireOwnerPage(locals);

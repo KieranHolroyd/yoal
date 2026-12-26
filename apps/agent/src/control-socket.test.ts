@@ -36,6 +36,17 @@ const network = ((input: Parameters<typeof fetch>[0], init?: RequestInit & { uni
 	init?.unix ? fetch(input, init) : Promise.resolve(Response.json({ via: 'network' }))) as unknown as typeof fetch;
 
 describe('controlSocketFetch', () => {
+	test('sends uploads for the direct upload host to the socket too (D521)', async () => {
+		const routed = controlSocketFetch(network, 'https://control.example.com', socket, 'uploads.example.com');
+		const response = await routed('https://uploads.example.com/api/objects/a.zip?exp=1&sig=x', { method: 'PUT', body: 'zip' });
+		expect(await response.json()).toEqual({ via: 'socket' });
+		expect(seen.at(-1)).toMatchObject({ method: 'PUT', body: 'zip', headers: { 'x-forwarded-host': 'control.example.com' } });
+		expect(seen.at(-1)!.url).toContain('/api/objects/a.zip?exp=1&sig=x');
+		seen.length = 0;
+		const other = await routed('https://uploads.example.org/api/objects/a.zip');
+		expect(await other.json()).toEqual({ via: 'network' });
+	});
+
 	test('sends control-plane requests to the socket with the public host and protocol', async () => {
 		const routed = controlSocketFetch(network, 'https://control.example.com', socket);
 		const response = await routed('https://control.example.com/api/agent/heartbeat?x=1', {

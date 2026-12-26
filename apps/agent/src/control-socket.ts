@@ -16,7 +16,7 @@ type Fetch = typeof fetch;
 
 const SOCKET_ERRORS = new Set(['ENOENT', 'ECONNREFUSED', 'FailedToOpenSocket', 'ConnectionRefused']);
 
-export function controlSocketFetch(base: Fetch, controlUrl: string, socket: string): Fetch {
+export function controlSocketFetch(base: Fetch, controlUrl: string, socket: string, uploadHost: string | null = null): Fetch {
 	const control = new URL(controlUrl);
 	const proto = control.protocol.replace(/:$/, '');
 
@@ -28,7 +28,8 @@ export function controlSocketFetch(base: Fetch, controlUrl: string, socket: stri
 		} catch {
 			return base(input, init);
 		}
-		if (url.origin !== control.origin) return base(input, init);
+		// Signed uploads may name the direct upload host (D521); it is this same control plane.
+		if (url.origin !== control.origin && url.hostname !== uploadHost) return base(input, init);
 
 		const headers = new Headers(request?.headers);
 		new Headers(init?.headers).forEach((value, key) => headers.set(key, value));

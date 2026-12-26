@@ -8,6 +8,7 @@ import {
 	publicDatabaseListenerSchema,
 	publicDatabaseStatusSchema,
 } from './database-public-access.ts';
+import { DIRECT_UPLOADS_CAPABILITY } from './direct-uploads.ts';
 import { INGRESS_SET_CAPABILITY, ingressDesiredSchema, ingressHealthSchema } from './ingress.ts';
 import { controlDesiredSchema, controlReportSchema } from './control-plane.ts';
 import * as z from 'zod';
@@ -414,6 +415,11 @@ export const desiredStateSchema = z.object({
 	/** Public storage endpoints this node serves (S3): byte-for-byte proxies, not sites. */
 	storageRoutes: z.array(storageRouteSchema).default([]),
 	/**
+	 * Direct uploads (docs/EDGE.md, D521): the DNS-only host this ingress serves the control plane's
+	 * signed upload paths on. Only to an agent with `direct-uploads`; omitted while the service is off.
+	 */
+	uploadHost: z.string().min(1).max(253).optional(),
+	/**
 	 * The platform registry's pull-through cache (docs/REGISTRY.md G4): the node points Podman's
 	 * `registries.conf.d` mirrors for these upstreams at the registry and logs in with its node
 	 * token. Absent when no mirror is on, which removes the node's mirror config.
@@ -648,6 +654,8 @@ export const nodeCapabilities = [
 	CLOUD_SHELL_RESIZE_CAPABILITY,
 	// Public database listeners, the `inet yoal-public-db` firewall and the `*.db` TLS copy (D241).
 	PUBLIC_DB_CAPABILITY,
+	// Serves the control plane's signed upload paths on `uploadHost` (D521).
+	DIRECT_UPLOADS_CAPABILITY,
 	// Applies `pools` through the helper, runs `poolBenchTasks` and reports `poolStatus` (D268).
 	POOL_CAPABILITY,
 	// Applies the dashboard's agent.env settings (`nodeEnv`) through the helper.

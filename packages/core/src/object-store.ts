@@ -226,6 +226,11 @@ export interface LocalObjectStoreOptions {
 
 export class LocalObjectStore implements ObjectStore {
 	readonly kind = 'local' as const;
+	/**
+	 * Where signed PUTs go when it is not the platform origin (direct uploads, D521); null or unset
+	 * uses `publicUrl`. Downloads have no size cap at the proxy, so signed GETs never use it.
+	 */
+	uploadOrigin: (() => string | null) | null = null;
 	constructor(
 		private readonly root: string,
 		private readonly publicUrl: string,
@@ -353,7 +358,8 @@ export class LocalObjectStore implements ObjectStore {
 	private sign(method: 'GET' | 'PUT', key: string, ttlSeconds: number): string {
 		const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
 		const signature = hmac(this.signingSecret, `${method}\n${key}\n${exp}`);
-		return `${this.publicUrl}${this.urlBase}${key}?exp=${exp}&sig=${signature}`;
+		const origin = (method === 'PUT' ? this.uploadOrigin?.() : null) ?? this.publicUrl;
+		return `${origin}${this.urlBase}${key}?exp=${exp}&sig=${signature}`;
 	}
 
 	/** Verify a presigned URL produced by `presignPut` / `presignGet`. */

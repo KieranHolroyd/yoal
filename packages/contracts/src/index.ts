@@ -57,6 +57,7 @@ export * from './env.ts';
 export * from './database.ts';
 export * from './database-connect.ts';
 export * from './database-public-access.ts';
+export * from './direct-uploads.ts';
 export * from './database-replica.ts';
 export * from './database-replica-input.ts';
 export * from './database-replication.ts';

@@ -210,6 +210,12 @@ export const init: ServerInit = async () => {
 				reportBackgroundError('jobs', error);
 			}
 		}, 10_000).unref?.();
+		// Direct uploads (D521): DNS-only records follow the registry, public S3 and the wildcard's
+		// addresses. A settings read per tick; the DNS API is only called when something changed.
+		setInterval(() => {
+			if (!mayAct()) return;
+			void core.directUploads.tick().catch((error) => reportBackgroundError('direct-uploads', error));
+		}, 10_000).unref?.();
 		// Cron (docs/CRON.md §4): fire due schedules, start queued runs and settle node-task runs
 		// every 5 s. A claim on `next_run_at` keeps each occurrence single across control planes;
 		// HTTP runs continue in the background and never overlap a tick.

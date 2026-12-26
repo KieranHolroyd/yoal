@@ -63,7 +63,7 @@ export function createDnsFailoverDriver(ctx: CoreContext): DnsFailoverDriver {
  * public reachability), else its public address, and only when that host is an IP. The managed
  * install's `public_address` is an internal `host:8080`, never a DNS answer.
  */
-function publicHost(wgEndpoint: string | null, publicAddress: string | null): string {
+export function publicHost(wgEndpoint: string | null, publicAddress: string | null): string {
 	for (const candidate of [wgEndpoint, publicAddress]) {
 		const raw = candidate?.trim();
 		if (!raw) continue;

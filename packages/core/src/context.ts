@@ -70,6 +70,7 @@ import type { AlertService } from './alerts.ts';
 import type { TopologyService } from './topology.ts';
 import type { ServiceEndpointService } from './service-endpoints.ts';
 import type { DatabasePublicAccessService } from './database-public-access.ts';
+import type { DirectUploadService } from './direct-uploads.ts';
 import type { NodeCaService } from './node-ca.ts';
 import type { ShareService } from './shares.ts';
 import type { RegistryCredentialService } from './registry-credentials.ts';
@@ -264,6 +265,8 @@ export interface CoreContext {
 	databaseReplicas: DatabaseReplicaService;
 	/** Public database access from outside Yoal (docs/DATABASES.md §19, D241). */
 	databasePublicAccess: DatabasePublicAccessService;
+	/** DNS-only hosts for large uploads (docs/EDGE.md, D521). */
+	directUploads: DirectUploadService;
 	/** Bucket replication (CLUSTERING §10.2, C9). */
 	storageReplication: StorageReplicationService;
 	/** Ingress HA status (CLUSTERING §7, C5). */

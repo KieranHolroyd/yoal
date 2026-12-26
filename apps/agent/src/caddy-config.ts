@@ -326,6 +326,28 @@ export function compileStorageRoute(route: DesiredState['storageRoutes'][number]
 }
 
 /**
+ * The control plane's signed object paths on the DNS-only upload host (docs/EDGE.md, D521). It
+ * reuses the platform route's handlers, so a relay or a control-node list works the same. Nothing
+ * else of the platform is reachable here: this host shares the content domain with tenant sites,
+ * so the dashboard and its cookies must never be served on it.
+ */
+export function compileUploadRoute(host: string, routes: readonly CaddyRoute[]): CaddyRoute | null {
+	const platform = routes.find((route) => route['@id'] === 'platform');
+	if (!platform?.handle) return null;
+	return {
+		'@id': 'direct-uploads',
+		match: [
+			{
+				host: [normalizeHost(host)],
+				path_regexp: { name: 'yoal_upload', pattern: '^/api/(objects|backup-targets/[^/]+/objects)/' },
+			},
+		],
+		terminal: true,
+		handle: platform.handle,
+	};
+}
+
+/**
  * Public route for `yoal-ai-gateway` (`ai.<contentDomain>`, docs/AI.md §7.1, AI11).
  * Proxies to the gateway's Unix socket with response buffering off (`flush_interval: -1`)
  * and generous timeouts for SSE streaming and cold-start wake-on-request.
@@ -829,6 +851,12 @@ export function buildCaddyConfig(options: CompileAgentConfigOptions): Record<str
 	// host, which is what the relay's certificate covers.
 	if (options.platform?.upstream.startsWith('https://') && !options.platform.upstreams?.length)
 		securePlatformRoute(server, options.platform);
+
+	// Direct uploads (D521): the same upstreams as the platform route, after its relay is resolved.
+	if (options.state.uploadHost) {
+		const uploadRoute = compileUploadRoute(options.state.uploadHost, server.routes);
+		if (uploadRoute) server.routes = [uploadRoute, ...server.routes];
+	}
 
 	// User-pool issuers (`auth.<contentDomain>`) rewrite to the control-plane OIDC and hosted paths.
 	// Put them before the platform route: an operator may point the platform at the same host.
