@@ -376,20 +376,23 @@ export function databaseDetails(view: DatabaseView, options: { now?: number; tab
 
 	lines.push('');
 	const tables = topTables(view.tables, options.tables ?? 10);
+	// Valkey and Redis have keys, not tables, so there is no snapshot to wait for.
+	if (view.engine === 'valkey' || view.engine === 'redis') return lines.join('\n').trimEnd();
 	if (tables.length === 0) {
 		lines.push(view.statsAt ? 'Tables: none yet.' : 'Tables: no snapshot yet (the agent samples every five minutes).');
 	} else {
 		const more = view.tables.length - tables.length;
+		// Scan counts exist on Postgres only.
+		const scans = view.engine === 'postgres';
 		lines.push(`Top tables${view.statsAt ? ` (as of ${formatTime(view.statsAt)})` : ''}:`);
 		lines.push(
 			renderTable(
-				['TABLE', 'ROWS (EST.)', 'SIZE', 'SEQ SCANS', 'IDX SCANS'],
+				['TABLE', 'ROWS (EST.)', 'SIZE', ...(scans ? ['SEQ SCANS', 'IDX SCANS'] : [])],
 				tables.map((table) => [
 					`${table.schema}.${table.name}`,
 					formatNumber(table.rows),
 					formatBytes(table.totalBytes),
-					formatNumber(table.seqScans),
-					formatNumber(table.idxScans),
+					...(scans ? [formatNumber(table.seqScans), formatNumber(table.idxScans)] : []),
 				]),
 			),
 		);

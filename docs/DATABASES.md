@@ -118,10 +118,12 @@ query path (Prisma uses `url = _POOL_URL`, `directUrl = _URL`).
   rotating and revoking return metadata only, so those are also available over MCP.
 - Rotation: §11 (owner/monitor) and §16 (named credentials).
 
-## 5. Observability (D57)
+## 5. Observability (D57, D524)
 
-The agent samples every running database once a minute with Bun's built-in Postgres client,
-connecting as `yoal_monitor` (`pg_monitor` only). On the first healthy start the agent creates that
+The agent samples every running database once a minute, whatever its engine. Postgres is described
+first; [the other engines](#other-engines-d524) follow.
+
+It samples Postgres with Bun's built-in client, connecting as `yoal_monitor` (`pg_monitor` only). On the first healthy start the agent creates that
 role with the owner credentials from the activation payload, then keeps only the monitor
 credentials, in memory. Credentials are never written to the agent's disk.
 
@@ -132,6 +134,8 @@ and pruning as traffic): per database and minute,
 |---|---|
 | Gauges | `size_bytes`, `connections_active`, `connections_idle`, `connections_total`, `max_connections`, `memory_bytes` (container), `up`, `pooler_up`, `pool_active`, `pool_idle`, `pool_waiting`, `pool_saturation`, `pool_avg_wait_ms` |
 | Counters (per-minute deltas) | `xact_commit`, `xact_rollback`, `tup_returned`, `tup_fetched`, `tup_inserted`, `tup_updated`, `tup_deleted`, `blks_hit`, `blks_read`, `deadlocks`, `temp_bytes` |
+| Gauges, other engines only | `items`, `engine_memory_bytes`, `engine_memory_limit_bytes` |
+| Counters, other engines only | `queries`, `slow_queries`, `failed_queries`, `network_in_bytes`, `network_out_bytes`, `evicted_keys`, `expired_keys` |
 
 Counters are sent as deltas the agent computes from `pg_stat_database`; a stats reset or restart
 (negative delta) sends the raw value instead. Rollups sum counters, average connection gauges and
@@ -152,6 +156,46 @@ sample intact. Pool saturation is `(active + waiting) / max_client_conn` (200).
 Surfaces: `GET /api/v1/databases/:name/metrics`, charts and a tables list on the dashboard,
 `yoal_database_*` series on `/metrics`, and three alerts (size above 85% of the storage budget,
 connections above 90% of `max_connections`, pool saturation above 90%).
+
+### Other engines (D524)
+
+`apps/agent/src/database-engine-stats.ts` asks each server for its own counters and maps them onto the
+same row, so storage, rollups, alerts, dashboards and the API need no per-engine path. A figure an
+engine does not have is stored as 0; `databaseReportedMetrics(engine)` in contracts lists the real
+ones, and every surface leaves the rest out.
+
+| Figure | MySQL, MariaDB | MongoDB | Valkey, Redis | ClickHouse |
+|---|---|---|---|---|
+| Source | `SHOW GLOBAL STATUS` | `serverStatus`, `dbStats` | `INFO`, `SLOWLOG GET 1` | `system.events`, `system.metrics` |
+| `size_bytes` | data + indexes | `totalSize` | append-only file | active parts |
+| `items` | rows (estimate) | documents | keys, all logical databases | rows |
+| `engine_memory_bytes` / limit | InnoDB buffer pool | WiredTiger cache | `used_memory` / `maxmemory` | tracked memory / `max_server_memory_usage` |
+| `connections_active`, `_idle` | ✓ | ✓ | – (total only) | ✓ |
+| `queries` | `Questions` | `opcounters` | commands processed | `Query` |
+| `slow_queries` | `Slow_queries` | – | newest slow log id | – |
+| `failed_queries` | – | – | error replies | `FailedQuery` |
+| `xact_*` | explicit `COMMIT`/`ROLLBACK` | – | – | – |
+| `tup_*` | InnoDB rows; handler counters on MariaDB | `metrics.document` | – | rows read and inserted |
+| `blks_hit` / `blks_read` | buffer pool | WiredTiger pages | key hits / misses | mark cache |
+| `deadlocks` | MariaDB only | – | – | – |
+| `network_*_bytes` | ✓ | ✓ | ✓ | ✓ |
+| `evicted_keys`, `expired_keys` | – | – | ✓ | – |
+| Five-minute snapshot | tables | collections (first 200 measured) | – | tables, top statements |
+
+- **Login.** The sampler connects over loopback as the owner, with the credentials the activation env
+  already carries, held in memory only. It only reads. There is no monitor account: on MySQL and
+  MariaDB the owner cannot create users, and on Valkey and Redis a user made at run time is lost on
+  restart. The control plane sends these engines no `monitor`, because an agent from before D524
+  would treat it as Postgres and report the database down.
+- **Its own footprint.** Connection counts leave the sampler out. Query and network counters include
+  its handful of statements a minute.
+- **Oracle MySQL** shows its deadlock count only to accounts with `PROCESS`, which the owner lacks.
+- **ClickHouse statements** come from the last day of `system.query_log` through `normalizeQuery`, so
+  literals never leave the server. Slow log entries on Valkey and Redis hold user data, so only the
+  newest id is read.
+- **Limits.** Statements stop after 10 s, and a whole sample after 30 s; a server that hangs is
+  recorded as down for that minute and does not hold up the others.
+- **Upgrade.** The ten new columns are added to existing telemetry tables when the store opens.
 
 ## 6. Lifecycle
 
@@ -577,7 +621,10 @@ panels:
 | Owner password rotation | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (live, no restart) |
 | Studio (native, D96) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – |
 | Backups + restore into a new database | ✓ `pg_dump -Fc` | ✓ `mysqldump` | ✓ `mariadb-dump` | ✓ `mongodump --archive --gzip` | ✓ RDB (`valkey-cli --rdb`) | ✓ RDB (`redis-cli --rdb`) | ✓ `BACKUP DATABASE … TO File(zip)` |
-| Pooler, extensions, metrics/tables/slow queries, TLS, PITR, named credentials, upgrade planner | ✓ | – | – | – | – | – | – |
+| Per-minute metrics (§5) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Tables or collections snapshot | ✓ | ✓ | ✓ | ✓ | – | – | ✓ |
+| Top statements | ✓ `pg_stat_statements` | – | – | – | – | – | ✓ `query_log` |
+| Pooler, extensions, monitor role, TLS, PITR, named credentials, upgrade planner | ✓ | – | – | – | – | – | – |
 
 **Runtime profile.** The helper keeps its own copy of the registry (D61) and renders the same
 lockdown as Postgres: the image's uid (999 for all four; Valkey/Redis group 1000), read-only root,

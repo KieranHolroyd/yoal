@@ -2,6 +2,7 @@ import {
 	METRICS_EXPORT_DEFAULTS,
 	METRICS_EXPORT_SETTINGS_KEY,
 	brokerStreamStatsSchema,
+	databaseReportedMetrics,
 	metricsExportSettingsSchema,
 	metricsExportSettingsUpdateSchema,
 	quotaUsageMetricKeys,
@@ -38,6 +39,14 @@ export interface MetricsScope {
 	/** One app slug, database, storage or broker name; only for `apps`, `traffic`, `databases`, `storage`, `brokers`. */
 	name?: string;
 }
+
+const TUPLE_OPS = [
+	['tupReturned', 'returned'],
+	['tupFetched', 'fetched'],
+	['tupInserted', 'inserted'],
+	['tupUpdated', 'updated'],
+	['tupDeleted', 'deleted'],
+] as const;
 
 const NAMED_SECTIONS = new Set<MetricsScope['section']>(['apps', 'traffic', 'databases', 'storage', 'brokers', 'volumes', 'cron']);
 const MIB = 1024 * 1024;
@@ -447,6 +456,8 @@ export class MetricsExporter {
 			out.gauge('yoal_database_cpu_limit', 'Configured CPU limit.', labels, db.cpus);
 			out.gauge('yoal_database_storage_limit_bytes', 'Configured storage budget.', labels, db.storage_mb * MIB);
 			const sample = latest.get(db.id);
+			// A figure the engine does not have is left out rather than exported as a constant 0 (D524).
+			const reported = databaseReportedMetrics(db.engine);
 			const size = sample?.['size_bytes'] ?? db.size_bytes;
 			if (size !== null && size !== undefined) out.gauge('yoal_database_size_bytes', 'Database size on disk.', labels, size);
 			if (sample) {
@@ -454,27 +465,51 @@ export class MetricsExporter {
 				out.gauge('yoal_database_connections', 'Open connections.', labels, sample['connections_total'] ?? 0);
 				out.gauge('yoal_database_max_connections', 'Configured max_connections.', labels, sample['max_connections'] ?? 0);
 				out.gauge('yoal_database_memory_bytes', 'Container memory use.', labels, sample['memory_bytes'] ?? 0);
-				out.gauge('yoal_database_pooler_up', 'Whether the PgBouncer admin console answered (1 = up).', labels, sample['pooler_up'] ?? 0);
-				out.gauge('yoal_database_pool_active', 'PgBouncer client/server connections in use.', labels, sample['pool_active'] ?? 0);
-				out.gauge('yoal_database_pool_idle', 'Idle PgBouncer server connections.', labels, sample['pool_idle'] ?? 0);
-				out.gauge('yoal_database_pool_waiting', 'Clients waiting for a PgBouncer server connection.', labels, sample['pool_waiting'] ?? 0);
-				out.gauge('yoal_database_pool_saturation', 'Share of max_client_conn in use (0–1).', labels, sample['pool_saturation'] ?? 0);
-				out.gauge('yoal_database_pool_avg_wait_ms', 'Average PgBouncer wait, milliseconds.', labels, sample['pool_avg_wait_ms'] ?? 0);
+				if (reported.has('poolerUp')) {
+					out.gauge('yoal_database_pooler_up', 'Whether the PgBouncer admin console answered (1 = up).', labels, sample['pooler_up'] ?? 0);
+					out.gauge('yoal_database_pool_active', 'PgBouncer client/server connections in use.', labels, sample['pool_active'] ?? 0);
+					out.gauge('yoal_database_pool_idle', 'Idle PgBouncer server connections.', labels, sample['pool_idle'] ?? 0);
+					out.gauge('yoal_database_pool_waiting', 'Clients waiting for a PgBouncer server connection.', labels, sample['pool_waiting'] ?? 0);
+					out.gauge('yoal_database_pool_saturation', 'Share of max_client_conn in use (0–1).', labels, sample['pool_saturation'] ?? 0);
+					out.gauge('yoal_database_pool_avg_wait_ms', 'Average PgBouncer wait, milliseconds.', labels, sample['pool_avg_wait_ms'] ?? 0);
+				}
+				if (reported.has('items')) out.gauge('yoal_database_items', 'Keys, documents or rows held.', labels, sample['items'] ?? 0);
+				if (reported.has('engineMemoryBytes')) {
+					out.gauge('yoal_database_engine_memory_bytes', "Memory in the engine's own cache or dataset.", labels, sample['engine_memory_bytes'] ?? 0);
+					out.gauge('yoal_database_engine_memory_limit_bytes', 'Limit of that memory.', labels, sample['engine_memory_limit_bytes'] ?? 0);
+				}
 			}
 			const sums = counters.get(db.id);
 			if (!sums) continue;
 			const v = (column: (typeof DB_COUNTERS)[number][0]) => sums[column] ?? 0;
-			const tx = 'Transactions in the last hour (pg_stat_database).';
-			out.gauge('yoal_database_transactions_1h', tx, { ...labels, result: 'commit' }, v('xact_commit'));
-			out.gauge('yoal_database_transactions_1h', tx, { ...labels, result: 'rollback' }, v('xact_rollback'));
-			const tuples = 'Rows touched in the last hour, per operation (pg_stat_database).';
-			for (const op of ['returned', 'fetched', 'inserted', 'updated', 'deleted'] as const)
-				out.gauge('yoal_database_tuples_1h', tuples, { ...labels, op }, v(`tup_${op}`));
-			const blocks = 'Blocks read in the last hour, from shared buffers (hit) or disk (read).';
-			out.gauge('yoal_database_blocks_1h', blocks, { ...labels, source: 'hit' }, v('blks_hit'));
-			out.gauge('yoal_database_blocks_1h', blocks, { ...labels, source: 'read' }, v('blks_read'));
-			out.gauge('yoal_database_deadlocks_1h', 'Deadlocks in the last hour.', labels, v('deadlocks'));
-			out.gauge('yoal_database_temp_bytes_1h', 'Temporary file bytes written in the last hour.', labels, v('temp_bytes'));
+			if (reported.has('xactCommit')) {
+				const tx = 'Transactions in the last hour.';
+				out.gauge('yoal_database_transactions_1h', tx, { ...labels, result: 'commit' }, v('xact_commit'));
+				out.gauge('yoal_database_transactions_1h', tx, { ...labels, result: 'rollback' }, v('xact_rollback'));
+			}
+			const tuples = 'Rows or documents touched in the last hour, per operation.';
+			for (const [metric, op] of TUPLE_OPS)
+				if (reported.has(metric)) out.gauge('yoal_database_tuples_1h', tuples, { ...labels, op }, v(`tup_${op}`));
+			if (reported.has('blksHit')) {
+				const blocks = 'Cache lookups in the last hour, answered from the cache (hit) or not (read).';
+				out.gauge('yoal_database_blocks_1h', blocks, { ...labels, source: 'hit' }, v('blks_hit'));
+				out.gauge('yoal_database_blocks_1h', blocks, { ...labels, source: 'read' }, v('blks_read'));
+			}
+			if (reported.has('deadlocks')) out.gauge('yoal_database_deadlocks_1h', 'Deadlocks in the last hour.', labels, v('deadlocks'));
+			if (reported.has('tempBytes'))
+				out.gauge('yoal_database_temp_bytes_1h', 'Temporary file bytes written in the last hour.', labels, v('temp_bytes'));
+			if (reported.has('queries')) out.gauge('yoal_database_queries_1h', 'Queries or commands in the last hour.', labels, v('queries'));
+			if (reported.has('slowQueries')) out.gauge('yoal_database_slow_queries_1h', 'Slow queries or commands in the last hour.', labels, v('slow_queries'));
+			if (reported.has('failedQueries')) out.gauge('yoal_database_failed_queries_1h', 'Failed queries or commands in the last hour.', labels, v('failed_queries'));
+			if (reported.has('networkInBytes')) {
+				const network = 'Bytes exchanged with clients in the last hour.';
+				out.gauge('yoal_database_network_bytes_1h', network, { ...labels, direction: 'in' }, v('network_in_bytes'));
+				out.gauge('yoal_database_network_bytes_1h', network, { ...labels, direction: 'out' }, v('network_out_bytes'));
+			}
+			if (reported.has('evictedKeys')) {
+				out.gauge('yoal_database_evicted_keys_1h', 'Keys evicted to free memory in the last hour.', labels, v('evicted_keys'));
+				out.gauge('yoal_database_expired_keys_1h', 'Keys that reached their TTL in the last hour.', labels, v('expired_keys'));
+			}
 		}
 	}
 

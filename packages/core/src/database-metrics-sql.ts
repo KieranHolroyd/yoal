@@ -21,6 +21,9 @@ export const DB_GAUGES = [
 	['pool_waiting', 'poolWaiting'],
 	['pool_saturation', 'poolSaturation'],
 	['pool_avg_wait_ms', 'poolAvgWaitMs'],
+	['items', 'items'],
+	['engine_memory_bytes', 'engineMemoryBytes'],
+	['engine_memory_limit_bytes', 'engineMemoryLimitBytes'],
 ] as const;
 
 export const DB_COUNTERS = [
@@ -35,10 +38,38 @@ export const DB_COUNTERS = [
 	['blks_read', 'blksRead'],
 	['deadlocks', 'deadlocks'],
 	['temp_bytes', 'tempBytes'],
+	['queries', 'queries'],
+	['slow_queries', 'slowQueries'],
+	['failed_queries', 'failedQueries'],
+	['network_in_bytes', 'networkInBytes'],
+	['network_out_bytes', 'networkOutBytes'],
+	['evicted_keys', 'evictedKeys'],
+	['expired_keys', 'expiredKeys'],
 ] as const;
 
+/** Columns added after the tables first shipped (D524); an existing table gets them on open. */
+const ADDED_COLUMNS = new Set<string>([
+	'items',
+	'engine_memory_bytes',
+	'engine_memory_limit_bytes',
+	'queries',
+	'slow_queries',
+	'failed_queries',
+	'network_in_bytes',
+	'network_out_bytes',
+	'evicted_keys',
+	'expired_keys',
+]);
+
 /** Size and memory take the max over a bucket; other gauges average. */
-export const DB_MAX_GAUGES = new Set<string>(['size_bytes', 'memory_bytes', 'max_connections']);
+export const DB_MAX_GAUGES = new Set<string>([
+	'size_bytes',
+	'memory_bytes',
+	'max_connections',
+	'items',
+	'engine_memory_bytes',
+	'engine_memory_limit_bytes',
+]);
 
 export const DB_COLUMNS = ['database_id', 'bucket', ...DB_GAUGES.map(([c]) => c), ...DB_COUNTERS.map(([c]) => c)];
 
@@ -56,20 +87,35 @@ const GAUGE_COMMENTS: Record<string, string> = {
 	pool_waiting: 'Clients waiting for a PgBouncer server connection',
 	pool_saturation: 'Share of max_client_conn in use (0-1)',
 	pool_avg_wait_ms: 'Average PgBouncer wait, milliseconds',
+	items: 'Keys, documents or rows held',
+	engine_memory_bytes: 'Memory the engine uses for its cache or dataset, bytes',
+	engine_memory_limit_bytes: 'Limit of that memory, bytes',
 };
+
+const gaugeColumn = (c: string): string => `${c} Float64 COMMENT '${GAUGE_COMMENTS[c] ?? ''}'`;
+const counterColumn = (c: string): string => `${c} UInt64 COMMENT 'Engine counter ${c}, delta in the bucket'`;
 
 export const dbMetricsTableSql = (database: string, table: string, ttl: string, partition: string): string => `
 	CREATE TABLE IF NOT EXISTS ${database}.${table} (
 		database_id LowCardinality(String) COMMENT 'Managed database id (dbs_...)',
 		bucket DateTime('UTC') COMMENT 'Bucket start (UTC)',
-		${DB_GAUGES.map(([c]) => `${c} Float64 COMMENT '${GAUGE_COMMENTS[c] ?? ''}'`).join(',\n\t\t')},
-		${DB_COUNTERS.map(([c]) => `${c} UInt64 COMMENT 'pg_stat_database ${c} delta in the bucket'`).join(',\n\t\t')},
+		${DB_GAUGES.map(([c]) => gaugeColumn(c)).join(',\n\t\t')},
+		${DB_COUNTERS.map(([c]) => counterColumn(c)).join(',\n\t\t')},
 		version UInt64 COMMENT 'Ingest time (ms); the newest row per key wins'
 	) ENGINE = ReplacingMergeTree(version)
 	PARTITION BY ${partition}
 	ORDER BY (database_id, bucket)
 	TTL bucket + ${ttl}
 	COMMENT 'Managed database samples'`;
+
+/** Bring a table created by an earlier release up to date; a no-op once the columns exist. */
+export const dbMetricsColumnsSql = (database: string, table: string): string =>
+	`ALTER TABLE ${database}.${table} ${[
+		...DB_GAUGES.filter(([c]) => ADDED_COLUMNS.has(c)).map(([c]) => gaugeColumn(c)),
+		...DB_COUNTERS.filter(([c]) => ADDED_COLUMNS.has(c)).map(([c]) => counterColumn(c)),
+	]
+		.map((definition) => `ADD COLUMN IF NOT EXISTS ${definition}`)
+		.join(', ')}`;
 
 /** Aggregates for one bucket of rows, used by the rollup and by hourly queries. */
 export function dbAggregateSelect(): string {
@@ -127,7 +173,10 @@ export const dbLatestSql = (database: string): string => `
 		argMax(pool_idle, bucket) AS pool_idle,
 		argMax(pool_waiting, bucket) AS pool_waiting,
 		argMax(pool_saturation, bucket) AS pool_saturation,
-		argMax(pool_avg_wait_ms, bucket) AS pool_avg_wait_ms
+		argMax(pool_avg_wait_ms, bucket) AS pool_avg_wait_ms,
+		argMax(items, bucket) AS items,
+		argMax(engine_memory_bytes, bucket) AS engine_memory_bytes,
+		argMax(engine_memory_limit_bytes, bucket) AS engine_memory_limit_bytes
 	FROM ${database}.db_metrics_1m
 	WHERE bucket >= {since:DateTime('UTC')}
 	GROUP BY database_id

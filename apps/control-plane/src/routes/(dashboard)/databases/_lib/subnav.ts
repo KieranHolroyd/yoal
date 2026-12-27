@@ -26,7 +26,8 @@ export function shownDatabaseTab(
 	caps: DatabaseView['capabilities'],
 	db?: Pick<DatabaseView, 'engine'>
 ): DatabaseTab {
-	return ((tab === 'metrics' || tab === 'insights') && !caps.metrics) ||
+	return (tab === 'metrics' && !caps.metrics) ||
+		(tab === 'insights' && !caps.tableStats) ||
 		(tab === 'backups' && !caps.backups) ||
 		(tab === 'replicas' && db !== undefined && !databaseHasReplicas(db))
 		? 'overview'
@@ -64,8 +65,19 @@ export function databaseSubnav(
 			: []),
 		...(caps.metrics ? [local('metrics', 'Metrics', ActivityIcon)] : []),
 		...(caps.backups ? [local('backups', 'Backups', ArchiveIcon, data.backups?.length)] : []),
-		...(caps.metrics
-			? [local('insights', 'Tables & queries', TableIcon, db.tables.length || undefined)]
+		...(caps.tableStats
+			? [
+					local(
+						'insights',
+						db.engine === 'mongodb'
+							? 'Collections'
+							: caps.slowQueries
+								? 'Tables & queries'
+								: 'Tables',
+						TableIcon,
+						db.tables.length || undefined
+					)
+				]
 			: []),
 		...(data.dbCan.console && caps.console && data.studioEnabled === true
 			? [

@@ -11,6 +11,15 @@ import {
 	type DatabaseTableStat,
 	type WorkloadStatus,
 } from '@yoal/contracts';
+import {
+	connectEngineStats,
+	counters as engineCounters,
+	ENGINE_COUNTERS,
+	type DatabaseEngineTarget,
+	type EngineCounters,
+	type EngineStatsClient,
+	type EngineStatsConnector,
+} from './database-engine-stats.ts';
 
 /**
  * Managed database sampler (D57). Once a minute it connects to every database on this node over
@@ -19,6 +28,8 @@ import {
  *
  * Credentials live in memory only. The owner password from the activation payload is used once
  * per (database, activation version) to create or update the monitor role, and is then dropped.
+ *
+ * Other engines are sampled on the same schedule through `database-engine-stats.ts` (D524).
  */
 
 export const DATABASE_STATS_INTERVAL_MS = 60_000;
@@ -26,6 +37,8 @@ const SNAPSHOT_EVERY = 5;
 const MAX_BUCKETS = 5_000;
 const MAX_SNAPSHOTS = 200;
 const TABLE_LIMIT = 50;
+/** One engine sample, snapshot included; a hung server must not hold up the other databases. */
+const ENGINE_SAMPLE_TIMEOUT_MS = 30_000;
 
 /** The `CREATE EXTENSION` name for an allowlisted extension, or null for anything else. */
 export function extensionSqlName(extension: string): string | null {
@@ -64,6 +77,8 @@ export interface DatabasePoolMetrics {
 
 export interface DatabaseTargetSource {
 	databaseTargets(): DatabaseTarget[];
+	/** Databases on engines other than Postgres (D524). */
+	databaseEngineTargets(): DatabaseEngineTarget[];
 	forgetOwnerPassword(id: string, activationVersion: string): void;
 }
 
@@ -123,6 +138,8 @@ export type DatabaseStatsLog = (level: 'info' | 'warn' | 'error', message: strin
 export interface DatabaseStatsSamplerOptions {
 	source: DatabaseTargetSource;
 	connect?: SqlConnector;
+	connectEngine?: EngineStatsConnector;
+	engineTimeoutMs?: number;
 	now?: () => number;
 	log?: DatabaseStatsLog;
 	snapshotEvery?: number;
@@ -278,6 +295,9 @@ export function parsePoolerStats(
 	return { ...base, poolerUp: 1, poolAvgWaitMs };
 }
 
+/** Figures only the other engines report; the Postgres counters in here are overwritten by its own. */
+const EMPTY_ENGINE = { items: 0, engineMemoryBytes: 0, engineMemoryLimitBytes: 0, ...engineCounters() };
+
 const COUNTER_COLUMNS: Record<CounterName, string> = {
 	xactCommit: 'xact_commit',
 	xactRollback: 'xact_rollback',
@@ -300,9 +320,16 @@ interface SampleState {
 	samples: number;
 }
 
+interface EngineSampleState {
+	counters: EngineCounters | null;
+	samples: number;
+}
+
 export class DatabaseStatsSampler {
 	private readonly source: DatabaseTargetSource;
 	private readonly connect: SqlConnector;
+	private readonly connectEngine: EngineStatsConnector;
+	private readonly engineTimeoutMs: number;
 	private readonly now: () => number;
 	private readonly log: DatabaseStatsLog;
 	private readonly snapshotEvery: number;
@@ -310,6 +337,7 @@ export class DatabaseStatsSampler {
 	private readonly maxSnapshots: number;
 
 	private readonly state = new Map<string, SampleState>();
+	private readonly engineState = new Map<string, EngineSampleState>();
 	private buckets: DatabaseMetricBucket[] = [];
 	private snapshots: DatabaseSnapshot[] = [];
 	private sampling = false;
@@ -318,6 +346,8 @@ export class DatabaseStatsSampler {
 	constructor(options: DatabaseStatsSamplerOptions) {
 		this.source = options.source;
 		this.connect = options.connect ?? bunSqlConnector();
+		this.connectEngine = options.connectEngine ?? connectEngineStats;
+		this.engineTimeoutMs = options.engineTimeoutMs ?? ENGINE_SAMPLE_TIMEOUT_MS;
 		this.now = options.now ?? Date.now;
 		this.log = options.log ?? (() => undefined);
 		this.snapshotEvery = Math.max(1, options.snapshotEvery ?? SNAPSHOT_EVERY);
@@ -341,10 +371,15 @@ export class DatabaseStatsSampler {
 		this.sampling = true;
 		try {
 			const targets = this.source.databaseTargets();
-			const ids = new Set(targets.map((target) => target.id));
-			for (const id of [...this.state.keys()]) if (!ids.has(id)) this.state.delete(id);
+			const engineTargets = this.source.databaseEngineTargets();
+			const ids = new Set([...targets, ...engineTargets].map((target) => target.id));
+			for (const state of [this.state, this.engineState])
+				for (const id of [...state.keys()]) if (!ids.has(id)) state.delete(id);
 			const bucket = new Date(Math.floor(this.now() / 60_000) * 60_000).toISOString();
-			const results = await Promise.all(targets.map((target) => this.sampleOne(target, bucket)));
+			const results = await Promise.all([
+				...targets.map((target) => this.sampleOne(target, bucket)),
+				...engineTargets.map((target) => this.sampleEngine(target, bucket)),
+			]);
 			return results.filter(Boolean).length;
 		} finally {
 			this.sampling = false;
@@ -433,6 +468,7 @@ export class DatabaseStatsSampler {
 				connectionsTotal: int(row.connections_total),
 				maxConnections: int(row.max_connections),
 				memoryBytes: int(target.memoryBytes),
+				...EMPTY_ENGINE,
 				...pool,
 				...deltas,
 			});
@@ -470,6 +506,60 @@ export class DatabaseStatsSampler {
 			this.log('warn', `Database ${target.id}: sample failed: ${detail}`);
 			return this.pushBucket(downBucket(target, bucket));
 		} finally {
+			await client?.close().catch(() => undefined);
+		}
+	}
+
+	/** One sample of an engine other than Postgres, on its own short-lived connection (D524). */
+	private async sampleEngine(target: DatabaseEngineTarget, bucket: string): Promise<boolean> {
+		if (target.status !== 'running') return this.pushBucket(downBucket(target, bucket));
+		let state = this.engineState.get(target.id);
+		if (!state) this.engineState.set(target.id, (state = { counters: null, samples: 0 }));
+
+		let client: EngineStatsClient | null = null;
+		let expired = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const timeout = new Promise<never>((_, reject) => {
+			timer = setTimeout(() => {
+				expired = true;
+				reject(new Error(`no answer within ${this.engineTimeoutMs / 1_000} s`));
+			}, this.engineTimeoutMs);
+		});
+		const connecting = this.connectEngine(target).then((connected) => {
+			// Too late to use: nothing else would close it.
+			if (expired) void connected.close().catch(() => undefined);
+			return connected;
+		});
+		try {
+			client = await Promise.race([connecting, timeout]);
+			const { gauges, counters } = await Promise.race([client.sample(), timeout]);
+			const deltas = counterDeltas(state.counters, counters, ENGINE_COUNTERS);
+			state.counters = counters;
+			const pushed = this.pushBucket({
+				...downBucket(target, bucket),
+				up: true,
+				...gauges,
+				...deltas,
+			});
+
+			const snapshotDue = state.samples % this.snapshotEvery === 0;
+			state.samples += 1;
+			if (snapshotDue && client.snapshot) {
+				try {
+					const snapshot = await Promise.race([client.snapshot(), timeout]);
+					this.pushSnapshot({ databaseId: target.id, at: new Date(this.now()).toISOString(), ...snapshot });
+				} catch (error) {
+					// The bucket is still good; retry the snapshot on the next sample.
+					state.samples = 0;
+					this.log('warn', `Database ${target.id}: table snapshot failed: ${scrub(errorText(error), [target.credentials.password])}`);
+				}
+			}
+			return pushed;
+		} catch (error) {
+			this.log('warn', `Database ${target.id}: sample failed: ${scrub(errorText(error), [target.credentials.password])}`);
+			return this.pushBucket(downBucket(target, bucket));
+		} finally {
+			clearTimeout(timer);
 			await client?.close().catch(() => undefined);
 		}
 	}
@@ -600,7 +690,7 @@ function tlsOptions(target: DatabaseTarget): Pick<SqlConnectOptions, 'tls'> {
 	};
 }
 
-function downBucket(target: DatabaseTarget, bucket: string): DatabaseMetricBucket {
+function downBucket(target: Pick<DatabaseTarget, 'id' | 'memoryBytes'>, bucket: string): DatabaseMetricBucket {
 	return {
 		databaseId: target.id,
 		bucket,
@@ -611,6 +701,7 @@ function downBucket(target: DatabaseTarget, bucket: string): DatabaseMetricBucke
 		connectionsTotal: 0,
 		maxConnections: 0,
 		memoryBytes: int(target.memoryBytes),
+		...EMPTY_ENGINE,
 		...EMPTY_POOL,
 		...zeroCounters(),
 	};
@@ -628,14 +719,18 @@ function readCounters(row: Record<string, unknown>): Counters {
  * Per-minute deltas. The first sample has no baseline and reports 0; a counter that went
  * backwards (stats reset, crash recovery) reports its raw value, which is what accrued since.
  */
-export function counterDeltas(previous: Counters | null, current: Counters): Counters {
-	if (!previous) return zeroCounters();
+export function counterDeltas<Name extends string = CounterName>(
+	previous: Record<Name, number> | null,
+	current: Record<Name, number>,
+	names: readonly Name[] = COUNTERS as unknown as readonly Name[],
+): Record<Name, number> {
 	return Object.fromEntries(
-		COUNTERS.map((name) => {
+		names.map((name) => {
+			if (!previous) return [name, 0];
 			const delta = current[name] - previous[name];
 			return [name, delta < 0 ? current[name] : delta];
 		}),
-	) as Counters;
+	) as Record<Name, number>;
 }
 
 function readSlowQuery(row: Record<string, unknown>): DatabaseSlowQuery {

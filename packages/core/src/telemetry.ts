@@ -35,6 +35,7 @@ import {
 	DB_GAUGES,
 	DB_MAX_GAUGES,
 	dbLatestSql,
+	dbMetricsColumnsSql,
 	dbMetricsTableSql,
 	dbRollupSql,
 	dbSeriesSql,
@@ -1704,6 +1705,9 @@ export class TelemetryStore {
 			await client.exec(trafficTableSql(db, 'traffic_1h', hourTtl, 'toYYYYMM(bucket)'));
 			await client.exec(dbMetricsTableSql(db, 'db_metrics_1m', rawTtl, 'toYYYYMMDD(bucket)'));
 			await client.exec(dbMetricsTableSql(db, 'db_metrics_1h', hourTtl, 'toYYYYMM(bucket)'));
+			// Before the hourly view below, which selects every column.
+			await client.exec(dbMetricsColumnsSql(db, 'db_metrics_1m'));
+			await client.exec(dbMetricsColumnsSql(db, 'db_metrics_1h'));
 			await client.exec(storageMetricsTableSql(db, 'storage_metrics_1m', rawTtl, 'toYYYYMMDD(bucket)'));
 			await client.exec(storageMetricsTableSql(db, 'storage_metrics_1h', hourTtl, 'toYYYYMM(bucket)'));
 			await client.exec(brokerMetricsTableSql(db, 'broker_metrics_1m', rawTtl, 'toYYYYMMDD(bucket)'));

@@ -582,6 +582,23 @@ describe('managed databases', () => {
 		expect(await fs.readFile(statePath, 'utf8')).not.toContain(MONITOR_PASSWORD);
 	});
 
+	test('samples another engine as the owner, from the activation env alone', async () => {
+		const f = fixture();
+		const valkey = databaseWorkload({
+			image: 'docker.io/valkey/valkey:9.1-alpine',
+			env: { VALKEY_USER: 'orders' },
+			database: { engine: 'valkey', version: '9.1' },
+		});
+		f.activations.set(DB_ID, { workloadId: DB_ID, activationVersion: ACTIVATION, env: { VALKEY_PASSWORD: OWNER_PASSWORD }, files: {} });
+		await f.runtime.converge(state([valkey], 1, []));
+		expect(f.runtime.databaseTargets()).toEqual([]);
+		expect(f.runtime.databaseEngineTargets()).toMatchObject([
+			{ id: DB_ID, engine: 'valkey', port: 15432, status: 'running', credentials: { username: 'orders', password: OWNER_PASSWORD, database: '0' } },
+		]);
+		await f.runtime.converge(state([], 2, []));
+		expect(f.runtime.databaseEngineTargets()).toEqual([]);
+	});
+
 	test('removing a database drops its credentials but never purges it', async () => {
 		const f = fixture();
 		f.activations.set(DB_ID, databaseActivation());

@@ -19,14 +19,16 @@ A managed database is an organisation-owned database that Yoal runs on one of yo
 
 Valkey is the BSD-licensed fork of Redis and the better default for caches and queues. Redis 8 is AGPLv3, so choose it only if you need a Redis-only module.
 
-Not every feature applies to every engine. PostgreSQL has the full set. The others have the core lifecycle, backups, owner password rotation and, except for ClickHouse, the studio.
+Not every feature applies to every engine. PostgreSQL has the full set. The others have the core lifecycle, metrics, backups, owner password rotation and, except for ClickHouse, the studio.
 
 | Feature | PostgreSQL | MySQL, MariaDB | MongoDB | Valkey, Redis | ClickHouse |
 |---|---|---|---|---|---|
 | Connection pooler (PgBouncer) | yes | no | no | no | no |
 | Extensions | yes | no | no | no | no |
 | Optional TLS | yes | no | no | no | no |
-| Metrics, tables and slow queries | yes | no | no | no | no |
+| Metrics | yes | yes | yes | yes | yes |
+| Largest tables or collections | yes | yes | yes | no | yes |
+| Slow queries | yes | no | no | no | yes |
 | Backups and restore | yes | yes | yes | yes | yes |
 | Point-in-time recovery (PostgreSQL 18, needs a PITR repository) | yes | no | no | no | no |
 | Major-version upgrade planner | yes | no | no | no | no |
@@ -270,14 +272,26 @@ sequenceDiagram
 The overview shows storage, connections, cache hit ratio and the last backup. The **Metrics** tab charts the same figures over time, for the last 1 hour, 24 hours, 7 days or 30 days:
 
 - size against the storage budget
-- active and idle connections against `max_connections`
-- commits and rollbacks per minute
+- connections against the engine's limit, split into active and idle except on Valkey and Redis
 - cache hit ratio
-- rows written per minute
+
+The rest depends on the engine:
+
+| Engine | Also charted |
+|---|---|
+| PostgreSQL | Commits and rollbacks, rows written |
+| MySQL, MariaDB | Queries, explicit transactions, rows written, buffer pool memory, network traffic |
+| MongoDB | Operations, documents written, WiredTiger cache memory, network traffic |
+| Valkey, Redis | Commands and failures, dataset memory against `maxmemory`, expired and evicted keys, network traffic |
+| ClickHouse | Queries and failures, rows inserted, server memory, network traffic |
+
+On Valkey and Redis, watch dataset memory: a full instance refuses writes instead of evicting keys. For these two engines the cache hit ratio is the share of key lookups that found a key.
 
 Yoal samples each running database once a minute. The API at `GET /api/v1/databases/:name/metrics` accepts `from`, `to` and `interval` (`1m` or `1h`). One-minute buckets cover up to 48 hours, and hourly buckets cover up to 92 days.
 
-The **Insights** tab shows the 50 largest tables, with row estimates, scan counts and the last autovacuum and autoanalyze times. It also shows slow queries: the top 50 normalised statements from `pg_stat_statements`, refreshed every five minutes. Slow queries need the `pg_stat_statements` extension, which is not enabled by default. Enable it with `--extension pg_stat_statements` or in **Settings → Extensions**.
+The **Tables & queries** tab shows the 50 largest tables, refreshed every five minutes. It is called **Tables** on MySQL and MariaDB and **Collections** on MongoDB, and Valkey and Redis do not have it. PostgreSQL adds scan counts and the last autovacuum time.
+
+PostgreSQL and ClickHouse also list slow queries there: the top 50 normalised statements by total time, with literal values removed. ClickHouse takes them from the last day of its query log. PostgreSQL takes them from the `pg_stat_statements` extension, which is not enabled by default. Enable it with `--extension pg_stat_statements` or in **Settings → Extensions**.
 
 Yoal raises alerts when a database uses more than its storage budget threshold (85% by default), its connection limit threshold (90% by default) or its pool saturation threshold (90% by default). The operator sets the thresholds. See [alerts](/observe/alerts) for where alerts appear, and [dashboards and logs](/observe/dashboards-and-logs) for logs. `yoal db logs main --follow` tails a database's log.
 

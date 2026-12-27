@@ -1,10 +1,12 @@
 import {
+	databaseReportedMetrics,
 	jobRunDone,
 	type JobRunView,
 	isTerminalOperation,
 	isTerminalFlow,
 	type FlowRunView,
 	type DatabaseMetricPoint,
+	type DatabaseView,
 	nodeTaskLimits,
 	type NodeTaskResultMap,
 	type NodeTaskView,
@@ -35,7 +37,10 @@ export const isoWindow = (window: { from: number; to: number }) => ({
  * Last-hour health for `get_database`, from the agent's 1-minute samples (D57). Telemetry
  * failures degrade to a note: the database view itself is still useful.
  */
-export async function databaseLastHour(principal: Principal, name: string, storageMb: number) {
+export async function databaseLastHour(
+	principal: Principal,
+	{ name, engine, storageMb }: Pick<DatabaseView, 'name' | 'engine' | 'storageMb'>,
+) {
 	const to = Date.now();
 	let points: DatabaseMetricPoint[];
 	try {
@@ -48,6 +53,8 @@ export async function databaseLastHour(principal: Principal, name: string, stora
 	const sorted = [...points].sort((a, b) => a.bucket.localeCompare(b.bucket));
 	const latest = sorted[sorted.length - 1]!;
 	const sum = (key: keyof Omit<DatabaseMetricPoint, 'bucket'>) => sorted.reduce((total, point) => total + point[key], 0);
+	const reported = databaseReportedMetrics(engine);
+	const perMinute = (key: keyof Omit<DatabaseMetricPoint, 'bucket'>) => round(sum(key) / sorted.length, 1);
 	const hit = sum('blksHit');
 	const read = sum('blksRead');
 	return {
@@ -59,15 +66,22 @@ export async function databaseLastHour(principal: Principal, name: string, stora
 		storageUsedRatio: round(latest.sizeBytes / (storageMb * 1024 * 1024), 4),
 		connections: {
 			total: latest.connectionsTotal,
-			active: latest.connectionsActive,
-			idle: latest.connectionsIdle,
+			...(reported.has('connectionsActive') ? { active: latest.connectionsActive, idle: latest.connectionsIdle } : {}),
 			max: latest.maxConnections,
 			usedRatio: latest.maxConnections > 0 ? round(latest.connectionsTotal / latest.maxConnections, 4) : null,
 		},
-		commitsPerMinute: round(sum('xactCommit') / sorted.length, 1),
-		rollbacksPerMinute: round(sum('xactRollback') / sorted.length, 1),
 		cacheHitRatio: hit + read > 0 ? round(hit / (hit + read), 4) : null,
-		deadlocks: sum('deadlocks'),
+		// Only what this engine reports (D524): a missing figure is not a zero.
+		...(reported.has('xactCommit') ? { commitsPerMinute: perMinute('xactCommit'), rollbacksPerMinute: perMinute('xactRollback') } : {}),
+		...(reported.has('deadlocks') ? { deadlocks: sum('deadlocks') } : {}),
+		...(reported.has('queries') ? { queriesPerMinute: perMinute('queries') } : {}),
+		...(reported.has('slowQueries') ? { slowQueries: sum('slowQueries') } : {}),
+		...(reported.has('failedQueries') ? { failedQueries: sum('failedQueries') } : {}),
+		...(reported.has('items') ? { items: latest.items } : {}),
+		...(reported.has('engineMemoryBytes')
+			? { engineMemoryBytes: latest.engineMemoryBytes, engineMemoryLimitBytes: latest.engineMemoryLimitBytes }
+			: {}),
+		...(reported.has('evictedKeys') ? { evictedKeys: sum('evictedKeys'), expiredKeys: sum('expiredKeys') } : {}),
 	};
 }
 

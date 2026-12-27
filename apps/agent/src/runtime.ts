@@ -1,5 +1,5 @@
 import { promises as fs } from 'node:fs';
-import { AI_SERVER_UNIT_REVISION, databaseCapabilities, functionIsPython } from '@yoal/contracts';
+import { AI_SERVER_UNIT_REVISION, databaseCapabilities, databaseEngineRegistry, functionIsPython } from '@yoal/contracts';
 import type {
 	BrokerEngine,
 	DatabaseEngine,
@@ -12,6 +12,7 @@ import type {
 	WorkloadStatus,
 } from '@yoal/contracts';
 import type { DatabaseTarget, DatabaseTargetSource } from './database-stats.ts';
+import type { DatabaseEngineCredentials, DatabaseEngineTarget, SampledEngine } from './database-engine-stats.ts';
 import { renderWorkerdConfigParts } from './function-config.ts';
 import { renderFunctionShim } from './function-shim.ts';
 import { renderPythonFunctionShim } from './function-shim-python.ts';
@@ -136,6 +137,13 @@ interface HeldMonitor {
 	poolerPassword: string | null;
 }
 
+/** Owner credentials the sampler uses on engines other than Postgres (D524, memory only). */
+interface HeldEngineLogin {
+	activationVersion: string;
+	engine: SampledEngine;
+	credentials: DatabaseEngineCredentials;
+}
+
 /** Root and scoped keys for one storage instance (memory only). */
 interface HeldStorageAdmin {
 	activationVersion: string;
@@ -181,6 +189,8 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 	private readonly unhealthy = new Set<string>();
 	/** Memory only (D57): database monitor credentials from the last activation fetch. */
 	private readonly monitors = new Map<string, HeldMonitor>();
+	/** The same for engines other than Postgres (D524). */
+	private readonly engineLogins = new Map<string, HeldEngineLogin>();
 	/** Desired database workloads from the last converge. */
 	private databases = new Map<string, WorkloadDesired>();
 	/** Purged database ids not yet acknowledged by a heartbeat. */
@@ -445,6 +455,26 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 		return targets.sort((a, b) => a.id.localeCompare(b.id));
 	}
 
+	/** The same for engines other than Postgres (D524). */
+	databaseEngineTargets(): DatabaseEngineTarget[] {
+		const targets: DatabaseEngineTarget[] = [];
+		for (const [id, workload] of this.databases) {
+			const held = this.engineLogins.get(id);
+			if (!held || held.activationVersion !== workload.activationVersion) continue;
+			const report = this.reports.get(id);
+			targets.push({
+				id,
+				engine: held.engine,
+				activationVersion: workload.activationVersion,
+				port: workload.port,
+				status: report?.status ?? 'pending',
+				...(report?.memoryBytes !== undefined ? { memoryBytes: report.memoryBytes } : {}),
+				credentials: { ...held.credentials },
+			});
+		}
+		return targets.sort((a, b) => a.id.localeCompare(b.id));
+	}
+
 	/** Storage instances the reconciler and sampler may talk to (keys in memory only). */
 	storageTargets(): StorageTarget[] {
 		const targets: StorageTarget[] = [];
@@ -592,6 +622,9 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 		for (const id of [...this.monitors.keys()]) {
 			if (!this.databases.has(id)) this.monitors.delete(id);
 		}
+		for (const id of [...this.engineLogins.keys()]) {
+			if (!this.databases.has(id)) this.engineLogins.delete(id);
+		}
 		this.storages = new Map(
 			desired.filter((workload) => workload.objectStorage).map((workload) => [workload.id, workload]),
 		);
@@ -735,6 +768,7 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 				this.reports.delete(id);
 				this.unhealthy.delete(id);
 				this.monitors.delete(id);
+				this.engineLogins.delete(id);
 				this.storageAdmins.delete(id);
 				this.log('info', `Purged ${kind} ${id}`);
 			} catch (error) {
@@ -784,11 +818,9 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 	}
 
 	/** Keep the sampler's credentials in memory; anything else in the activation goes to the helper. */
-	private holdMonitor(
-		workload: WorkloadDesired,
-		monitor: DatabaseMonitor | undefined,
-		extensions: string[] = [],
-	): void {
+	private holdMonitor(workload: WorkloadDesired, activation: WorkloadActivation): void {
+		this.holdEngineLogin(workload, activation);
+		const { monitor } = activation;
 		if (!workload.database || !monitor) {
 			this.monitors.delete(workload.id);
 			return;
@@ -796,8 +828,35 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 		this.monitors.set(workload.id, {
 			activationVersion: workload.activationVersion,
 			monitor: { ...monitor },
-			extensions: [...extensions],
+			extensions: [...(activation.databaseSetup?.extensions ?? [])],
 			poolerPassword: monitor.ownerPassword,
+		});
+	}
+
+	/**
+	 * Engines other than Postgres are sampled as the owner, whose credentials the activation env
+	 * already carries for the container (D524); a control plane of any version sends them.
+	 */
+	private holdEngineLogin(workload: WorkloadDesired, activation: WorkloadActivation): void {
+		const engine = workload.database?.engine;
+		if (!engine || engine === 'postgres' || !databaseCapabilities(engine).metrics) {
+			this.engineLogins.delete(workload.id);
+			return;
+		}
+		const names = databaseEngineRegistry[engine].containerEnv;
+		const env = { ...workload.env, ...activation.env };
+		const username = env[names.user];
+		const password = env[names.password];
+		const database = names.database === null ? '0' : env[names.database];
+		if (!username || !password || !database) {
+			this.engineLogins.delete(workload.id);
+			this.log('warn', `Database ${workload.id}: the activation has no owner credentials, so it is not sampled`);
+			return;
+		}
+		this.engineLogins.set(workload.id, {
+			activationVersion: workload.activationVersion,
+			engine,
+			credentials: { username, password, database },
 		});
 	}
 
@@ -806,17 +865,17 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 	 * re-fetched for the helper. Fetch it once for the sampler's credentials only.
 	 */
 	private async recoverMonitor(workload: WorkloadDesired, signal: AbortSignal): Promise<void> {
-		// Only engines with the stats sampler carry monitor credentials (D57).
+		// Only engines with the stats sampler need credentials here (D57, D524).
 		if (!workload.database || !databaseCapabilities(workload.database.engine).metrics) return;
 		// A read replica has no sampler credentials (C7): nothing to recover.
 		if (workload.database.replica) return;
-		const held = this.monitors.get(workload.id);
+		const held = (workload.database.engine === 'postgres' ? this.monitors : this.engineLogins).get(workload.id);
 		if (held && held.activationVersion === workload.activationVersion) return;
 		try {
 			const activation = await this.fetchActivation(workload.id, signal);
 			if (activation.workloadId !== workload.id || activation.activationVersion !== workload.activationVersion)
 				return;
-			this.holdMonitor(workload, activation.monitor, activation.databaseSetup?.extensions ?? []);
+			this.holdMonitor(workload, activation);
 		} catch (error) {
 			this.log('warn', `Could not fetch monitor credentials for database ${workload.id}: ${errorText(error)}`);
 		}
@@ -941,7 +1000,7 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 
 			// `monitor`, `databaseSetup` and `storageAdmin` are for this process only: the helper
 			// never sees them.
-			const { monitor, databaseSetup, storageAdmin, ...helperActivation } = activation;
+			const { monitor: _monitor, databaseSetup: _databaseSetup, storageAdmin, ...helperActivation } = activation;
 			const applied = await this.helper.apply({
 				workload: withOptionalSpec(workload),
 				activation: this.withExtraEnv(workload, helperActivation),
@@ -952,7 +1011,7 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 					? { function: this.renderFunction(workload, activation.env) }
 					: {}),
 			});
-			this.holdMonitor(workload, monitor, databaseSetup?.extensions ?? []);
+			this.holdMonitor(workload, activation);
 			this.holdStorageAdmin(workload, storageAdmin);
 			if (workload.runner) this.runnerAppliedAt.set(id, Date.now());
 			this.applied.set(id, {

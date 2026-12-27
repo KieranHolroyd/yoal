@@ -1,10 +1,11 @@
 import type { DatabaseMetricPoint } from '@yoal/contracts';
+import { formatDuration } from '../../_lib/format.js';
 import { MAX_CHART_POINTS, spanLabel, type BaseInterval } from '../../_lib/traffic-series.js';
 
 /**
  * Chart buckets for the database metrics card (D57). Like the traffic chart, long series are
  * merged into clock-aligned chart buckets so a day of minute samples stays a light SVG. Gauges
- * are averaged (size and `max_connections` take the max), counters become an average rate per
+ * are averaged (size, memory and `max_connections` take the max), counters become an average rate per
  * minute, so hourly rollups and merged buckets read on the same scale as raw minutes.
  */
 
@@ -16,7 +17,16 @@ export interface DatabaseChartBucket {
 	sizeBytes: number;
 	connectionsActive: number;
 	connectionsIdle: number;
+	connectionsTotal: number;
 	maxConnections: number;
+	engineMemoryBytes: number;
+	engineMemoryLimitBytes: number;
+	queriesPerMinute: number;
+	failedPerMinute: number;
+	expiredPerMinute: number;
+	evictedPerMinute: number;
+	networkInPerMinute: number;
+	networkOutPerMinute: number;
 	commitPerMinute: number;
 	rollbackPerMinute: number;
 	/** Rows inserted + updated + deleted, per minute. */
@@ -46,6 +56,11 @@ export interface DatabaseTotals {
 	rowsWritten: number;
 	cacheHitRatio: number | null;
 	deadlocks: number;
+	/** Newest sample's keys, documents or rows, or null without data. */
+	latestItems: number | null;
+	queries: number;
+	slowQueries: number;
+	failedQueries: number;
 }
 
 const NICE_SPANS: Record<BaseInterval, number[]> = {
@@ -84,7 +99,16 @@ export function databaseChart(
 		size: number;
 		active: number;
 		idle: number;
+		total: number;
 		maxConn: number;
+		memory: number;
+		memoryLimit: number;
+		queries: number;
+		failed: number;
+		expired: number;
+		evicted: number;
+		netIn: number;
+		netOut: number;
 		commit: number;
 		rollback: number;
 		written: number;
@@ -105,7 +129,16 @@ export function databaseChart(
 			sizeBytes: acc.size,
 			connectionsActive: acc.active / acc.count,
 			connectionsIdle: acc.idle / acc.count,
+			connectionsTotal: acc.total / acc.count,
 			maxConnections: acc.maxConn,
+			engineMemoryBytes: acc.memory,
+			engineMemoryLimitBytes: acc.memoryLimit,
+			queriesPerMinute: acc.queries / minutes,
+			failedPerMinute: acc.failed / minutes,
+			expiredPerMinute: acc.expired / minutes,
+			evictedPerMinute: acc.evicted / minutes,
+			networkInPerMinute: acc.netIn / minutes,
+			networkOutPerMinute: acc.netOut / minutes,
 			commitPerMinute: acc.commit / minutes,
 			rollbackPerMinute: acc.rollback / minutes,
 			rowsWrittenPerMinute: acc.written / minutes,
@@ -130,7 +163,16 @@ export function databaseChart(
 				size: 0,
 				active: 0,
 				idle: 0,
+				total: 0,
 				maxConn: 0,
+				memory: 0,
+				memoryLimit: 0,
+				queries: 0,
+				failed: 0,
+				expired: 0,
+				evicted: 0,
+				netIn: 0,
+				netOut: 0,
 				commit: 0,
 				rollback: 0,
 				written: 0,
@@ -144,7 +186,16 @@ export function databaseChart(
 		acc.size = Math.max(acc.size, point.sizeBytes);
 		acc.active += point.connectionsActive;
 		acc.idle += point.connectionsIdle;
+		acc.total += point.connectionsTotal;
 		acc.maxConn = Math.max(acc.maxConn, point.maxConnections);
+		acc.memory = Math.max(acc.memory, point.engineMemoryBytes);
+		acc.memoryLimit = Math.max(acc.memoryLimit, point.engineMemoryLimitBytes);
+		acc.queries += point.queries;
+		acc.failed += point.failedQueries;
+		acc.expired += point.expiredKeys;
+		acc.evicted += point.evictedKeys;
+		acc.netIn += point.networkInBytes;
+		acc.netOut += point.networkOutBytes;
 		acc.commit += point.xactCommit;
 		acc.rollback += point.xactRollback;
 		acc.written += point.tupInserted + point.tupUpdated + point.tupDeleted;
@@ -167,6 +218,9 @@ export function databaseTotals(points: DatabaseMetricPoint[]): DatabaseTotals {
 	let hit = 0;
 	let read = 0;
 	let deadlocks = 0;
+	let queries = 0;
+	let slowQueries = 0;
+	let failedQueries = 0;
 	for (const point of points) {
 		const ms = Date.parse(point.bucket);
 		if (Number.isFinite(ms) && ms > latestMs) {
@@ -179,16 +233,23 @@ export function databaseTotals(points: DatabaseMetricPoint[]): DatabaseTotals {
 		hit += point.blksHit;
 		read += point.blksRead;
 		deadlocks += point.deadlocks;
+		queries += point.queries;
+		slowQueries += point.slowQueries;
+		failedQueries += point.failedQueries;
 	}
 	return {
 		latestSizeBytes: latest ? latest.sizeBytes : null,
-		latestConnections: latest ? latest.connectionsActive + latest.connectionsIdle : null,
+		latestConnections: latest ? latest.connectionsTotal : null,
 		maxConnections: latest ? latest.maxConnections : null,
 		commits,
 		rollbacks,
 		rowsWritten,
 		cacheHitRatio: hit + read > 0 ? hit / (hit + read) : null,
-		deadlocks
+		deadlocks,
+		latestItems: latest ? latest.items : null,
+		queries,
+		slowQueries,
+		failedQueries
 	};
 }
 
@@ -196,4 +257,12 @@ export function databaseTotals(points: DatabaseMetricPoint[]): DatabaseTotals {
 export function storagePercent(sizeBytes: number | null, storageMb: number): number | null {
 	if (sizeBytes === null || storageMb <= 0) return null;
 	return Math.min(100, Math.max(0, (sizeBytes / (storageMb * 1024 * 1024)) * 100));
+}
+
+/** A statement's time from milliseconds, precise enough for the sub-millisecond ones. */
+export function formatQueryTime(ms: number): string {
+	if (ms < 10) return `${Number(ms.toFixed(2))} ms`;
+	if (ms < 999.5) return `${Math.round(ms)} ms`;
+	if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+	return formatDuration(ms / 1000);
 }

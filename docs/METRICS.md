@@ -83,6 +83,11 @@ telemetry store's TTL would make a running total go backwards.
   `_pool_avg_wait_ms`
 - Last hour: `yoal_database_transactions_1h{result}`, `yoal_database_tuples_1h{op}`,
   `yoal_database_blocks_1h{source}`, `yoal_database_deadlocks_1h`, `yoal_database_temp_bytes_1h`
+- Engines other than Postgres (D524): `yoal_database_items`, `yoal_database_engine_memory_bytes`,
+  `yoal_database_engine_memory_limit_bytes`, `yoal_database_queries_1h`,
+  `yoal_database_slow_queries_1h`, `yoal_database_failed_queries_1h`,
+  `yoal_database_network_bytes_1h{direction}`, `yoal_database_evicted_keys_1h`,
+  `yoal_database_expired_keys_1h`. A series is exported only for engines that report it.
 - Replication and durability (W15): `yoal_database_primary_generation`,
   `yoal_database_durability_effective{durability}`, `yoal_database_sync_state{state}`,
   `yoal_database_replica_status{node,node_id,status}`,

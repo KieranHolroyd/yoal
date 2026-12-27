@@ -16,8 +16,9 @@ import { parseJson, randomToken } from './util.ts';
  *
  * The sanity query is the agent's statistics sample: the monitor role lists the user tables of the
  * restored copy, the same query every running database answers each minute. A copy with no tables
- * while its source has some fails. Engines without metrics pass once the restore reports success
- * and the copy is running.
+ * while its source has some fails. Only Postgres is held to the query: other engines pass once the
+ * restore reports success and the copy is running, because a node whose agent predates their
+ * sampler (D524) would never send one and fail every run.
  */
 
 const DAY_MS = 86_400_000;
@@ -51,7 +52,7 @@ export interface VerifyProgressInput {
 	scratch: Pick<DatabaseRow, 'status' | 'pendingRestoreId' | 'message' | 'statsAt' | 'deletedAt'> & { tableCount: number } | null;
 	/** The node reported the restore into this copy as successful. */
 	restored: boolean;
-	/** Whether the engine reports table statistics (the sanity query). */
+	/** Whether the run waits for the sanity query (Postgres). */
 	metrics: boolean;
 	sourceTableCount: number;
 }
@@ -207,7 +208,7 @@ export class DatabaseBackupVerifier {
 			startedAt: source.verifyStartedAt ?? now,
 			scratch: scratch ? { ...scratch, tableCount: parseJson<DatabaseTableStat[]>(scratch.statsJson, []).length } : null,
 			restored: Boolean(scratch && backup?.restoredDatabaseId === scratch.id),
-			metrics: databaseCapabilities(source.engine).metrics,
+			metrics: databaseCapabilities(source.engine).monitorRole,
 			sourceTableCount: parseJson<DatabaseTableStat[]>(source.statsJson, []).length,
 		});
 		if (progress.state === 'waiting') return false;

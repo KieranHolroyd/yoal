@@ -57,7 +57,7 @@ export function registerDatabaseTools({ tool, principal, era }: McpToolContext):
 			title: 'Get database',
 			description:
 				'Get one managed database: status, node, limits, attachments, the largest tables, and a last-hour summary ' +
-				'(latest size vs the storage budget, connections vs max_connections, commits/min, cache hit ratio). Never includes credentials.',
+				'(latest size vs the storage budget, connections vs max_connections, cache hit ratio, and the queries, transactions, memory and key counts the engine reports). Never includes credentials.',
 			inputSchema: z.object({ database: z.string().describe('Database name') }),
 			annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
 			scopeChallenge: requires('database:read'),
@@ -65,7 +65,7 @@ export function registerDatabaseTools({ tool, principal, era }: McpToolContext):
 		async ({ database }) =>
 			run(async () => {
 				const view = core.databases.get(principal, database, { includeDeleted: true });
-				return { ...view, lastHour: await databaseLastHour(principal, view.name, view.storageMb) };
+				return { ...view, lastHour: await databaseLastHour(principal, view) };
 			}),
 	);
 

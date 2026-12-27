@@ -17,7 +17,8 @@
 		"@yoal/mail": "workspace:*",
 		"@yoal/site-config": "workspace:*",
 		"@yoal/studio": "workspace:*",
-		"aws4fetch": "^1.0.20"
+		"aws4fetch": "^1.0.20",
+		"mongodb": "^7.8.0"
 	},
 	"engines": {
 		"bun": ">=1.4"

@@ -427,7 +427,7 @@ export class DatabaseService {
 					...(input.standbyRegion !== undefined ? { standbyRegion: input.standbyRegion } : {}),
 				})
 				.run();
-			this.insertBuiltInCredentials(principal, id, input.name, ownerSecret, monitorSecret, info.capabilities.metrics);
+			this.insertBuiltInCredentials(principal, id, input.name, ownerSecret, monitorSecret, info.capabilities.monitorRole);
 			if (project)
 				this.insertAttachment(principal, id, project, input.envPrefix ?? info.defaultEnvPrefix);
 			if (standby && !standby.existing)
@@ -1171,7 +1171,7 @@ export class DatabaseService {
 		const input = databaseRotateSchema.parse(raw);
 		this.ctx.moves.assertNotMoving(db);
 		this.requireCapability(db, 'rotation', 'Credential rotation');
-		if (input.role === 'monitor') this.requireCapability(db, 'metrics', 'The monitor role');
+		if (input.role === 'monitor') this.requireCapability(db, 'monitorRole', 'The monitor role');
 		const pending = this.ctx.db
 			.select({ id: databaseRotations.id })
 			.from(databaseRotations)
@@ -1339,7 +1339,7 @@ export class DatabaseService {
 		const db = this.requireRow(principal, name, { includeDeleted: true });
 		this.requireDatabasePermission(principal, 'database:read', db);
 		this.ensureBuiltInCredential(db.id, 'owner');
-		if (databaseCapabilities(db.engine).metrics) this.ensureBuiltInCredential(db.id, 'monitor');
+		if (databaseCapabilities(db.engine).monitorRole) this.ensureBuiltInCredential(db.id, 'monitor');
 		return this.credentialsOf(db.id).map(toCredentialView);
 	}
 
@@ -3455,9 +3455,10 @@ export class DatabaseService {
 			// Valkey/Redis also get the studio principal's password for their generated ACL (track G).
 			env: { [info.containerEnv.password]: ownerPassword, ...this.ctx.databaseStudio.principals.workloadEnv(row) },
 			files: {},
-			// The monitor role, extensions and the sampler are Postgres-only (D57, D84); other engines
-			// get no `monitor`, so the agent never tries to bootstrap one.
-			...(info.capabilities.metrics
+			// The monitor role and extensions are Postgres-only (D57, D84). Other engines get no
+			// `monitor`: the agent samples them with the owner credentials above (D524), and an older
+			// agent would try to bootstrap a Postgres role and report the database down.
+			...(info.capabilities.monitorRole
 				? {
 						databaseSetup: { extensions: parseJson<string[]>(row.extensionsJson, []) },
 						monitor: {
@@ -3839,7 +3840,7 @@ export class DatabaseService {
 					updatedAt: now,
 				},
 			] as const;
-		// Only engines with the stats sampler have a monitor role (D57).
+		// Only Postgres has a monitor role (D57); other engines are sampled as the owner (D524).
 		this.ctx.db
 			.insert(databaseCredentials)
 			.values(withMonitor ? [...rows] : [rows[0]])

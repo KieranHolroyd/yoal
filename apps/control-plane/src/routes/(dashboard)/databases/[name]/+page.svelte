@@ -79,7 +79,13 @@
 	import { useSubnavLocal } from '#lib/nav/subnav-local.svelte.js';
 	import StorageMeter from '../_lib/StorageMeter.svelte';
 	import CredentialsPanel from '../_lib/CredentialsPanel.svelte';
-	import { databaseChart, databaseTotals, storagePercent } from '../_lib/database-series.js';
+	import {
+		databaseChart,
+		databaseTotals,
+		formatQueryTime,
+		storagePercent
+	} from '../_lib/database-series.js';
+	import { metricPanels, metricSummary } from '../_lib/engine-panels.js';
 	import { DATABASE_DEFAULT_TAB, DATABASE_TABS, type DatabaseTab } from '../_lib/database-tabs.js';
 	import type { PageProps } from './$types';
 
@@ -196,12 +202,15 @@
 		extension: (typeof databaseExtensionAllowlist)[number]
 	): { label: string; locked: boolean } | null {
 		if (databaseExtensionCatalog[extension].bundled) return null;
-		const owner = databaseVariants.find((variant) => databaseVariantRegistry[variant].extension === extension);
+		const owner = databaseVariants.find(
+			(variant) => databaseVariantRegistry[variant].extension === extension
+		);
 		if (owner)
 			return owner === db.variant
 				? { label: 'In this image', locked: false }
 				: { label: `Needs the ${databaseVariantRegistry[owner].label} image`, locked: true };
-		if (extension === 'pgvector' && Number(db.version) >= 18) return { label: 'In this image', locked: false };
+		if (extension === 'pgvector' && Number(db.version) >= 18)
+			return { label: 'In this image', locked: false };
 		return { label: 'Not in this image', locked: false };
 	}
 
@@ -409,13 +418,13 @@
 	);
 	const totals = $derived(databaseTotals(data.metrics));
 	const chartBuckets = $derived(chart.buckets);
-	const maxConnections = $derived(
-		chartBuckets.reduce((top, bucket) => Math.max(top, bucket.maxConnections), 0)
-	);
 	const ratePer = $derived(
 		chart.span > 1 ? `per minute · ${chart.spanLabel} averages` : 'per minute'
 	);
 	const sizeBytes = $derived(totals.latestSizeBytes ?? db.sizeBytes);
+	const tablesLabel = $derived(db.engine === 'mongodb' ? 'Collections' : 'Tables');
+	/** Scan counts and vacuum times exist on Postgres only. */
+	const scanStats = $derived(db.engine === 'postgres');
 
 	function replicaLag(seconds: number, bytes: number | null): string {
 		const time = seconds < 10 ? `${seconds.toFixed(1)} s` : `${Math.round(seconds)} s`;
@@ -477,28 +486,28 @@
 		}
 	]);
 
-	const metricStats = $derived<Stat[]>([
-		{
-			label: 'Transactions',
-			value: compactFormat.format(totals.commits + totals.rollbacks),
-			caption: `${numberFormat.format(totals.rollbacks)} rolled back`
-		},
-		{
-			label: 'Peak connections',
-			value: totals.maxConnections ? numberFormat.format(totals.maxConnections) : '—',
-			caption: 'Configured maximum'
-		},
-		{
-			label: 'Cache hit ratio',
-			value: totals.cacheHitRatio === null ? '—' : percent(totals.cacheHitRatio),
-			caption: 'Shared buffers vs disk'
-		},
-		{
-			label: 'Deadlocks',
-			value: numberFormat.format(totals.deadlocks),
-			caption: totals.deadlocks > 0 ? 'Check slow queries' : 'None in this window'
-		}
-	]);
+	const metricStats = $derived<Stat[]>(
+		metricSummary(db.engine, totals).map(({ label, value, format, caption }) => ({
+			label,
+			value:
+				value === null
+					? '—'
+					: format === 'percent'
+						? percent(value)
+						: (format === 'compact' ? compactFormat : numberFormat).format(value),
+			caption
+		}))
+	);
+	const panels = $derived(
+		metricPanels({
+			engine: db.engine,
+			buckets: chartBuckets,
+			ratePer,
+			averaged: chart.span > 1 ? `, ${chart.spanLabel} averages` : '',
+			storageBytes: db.storageMb * 1024 * 1024
+		})
+	);
+	const panelFormats = { bytes: formatBytes, rate, count, percent };
 
 	// --- settings ------------------------------------------------------------------------------
 
@@ -849,9 +858,8 @@
 										class="truncate font-mono text-xs text-muted-foreground"
 										title={attachment.envNames.join(', ')}
 									>
-										{attachment.envPrefix}_URL +{attachment.envNames.length - 1}{attachment.credentialRole
-											? ` · as ${attachment.credentialRole}`
-											: ''} · since
+										{attachment.envPrefix}_URL +{attachment.envNames.length -
+											1}{attachment.credentialRole ? ` · as ${attachment.credentialRole}` : ''} · since
 										{formatDate(attachment.createdAt)}
 									</p>
 								</div>
@@ -910,7 +918,9 @@
 			<div>
 				<h2 class="text-base font-semibold">Last {data.range.label}</h2>
 				<p class="text-sm text-muted-foreground">
-					Sampled once a minute by the node's agent as a read-only monitor role.
+					Sampled once a minute by the node's agent{caps.monitorRole
+						? ' as a read-only monitor role'
+						: ''}.
 				</p>
 			</div>
 			<RangePicker
@@ -940,119 +950,27 @@
 			<StatStrip label="Metrics summary" stats={metricStats} />
 
 			<div class="grid items-start gap-5 xl:grid-cols-2">
-				<Panel title="Size" description="On-disk size of the database.">
-					<MetricChart
-						buckets={chartBuckets}
-						from={windowFrom}
-						to={windowTo}
-						interval={data.range.interval}
-						format={formatBytes}
-						reference={{ label: 'budget', value: db.storageMb * 1024 * 1024 }}
-						series={[
-							{
-								label: 'size',
-								color: 'var(--color-chart-1)',
-								values: chartBuckets.map((bucket) => bucket.sizeBytes),
-								fill: true
-							}
-						]}
-						label="Database size over time"
-					/>
-				</Panel>
-				<Panel
-					title="Connections"
-					description="Active and idle backends{chart.span > 1
-						? `, ${chart.spanLabel} averages`
-						: ''}."
-				>
-					<MetricChart
-						buckets={chartBuckets}
-						from={windowFrom}
-						to={windowTo}
-						interval={data.range.interval}
-						format={rate}
-						reference={maxConnections > 0 ? { label: 'max', value: maxConnections } : null}
-						series={[
-							{
-								label: 'active',
-								color: 'var(--color-chart-1)',
-								values: chartBuckets.map((bucket) => bucket.connectionsActive)
-							},
-							{
-								label: 'idle',
-								color: 'var(--color-chart-2)',
-								values: chartBuckets.map((bucket) => bucket.connectionsIdle)
-							}
-						]}
-						label="Active and idle connections over time"
-					/>
-				</Panel>
-				<Panel title="Transactions" description="Commits and rollbacks {ratePer}.">
-					<MetricChart
-						buckets={chartBuckets}
-						from={windowFrom}
-						to={windowTo}
-						interval={data.range.interval}
-						format={count}
-						series={[
-							{
-								label: 'commit',
-								color: 'var(--color-chart-2)',
-								values: chartBuckets.map((bucket) => bucket.commitPerMinute),
-								fill: true
-							},
-							{
-								label: 'rollback',
-								color: 'var(--color-destructive)',
-								values: chartBuckets.map((bucket) => bucket.rollbackPerMinute)
-							}
-						]}
-						label="Transactions per minute over time"
-					/>
-				</Panel>
-				<Panel
-					title="Cache hit ratio"
-					description="Blocks served from shared buffers instead of disk."
-				>
-					<MetricChart
-						buckets={chartBuckets}
-						from={windowFrom}
-						to={windowTo}
-						interval={data.range.interval}
-						format={percent}
-						max={1}
-						series={[
-							{
-								label: 'hit ratio',
-								color: 'var(--color-chart-3)',
-								values: chartBuckets.map((bucket) => bucket.cacheHitRatio)
-							}
-						]}
-						label="Cache hit ratio over time"
-					/>
-				</Panel>
-				<Panel
-					title="Rows written"
-					description="Rows inserted, updated and deleted {ratePer}."
-					class="xl:col-span-2"
-				>
-					<MetricChart
-						buckets={chartBuckets}
-						from={windowFrom}
-						to={windowTo}
-						interval={data.range.interval}
-						format={count}
-						series={[
-							{
-								label: 'rows',
-								color: 'var(--color-chart-4)',
-								values: chartBuckets.map((bucket) => bucket.rowsWrittenPerMinute),
-								fill: true
-							}
-						]}
-						label="Rows written per minute over time"
-					/>
-				</Panel>
+				{#each panels as panel, index (panel.id)}
+					<Panel
+						title={panel.title}
+						description={panel.description}
+						class={index === panels.length - 1 && panels.length % 2 === 1
+							? 'xl:col-span-2'
+							: undefined}
+					>
+						<MetricChart
+							buckets={chartBuckets}
+							from={windowFrom}
+							to={windowTo}
+							interval={data.range.interval}
+							format={panelFormats[panel.format]}
+							reference={panel.reference}
+							max={panel.max}
+							series={panel.series}
+							label={panel.label}
+						/>
+					</Panel>
+				{/each}
 			</div>
 		{/if}
 	{:else if shown === 'backups'}
@@ -1091,23 +1009,24 @@
 							: policy.lastVerifiedAt
 								? ago(policy.lastVerifiedAt)
 								: 'Never',
-						caption: policy.verify && policy.verify.intervalDays > 0
-							? `Checked every ${policy.verify.intervalDays} day${policy.verify.intervalDays === 1 ? '' : 's'}${
-									policy.verify.nextAt && !policy.verify.runningSince
-										? ` · next ${formatDateTime(policy.verify.nextAt)}`
-										: ''
-								}`
-							: policy.lastVerifiedAt
-								? formatDateTime(policy.lastVerifiedAt)
-								: 'An unrestored dump is not yet proven'
+						caption:
+							policy.verify && policy.verify.intervalDays > 0
+								? `Checked every ${policy.verify.intervalDays} day${policy.verify.intervalDays === 1 ? '' : 's'}${
+										policy.verify.nextAt && !policy.verify.runningSince
+											? ` · next ${formatDateTime(policy.verify.nextAt)}`
+											: ''
+									}`
+								: policy.lastVerifiedAt
+									? formatDateTime(policy.lastVerifiedAt)
+									: 'An unrestored dump is not yet proven'
 					}
 				]}
 			/>
 			{#if policy.target}
-				<p class="text-muted-foreground text-xs">
+				<p class="text-xs text-muted-foreground">
 					Next dump goes to <span class="font-mono">{policy.target.targetName}</span>
-					({policy.targetIsOwn ? 'chosen for this database' : 'the organisation default'}). Change it in the
-					backup schedule or under Settings → Backup targets.
+					({policy.targetIsOwn ? 'chosen for this database' : 'the organisation default'}). Change
+					it in the backup schedule or under Settings → Backup targets.
 				</p>
 			{/if}
 			{#if policy.lastBackupError}
@@ -1116,8 +1035,8 @@
 			{#if policy.verify?.lastStatus === 'failed'}
 				<Notice tone="danger" title="The last restore check failed">
 					{policy.verify.lastError}
-					{#if policy.verify.lastAt}({formatDateTime(policy.verify.lastAt)}){/if} Take a fresh backup and
-					check it again.
+					{#if policy.verify.lastAt}({formatDateTime(policy.verify.lastAt)}){/if} Take a fresh backup
+					and check it again.
 				</Notice>
 			{:else if policy.verify?.lastStatus === 'skipped'}
 				<Notice tone="warning" title="The last restore check was skipped">
@@ -1216,7 +1135,9 @@
 									{/if}
 								</Table.Cell>
 								<Table.Cell class="hidden max-w-56 text-xs lg:table-cell">
-									<span class="block truncate" title={backup.target.location}>{backup.target.name}</span>
+									<span class="block truncate" title={backup.target.location}
+										>{backup.target.name}</span
+									>
 									{#if !backup.target.available}
 										<span
 											class="block text-destructive"
@@ -1268,7 +1189,12 @@
 								<ArchiveIcon />Base backup
 							</Button>
 							{#if can.create}
-								<Button size="sm" variant="outline" disabled={!pitrWindow} onclick={openPitrRestore}>
+								<Button
+									size="sm"
+									variant="outline"
+									disabled={!pitrWindow}
+									onclick={openPitrRestore}
+								>
 									<RotateCcwIcon />Restore to a point in time
 								</Button>
 							{/if}
@@ -1303,7 +1229,9 @@
 										: pitr.archiveStatus === 'failing'
 											? 'Failing'
 											: 'Not checked',
-								caption: pitr.archiveAt ? `Checked ${ago(pitr.archiveAt)}` : 'Checked every 15 minutes'
+								caption: pitr.archiveAt
+									? `Checked ${ago(pitr.archiveAt)}`
+									: 'Checked every 15 minutes'
 							},
 							{
 								label: 'Last base backup',
@@ -1333,14 +1261,16 @@
 						]}
 					/>
 					{#if pitr.error}
-						<Notice tone="danger" title="Point-in-time recovery needs attention">{pitr.error}</Notice>
+						<Notice tone="danger" title="Point-in-time recovery needs attention"
+							>{pitr.error}</Notice
+						>
 					{/if}
-					<p class="text-muted-foreground mt-3 text-xs">
-						Repository on {pitr.target ? pitr.target.name : 'the yoal.env repository'}; it stays there while
-						point-in-time recovery is on.
+					<p class="mt-3 text-xs text-muted-foreground">
+						Repository on {pitr.target ? pitr.target.name : 'the yoal.env repository'}; it stays
+						there while point-in-time recovery is on.
 					</p>
 					{#if pitr.verifiedAt}
-						<p class="text-muted-foreground mt-3 text-xs">
+						<p class="mt-3 text-xs text-muted-foreground">
 							Last verified restore {ago(pitr.verifiedAt)}{pitr.lastRestoreTargetAt
 								? ` (to ${formatDateTime(pitr.lastRestoreTargetAt)})`
 								: ''}.
@@ -1352,12 +1282,12 @@
 	{:else if shown === 'insights'}
 		<!-- Tables & queries ---------------------------------------------------------------------- -->
 		<Panel
-			title="Tables"
+			title={tablesLabel}
 			icon={TableIcon}
 			count={db.tables.length}
 			description={db.statsAt
-				? `Largest tables, from a snapshot taken ${ago(db.statsAt)}. Refreshed every five minutes.`
-				: 'Largest tables, refreshed every five minutes once the database runs.'}
+				? `Largest ${tablesLabel.toLowerCase()}, from a snapshot taken ${ago(db.statsAt)}. Refreshed every five minutes.`
+				: `Largest ${tablesLabel.toLowerCase()}, refreshed every five minutes once the database runs.`}
 			flush
 		>
 			{#if db.tables.length === 0}
@@ -1365,22 +1295,28 @@
 					<EmptyState
 						icon={TableIcon}
 						compact
-						title={db.statsAt ? 'No tables yet' : 'No snapshot yet'}
+						title={db.statsAt ? `No ${tablesLabel.toLowerCase()} yet` : 'No snapshot yet'}
 						description={db.statsAt
-							? 'Create tables from your app or a migration and they show up here.'
-							: 'The agent sends the first table snapshot a few minutes after the database starts.'}
+							? `Create ${tablesLabel.toLowerCase()} from your app or a migration and they show up here.`
+							: 'The agent sends the first snapshot a few minutes after the database starts.'}
 					/>
 				</div>
 			{:else}
 				<Table.Root>
 					<Table.Header>
 						<Table.Row>
-							<Table.Head class="pl-4">Table</Table.Head>
-							<Table.Head class="text-right">Rows (est.)</Table.Head>
-							<Table.Head class="text-right">Size</Table.Head>
-							<Table.Head class="hidden text-right md:table-cell">Seq scans</Table.Head>
-							<Table.Head class="hidden text-right md:table-cell">Index scans</Table.Head>
-							<Table.Head class="hidden pr-4 lg:table-cell">Last autovacuum</Table.Head>
+							<Table.Head class="pl-4"
+								>{db.engine === 'mongodb' ? 'Collection' : 'Table'}</Table.Head
+							>
+							<Table.Head class="text-right"
+								>{db.engine === 'mongodb' ? 'Documents' : 'Rows (est.)'}</Table.Head
+							>
+							<Table.Head class="text-right {scanStats ? '' : 'pr-4'}">Size</Table.Head>
+							{#if scanStats}
+								<Table.Head class="hidden text-right md:table-cell">Seq scans</Table.Head>
+								<Table.Head class="hidden text-right md:table-cell">Index scans</Table.Head>
+								<Table.Head class="hidden pr-4 lg:table-cell">Last autovacuum</Table.Head>
+							{/if}
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
@@ -1392,21 +1328,29 @@
 								<Table.Cell class="text-right font-mono text-xs tabular-nums">
 									{numberFormat.format(table.rows)}
 								</Table.Cell>
-								<Table.Cell class="text-right font-mono text-xs tabular-nums">
+								<Table.Cell
+									class="text-right font-mono text-xs tabular-nums {scanStats ? '' : 'pr-4'}"
+								>
 									{formatBytes(table.totalBytes)}
 								</Table.Cell>
-								<Table.Cell class="hidden text-right font-mono text-xs tabular-nums md:table-cell">
-									{numberFormat.format(table.seqScans)}
-								</Table.Cell>
-								<Table.Cell class="hidden text-right font-mono text-xs tabular-nums md:table-cell">
-									{numberFormat.format(table.idxScans)}
-								</Table.Cell>
-								<Table.Cell class="hidden pr-4 text-xs text-muted-foreground lg:table-cell">
-									<time
-										datetime={table.lastAutovacuum ?? undefined}
-										title={formatDateTime(table.lastAutovacuum)}>{ago(table.lastAutovacuum)}</time
+								{#if scanStats}
+									<Table.Cell
+										class="hidden text-right font-mono text-xs tabular-nums md:table-cell"
 									>
-								</Table.Cell>
+										{numberFormat.format(table.seqScans)}
+									</Table.Cell>
+									<Table.Cell
+										class="hidden text-right font-mono text-xs tabular-nums md:table-cell"
+									>
+										{numberFormat.format(table.idxScans)}
+									</Table.Cell>
+									<Table.Cell class="hidden pr-4 text-xs text-muted-foreground lg:table-cell">
+										<time
+											datetime={table.lastAutovacuum ?? undefined}
+											title={formatDateTime(table.lastAutovacuum)}>{ago(table.lastAutovacuum)}</time
+										>
+									</Table.Cell>
+								{/if}
 							</Table.Row>
 						{/each}
 					</Table.Body>
@@ -1414,87 +1358,89 @@
 			{/if}
 		</Panel>
 
-		<Panel
-			title="Slow queries"
-			icon={TimerIcon}
-			count={db.slowQueries.length || undefined}
-			description={db.slowQueriesAt
-				? `Top statements by total execution time, sampled ${ago(db.slowQueriesAt)}.`
-				: 'Top statements by total execution time from pg_stat_statements.'}
-			flush
-		>
-			{#if db.slowQueries.length === 0}
-				<div class="p-4">
-					<EmptyState
-						icon={TimerIcon}
-						compact
-						title="No slow-query snapshot yet"
-						description={db.extensions.includes('pg_stat_statements')
-							? 'Run some queries; the node samples the top 50 every five minutes.'
-							: 'Turn on pg_stat_statements under Settings → Extensions, then run some queries.'}
-					>
-						{#if editable && !db.extensions.includes('pg_stat_statements')}
-							<Button size="sm" variant="outline" onclick={() => setTab('settings')}>
-								<PuzzleIcon />Manage extensions
+		{#if caps.slowQueries}
+			<Panel
+				title="Slow queries"
+				icon={TimerIcon}
+				count={db.slowQueries.length || undefined}
+				description={db.slowQueriesAt
+					? `Top statements by total execution time, sampled ${ago(db.slowQueriesAt)}.`
+					: `Top statements by total execution time from ${caps.extensions ? 'pg_stat_statements' : 'the last day of the query log'}.`}
+				flush
+			>
+				{#if db.slowQueries.length === 0}
+					<div class="p-4">
+						<EmptyState
+							icon={TimerIcon}
+							compact
+							title="No slow-query snapshot yet"
+							description={!caps.extensions || db.extensions.includes('pg_stat_statements')
+								? 'Run some queries; the node samples the top 50 every five minutes.'
+								: 'Turn on pg_stat_statements under Settings → Extensions, then run some queries.'}
+						>
+							{#if editable && caps.extensions && !db.extensions.includes('pg_stat_statements')}
+								<Button size="sm" variant="outline" onclick={() => setTab('settings')}>
+									<PuzzleIcon />Manage extensions
+								</Button>
+							{/if}
+						</EmptyState>
+					</div>
+				{:else}
+					<Table.Root>
+						<Table.Header>
+							<Table.Row>
+								<Table.Head class="pl-4">Query</Table.Head>
+								<Table.Head class="text-right">Calls</Table.Head>
+								<Table.Head class="text-right">Mean</Table.Head>
+								<Table.Head class="text-right">Total</Table.Head>
+								<Table.Head class="hidden pr-4 text-right md:table-cell">Rows</Table.Head>
+							</Table.Row>
+						</Table.Header>
+						<Table.Body>
+							{#each db.slowQueries as query (query.queryId)}
+								<Table.Row>
+									<Table.Cell class="max-w-md pl-4 whitespace-normal">
+										<code class="line-clamp-2 font-mono text-xs" title={query.query}
+											>{query.query}</code
+										>
+									</Table.Cell>
+									<Table.Cell class="text-right font-mono text-xs tabular-nums">
+										{numberFormat.format(query.calls)}
+									</Table.Cell>
+									<Table.Cell class="text-right font-mono text-xs tabular-nums">
+										{formatQueryTime(query.meanMs)}
+									</Table.Cell>
+									<Table.Cell class="text-right font-mono text-xs tabular-nums">
+										{formatQueryTime(query.totalMs)}
+									</Table.Cell>
+									<Table.Cell
+										class="hidden pr-4 text-right font-mono text-xs tabular-nums md:table-cell"
+									>
+										{numberFormat.format(query.rows)}
+									</Table.Cell>
+								</Table.Row>
+							{/each}
+						</Table.Body>
+					</Table.Root>
+				{/if}
+				{#snippet footer()}
+					<span class="flex flex-wrap items-center gap-2">
+						<TerminalIcon class="size-3.5" />
+						Run queries, and browse and edit rows, in the database studio.
+						{#if data.dbCan.console && data.studioEnabled && caps.console}
+							<Button
+								variant="link"
+								size="sm"
+								class="h-auto p-0"
+								href={resolve('/(dashboard)/databases/[name]/studio', { name: db.name })}
+							>
+								Open studio
 							</Button>
 						{/if}
-					</EmptyState>
-				</div>
-			{:else}
-				<Table.Root>
-					<Table.Header>
-						<Table.Row>
-							<Table.Head class="pl-4">Query</Table.Head>
-							<Table.Head class="text-right">Calls</Table.Head>
-							<Table.Head class="text-right">Mean</Table.Head>
-							<Table.Head class="text-right">Total</Table.Head>
-							<Table.Head class="hidden pr-4 text-right md:table-cell">Rows</Table.Head>
-						</Table.Row>
-					</Table.Header>
-					<Table.Body>
-						{#each db.slowQueries as query (query.queryId)}
-							<Table.Row>
-								<Table.Cell class="max-w-md pl-4 whitespace-normal">
-									<code class="line-clamp-2 font-mono text-xs" title={query.query}
-										>{query.query}</code
-									>
-								</Table.Cell>
-								<Table.Cell class="text-right font-mono text-xs tabular-nums">
-									{numberFormat.format(query.calls)}
-								</Table.Cell>
-								<Table.Cell class="text-right font-mono text-xs tabular-nums">
-									{formatDuration(query.meanMs / 1000)}
-								</Table.Cell>
-								<Table.Cell class="text-right font-mono text-xs tabular-nums">
-									{formatDuration(query.totalMs / 1000)}
-								</Table.Cell>
-								<Table.Cell
-									class="hidden pr-4 text-right font-mono text-xs tabular-nums md:table-cell"
-								>
-									{numberFormat.format(query.rows)}
-								</Table.Cell>
-							</Table.Row>
-						{/each}
-					</Table.Body>
-				</Table.Root>
-			{/if}
-			{#snippet footer()}
-				<span class="flex flex-wrap items-center gap-2">
-					<TerminalIcon class="size-3.5" />
-					Run queries, and browse and edit rows, in the database studio.
-					{#if data.dbCan.console && data.studioEnabled && caps.console}
-						<Button
-							variant="link"
-							size="sm"
-							class="h-auto p-0"
-							href={resolve('/(dashboard)/databases/[name]/studio', { name: db.name })}
-						>
-							Open studio
-						</Button>
-					{/if}
-				</span>
-			{/snippet}
-		</Panel>
+					</span>
+				{/snippet}
+			</Panel>
+		{/if}
 	{:else if shown === 'settings'}
 		<!-- Settings ------------------------------------------------------------------------------ -->
 		<div class="grid items-start gap-5 xl:grid-cols-2">
@@ -1533,7 +1479,11 @@
 					<dt>Node</dt>
 					<dd class="font-mono text-xs">{nodeLabel}</dd>
 					<dt>Disk</dt>
-					<dd class="text-xs">{db.disk ? `${db.disk.name} · ${db.disk.tier}${db.disk.remote ? ' · network' : ''}` : 'System disk'}</dd>
+					<dd class="text-xs">
+						{db.disk
+							? `${db.disk.name} · ${db.disk.tier}${db.disk.remote ? ' · network' : ''}`
+							: 'System disk'}
+					</dd>
 					<dt>Memory</dt>
 					<dd class="font-mono text-xs">{db.memoryMb} MB</dd>
 					<dt>CPU</dt>
@@ -1551,8 +1501,8 @@
 				{#if !caps.pooler && !caps.extensions}
 					<Panel title="Engine features" icon={PuzzleIcon}>
 						<p class="text-sm text-muted-foreground">
-							Connection pooling, extensions, per-minute metrics, PITR and named credentials are
-							PostgreSQL features. {db.engineLabel} databases support create, attach, credentials{caps.rotation
+							Connection pooling, extensions, PITR and named credentials are PostgreSQL features.
+							{db.engineLabel} databases support create, attach, credentials, per-minute metrics{caps.rotation
 								? ', password rotation'
 								: ''}{caps.backups ? ', backups and restore' : ''}{caps.console
 								? ', the studio'
@@ -1877,8 +1827,9 @@
 				/>
 				<Field.Description>
 					{#if pitrWindow}
-						Between {formatDateTime(pitrWindow.from)} and {formatDateTime(pitrWindow.to)}{pitr?.archiveStatus ===
-						'ok'
+						Between {formatDateTime(pitrWindow.from)} and {formatDateTime(
+							pitrWindow.to
+						)}{pitr?.archiveStatus === 'ok'
 							? ', or later up to about two minutes ago while the archive is healthy'
 							: ''}.
 					{/if}
@@ -1980,8 +1931,8 @@
 						</InputGroup.Addon>
 					</InputGroup.Root>
 					<Field.Description>
-						Restores the newest backup into a scratch copy, runs a sanity query and removes it. Needs
-						room for one more copy of this database on a node. 0 turns it off.
+						Restores the newest backup into a scratch copy, runs a sanity query and removes it.
+						Needs room for one more copy of this database on a node. 0 turns it off.
 					</Field.Description>
 					{#if errors.verifyIntervalDays}<Field.Error>{errors.verifyIntervalDays}</Field.Error>{/if}
 				</Field.Field>
@@ -2143,7 +2094,9 @@
 					<Field.Description>
 						Needs {db.memoryMb} MB for the database{db.attachments.length > 0
 							? ` plus the memory of ${db.attachments.map((item) => item.projectSlug).join(', ')}`
-							: ''}. Data stays on the same kind of storage: {db.disk ? `a ${db.disk.tier} disk` : 'the system disk'} on the target.
+							: ''}. Data stays on the same kind of storage: {db.disk
+							? `a ${db.disk.tier} disk`
+							: 'the system disk'} on the target.
 					</Field.Description>
 				</Field.Field>
 				{#if moveTarget && moveTarget.freeMemoryMb < db.memoryMb}

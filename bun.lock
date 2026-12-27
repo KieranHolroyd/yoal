@@ -22,6 +22,7 @@
         "@yoal/site-config": "workspace:*",
         "@yoal/studio": "workspace:*",
         "aws4fetch": "^1.0.20",
+        "mongodb": "^7.8.0",
       },
     },
     "apps/ai-gateway": {

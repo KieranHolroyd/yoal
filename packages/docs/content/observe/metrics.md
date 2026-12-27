@@ -93,8 +93,12 @@ Apps carry a `project` label holding the app's slug.
 | `yoal_database_connections` | gauge | Open connections. |
 | `yoal_database_pool_saturation` | gauge | Share of PgBouncer's `max_client_conn` in use, from 0 to 1. |
 | `yoal_database_size_bytes` | gauge | Database size on disk. |
-| `yoal_database_transactions_1h{result}` | gauge | Commits and rollbacks in the last hour. |
-| `yoal_database_deadlocks_1h` | gauge | Deadlocks in the last hour. |
+| `yoal_database_transactions_1h{result}` | gauge | Commits and rollbacks in the last hour. PostgreSQL, MySQL and MariaDB. |
+| `yoal_database_deadlocks_1h` | gauge | Deadlocks in the last hour. PostgreSQL and MariaDB. |
+| `yoal_database_queries_1h` | gauge | Queries or commands in the last hour. Every engine except PostgreSQL. |
+| `yoal_database_items` | gauge | Keys, documents or rows held. Every engine except PostgreSQL. |
+| `yoal_database_engine_memory_bytes`, `yoal_database_engine_memory_limit_bytes` | gauge | Memory in the engine's own cache or dataset, and its limit. Every engine except PostgreSQL. |
+| `yoal_database_evicted_keys_1h`, `yoal_database_expired_keys_1h` | gauge | Keys evicted and expired in the last hour. Valkey and Redis. |
 
 ### Object storage
 

@@ -112,7 +112,7 @@
 - [x] More engines: MySQL, MariaDB, MongoDB, Valkey and Redis with create/attach/credentials/rotation/studio/logs; logical backups for MySQL, MariaDB and MongoDB (D95)
 - [x] ClickHouse as a seventh engine (26.8/26.3 LTS): create/attach/credentials/live owner rotation/logs over the HTTP interface (DATABASES.md §17)
 - [x] Backups for every engine: Valkey/Redis RDB snapshots restored as the AOF base, ClickHouse native `BACKUP`/`RESTORE` archives (DATABASES.md §17)
-- [ ] Engine parity: metrics samplers, TLS and named credentials for Valkey/Redis; studio plugin for ClickHouse
+- [ ] Engine parity (metrics samplers shipped for every engine, D524): TLS and named credentials for Valkey/Redis; studio plugin for ClickHouse
 - [ ] Cross-node access via a node private address; PITR (pgBackRest/WAL-G)
 
 ## Managed object storage ([OBJECT-STORAGE.md](./OBJECT-STORAGE.md))

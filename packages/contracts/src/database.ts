@@ -36,11 +36,17 @@ export interface DatabaseEngineCapabilities {
 	tls: boolean;
 	/** WAL archiving and restore-to-time (docs/PITR.md). */
 	pitr: boolean;
-	/** Monitor role, per-minute metrics, the tables snapshot and slow queries (D57). */
+	/** Per-minute metrics (D57, D524). Which figures an engine reports: `databaseReportedMetrics`. */
 	metrics: boolean;
+	/** The five-minute snapshot of the largest tables or collections (D57, D524). */
+	tableStats: boolean;
+	/** Top statements by total time in the same snapshot (D84, D524). */
+	slowQueries: boolean;
+	/** The `yoal_monitor` role the sampler connects as; other engines are sampled as the owner (D524). */
+	monitorRole: boolean;
 	/** Logical backups and restore into a new database (D83). */
 	backups: boolean;
-	/** Owner password rotation (D86). The monitor role exists only where `metrics` is on. */
+	/** Owner password rotation (D86). The monitor role exists only where `monitorRole` is on. */
 	rotation: boolean;
 	/** Opt-in `app` / `readonly` / `backup` roles (plan 04b). */
 	namedCredentials: boolean;
@@ -102,6 +108,9 @@ const ALL_CAPABILITIES: DatabaseEngineCapabilities = {
 	tls: true,
 	pitr: true,
 	metrics: true,
+	tableStats: true,
+	slowQueries: true,
+	monitorRole: true,
 	backups: true,
 	rotation: true,
 	namedCredentials: true,
@@ -109,13 +118,16 @@ const ALL_CAPABILITIES: DatabaseEngineCapabilities = {
 	upgradePlan: true,
 };
 
-/** Engines other than Postgres: core lifecycle, owner rotation and the studio. */
+/** Engines other than Postgres: core lifecycle, per-minute metrics, owner rotation and the studio. */
 const CORE_CAPABILITIES: DatabaseEngineCapabilities = {
 	pooler: false,
 	extensions: false,
 	tls: false,
 	pitr: false,
-	metrics: false,
+	metrics: true,
+	tableStats: false,
+	slowQueries: false,
+	monitorRole: false,
 	backups: false,
 	rotation: true,
 	namedCredentials: false,
@@ -168,7 +180,7 @@ export const databaseEngineRegistry: Record<DatabaseEngine, DatabaseEngineInfo> 
 		reservedNames: ['root', 'mysql', 'sys', 'information-schema', 'performance-schema', 'yoal-studio-ro'],
 		containerEnv: { user: 'MYSQL_USER', password: 'MYSQL_PASSWORD', database: 'MYSQL_DATABASE' },
 		inPlaceUpgrade: 'forward',
-		capabilities: { ...CORE_CAPABILITIES, backups: true, replication: 'streaming' },
+		capabilities: { ...CORE_CAPABILITIES, backups: true, tableStats: true, replication: 'streaming' },
 	},
 	mariadb: {
 		engine: 'mariadb',
@@ -188,7 +200,7 @@ export const databaseEngineRegistry: Record<DatabaseEngine, DatabaseEngineInfo> 
 		reservedNames: ['root', 'mysql', 'sys', 'healthcheck', 'information-schema', 'performance-schema', 'yoal-studio-ro'],
 		containerEnv: { user: 'MARIADB_USER', password: 'MARIADB_PASSWORD', database: 'MARIADB_DATABASE' },
 		inPlaceUpgrade: 'forward',
-		capabilities: { ...CORE_CAPABILITIES, backups: true, replication: 'streaming' },
+		capabilities: { ...CORE_CAPABILITIES, backups: true, tableStats: true, replication: 'streaming' },
 	},
 	mongodb: {
 		engine: 'mongodb',
@@ -213,7 +225,7 @@ export const databaseEngineRegistry: Record<DatabaseEngine, DatabaseEngineInfo> 
 			database: 'MONGO_INITDB_DATABASE',
 		},
 		inPlaceUpgrade: 'never',
-		capabilities: { ...CORE_CAPABILITIES, backups: true, replication: 'native-cluster' },
+		capabilities: { ...CORE_CAPABILITIES, backups: true, tableStats: true, replication: 'native-cluster' },
 	},
 	valkey: {
 		engine: 'valkey',
@@ -278,14 +290,14 @@ export const databaseEngineRegistry: Record<DatabaseEngine, DatabaseEngineInfo> 
 		// A newer LTS reads the previous LTS's data dir in place; downgrades are refused.
 		inPlaceUpgrade: 'forward',
 		// Core lifecycle, live owner rotation and native BACKUP/RESTORE backups. No studio plugin yet.
-		capabilities: { ...CORE_CAPABILITIES, backups: true, console: false },
+		capabilities: { ...CORE_CAPABILITIES, backups: true, tableStats: true, slowQueries: true, console: false },
 	},
 };
 
 /** Capabilities of an engine; unknown engines (old rows, future data) get none. */
 export function databaseCapabilities(engine: string): DatabaseEngineCapabilities {
 	const info = (databaseEngineRegistry as Record<string, DatabaseEngineInfo | undefined>)[engine];
-	return info?.capabilities ?? { ...CORE_CAPABILITIES, rotation: false, console: false };
+	return info?.capabilities ?? { ...CORE_CAPABILITIES, metrics: false, rotation: false, console: false };
 }
 
 /**
@@ -1339,6 +1351,17 @@ export const databaseMetricBucketSchema = z.object({
 	blksRead: z.number().int().nonnegative().default(0),
 	deadlocks: z.number().int().nonnegative().default(0),
 	tempBytes: z.number().int().nonnegative().default(0),
+	/** Engines other than Postgres (D524); zero where `databaseReportedMetrics` omits the name. */
+	items: z.number().int().nonnegative().default(0),
+	engineMemoryBytes: z.number().int().nonnegative().default(0),
+	engineMemoryLimitBytes: z.number().int().nonnegative().default(0),
+	queries: z.number().int().nonnegative().default(0),
+	slowQueries: z.number().int().nonnegative().default(0),
+	failedQueries: z.number().int().nonnegative().default(0),
+	networkInBytes: z.number().int().nonnegative().default(0),
+	networkOutBytes: z.number().int().nonnegative().default(0),
+	evictedKeys: z.number().int().nonnegative().default(0),
+	expiredKeys: z.number().int().nonnegative().default(0),
 });
 export type DatabaseMetricBucket = z.infer<typeof databaseMetricBucketSchema>;
 
@@ -1400,6 +1423,106 @@ export interface DatabaseMetricPoint {
 	blksRead: number;
 	deadlocks: number;
 	tempBytes: number;
+	/** Keys, documents or rows held (an estimate on MySQL and MariaDB). */
+	items: number;
+	/** The engine's own cache or dataset memory, and the limit it was given. */
+	engineMemoryBytes: number;
+	engineMemoryLimitBytes: number;
+	queries: number;
+	slowQueries: number;
+	failedQueries: number;
+	networkInBytes: number;
+	networkOutBytes: number;
+	evictedKeys: number;
+	expiredKeys: number;
+}
+
+export type DatabaseMetricName = Exclude<keyof DatabaseMetricPoint, 'bucket'>;
+
+/** What every sampled engine reports. */
+const COMMON_METRICS = ['up', 'sizeBytes', 'connectionsTotal', 'maxConnections', 'memoryBytes'] as const;
+/** What every engine other than Postgres reports on top. */
+const ENGINE_METRICS = [
+	...COMMON_METRICS,
+	'items',
+	'engineMemoryBytes',
+	'engineMemoryLimitBytes',
+	'blksHit',
+	'blksRead',
+	'queries',
+	'networkInBytes',
+	'networkOutBytes',
+] as const;
+const MYSQL_METRICS = [
+	...ENGINE_METRICS,
+	'connectionsActive',
+	'connectionsIdle',
+	'xactCommit',
+	'xactRollback',
+	'tupReturned',
+	'tupInserted',
+	'tupUpdated',
+	'tupDeleted',
+	'slowQueries',
+] as const;
+const KEY_VALUE_METRICS = [...ENGINE_METRICS, 'slowQueries', 'failedQueries', 'evictedKeys', 'expiredKeys'] as const;
+
+/**
+ * The figures each engine reports (D524). All engines share one row shape, so a metric missing here
+ * is stored as 0 because the engine has no such figure, not because nothing happened: surfaces leave
+ * it out instead of showing the 0.
+ */
+const reportedMetrics: Record<DatabaseEngine, ReadonlySet<DatabaseMetricName>> = {
+	postgres: new Set<DatabaseMetricName>([
+		...COMMON_METRICS,
+		'connectionsActive',
+		'connectionsIdle',
+		'poolerUp',
+		'poolActive',
+		'poolIdle',
+		'poolWaiting',
+		'poolSaturation',
+		'poolAvgWaitMs',
+		'xactCommit',
+		'xactRollback',
+		'tupReturned',
+		'tupFetched',
+		'tupInserted',
+		'tupUpdated',
+		'tupDeleted',
+		'blksHit',
+		'blksRead',
+		'deadlocks',
+		'tempBytes',
+	]),
+	// Oracle MySQL shows its deadlock count only to accounts with PROCESS, which the owner lacks.
+	mysql: new Set<DatabaseMetricName>(MYSQL_METRICS),
+	mariadb: new Set<DatabaseMetricName>([...MYSQL_METRICS, 'deadlocks']),
+	mongodb: new Set<DatabaseMetricName>([
+		...ENGINE_METRICS,
+		'connectionsActive',
+		'connectionsIdle',
+		'tupReturned',
+		'tupInserted',
+		'tupUpdated',
+		'tupDeleted',
+	]),
+	// INFO does not split connected clients into active and idle.
+	valkey: new Set<DatabaseMetricName>(KEY_VALUE_METRICS),
+	redis: new Set<DatabaseMetricName>(KEY_VALUE_METRICS),
+	clickhouse: new Set<DatabaseMetricName>([
+		...ENGINE_METRICS,
+		'connectionsActive',
+		'connectionsIdle',
+		'tupReturned',
+		'tupInserted',
+		'failedQueries',
+	]),
+};
+
+/** The metrics an engine reports; empty for an engine this build does not know. */
+export function databaseReportedMetrics(engine: string): ReadonlySet<DatabaseMetricName> {
+	return Object.hasOwn(reportedMetrics, engine) ? reportedMetrics[engine as DatabaseEngine] : new Set();
 }
 
 /** `db-<hex>`: the container's DNS alias on the workload's org network (or the legacy shared network). */
