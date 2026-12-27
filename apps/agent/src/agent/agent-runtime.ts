@@ -40,6 +40,7 @@ import { EdgeStatusTracker } from '../edge-status.ts';
 import { ServiceForwarder } from '../endpoints.ts';
 import { EventPublisher } from '../event-publisher.ts';
 import { FunctionQueueConsumers } from '../function-queues.ts';
+import { GatewayNetworks } from '../gateway-networks.ts';
 import { FunctionScheduler } from '../function-scheduler.ts';
 import { HardwareCollector } from '../hardware.ts';
 import { HelperClient } from '../helper-client.ts';
@@ -145,6 +146,8 @@ export class AgentRuntime {
 	readonly nodeCa: NodeCaIdentity;
 	/** Set once the helper's endpoint guard is in place; gateway listeners wait for it. */
 	endpointGuardReady = false;
+	/** Container networks the endpoint gateway serves here (D522). */
+	readonly gatewayNetworks: GatewayNetworks;
 	/** Public database listeners on this ingress (D241). */
 	readonly publicDb = new PublicDatabaseProxy({ log: (level, message) => log(level, message) });
 	/** The rule set the helper last applied for them; listeners bind only while it matches. */
@@ -395,6 +398,11 @@ export class AgentRuntime {
 				)
 			: null;
 		this.helper = new HelperClient(config.helperSocket);
+		this.gatewayNetworks = new GatewayNetworks({
+			resolve: (names) => this.helper.endpointNetworks(names),
+			statePath: join(config.dataDir, 'gateway-networks.json'),
+			log,
+		});
 		this.dataplaneSync = new DataplaneSync({
 			statePath: join(config.dataDir, 'dataplane-state.json'),
 			helper: this.helper,

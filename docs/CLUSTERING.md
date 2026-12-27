@@ -1973,7 +1973,8 @@ migration 0133). A neighbour's deploy, an agent upgrade or a replica coming, goi
 moves no other app. Such an app's read endpoint exists from that deploy on, pointing at the primary
 until a replica serves reads, so replicas changing never change its environment; the endpoint's
 `version` bumps when its replica set changes (`service_endpoints.upstreams_key`), which tells the
-forwarder to cut sessions still on a replica that left.
+forwarder to cut sessions still on a replica that left. A container on an organisation network uses
+them only once its node reports that it serves that network's gateway (D522, OPS §3.10).
 
 **Settings, disk and limits.** The helper renders `wal_level=replica` once a database has a replica (today
 only under PITR), `hot_standby=on`, `wal_receiver_timeout=wal_sender_timeout=60s`, `primary_conninfo …

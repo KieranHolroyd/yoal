@@ -386,6 +386,15 @@ function credentialKind(key: string): BuiltinRedactionKind {
 	return 'credential';
 }
 
+const CREDENTIAL_FIELD = new RegExp(`(?:^|[^A-Za-z0-9])${CREDENTIAL_KEY}$`, 'i');
+
+/** The kind of a structured field that is a credential by its name, under the same limits as in text. */
+export function credentialField(key: string, value: string): BuiltinRedactionKind | null {
+	if (!CREDENTIAL_FIELD.test(key) || value.includes(ALREADY) || PLACEHOLDER_VALUE.test(value)) return null;
+	if (!PASSWORD_KEY.test(key) && value.length < 8) return null;
+	return credentialKind(key);
+}
+
 const DETECTORS: Detector[] = [
 	{
 		kinds: ['private_key'],

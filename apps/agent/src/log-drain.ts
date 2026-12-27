@@ -259,6 +259,7 @@ export class WorkloadLogDrain {
 						| 'stderr',
 					level: parsed.level ?? levelForPriority(entry.priority),
 					message: parsed.message,
+					...(parsed.attributes ? { attributes: parsed.attributes } : {}),
 				};
 			});
 

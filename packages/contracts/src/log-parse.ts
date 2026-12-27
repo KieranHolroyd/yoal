@@ -34,6 +34,11 @@ export interface ParsedLogLine {
 	/** Epoch milliseconds. Only present when the line carries an absolute time. */
 	ts?: number;
 	format: ParsedLogFormat;
+	/**
+	 * The other fields of a JSON or logfmt line (`{ err: { code: 1 } }` → `err.code = "1"`), without
+	 * the ones the message and the time came from. Only present when there are any.
+	 */
+	attributes?: Record<string, string>;
 }
 
 export interface ParseLogLineOptions {
@@ -55,6 +60,13 @@ const DEFAULT_MESSAGE_LENGTH = 16_384;
 /** A hard bound before any regex or JSON work; the drain never sends more than 16 KiB. */
 const MAX_PARSE_CHARS = 65_536;
 const MAX_JSON_DEPTH = 4;
+/** Bounds on the fields kept from one line. A field that does not fit is left out, never cut. */
+export const LOG_FIELDS_MAX = 64;
+export const LOG_FIELD_KEY_MAX = 256;
+/** All keys and values of one line together: the line itself is at most this long. */
+export const LOG_FIELDS_MAX_CHARS = 16_384;
+/** Deeper objects are kept as JSON text under their parent key. */
+const MAX_FIELD_DEPTH = 6;
 const MAX_LOGFMT_PAIRS = 256;
 const MAX_EPOCH_MS = 8.64e15;
 const MONTHS: Record<string, number> = {
@@ -135,6 +147,7 @@ export function parseLogLine(
 		const parsed = make('cri', inner.message, opts, {
 			level: inner.level,
 			ts,
+			attributes: inner.attributes,
 		});
 		return parsed;
 	}
@@ -154,9 +167,10 @@ function make(
 	format: ParsedLogFormat,
 	message: string,
 	opts: NormalizedOptions,
-	extra: { level?: LogLevel | undefined; ts?: number | undefined } = {},
+	extra: { level?: LogLevel | undefined; ts?: number | undefined; attributes?: Record<string, string> | undefined } = {},
 ): ParsedLogLine {
 	const result: ParsedLogLine = { message: clip(message, opts), format };
+	if (extra.attributes) result.attributes = extra.attributes;
 	if (extra.level) result.level = extra.level;
 	if (extra.ts !== undefined) result.ts = extra.ts;
 	return result;
@@ -213,7 +227,7 @@ function parseJsonRecord(
 	) {
 		const inner = parseEnvelopePayload(record.log, opts, depth);
 		const ts = toEpochMs(record.time, opts) ?? inner.ts;
-		return make('docker', inner.message, opts, { level: inner.level, ts });
+		return make('docker', inner.message, opts, { level: inner.level, ts, attributes: inner.attributes });
 	}
 
 	// OTLP/JSON batch: resourceLogs[].scopeLogs[].logRecords[].
@@ -222,9 +236,38 @@ function parseJsonRecord(
 
 	const ts = firstTimestamp(record, opts);
 	const level = levelFromRecord(record);
-	const message = firstMessage(record) ?? raw;
+	const message = firstMessage(record);
+	const attributes = logFields(Object.entries(record), [message?.key, ts?.key]);
 	// Journald's JSON export uses MESSAGE/PRIORITY/__REALTIME_TIMESTAMP through the same keys.
-	return make('json', message, opts, { level, ts });
+	return make('json', message?.text ?? raw, opts, { level, ts: ts?.ts, attributes });
+}
+
+/**
+ * The fields of a structured line as flat strings, without the `used` top-level ones. The bounds
+ * drop whole fields: a value cut in the middle could hide a secret from redaction, which runs later.
+ */
+function logFields(entries: Iterable<[string, unknown]>, used: Array<string | undefined>): Record<string, string> | undefined {
+	const out: Record<string, string> = {};
+	let count = 0;
+	let room = LOG_FIELDS_MAX_CHARS;
+	const add = (fields: Iterable<[string, unknown]>, prefix: string, depth: number): void => {
+		for (const [key, value] of fields) {
+			if (count >= LOG_FIELDS_MAX) return;
+			if (!key || value === null || value === undefined || (depth === 0 && used.includes(key))) continue;
+			const name = prefix + key;
+			if (isRecord(value) && depth + 1 < MAX_FIELD_DEPTH) {
+				add(Object.entries(value), `${name}.`, depth + 1);
+				continue;
+			}
+			const text = typeof value === 'string' ? value : JSON.stringify(value);
+			if (!text || name.length > LOG_FIELD_KEY_MAX || name.length + text.length > room || name in out) continue;
+			out[name] = text;
+			room -= name.length + text.length;
+			count += 1;
+		}
+	};
+	add(entries, '', 0);
+	return count > 0 ? out : undefined;
 }
 
 function parseEnvelopePayload(
@@ -308,10 +351,13 @@ const LEVEL_KEYS = [
 	'log_level',
 ];
 
-function firstMessage(record: Record<string, unknown>): string | undefined {
+function firstMessage(record: Record<string, unknown>): { key: string; text: string } | undefined {
 	for (const key of MESSAGE_KEYS) {
-		const text = messageText(getField(record, key));
-		if (text !== undefined && text.length > 0) return text;
+		const value = getField(record, key);
+		const text = messageText(value);
+		if (text === undefined || text.length === 0) continue;
+		// `{ error: { message, code } }`: the message came from inside, so the object stays a field.
+		return { key: isRecord(value) ? '' : key, text: text.replace(/\r?\n$/, '') };
 	}
 	return undefined;
 }
@@ -331,10 +377,10 @@ function messageText(value: unknown): string | undefined {
 function firstTimestamp(
 	record: Record<string, unknown>,
 	opts: NormalizedOptions,
-): number | undefined {
+): { key: string; ts: number } | undefined {
 	for (const key of TIMESTAMP_KEYS) {
 		const ts = toEpochMs(getField(record, key), opts);
-		if (ts !== undefined) return ts;
+		if (ts !== undefined) return { key, ts };
 	}
 	return undefined;
 }
@@ -479,6 +525,7 @@ function parseSyslog(line: string, opts: NormalizedOptions): ParsedLogLine | und
 		return make('syslog', text, opts, {
 			level: inner?.level ?? severity,
 			ts: toEpochMs(rfc5424[3], opts),
+			attributes: inner?.attributes,
 		});
 	}
 
@@ -492,6 +539,7 @@ function parseSyslog(line: string, opts: NormalizedOptions): ParsedLogLine | und
 	const inner = looksStructured(body) ? parseLogLine(body, opts) : undefined;
 	return make('syslog', inner?.message ?? body, opts, {
 		level: inner?.level ?? severity,
+		attributes: inner?.attributes,
 		ts: fromMonthDay(
 			rfc3164[2]!,
 			Number(rfc3164[3]),
@@ -727,17 +775,17 @@ function parseLogfmtLine(
 	}
 
 	let ts: number | undefined;
+	let timeKey: string | undefined;
 	for (const key of ['time', 'ts', 'timestamp', 'at']) {
 		ts = toEpochMs(fields.get(key), opts);
-		if (ts !== undefined) break;
+		if (ts === undefined) continue;
+		timeKey = key;
+		break;
 	}
 
-	const message =
-		fields.get('msg') ??
-		fields.get('message') ??
-		fields.get('event') ??
-		raw;
-	return make('logfmt', message, opts, { level, ts });
+	const messageKey = ['msg', 'message', 'event'].find((key) => fields.has(key));
+	const message = messageKey === undefined ? raw : fields.get(messageKey)!;
+	return make('logfmt', message, opts, { level, ts, attributes: logFields(fields, [messageKey, timeKey]) });
 }
 
 function parseText(

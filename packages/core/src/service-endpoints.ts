@@ -3,6 +3,7 @@ import {
 	databaseAttachments,
 	databases,
 	nodes,
+	projects,
 	serviceEndpoints,
 	storageAttachments,
 	storageInstances,
@@ -12,14 +13,16 @@ import {
 	ENDPOINTS_GATEWAY_CAPABILITY,
 	databaseAlias,
 	databaseEngineRegistry,
+	orgNetworkName,
 	readEndpointPortRange,
 	type Principal,
 } from '@yoal/contracts';
 import { endpointKey, planReadEndpoints, planServiceEndpoints, type ExistingEndpoint, type EndpointService as PlannedService } from './endpoints.ts';
-import { nodeHasCapability } from './capability-gate.ts';
+import { nodeCapabilityList, nodeHasCapability } from './capability-gate.ts';
 import { featureEnabled } from './config.ts';
 import type { CoreContext } from './context.ts';
 import { CoreError, ValidationError } from './errors.ts';
+import { containerGatewayAt } from './workloads/nodes.ts';
 
 export interface AttachmentMigrationItem {
 	projectId: string;
@@ -71,6 +74,11 @@ export interface AttachmentsView {
 		gateway: boolean;
 		consumers: AttachmentConsumerView[];
 	}>;
+}
+
+/** Whether a container reaches a database through the gateway in this state (`containerGateway`). */
+export function gatewayRoute(state: 'ready' | 'pending' | 'none', sameNode: boolean): boolean {
+	return state === 'ready' || (state === 'pending' && !sameNode);
 }
 
 /**
@@ -294,15 +302,37 @@ export class ServiceEndpointService {
 	}
 
 	/**
+	 * `projectGateway` for a container copy, which reaches the endpoints over its own network (D522):
+	 * - `ready`: the node serves the gateway on that network, so every attachment goes through it;
+	 * - `pending`: the agent can, but has not confirmed this network. A database on the same node keeps
+	 *   its direct route; one on another node has no other route, so it names the gateway already and
+	 *   the node holds the container back until the network is served;
+	 * - `none`: not on the gateway, or an agent that knows only the fixed address, which a container
+	 *   on an organisation's network cannot reach.
+	 */
+	containerGateway(projectId: string, nodeId: string): 'ready' | 'pending' | 'none' {
+		if (!this.projectGateway(projectId, nodeId) || !containerGatewayAt(this.ctx, nodeId)) return 'none';
+		// One shared network: `CONTAINER_GATEWAY_ADDRESS` stands in until the node has looked.
+		if (!featureEnabled(this.ctx.config, 'ORG_NETWORKS')) return 'ready';
+		const orgId = this.ctx.db.select({ orgId: projects.orgId }).from(projects).where(eq(projects.id, projectId)).get()?.orgId;
+		const node = this.ctx.db.select({ json: nodes.gatewayNetworksJson }).from(nodes).where(eq(nodes.id, nodeId)).get();
+		return orgId && nodeCapabilityList(node?.json).includes(orgNetworkName(orgId)) ? 'ready' : 'pending';
+	}
+
+	/**
 	 * Why this project's copies cannot all use the gateway right now, or null when they can: both
-	 * flags on and every node holding a copy advertising `endpoints-gateway`.
+	 * flags on and every node holding a copy advertising `endpoints-gateway` (for a container on an
+	 * organisation's network, `endpoints-gateway-networks` too).
 	 */
 	gatewayBlocker(projectId: string): string | null {
 		if (!featureEnabled(this.ctx.config, 'ENDPOINTS_GATEWAY') || !featureEnabled(this.ctx.config, 'SERVICE_ENDPOINTS'))
 			return 'ENDPOINTS_GATEWAY and SERVICE_ENDPOINTS are not both on';
 		const nodeIds = this.copyNodes(projectId);
 		if (nodeIds.length === 0) return 'it has no running copy';
-		const missing = nodeIds.filter((nodeId) => !this.gatewayAt(nodeId));
+		const container =
+			this.ctx.db.select({ runtime: workloads.runtime }).from(workloads).where(eq(workloads.projectId, projectId)).get()?.runtime ===
+			'container';
+		const missing = nodeIds.filter((nodeId) => !this.gatewayAt(nodeId) || (container && !containerGatewayAt(this.ctx, nodeId)));
 		if (missing.length === 0) return null;
 		return `${missing.map((nodeId) => this.nodeName(nodeId)).join(', ')} ${missing.length === 1 ? 'runs an agent' : 'run agents'} without the endpoint gateway; update ${missing.length === 1 ? 'it' : 'them'} first`;
 	}
@@ -453,7 +483,10 @@ export class ServiceEndpointService {
 				const primary = endpointsByKey.get(`${nodeId}:${row.databaseId}:primary`);
 				const sameNode = nodeId === row.databaseNodeId;
 				const base = { nodeId, node: this.nodeName(nodeId) };
-				if (this.projectGateway(row.projectId, nodeId) && primary)
+				const viaGateway = container
+					? gatewayRoute(this.containerGateway(row.projectId, nodeId), sameNode)
+					: this.projectGateway(row.projectId, nodeId);
+				if (viaGateway && primary)
 					return {
 						...base,
 						mode: 'gateway',

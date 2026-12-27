@@ -5,7 +5,6 @@
 import {
 	placementSpread,
 	DEFAULT_REGION,
-	ENDPOINTS_GATEWAY_CAPABILITY,
 	type ReplicaSpread,
 	type ScalingMode,
 	type WorkloadSpec,
@@ -21,7 +20,7 @@ import { placementSpecFor } from './pure.ts';
 import { attachmentNode, gatewayCrossNode } from './attachments.ts';
 import { candidates } from './capacity.ts';
 import { copyPlacementsById } from './copies.ts';
-import { nodeHasCapability, hostBlocker } from './nodes.ts';
+import { CONTAINER_GATEWAY_REFUSAL, containerGatewayAt, hostBlocker } from './nodes.ts';
 
 /** Nodes that may hold a copy of this app: compute nodes that match its placement and can run it. */
 export function copyCandidates(ctx: CoreContext, project: ProjectRow, spec: WorkloadSpec, excludeWorkloadId?: string) {
@@ -58,7 +57,7 @@ export function copyCandidateSet(ctx: CoreContext, project: ProjectRow, spec: Wo
 		const blocker =
 			(keepNodes.has(candidate.id) ? null : schedulingBlocker(candidate, placementSpec?.tolerations)) ??
 			hostBlocker(ctx, candidate.id, spec, project.id, candidate.name) ??
-			(gateway && !nodeHasCapability(ctx, candidate.id, ENDPOINTS_GATEWAY_CAPABILITY) ? 'its agent has no endpoint gateway' : null);
+			(gateway && !containerGatewayAt(ctx, candidate.id) ? CONTAINER_GATEWAY_REFUSAL : null);
 		if (blocker) refuse(candidate, blocker);
 		return blocker === null;
 	});

@@ -2,12 +2,18 @@ import { aiServers, databaseReplicas, databases, nodeCertificates, nodes, servic
 import {
 	CONTAINER_GATEWAY_ADDRESS,
 	ENDPOINTS_GATEWAY_CAPABILITY,
+	ENDPOINTS_GATEWAY_NETWORKS_CAPABILITY,
+	GATEWAY_NETWORKS_MAX,
 	databaseReplicaReadable,
+	DEFAULT_WORKLOAD_NETWORK,
+	orgNetworkName,
 	endpointTrustMode,
 	type EndpointTrustMode,
 	type ReadEndpoint,
 	type ServiceEndpoint,
 	type ServiceProvider,
+	type WorkloadDesired,
+	workloadNetworkName,
 } from '@yoal/contracts';
 import type { CoreContext } from '../context.ts';
 import { featureEnabled } from '../config.ts';
@@ -18,6 +24,7 @@ type NodeSummary = Pick<FleetNode, 'id' | 'privateAddress' | 'capabilitiesJson'>
 type EndpointRow = typeof serviceEndpoints.$inferSelect;
 type DatabaseSummary = {
 	id: string;
+	orgId: string;
 	engine: typeof databases.$inferSelect.engine;
 	nodeId: string;
 	hostPort: number;
@@ -181,6 +188,24 @@ export class EndpointState {
 			.sort((a, b) => a.listenPort - b.listenPort);
 	}
 
+	/**
+	 * Where containers reach a database's endpoint (D522): the gateway of the owning organisation's
+	 * network, and of no other, so the endpoint guard keeps every other organisation out. The node
+	 * looks the address up. Only databases have consumers in containers here; an app dials storage,
+	 * brokers and AI servers without the gateway. With `ORG_NETWORKS` off every container is on one
+	 * network, and the fixed address stays beside it for an agent that does not look it up.
+	 */
+	private gatewayFor(databaseId: string | null): { gatewayNetwork?: string; gatewayAddress?: string } {
+		const isolated = featureEnabled(this.ctx.config, 'ORG_NETWORKS');
+		if (!isolated)
+			return { gatewayAddress: CONTAINER_GATEWAY_ADDRESS, ...(databaseId ? { gatewayNetwork: DEFAULT_WORKLOAD_NETWORK } : {}) };
+		if (!databaseId) return {};
+		this.ensureReplicasLoaded();
+		// A C7 replica endpoint names the replica; its database decides the organisation.
+		const database = this.databasesById().get(this.#replicaById.get(databaseId)?.databaseId ?? databaseId);
+		return database ? { gatewayNetwork: orgNetworkName(database.orgId) } : {};
+	}
+
 	/** Consumer-side loopback endpoints for this node's attachments (C2, H24). */
 	serviceEndpointsForNode(nodeId: string): ServiceEndpoint[] {
 		const gateway = this.gatewayAt(nodeId);
@@ -213,7 +238,7 @@ export class EndpointState {
 					...(gateway
 						? {
 								role: row.role === 'pool' ? ('pool' as const) : ('primary' as const),
-								gatewayAddress: CONTAINER_GATEWAY_ADDRESS,
+								...this.gatewayFor(row.serviceKind === 'database' ? row.serviceId : null),
 								...(sameNode ? {} : { trust: this.trustForProvider(row.upstreamNodeId) }),
 								version: row.version,
 							}
@@ -242,12 +267,15 @@ export class EndpointState {
 				const key = `${upstreamNodeId}:${port}`;
 				if (seen.has(key)) return;
 				seen.add(key);
+				const sameNode = upstreamNodeId === nodeId;
 				upstreams.push({
 					nodeId: upstreamNodeId,
-					address: upstreamNodeId === nodeId ? '127.0.0.1' : (nodesById.get(upstreamNodeId)?.privateAddress ?? null),
+					address: sameNode ? '127.0.0.1' : (nodesById.get(upstreamNodeId)?.privateAddress ?? null),
 					port,
-					trust: this.trustForProvider(upstreamNodeId),
-					tlsFingerprint: certs.get(upstreamNodeId) ?? null,
+					// As for primary endpoints: a same-node upstream is the database's own loopback port, which
+					// speaks its protocol, not node mTLS. `pinned` with no fingerprint passes it through.
+					trust: sameNode ? 'pinned' : this.trustForProvider(upstreamNodeId),
+					tlsFingerprint: sameNode ? null : (certs.get(upstreamNodeId) ?? null),
 				});
 			};
 			if (database.engine === 'postgres') {
@@ -272,11 +300,33 @@ export class EndpointState {
 				role: 'read',
 				localPort: row.localPort,
 				upstreams: upstreams.slice(0, 8),
-				gatewayAddress: CONTAINER_GATEWAY_ADDRESS,
+				...this.gatewayFor(row.serviceId),
 				version: row.version,
 			});
 		}
 		return endpoints.sort((a, b) => a.localPort - b.localPort);
+	}
+
+	/**
+	 * The container networks this node must serve endpoints on (D522): those of every container it
+	 * runs, managed databases included, so an organisation's network is usually ready before its first
+	 * app is deployed. The agent reports back the ones it can serve.
+	 */
+	gatewayNetworksForNode(nodeId: string, workloads: readonly WorkloadDesired[]): { gatewayNetworks?: string[] } {
+		if (!this.gatewayAt(nodeId) || !this.nodeCapable(nodeId, ENDPOINTS_GATEWAY_NETWORKS_CAPABILITY)) return {};
+		const networks = new Set<string>();
+		for (const workload of workloads) {
+			if (workload.runtime !== 'container' && workload.runtime !== 'compose') continue;
+			// Model servers and Kubernetes machines have bridges of their own.
+			if (workload.aiServer || workload.kubernetes) continue;
+			networks.add(workloadNetworkName(workload));
+		}
+		return { gatewayNetworks: [...networks].sort().slice(0, GATEWAY_NETWORKS_MAX) };
+	}
+
+	private nodeCapable(nodeId: string, capability: string): boolean {
+		const node = this.nodesById().get(nodeId);
+		return node ? this.capabilitiesOf(node).includes(capability) : false;
 	}
 
 	/** Public CA material for one node; absent until the flag is on and the node is capable. */
@@ -380,6 +430,7 @@ export class EndpointState {
 			const rows = this.ctx.db
 				.select({
 					id: databases.id,
+					orgId: databases.orgId,
 					engine: databases.engine,
 					nodeId: databases.nodeId,
 					hostPort: databases.hostPort,

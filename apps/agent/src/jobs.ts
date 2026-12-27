@@ -18,6 +18,7 @@ import {
 	type WorkloadActivation,
 	type WorkloadDesired,
 } from '@yoal/contracts';
+import { assertGatewayHosts } from './gateway-networks.ts';
 import type { HelperLogResult, LogReadOptions } from './helper-client.ts';
 
 /**
@@ -193,6 +194,7 @@ export class JobRunner {
 		const workload = workloads.get(run.workloadId);
 		try {
 			if (!workload) throw new Error('The app is not running on this node any more.');
+			assertGatewayHosts(workload);
 			const activation = await this.options.fetchActivation(workload.id, signal);
 			await this.options.helper.startJob({
 				run: { runId: run.runId, command: run.command, timeoutSeconds: run.timeoutSeconds },
@@ -276,6 +278,7 @@ export class JobRunner {
 					stream: (entry.priority <= 3 ? 'stderr' : 'stdout') as 'stdout' | 'stderr',
 					level: parsed.level ?? levelForPriority(entry.priority),
 					message: parsed.message,
+					...(parsed.attributes ? { attributes: parsed.attributes } : {}),
 				};
 			});
 			for (let index = 0; index < lines.length; index += LINES_PER_POST) {
@@ -663,6 +666,7 @@ export class ReleaseCommandRunner {
 		// resumes this id and reconciles it with jobStatus, never starts it again (I16).
 		await this.persist();
 		try {
+			assertGatewayHosts(target);
 			const activation = await this.options.fetchActivation(workload.id, signal);
 			// The deadline still applies after the activation fetch and release check: a slow
 			// control plane must not make a stale lease look current.

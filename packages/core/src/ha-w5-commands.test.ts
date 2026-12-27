@@ -10,6 +10,7 @@ import {
 	DB_MEMBER_CAPABILITY,
 	DEFAULT_FEATURES,
 	ENDPOINTS_GATEWAY_CAPABILITY,
+	ENDPOINTS_GATEWAY_NETWORKS_CAPABILITY,
 	HA_EPOCH_CAPABILITY,
 	INGRESS_SET_CAPABILITY,
 	PITR_REWIND_CAPABILITY,
@@ -31,6 +32,7 @@ const admin = buildPrincipal({ kind: 'user', userId: 'user_1', orgId: 'org_1', r
 const CAPS = [
 	INGRESS_SET_CAPABILITY,
 	ENDPOINTS_GATEWAY_CAPABILITY,
+	ENDPOINTS_GATEWAY_NETWORKS_CAPABILITY,
 	RELEASE_PHASE_CAPABILITY,
 	HA_EPOCH_CAPABILITY,
 	AGENT_DATAPLANE_CAPABILITY,
@@ -226,6 +228,19 @@ describe('ha doctor dependents', () => {
 		// Turning Workloads down is still refused on them.
 		const down = core.haInit.plan(admin, { planes: { workloads: 'single' } });
 		expect(down.ready).toBe(false);
+	});
+});
+
+describe('the endpoint gateway on organisation networks (D522)', () => {
+	test('a compute node whose agent cannot serve them fails the check, only while ORG_NETWORKS is on', async () => {
+		const { core, sqlite, ids, setFlags } = await fleet('ha');
+		setFlags(['ENDPOINTS_GATEWAY'], true);
+		sqlite.run('UPDATE nodes SET capabilities_json = ? WHERE id = ?', [JSON.stringify(CAPS.filter((name) => name !== ENDPOINTS_GATEWAY_NETWORKS_CAPABILITY)), ids['a2']!]);
+		const failing = () =>
+			core.haInit.plan(admin, { planes: { workloads: 'ha' } }).preflight.checks.filter((check) => check.id === 'node-capabilities' && check.status === 'fail');
+		expect(failing().map((check) => check.title)).toEqual([`a2 runs an agent without ${ENDPOINTS_GATEWAY_NETWORKS_CAPABILITY}`]);
+		setFlags(['ORG_NETWORKS'], false);
+		expect(failing()).toEqual([]);
 	});
 });
 

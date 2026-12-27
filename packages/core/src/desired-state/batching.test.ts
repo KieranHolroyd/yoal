@@ -76,7 +76,7 @@ describe('desired-state query batching (D512, D515)', () => {
 	});
 
 	test('EndpointState and RouteState avoid N+1 queries as services and deployments grow', () => {
-		const caps = JSON.stringify(['endpoints-gateway', 'service-endpoints', 'ingress-set']);
+		const caps = JSON.stringify(['endpoints-gateway', 'endpoints-gateway-networks', 'service-endpoints', 'ingress-set']);
 		for (let i = 0; i < 4; i++) {
 			opened.db
 				.insert(nodes)
@@ -213,6 +213,11 @@ describe('desired-state query batching (D512, D515)', () => {
 		expect(measuredEp.result.providers2).toHaveLength(12);
 		expect(measuredEp.result.endpoints2).toHaveLength(16);
 		expect(measuredEp.result.read2).toHaveLength(12);
+		// Both flags on (D522): database endpoints name their organisation's network, never an address.
+		for (const endpoint of [...measuredEp.result.endpoints2.filter((item) => item.kind === 'database'), ...(measuredEp.result.read2 ?? [])]) {
+			expect(endpoint).toMatchObject({ gatewayNetwork: 'yoal-org-org_1' });
+			expect(endpoint).not.toHaveProperty('gatewayAddress');
+		}
 		// Every table is batch-loaded once instead of scaling with the 56 endpoints / 12 replicas.
 		expect(measuredEp.queries).toBeLessThanOrEqual(15);
 

@@ -6,7 +6,6 @@ import { eq } from 'drizzle-orm';
 import { deployments, workloadReplicas, workloads } from '@yoal/db';
 import {
 	resolvedSpread,
-	ENDPOINTS_GATEWAY_CAPABILITY,
 	functionIsPython,
 	workloadSpecSchema,
 	type ComposeSpec,
@@ -44,7 +43,7 @@ import { candidates as nodeCandidates } from './capacity.ts';
 import { writeCopies, copyPlacements, copyRelease, reconcileEndpoints, awaitingRelease } from './copies.ts';
 import {
 	nodeName,
-	nodeHasCapability,
+	containerGatewayAt,
 	edgeNodeId,
 	nearNodeIds,
 	assertFunctionTarget,
@@ -129,7 +128,7 @@ export function plan(
 		: attachmentNode(ctx, project.id);
 	// A node without the capability cannot run a container off its provider's node. Fall back to
 	// today's same-node placement for that node instead of handing it fields it would ignore.
-	if (gatewayCrossNode && pinned && !nodeHasCapability(ctx, pinned, ENDPOINTS_GATEWAY_CAPABILITY)) {
+	if (gatewayCrossNode && pinned && !containerGatewayAt(ctx, pinned)) {
 		gatewayCrossNode = false;
 		crossNode = processCrossNode;
 		pinned = attachmentNode(ctx, project.id);
@@ -177,7 +176,7 @@ export function plan(
 	} else {
 		const baseCandidates = withPortConflicts(ctx, nodeCandidates(ctx, { excludeWorkloadId: existing?.id }), project.id, spec);
 		let candidates = gatewayCrossNode && !pinned
-			? baseCandidates.filter((candidate) => nodeHasCapability(ctx, candidate.id, ENDPOINTS_GATEWAY_CAPABILITY))
+			? baseCandidates.filter((candidate) => containerGatewayAt(ctx, candidate.id))
 			: baseCandidates;
 		// No node can take the container off its database's node: place it next to the database,
 		// which is exactly today's behaviour and needs no gateway.

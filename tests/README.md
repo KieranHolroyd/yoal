@@ -20,6 +20,7 @@ migration checks and the unit lane ([CONTRIBUTING.md](../CONTRIBUTING.md)).
 | Control plane operations, orgs | manual | your machine | `YOAL_BASE=http://localhost:<port> bun apps/control-plane/tests/{operations,orgs}.e2e.ts` | A dev server you start with `YOAL_DEV_PASSWORD_LOGIN=1` and a fresh data dir |
 | Managed data | PRs touching data paths, every main push (`ci.yml` → managed-data-e2e) | ubuntu-latest | `YOAL_E2E_ENGINE=podman bun tests/e2e/managed-data.e2e.ts` | Podman (or Docker); skips with exit 0 when neither is usable ([docs/TESTING.md](../docs/TESTING.md)) |
 | Function suite | PRs touching the function path, every main push (`ci.yml` → function-e2e) | ubuntu-24.04, whole runner | `sudo -E bun tests/e2e/function-suite.e2e.ts --target local --out <dir>` | A disposable Linux machine (it installs a real node), or `--target` a Lima VM ([docs/TESTING.md](../docs/TESTING.md)) |
+| Endpoint gateway | manual | your machine | `bun tests/e2e/endpoint-gateway.e2e.ts` | Docker with privileged containers; real Podman networks, nftables and ufw inside one container, about 20 s |
 | Studio plugins | manual | your machine | `YOAL_E2E_STUDIO=1 YOAL_E2E_ENGINE=docker bun run test:studio` | Docker or Podman; pulls Postgres, MySQL, MongoDB, Valkey and Redis images |
 | Pipelines | manual | your machine | `bun tests/e2e/pipelines.e2e.ts` | bash and git (direct mode, no sandbox) |
 | Pipelines on Linux | manual | macOS or Linux | `bun tests/e2e/pipelines-linux.e2e.ts` | A Podman machine VM; builds and runs the real helper and builder units |

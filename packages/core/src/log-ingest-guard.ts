@@ -1,7 +1,7 @@
 import { hkdfSync } from 'node:crypto';
 import { SEVERITY_NUMBER, type LogLevel } from '@yoal/contracts';
 import type { CoreContext } from './context.ts';
-import { createRedactor, createSecretFingerprints, type Redactor, type SecretFingerprintSet } from './log-redaction.ts';
+import { createRedactor, createSecretFingerprints, credentialField, type Redactor, type SecretFingerprintSet } from './log-redaction.ts';
 import type { LogQuotaService, LogDropReason, LogIngestScope } from './log-quotas.ts';
 import type { LogRuleService } from './log-rules.ts';
 import { unifiedRowToLogRecord, type SqliteLogTag, type UnifiedLogRow } from './log-store/sqlite-sources.ts';
@@ -77,7 +77,9 @@ const LEVEL_SEVERITY: Record<string, number> = {
 };
 
 /** Rows with `message` + `level` (log_events, service/broker/k8s log events). */
-export function messageRowAccess<T extends { message: string; level?: LogLevel | string; source?: string; stream?: string | null; ts?: number | null }>(
+export function messageRowAccess<
+	T extends { message: string; attributes?: string | null; level?: LogLevel | string; source?: string; stream?: string | null; ts?: number | null },
+>(
 	tag: SqliteLogTag,
 	extra: (row: T) => Partial<UnifiedLogRow> = () => ({}),
 ): GuardAccess<T> {
@@ -95,7 +97,7 @@ export function messageRowAccess<T extends { message: string; level?: LogLevel |
 			channel: row.stream ?? null,
 			severity_number: LEVEL_SEVERITY[String(row.level ?? 'info')] ?? SEVERITY_NUMBER.info,
 			body: row.message,
-			attributes: null,
+			attributes: row.attributes ?? null,
 			resource: null,
 			trace_id: null,
 			span_id: null,
@@ -107,9 +109,15 @@ export function messageRowAccess<T extends { message: string; level?: LogLevel |
 			node_id: null,
 			...extra(row),
 		}),
-		size: (row) => row.message.length,
+		size: (row) => row.message.length + (row.attributes?.length ?? 0),
 		body: (row) => row.message,
-		with: (row, body) => (body === row.message ? row : { ...row, message: body }),
+		maps: (row) => ({ attributes: parseMap(row.attributes ?? null), resource: null }),
+		with: (row, body, maps) =>
+			maps?.attributes
+				? { ...row, message: body, attributes: JSON.stringify(clipValues(maps.attributes)) }
+				: body === row.message
+					? row
+					: { ...row, message: body },
 	};
 }
 
@@ -142,6 +150,11 @@ export const recordRowAccess: GuardAccess<Omit<UnifiedLogRow, 'seq'>> = {
 		...(maps?.resource ? { resource: JSON.stringify(maps.resource) } : {}),
 	}),
 };
+
+/** Long values are cut only after redaction, so a cut never hides part of a secret from it. */
+const MAX_FIELD_VALUE = 4_096;
+const clipValues = (map: Record<string, string>): Record<string, string> =>
+	Object.fromEntries(Object.entries(map).map(([key, value]) => [key, value.length > MAX_FIELD_VALUE ? value.slice(0, MAX_FIELD_VALUE) : value]));
 
 function parseMap(text: string | null): Record<string, string> | null {
 	if (!text || text === '{}') return null;
@@ -380,9 +393,15 @@ function redactMap(redactor: Redactor, map: Record<string, string> | null): Reco
 			continue;
 		}
 		// Redact as `key=value`, so credential-named keys (`password`, `api_key`) are caught by the
-		// same detectors as in a body line.
+		// same detectors as in a body line. When the pair no longer starts with the key, the key
+		// itself held a secret (a map keyed by token).
 		const pair = redactor.redact(`${key}=${value}`).text;
-		out[key] = pair.startsWith(`${key}=`) ? pair.slice(key.length + 1) : redactor.redact(value).text;
+		const intact = pair.startsWith(`${key}=`);
+		let text = intact ? pair.slice(key.length + 1) : redactor.redact(value).text;
+		// In a body line that detector stops at a space or line break; a field's value goes whole.
+		const credential = credentialField(key, value);
+		if (credential && !/^\[REDACTED:[\w:-]+\]$/.test(text)) text = `[REDACTED:${credential}]`;
+		out[intact ? key : redactor.redact(key).text] = text;
 	}
 	return out;
 }

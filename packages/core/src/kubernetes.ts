@@ -1604,7 +1604,7 @@ export class KubernetesService {
 	appendRuntimeLogs(
 		nodeId: string,
 		machineId: string,
-		rows: Array<{ stream: 'stdout' | 'stderr' | 'system'; level: 'debug' | 'info' | 'warn' | 'error'; message: string; ts: number }>,
+		rows: Array<{ stream: 'stdout' | 'stderr' | 'system'; level: 'debug' | 'info' | 'warn' | 'error'; message: string; attributes?: string | null; ts: number }>,
 	): number {
 		const machine = this.machineById(machineId);
 		if (!machine) return 0;

@@ -276,6 +276,10 @@ pooled port when the database runs a pooler, and a read URL from its first deplo
 [read replicas](/data/databases#read-replicas)). Every involved node's agent must be recent enough
 to support it.
 
+Containers find the endpoint on the gateway of their organisation's own network. A container app next
+to its database keeps connecting directly until its node confirms that it serves that network, then
+restarts once with the new port. Nodes with an older agent keep the direct connection.
+
 Turning the flag on moves no running app. Each app moves to its endpoints on its own next deploy,
 or when you attach a database to it. To move every app at once:
 

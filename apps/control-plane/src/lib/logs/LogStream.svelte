@@ -22,7 +22,7 @@
 	 */
 	import { untrack, type Snippet } from 'svelte';
 	import { createVirtualizer } from '@tanstack/svelte-virtual';
-	import type { LogRecord } from '@yoal/contracts';
+	import { errorLogFields, logFieldText, type LogRecord } from '@yoal/contracts';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import LogBody from './LogBody.svelte';
@@ -145,6 +145,10 @@
 		onhover?.({ field: target.dataset.field ?? '', value: target.dataset.value ?? '' });
 	}
 
+	/** A stack trace takes one line here; the record's details show all of it. */
+	const firstLine = (value: string) =>
+		value.includes('\n') ? `${value.slice(0, value.indexOf('\n'))}…` : value;
+
 	const timeWidth = $derived(showDate ? 'w-[10.5rem]' : 'w-[6.4rem]');
 </script>
 
@@ -192,6 +196,7 @@
 				{#each $virtualizer.getVirtualItems() as row (row.key)}
 					{@const record = at(row.index)!}
 					{@const tone = SEVERITY_TONES[record.severity]}
+					{@const fields = errorLogFields(record)}
 					<div
 						data-index={row.index}
 						{@attach (node) => untrack(() => $virtualizer.measureElement(node))}
@@ -278,6 +283,17 @@
 									class="mr-1.5 h-4 shrink-0 rounded bg-destructive/10 px-1 text-[10px] leading-4 font-semibold text-destructive select-none"
 									>err</span
 								>{/if}<LogBody body={record.body} ansi={record.ansi} {terms} {wrap} />
+							{#if fields.length > 0}<span
+									class="ml-2 min-w-0 text-muted-foreground {wrap
+										? 'max-w-[60%] break-words'
+										: 'flex-1 truncate'}"
+									>{#each fields as field (field.key)}<span
+											class="mr-2"
+											data-field="@{field.key}"
+											data-value={field.value}
+											>{logFieldText({ key: field.key, value: firstLine(field.value) })}</span
+										>{/each}</span
+								>{/if}
 						</span>
 					</div>
 				{/each}

@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { DesiredState, RuntimeLogBatch } from '@yoal/contracts';
+import { runtimeLogBatchSchema, type DesiredState, type RuntimeLogBatch } from '@yoal/contracts';
 import type { HelperApi, HelperLogEntry, LogReadOptions } from './helper-client.ts';
 import { WorkloadLogDrain } from './log-drain.ts';
 
@@ -130,6 +130,20 @@ describe('workload log drain cursors', () => {
 		expect(await drain.drain(state(['flaky', 'good']))).toBe(1);
 		expect(messages(posted)).toEqual(['shipped']);
 		expect(drain.cursorFor('flaky')).toBeNull();
+	});
+});
+
+describe('structured lines', () => {
+	test('the fields beside the message are sent as attributes (D523)', async () => {
+		const { helper, write } = fakeJournal();
+		const posted: RuntimeLogBatch[] = [];
+		write('wld_1', '{"level":"error","msg":"the server could not start\\n","err":{"code":"EADDRINUSE"},"port":3000}');
+		write('wld_1', 'plain text');
+		await drainWith(helper, join(dir, 'fields.json'), posted).drain(state(['wld_1']));
+		const [structured, plain] = posted.flatMap((batch) => batch.lines);
+		expect(structured).toMatchObject({ level: 'error', message: 'the server could not start', attributes: { 'err.code': 'EADDRINUSE', port: '3000' } });
+		expect(plain).not.toHaveProperty('attributes');
+		expect(() => runtimeLogBatchSchema.parse(posted[0])).not.toThrow();
 	});
 });
 

@@ -18,6 +18,7 @@ import { renderPythonFunctionShim } from './function-shim-python.ts';
 import type { StorageTarget, StorageTargetSource } from './storage-admin.ts';
 import type { BrokerStatsTarget, BrokerTargetSource } from './broker-stats.ts';
 import { AiModelCache } from './ai-cache.ts';
+import { addHostsFingerprint, assertGatewayHosts } from './gateway-networks.ts';
 import type { HelperApi, HelperWorkloadStatus } from './helper-client.ts';
 import type { ReleaseManager } from './releases.ts';
 import { atomicWriteFile } from './state.ts';
@@ -860,6 +861,7 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 				if (!workload.release) throw new Error('a function workload needs a release');
 			}
 
+			assertGatewayHosts(workload);
 			await this.ensureRelease(workload, releaseSpecs, signal);
 
 			if (previous && previous.fingerprint === fingerprint && previous.activationVersion === workload.activationVersion) {
@@ -1477,6 +1479,7 @@ export function workloadFingerprint(workload: WorkloadDesired): string {
 		// Turning workload identity on changes the rendered unit (mount/credential), so it must
 		// re-apply even though the activation version did not move.
 		...(workload.identity ? { identity: true } : {}),
+		...addHostsFingerprint(workload),
 		// A disk move must re-render the unit and restart the container (D169).
 		...(workload.volumeId ? { volumeId: workload.volumeId } : {}),
 		// Only present for databases, so existing app fingerprints (and units) stay unchanged.

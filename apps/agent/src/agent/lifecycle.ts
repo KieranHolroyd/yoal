@@ -190,8 +190,8 @@ export const lifecycleMethods = {
 			this.eventPublisher.run(() => this.desired, this.shutdownController.signal),
 			this.nodeTasks.run(() => this.desired, this.shutdownController.signal),
 			this.uptimeProbes.run(this.shutdownController.signal),
-			this.jobs.run(() => this.desired, this.shutdownController.signal),
-			this.releaseCommands.run(() => this.desired, this.shutdownController.signal),
+			this.jobs.run(() => this.desired && this.gatewayNetworks.fill(this.desired), this.shutdownController.signal),
+			this.releaseCommands.run(() => this.desired && this.gatewayNetworks.fill(this.desired), this.shutdownController.signal),
 		];
 		if (this.config.logDrain)
 			this.loops.push(this.logDrain.run(() => this.desired, this.shutdownController.signal));

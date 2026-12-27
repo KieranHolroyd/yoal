@@ -1,6 +1,7 @@
 import {
 	AGENT_DATAPLANE_CAPABILITY,
 	ENDPOINTS_GATEWAY_CAPABILITY,
+	ENDPOINTS_GATEWAY_NETWORKS_CAPABILITY,
 	HA_EPOCH_CAPABILITY,
 	INGRESS_SET_CAPABILITY,
 	OBJECT_STORE_KINDS_CAPABILITY,
@@ -71,8 +72,12 @@ type Route = DesiredState['routes'][number];
 type Endpoint = DesiredState['serviceEndpoints'][number];
 type Provider = DesiredState['serviceProviders'][number];
 
-function stripWorkload(workload: Workload, gateway: boolean, release: boolean): Workload {
+function stripWorkload(workload: Workload, gateway: boolean, networks: boolean, release: boolean): Workload {
 	let next = workload;
+	if (!networks && next.gatewayHosts !== undefined) {
+		const { gatewayHosts: _gatewayHosts, ...rest } = next;
+		next = rest;
+	}
 	if (!gateway && next.addHosts !== undefined) {
 		const { addHosts: _addHosts, ...rest } = next;
 		next = rest;
@@ -95,6 +100,12 @@ function stripEndpoint(endpoint: Endpoint): Endpoint {
 		return endpoint;
 	const { role: _role, gatewayAddress: _gateway, trust: _trust, version: _version, ...rest } = endpoint;
 	return rest;
+}
+
+function stripGatewayNetwork<T extends { gatewayNetwork?: string }>(endpoint: T): T {
+	if (endpoint.gatewayNetwork === undefined) return endpoint;
+	const { gatewayNetwork: _network, ...rest } = endpoint;
+	return rest as T;
 }
 
 function stripProvider(provider: Provider): Provider {
@@ -140,6 +151,8 @@ export function featureFlagsForGate(config: Pick<CoreConfig, 'features'>): Capab
  * - without `ENDPOINTS_GATEWAY` and `endpoints-gateway`: `readEndpoints`, `nodeTrust`, `workloads[].addHosts`,
  *   `serviceEndpoints[].role|gatewayAddress|trust|version` (non-primary entries are dropped),
  *   `serviceProviders[].clientAuth|allowedClientNodeIds`;
+ * - without those and `endpoints-gateway-networks`: `gatewayNetworks`, `workloads[].gatewayHosts`,
+ *   `serviceEndpoints[].gatewayNetwork`, `readEndpoints[].gatewayNetwork`;
  * - without `RELEASE_PHASE` and `release-phase`: `releaseCommands`, `imagePrePulls`, `workloads[].readinessPath|drainSeconds|
  *   stopTimeoutSeconds`, `routes[].readinessPath`;
  * - without `INGRESS_SET` and `ingress-set`: `ingress` (listeners, TLS, platform route).
@@ -147,11 +160,12 @@ export function featureFlagsForGate(config: Pick<CoreConfig, 'features'>): Capab
  */
 export function gateDesiredState(state: DesiredState, capabilities: readonly string[], flags: CapabilityGateFlags): DesiredState {
 	const gateway = flags.ENDPOINTS_GATEWAY && capabilities.includes(ENDPOINTS_GATEWAY_CAPABILITY);
+	const networks = gateway && capabilities.includes(ENDPOINTS_GATEWAY_NETWORKS_CAPABILITY);
 	const release = flags.RELEASE_PHASE && capabilities.includes(RELEASE_PHASE_CAPABILITY);
 	const ingress = Boolean(flags.INGRESS_SET) && capabilities.includes(INGRESS_SET_CAPABILITY);
 	const control = Boolean(flags.CONTROL_STANDBY) && capabilities.includes(HA_EPOCH_CAPABILITY);
 	const dataplane = Boolean(flags.AGENT_DATAPLANE) && capabilities.includes(AGENT_DATAPLANE_CAPABILITY);
-	if (gateway && release && ingress && control && dataplane) return state;
+	if (gateway && networks && release && ingress && control && dataplane) return state;
 	let next: DesiredState = state;
 	const set = <K extends keyof DesiredState>(key: K, value: DesiredState[K]) => {
 		if (value !== next[key]) next = { ...next, [key]: value };
@@ -185,6 +199,14 @@ export function gateDesiredState(state: DesiredState, capabilities: readonly str
 		set('serviceEndpoints', mapIfChanged(primaries.length === next.serviceEndpoints.length ? next.serviceEndpoints : primaries, stripEndpoint));
 		set('serviceProviders', mapIfChanged(next.serviceProviders, stripProvider));
 	}
+	if (!networks) {
+		if (next.gatewayNetworks !== undefined) {
+			const { gatewayNetworks: _networks, ...rest } = next;
+			next = rest;
+		}
+		set('serviceEndpoints', mapIfChanged(next.serviceEndpoints, stripGatewayNetwork));
+		if (next.readEndpoints) set('readEndpoints', mapIfChanged(next.readEndpoints, stripGatewayNetwork));
+	}
 	if (!release) {
 		if (next.releaseCommands !== undefined || next.imagePrePulls !== undefined) {
 			const { releaseCommands: _commands, imagePrePulls: _pulls, ...rest } = next;
@@ -192,6 +214,6 @@ export function gateDesiredState(state: DesiredState, capabilities: readonly str
 		}
 		set('routes', mapIfChanged(next.routes, stripRoute));
 	}
-	set('workloads', mapIfChanged(next.workloads, (workload) => stripWorkload(workload, gateway, release)));
+	set('workloads', mapIfChanged(next.workloads, (workload) => stripWorkload(workload, gateway, networks, release)));
 	return next;
 }

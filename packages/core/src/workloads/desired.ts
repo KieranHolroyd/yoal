@@ -84,7 +84,7 @@ export function desiredForNode(ctx: CoreContext, nodeId: string): WorkloadDesire
 				.where(eq(releases.id, deployment.releaseId))
 				.get();
 			const worker = spec.ingress === 'none';
-			const addHosts = spec.runtime === 'container' ? ctx.databases.containerAddHosts(project.id, nodeId) : [];
+			const gatewayHosts = spec.runtime === 'container' ? ctx.databases.containerGatewayHosts(project.id, nodeId) : {};
 			return {
 				id: workload.id,
 				projectId: project.id,
@@ -132,7 +132,7 @@ export function desiredForNode(ctx: CoreContext, nodeId: string): WorkloadDesire
 				secrets: spec.secrets,
 				dataSizeMb: spec.data?.sizeMb ?? null,
 				...(volumes.length > 0 ? { volumes } : {}),
-				...(addHosts.length > 0 ? { addHosts } : {}),
+				...gatewayHosts,
 				...(worker ? { ingress: 'none' as const } : {}),
 				...(spec.runner ? { runner: { provider: 'github' as const } } : {}),
 				...(spec.function ? { function: spec.function } : {}),

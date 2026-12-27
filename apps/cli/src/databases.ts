@@ -344,12 +344,14 @@ export function databaseDetails(view: DatabaseView, options: { now?: number; tab
 	field('Size', sizeVsBudget(view));
 	field('Limits', `${view.memoryMb} MB memory, ${view.cpus} CPU${view.cpus === 1 ? '' : 's'}`);
 	field('Postgres', `database ${view.databaseName}, user ${view.username}`);
-	field('Apps reach', `${view.internalHost.process} (process), ${view.internalHost.container} (container)`);
+	field('Direct', `${view.internalHost.process} (process), ${view.internalHost.container} (container)`);
 	if (view.pooler?.enabled)
 		field(
 			'Pooled',
 			`${view.pooler.host.process} (process), ${view.pooler.host.container} (container)`,
 		);
+	// An app's own variables are the truth: through the endpoint gateway it gets a port per node (H24).
+	field('', 'Direct addresses on the database’s node. An app sent through the endpoint gateway gets another port in its variables.');
 	if (view.extensions?.length) field('Extensions', view.extensions.join(', '));
 	if (view.standbyRegion) field('Standby', `region ${view.standbyRegion} (async replica, never promoted automatically)`);
 	if (view.replicaCount) field('Replicas', replicaSummary(view.replicaCount, view.replication));

@@ -5,8 +5,10 @@
  *
  * The CLI ships without `@yoal/contracts` as a dependency, so the response shapes below mirror
  * `packages/contracts/src/log-record.ts`, kept to the fields the CLI prints. The query grammar is
- * the one exception: `commands/logs.ts` imports the real parser so a typo fails before any request.
+ * one exception: `commands/logs.ts` imports the real parser so a typo fails before any request. Which
+ * fields an error line shows is the other, so the terminal and the dashboard agree.
  */
+import { errorLogFields, logFieldText } from '../../../packages/contracts/src/log-fields.ts';
 import { UsageError } from './errors.ts';
 import { renderTable } from './output.ts';
 
@@ -309,7 +311,10 @@ export interface LineOptions {
 	marker?: string;
 }
 
-/** One record as a terminal line; continuation lines of a multi-line body are indented. */
+/**
+ * One record as a terminal line; continuation lines of a multi-line body are indented. An error's
+ * other fields follow on their own indented lines, a stack trace with its line breaks.
+ */
 export function formatRecordLine(record: LogRecordView, options: LineOptions): string {
 	const severity = SEVERITY_SHORT[record.severity] ?? record.severity.slice(0, 3).toUpperCase();
 	const head = [
@@ -317,12 +322,18 @@ export function formatRecordLine(record: LogRecordView, options: LineOptions): s
 		paint(severity, SEVERITY_SGR[record.severity] ?? '0', options.color),
 		...(options.scope ? [paint(scopeLabel(record), '35', options.color)] : []),
 	].join(' ');
-	const body = options.color && record.ansi ? record.body : stripAnsi(record.body);
+	const body = (options.color && record.ansi ? record.body : stripAnsi(record.body)).trimEnd();
 	const [first = '', ...rest] = body.replace(/\r\n?/g, '\n').split('\n');
 	const prefix = options.marker ?? '';
 	const lines = [`${prefix}${head}  ${first}`];
 	const pad = ' '.repeat(Math.min(prefix.length + 30, 40));
 	for (const line of rest) lines.push(`${pad}${line}`);
+	const fields = errorLogFields(record).map(({ key, value }) => ({ key: stripAnsi(key), value: stripAnsi(value).trimEnd() }));
+	const short = fields.filter((field) => !field.value.includes('\n'));
+	if (short.length > 0) lines.push(`${pad}${paint(short.map(logFieldText).join(' '), '2', options.color)}`);
+	for (const { key, value } of fields.filter((field) => field.value.includes('\n')))
+		for (const [index, line] of `${key}=${value}`.replace(/\r\n?/g, '\n').split('\n').entries())
+			lines.push(`${pad}${index > 0 ? '  ' : ''}${paint(line, '2', options.color)}`);
 	return lines.join('\n');
 }
 

@@ -189,6 +189,10 @@ export const heartbeatMethods = {
 				? { discoveredPrimaries: dataplaneStatus.discoveredPrimaries }
 				: {}),
 		};
+		// D522: absent until the first look, so an agent restart never moves a running app.
+		const gatewayNetworks = this.gatewayNetworks.report();
+		// A network that could not be served is tried again even when desired state stays the same.
+		if (this.gatewayNetworks.retryDue()) this.convergedVersion = null;
 		const body: Heartbeat = {
 			nodeId: this.config.nodeId,
 			agentVersion: this.config.agentVersion,
@@ -201,6 +205,7 @@ export const heartbeatMethods = {
 			certificateFingerprint: this.certificateDelivery.fingerprint(),
 			stats,
 			agentPlane,
+			...(gatewayNetworks ? { gatewayNetworks } : {}),
 			...(edge ? { edge } : {}),
 			...(this.latestIngressHealth ? { ingressHealth: this.latestIngressHealth } : {}),
 			// A control node reports its own lease view so `/api/v1/ha/status` can show standbys

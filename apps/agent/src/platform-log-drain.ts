@@ -19,6 +19,8 @@ const DISABLED_INTERVAL_MS = 60_000;
 const LINES_PER_READ = 200;
 const MAX_PAGES_PER_TICK = 5;
 const STATE_VERSION = 1;
+/** `nodeLogRecordSchema` refuses a longer attribute value, and the batch with it. */
+const RECORD_VALUE_MAX = 4_096;
 
 /** The helper's platform log verb (`GET /v1/platform-logs/<unit>`); `HelperClient` implements it. */
 export interface PlatformLogReader {
@@ -71,7 +73,7 @@ export function platformLogRecords(unit: PlatformLogUnit, entries: readonly Help
 			source: 'platform',
 			severityNumber: parsed.level ? severityNumberForLevel(parsed.level) : severityNumberForPriority(entry.priority),
 			body: parsed.message,
-			attributes: {},
+			attributes: Object.fromEntries(Object.entries(parsed.attributes ?? {}).filter(([, value]) => value.length <= RECORD_VALUE_MAX)),
 			resource: { 'service.name': unit },
 			channel: entry.priority <= 3 ? 'stderr' : 'stdout',
 		};
