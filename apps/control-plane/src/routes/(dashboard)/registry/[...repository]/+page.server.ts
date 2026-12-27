@@ -1,7 +1,8 @@
-import { error, fail } from '@sveltejs/kit';
+import { error, fail, redirect } from '@sveltejs/kit';
 import { hasPermission, parseRetentionRules, type RegistryTagView } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
 import { CoreError } from '@yoal/core';
+import { failStatus, toFormFailure } from '../../_lib/errors.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /** One registry repository: its tags, the deployments pinning it, deploy on push (docs/REGISTRY.md). */
@@ -127,6 +128,15 @@ export const actions: Actions = {
 		} catch (cause) {
 			return fail(400, { message: (cause as Error).message });
 		}
+	},
+
+	deleteRepository: async ({ locals, params }) => {
+		try {
+			await core.registry.deleteRepository(locals.principal!, params.repository);
+		} catch (cause) {
+			return fail(failStatus(cause), toFormFailure(cause));
+		}
+		redirect(303, '/registry');
 	},
 
 	untag: async ({ request, locals, params }) => {

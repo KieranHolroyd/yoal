@@ -99,7 +99,7 @@ yoal registry deploy my-api registry.example.com/my-org/my-api:1.0
 
 The first path segment is your organisation's slug: you can push only to your own organisation, and only with `image:push` (deployers and above). Viewers can pull.
 
-The **Registry** page in the sidebar lists your repositories with their size and last push. Open one to see its tags, which deployments run each digest, deploy a tag to a container project, set up deploy on push, scan a tag for vulnerabilities or delete a tag. Nodes pull with a login scoped to the one repository each container uses. Each repository keeps its newest tags (20 by default), plus every digest a deployment still runs.
+The **Registry** page in the sidebar lists your repositories with their size and last push. Open one to see its tags, which deployments run each digest, deploy a tag to a container project, set up deploy on push, scan a tag for vulnerabilities, delete a tag or delete the whole repository. Deleting a repository is permanent, takes the images past deployments would roll back to with it, and is refused while a project still uses it. Nodes pull with a login scoped to the one repository each container uses. Each repository keeps its newest tags (20 by default), plus every digest a deployment still runs.
 
 Nodes delete images that no container or unit needs any more, once an hour. `localhost/…` images loaded with `podman load` are never deleted automatically.
 

@@ -10,6 +10,7 @@
 	import TrashIcon from '@lucide/svelte/icons/trash';
 	import type { RegistryOidcTrustView, RegistryRepositoryView } from '@yoal/contracts';
 	import { askConfirm } from '#lib/confirm.svelte.js';
+	import { deleteRepositoryRequest } from './delete-repository.js';
 	import CopyButton from '#lib/components/yoal/CopyButton.svelte';
 	import DataTable, { type DataColumn } from '#lib/components/yoal/DataTable.svelte';
 	import FormDialog from '#lib/components/yoal/FormDialog.svelte';
@@ -449,6 +450,21 @@ steps:
 			size="icon-sm"
 			variant="ghost"
 		/>
+		{#if !data.denied && data.canDelete}
+			<RowMenu label="Actions for {row.name}">
+				<DropdownMenu.Item
+					variant="destructive"
+					onSelect={() =>
+						askConfirm({
+							...deleteRepositoryRequest(row.name),
+							action: '?/deleteRepository',
+							fields: { repository: row.name }
+						})}
+				>
+					<TrashIcon />Delete repository
+				</DropdownMenu.Item>
+			</RowMenu>
+		{/if}
 	</div>
 {/snippet}
 

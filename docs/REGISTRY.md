@@ -125,7 +125,8 @@ ownership, links, pins and a usage snapshot, the same split as storage buckets.
   follows OCI rules: lowercase, `[a-z0-9._-]` segments, `/` allowed (`cairn/web`, `cairn/worker`),
   at most 3 segments after the org.
 - **Created on first push** when the pusher holds `image:push` in that org. Deleting a repository
-  is a soft delete (trash, D-trash cascade) and purge removes its manifests.
+  (dashboard, `image:delete`) is permanent: every tag goes, deployment pins included, and the
+  registry's GC frees the layers. It is refused while a project's workload uses an image from it.
 - **Project link:** `yoal deploy --image` and the build path create `<org>/<project-slug>` linked to
   the project. The project's Runtime tab lists its linked repositories first.
 
@@ -238,7 +239,7 @@ insecure = true                  # plain HTTP on loopback only
 | CLI | `yoal registry login` (calls `podman`/`docker login` with a freshly minted push-scoped key, or prints the command); `yoal image ls [repo]`; `yoal image rm`; `yoal deploy --image <ref>` sets the workload image and deploys; `yoal image push <local-ref> [--deploy]` tags into the org namespace and pushes |
 | REST | `GET /registry` (host, usage); `GET/DELETE /registry/repositories[/:name]`; `GET /registry/repositories/:name/tags`; `DELETE …/tags/:tag`; `PATCH …` (project link, description); `GET/POST/DELETE /registry/credentials` |
 | MCP | Read-only `list_images` / `image_tags`. Deploying an image goes through the existing workload tools. No push or delete (D29/D53). |
-| Dashboard | **Registry** (sidebar, `/registry`; built): repositories with size, pushes and deploy on push, GitHub OIDC trusts, push snippet; `/registry/<org>/<name>`: tags with digest and the projects running them, pinning deployments, deploy a tag, deploy on push, CVE scan, delete tag. **Project → Runtime**: image picker from linked and org repos with tag dropdown and resolved digest. **Settings → Registry logins**: platform setup (host, node, mirrors, retention, signatures, CVE, S3) and the org's external registry credentials. |
+| Dashboard | **Registry** (sidebar, `/registry`; built): repositories with size, pushes and deploy on push, GitHub OIDC trusts, push snippet; `/registry/<org>/<name>`: tags with digest and the projects running them, pinning deployments, deploy a tag, deploy on push, CVE scan, delete tag, delete repository (also on the list). **Project → Runtime**: image picker from linked and org repos with tag dropdown and resolved digest. **Settings → Registry logins**: platform setup (host, node, mirrors, retention, signatures, CVE, S3) and the org's external registry credentials. |
 | Events | `registry.push` joins EVENTS.md sources. An optional **deploy on push** per project and tag (like the GitHub webhook path) triggers a deployment of the new digest. zot event sink if the spike confirms one, otherwise the control plane learns of pushes from the token flow plus a tag poll. |
 
 ---

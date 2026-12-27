@@ -1838,8 +1838,42 @@ export class RegistryService {
 				else if (response.status !== 404) throw new CoreError('upstream', `The registry answered ${response.status}.`, 502);
 			}
 		}
+		this.ctx.sqlite.run('DELETE FROM registry_pins WHERE repository = ?', [name]);
 		this.ctx.sqlite.run('DELETE FROM registry_repositories WHERE name = ?', [name]);
 		return deleted;
+	}
+
+	/** Slugs of the org's live projects whose workload runs an image from this repository, compose services included. */
+	private projectsRunning(orgId: string, name: string): string[] {
+		const reference = `${this.host()}/${name}`;
+		// `acme/web` must not match `acme/web-admin` or `acme/web/api`.
+		const pattern = new RegExp(`${reference.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9._/-])`);
+		const rows = this.ctx.sqlite
+			.query<{ slug: string; spec_json: string }, [string]>(
+				`SELECT p.slug, w.spec_json FROM workloads w JOIN projects p ON p.id = w.project_id
+				 WHERE p.deleted_at IS NULL AND w.org_id = ?`,
+			)
+			.all(orgId);
+		return [...new Set(rows.filter((row) => pattern.test(row.spec_json)).map((row) => row.slug))].sort();
+	}
+
+	/**
+	 * Delete a repository for good: every tag, the deployment pins with them, then its row. Refused
+	 * while a project runs an image from it, because a restart or a move could not pull it again. A
+	 * registry failure part-way keeps the row, so deleting again carries on. Returns the tags deleted.
+	 */
+	async deleteRepository(principal: Principal, name: string): Promise<number> {
+		const row = this.requireRepository(principal, name);
+		this.ctx.iam.require(principal, 'image:delete', { type: 'repository', id: row.id });
+		if (!this.enabled()) throw new ConflictError('The registry is off, so its images cannot be deleted.');
+		const running = this.projectsRunning(row.orgId, name);
+		if (running.length > 0)
+			throw new ConflictError(
+				`${name} is used by ${running.join(', ')}. Deploy another image there, or delete the project, then delete the repository.`,
+			);
+		const tags = await this.purgeRepositoryAsSystem(name);
+		this.ctx.audit.record({ principal, action: 'registry.delete', resource: 'registryRepository', resourceId: name, args: { tags }, result: 'ok' });
+		return tags;
 	}
 
 	/**

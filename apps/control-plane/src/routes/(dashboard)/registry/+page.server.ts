@@ -1,6 +1,7 @@
 import { fail } from '@sveltejs/kit';
 import { hasPermission } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
+import { failStatus, toFormFailure } from '../_lib/errors.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /** Registry: the platform registry's repositories, usage and CI logins (docs/REGISTRY.md). */
@@ -15,6 +16,7 @@ export const load: PageServerLoad = ({ locals }) => {
 		usage: core.registry.usage(principal),
 		trusts: registry.enabled ? core.registry.listOidcTrusts(principal) : [],
 		canEditTrusts: hasPermission(principal, 'image:credentials'),
+		canDelete: hasPermission(principal, 'image:delete'),
 		canAdminister: core.ctx.platformIam.canAdminister(principal)
 	};
 };
@@ -24,6 +26,16 @@ function string(data: FormData, name: string): string {
 }
 
 export const actions: Actions = {
+	deleteRepository: async ({ request, locals }) => {
+		const name = string(await request.formData(), 'repository');
+		try {
+			await core.registry.deleteRepository(locals.principal!, name);
+		} catch (cause) {
+			return fail(failStatus(cause), toFormFailure(cause));
+		}
+		return { success: `Deleted ${name}.` };
+	},
+
 	addTrust: async ({ request, locals }) => {
 		const principal = locals.principal!;
 		const data = await request.formData();

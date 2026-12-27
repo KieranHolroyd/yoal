@@ -25,6 +25,7 @@ const TAGS: Record<string, { digest: string; age: number }> = {
 	'old-but-deployed': { digest: digest(6), age: 300 },
 };
 const deletes: string[] = [];
+let failDeleteOf: string | null = null;
 const registryFetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
 	const url = String(input instanceof Request ? input.url : input);
 	const tags = /\/v2\/(.+)\/tags\/list$/.exec(url);
@@ -33,6 +34,7 @@ const registryFetch = (async (input: string | URL | Request, init: RequestInit =
 	if (manifest) {
 		const tag = decodeURIComponent(manifest[1]!);
 		if ((init.method ?? 'GET') === 'DELETE') {
+			if (tag === failDeleteOf) return new Response(null, { status: 500 });
 			deletes.push(tag);
 			return new Response(null, { status: 202 });
 		}
@@ -134,5 +136,59 @@ describe('registry retention', () => {
 	test('another org cannot read or change the repository', async () => {
 		expect(() => core.registry.setRepositoryRetention(outsider, 'acme/shop', { keepTags: 1 })).toThrow();
 		await expect(core.registry.retentionPreview(outsider, 'acme/shop')).rejects.toThrow();
+	});
+});
+
+describe('deleting a repository', () => {
+	const viewer = buildPrincipal({ kind: 'user', userId: 'user_2', orgId: 'org_a', role: 'viewer' });
+	const rows = (table: string, column: string) =>
+		opened.sqlite.query(`SELECT * FROM ${table} WHERE ${column} = 'acme/shop'`).all().length;
+	const useImage = (image: string) => {
+		opened.sqlite.run('DELETE FROM workloads');
+		opened.sqlite.run(
+			"INSERT INTO workloads (id, org_id, project_id, deployment_id, runtime, spec_json, memory_mb, created_at, updated_at) VALUES ('wl_1', 'org_a', ?, 'dep_1', 'container', ?, 256, ?, ?)",
+			[projectId, JSON.stringify({ image }), NOW, NOW],
+		);
+	};
+	let projectId = '';
+
+	beforeAll(async () => {
+		projectId = (
+			await core.projects.create(admin, {
+				name: 'web',
+				slug: 'web',
+				runtime: 'container',
+				placement: 'auto',
+				productionAccess: 'public',
+				previewAccess: 'platform',
+			})
+		).id;
+	});
+
+	test('needs image:delete in the same org', async () => {
+		await expect(core.registry.deleteRepository(outsider, 'acme/shop')).rejects.toThrow();
+		await expect(core.registry.deleteRepository(viewer, 'acme/shop')).rejects.toThrow(/image:delete/);
+		expect(deletes).toEqual([]);
+	});
+
+	test('is refused while a project uses an image from it', async () => {
+		useImage(`${core.registry.host()}/acme/shop:latest@${digest(1)}`);
+		await expect(core.registry.deleteRepository(admin, 'acme/shop')).rejects.toThrow(/used by web/);
+		expect(deletes).toEqual([]);
+		expect(rows('registry_repositories', 'name')).toBe(1);
+	});
+
+	test('a registry failure keeps the repository, and a retry removes tags, pins and row', async () => {
+		// A longer name is another repository.
+		useImage(`${core.registry.host()}/acme/shop-admin:latest`);
+		failDeleteOf = 'v1';
+		await expect(core.registry.deleteRepository(admin, 'acme/shop')).rejects.toThrow(/500/);
+		expect(rows('registry_repositories', 'name')).toBe(1);
+		failDeleteOf = null;
+		deletes.length = 0;
+		expect(await core.registry.deleteRepository(admin, 'acme/shop')).toBe(Object.keys(TAGS).length + 1);
+		expect(deletes).toContain('yoal-d-dep_1');
+		expect(rows('registry_repositories', 'name')).toBe(0);
+		expect(rows('registry_pins', 'repository')).toBe(0);
 	});
 });

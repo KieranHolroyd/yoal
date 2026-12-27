@@ -16,6 +16,7 @@
 	import { notify } from '#lib/actions.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { askConfirm } from '#lib/confirm.svelte.js';
+	import { deleteRepositoryRequest } from '../delete-repository.js';
 	import CopyButton from '#lib/components/yoal/CopyButton.svelte';
 	import DetailList from '#lib/components/yoal/DetailList.svelte';
 	import FormDialog from '#lib/components/yoal/FormDialog.svelte';
@@ -191,6 +192,15 @@
 			<Button onclick={() => openDeploy(repo.lastTag ?? data.tags[0]!.tag)}
 				><RocketIcon />Deploy</Button
 			>
+		{/if}
+		{#if data.canDeleteTags}
+			<Button
+				variant="destructive"
+				onclick={() =>
+					askConfirm({ ...deleteRepositoryRequest(repo.name), action: '?/deleteRepository' })}
+			>
+				<TrashIcon />Delete
+			</Button>
 		{/if}
 	</PageHeader>
 
