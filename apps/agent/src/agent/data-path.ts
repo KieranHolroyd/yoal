@@ -65,6 +65,7 @@ export const dataPathMethods = {
 				readEndpoints: state.readEndpoints ?? [],
 				serviceProviders: state.serviceProviders,
 				gatewayAllowed: this.endpointGuardReady,
+				gateways: this.gatewayNetworks.addresses(),
 				trust: trustMaterial
 					? {
 							keyPem: trustMaterial.keyPem,
@@ -95,6 +96,7 @@ export const dataPathMethods = {
 					...(state.readEndpoints ? { readEndpoints: state.readEndpoints } : {}),
 					trust: trustMaterial,
 					gatewayAllowed: this.endpointGuardReady,
+					gateways: this.gatewayNetworks.addresses(),
 				});
 				this.publicDb.converge(listeners, {
 					firewallReady,

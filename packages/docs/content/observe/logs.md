@@ -26,7 +26,7 @@ Reading logs needs the `logs:read` permission. Every built-in role has it, and i
 | AI gateway | `ai:gateway` | Every failed request to a shared model or a provider, or refused before it reached a model, with the error code and message but never the prompt. Successful requests and request bodies only when an AI policy turns on `metadata` or `full` logging. |
 | Yoal's own services | `platform` scopes | The agent, helper, control plane, Caddy, mail, ClickHouse, registry, builder, Litestream and AI gateway on each node. Platform admins only, and every read is audited. |
 
-Each record has a time, a scope (the project or service it belongs to), a stream inside the scope (a deployment, build, job run, pipeline step, pod or unit), a source, a severity (`trace`, `debug`, `info`, `warn`, `error` or `fatal`), the message, and any attributes parsed from it. A line that is a JSON object, or `key=value` pairs, has its fields turned into attributes you can filter and group by, and its `msg`, `message`, `event` or `error` field becomes the message.
+Each record has a time, a scope (the project or service it belongs to), a stream inside the scope (a deployment, build, job run, pipeline step, pod or unit), a source, a severity (`trace`, `debug`, `info`, `warn`, `error` or `fatal`), the message, and any attributes parsed from it. A line that is a JSON object, or `key=value` pairs, has its fields turned into attributes you can filter and group by, and its `msg`, `message`, `event` or `error` field becomes the message. On error lines the Explorer and `yoal logs` show those fields next to the message; `yoal logs --json` has them on every line, under `attributes`. Values that look like credentials are masked before they are stored. This needs a node agent of the same release; an older one sends only the message.
 
 Before a line is stored, Yoal masks secrets it recognises: your organisation's secret values, tokens and keys with well-known shapes, passwords in URLs and `Authorization` or `Cookie` headers. A match is replaced with `[REDACTED:<kind>]`. This is a safety net, not a guarantee, so keep secrets out of your logs.
 
@@ -39,7 +39,7 @@ The Explorer works on every install. With the optional telemetry store (ClickHou
 | Text search, built-in fields, levels, wildcards | Yes | Yes |
 | Histogram, live tail, context, saved queries, export | Yes | Yes |
 | `\| stats count() by bin(…)`, `\| sort`, `\| limit` | Yes | Yes |
-| Attribute filters such as `@http.status:>=500` | Only on edge, OpenTelemetry and pipeline lines | Yes |
+| Attribute filters such as `@http.status:>=500` | On every line except Kubernetes pod output | Yes |
 | Regular expressions, other `\| stats`, `\| patterns`, `\| dedup`, `\| fields` | No | Yes |
 | Facets on attributes, Patterns, Compare, Why? | No | Yes |
 | How far back | The recent log store (7 days by default) | 14 days by default, and an archive if one is turned on |

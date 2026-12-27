@@ -22,6 +22,8 @@ import { CONTROL_ROLLBACK_CAPABILITY, controlRollbackResultSchema, controlRollba
 import { wireguardPublicKeySchema, wireguardStateSchema, wireguardStatusSchema } from './overlay.ts';
 import {
 	ENDPOINTS_GATEWAY_CAPABILITY,
+	GATEWAY_NETWORKS_MAX,
+	gatewayNetworkSchema,
 	nodeIdentityCertificateSchema,
 	readEndpointSchema,
 	serviceEndpointSchema,
@@ -398,6 +400,12 @@ export const desiredStateSchema = z.object({
 	 */
 	readEndpoints: z.array(readEndpointSchema).max(1_000).optional(),
 	/**
+	 * Container networks whose gateway the endpoint forwarder must serve here (D522): one per
+	 * organisation with a container on this node. Only for an agent that declares
+	 * `endpoints-gateway-networks`, which reports back the ones it can serve.
+	 */
+	gatewayNetworks: z.array(gatewayNetworkSchema).max(GATEWAY_NETWORKS_MAX).optional(),
+	/**
 	 * The install CA bundle, this node's signed leaf and the revoked serials (HA-PLAN H24 "Trust").
 	 * Public material only. Only for an agent that declares `endpoints-gateway`.
 	 */
@@ -599,6 +607,9 @@ export const RUN_LEASES_CAPABILITY = 'run-leases';
  * - `endpoints-gateway` (lane A): `serviceEndpoints[].role|gatewayAddress|trust|version`,
  *   `serviceProviders[].clientAuth|allowedClientNodeIds`, `readEndpoints`, `nodeTrust`,
  *   `workloads[].addHosts`, and sends `nodeCsr`.
+ * - `endpoints-gateway-networks` (D522, on top of the one above): `gatewayNetworks`,
+ *   `serviceEndpoints[].gatewayNetwork`, `readEndpoints[].gatewayNetwork`, `workloads[].gatewayHosts`,
+ *   and sends `gatewayNetworks`.
  * - `release-phase` (lane D): `releaseCommands`, `imagePrePulls`, `workloads[].readinessPath|drainSeconds|
  *   stopTimeoutSeconds`, `routes[].readinessPath`, and sends `releaseCommandResults` and `upstreamCounters`.
  * - `object-store-kinds` (lane E): parses PITR activations with `databasePitrAnyActivationSchema`
@@ -861,6 +872,12 @@ export const heartbeatSchema = z.object({
 	databaseSwitchoverResults: z.array(databaseSwitchoverResultSchema).max(20).optional(),
 	/** Agent plane isolation & autonomous discovery status (docs/HA-PLANES.md H30, H31). */
 	agentPlane: agentPlaneReportSchema.optional(),
+	/**
+	 * The requested `gatewayNetworks` this node can serve endpoints on (D522): the network exists, its
+	 * gateway is this node's own bridge address and the endpoint guard is in place. Absent means
+	 * nothing changed (the agent has not looked yet), never "none".
+	 */
+	gatewayNetworks: z.array(gatewayNetworkSchema).max(GATEWAY_NETWORKS_MAX).optional(),
 	/**
 	 * The node's edge (D442): Caddy's verdict on the current config, the last reload, whether Caddy
 	 * runs in the agent's group, and the certificates it serves with their issuer. Optional: an older

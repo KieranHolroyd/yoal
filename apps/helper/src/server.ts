@@ -6,6 +6,7 @@ import {
 	type PublicDbPortRule,
 	type PublicDbTlsResult,
 } from './public-db.ts';
+import { parseEndpointNetworks, type EndpointNetworksApi } from './endpoint-networks.ts';
 import type { ImagePruneResult } from './images.ts';
 import { MirrorValidationError, parseMirrorRequest, type MirrorRequest } from './registry-mirror.ts';
 import { createReadStream, promises as fs } from 'node:fs';
@@ -237,6 +238,8 @@ export interface HandlerOptions {
 	keepalived?: KeepalivedApi;
 	/** The endpoint guard nftables table (HA-PLAN H24); absent = 404. */
 	endpointGuard?: { apply(): Promise<{ table: string }> };
+	/** Gateways of managed container networks for the endpoint forwarder (D522); absent = 404. */
+	endpointNetworks?: EndpointNetworksApi;
 	/** Public database access verbs (D241): the `inet yoal-public-db` table and the `*.db` TLS copy; absent = 404. */
 	publicDb?: {
 		firewall(rules: PublicDbPortRule[]): Promise<PublicDbFirewallResult>;
@@ -363,6 +366,15 @@ export function createHandler(
 				if (method !== 'POST') return methodNotAllowed('POST');
 				assertNoVerbInput({ search: url.search, body: await readText(request, maxBodyBytes) });
 				return json({ ok: true, ...(await options.endpointGuard.apply()) });
+			}
+
+			// --- endpoint networks (D522): managed network names in, their gateway addresses out ---
+			if (path === '/v1/endpoints/networks') {
+				if (!options.endpointNetworks) return json({ error: 'endpoint networks are not available on this helper' }, 404);
+				if (method !== 'POST') return methodNotAllowed('POST');
+				if (url.search) throw new ValidationError('endpoint networks takes no query parameters');
+				const names = parseEndpointNetworks(await readJson(request, maxBodyBytes));
+				return json({ ok: true, networks: await options.endpointNetworks.resolve(names) });
 			}
 
 			// --- public database access (D241): one fixed table and the `*.db` certificate copy ---
@@ -1259,7 +1271,7 @@ export interface RunningHelper {
 export async function startHelperServer(
 	config: HelperConfig,
 	runtime: HelperRuntime,
-	extras: Pick<HandlerOptions, 'nodeUpdate' | 'controlRollback' | 'wireguard' | 'keepalived' | 'endpointGuard' | 'publicDb' | 'shares' | 'disks' | 'containers' | 'appVolumes' | 'jobs' | 'pipelineJobs' | 'volumeProfiler' | 'pools' | 'agentEnv' | 'extraRoutes'> = {},
+	extras: Pick<HandlerOptions, 'nodeUpdate' | 'controlRollback' | 'wireguard' | 'keepalived' | 'endpointGuard' | 'endpointNetworks' | 'publicDb' | 'shares' | 'disks' | 'containers' | 'appVolumes' | 'jobs' | 'pipelineJobs' | 'volumeProfiler' | 'pools' | 'agentEnv' | 'extraRoutes'> = {},
 ): Promise<RunningHelper> {
 	const directory = dirname(config.socketPath);
 	const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;

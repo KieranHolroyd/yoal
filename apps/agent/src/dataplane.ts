@@ -62,6 +62,8 @@ export interface DataplaneState {
 	readEndpoints: ReadEndpoint[];
 	serviceProviders: ServiceProvider[];
 	gatewayAllowed: boolean;
+	/** Verified container network gateways (D522); absent in a snapshot from an older agent. */
+	gateways?: string[];
 	trust: {
 		keyPem: string;
 		certPem: string;
@@ -228,6 +230,7 @@ export class DataplaneRuntime {
 			readEndpoints: next.readEndpoints,
 			trust,
 			gatewayAllowed: next.gatewayAllowed,
+			gateways: next.gateways,
 		});
 		await this.replicaLinks!.converge(next.databaseReplicaLinks, { trust });
 		this.publicDb.converge(next.publicDatabases.listeners, {
@@ -354,6 +357,7 @@ export class DataplaneRuntime {
 					readEndpoints: state.readEndpoints,
 					trust,
 					gatewayAllowed: state.gatewayAllowed,
+					gateways: state.gateways,
 				});
 			}
 		} catch (error) {

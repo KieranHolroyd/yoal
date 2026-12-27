@@ -101,7 +101,7 @@ export const SQLITE_LOG_SOURCES: readonly SqliteLogSource[] = [
        ELSE NULL END AS stream,
   CASE WHEN t.job_run_id IS NOT NULL THEN 'job' ELSE t.source END AS source,
   t.stream AS channel, ${LEVEL_TO_SEVERITY} AS severity_number, t.message AS body,
-  NULL AS attributes, NULL AS resource, NULL AS trace_id, NULL AS span_id, NULL AS request_id,
+  t.attributes AS attributes, NULL AS resource, NULL AS trace_id, NULL AS span_id, NULL AS request_id,
   t.project_id AS project_id, t.deployment_id AS deployment_id, t.build_id AS build_id,
   t.job_run_id AS job_run_id, t.node_id AS node_id
 FROM log_events t`,
@@ -115,7 +115,7 @@ FROM log_events t`,
 		select: `SELECT 'sle' AS tag, t.seq AS seq, t.ts AS ts, NULL AS observed_ts, t.org_id AS org_id,
   t.kind AS scope_kind, t.service_id AS scope_id, NULL AS stream, t.source AS source,
   t.stream AS channel, ${LEVEL_TO_SEVERITY} AS severity_number, t.message AS body,
-  NULL AS attributes, NULL AS resource, NULL AS trace_id, NULL AS span_id, NULL AS request_id,
+  t.attributes AS attributes, NULL AS resource, NULL AS trace_id, NULL AS span_id, NULL AS request_id,
   NULL AS project_id, NULL AS deployment_id, NULL AS build_id, NULL AS job_run_id, t.node_id AS node_id
 FROM service_log_events t`,
 	},
@@ -128,7 +128,7 @@ FROM service_log_events t`,
 		select: `SELECT 'ble' AS tag, t.seq AS seq, t.ts AS ts, NULL AS observed_ts, t.org_id AS org_id,
   'broker' AS scope_kind, t.broker_id AS scope_id, NULL AS stream, t.source AS source,
   t.stream AS channel, ${LEVEL_TO_SEVERITY} AS severity_number, t.message AS body,
-  NULL AS attributes, NULL AS resource, NULL AS trace_id, NULL AS span_id, NULL AS request_id,
+  t.attributes AS attributes, NULL AS resource, NULL AS trace_id, NULL AS span_id, NULL AS request_id,
   NULL AS project_id, NULL AS deployment_id, NULL AS build_id, NULL AS job_run_id, t.node_id AS node_id
 FROM broker_log_events t`,
 	},
@@ -142,7 +142,7 @@ FROM broker_log_events t`,
   'k8s' AS scope_kind, t.cluster_id AS scope_id,
   CASE WHEN t.machine_id IS NOT NULL THEN 'machine:' || t.machine_id ELSE NULL END AS stream,
   t.source AS source, t.stream AS channel, ${LEVEL_TO_SEVERITY} AS severity_number, t.message AS body,
-  NULL AS attributes, NULL AS resource, NULL AS trace_id, NULL AS span_id, NULL AS request_id,
+  t.attributes AS attributes, NULL AS resource, NULL AS trace_id, NULL AS span_id, NULL AS request_id,
   NULL AS project_id, NULL AS deployment_id, NULL AS build_id, NULL AS job_run_id, t.node_id AS node_id
 FROM k8s_log_events t`,
 	},
@@ -237,8 +237,10 @@ export function unifiedRowToLogRecord(row: UnifiedLogRow): LogRecord {
 		body = body.slice(replicaMatch[0].length);
 	}
 	let severityNumber = Number(row.severity_number) || SEVERITY_NUMBER.info;
+	let attributes = parseJsonObject(row.attributes);
 	if (row.source !== 'system' && row.tag !== 'lr') {
 		const parsed = parseLogLine(body);
+		if (parsed.attributes) attributes = { ...parsed.attributes, ...attributes };
 		if (parsed.format !== 'raw') {
 			if (parsed.message) body = parsed.message;
 			if (parsed.level && severityNumber === SEVERITY_NUMBER.info)
@@ -264,7 +266,7 @@ export function unifiedRowToLogRecord(row: UnifiedLogRow): LogRecord {
 		severityNumber,
 		severity: severityForNumber(severityNumber),
 		body,
-		attributes: parseJsonObject(row.attributes),
+		attributes,
 		resource,
 		traceId: row.trace_id,
 		spanId: row.span_id,

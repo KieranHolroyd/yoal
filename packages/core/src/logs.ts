@@ -3,6 +3,7 @@ import { brokerLogEvents, brokers, builds, databases, k8sMachines, logEvents, pr
 import {
 	isAiServerId,
 	levelForBuildLine,
+	LOG_FIELDS_MAX,
 	parseLogLine,
 	severityNumberForLevel,
 	parseWorkloadReplicaId,
@@ -11,6 +12,7 @@ import {
 	type LogLevel,
 	type LogQuery,
 	type LogQueryResult,
+	type ParsedLogLine,
 	type Principal,
 	type ServiceLogEvent,
 	type ServiceLogKind,
@@ -53,6 +55,25 @@ interface LogEventLike {
 	buildId?: string | null;
 	jobRunId?: string | null;
 	nodeId?: string | null;
+	/** Fields of a structured line as JSON text, or null. */
+	attributes?: string | null;
+}
+
+/**
+ * The fields to store with a line: those the agent sent, else the ones this parse finds (raw build
+ * output, or a line an older agent did not take apart). Redaction happens in the ingest guard.
+ */
+function lineFields(parsed: ParsedLogLine, sent?: Record<string, string>): Record<string, string> {
+	return Object.fromEntries(
+		Object.entries({ ...parsed.attributes, ...sent })
+			.slice(0, LOG_FIELDS_MAX)
+			.map(([key, value]) => [sanitize(key), sanitize(value)]),
+	);
+}
+
+function storedFields(parsed: ParsedLogLine, sent?: Record<string, string>): string | null {
+	const fields = lineFields(parsed, sent);
+	return Object.keys(fields).length > 0 ? JSON.stringify(fields) : null;
 }
 
 /** `log_events` rows as the ingest guard sees them (stream and source as the adapter derives). */
@@ -199,6 +220,7 @@ export class LogService {
 				stream: chunk.stream,
 				level: parsed.level ?? levelForBuildLine(line, chunk.stream),
 				message: sanitize(parsed.message),
+				attributes: storedFields(parsed),
 				ts: capLogTs(parsed.ts ?? now, now),
 			};
 		});
@@ -272,6 +294,7 @@ export class LogService {
 				message: replica > 0
 					? `[r${replica}] ${sanitize(parsed.message)}`
 					: sanitize(parsed.message),
+				attributes: storedFields(parsed, line.attributes),
 				ts: capLogTs(Number.isFinite(line.ts) ? Math.max(0, Number(line.ts)) : parsed.ts ?? now, now),
 			};
 		});
@@ -294,7 +317,7 @@ export class LogService {
 					severityNumber: severityNumberForLevel(parsed.level ?? line.level),
 					body: parsed.message,
 					channel: line.stream,
-					attributes: {},
+					attributes: lineFields(parsed, line.attributes),
 					resource: {},
 				};
 			}),
@@ -332,6 +355,7 @@ export class LogService {
 				stream: line.stream,
 				level: parsed.level ?? line.level,
 				message: sanitize(parsed.message),
+				attributes: storedFields(parsed, line.attributes),
 				ts: capLogTs(Number.isFinite(line.ts) ? Math.max(0, Number(line.ts)) : parsed.ts ?? now, now),
 			};
 		});
@@ -376,6 +400,7 @@ export class LogService {
 					stream: line.stream,
 					level: parsed.level ?? line.level,
 					message: sanitize(parsed.message),
+					attributes: storedFields(parsed, line.attributes),
 					ts: capLogTs(Number.isFinite(line.ts) ? Math.max(0, Number(line.ts)) : parsed.ts ?? this.ctx.now(), this.ctx.now()),
 				};
 			};
@@ -423,6 +448,7 @@ export class LogService {
 				stream: line.stream,
 				level: parsed.level ?? line.level,
 				message: sanitize(parsed.message),
+				attributes: storedFields(parsed, line.attributes),
 				ts: capLogTs(Number.isFinite(line.ts) ? Math.max(0, Number(line.ts)) : parsed.ts ?? now, now),
 			};
 		});

@@ -5,6 +5,7 @@ import {
 	DB_MEMBER_CAPABILITY,
 	DB_MEMBER_SELF_FENCING_CAPABILITY,
 	ENDPOINTS_GATEWAY_CAPABILITY,
+	ENDPOINTS_GATEWAY_NETWORKS_CAPABILITY,
 	FEATURE_FLAG_NAMES,
 	HA_CHECK_PLANE,
 	HA_EPOCH_CAPABILITY,
@@ -686,6 +687,10 @@ export class HaDoctorService {
 		const store = this.ctx.objectStore.kind;
 		const needs = [
 			...FLAG_CAPABILITIES.filter((entry) => planFlags.includes(entry.flag)),
+			// Containers on an organisation's own network keep the direct route without it (D522).
+			...(planFlags.includes('ENDPOINTS_GATEWAY') && featureEnabled(this.ctx.config, 'ORG_NETWORKS')
+				? [{ flag: null, capability: ENDPOINTS_GATEWAY_NETWORKS_CAPABILITY, roles: ['compute'] as NodeRole[] }]
+				: []),
 			// An Azure or GCS platform store reaches the data nodes through PITR and Litestream (W3).
 			...(store === 'azure' || store === 'gcs' ? [{ flag: null, capability: OBJECT_STORE_KINDS_CAPABILITY, roles: ['data'] as NodeRole[] }] : []),
 		];

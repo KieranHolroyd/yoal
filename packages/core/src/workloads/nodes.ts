@@ -6,6 +6,7 @@ import { eq } from 'drizzle-orm';
 import { nodes } from '@yoal/db';
 import {
 	ENDPOINTS_GATEWAY_CAPABILITY,
+	ENDPOINTS_GATEWAY_NETWORKS_CAPABILITY,
 	functionIsPython,
 	FUNCTIONS_PYTHON_CAPABILITY,
 	PROCESS_NODE_CAPABILITY,
@@ -94,6 +95,21 @@ export function assertNodeEngineTarget(ctx: CoreContext, nodeId: string): void {
 	);
 }
 
+/**
+ * Whether containers on this node can use the endpoint gateway (D522). With `ORG_NETWORKS` each
+ * container is on its organisation's network, whose gateway only an agent with
+ * `endpoints-gateway-networks` serves; an older one listens on one fixed address they cannot reach.
+ */
+export function containerGatewayAt(ctx: CoreContext, nodeId: string): boolean {
+	return (
+		nodeHasCapability(ctx, nodeId, ENDPOINTS_GATEWAY_CAPABILITY) &&
+		(!featureEnabled(ctx.config, 'ORG_NETWORKS') || nodeHasCapability(ctx, nodeId, ENDPOINTS_GATEWAY_NETWORKS_CAPABILITY))
+	);
+}
+
+/** The refusal for a container that would need the gateway to reach a database on another node. */
+export const CONTAINER_GATEWAY_REFUSAL = 'its agent cannot serve the endpoint gateway to containers; update it first';
+
 /** Why this node cannot run the workload, or null when it can (`canHost`). */
 export function hostBlocker(ctx: CoreContext, nodeId: string, spec: WorkloadSpec, projectId?: string, nodeName?: string): string | null {
 	// A node where another app holds this one's port can never take it (D225).
@@ -105,6 +121,9 @@ export function hostBlocker(ctx: CoreContext, nodeId: string, spec: WorkloadSpec
 	// declare the capability cannot host one, wherever the move was planned (H24, mixed versions).
 	if (spec.runtime === 'container' && featureEnabled(ctx.config, 'ENDPOINTS_GATEWAY')) {
 		if (!nodeHasCapability(ctx, nodeId, ENDPOINTS_GATEWAY_CAPABILITY)) return 'its agent has no endpoint gateway';
+		// Next to its databases a container keeps the direct route; anywhere else it needs the gateway.
+		if (projectId && !containerGatewayAt(ctx, nodeId) && ctx.databases.attachedElsewhere(projectId, nodeId))
+			return CONTAINER_GATEWAY_REFUSAL;
 	}
 	try {
 		if (spec.runtime === 'function') assertFunctionTarget(ctx, nodeId, Boolean(spec.function && functionIsPython(spec.function)));

@@ -5,8 +5,9 @@ import { spawnRunner, SystemdDriver } from './systemd.ts';
 import { JournalTail } from './journal-tail.ts';
 import { NodeUpdater } from './node-update.ts';
 import { ControlRollbacker } from './control-rollback.ts';
-import { WireguardManager } from './wireguard.ts';
+import { defaultRunner, WireguardManager } from './wireguard.ts';
 import { NetworkManager } from './network.ts';
+import { EndpointNetworks } from './endpoint-networks.ts';
 import { localAccount, ShareMounter } from './shares.ts';
 import { DiskMounter } from './disks.ts';
 import { DEFAULT_POOL_PATHS, PoolInstaller, PoolManager, spawnPoolRunner } from './pools.ts';
@@ -146,6 +147,15 @@ export async function runHelper(options: RunHelperOptions = {}): Promise<void> {
 		}),
 		wireguard,
 		endpointGuard: { apply: () => firewall.applyEndpointGuard() },
+		// The gateway of each organisation's container network, for the endpoint forwarder (D522).
+		endpointNetworks: new EndpointNetworks({
+			podmanPath: config.podmanPath,
+			ipPath: Bun.which('ip') ?? '/usr/sbin/ip',
+			runner: defaultRunner,
+			ensure: (names) => driver.ensureNetworks(names),
+			allowInput: async (subnet, gateway) => void (await firewall.allowEndpointInput(subnet, gateway)),
+			log: (level, message) => log(level, `endpoint networks: ${message}`),
+		}),
 		// Public database access (D241): the per-port allowlist table and the `*.db` certificate copy.
 		publicDb: {
 			firewall: (rules) => publicDb.applyFirewall(rules),

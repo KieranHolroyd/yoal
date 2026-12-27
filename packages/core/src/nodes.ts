@@ -60,6 +60,7 @@ import {
 	AGENT_DATAPLANE_CAPABILITY,
 	DB_CONSUMER_DISCOVERY_CAPABILITY,
 	ENDPOINTS_GATEWAY_CAPABILITY,
+	ENDPOINTS_GATEWAY_NETWORKS_CAPABILITY,
 	MEMBER_RPC_DEFAULT_PORT,
 	selectIdentityNode,
 	KUBERNETES_CAPABILITY,
@@ -781,6 +782,14 @@ export class NodeService {
 			// re-key the operator must do by re-adopting, not something a heartbeat may change.
 			const adoptedKey =
 				node.networkMode !== 'external' && !node.wgPublicKey && input.wireguardPublicKey ? input.wireguardPublicKey : null;
+			// The container networks this node serves endpoints on (D522). Absent means "not looked yet",
+			// except from an agent that no longer declares the capability: it serves none.
+			const servesNetworks = (input.capabilities ?? []).includes(ENDPOINTS_GATEWAY_NETWORKS_CAPABILITY);
+			const gatewayNetworks = !servesNetworks
+				? null
+				: input.gatewayNetworks
+					? JSON.stringify([...new Set(input.gatewayNetworks)].sort())
+					: node.gatewayNetworksJson;
 			const settled = this.settleUpdate(node, input.agentVersion, input.nodeUpdateResult);
 			this.ctx.platformRollbacks?.report(node.id, input.controlRollbackResult);
 			this.ctx.db
@@ -804,6 +813,7 @@ export class NodeService {
 					statsJson: input.stats ? JSON.stringify(input.stats) : node.statsJson,
 					storageStatusJson: input.storage ? JSON.stringify(input.storage) : node.storageStatusJson,
 					agentPlaneJson: input.agentPlane ? JSON.stringify(input.agentPlane) : node.agentPlaneJson,
+					gatewayNetworksJson: gatewayNetworks,
 					// The edge report (D442) replaces the last one; an older agent sends none and keeps NULL.
 					...(input.edge ? { edgeStatusJson: JSON.stringify(input.edge), edgeStatusAt: now } : {}),
 					updatedAt: now,
@@ -818,6 +828,8 @@ export class NodeService {
 			if (input.control) this.ctx.controlPlane.report({ ...input.control, nodeId: node.id });
 			// Every peer's desired state now carries this node's key.
 			if (adoptedKey) this.bump();
+			// Container apps here move to the gateway, or back to the direct route.
+			if (gatewayNetworks !== node.gatewayNetworksJson) this.bump();
 			// Mesh mode (§4.7): a fresh `wg show` may prove or break a direct pair.
 			if (input.wireguard) this.ctx.overlayMesh?.evaluate(now);
 			if (input.workloads?.length) {
@@ -1900,6 +1912,7 @@ export class NodeService {
 				: {}),
 			serviceEndpoints: endpoints.serviceEndpointsForNode(node.id),
 			readEndpoints: endpoints.readEndpointsForNode(node.id),
+			...endpoints.gatewayNetworksForNode(node.id, workloadRows),
 			nodeTrust: endpoints.nodeTrustForNode(node.id),
 			serviceProviders: endpoints.serviceProvidersForNode(node.id),
 			// Release phase (H25), only to an agent that declares it: the commands it must run once

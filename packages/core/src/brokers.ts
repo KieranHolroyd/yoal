@@ -989,7 +989,7 @@ export class BrokerService {
 	appendRuntimeLogs(
 		nodeId: string,
 		brokerId: string,
-		rows: Array<{ stream: 'stdout' | 'stderr' | 'system'; level: 'debug' | 'info' | 'warn' | 'error'; message: string; ts: number }>,
+		rows: Array<{ stream: 'stdout' | 'stderr' | 'system'; level: 'debug' | 'info' | 'warn' | 'error'; message: string; attributes?: string | null; ts: number }>,
 	): number {
 		const row = this.rowById(brokerId);
 		if (!row) return 0;

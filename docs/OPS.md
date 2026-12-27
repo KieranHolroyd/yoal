@@ -952,8 +952,8 @@ should be allowed to drain first.
 
 With `YOAL_FEATURE_ENDPOINTS_GATEWAY=1` (and `SERVICE_ENDPOINTS`, on by default), an app reaches each
 attached database through a stable loopback endpoint on its own node: `127.0.0.1:<port>` for a
-process app, `db-<id>:<port>` for a container (the node's forwarder also listens on the container
-gateway). Primary and pooled ports come from `endpoints.portMin`–`portMax` (21000–21999), read
+process app, `db-<id>:<port>` for a container (the node's forwarder also listens on the gateway of the
+organisation's container network). Primary and pooled ports come from `endpoints.portMin`–`portMax` (21000–21999), read
 ports from 23000–23999. A promotion re-points the endpoint and changes no app's environment.
 
 **Which apps use the endpoints.** Only an app whose own deploy, attach or migration ran with the
@@ -963,6 +963,23 @@ neighbour deploying, or a replica being added, removed or promoted never moves a
 restarts it. Such an app has its read endpoint (`<P>_READ_URL`, pointing at the primary until a
 replica serves reads) from that deploy on, so replicas coming and going change nothing in its
 environment. `<P>_READ_POOL_URL` is not offered: replicas have no pooler.
+
+**Containers on organisation networks (D522).** With `ORG_NETWORKS` on, each organisation has its own
+Podman network whose subnet Podman picks, so the control plane never sends an address. It names the
+networks; the node looks up their gateways, listens there, and says in its heartbeat which networks it
+serves (`nodes.gateway_networks_json`). Until a network is on that list, a container next to its
+database keeps the direct route (`db-<id>:5432`), and a container on another node is not started
+without its gateway. When the report arrives the app restarts once with its new port; when a node says
+it no longer serves the network, the app goes back the same way. A node that is silent, or whose helper
+does not answer, changes nothing. An endpoint listens only on its own organisation's gateway, and the
+endpoint guard (`nft list table inet yoal-endpoints`) drops these ports from every other bridge.
+
+This needs an agent with `endpoints-gateway-networks`, helper included. Order does not matter: with an
+older agent, containers use the direct route. With HA on, `yoal doctor` names compute nodes without it; an
+app's own variables always show which route it has. If ufw is
+active, the helper adds an allow rule per network for the endpoint ports; another firewall with a
+default-drop input chain needs one by hand (container subnet to its gateway, TCP 21000–21999 and
+23000–23999).
 
 **Moving every app at once.**
 
@@ -994,7 +1011,9 @@ gateway: update that agent (§4.1.2) and run it again. Each move is audited as
    - `endpoint` or `gateway`: the port is a listener the agent owns on that node. Continue below.
 2. On the node, `ss -ltnp | grep <port>` must show `yoal-agent` on `127.0.0.1` (and, for a
    container, on the gateway address). If it is missing, `journalctl -u yoal-agent | grep -i endpoint`
-   shows a bind failure (another process holds the port) or a forwarder error.
+   shows a bind failure (another process holds the port) or a forwarder error. `EADDRNOTAVAIL` on a
+   gateway address is normal while no container of that organisation runs: Podman removes the bridge
+   with its last container, and the listener retries twice a second.
 3. `nc -zv 127.0.0.1 <port>` from the node. A connection that opens and closes at once means the
    upstream refused it: on the database's node, `ss -ltnp` must show the provider listener on the
    overlay address, and `wg show` a recent handshake with the consumer node.

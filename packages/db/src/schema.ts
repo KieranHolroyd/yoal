@@ -87,6 +87,8 @@ export const nodes = sqliteTable(
 		certificateFingerprint: text('certificate_fingerprint'),
 		/** Latest agent-plane dataplane/watchdog/cache status (`AgentPlaneReport`, HA-PLANES H30). */
 		agentPlaneJson: text('agent_plane_json'),
+		/** Container networks the node last said it serves endpoints on (JSON array, D522, 0175). */
+		gatewayNetworksJson: text('gateway_networks_json'),
 		/** Last `edge` heartbeat block (`EdgeStatus`, D442): Caddy validate/reload, groups, certificates (0157). */
 		edgeStatusJson: text('edge_status_json'),
 		edgeStatusAt: integer('edge_status_at'),
@@ -2121,6 +2123,8 @@ export const brokerLogEvents = sqliteTable(
 		stream: text('stream', { enum: ['stdout', 'stderr', 'system'] }).notNull().default('stdout'),
 		level: text('level', { enum: ['debug', 'info', 'warn', 'error'] }).notNull().default('info'),
 		message: text('message').notNull(),
+		/** Other fields of a structured line, a JSON object of strings (0176); NULL without any. */
+		attributes: text('attributes'),
 		ts: integer('ts').notNull(),
 	},
 	(t) => [
@@ -2261,6 +2265,8 @@ export const logEvents = sqliteTable(
 			.notNull()
 			.default('info'),
 		message: text('message').notNull(),
+		/** Other fields of a structured line, a JSON object of strings (0176); NULL without any. */
+		attributes: text('attributes'),
 		ts: integer('ts').notNull(),
 		/** Set for a job run's output (0061); NULL for app, build and system lines. */
 		jobRunId: text('job_run_id'),
@@ -2479,6 +2485,8 @@ export const serviceLogEvents = sqliteTable(
 		stream: text('stream', { enum: ['stdout', 'stderr', 'system'] }).notNull().default('stdout'),
 		level: text('level', { enum: ['debug', 'info', 'warn', 'error'] }).notNull().default('info'),
 		message: text('message').notNull(),
+		/** Other fields of a structured line, a JSON object of strings (0176); NULL without any. */
+		attributes: text('attributes'),
 		ts: integer('ts').notNull(),
 	},
 	(t) => [
@@ -3669,6 +3677,8 @@ export const k8sLogEvents = sqliteTable(
 		stream: text('stream', { enum: ['stdout', 'stderr', 'system'] }).notNull().default('stdout'),
 		level: text('level', { enum: ['debug', 'info', 'warn', 'error'] }).notNull().default('info'),
 		message: text('message').notNull(),
+		/** Other fields of a structured line, a JSON object of strings (0176); NULL without any. */
+		attributes: text('attributes'),
 		ts: integer('ts').notNull(),
 	},
 	(t) => [index('k8s_log_events_cluster_seq_idx').on(t.clusterId, t.seq), index('k8s_log_events_ts_idx').on(t.ts)],

@@ -3,11 +3,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDb } from '@yoal/db';
-import { DEFAULT_FEATURES, nodeLogBatchSchema, type FeatureFlags, type RuntimeLogBatch } from '@yoal/contracts';
+import { DEFAULT_FEATURES, logSearchInputSchema, nodeLogBatchSchema, parseLogLine, runtimeLogBatchSchema, type FeatureFlags, type RuntimeLogBatch } from '@yoal/contracts';
 import { buildPrincipal } from './orgs.ts';
 import { createCore, type Core } from './index.ts';
 import { LocalObjectStore } from './object-store.ts';
+import { enrichRecord } from './log-enrich.ts';
 import { deriveLogFingerprintKey } from './log-ingest-guard.ts';
+import { sqliteLogSource, unifiedRowToLogRecord, type UnifiedLogRow } from './log-store/sqlite-sources.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'yoal-log-guard-'));
 const opened = createDb({ path: ':memory:' });
@@ -124,6 +126,62 @@ describe('redaction at ingest (docs/LOGS.md §10.4)', () => {
 		const record = opened.sqlite.query<{ body: string; attributes: string }, [string]>("SELECT body, attributes FROM log_records WHERE scope_id = ? AND source = 'otlp'").get(target.id);
 		expect(record?.body).toBe('otlp [REDACTED:known_secret]');
 		expect(JSON.parse(record!.attributes)).toEqual({ 'db.password': '[REDACTED:known_secret]', note: 'x [REDACTED:known_secret]' });
+	});
+
+	test('the other fields of a structured line are kept, redacted, and readable (D523)', async () => {
+		const target = await app('structured-fields');
+		await core.secrets.set(owner, { name: 'STRUCTURED_SECRET', value: SECRET, projectId: target.id });
+		const line = {
+			level: 50,
+			time: clock,
+			msg: 'the server could not start',
+			code: 'EADDRINUSE',
+			err: { message: 'listen EADDRINUSE', stack: `Error: listen\n    at ${SECRET} (index.js:1)`, port: 3000 },
+			password: 'three word password',
+			db: { passphrase: 'first line\nsecond line' },
+			url: 'postgres://app:pw12345@db-1:5432/app',
+			[SECRET]: 'a secret as a key',
+		};
+		// What an updated agent sends, and the same line from a sender that did not take it apart.
+		const parsed = parseLogLine(JSON.stringify(line));
+		core.logs.appendRuntime(target.nodeId, runtimeLogBatchSchema.parse({ workloadId: target.workloadId, lines: [{ ts: clock, level: 'error', message: parsed.message, attributes: parsed.attributes }] }));
+		runtime(target, [JSON.stringify(line), 'level=error msg="no route" upstream=db-1:5432']);
+
+		const { records } = await core.logExplorer.search(owner, logSearchInputSchema.parse({ scopes: [{ kind: 'project', id: target.id }], from: clock - 1_000, to: clock + 1_000 }));
+		const structured = records.filter((record) => record.body === 'the server could not start');
+		expect(structured).toHaveLength(2);
+		for (const record of structured) {
+			expect(record.severity).toBe('error');
+			expect(record.attributes).toMatchObject({
+				code: 'EADDRINUSE',
+				'err.port': '3000',
+				'err.message': 'listen EADDRINUSE',
+				'err.stack': 'Error: listen\n    at [REDACTED:known_secret] (index.js:1)',
+				password: '[REDACTED:credential]',
+				'db.passphrase': '[REDACTED:credential]',
+				url: 'postgres://app:[REDACTED:url_password]@db-1:5432/app',
+				'[REDACTED:known_secret]': 'a secret as a key',
+			});
+			expect(record.attributes).not.toHaveProperty('msg');
+		}
+		expect(records.find((record) => record.body === 'no route')?.attributes).toMatchObject({ upstream: 'db-1:5432' });
+
+		// The ClickHouse indexer reads the same rows: it keeps the fields, and its body is the message.
+		const row = opened.sqlite.query<UnifiedLogRow, [string]>(`${sqliteLogSource('le')!.select} WHERE t.project_id = ? ORDER BY t.seq LIMIT 1`).get(target.id)!;
+		const indexed = enrichRecord(unifiedRowToLogRecord(row), { rawBody: row.body });
+		expect(indexed).toMatchObject({ body: 'the server could not start', attributes: { code: 'EADDRINUSE', 'err.port': '3000', password: '[REDACTED:credential]' } });
+
+		const raw = opened.sqlite.query<{ text: string }, [string]>("SELECT message || coalesce(attributes, '') AS text FROM log_events WHERE project_id = ?").all(target.id);
+		for (const { text } of raw) for (const secret of [SECRET, 'word password', 'second line', 'pw12345']) expect(text).not.toContain(secret);
+	});
+
+	test('a long value is cut only after redaction', async () => {
+		const target = await app('long-fields');
+		await core.secrets.set(owner, { name: 'LONG_SECRET', value: SECRET, projectId: target.id });
+		runtime(target, [JSON.stringify({ msg: 'boom', note: `${'x '.repeat(2_045)}${SECRET}` })]);
+		const row = opened.sqlite.query<{ attributes: string }, [string]>('SELECT attributes FROM log_events WHERE project_id = ?').get(target.id)!;
+		expect((JSON.parse(row.attributes) as { note: string }).note).toHaveLength(4_096);
+		expect(row.attributes).not.toContain(SECRET.slice(0, 4));
 	});
 
 	test('the fingerprint key is HKDF of the master key: stable, and never the key itself', () => {

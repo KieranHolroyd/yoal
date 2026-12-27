@@ -28,6 +28,24 @@ export const readEndpointPortRange = { min: 23_000, max: 23_999 } as const;
 export const ENDPOINTS_GATEWAY_CAPABILITY = 'endpoints-gateway';
 
 /**
+ * The agent capability for the gateway on per-organisation networks (D522): the agent resolves each
+ * network named in `gatewayNetworks` to its real gateway through the helper, binds the endpoints
+ * that name it there, points `workloads[].gatewayHosts` at it and reports the networks it can serve
+ * in the heartbeat's `gatewayNetworks`. An agent with only `endpoints-gateway` knows a single fixed
+ * address, which containers on an org network cannot reach.
+ */
+export const ENDPOINTS_GATEWAY_NETWORKS_CAPABILITY = 'endpoints-gateway-networks';
+
+/** Most container networks one node prepares for the gateway, or reports as ready. */
+export const GATEWAY_NETWORKS_MAX = 1_000;
+
+/** A container network this platform creates: the shared one, or one organisation's. */
+export const gatewayNetworkSchema = z
+	.string()
+	.max(100)
+	.regex(/^yoal-(?:org-[a-z0-9][a-z0-9_-]*|workloads)$/, 'Use a managed container network, e.g. yoal-org-<id>.');
+
+/**
  * What an endpoint leads to. `primary` (absent on the wire) is today's database or storage
  * attachment; `pool` is the database's PgBouncer (`<P>_POOL_URL`); `read` and `read-pool` follow a
  * read replica set (`<P>_READ_URL`, `<P>_READ_POOL_URL`). `primary` and `pool` take ports from
@@ -44,15 +62,16 @@ export function endpointPortRangeFor(role: EndpointRole): { min: number; max: nu
 }
 
 /**
- * A container gateway address the forwarder also binds (`10.89.0.1` on Podman's default network).
+ * A container gateway address the forwarder also binds (`10.89.0.1`, `CONTAINER_GATEWAY_ADDRESS`).
  * IPv4 only, like the overlay and the nftables rules that guard it.
  */
 export const gatewayAddressSchema = z.ipv4();
 
 /**
- * The container gateway the endpoint forwarder binds and every `AddHost` points at (HA-PLAN H24).
- * Podman's default network gateway; a container reaches `db-<id>:<port>` there whatever node the
- * database is on.
+ * The gateway of the shared `yoal-workloads` network when it was the first one Podman created: with
+ * `ORG_NETWORKS` off every container is on that network and reaches `db-<id>:<port>` here (HA-PLAN
+ * H24). Podman hands `10.89.<n>.0/24` out in creation order, so this is no other network's gateway:
+ * containers on an org network get theirs from the node through `gatewayNetwork` (D522).
  */
 export const CONTAINER_GATEWAY_ADDRESS = '10.89.0.1';
 
@@ -105,6 +124,11 @@ export const serviceEndpointSchema = z.object({
 	 * container reaches the endpoint as `db-<id>:<localPort>` through its `AddHost` entry.
 	 */
 	gatewayAddress: gatewayAddressSchema.optional(),
+	/**
+	 * `endpoints-gateway-networks` only (D522): listen on this network's own gateway instead. The node
+	 * looks the address up; `gatewayAddress` is the fallback when it cannot.
+	 */
+	gatewayNetwork: gatewayNetworkSchema.optional(),
 	/** `endpoints-gateway` only. Absent means `pinned`. Always the provider's mode (`endpointTrustMode`). */
 	trust: z.enum(endpointTrustModes).optional(),
 	/**
@@ -148,6 +172,8 @@ export const readEndpointSchema = z.object({
 		.min(1)
 		.max(8),
 	gatewayAddress: gatewayAddressSchema.optional(),
+	/** As in `serviceEndpointSchema`. */
+	gatewayNetwork: gatewayNetworkSchema.optional(),
 	version: z.number().int().nonnegative().default(0),
 });
 export type ReadEndpoint = z.infer<typeof readEndpointSchema>;
@@ -157,15 +183,19 @@ export type ReadEndpoint = z.infer<typeof readEndpointSchema>;
  * the node's container gateway, where the endpoint forwarder listens, wherever the database runs.
  * Structured fields only; the helper validates both again and writes the Quadlet line itself.
  */
+const containerHostSchema = z
+	.string()
+	.min(1)
+	.max(63)
+	.regex(/^[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?$/, 'Use a single lowercase DNS label, e.g. db-<id>.');
 export const containerAddHostSchema = z.object({
-	host: z
-		.string()
-		.min(1)
-		.max(63)
-		.regex(/^[a-z0-9](?:[a-z0-9_-]{0,61}[a-z0-9])?$/, 'Use a single lowercase DNS label, e.g. db-<id>.'),
+	host: containerHostSchema,
 	address: gatewayAddressSchema,
 });
 export type ContainerAddHost = z.infer<typeof containerAddHostSchema>;
+
+/** Hosts a container reaches at the gateway of its own network; the node knows the address (D522). */
+export const containerGatewayHostsSchema = z.array(containerHostSchema).max(64);
 
 /** The `AddHost` name a container uses for a database (`NetworkAlias` on its own network today). */
 export function databaseHostAlias(databaseId: string): string {

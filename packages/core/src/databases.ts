@@ -125,6 +125,7 @@ import { pitrActivationFor, pitrStoreProblem } from './pitr-store-gate.ts';
 import type { CoreContext } from './context.ts';
 import { nextCronTime } from './cron.ts';
 import { ConflictError, CoreError, NotFoundError, ValidationError } from './errors.ts';
+import { gatewayRoute } from './service-endpoints.ts';
 import { assertRegionWrites } from './region-gate.ts';
 import { resolvePlacement } from './placement.ts';
 import type { ProjectRow } from './projects.ts';
@@ -3180,6 +3181,11 @@ export class DatabaseService {
 		return nodeIds[0] ?? null;
 	}
 
+	/** Whether the project has an attached database on a node other than this one. */
+	attachedElsewhere(projectId: string, nodeId: string): boolean {
+		return this.liveAttachmentRows(projectId).some(({ db }) => db.nodeId !== nodeId);
+	}
+
 	/** Problem message when a project's explicit placement can't reach a database on `nodeId`. */
 	placementConflict(project: ProjectRow, nodeId: string): string | null {
 		if (this.crossNodeAllowed(project)) return null;
@@ -3972,15 +3978,17 @@ export class DatabaseService {
 		if (!nodeId) return [];
 		// Per project: only an app whose own deploy, attach or migration chose the gateway uses it,
 		// so the flag or a neighbour never moves it (HA-PLAN §9).
-		const gateway = this.ctx.endpoints.projectGateway(projectId, nodeId);
+		const container = runtime === 'container';
+		const containerGateway = container ? this.ctx.endpoints.containerGateway(projectId, nodeId) : null;
+		const processGateway = !container && this.ctx.endpoints.projectGateway(projectId, nodeId);
 		return this.liveAttachmentRows(projectId).flatMap(({ db, prefix, credential, readEndpoint }): ResolvedAttachment[] => {
 			const info = databaseEngineRegistry[db.engine];
 			// A named credential keeps its last confirmed secret while a rotation is in flight; one
 			// that never got a secret (or was revoked underneath) yields no env rather than a bad URL.
 			if (credential && (!credential.secretSealed || credential.status === 'revoked')) return [];
 			const user = credential ? credential.username : databaseIdentifier(db.name);
-			const container = runtime === 'container';
 			const sameNode = db.nodeId === nodeId;
+			const gateway = containerGateway ? gatewayRoute(containerGateway, sameNode) : processGateway;
 			const primary = this.endpointRow(nodeId, db.id, 'primary');
 			// With the gateway every attachment goes through its endpoint, on its own node too, so a
 			// promotion re-points the upstream and leaves host, port and activation untouched (G10).
@@ -4054,18 +4062,22 @@ export class DatabaseService {
 	}
 
 	/**
-	 * `AddHost=db-<id>:<gateway>` for a container app on this node (H24). One entry per attached
-	 * database, whatever node it runs on; the helper writes the Quadlet lines itself.
+	 * The `db-<id>` names a container app on this node resolves to the endpoint gateway (H24): one per
+	 * attached database it reaches that way. The node fills in the address, the gateway of the
+	 * container's own network (D522). While every container shares one network the fixed address is
+	 * sent beside it, for an agent that does not look addresses up and as the fallback for one that does.
 	 */
-	containerAddHosts(projectId: string, nodeId: string): ContainerAddHost[] {
-		if (!this.ctx.endpoints.projectGateway(projectId, nodeId)) return [];
+	containerGatewayHosts(projectId: string, nodeId: string): { gatewayHosts?: string[]; addHosts?: ContainerAddHost[] } {
+		const state = this.ctx.endpoints.containerGateway(projectId, nodeId);
+		if (state === 'none') return {};
 		const attached = new Set(
 			this.ctx.db
-				.select({ id: databases.id })
+				.select({ id: databases.id, nodeId: databases.nodeId })
 				.from(databaseAttachments)
 				.innerJoin(databases, eq(databases.id, databaseAttachments.databaseId))
 				.where(and(eq(databaseAttachments.projectId, projectId), isNull(databases.deletedAt)))
 				.all()
+				.filter((row) => gatewayRoute(state, row.nodeId === nodeId))
 				.map((row) => row.id),
 		);
 		const hosts = new Set<string>();
@@ -4075,10 +4087,14 @@ export class DatabaseService {
 			.where(and(eq(serviceEndpoints.consumerNodeId, nodeId), eq(serviceEndpoints.serviceKind, 'database')))
 			.all())
 			if (attached.has(row.serviceId)) hosts.add(databaseAlias(row.serviceId));
-		return [...hosts]
-			.sort()
-			.slice(0, 64)
-			.map((host) => ({ host, address: CONTAINER_GATEWAY_ADDRESS }));
+		if (hosts.size === 0) return {};
+		const gatewayHosts = [...hosts].sort().slice(0, 64);
+		return {
+			gatewayHosts,
+			...(featureEnabled(this.ctx.config, 'ORG_NETWORKS')
+				? {}
+				: { addHosts: gatewayHosts.map((host) => ({ host, address: CONTAINER_GATEWAY_ADDRESS })) }),
+		};
 	}
 
 	/** A container may reach a database on another node only when the endpoint gateway is on (H24). */

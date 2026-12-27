@@ -179,6 +179,24 @@ ${rules}
 		return { table: 'inet yoal-endpoints' };
 	}
 
+	/**
+	 * Let one container network reach the endpoint ports on its own gateway (D522). ufw drops
+	 * container-to-host traffic by default, and an accept in another table cannot undo that, so the
+	 * rule goes into ufw itself. firewalld needs none: Podman puts its bridges in the trusted zone.
+	 * Without a host firewall manager nothing drops it. The guard above still applies first.
+	 */
+	async allowEndpointInput(subnet: string, gateway: string): Promise<{ backend: FirewallBackend }> {
+		if (!isIPv4Cidr(subnet) || !isIPv4Cidr(`${gateway}/32`)) throw new Error(`invalid container network ${subnet} (${gateway})`);
+		const ufw = await this.runner([this.paths.ufwPath, 'status']);
+		if (ufw.code !== 0 || !/Status:\s*active/i.test(ufw.stdout)) return { backend: 'none' };
+		for (const port of ENDPOINT_PORT_RANGES)
+			await this.expect(
+				[this.paths.ufwPath, 'allow', 'from', subnet, 'to', gateway, 'port', portSpec(port, ':'), 'proto', 'tcp'],
+				'ufw allow endpoint gateway',
+			);
+		return { backend: 'ufw' };
+	}
+
 	endpointGuardPath(): string {
 		return join(dirname(this.paths.configPath), 'yoal-endpoints.nft');
 	}

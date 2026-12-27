@@ -207,7 +207,7 @@
 											<dt class="truncate font-mono text-muted-foreground" title={field.field}>
 												{field.field}
 											</dt>
-											<dd class="font-mono break-all">{field.value}</dd>
+											<dd class="font-mono break-all whitespace-pre-wrap">{field.value}</dd>
 											<div class="flex gap-0.5 opacity-60 group-hover:opacity-100">
 												<Button
 													variant="ghost"

@@ -609,6 +609,24 @@ export class HelperClient
 	}
 
 	/**
+	 * The gateway address of each managed container network the endpoint forwarder may bind (D522).
+	 * Networks that do not exist yet are created; one that cannot be served is left out. Null when the
+	 * helper has no such verb (an older node).
+	 */
+	async endpointNetworks(networks: string[]): Promise<Array<{ name: string; gateway: string }> | null> {
+		try {
+			const body = asRecord(await this.request('POST', '/v1/endpoints/networks', { networks }, STUDIO_TIMEOUT_MS));
+			return (Array.isArray(body.networks) ? body.networks : []).flatMap((item) => {
+				const entry = asRecord(item);
+				return typeof entry.name === 'string' && typeof entry.gateway === 'string' ? [{ name: entry.name, gateway: entry.gateway }] : [];
+			});
+		} catch (error) {
+			if (error instanceof HelperError && (error.status === 404 || error.status === 501)) return null;
+			throw error;
+		}
+	}
+
+	/**
 	 * Public database access (D241): replace the `inet yoal-public-db` table with these per-port
 	 * allowlists (the rest of 24000–24999 is dropped). Null when the helper has no such verb (an
 	 * older node), so the caller reports `helper-outdated` and binds nothing.

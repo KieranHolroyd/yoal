@@ -16,7 +16,8 @@ import type { AgentRuntime } from './agent-runtime.ts';
 import { errorText, log } from './util.ts';
 
 export const convergeMethods = {
-	async converge(this: AgentRuntime, state: DesiredState): Promise<void> {
+	async converge(this: AgentRuntime, desired: DesiredState): Promise<void> {
+		let state = desired;
 		const started = Date.now();
 		this.lastReconcileAttemptAt = started;
 
@@ -69,7 +70,8 @@ export const convergeMethods = {
 		// Consumer loopback endpoints, provider overlay listeners, public DB proxy, and replica links.
 		// When `agentPlane.dataplane` is enabled (HA-PLANES H30), hand these over to the isolated
 		// `yoal-dataplane.service` so agent crashes/restarts never drop live connections (I18).
-		const wantsGatewayListeners = wantsGateway(state.serviceEndpoints, state.readEndpoints ?? []);
+		const wantsGatewayListeners =
+			wantsGateway(state.serviceEndpoints, state.readEndpoints ?? []) || (state.gatewayNetworks?.length ?? 0) > 0;
 		if (wantsGatewayListeners && !this.endpointGuardReady) {
 			try {
 				await this.helper.endpointGuard();
@@ -78,6 +80,10 @@ export const convergeMethods = {
 				log('warn', `Endpoint guard not applied, gateway listeners stay off: ${errorText(error)}`);
 			}
 		}
+		// D522: from here on `state` carries this node's own gateway addresses instead of network names.
+		// A changed report reaches the control plane at once: apps wait for it to use the gateway.
+		if (await this.gatewayNetworks.refresh(state.gatewayNetworks ?? [], this.endpointGuardReady)) this.wakeHeartbeat();
+		state = this.gatewayNetworks.fill(state);
 		// HA-PLANES H31: keep mTLS member RPC listener and direct arbiter transport current whenever
 		// install-CA trust material and an overlay address are present.
 		const memberTrust = this.nodeCa.material(state.nodeTrust);
@@ -108,6 +114,7 @@ export const convergeMethods = {
 					...(state.readEndpoints ? { readEndpoints: state.readEndpoints } : {}),
 					trust: this.nodeCa.material(state.nodeTrust),
 					gatewayAllowed: this.endpointGuardReady,
+					gateways: this.gatewayNetworks.addresses(),
 				});
 			} catch (error) {
 				log('error', `Service endpoint converge failed: ${errorText(error)}`);

@@ -1,4 +1,5 @@
 import * as z from 'zod';
+import { LOG_FIELD_KEY_MAX, LOG_FIELDS_MAX_CHARS } from './log-parse.ts';
 
 /**
  * Deployment and build logs (DESIGN §8). A log drain turns process output into small, ordered
@@ -93,6 +94,8 @@ export const runtimeLogLineSchema = z.object({
 	stream: z.enum(logStreams).default('stdout'),
 	level: z.enum(logLevels).default('info'),
 	message: z.string().max(16_384),
+	/** The other fields of a structured line (`ParsedLogLine.attributes`); older agents send none. */
+	attributes: z.record(z.string().max(LOG_FIELD_KEY_MAX), z.string().max(LOG_FIELDS_MAX_CHARS)).optional(),
 });
 export type RuntimeLogLine = z.infer<typeof runtimeLogLineSchema>;
 

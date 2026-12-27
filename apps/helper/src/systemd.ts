@@ -133,6 +133,7 @@ import {
 	assertAbsolutePath,
 	assertDatabaseId,
 	assertManagedId,
+	assertNetworkName,
 	assertMemoryMb,
 	assertCommand,
 	assertCpuWeight,
@@ -4078,6 +4079,18 @@ END $$;`];
 			renderNetworkUnit(networkName),
 			0o644,
 		);
+	}
+
+	/**
+	 * Create container networks ahead of their first workload (D522), through the same Quadlet units
+	 * a workload apply writes. Only starts them: a restart would take their containers down. One that
+	 * does not start is simply still missing when the caller looks.
+	 */
+	async ensureNetworks(names: string[]): Promise<void> {
+		let changed = false;
+		for (const name of names) changed = (await this.ensureNetworkUnit(assertNetworkName(name))) || changed;
+		if (changed) await this.daemonReload();
+		for (const name of names) await this.systemctl(['start', `${name}-network.service`], { allowFailure: true });
 	}
 
 	/**

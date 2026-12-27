@@ -5,6 +5,7 @@ import {
 	AGENT_OFFLINE_BOOT_CAPABILITY,
 	DB_CONSUMER_DISCOVERY_CAPABILITY,
 	ENDPOINTS_GATEWAY_CAPABILITY,
+	ENDPOINTS_GATEWAY_NETWORKS_CAPABILITY,
 	FUNCTIONS_PYTHON_CAPABILITY,
 	PROCESS_NODE_CAPABILITY,
 	RELEASE_PHASE_CAPABILITY,
@@ -44,7 +45,8 @@ export function advertisedCapabilities(
 	capabilities.push(...kubernetesCapabilities(readKubernetesComponent()));
 	// HA-PLAN H24: gateway listeners, AddHost, read endpoints and install-CA trust. The forwarder
 	// and helper verbs ship in this build; the CSR needs openssl, as the C2 identity already does.
-	if (nodeCaAvailable) capabilities.push(ENDPOINTS_GATEWAY_CAPABILITY);
+	// D522: the same on each organisation's network; the heartbeat says which networks work.
+	if (nodeCaAvailable) capabilities.push(ENDPOINTS_GATEWAY_CAPABILITY, ENDPOINTS_GATEWAY_NETWORKS_CAPABILITY);
 	// This build serves the full edge payload and the health endpoint (W6/W8).
 	capabilities.push(INGRESS_SET_CAPABILITY);
 	// D424: runs the uptime checks the control plane places on this node.

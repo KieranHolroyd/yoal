@@ -64,7 +64,7 @@ What was in the tree before the build (verified 2026-11-25). The rest of this do
   - `pipeline_log_lines` (0071)
 
   There is also `k8s_pod_logs` (0117) and ClickHouse `function_tail_events` (JSON blobs, 30 days). Every message is
-  plain text with a four-value `level` and no attributes. Messages are capped at 16 KB, with ANSI stripped.
+  plain text with a four-value `level`; the first four tables also keep `attributes` (0176, D523). Messages are capped at 16 KB, with ANSI stripped.
 - **Capture.** Workloads write to journald. The helper reads `journalctl -o json` by cursor. The agent polls every
   2 s and POSTs to `/api/agent/logs`, and `LogService.append*` inserts. Since D290 the helper answers those polls
   from one long-lived `journalctl --follow` and spawns a cursor read only when it cannot prove its buffer complete. The builder and pipeline step runner POST
@@ -222,7 +222,10 @@ S1 did not show a need for either.
    sees the exact unit order. The planned "line without a timestamp within 50 ms" rule is not built.
 2. **Parse** (`packages/core/src/log-enrich.ts`). A body that is a JSON object, or logfmt with at least two `k=v`
    pairs, becomes attributes, flattened with dots (at most 64 keys, 4 KiB a value). The body becomes `msg`,
-   `message`, `event` or `error` if one exists, and otherwise stays the original text.
+   `message`, `event` or `error` if one exists, and otherwise stays the original text. Most lines are taken apart
+   before this step (D523): `parseLogLine` in the agent's drain returns the message and the other fields, which
+   travel as `lines[].attributes`, are redacted (§10.4) and are stored beside the message, so both engines read the
+   same attributes. An agent from before D523 sends only the message, and its other fields are lost.
 3. **Severity.** Take the parsed `level`, `severity`, `lvl` or `log.level`, otherwise keep the level the line
    arrived with (the ingest heuristic), and map to an OTel number.
 4. **IDs.** `trace_id` comes from `traceparent`, `trace_id`, `traceId` or `dd.trace_id`, and `span_id` likewise.
@@ -363,8 +366,8 @@ to AWS read it immediately. The filter syntax follows Datadog, Railway and Verce
   `positionCaseInsensitive`/`ILIKE`, regex `match()`. Run as `yoal_reader` with time, memory and row limits (D101).
 - **SQLite, lite mode** (`log-store/sqlite-compiler.ts`): the same AST → a UNION ALL over the adapters whose scope
   kinds meet the boundary, supporting built-in fields, text (tokens emulated with a separator-rewritten `LIKE`),
-  level bands, wildcards, time range, attributes on the sources that store them (`log_records`,
-  `pipeline_log_lines`), and `| stats count() by bin()`, `| sort`, `| limit`. Anything else, regex included, returns
+  level bands, wildcards, time range, attributes on the sources that store them (all but
+  `k8s_pod_logs`), and `| stats count() by bin()`, `| sort`, `| limit`. Anything else, regex included, returns
   a typed `needs_clickhouse` error (422) that the UI shows inline.
 - **JS predicate** (`compileLogPredicate`): AST → `(r: LogRecord) => boolean` for live tail and rule preview (§10.3).
 

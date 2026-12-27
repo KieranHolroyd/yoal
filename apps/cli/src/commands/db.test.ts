@@ -88,6 +88,15 @@ async function cli(...args: string[]) {
 }
 
 describe('yoal db', () => {
+	test('info calls the direct address direct, and says an app may get another port (D522)', async () => {
+		serve({ 'GET /api/v1/databases/main': { database: view() }, 'GET /api/v1/databases/main?includeDeleted=1': { database: view() } });
+		const result = await cli('db', 'info', 'main');
+		expect(result.stderr).toBe('');
+		expect(result.stdout).toContain('Direct      127.0.0.1:15432 (process), db-1:5432 (container)');
+		expect(result.stdout).toContain('endpoint gateway gets another port');
+		expect(result.stdout).not.toContain('Apps reach');
+	});
+
 	test('purge needs a typed confirmation: off a terminal it refuses without --yes', async () => {
 		const seen = serve({ 'GET /api/v1/databases/main?includeDeleted=1': { database: view({ deletedAt: '2026-11-04T12:00:00.000Z' }) } });
 		const result = await cli('db', 'purge', 'main');

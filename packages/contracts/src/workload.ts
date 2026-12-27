@@ -23,7 +23,7 @@ import {
 	stopTimeoutSecondsSchema,
 	workloadPlacementSpecSchema,
 } from './release-phase.ts';
-import { containerAddHostSchema } from './endpoint.ts';
+import { containerAddHostSchema, containerGatewayHostsSchema } from './endpoint.ts';
 import { workloadCloudShellSchema } from './cloud-shell.ts';
 
 /**
@@ -759,6 +759,12 @@ export const workloadDesiredSchema = z.object({
 	 * `endpoints-gateway`.
 	 */
 	addHosts: z.array(containerAddHostSchema).max(64).optional(),
+	/**
+	 * Container units only (D522): these hosts resolve to the gateway of the workload's own network,
+	 * which the node looks up. Sent only to an agent that declares `endpoints-gateway-networks`;
+	 * `addHosts` beside it is the fallback when the node cannot serve that network.
+	 */
+	gatewayHosts: containerGatewayHostsSchema.optional(),
 });
 export type WorkloadDesired = z.infer<typeof workloadDesiredSchema>;
 
