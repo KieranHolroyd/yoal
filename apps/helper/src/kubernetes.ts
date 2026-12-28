@@ -9,6 +9,7 @@ import {
 	workloadNetworkName,
 	type WorkloadDesired,
 } from './validate.ts';
+import { writeStreamToFile } from './stream-file.ts';
 import { podmanArg } from './units.ts';
 
 /**
@@ -623,8 +624,8 @@ export class KubernetesOps {
 		const k3s = join(dataDir, 'k3s');
 		await fs.mkdir(k3s, { recursive: true, mode: 0o700 });
 		const archive = join(dataDir, '.yoal-restore.tar.gz');
-		await Bun.write(archive, new Response(body));
 		try {
+			await writeStreamToFile(archive, body);
 			// GNU tar refuses `..` members and strips leading slashes; ownership comes from `:U` at start.
 			const tar = await this.options.runner.run(['tar', '-xzf', archive, '-C', k3s, '--no-same-owner']);
 			if (tar.code !== 0) throw new ValidationError(`tar failed: ${tar.stderr.trim().slice(0, 300)}`);

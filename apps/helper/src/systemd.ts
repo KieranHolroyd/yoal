@@ -231,6 +231,7 @@ import {
 	stagingFileName,
 	type KeyValueEngine,
 } from './database-dumps.ts';
+import { writeStreamToFile } from './stream-file.ts';
 
 /**
  * systemd is the primary runtime driver. This module owns *all* privileges: it writes unit files,
@@ -3308,10 +3309,9 @@ END $$;`];
 		const file = stagingFileName('restore', randomUUID(), extension);
 		const path = join(staging, file);
 		try {
-			await Bun.write(path, new Response(body));
-			await fs.chmod(path, 0o600);
+			const sizeBytes = await writeStreamToFile(path, body);
 			await this.chown(path, owner.uid, owner.gid).catch(() => undefined);
-			if ((await fs.stat(path)).size === 0) throw new ValidationError('The backup artifact is empty.');
+			if (sizeBytes === 0) throw new ValidationError('The backup artifact is empty.');
 			if (env.engine === 'clickhouse') {
 				const result = await this.runner.run(
 					clickhouseClientArgv({
