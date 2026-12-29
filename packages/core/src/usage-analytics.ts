@@ -257,6 +257,8 @@ export class UsageAnalyticsService {
 	/** Answer whether page openings go into the report (D527). Can be changed at any time. */
 	setPagesIncluded(principal: Principal, included: boolean): UsageAnalyticsView {
 		this.assertWrite(principal);
+		// A yes needs counts to share, so it outranks an earlier "do not count" (D527).
+		if (included && this.ctx.pageOpenings.choice() === false) this.ctx.pageOpenings.followReport();
 		this.write({
 			...this.stored(),
 			pagesAnswer: included ? 'yes' : 'no',
@@ -393,8 +395,14 @@ export class UsageAnalyticsService {
 	 * turning it on would send, so the preview is right before anybody agrees to it.
 	 */
 	private pagesIncluded(stored: StoredUsageAnalytics): boolean {
-		if (!this.ctx.pageOpenings.counting()) return false;
+		if (this.ctx.pageOpenings.choice() === false) return false;
 		return stored.enabled ? stored.pagesAnswer === 'yes' : stored.pagesAnswer !== 'no';
+	}
+
+	/** Reporting is on and page openings were agreed to: the default for counting them (D527). */
+	sharesPages(): boolean {
+		const stored = this.stored();
+		return stored.enabled && stored.pagesAnswer === 'yes';
 	}
 
 	/** A `COUNT(*)`, or 0 when the table does not exist on this version. */

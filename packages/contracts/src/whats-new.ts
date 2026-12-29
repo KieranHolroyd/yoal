@@ -144,11 +144,11 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
 	},
 	{
 		id: 'pages-opened',
-		since: '0.23.10',
+		since: '0.24.0',
 		title: 'See which dashboard pages are used',
 		summary:
-			'Platform → Usage reporting now shows how often each dashboard page was opened in the last 30 days, and which menu entries nobody opened.',
-		body: 'Yoal keeps one total per page and day for the whole install: not who opened it, which project it was, or when. The counts stay on your server. If you already send the anonymous usage report, they are not added to it until you say so on that page. You can turn counting off or clear the counts there too. That page and the bell now also tell you when the usage report has failed for three days in a row.',
+			'System → Usage reporting can now show how often each dashboard page was opened in the last 30 days, and which menu entries nobody opened. It is off until you turn it on.',
+		body: 'Nothing is counted until somebody turns it on there, or shares page openings in the anonymous usage report. Yoal then keeps one total per page and day for the whole install: not who opened it, which project it was, or when. The counts stay on your server unless you share them, and you can clear them at any time. That page and the bell now also tell you when the usage report has failed for three days in a row.',
 		attention: 'info',
 		href: '/settings/usage-analytics',
 		learnMore: 'https://github.com/yoal-dev/yoal/blob/main/docs/USAGE-ANALYTICS.md'

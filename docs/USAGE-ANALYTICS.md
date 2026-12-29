@@ -125,10 +125,12 @@ discarded within a minute.
 
 ## Page openings (D527)
 
-Yoal counts how often each dashboard page is opened, whether or not anything is reported, and shows
-it to platform admins under Platform → Usage reporting → **Pages opened**: openings and days per
-page over 30 days, and the menu entries nobody opened. The switch there turns counting off (nothing
-about pages is then sent either), and **Clear counts** deletes them. Counting is on by default.
+Yoal can count how often each dashboard page is opened, and shows
+it to platform admins under System → Usage reporting → **Pages opened**: openings and days per
+page over 30 days, and the menu entries nobody opened. **Counting is off by default,
+like the report.** It runs while the report shares page openings, and stops when reporting is turned
+off. The switch there overrides that either way: on counts for this install alone, off counts and
+sends nothing. A later yes to sharing lifts an earlier off. **Clear counts** deletes them.
 
 - **What counts.** One opening when a signed-in person arrives at a page, by a link, the back
   button or a full load. Not: hover preloads, data refreshes, form actions, a tab sitting open,

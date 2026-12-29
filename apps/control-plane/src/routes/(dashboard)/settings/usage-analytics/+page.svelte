@@ -78,7 +78,7 @@
 		}))
 	);
 	/** Opted in before page counts existed: they stay out of the report until somebody answers. */
-	const asking = $derived(view.enabled && view.pages.answer === null && view.pages.counting);
+	const asking = $derived(view.enabled && view.pages.answer === null);
 
 	async function sharePages(included: boolean) {
 		answering = true;
@@ -112,8 +112,8 @@
 			<Alert.Title>Add page openings to your daily report?</Alert.Title>
 			<Alert.Description>
 				<p>
-					You agreed to send anonymous counts before Yoal counted which dashboard pages are opened.
-					Sharing those too shows which pages are worth improving. It adds one total per page for
+					You agreed to send anonymous counts before Yoal could count which dashboard pages are
+					opened. Nothing is counted yet. Sharing those too starts the counting and shows which pages are worth improving. It adds one total per page for
 					the last 30 days, for the whole install: no person, project, address or time of day. Until
 					you answer, your report stays as it was.
 				</p>
@@ -322,11 +322,11 @@
 				</div>
 			{:else}
 				<p class="mt-1 text-muted-foreground">
-					{!view.pages.counting
-						? 'Not sent: counting is off on this install.'
-						: view.pages.answer === null
-							? 'Not sent until you answer the question above.'
-							: 'Not sent.'}
+					{asking
+						? 'Not sent until you answer the question above.'
+						: view.pages.answer === 'no'
+							? 'Not sent.'
+							: 'Not sent: counting is off on this install.'}
 				</p>
 			{/if}
 		</div>

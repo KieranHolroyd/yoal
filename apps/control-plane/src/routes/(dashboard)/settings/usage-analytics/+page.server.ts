@@ -11,8 +11,8 @@ import type { Actions, PageServerLoad } from './$types';
  * wire format are open source: an operator should never have to trust a description of what leaves
  * their server.
  *
- * It also shows which dashboard pages people open here (D527), counted whether or not anything is
- * sent. Sharing those counts is a question of its own for an install that opted in before them.
+ * It also shows which dashboard pages people open here (D527), counted only once somebody shares
+ * them in the report or switches counting on. Sharing those counts is a question of its own for an install that opted in before them.
  */
 
 export const load: PageServerLoad = ({ locals }) => {

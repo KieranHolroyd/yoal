@@ -41,9 +41,10 @@ that opting in again does not look like a new install.
 ## Which pages are opened
 
 **Platform → Usage reporting → Pages opened** shows platform admins how often each dashboard page
-was opened on this install in the last 30 days, and which menu entries nobody opened. The counts
-stay on your server unless you share them in the report. The switch turns counting off, and **Clear
-counts** deletes them.
+was opened on this install in the last 30 days, and which menu entries nobody opened. Counting is
+off until you turn it on there or share page openings in the report, and it stops when you turn
+reporting off unless you switched it on yourself. The counts stay on your server unless you share
+them. **Clear counts** deletes them.
 
 ## Pointing it elsewhere
 

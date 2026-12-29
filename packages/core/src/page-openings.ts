@@ -40,10 +40,19 @@ export class PageOpeningsService {
 
 	// ---------------------------------------------------------------- counting
 
-	/** The local switch, on by default. */
-	counting(): boolean {
+	/** What somebody chose with the local switch; null while nobody has touched it. */
+	choice(): boolean | null {
 		const row = this.ctx.db.select().from(settings).where(eq(settings.key, SETTINGS_KEY)).get();
-		return parseJson<{ counting?: unknown } | null>(row?.value ?? null, null)?.counting !== false;
+		const counting = parseJson<{ counting?: unknown } | null>(row?.value ?? null, null)?.counting;
+		return typeof counting === 'boolean' ? counting : null;
+	}
+
+	/**
+	 * Off by default, like the usage report. On while the report shares page openings, unless the
+	 * local switch says otherwise; turning the report off then stops the counting too.
+	 */
+	counting(): boolean {
+		return this.choice() ?? this.ctx.usageAnalytics.sharesPages();
 	}
 
 	/** Count one opening. Memory only. */
@@ -159,6 +168,11 @@ export class PageOpeningsService {
 			args: { counting },
 			result: 'ok'
 		});
+	}
+
+	/** Forget the local switch, so counting follows the report again. */
+	followReport(): void {
+		this.ctx.db.delete(settings).where(eq(settings.key, SETTINGS_KEY)).run();
 	}
 
 	/** Delete every count, written or not. */

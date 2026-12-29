@@ -228,7 +228,7 @@ export interface PageOpeningsRow {
 }
 
 export interface PageOpeningsView {
-	/** The local switch. On by default; off records nothing and shares nothing. */
+	/** Off by default: on while the report shares page openings, or when switched on here (D527). */
 	counting: boolean;
 	windowDays: number;
 	/** The first day (`YYYY-MM-DD`, UTC) with a count in the window, or null when there is none. */

@@ -47,7 +47,46 @@ const open = (page: UsagePageKey, times = 1) => {
 const stored = () =>
 	sqlite.query<{ day: string; page: string; opens: number }, []>('SELECT * FROM page_openings ORDER BY day, page').all();
 
+describe('counting is off until somebody asks for it', () => {
+	const counted = () => {
+		open('logs');
+		return Object.keys(core.pageOpenings.totals()).length > 0;
+	};
+
+	test('a new install counts nothing, and neither does one that opted in before D527', () => {
+		expect(counted()).toBe(false);
+		oldOptIn();
+		expect(counted()).toBe(false);
+		expect(core.pageOpenings.flush()).toBe(0);
+	});
+
+	test('it follows the report: on with a yes, off again when reporting stops or the answer is no', () => {
+		core.usageAnalytics.setEnabled(admin, { enabled: true });
+		expect(core.pageOpenings.counting()).toBe(true);
+		core.usageAnalytics.setEnabled(admin, { enabled: false });
+		expect(core.pageOpenings.counting()).toBe(false);
+		core.usageAnalytics.setEnabled(admin, { enabled: true });
+		core.usageAnalytics.setPagesIncluded(admin, false);
+		expect(core.pageOpenings.counting()).toBe(false);
+	});
+
+	test('the switch counts for this install alone, without sending anything', () => {
+		core.pageOpenings.setCounting(admin, true);
+		expect(counted()).toBe(true);
+		expect(core.usageAnalytics.view(admin)).toMatchObject({ enabled: false, pages: { answer: null } });
+	});
+
+	test('a yes to sharing lifts an earlier off', () => {
+		oldOptIn();
+		core.pageOpenings.setCounting(admin, false);
+		core.usageAnalytics.setPagesIncluded(admin, true);
+		expect(core.usageAnalytics.view(admin).pages).toEqual({ answer: 'yes', counting: true, included: true });
+	});
+});
+
 describe('page openings (D527)', () => {
+	beforeEach(() => core.pageOpenings.setCounting(admin, true));
+
 	test('openings stay in memory until a flush, and reads include them', () => {
 		open('projects', 3);
 		open('logs');
@@ -154,10 +193,10 @@ function collector(status: () => number) {
 describe('page openings in the daily report', () => {
 	test('a new opt-in sends them, and the preview says so first', async () => {
 		using sent = collector(() => 202);
+		expect(core.usageAnalytics.preview(admin).pages).toEqual({});
+		core.usageAnalytics.setEnabled(admin, { enabled: true });
 		open('projects', 2);
 		const pages = { projects: { opens30d: 2, days30d: 1 } };
-		expect(core.usageAnalytics.preview(admin).pages).toEqual(pages);
-		core.usageAnalytics.setEnabled(admin, { enabled: true });
 		expect(core.usageAnalytics.view(admin).pages).toEqual({ answer: 'yes', counting: true, included: true });
 		await core.usageAnalytics.tick();
 		expect(usagePingSchema.parse(sent.bodies[0]).pages).toEqual(pages);
@@ -169,11 +208,12 @@ describe('page openings in the daily report', () => {
 		open('projects');
 		// Saving the form again (a new endpoint, say) is not an answer.
 		core.usageAnalytics.setEnabled(admin, { enabled: true });
-		expect(core.usageAnalytics.view(admin).pages).toEqual({ answer: null, counting: true, included: false });
+		expect(core.usageAnalytics.view(admin).pages).toEqual({ answer: null, counting: false, included: false });
 		await core.usageAnalytics.tick();
 		expect(sent.bodies[0]).not.toHaveProperty('pages');
 
 		core.usageAnalytics.setPagesIncluded(admin, true);
+		open('projects');
 		await core.usageAnalytics.send();
 		expect(sent.bodies[1]!.pages).toEqual({ projects: { opens30d: 1, days30d: 1 } });
 

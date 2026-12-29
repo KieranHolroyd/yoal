@@ -79,9 +79,9 @@
 			<Field.Content>
 				<Field.Label for="count-pages" class="font-normal">Count page openings</Field.Label>
 				<Field.Description>
-					Kept on this install for {view.windowDays} days. They leave it only as part of the anonymous
-					report above, if you share them. Turned off, nothing new is counted and nothing about pages
-					is sent.
+					Off unless you turn it on here or share page openings in the report above. Counts are kept
+					on this install for {view.windowDays} days and leave it only in that report. Turned off,
+					nothing new is counted and nothing about pages is sent.
 				</Field.Description>
 			</Field.Content>
 		</Field.Field>
