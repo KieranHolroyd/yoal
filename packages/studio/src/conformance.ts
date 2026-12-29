@@ -19,7 +19,7 @@ export interface ConformanceFixture {
 	rowCount: number;
 	/** Key column(s) that identify a row: the primary key, `_id`, or `key`. */
 	keyColumns: string[];
-	/** A text column that `apply` may update. */
+	/** A text column that `apply` may update. Unused for engines whose capabilities say `edit: false`. */
 	editableColumn: string;
 	/** Input that returns at least `rowCount` rows (more than the truncation test's maxRows). */
 	selectAllInput: string;
@@ -307,7 +307,27 @@ export function describeConformance(options: ConformanceOptions): void {
 			}
 		});
 
+		test('an engine without row edits refuses apply and says so', async () => {
+			if (plugin.capabilities(options.target.engine, options.target.version).edit !== false) return;
+			const session = await open(false);
+			try {
+				const description = await session.describe(fixture.object, signal());
+				expect(description.editable).toBe(false);
+				expect(description.reason).toBeTruthy();
+				let code: string | null = null;
+				try {
+					await session.apply(fixture.object, [{ op: 'delete', key: await firstKey(session, fixture) }], signal());
+				} catch (error) {
+					code = error instanceof StudioError ? error.code : 'other';
+				}
+				expect(code).toBe('unsupported');
+			} finally {
+				await session.close();
+			}
+		});
+
 		test('apply updates by key and detects a stale original', async () => {
+			if (plugin.capabilities(options.target.engine, options.target.version).edit === false) return;
 			const session = await open(false);
 			try {
 				const key = await firstKey(session, fixture);

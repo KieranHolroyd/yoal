@@ -19,7 +19,7 @@ A managed database is an organisation-owned database that Yoal runs on one of yo
 
 Valkey is the BSD-licensed fork of Redis and the better default for caches and queues. Redis 8 is AGPLv3, so choose it only if you need a Redis-only module.
 
-Not every feature applies to every engine. PostgreSQL has the full set. The others have the core lifecycle, metrics, backups, owner password rotation and, except for ClickHouse, the studio.
+Not every feature applies to every engine. PostgreSQL has the full set. The others have the core lifecycle, metrics, backups, owner password rotation and the studio.
 
 | Feature | PostgreSQL | MySQL, MariaDB | MongoDB | Valkey, Redis | ClickHouse |
 |---|---|---|---|---|---|
@@ -32,7 +32,7 @@ Not every feature applies to every engine. PostgreSQL has the full set. The othe
 | Backups and restore | yes | yes | yes | yes | yes |
 | Point-in-time recovery (PostgreSQL 18, needs a PITR repository) | yes | no | no | no | no |
 | Major-version upgrade planner | yes | no | no | no | no |
-| Studio | yes | yes | yes | yes | no |
+| Studio | yes | yes | yes | yes | yes, without row editing |
 | Owner password rotation | yes | yes | yes | yes | yes |
 
 Changing a version is only possible in place for some engines. A PostgreSQL major version goes through `yoal db upgrade` (see [changing the version](#changing-the-version-and-moving-nodes)). MySQL, MariaDB, Valkey, Redis and ClickHouse can move forward to a newer listed version in place with `yoal db update --version`. MongoDB must be backed up and restored into a new database to change version.

@@ -455,7 +455,7 @@ tail at `/databases/:name/logs` (pause, level filter, search, download, clear vi
 
 Each managed database has a native, built-in studio at `/databases/<name>/studio`: an object
 tree, a data grid with filter/sort/paging and inline edits, and a query editor. Each engine is a
-`@yoal/studio` plugin (Postgres, MySQL/MariaDB, MongoDB, Valkey/Redis) with declared
+`@yoal/studio` plugin (Postgres, MySQL/MariaDB, MongoDB, Valkey/Redis, ClickHouse) with declared
 capabilities; the workspace reads the capabilities and never branches on the engine name. It is on
 by default behind `YOAL_FEATURE_DB_STUDIO` (set `0` to hide the Studio tab and the route). It
 replaced D60's per-database sidecar studio, which was deleted at the cutover.
@@ -484,9 +484,10 @@ replaced D60's per-database sidecar studio, which was deleted at the cutover.
   re-checked on every call, so losing the role locks the user out mid-session.
 - **Read-only by credential.** Read-only sessions connect as a per-database `yoal_studio_ro`
   principal (Postgres `pg_read_all_data`; MySQL/MariaDB `SELECT, SHOW VIEW`; Mongo `read`;
-  Valkey/Redis a read-only ACL), so the database itself refuses writes. Session flags are a second
-  layer: read-only transactions on SQL engines and a command check on Valkey/Redis. Write sessions
-  use the owner credential.
+  Valkey/Redis a read-only ACL; ClickHouse `SELECT, SHOW` with `readonly = 2`), so the database
+  itself refuses writes. Session flags are a second layer: read-only transactions on SQL engines,
+  `readonly=2` on every ClickHouse request and a command check on Valkey/Redis. Write sessions use
+  the owner credential.
   - **Creation:** the principal's password is sealed on the database row (migration 0032). The
     node applies it through the helper verb `POST /v1/workloads/:id/studio-principal`, after
     fetching it from `GET /api/agent/database-studio-principal/:id`. It is created with the
@@ -512,13 +513,20 @@ replaced D60's per-database sidecar studio, which was deleted at the cutover.
   | MySQL, MariaDB | the same, minus create schema; `MODIFY COLUMN` keeps the column's existing default, `AUTO_INCREMENT`, `ON UPDATE` and comment. DDL commits on its own here, so a failed step reports which earlier steps already ran |
   | MongoDB | create/rename/drop/truncate collections (drop also for views); rename or remove a field in every document; create/drop indexes |
   | Valkey, Redis | rename a key (`RENAMENX`, so an existing key is never overwritten) and delete it (`UNLINK`) |
+  | ClickHouse | create tables (`MergeTree`, ordered by the key columns); rename/drop tables, views and dictionaries; truncate; add, drop, rename and alter columns. No index edits: the type of a data-skipping index is the whole decision. No transactional DDL, so a failed step reports which earlier steps already ran |
 
   Column types must be plain type names (`varchar(255)`, `numeric(10,2)`, `integer[]`,
-  `enum('a','b')`), and default expressions a keyword or a niladic call (`now()`,
+  `enum('a','b')`; on ClickHouse also nested ones such as `Map(String, UInt64)`), and default expressions a keyword or a niladic call (`now()`,
   `CURRENT_TIMESTAMP(6)`); literals are quoted by the plugin. Anything else goes through the
   query editor. Postgres runs a change in one transaction. Read-only sessions refuse `alter`
   at the proxy, in the studio process and in each plugin, and the read-only principal cannot
   run DDL either.
+- **ClickHouse (D537)** goes over its HTTP interface, one statement per request; the statements of
+  one run share an HTTP session, so `SET`, `USE` and temporary tables last for that run. Rows are
+  not edited in place: a ClickHouse primary key is a sort order, not a unique key. Use `INSERT`,
+  `ALTER TABLE … UPDATE` or `DELETE FROM` in the editor of a write session. Tables are paged by
+  offset in sorting-key order, so a merge between two pages can move rows. Stopping a query also
+  sends `KILL QUERY`.
 - **Limits** (enforced in the studio process): 1,000 rows per result by default (up to 10,000),
   16 MiB per response (then `truncated: true`), a 30 s statement timeout, one run at a time per
   session, and 8 sessions per node. Results stream as NDJSON and are never buffered past one
@@ -547,7 +555,7 @@ browser from the rows already loaded, so an export is bounded by the run's row a
 - Cross-node access via a node private address; bulk prune for databases; a scheduled PITR drill
   (the drill itself is `scripts/pitr-drill.sh`; see [PITR.md](./PITR.md) for the remaining gaps).
 - Engine parity (§17): metrics samplers, TLS and named credentials for the newer engines, Valkey/Redis
-  backups (RDB), and a studio plugin and backups (`BACKUP … TO File`) for ClickHouse.
+  backups (RDB), and backups (`BACKUP … TO File`) for ClickHouse.
 
 ## 16. Per-org networks and named credentials (plan 04b)
 
@@ -619,7 +627,7 @@ panels:
 | Capability | Postgres | MySQL | MariaDB | MongoDB | Valkey | Redis | ClickHouse |
 |---|---|---|---|---|---|---|---|
 | Owner password rotation | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (live, no restart) |
-| Studio (native, D96) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – |
+| Studio (native, D96) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (no row edits, D537) |
 | Backups + restore into a new database | ✓ `pg_dump -Fc` | ✓ `mysqldump` | ✓ `mariadb-dump` | ✓ `mongodump --archive --gzip` | ✓ RDB (`valkey-cli --rdb`) | ✓ RDB (`redis-cli --rdb`) | ✓ `BACKUP DATABASE … TO File(zip)` |
 | Per-minute metrics (§5) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Tables or collections snapshot | ✓ | ✓ | ✓ | ✓ | – | – | ✓ |

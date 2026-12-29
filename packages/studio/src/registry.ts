@@ -16,6 +16,7 @@ export const pluginLoaders: Partial<Record<DatabaseEngine, PluginLoader>> = {
 	mongodb: () => import('./plugins/mongodb/index.ts').then((m) => m.mongodbPlugin),
 	valkey: () => import('./plugins/keyvalue/index.ts').then((m) => m.keyvaluePlugin),
 	redis: () => import('./plugins/keyvalue/index.ts').then((m) => m.keyvaluePlugin),
+	clickhouse: () => import('./plugins/clickhouse/index.ts').then((m) => m.clickhousePlugin),
 };
 
 const loaded = new Map<DatabaseEngine, Promise<StudioPlugin>>();

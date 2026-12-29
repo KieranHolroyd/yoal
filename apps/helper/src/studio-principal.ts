@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { assertRecord, ValidationError, type DatabaseEngine } from './validate.ts';
 
 /**
@@ -15,6 +16,7 @@ import { assertRecord, ValidationError, type DatabaseEngine } from './validate.t
  * | Postgres | `LOGIN`, `pg_read_all_data`, `CONNECT` on the database, connection limit 4, read-only default |
  * | MySQL, MariaDB | `SELECT, SHOW VIEW` on the database, `MAX_USER_CONNECTIONS 4` |
  * | MongoDB | `read` on the database, defined in `admin` like the owner |
+ * | ClickHouse | `SELECT, SHOW` on the database, two system tables (its own queries only), `readonly = 2` |
  * | Valkey, Redis | ACL `+@read +@connection -@write -@admin -@dangerous` plus the plugin's gate commands |
  *
  * Valkey/Redis keep config-file ACL users only in memory, so the verb also writes the user into
@@ -197,9 +199,36 @@ export function studioPrincipalPlan(owner: StudioPrincipalOwner, password: strin
 				verified: (stdout) => /^\(integer\) \d+$|^\d+$/.test(stdout.trim()),
 			};
 		}
-		case 'clickhouse':
-			// No studio plugin yet (the engine's `console` capability is off), so no principal.
-			throw new ValidationError('The read-only studio account is not available for clickhouse');
+		case 'clickhouse': {
+			requireDatabase(owner);
+			// The hash, not the password: the statement lands in the server's query log.
+			const hash = createHash('sha256').update(password).digest('hex');
+			const account = `IDENTIFIED WITH sha256_hash BY '${hash}' SETTINGS readonly = 2`;
+			const sql = [
+				`CREATE USER IF NOT EXISTS ${user} ${account};`,
+				`ALTER USER ${user} ${account};`,
+				`REVOKE ALL ON *.* FROM ${user};`,
+				`GRANT SELECT, SHOW ON \`${owner.database}\`.* TO ${user};`,
+				`GRANT SELECT ON system.data_skipping_indices TO ${user};`,
+				// `KILL QUERY` needs to read this table, which shows every user's query text. The policy
+				// (before the grant) leaves only the account's own rows; other users are unaffected.
+				`CREATE ROW POLICY OR REPLACE ${user} ON system.processes FOR SELECT USING user = '${user}' TO ${user};`,
+				`GRANT SELECT ON system.processes TO ${user};`,
+				'',
+			].join('\n');
+			const client = ['clickhouse-client', '--host', '127.0.0.1', '--user'];
+			return {
+				// A SQL user is stored under the data directory, so it survives restarts.
+				apply: { command: [...client, owner.user, '--multiquery'], env: { CLICKHOUSE_PASSWORD: owner.password }, stdin: sql },
+				applied: () => true,
+				verify: {
+					command: [...client, user, '--database', owner.database, '--query', 'SELECT 1'],
+					env: { CLICKHOUSE_PASSWORD: password },
+					stdin: null,
+				},
+				verified: (stdout) => stdout.trim() === '1',
+			};
+		}
 	}
 }
 

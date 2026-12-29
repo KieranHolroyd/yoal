@@ -17,7 +17,7 @@
 	{#if nodes}
 		<div class="flex items-center justify-between gap-2">
 			<p class="text-xs text-muted-foreground">
-				Explain does not run the statement unless it says ANALYZE. Bars compare each node's cost.
+				Explain does not run the statement unless it says ANALYZE.{max === null ? '' : " Bars compare each node's cost."}
 			</p>
 			<Button variant="ghost" size="xs" onclick={() => (raw = !raw)}>
 				{raw ? 'Plan tree' : 'Raw JSON'}

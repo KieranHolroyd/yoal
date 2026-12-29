@@ -17,7 +17,7 @@
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { RedisClient, SQL } from 'bun';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -26,9 +26,11 @@ import {
 	withKeyValueStudioUser,
 	type StudioPrincipalOwner,
 } from '../../../apps/helper/src/studio-principal.ts';
+import { renderClickHouseServerConfig, renderClickHouseUsers } from '../../../apps/helper/src/clickhouse-config.ts';
 import { renderKeyValueConfig } from '../../../apps/helper/src/units.ts';
 import { collect, rowsOf } from '../../../packages/studio/src/conformance.ts';
 import type { StudioPlugin, StudioTarget } from '../../../packages/studio/src/driver.ts';
+import { clickhousePlugin } from '../../../packages/studio/src/plugins/clickhouse/index.ts';
 import { keyvaluePlugin } from '../../../packages/studio/src/plugins/keyvalue/index.ts';
 import { MongoClient } from '../../../packages/studio/src/plugins/mongodb/test-support.ts';
 import { mongodbPlugin } from '../../../packages/studio/src/plugins/mongodb/index.ts';
@@ -142,6 +144,28 @@ const cases: Case[] = [
 		read: 'GET item:1',
 		writes: ['SET item:1 x', 'DEL item:2', 'FLUSHALL', 'CONFIG SET appendonly no', 'ACL SETUSER evil on', 'EVAL "return 1" 0'],
 	},
+	{
+		engine: 'clickhouse',
+		version: '26.8',
+		image: 'clickhouse/clickhouse-server:26.8',
+		containerPort: 8123,
+		plugin: clickhousePlugin,
+		read: 'SELECT id, name FROM items ORDER BY id',
+		writes: [
+			"INSERT INTO items VALUES (9, 'x')",
+			"ALTER TABLE items UPDATE name = 'x' WHERE 1",
+			'DELETE FROM items WHERE 1',
+			'CREATE TABLE evil (a Int8) ENGINE = Memory',
+			'CREATE TEMPORARY TABLE evil (a Int8)',
+			'DROP TABLE items',
+			'TRUNCATE TABLE items',
+			'SET readonly = 0; DROP TABLE items',
+			'CREATE USER evil',
+			"SELECT * FROM url('http://127.0.0.1:8123/ping', 'LineAsString')",
+			'SELECT query FROM system.query_log',
+			'SYSTEM FLUSH LOGS',
+		],
+	},
 ];
 
 if (process.env.YOAL_E2E_STUDIO_RO_MATRIX === '1') {
@@ -152,6 +176,7 @@ if (process.env.YOAL_E2E_STUDIO_RO_MATRIX === '1') {
 		['mongodb', '9.0', 'mongo:9.0'],
 		['valkey', '8.1', 'valkey/valkey:8.1-alpine'],
 		['redis', '8.8', 'redis:8.8-alpine'],
+		['clickhouse', '26.3', 'clickhouse/clickhouse-server:26.3'],
 	];
 	for (const [engine, version, image] of more) {
 		const base = cases.find((item) => item.engine === engine)!;
@@ -246,6 +271,27 @@ if (!enabled || !engine) {
 					command: [instance.engine === 'valkey' ? 'valkey-server' : 'redis-server', '/etc/yoal/server.conf'],
 				});
 				break;
+			case 'clickhouse': {
+				// The helper's generated config directory and fixed env (docs/DATABASES.md §17).
+				const dir = join(tempDir, `clickhouse-${instance.version}`);
+				await mkdir(dir, { recursive: true });
+				await writeFile(join(dir, 'config.xml'), renderClickHouseServerConfig({ memoryMb: 1024 }));
+				await writeFile(join(dir, 'users.xml'), renderClickHouseUsers({ user: DB, password: OWNER_PASSWORD }));
+				await chmod(dir, 0o755);
+				await runtime.runContainer({
+					...common,
+					volumes: [[dir, '/etc/yoal/clickhouse']],
+					env: {
+						CLICKHOUSE_CONFIG: '/etc/yoal/clickhouse/config.xml',
+						CLICKHOUSE_SKIP_USER_SETUP: '1',
+						CLICKHOUSE_WATCHDOG_ENABLE: '0',
+						CLICKHOUSE_USER: DB,
+						CLICKHOUSE_PASSWORD: OWNER_PASSWORD,
+						CLICKHOUSE_DB: DB,
+					},
+				});
+				break;
+			}
 		}
 		await waitFor(`${instance.label} ready`, () => seed(instance), { timeoutMs: 240_000, intervalMs: 1_000 });
 	}
@@ -255,6 +301,19 @@ if (!enabled || !engine) {
 		// Same inode, so the bind mount sees the new content on the next start.
 		await writeFile(instance.configPath, studioPassword ? withKeyValueStudioUser(base, studioPassword) : base);
 		await chmod(instance.configPath, 0o644);
+	}
+
+	/** One statement as the ClickHouse owner over HTTP; the response text. */
+	async function clickhouse(instance: Instance, sql: string): Promise<string> {
+		const response = await fetch(`http://127.0.0.1:${instance.port}/?database=${DB}`, {
+			method: 'POST',
+			headers: { 'X-ClickHouse-User': DB, 'X-ClickHouse-Key': OWNER_PASSWORD },
+			body: sql,
+			signal: AbortSignal.timeout(10_000),
+		});
+		const text = await response.text();
+		if (!response.ok) throw new Error(text);
+		return text.trim();
 	}
 
 	/** Seed three rows as the owner; true once the engine accepts the owner over TCP. */
@@ -304,6 +363,11 @@ if (!enabled || !engine) {
 					client.close();
 				}
 			}
+			case 'clickhouse':
+				await clickhouse(instance, 'CREATE TABLE IF NOT EXISTS items (id Int32, name String) ENGINE = MergeTree ORDER BY id');
+				if ((await clickhouse(instance, 'SELECT count() FROM items')) === '0')
+					await clickhouse(instance, "INSERT INTO items VALUES (1, 'one'), (2, 'two'), (3, 'three')");
+				return true;
 		}
 	}
 
@@ -353,6 +417,11 @@ if (!enabled || !engine) {
 					client.close();
 				}
 			}
+			case 'clickhouse':
+				return clickhouse(
+					instance,
+					"SELECT concat(arrayStringConcat(arraySort(groupArray(concat(toString(id), ':', name))), ','), '|evil=', toString((SELECT count() FROM system.tables WHERE name = 'evil') + (SELECT count() FROM system.users WHERE name = 'evil'))) FROM items",
+				);
 		}
 	}
 

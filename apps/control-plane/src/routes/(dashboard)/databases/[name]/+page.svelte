@@ -1426,7 +1426,7 @@
 				{#snippet footer()}
 					<span class="flex flex-wrap items-center gap-2">
 						<TerminalIcon class="size-3.5" />
-						Run queries, and browse and edit rows, in the database studio.
+						{db.engine === 'clickhouse' ? 'Run queries and browse tables' : 'Run queries, and browse and edit rows,'} in the database studio.
 						{#if data.dbCan.console && data.studioEnabled && caps.console}
 							<Button
 								variant="link"

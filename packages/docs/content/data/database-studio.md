@@ -7,9 +7,9 @@ The database studio is a browser workspace for a managed database. Open it from 
 
 ## Supported engines
 
-The studio works for PostgreSQL, MySQL, MariaDB, MongoDB, Valkey and Redis. ClickHouse databases have no studio, so the **Open studio** link is not shown for them. For the other engines, see [managed databases](/data/databases).
+The studio works for every [managed database](/data/databases) engine: PostgreSQL, MySQL, MariaDB, MongoDB, Valkey, Redis and ClickHouse.
 
-Each engine has its own object model. Relational engines show schemas, tables and views in a tree; MongoDB shows collections as documents; Valkey and Redis show keys by type. The grid and query editor work the same way across them, but what you can change, and which query tools appear, depends on the engine. Key-value engines have no **Explain**.
+Each engine has its own object model. Relational engines show schemas, tables and views in a tree; MongoDB shows collections as documents; Valkey and Redis show keys by type. The grid and query editor work the same way across them, but what you can change, and which query tools appear, depends on the engine. Key-value engines have no **Explain**, and ClickHouse rows are not edited in the grid.
 
 ## Opening a session
 
@@ -39,6 +39,8 @@ Pick an object in the tree on the left to open it in a tab. Tables and collectio
 - **Sorting.** Click a column header to sort by that column: the first click sorts ascending, the second descending, and the third clears the sort. Shift-click adds a column to the sort. You can sort by up to eight columns.
 - **Filtering.** Open the filter builder to add conditions. Each condition takes a column, an operator and a value, and **Apply filter** reloads the page. The operators are `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `like`, `ilike`, `in`, `is null` and `is not null`. Filters go to the database, so only matching rows are sent to your browser. Key-value and MongoDB objects use their own filter forms instead of these operators.
 
+ClickHouse tables open in the order of their sorting key. ClickHouse merges stored data in the background, so on a table that is being written to, a row can move between two pages.
+
 Long text, JSON and binary values show a preview of up to 64 KiB. Select a truncated cell and open the inspector to load the full value. The studio marks any result that reached a limit (see [limits](#limits)).
 
 ## Editing rows
@@ -49,9 +51,11 @@ You can edit rows of a table that has a primary key, in a write session. Views, 
 2. Use **Add row** to insert a row. **Delete row** marks the selected row for removal, and **Restore row** undoes that. Nothing is written yet.
 3. The pending-changes tray counts your changes. Choose **Review** to see each one, **Discard** to drop them, or **Apply** to write them.
 
+ClickHouse tables have no edit controls, even in a write session. A ClickHouse primary key sets the order rows are stored in and does not have to be unique, so the studio cannot be sure it would change only the row you see. Use `INSERT`, `ALTER TABLE … UPDATE` or `DELETE FROM` in a query instead.
+
 Apply runs every change in one transaction. If any row changed in the database since you loaded it, the whole batch is rolled back, the conflicting rows are marked, and your changes stay in the tray so you can reload and try again. A single apply accepts up to 1,000 changes.
 
-Structure changes, such as adding a column or an index, also need a write session. The studio shows them for review before they run. Which structure changes are offered depends on the engine.
+Structure changes, such as adding a column or an index, also need a write session. The studio shows them for review before they run. Which structure changes are offered depends on the engine. On ClickHouse, a new table uses the `MergeTree` engine, and its key columns decide how rows are sorted. For another table engine, partitions, a TTL or a data-skipping index, use SQL.
 
 ## Running queries
 
@@ -59,13 +63,13 @@ The **Query** tab opens an editor for the database's own language: SQL for the r
 
 - **Run** executes the selected text, or the whole editor if nothing is selected. Use **⌘/Ctrl+Enter**. **Esc** stops a running query, and the database cancels it.
 - Each run takes the **Max rows** you choose from the toolbar. The choices are 100 and 1,000, and the session cap applies on top of that.
-- **Explain** shows the plan the database would use for the statement, as a tree. It is available for PostgreSQL, MySQL, MariaDB and MongoDB.
+- **Explain** shows the plan the database would use for the statement, as a tree. It is available for PostgreSQL, MySQL, MariaDB, MongoDB and ClickHouse. For ClickHouse it also shows how many parts and granules each index leaves to read.
 - Results appear in the grid below the editor. Use **Export** to download the loaded rows as CSV or JSON. The export contains only the rows already in the grid, so a truncated result exports truncated.
 - Recent queries are kept in your browser, up to 200 per database. They are not sent to Yoal.
 
 ### Read-only queries
 
-In a read-only session, the database refuses writes. For PostgreSQL, each statement runs in a read-only transaction, and a statement cannot switch it to read-write. For MySQL and MariaDB, the read-only account has `SELECT` and `SHOW VIEW` only. For MongoDB and Valkey or Redis, the studio blocks write commands, and the read-only account cannot run them either.
+In a read-only session, the database refuses writes. For PostgreSQL, each statement runs in a read-only transaction, and a statement cannot switch it to read-write. For MySQL and MariaDB, the read-only account has `SELECT` and `SHOW VIEW` only. For ClickHouse, the account can only read this database, and `SETTINGS` clauses still work. For MongoDB and Valkey or Redis, the studio blocks write commands, and the read-only account cannot run them either.
 
 Only one statement can run at a time in a session. If you start another while one is running, the studio reports that another statement is still running. Stop the first one with **Esc**, or wait for it to finish.
 

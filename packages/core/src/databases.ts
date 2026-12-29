@@ -453,8 +453,8 @@ export class DatabaseService {
 			},
 			result: 'ok',
 		});
-		// The read-only studio principal (plan 22 track G); the node applies it once running. Engines
-		// without a studio (ClickHouse) have no principal, and their helper verb refuses one.
+		// The read-only studio principal (plan 22 track G); the node applies it once running. An
+		// engine without a studio has no principal.
 		if (info.capabilities.console) this.ctx.databaseStudio.principals.ensure(id, 'create');
 		this.ctx.projects.bump(principal.orgId);
 		return this.toView(this.requireRow(principal, input.name));

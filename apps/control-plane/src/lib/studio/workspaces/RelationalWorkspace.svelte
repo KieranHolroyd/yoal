@@ -468,7 +468,7 @@
 		{/if}
 
 		{#if description && !description.editable && description.reason}
-			<Notice tone="info" title="Read-only object">{description.reason}</Notice>
+			<Notice tone="info" title={info.capabilities.edit ? 'Read-only object' : 'Rows are not edited in place'}>{description.reason}</Notice>
 		{:else if description?.editable && info.readOnly && keyColumns.length > 0}
 			<p class="text-xs text-muted-foreground">
 				This session is read-only. Enable writes in the header to edit rows.

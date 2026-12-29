@@ -284,12 +284,67 @@ const MYSQL_KEYWORDS = [
 	'REGEXP'
 ];
 
+/** Statements ClickHouse does not have: no transactions, no foreign keys, no plain indexes. */
+const NOT_CLICKHOUSE = new Set(['BEGIN', 'COMMIT', 'ROLLBACK', 'FOREIGN KEY', 'REFERENCES', 'CREATE INDEX']);
+
+const CLICKHOUSE_KEYWORDS = [
+	'PREWHERE',
+	'FINAL',
+	'SAMPLE',
+	'ARRAY JOIN',
+	'ASOF JOIN',
+	'LIMIT BY',
+	'WITH TOTALS',
+	'QUALIFY',
+	'OVER',
+	'PARTITION BY',
+	'WINDOW',
+	'ILIKE',
+	'SETTINGS',
+	'FORMAT',
+	'ENGINE',
+	'MergeTree',
+	'ReplacingMergeTree',
+	'SummingMergeTree',
+	'AggregatingMergeTree',
+	'TTL',
+	'CREATE MATERIALIZED VIEW',
+	'OPTIMIZE TABLE',
+	'SHOW TABLES',
+	'SHOW CREATE TABLE',
+	'DESCRIBE TABLE',
+	'EXPLAIN indexes = 1',
+	'EXPLAIN PIPELINE',
+	'count()',
+	'uniq',
+	'uniqExact',
+	'quantile',
+	'argMax',
+	'argMin',
+	'groupArray',
+	'countIf',
+	'sumIf',
+	'now()',
+	'today()',
+	'toDate',
+	'toDateTime',
+	'toStartOfMinute',
+	'toStartOfHour',
+	'toStartOfDay',
+	'toStartOfInterval',
+	'formatReadableSize',
+	'JSONExtractString',
+	'arrayJoin'
+];
+
 export function sqlKeywords(dialect: StudioInfo['capabilities']['dialect']): string[] {
 	if (dialect === 'postgres') return [...SQL_KEYWORDS, ...POSTGRES_KEYWORDS];
 	if (dialect === 'mysql' || dialect === 'mariadb') {
 		const extra = dialect === 'mariadb' ? ['RETURNING', 'SEQUENCE'] : [];
 		return [...SQL_KEYWORDS, ...MYSQL_KEYWORDS, ...extra];
 	}
+	if (dialect === 'clickhouse')
+		return [...SQL_KEYWORDS.filter((word) => !NOT_CLICKHOUSE.has(word)), ...CLICKHOUSE_KEYWORDS];
 	return [...SQL_KEYWORDS];
 }
 

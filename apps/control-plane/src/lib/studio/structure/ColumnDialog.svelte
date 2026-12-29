@@ -12,6 +12,7 @@
 		commonTypes,
 		editDraft,
 		emptyColumn,
+		hasIdentity,
 		type ColumnDraft,
 		type ColumnEditDraft
 	} from './changes.js';
@@ -44,7 +45,7 @@
 	let wasOpen = false;
 	$effect(() => {
 		if (open && !wasOpen) {
-			draft = column ? { ...editDraft(column), identity: false } : { ...emptyColumn() };
+			draft = column ? { ...editDraft(column), identity: false } : { ...emptyColumn(dialect) };
 			error = null;
 		}
 		wasOpen = open;
@@ -83,7 +84,9 @@
 				<Dialog.Description>
 					{column
 						? 'Only what you change is sent. Changing a type converts the values already stored, which can fail.'
-						: 'A NOT NULL column needs a default when the table already has rows.'}
+						: dialect === 'clickhouse'
+							? "Rows already in the table get the default, or the type's empty value: 0 or an empty string."
+							: 'A NOT NULL column needs a default when the table already has rows.'}
 				</Dialog.Description>
 			</Dialog.Header>
 
@@ -94,7 +97,7 @@
 				</div>
 				<div class="space-y-1.5">
 					<Label for="col-type-{uid}">Type</Label>
-					<Input id="col-type-{uid}" bind:value={draft.type} list="types-{uid}" autocomplete="off" spellcheck={false} class="font-mono" placeholder="e.g. text" />
+					<Input id="col-type-{uid}" bind:value={draft.type} list="types-{uid}" autocomplete="off" spellcheck={false} class="font-mono" placeholder={dialect === 'clickhouse' ? 'e.g. String' : 'e.g. text'} />
 				</div>
 			</div>
 
@@ -103,7 +106,7 @@
 					<Checkbox id="col-null-{uid}" bind:checked={draft.nullable} disabled={draft.identity} />
 					<Label for="col-null-{uid}" class="font-normal">Allows NULL</Label>
 				</div>
-				{#if !column}
+				{#if !column && hasIdentity(dialect)}
 					<div class="flex items-center gap-2">
 						<Checkbox id="col-identity-{uid}" bind:checked={draft.identity} />
 						<Label for="col-identity-{uid}" class="font-normal">
@@ -142,7 +145,7 @@
 							autocomplete="off"
 							spellcheck={false}
 							class="h-8 min-w-0 flex-1 font-mono"
-							placeholder={draft.defaultMode === 'literal' ? 'quoted for you' : 'now(), CURRENT_TIMESTAMP'}
+							placeholder={draft.defaultMode === 'literal' ? 'quoted for you' : dialect === 'clickhouse' ? 'now(), today()' : 'now(), CURRENT_TIMESTAMP'}
 						/>
 					{/if}
 				</div>

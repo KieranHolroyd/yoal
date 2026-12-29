@@ -1,6 +1,6 @@
 /**
  * Explain plans as one tree shape (D413), whatever the engine returned: Postgres
- * `EXPLAIN (FORMAT JSON)`, MySQL/MariaDB `EXPLAIN FORMAT=JSON` and MongoDB `explain`. The raw JSON
+ * `EXPLAIN (FORMAT JSON)`, ClickHouse `EXPLAIN json = 1` (the same shape), MySQL/MariaDB `EXPLAIN FORMAT=JSON` and MongoDB `explain`. The raw JSON
  * stays available beside it; `planTree` returns null for a shape it does not know.
  */
 
@@ -41,6 +41,21 @@ const PG_DETAIL_KEYS = [
 	'Output'
 ] as const;
 
+/** `PrimaryKey (id): (id in [6, +Inf)), 1/12 parts, 3/900 granules`: how much an index left to read. */
+function clickhouseIndex(index: Record<string, unknown>): string {
+	const name = text(index['Name']);
+	const keys = Array.isArray(index['Keys']) ? ` (${index['Keys'].join(', ')})` : '';
+	const facts: string[] = [];
+	const condition = text(index['Condition']);
+	if (condition) facts.push(condition);
+	for (const unit of ['Parts', 'Granules']) {
+		const selected = num(index[`Selected ${unit}`]);
+		const initial = num(index[`Initial ${unit}`]);
+		if (selected !== null && initial !== null) facts.push(`${selected}/${initial} ${unit.toLowerCase()}`);
+	}
+	return `${text(index['Type']) ?? 'Index'}${name ? ` ${name}` : ''}${keys}: ${facts.join(', ')}`;
+}
+
 function pgNode(node: Record<string, unknown>): PlanNode {
 	const type = text(node['Node Type']) ?? 'Plan';
 	const join = text(node['Join Type']);
@@ -51,6 +66,11 @@ function pgNode(node: Record<string, unknown>): PlanNode {
 	if (relation) parts.push(`on ${relation}${alias && alias !== relation ? ` ${alias}` : ''}`);
 	if (index) parts.push(`using ${index}`);
 	const detail: string[] = [];
+	// ClickHouse: what the step is for, or the table it reads.
+	const description = text(node['Description']);
+	if (description && type.startsWith('ReadFrom')) parts.push(description);
+	else if (description) detail.push(description);
+	if (Array.isArray(node['Indexes'])) detail.push(...node['Indexes'].filter(isRecord).map(clickhouseIndex));
 	for (const key of PG_DETAIL_KEYS) {
 		const value = node[key];
 		if (Array.isArray(value)) detail.push(`${key}: ${value.join(', ')}`);

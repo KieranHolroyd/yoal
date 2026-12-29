@@ -210,6 +210,35 @@ export type ApplyResult = z.infer<typeof applyResultSchema>;
 const TYPE_WORDS = String.raw`[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?(?: [A-Za-z_][A-Za-z0-9_]*)*`;
 const TYPE_ARGS = String.raw`\(\s*(?:\d+(?:\s*,\s*\d+)?|'(?:[^'\\\r\n;]|'')*'(?:\s*,\s*'(?:[^'\\\r\n;]|'')*')*)\s*\)`;
 export const COLUMN_TYPE_PATTERN = new RegExp(`^${TYPE_WORDS}(?:\\s*${TYPE_ARGS})?(?: ${TYPE_WORDS})?(?:\\[\\])*$`);
+
+/**
+ * A type with types inside it, as ClickHouse writes them: `Array(String)`, `Map(String, UInt64)`,
+ * `DateTime64(3, 'UTC')`, `Enum8('a' = 1)`. One word, then one balanced pair of parentheses that
+ * closes the type, holding only words, integers, commas and quoted strings (with `= <integer>`): nothing in it can
+ * end the type, end a statement or open a comment.
+ */
+const NESTED_TYPE_TOKENS = /[A-Za-z_][A-Za-z0-9_.]*|-?\d+|'(?:[^'\\\r\n;]|'')*'(?: *= *-?\d+)?|[(),]| +/y;
+export function isNestedColumnType(type: string): boolean {
+	if (!/^[A-Za-z_][A-Za-z0-9_]*\(/.test(type)) return false;
+	let depth = 0;
+	NESTED_TYPE_TOKENS.lastIndex = 0;
+	while (NESTED_TYPE_TOKENS.lastIndex < type.length) {
+		const token = NESTED_TYPE_TOKENS.exec(type)?.[0];
+		if (token === undefined) return false;
+		if (token === '(') depth += 1;
+		else if (token === ')') {
+			depth -= 1;
+			if (depth === 0) return NESTED_TYPE_TOKENS.lastIndex === type.length;
+		}
+	}
+	return false;
+}
+
+/** Any column type a structure edit may name. Each plugin narrows this to what its engine has. */
+export function isColumnType(type: string): boolean {
+	return COLUMN_TYPE_PATTERN.test(type) || isNestedColumnType(type);
+}
+
 export const DEFAULT_EXPRESSION_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?(?:\(\s*\d{0,2}\s*\))?$/;
 
 /** Any engine identifier: a table, column, index, collection, field path or key name. */
@@ -224,7 +253,7 @@ export const columnTypeSchema = z
 	.trim()
 	.min(1)
 	.max(200)
-	.regex(COLUMN_TYPE_PATTERN, 'Use a plain type name such as varchar(255), numeric(10,2) or integer[].');
+	.refine(isColumnType, 'Use a type name such as varchar(255), numeric(10,2), integer[] or Array(String).');
 
 export const columnDefaultSchema = z.union([
 	/** A constant, quoted by the plugin. */
@@ -369,7 +398,7 @@ export const studioCapabilitiesSchema = z.object({
 	family: z.enum(studioFamilies),
 	/** Editor language for `run`. */
 	language: z.enum(['sql', 'mongo', 'redis']),
-	dialect: z.enum(['postgres', 'mysql', 'mariadb']).optional(),
+	dialect: z.enum(['postgres', 'mysql', 'mariadb', 'clickhouse']).optional(),
 	edit: z.enum(['primary-key', 'document-id', 'key']).or(z.literal(false)),
 	cancel: z.enum(['native', 'kill-connection', 'kill-op', 'none']),
 	explain: z.boolean(),

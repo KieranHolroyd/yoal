@@ -28,6 +28,33 @@ describe('planTree (D413)', () => {
 		expect(maxCost(tree!)).toBe(120.5);
 	});
 
+	test('ClickHouse plans name the table read and what each index left', () => {
+		const tree = planTree([
+			{
+				Plan: {
+					'Node Type': 'Sorting',
+					Description: 'Sorting for ORDER BY',
+					Plans: [
+						{
+							'Node Type': 'ReadFromMergeTree',
+							Description: 'app.t',
+							Indexes: [
+								{ Type: 'PrimaryKey', Keys: ['id'], Condition: '(id in [6, +Inf))', 'Initial Parts': 12, 'Selected Parts': 1, 'Initial Granules': 900, 'Selected Granules': 3 },
+								{ Type: 'Skip', Name: 'idx_s', 'Initial Parts': 1, 'Selected Parts': 0, 'Initial Granules': 3, 'Selected Granules': 0 }
+							]
+						}
+					]
+				}
+			}
+		]);
+		expect(tree![0]).toMatchObject({ label: 'Sorting', detail: ['Sorting for ORDER BY'], cost: null });
+		expect(tree![0]!.children[0]).toMatchObject({
+			label: 'ReadFromMergeTree app.t',
+			detail: ['PrimaryKey (id): (id in [6, +Inf)), 1/12 parts, 3/900 granules', 'Skip idx_s: 0/1 parts, 0/3 granules']
+		});
+		expect(maxCost(tree!)).toBeNull();
+	});
+
 	test('MySQL plans: query block, sort, nested loop of tables', () => {
 		const tree = planTree({
 			query_block: {

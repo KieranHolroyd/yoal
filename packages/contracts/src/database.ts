@@ -289,8 +289,8 @@ export const databaseEngineRegistry: Record<DatabaseEngine, DatabaseEngineInfo> 
 		containerEnv: { user: 'CLICKHOUSE_USER', password: 'CLICKHOUSE_PASSWORD', database: 'CLICKHOUSE_DB' },
 		// A newer LTS reads the previous LTS's data dir in place; downgrades are refused.
 		inPlaceUpgrade: 'forward',
-		// Core lifecycle, live owner rotation and native BACKUP/RESTORE backups. No studio plugin yet.
-		capabilities: { ...CORE_CAPABILITIES, backups: true, tableStats: true, slowQueries: true, console: false },
+		// Core lifecycle, live owner rotation, native BACKUP/RESTORE backups and the studio (D537).
+		capabilities: { ...CORE_CAPABILITIES, backups: true, tableStats: true, slowQueries: true },
 	},
 };
 

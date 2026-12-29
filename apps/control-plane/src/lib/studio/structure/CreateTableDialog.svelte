@@ -8,7 +8,7 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
-	import { commonTypes, emptyColumn, starterColumns, tableChange, type ColumnDraft } from './changes.js';
+	import { commonTypes, emptyColumn, hasIdentity, starterColumns, tableChange, type ColumnDraft } from './changes.js';
 
 	/**
 	 * A new table: its schema (engines with a schema level), name, columns and primary key. Each
@@ -74,7 +74,12 @@
 			<Dialog.Header>
 				<Dialog.Title>New table</Dialog.Title>
 				<Dialog.Description>
-					Indexes and foreign keys can be added afterwards from the table's Structure tab, or with SQL.
+					{#if dialect === 'clickhouse'}
+						Makes a MergeTree table. Rows are stored in the order of the key columns, so pick the ones you filter by
+						most. The key does not have to be unique. For another engine, partitions or a TTL, use SQL.
+					{:else}
+						Indexes and foreign keys can be added afterwards from the table's Structure tab, or with SQL.
+					{/if}
 				</Dialog.Description>
 			</Dialog.Header>
 
@@ -104,7 +109,9 @@
 							<th scope="col" class="px-2 py-1.5 font-medium">Type</th>
 							<th scope="col" class="px-2 py-1.5 font-medium">NULL</th>
 							<th scope="col" class="px-2 py-1.5 font-medium">Key</th>
-							<th scope="col" class="px-2 py-1.5 font-medium">{dialect === 'postgres' ? 'Identity' : 'Auto inc.'}</th>
+							{#if hasIdentity(dialect)}
+								<th scope="col" class="px-2 py-1.5 font-medium">{dialect === 'postgres' ? 'Identity' : 'Auto inc.'}</th>
+							{/if}
 							<th scope="col" class="px-2 py-1.5 font-medium">Default</th>
 							<th scope="col"><span class="sr-only">Remove</span></th>
 						</tr>
@@ -130,11 +137,13 @@
 									<Checkbox bind:checked={row.nullable} aria-label="Column {n} allows NULL" disabled={row.key || row.identity} />
 								</td>
 								<td class="p-1.5 text-center">
-									<Checkbox bind:checked={row.key} aria-label="Column {n} is in the primary key" />
+									<Checkbox bind:checked={row.key} aria-label="Column {n} is in the {dialect === 'clickhouse' ? 'sorting' : 'primary'} key" />
 								</td>
-								<td class="p-1.5 text-center">
-									<Checkbox bind:checked={row.identity} aria-label="Column {n} is generated" />
-								</td>
+								{#if hasIdentity(dialect)}
+									<td class="p-1.5 text-center">
+										<Checkbox bind:checked={row.identity} aria-label="Column {n} is generated" />
+									</td>
+								{/if}
 								<td class="p-1.5">
 									<div class="flex gap-1">
 										<NativeSelect.Root size="sm" aria-label="Column {n} default" bind:value={row.defaultMode} disabled={row.identity}>
@@ -175,7 +184,7 @@
 					size="xs"
 					variant="ghost"
 					disabled={rows.length >= 500}
-					onclick={() => (rows = [...rows, { ...emptyColumn(), key: false }])}><PlusIcon />Add column</Button
+					onclick={() => (rows = [...rows, { ...emptyColumn(dialect), key: false }])}><PlusIcon />Add column</Button
 				>
 			</div>
 

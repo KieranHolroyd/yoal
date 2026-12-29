@@ -29,7 +29,8 @@ be:
 - **Native.** A Svelte workspace using the dashboard's own components, session and permissions.
   No iframe, no framing exception and no second login.
 
-It covers all six D95 engines: Postgres, MySQL, MariaDB, MongoDB, Valkey and Redis.
+It covers all six D95 engines: Postgres, MySQL, MariaDB, MongoDB, Valkey and Redis. ClickHouse
+was added later (D537, [DATABASES.md](../../DATABASES.md) §14).
 
 ## Non-goals (v1)
 

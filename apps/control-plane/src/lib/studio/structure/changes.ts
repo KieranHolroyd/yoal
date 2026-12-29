@@ -4,8 +4,8 @@
  * re-validates types and defaults; the checks here only give the form an early, clear message.
  */
 import {
-	COLUMN_TYPE_PATTERN,
 	DEFAULT_EXPRESSION_PATTERN,
+	isColumnType,
 	type Column,
 	type ColumnDefault,
 	type ObjectRef,
@@ -113,10 +113,13 @@ export interface ColumnEditDraft {
 	defaultText: string;
 }
 
-export const emptyColumn = (): ColumnDraft => ({
+type Dialect = StudioInfo['capabilities']['dialect'];
+
+/** ClickHouse columns are NOT NULL unless asked: `Nullable` costs space and speed there. */
+export const emptyColumn = (dialect?: Dialect): ColumnDraft => ({
 	name: '',
 	type: '',
-	nullable: true,
+	nullable: dialect !== 'clickhouse',
 	defaultMode: 'none',
 	defaultText: '',
 	identity: false
@@ -127,8 +130,8 @@ type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 export function typeError(type: string): string | null {
 	const trimmed = type.trim();
 	if (trimmed === '') return 'Enter a type.';
-	if (trimmed.length > 200 || !COLUMN_TYPE_PATTERN.test(trimmed))
-		return 'Use a plain type name such as varchar(255), numeric(10,2) or integer[].';
+	if (trimmed.length > 200 || !isColumnType(trimmed))
+		return 'Use a plain type name such as varchar(255), numeric(10,2), integer[] or Array(String).';
 	return null;
 }
 
@@ -174,7 +177,9 @@ export function editDraft(column: Column): ColumnEditDraft {
 	};
 }
 
-const normalType = (type: string) => type.trim().replace(/\s+/g, ' ').toLowerCase();
+/** Case and spacing do not change a type, except inside quotes (`Enum8('a' = 1)`). */
+const normalType = (type: string) =>
+	type.trim().replace(/'[^']*'|[^']+/g, (part) => (part.startsWith("'") ? part : part.replace(/\s+/g, ' ').toLowerCase()));
 
 /**
  * The changes an edit makes, in the order they must run: `alter-column` first, on the old name
@@ -252,8 +257,12 @@ export function tableChange(draft: TableDraft): Result<Extract<SchemaChangeInput
 	return { ok: true, value: { op: 'create-table', parent: [...draft.parent], name, columns, primaryKey } };
 }
 
-/** What a new table starts with: an identity key column. */
-export function starterColumns(dialect: StudioInfo['capabilities']['dialect']): ColumnDraft[] {
+/** Whether the engine can number rows by itself. */
+export const hasIdentity = (dialect: Dialect): boolean => dialect !== 'clickhouse';
+
+/** What a new table starts with: an identity key column, or a plain key where there is no identity. */
+export function starterColumns(dialect: Dialect): ColumnDraft[] {
+	if (!hasIdentity(dialect)) return [{ ...emptyColumn(dialect), name: 'id', type: 'UInt64' }];
 	return [{ ...emptyColumn(), name: 'id', type: dialect === 'postgres' ? 'bigint' : 'bigint unsigned', nullable: false, identity: true }];
 }
 
@@ -307,8 +316,34 @@ const MYSQL_TYPES = [
 	"enum('a','b')"
 ];
 
+const CLICKHOUSE_TYPES = [
+	'String',
+	'LowCardinality(String)',
+	'UInt8',
+	'UInt32',
+	'UInt64',
+	'Int32',
+	'Int64',
+	'Float64',
+	'Decimal(18, 4)',
+	'Bool',
+	'Date',
+	'DateTime',
+	'DateTime64(3)',
+	"DateTime64(3, 'UTC')",
+	'UUID',
+	'IPv4',
+	'IPv6',
+	"Enum8('a' = 1, 'b' = 2)",
+	'FixedString(16)',
+	'Array(String)',
+	'Map(String, String)',
+	'JSON'
+];
+
 /** Suggestions for the type field (any type the engine knows is accepted). */
-export function commonTypes(dialect: StudioInfo['capabilities']['dialect']): string[] {
+export function commonTypes(dialect: Dialect): string[] {
+	if (dialect === 'clickhouse') return CLICKHOUSE_TYPES;
 	if (dialect === 'postgres') return POSTGRES_TYPES;
 	if (dialect === 'mariadb') return [...MYSQL_TYPES, 'uuid'];
 	return MYSQL_TYPES;

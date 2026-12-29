@@ -22,7 +22,8 @@ export function monacoLanguage(
 ): string {
 	if (language === 'mongo') return 'json';
 	if (language === 'redis') return REDIS_LANGUAGE;
-	return dialect === 'mysql' || dialect === 'mariadb' ? 'mysql' : 'pgsql';
+	// ClickHouse quotes as MySQL does: backticks, and backslash escapes in strings.
+	return dialect === 'mysql' || dialect === 'mariadb' || dialect === 'clickhouse' ? 'mysql' : 'pgsql';
 }
 
 /** Completion sources by model URI. */

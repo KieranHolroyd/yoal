@@ -134,6 +134,7 @@ export function nextSort(sort: SortSpec, column: string, additive: boolean): Sor
 /** Quote one identifier for the session's SQL dialect. */
 export function quoteIdent(name: string, dialect: StudioCapabilities['dialect']): string {
 	if (dialect === 'mysql' || dialect === 'mariadb') return `\`${name.replaceAll('`', '``')}\``;
+	if (dialect === 'clickhouse') return `\`${name.replaceAll('\\', '\\\\').replaceAll('`', '\\`')}\``;
 	return `"${name.replaceAll('"', '""')}"`;
 }
 
