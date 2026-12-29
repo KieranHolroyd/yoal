@@ -85,7 +85,7 @@ export interface HaInitPlanView {
 	blockers: string[];
 }
 
-/** `POST /api/v1/ha/apply-flags` (D301): the queued Platform → Environment → Switches request. */
+/** `POST /api/v1/ha/apply-flags` (D301): the queued System → Environment → Switches request. */
 export interface HaApplyFlagsView {
 	requestId: string;
 	flags: HaInitFlagView[];

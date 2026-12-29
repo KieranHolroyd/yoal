@@ -160,10 +160,6 @@
 	);
 </script>
 
-<svelte:head>
-	<title>API keys · Settings · Yoal</title>
-</svelte:head>
-
 <SettingsHeader id="api-keys">
 	{#snippet actions()}
 		{#if data.canCreateKey}

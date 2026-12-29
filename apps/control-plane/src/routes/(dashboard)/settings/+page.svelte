@@ -99,10 +99,6 @@
 	}
 </script>
 
-<svelte:head>
-	<title>General · Settings · Yoal</title>
-</svelte:head>
-
 <SettingsHeader id="general" />
 
 <!-- Identity and people -->
@@ -282,7 +278,7 @@
 	</section>
 </div>
 
-<!-- The install's own health and setup moved to Platform → Overview (D317). -->
+<!-- The install's own health and setup moved to System → Overview (D317). -->
 {#if data.can.viewPlatform}
 	<p class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-muted-foreground">
 		<ServerCogIcon class="size-4 shrink-0" />
@@ -291,7 +287,7 @@
 			href={resolve(section('platform-overview').href)}
 			class="group inline-flex items-center gap-1 font-medium text-foreground"
 		>
-			Platform → Overview
+			System → Overview
 			<ArrowRightIcon class="size-3.5 transition-transform group-hover:translate-x-0.5" />
 		</a>
 	</p>

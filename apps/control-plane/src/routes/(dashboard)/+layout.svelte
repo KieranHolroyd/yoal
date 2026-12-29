@@ -52,10 +52,11 @@
 	import { palette, shortcutsOverlay } from './_lib/nav/palette-state.svelte.js';
 	import { providePins } from './_lib/nav/pins.svelte.js';
 	import { subnavFor } from './_lib/subnav.js';
+	import { provideViewerSections } from './settings/_lib/section-context.js';
 	import {
 		AREA_LABELS,
-		SECTIONS,
 		areaForPath,
+		listedSection,
 		section,
 		sectionForPath
 	} from './settings/_lib/sections.js';
@@ -97,7 +98,7 @@
 
 	/**
 	 * Keeps `edges` true to one pane's scroll position, and brings the current entry into view
-	 * when the pane opens on one below the fold (Platform roles, a long Settings list).
+	 * when the pane opens on one below the fold (System admins, a long Settings list).
 	 */
 	function scrollEdges(node: HTMLElement) {
 		const update = () => {
@@ -122,6 +123,8 @@
 	}
 	/** Pinned pages (D317), by context: the main navigation lists them, every pane toggles them. */
 	providePins(() => data);
+	/** The sections this person may open, for the tabs a merged section's header draws. */
+	provideViewerSections(() => data);
 	/** Breadcrumbs name every entry, visible or not, so a deep link still reads correctly. */
 	const nav = allMainNavItems();
 	type CrumbRoute = MainNavHref | '/(dashboard)/new';
@@ -203,44 +206,53 @@
 		const out: Crumb[] = [];
 		// The cloud shell lives in the header and its drawer, not the sidebar.
 		if (segments[0] === 'cloud-shell') return [{ label: 'Cloud shell' }];
-		// The Platform crumb opens the overview, for the people who may see it.
+		// The System crumb opens the overview, for the people who may see it.
 		const platformCrumb = (): Crumb =>
 			data.can.viewPlatform
 				? { label: AREA_LABELS.platform, href: resolve(section('platform-overview').href) }
 				: { label: AREA_LABELS.platform };
-		// A page that is a tab of a sidebar entry (Capacity & links under Nodes) sits below it, and
-		// below Platform when the entry is one of its sections.
+		// A page that is a tab of a sidebar entry (Connections under Servers) sits below it, and below
+		// System when the entry is one of its sections. A page further down (a pipeline's run) goes on
+		// from the tab.
+		let underTab = false;
 		for (const item of nav) {
 			const tab = item.also?.find((entry) => entry.path === `/${segments[0] ?? ''}`);
-			if (tab)
-				return [
-					...(areaForPath(item.path) === 'platform' ? [platformCrumb()] : []),
-					{ label: item.label, route: item.href },
-					{ label: tab.label }
-				];
+			if (!tab) continue;
+			out.push(
+				...(areaForPath(item.path) === 'platform' ? [platformCrumb()] : []),
+				{ label: item.label, route: item.href },
+				segments.length > 1
+					? { label: tab.label, href: resolve(tab.path as unknown as MainNavHref) }
+					: { label: tab.label }
+			);
+			if (segments.length === 1) return out;
+			underTab = true;
 		}
-		// A Settings or Platform section: the area, then the section's own name (and its tab, if any).
+		// A Settings or System section: the area, then the section's own name (and its tab, if any).
 		const area = areaForPath(page.url.pathname);
 		const entry = area ? sectionForPath(page.url.pathname) : undefined;
 		if (area && entry && entry.id !== 'general') {
 			const home = area === 'platform' ? section('platform-overview') : section('general');
-			const tab = SECTIONS.find(
-				(other) => other.nav === false && other.path === page.url.pathname && other.id !== entry.id
-			);
 			if (entry.id === home.id) return [{ label: AREA_LABELS[area] }];
+			const listed = listedSection(entry);
 			const rest = segments.slice(entry.path.split('/').filter(Boolean).length);
+			// General is the area itself, so its tab (Export) sits straight under Settings.
+			const parents: Crumb[] =
+				listed.id === entry.id || listed.id === home.id
+					? []
+					: [{ label: listed.label, href: resolve(listed.href) }];
+			const label = entry.tabOf ? (entry.tabLabel ?? entry.label) : entry.label;
 			return [
 				area === 'platform'
 					? platformCrumb()
 					: { label: AREA_LABELS[area], href: resolve(home.href) },
-				...(tab
-					? [{ label: entry.label, href: resolve(entry.href) }, { label: tab.label }]
-					: rest.length > 0 && !entry.also?.includes(page.url.pathname)
-						? [
-								{ label: entry.label, href: resolve(entry.href) },
-								...rest.map((raw) => ({ label: decodeURIComponent(raw), mono: true }))
-							]
-						: [{ label: entry.label }])
+				...parents,
+				...(rest.length > 0 && !entry.also?.includes(page.url.pathname)
+					? [
+							{ label, href: resolve(entry.href) },
+							...rest.map((raw) => ({ label: decodeURIComponent(raw), mono: true }))
+						]
+					: [{ label }])
 			];
 		}
 		if (top) out.push({ label: top.label, route: segments.length > 1 ? top.href : undefined });
@@ -255,7 +267,7 @@
 			top?.path === '/databases' ||
 			top?.path === '/storage' ||
 			top?.path === '/brokers' ||
-			top?.path === '/pipelines' ||
+			underTab ||
 			top?.path === '/cron';
 		for (const [index, raw] of segments.slice(1).entries()) {
 			const segment = decodeURIComponent(raw);

@@ -223,7 +223,7 @@ export class KubernetesService {
 
 	// ---------------------------------------------------------------- node component (K2)
 
-	/** The component on every node, for Nodes → Components and Platform → Kubernetes component. */
+	/** The component on every node, for Nodes → Components and System → Kubernetes add-on. */
 	components(principal: Principal): KubernetesComponentView[] {
 		if (!canAdministerPlatform(principal) && principal.platformAdmin !== true)
 			throw new CoreError('forbidden', 'Platform admins only.', 403);
@@ -2637,7 +2637,7 @@ export class KubernetesService {
 				machineSubnet: caps.includes(WG_SUBNETS_CAPABILITY) ? machineSubnetFor(row?.privateAddress ?? null) : null,
 			};
 			if (!caps.includes(KUBERNETES_CAPABILITY))
-				return { ...base, tiers: [], problem: `Node "${candidate.name}" does not have the Kubernetes component. Install it from Platform → Kubernetes component.` };
+				return { ...base, tiers: [], problem: `Node "${candidate.name}" does not have the Kubernetes component. Install it from System → Kubernetes add-on.` };
 			const dedicatedTo = dedication ? (dedication.orgId ?? null) : undefined;
 			if (dedicatedTo !== undefined) {
 				const mine = dedicatedTo === null ? principal.platformAdmin === true : dedicatedTo === principal.orgId;
@@ -2692,7 +2692,7 @@ export class KubernetesService {
 			);
 			if (refusals.length === 0)
 				throw new ValidationError(
-					'No node can run Kubernetes yet. Install the Kubernetes component on a worker node (Platform → Kubernetes component), or pick a node explicitly.',
+					'No node can run Kubernetes yet. Install the Kubernetes component on a worker node (System → Kubernetes add-on), or pick a node explicitly.',
 				);
 			throw new KubernetesPlacementError('No node can take this cluster.', refusals);
 		}

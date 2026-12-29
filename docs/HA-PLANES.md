@@ -276,7 +276,7 @@ Even when the Control Plane is `single`, an HA fleet expects fast, boring recove
 ### 4.3 Upgrading to `controlPlane: ha`
 
 When an operator wants continuous deploy/API availability too:
-- They run `yoal ha init --control-plane ha` (or click **Enable Warm Standby** on the Control Plane card in Platform → High availability).
+- They run `yoal ha init --control-plane ha` (or click **Enable Warm Standby** on the Control Plane card in System → High availability).
 - Only then do `nodes` (2+ `control` nodes), `zones` (2+ zones for `control`), `arbiter-conditional-writes`, `flags-consistent`, and `CONTROL_STANDBY=1` become required checks.
 - Demoting back to `controlPlane: single` reverses only `CONTROL_STANDBY` and standby enrolment without touching Workloads or Agent HA.
 
@@ -417,7 +417,7 @@ yoal ha init --control-plane ha --yes
 | `yoal ha preflight [--plane workloads\|agent\|control-plane]` | Runs checks for all planes or a single plane; exits `1` only if a required check for a targeted/enabled plane fails. |
 | `yoal ha drill --plane <workloads\|agent\|control-plane>` | Runs drills scoped to a plane. Adds two new built-in scenarios: `agent-restart` (kills `yoal-agent` under load and asserts 0 dropped HTTP/DB calls) and `control-plane-outage` (pauses single control plane and verifies serving + DB failover continue). |
 
-### 6.3 Dashboard (`Platform → High availability`)
+### 6.3 Dashboard (`System → High availability`)
 
 Replace the single monolithic 6-step wizard in [`_GuidedSetup.svelte`](../apps/control-plane/src/routes/(dashboard)/settings/high-availability/_GuidedSetup.svelte) with **three plane cards** at the top of the page, ordered by priority:
 
@@ -491,7 +491,7 @@ Each phase ships independently behind opt-in flags, preserves byte-identical sin
 
 | Phase | Scope | Primary files | Flag / Gate | Rough size |
 |---|---|---|---|---|
-| **P1 — Plane Split (Contracts, Preflight, CLI & UI)** | Split `cluster_config.ha` into `planes`, tag all `HaCheck`s by plane, decouple Workloads HA from `CONTROL_STANDBY` & arbiter, move `DB_AUTO_PROMOTE` out of default `haInitPlan`, update `yoal ha init/status/preflight`, rebuild Platform → High availability into 3 plane cards. | `packages/contracts/src/{cluster-config,ha-check,ha-init,blueprint}.ts`, `packages/core/src/{ha-doctor,ha-init-service,ha-service,ha-preflight}.ts`, `apps/cli/src/commands/ha.ts`, `apps/control-plane/src/routes/(dashboard)/settings/high-availability/**`, `apps/control-plane/src/routes/api/v1/ha/**` | No new flag needed (backwards-compatible additive schema). **Immediately unblocks real Workloads HA with a single control plane.** | 5–7 days |
+| **P1 — Plane Split (Contracts, Preflight, CLI & UI)** | Split `cluster_config.ha` into `planes`, tag all `HaCheck`s by plane, decouple Workloads HA from `CONTROL_STANDBY` & arbiter, move `DB_AUTO_PROMOTE` out of default `haInitPlan`, update `yoal ha init/status/preflight`, rebuild System → High availability into 3 plane cards. | `packages/contracts/src/{cluster-config,ha-check,ha-init,blueprint}.ts`, `packages/core/src/{ha-doctor,ha-init-service,ha-service,ha-preflight}.ts`, `apps/cli/src/commands/ha.ts`, `apps/control-plane/src/routes/(dashboard)/settings/high-availability/**`, `apps/control-plane/src/routes/api/v1/ha/**` | No new flag needed (backwards-compatible additive schema). **Immediately unblocks real Workloads HA with a single control plane.** | 5–7 days |
 | **P2 — Agent Process Isolation (`yoal-dataplane`) & Watchdog** | Build `apps/dataplane` (or `yoal-dataplane` entrypoint sharing `endpoints.ts`, `replica-links.ts`, `public-db.ts`, `verify.ts`, `ingress-health.ts`), atomic `dataplane-state.json` + reload socket, `Type=notify` watchdog on both units, cold-boot convergence from cached state, installer & updater support, `agent-restart` drill. | `apps/agent/src/{main,endpoints,ingress-health,verify,node-update}.ts`, `scripts/systemd/yoal-{agent,dataplane}.service`, `scripts/install/**`, `packages/core/src/ha-drill-runner.ts` | `YOAL_FEATURE_AGENT_DATAPLANE` (opt-in until 24 h soak & `agent-restart` drill pass). | 8–10 days |
 | **P3 — Autonomous Agent Fleet (W11 Transport + Consumer Discovery)** | Wire prefix-scoped per-node arbiter credentials via activation, install-CA mTLS member RPC (`role`, `keepalive`, `fence-notice`), autonomous primary discovery in `yoal-dataplane`'s `ServiceForwarder`, advertise `db-consumer-discovery` & `db-member-self-fencing`, add `control-plane-outage` + primary-kill combined lab scenario. | `apps/agent/src/{database-member,endpoints,member-rpc,node-ca}.ts`, `packages/core/src/{database-failover-policy-service,nodes}.ts`, `tests/ha/**` | Existing `DB_AUTO_PROMOTE` + W11 §3 arming gates. Lab chaos: 20/20 runs with single CP stopped. | 10–14 days |
 | **P4 — Control Plane Optional HA Completion** | Finish P2–P4 of [CONTROL-STANDBY-BUILD.md](./build-plan/CONTROL-STANDBY-BUILD.md) (`yoal-control-follow.service`, `install.sh --control-standby`, dashboard standby enrolment flow) cleanly scoped inside the Control Plane card. | `scripts/systemd/yoal-control-follow.service`, `scripts/install/**`, `packages/core/src/control-*.ts`, dashboard Control Plane drawer | Existing `CONTROL_STANDBY` flag. | 8–10 days |

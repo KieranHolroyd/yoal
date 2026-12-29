@@ -99,7 +99,7 @@ yoal registry deploy my-api registry.example.com/my-org/my-api:1.0
 
 The first path segment is your organisation's slug: you can push only to your own organisation, and only with `image:push` (deployers and above). Viewers can pull.
 
-The **Registry** page in the sidebar lists your repositories with their size and last push. Open one to see its tags, which deployments run each digest, deploy a tag to a container project, set up deploy on push, scan a tag for vulnerabilities, delete a tag or delete the whole repository. Deleting a repository is permanent, takes the images past deployments would roll back to with it, and is refused while a project still uses it. Nodes pull with a login scoped to the one repository each container uses. Each repository keeps its newest tags (20 by default), plus every digest a deployment still runs.
+The **Container images** page in the sidebar lists your repositories with their size and last push. Open one to see its tags, which deployments run each digest, deploy a tag to a container project, set up deploy on push, scan a tag for vulnerabilities, delete a tag or delete the whole repository. Deleting a repository is permanent, takes the images past deployments would roll back to with it, and is refused while a project still uses it. Nodes pull with a login scoped to the one repository each container uses. Each repository keeps its newest tags (20 by default), plus every digest a deployment still runs.
 
 Nodes delete images that no container or unit needs any more, once an hour. `localhost/…` images loaded with `podman load` are never deleted automatically.
 
@@ -499,7 +499,7 @@ databases:
 | Key | What it does | Needs |
 | --- | --- | --- |
 | `cluster.requires` | Fails the plan unless the **online** nodes span at least `zones` zones, and at least `ingressNodes` have the ingress role and `dataNodes` the data role. Nothing is provisioned: the plan names the shortfall and the nodes it did not count | A platform admin role |
-| `cluster.steering` | Sets the cluster's steering `driver`, `stacked` drivers and the ingress `drainSeconds`, the same settings as **Platform → High availability** and `yoal ha init`. Whichever writes last wins, and the plan shows the change from the current value | A platform admin signed in to the dashboard, so the CLI and API keys cannot change it. A driver other than `direct` does nothing until `YOAL_FEATURE_STEERING` is on, and the plan warns about that |
+| `cluster.steering` | Sets the cluster's steering `driver`, `stacked` drivers and the ingress `drainSeconds`, the same settings as **System → High availability** and `yoal ha init`. Whichever writes last wins, and the plan shows the change from the current value | A platform admin signed in to the dashboard, so the CLI and API keys cannot change it. A driver other than `direct` does nothing until `YOAL_FEATURE_STEERING` is on, and the plan warns about that |
 | `readinessPath` | The path that gates traffic to a copy; `healthPath` stays the liveness check | `YOAL_FEATURE_RELEASE_PHASE` |
 | `release` | A command run once per release, before the first copy rolls; a failure stops the deploy | `YOAL_FEATURE_RELEASE_PHASE` |
 | `rollout` | `canary` copies roll first and are judged for `soakSeconds`; `maxUnavailable` limits how many copies are down at once | `YOAL_FEATURE_RELEASE_PHASE` |

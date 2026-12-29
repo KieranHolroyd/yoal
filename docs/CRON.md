@@ -11,7 +11,7 @@ timing, result and retries, kept in a history. This is one place for "every five
 whatever X is.
 
 Everything goes through `packages/core` (`CronService`); REST, MCP, the CLI and the dashboard
-(**Cron** in the sidebar) are thin surfaces.
+(**Scheduled jobs** in the sidebar) are thin surfaces.
 
 ---
 
@@ -269,7 +269,7 @@ Two new kinds, both typed verbs, never a generic request:
   `delete_cron_schedule`. Header values and the signing secret are write-only; private-network
   egress is dashboard-only.
 - **CLI**: `yoal cron list|info|create|update|pause|resume|run|test|runs|run-info|cancel|delete|preview`.
-- **Dashboard**: **Cron** in the sidebar: list (status, next run, last result), create/edit with a
+- **Dashboard**: **Scheduled jobs** in the sidebar: list (status, next run, last result), create/edit with a
   form per target type (a refused save shows each REST `issues` entry under its field and keeps
   only unplaced messages in the alert, D374), a next-five-times preview and **Test**, a detail page with run history and
   the stored response, and **All schedules**.

@@ -132,8 +132,6 @@
 	}
 </script>
 
-<svelte:head><title>Disks · Platform · Yoal</title></svelte:head>
-
 <SettingsHeader
 	id="storage"
 	description="Where services keep their data. Every node has its system disk; add more disks below and mark each one fast or bulk. The defaults decide which one each kind of service uses. Nothing already created moves."
@@ -326,7 +324,7 @@
 									size="xs"
 									aria-label="Remove {disk.name}"
 									title={disk.share
-										? 'Unmount it under Platform → Network shares'
+										? 'Unmount it under System → Disks & shares → Network shares'
 										: disk.holds.length
 											? `Holds ${disk.holds.join(', ')}`
 											: 'Stop using this disk'}

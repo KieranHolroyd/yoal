@@ -8,8 +8,6 @@
 	let { data, form }: PageProps = $props();
 </script>
 
-<svelte:head><title>Retention & defaults · Platform · Yoal</title></svelte:head>
-
 <SettingsHeader id="policies" />
 
 <div class="space-y-6">

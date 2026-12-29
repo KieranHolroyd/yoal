@@ -16,7 +16,7 @@ import { failStatus, formBoolean, formString, toFormFailure } from '../../_lib/e
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Settings → SSO (IAM.md I19/I20/I21, §8.3–§8.5). OIDC providers, the email domains that route to
+ * Settings → People & access → Single sign-on (IAM.md I19/I20/I21, §8.3–§8.5). OIDC providers, the email domains that route to
  * them, group mapping, SCIM bearer tokens and the org authentication policy (required SSO/2FA,
  * methods, session limits, IP allowlist, break-glass owners). SAML includes certificate rollover,
  * SP request signing with a sealed per-provider key, and the IdP Single Logout URL.

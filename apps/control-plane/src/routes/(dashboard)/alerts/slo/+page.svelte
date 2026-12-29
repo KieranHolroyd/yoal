@@ -57,8 +57,8 @@
 			description="Enable the opt-in flag to create service-level objectives."
 		>
 			<p class="text-sm text-muted-foreground">
-				Set <code class="font-mono">YOAL_FEATURE_SLO_OBJECTS=true</code> (or turn it on in Platform →
-				Environment → Switches), then reload. With it off no SLO object exists and no evaluation runs.
+				Set <code class="font-mono">YOAL_FEATURE_SLO_OBJECTS=true</code> (or turn it on in System → Environment
+				→ Switches), then reload. With it off no SLO object exists and no evaluation runs.
 			</p>
 		</Panel>
 	{:else}

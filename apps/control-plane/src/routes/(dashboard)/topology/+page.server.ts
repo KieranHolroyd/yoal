@@ -5,7 +5,7 @@ import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = ({ locals }) => {
 	const principal = locals.principal!;
-	// Counts and status dots for the Platform pane, which this page opens (D317).
+	// Counts and status dots for the System pane, which this page opens (D317).
 	const hints = navHints(principal);
 	try {
 		const view = core.topology.view(principal);

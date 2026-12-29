@@ -30,8 +30,10 @@ export const MAX_PASSWORD_LENGTH = 128;
 
 /** Why a password is unacceptable, or undefined when it is fine. */
 export function passwordProblem(password: string, confirm?: string): string | undefined {
-	if (password.length < MIN_PASSWORD_LENGTH) return `Use at least ${MIN_PASSWORD_LENGTH} characters.`;
-	if (password.length > MAX_PASSWORD_LENGTH) return `Use at most ${MAX_PASSWORD_LENGTH} characters.`;
+	if (password.length < MIN_PASSWORD_LENGTH)
+		return `Use at least ${MIN_PASSWORD_LENGTH} characters.`;
+	if (password.length > MAX_PASSWORD_LENGTH)
+		return `Use at most ${MAX_PASSWORD_LENGTH} characters.`;
 	if (confirm !== undefined && confirm !== password) return 'The passwords do not match.';
 	return undefined;
 }
@@ -67,7 +69,7 @@ export function resolveSetupToken(options: {
 		if (token) return { token, file: configured };
 		if (existsSync(configured))
 			options.warn?.(
-				`[setup] ${configured} exists but is not readable by this process (want root:yoal 0640); using a token in ${options.dataDir} instead`,
+				`[setup] ${configured} exists but is not readable by this process (want root:yoal 0640); using a token in ${options.dataDir} instead`
 			);
 	}
 	const fallback = join(options.dataDir, 'setup-token');
@@ -112,7 +114,8 @@ export interface ClaimInput {
 	password: string;
 }
 
-export type ParsedClaim = { ok: true; value: ClaimInput } | { ok: false; field: keyof ClaimInput; message: string };
+export type ParsedClaim =
+	{ ok: true; value: ClaimInput } | { ok: false; field: keyof ClaimInput; message: string };
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -126,15 +129,18 @@ export function parseClaimInput(raw: {
 }): ParsedClaim {
 	const name = typeof raw.name === 'string' ? raw.name.trim() : '';
 	const email = typeof raw.email === 'string' ? raw.email.trim().toLowerCase() : '';
-	const organizationName = typeof raw.organizationName === 'string' ? raw.organizationName.trim() : '';
+	const organizationName =
+		typeof raw.organizationName === 'string' ? raw.organizationName.trim() : '';
 	// Passwords are never trimmed: spaces are characters.
 	const password = typeof raw.password === 'string' ? raw.password : '';
 	const confirm = typeof raw.passwordConfirm === 'string' ? raw.passwordConfirm : undefined;
 	if (!name) return { ok: false, field: 'name', message: 'Enter your name.' };
-	if (name.length > 100) return { ok: false, field: 'name', message: 'Use at most 100 characters.' };
+	if (name.length > 100)
+		return { ok: false, field: 'name', message: 'Use at most 100 characters.' };
 	if (!EMAIL.test(email) || email.length > 254)
 		return { ok: false, field: 'email', message: 'Enter a valid email address.' };
-	if (!organizationName) return { ok: false, field: 'organizationName', message: 'Name your organisation.' };
+	if (!organizationName)
+		return { ok: false, field: 'organizationName', message: 'Name your organisation.' };
 	if (organizationName.length > 80)
 		return { ok: false, field: 'organizationName', message: 'Use at most 80 characters.' };
 	const problem = passwordProblem(password, confirm);
@@ -171,7 +177,7 @@ export function organizationSlug(name: string): string {
 export function claimInstance(
 	sqlite: Database,
 	input: Omit<ClaimInput, 'password'> & { passwordHash: string },
-	now = new Date(),
+	now = new Date()
 ): { userId: string; organizationId: string } {
 	const userId = randomBytes(24).toString('base64url');
 	const organizationId = `org_${randomUUID().replaceAll('-', '')}`;
@@ -184,27 +190,24 @@ export function claimInstance(
 			sqlite.run(
 				`INSERT INTO user (id, name, email, emailVerified, image, createdAt, updatedAt, role)
 				 VALUES (?, ?, ?, 1, NULL, ?, ?, 'admin')`,
-				[userId, input.name, input.email, at, at],
+				[userId, input.name, input.email, at, at]
 			);
 			sqlite.run(
 				`INSERT INTO account (id, accountId, providerId, userId, password, createdAt, updatedAt)
 				 VALUES (?, ?, 'credential', ?, ?, ?, ?)`,
-				[randomBytes(24).toString('base64url'), userId, userId, input.passwordHash, at, at],
+				[randomBytes(24).toString('base64url'), userId, userId, input.passwordHash, at, at]
 			);
 			sqlite.run('INSERT INTO organization (id, name, slug, createdAt) VALUES (?, ?, ?, ?)', [
 				organizationId,
 				input.organizationName,
 				slug,
-				at,
+				at
 			]);
-			sqlite.run('INSERT INTO member (id, organizationId, userId, role, createdAt) VALUES (?, ?, ?, ?, ?)', [
-				`mem_${randomUUID().replaceAll('-', '')}`,
-				organizationId,
-				userId,
-				'owner',
-				at,
-			]);
-			// How the org came to be, for Platform → Organisations (docs/ORGANISATIONS.md O4).
+			sqlite.run(
+				'INSERT INTO member (id, organizationId, userId, role, createdAt) VALUES (?, ?, ?, ?, ?)',
+				[`mem_${randomUUID().replaceAll('-', '')}`, organizationId, userId, 'owner', at]
+			);
+			// How the org came to be, for System → Organisations (docs/ORGANISATIONS.md O4).
 			try {
 				sqlite.run(
 					`INSERT OR IGNORE INTO org_state (org_id, status, name, slug, created_by, created_via, updated_at)

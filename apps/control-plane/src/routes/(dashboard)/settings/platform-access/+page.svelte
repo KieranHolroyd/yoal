@@ -76,8 +76,6 @@
 	}
 </script>
 
-<svelte:head><title>Platform roles · Platform · Yoal</title></svelte:head>
-
 <SettingsHeader
 	id="platform-access"
 	description="Platform roles apply across the whole install, never inside an organisation. A platform admin who needs org access still needs an org binding. Guardrails are deny rules that beat every allow."
@@ -244,8 +242,8 @@
 					{/each}
 				</NativeSelect.Root>
 				<Field.Description>
-					Every member of the group gets the role. Add or remove people from the group in
-					Settings → Roles &amp; access.
+					Every member of the group gets the role. Add or remove people from the group in Settings →
+					People &amp; access → Roles.
 				</Field.Description>
 			</Field.Field>
 		{:else}

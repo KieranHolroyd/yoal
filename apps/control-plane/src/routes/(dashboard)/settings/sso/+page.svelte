@@ -450,8 +450,6 @@
 	}
 </script>
 
-<svelte:head><title>SSO · Settings · Yoal</title></svelte:head>
-
 <SettingsHeader id="sso" />
 
 <div class="space-y-6">

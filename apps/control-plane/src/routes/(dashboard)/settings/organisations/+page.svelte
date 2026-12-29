@@ -95,10 +95,6 @@
 	}
 </script>
 
-<svelte:head>
-	<title>Organisations · Platform · Yoal</title>
-</svelte:head>
-
 <SettingsHeader id="organisations">
 	{#snippet actions()}
 		<Button onclick={() => (creating = true)}><PlusIcon />Create organisation</Button>

@@ -337,7 +337,11 @@ describe('the real registries', async () => {
 			label: item.label,
 			href: item.path,
 			keywords: item.keywords,
-			tabs: item.also?.map((tab) => ({ label: tab.label, href: tab.path }))
+			tabs: item.also?.map((tab) => ({
+				label: tab.label,
+				href: tab.path,
+				keywords: tab.keywords
+			}))
 		})),
 		sections: sections.map((item) => ({
 			id: item.id,
@@ -359,35 +363,75 @@ describe('the real registries', async () => {
 		expect(MAIN_NAV_FOOTER.length).toBeGreaterThan(0);
 	});
 
-	test('"storage" finds Platform › Disks, after the Storage page itself', () => {
+	test('"storage" finds System › Disks & shares, after the Storage page itself', () => {
 		const hits = find('storage');
 		expect(hits[0]).toMatchObject({ id: 'nav:storage', label: 'Storage' });
 		const disks = hits.find((item) => item.id === 'section:storage');
-		expect(disks).toMatchObject({ label: 'Disks', group: 'Platform' });
-		expect(disks?.context.startsWith('Platform · ')).toBe(true);
+		expect(disks).toMatchObject({ label: 'Disks & shares', group: 'System' });
+		expect(disks?.context.startsWith('System · ')).toBe(true);
 	});
 
-	test('"system" finds Environment, and never the page that is only its tab', () => {
-		const hits = find('system');
-		expect(hits.find((item) => item.id === 'section:platform-settings')).toMatchObject({
-			label: 'Environment',
-			group: 'Platform'
-		});
-		expect(hits.some((item) => item.id === 'section:system')).toBe(false);
-	});
-
-	test('old and everyday names reach the page that took them over', () => {
-		expect(find('k8s')[0]?.id).toBe('nav:kubernetes');
-		expect(find('audit log')[0]?.label).toBe('Audit log');
-		expect(find('failover').some((item) => item.href === '/settings/high-availability')).toBe(true);
-		expect(find('members')[0]?.id).toBe('section:members');
+	// Every name a page had before D525, and the everyday word for it. People search for what they
+	// remember, so a rename that drops the old word fails here.
+	test.each([
+		['nodes', '/nodes'],
+		['cron', '/cron'],
+		['registry', '/registry'],
+		['user pools', '/user-pools'],
+		['overview', '/overview'],
+		['pipelines', '/pipelines'],
+		['k8s', '/kubernetes'],
+		['audit log', '/audit'],
+		['updates', '/settings/updates'],
+		['platform overview', '/platform'],
+		['topology', '/topology'],
+		['fleet', '/nodes'],
+		['rebalance', '/capacity'],
+		['resources', '/resources'],
+		['members', '/settings/members'],
+		['roles & access', '/settings/access'],
+		['access requests', '/settings/access/requests'],
+		['service accounts', '/settings/access/service-accounts'],
+		['sso', '/settings/sso'],
+		['yoal access', '/settings/access-policies'],
+		['git providers', '/settings/git'],
+		['gitlab', '/settings/git'],
+		['github', '/settings/github'],
+		['log drains', '/settings/log-drains'],
+		['log retention', '/settings/logs'],
+		['config export', '/settings/export'],
+		['backup targets', '/settings/backup-targets'],
+		['maintenance', '/settings/maintenance'],
+		['notification preferences', '/settings/notification-preferences'],
+		['platform backups', '/settings/backups'],
+		['platform roles', '/settings/platform-access'],
+		['platform registry', '/settings/platform-registry'],
+		['network shares', '/settings/shares'],
+		['disks', '/settings/storage'],
+		['domains', '/settings/domains'],
+		['telemetry', '/settings/telemetry'],
+		['metrics export', '/settings/metrics'],
+		['clustering', '/settings/clustering'],
+		['switches', '/settings/system'],
+		['failover', '/settings/high-availability']
+	])('searching "%s" finds %s among the first three', (query, href) => {
+		expect(
+			find(query)
+				.slice(0, 3)
+				.map((item) => item.href)
+		).toContain(href);
 	});
 
 	test('a page listed in both registries appears once, with the section’s words', () => {
-		const nodes = index.filter((item) => item.href === '/nodes');
-		expect(nodes.map((item) => item.id)).toEqual(['nav:nodes']);
-		expect(nodes[0]?.context.startsWith('Platform')).toBe(true);
-		expect(nodes[0]?.summary).toBeTruthy();
+		for (const [href, id] of [
+			['/nodes', 'nav:nodes'],
+			['/settings/updates', 'nav:updates']
+		]) {
+			const pages = index.filter((item) => item.href === href);
+			expect(pages.map((item) => item.id)).toEqual([id!]);
+			expect(pages[0]?.context.startsWith('System')).toBe(true);
+			expect(pages[0]?.summary).toBeTruthy();
+		}
 	});
 
 	test('a section’s context names its area and group', () => {

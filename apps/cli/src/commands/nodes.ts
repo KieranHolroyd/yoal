@@ -136,7 +136,7 @@ Actions:
                                      Continue a paused rollout: retry its failed nodes, or leave them
   rollout cancel <id>                Stop further waves; nodes already installing finish on their own
 
-Rollout options (unset ones come from Platform → Clustering → Node updates):
+Rollout options (unset ones come from System → Server networking → Node updates):
   --strategy <s>       availability (default: canary, then waves that keep every redundant group up),
                        rolling (--batch nodes at a time) or parallel (every node at once)
   --batch <n>          Nodes per wave for rolling (1-${ROLLOUT_LIMITS.maxBatchSize})
@@ -248,7 +248,7 @@ async function rollout(client: ApiClient, args: ParsedArgs): Promise<void> {
 		const { rollout: started, raw } = await client.startNodeRollout(input);
 		if (args.boolean('wait')) return finish(client, started, json);
 		if (json) return printJson(raw);
-		console.log(`Started rollout ${started.id}. Follow it with \`yoal nodes rollout status\` or on the Nodes page.`);
+		console.log(`Started rollout ${started.id}. Follow it with \`yoal nodes rollout status\` or on the Servers page.`);
 		return;
 	}
 

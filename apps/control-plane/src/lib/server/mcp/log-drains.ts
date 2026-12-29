@@ -96,7 +96,7 @@ export function registerLogDrainTools({ tool, principal, era }: McpToolContext):
 			title: 'Delete log drain',
 			description:
 				'Delete a log drain: forwarding stops at once. Lines already sent stay with the receiver. To pause it instead, ' +
-				'disable it in the dashboard (Settings → Log drains) or with `yoal log-drain update --disable`. Requires confirmation.',
+				'disable it in the dashboard (Settings → Logs → Forwarding) or with `yoal log-drain update --disable`. Requires confirmation.',
 			inputSchema: z.object({ id: z.string().describe('Drain id (ldr_…)') }),
 			annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
 			scopeChallenge: requires('logs:read'),

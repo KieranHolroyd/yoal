@@ -82,7 +82,7 @@ function rollbackView(principal: NonNullable<App.Locals['principal']>) {
 }
 
 export const actions: Actions = {
-	// Start, resume and cancel a fleet rollout; the same actions the Nodes page uses.
+	// Start, resume and cancel a fleet rollout; the same actions the Servers page uses.
 	...rolloutActions,
 
 	check: async ({ locals, request }) => {

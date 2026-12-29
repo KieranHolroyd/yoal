@@ -15,7 +15,7 @@ import type { Actions, PageServerLoad } from './$types';
 const pools = () => core.pools;
 
 /**
- * Platform → Disks (docs/STORAGE.md §5): defaults per kind, then disk pools (only while the
+ * System → Disks & shares (docs/STORAGE.md §5): defaults per kind, then disk pools (only while the
  * `DISK_POOLS` flag is on), then each node's disks.
  */
 export const load: PageServerLoad = ({ locals, url }) => {

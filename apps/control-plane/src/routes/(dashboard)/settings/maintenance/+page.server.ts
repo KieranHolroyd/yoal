@@ -6,7 +6,7 @@ import type { PageServerLoad } from './$types';
 
 const HISTORY = 30;
 
-/** Settings → Maintenance: on-demand prune and the history of mass operations (docs/OPERATIONS.md §6.4). */
+/** Settings → Clean-up: on-demand prune and the history of mass operations (docs/OPERATIONS.md §6.4). */
 export const load: PageServerLoad = ({ locals }) => {
 	const principal = locals.principal!;
 	if (!hasPermission(principal, 'project:read'))

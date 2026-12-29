@@ -31,7 +31,7 @@ export const nodeRoleCopy: Readonly<Record<NodeRole, { label: string; does: stri
 /** Roles in the order pages list them. */
 export const NODE_ROLE_ORDER: readonly NodeRole[] = nodeRoles;
 
-/** What a new machine is for, as Add a machine offers it. `roles` is what the join token allows. */
+/** What a new machine is for, as Add a server offers it. `roles` is what the join token allows. */
 export const NODE_PRESETS = [
 	{
 		id: 'worker',

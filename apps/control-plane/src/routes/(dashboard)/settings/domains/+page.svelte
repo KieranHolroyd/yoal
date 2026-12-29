@@ -74,10 +74,6 @@
 	};
 </script>
 
-<svelte:head>
-	<title>Domains & HTTPS · Platform · Yoal</title>
-</svelte:head>
-
 <SettingsHeader id="domains" />
 
 <div class="space-y-5">

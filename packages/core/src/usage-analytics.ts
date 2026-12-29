@@ -30,7 +30,7 @@ import { newId, parseJson } from './util.ts';
 /**
  * Opt-in anonymous usage analytics (docs/USAGE-ANALYTICS.md, D211).
  *
- * Off until a platform owner ticks "Send anonymous usage data" in the setup wizard or in Platform → Usage reporting.
+ * Off until a platform owner ticks "Send anonymous usage data" in the setup wizard or in System → Usage reporting.
  * When on, one ping a day reports counts (projects, deployments, nodes, databases, …), the release,
  * the OS/arch, the feature flags that are on and the optional services that are configured. It
  * never reports a hostname, address, id, name or free-form string: see the wire schema in

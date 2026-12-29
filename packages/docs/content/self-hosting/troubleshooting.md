@@ -172,10 +172,10 @@ ls -l /etc/yoal/cloudflare.token
   it. Without the module, DNS-01 cannot run at all.
 - **Authentication or permission errors from Cloudflare.** The token must have **Zone → Zone → Read**
   and **Zone → DNS → Edit** on the sites domain. The **Create one in Cloudflare** link in
-  Platform → Domains & HTTPS opens the token form with both filled in. Save a new token in **Platform → Domains & HTTPS**, which writes
+  System → Web address & HTTPS opens the token form with both filled in. Save a new token in **System → Web address & HTTPS**, which writes
   `/etc/yoal/cloudflare.token`. Then run `sudo systemctl reload caddy`.
 - **Wildcard DNS is wrong.** The wildcard certificate needs an A record for `*.<domain>` that points
-  at the server. Use **Check DNS** in Platform → Domains & HTTPS, or run `dig +short whatever.example.com`
+  at the server. Use **Check DNS** in System → Web address & HTTPS, or run `dig +short whatever.example.com`
   from outside the server.
 - **A custom domain has no certificate.** It must be verified first. If its record is behind the
   Cloudflare proxy, DNS-01 is the only challenge that works, so the token must be able to edit that
@@ -194,7 +194,7 @@ See [Domains and environments](/deploying/domains-and-environments) for the sett
 
 ## An upload or image push fails with 413
 
-If your DNS records are proxied through Cloudflare, it refuses uploads over 100 MB on its Free and Pro plans. `docker push` reports `413 Request Entity Too Large`, and `yoal deploy` fails while uploading. Turn on **Direct uploads** in **Platform → Domains & HTTPS** for the service you upload to. The page lists each address with its status:
+If your DNS records are proxied through Cloudflare, it refuses uploads over 100 MB on its Free and Pro plans. `docker push` reports `413 Request Entity Too Large`, and `yoal deploy` fails while uploading. Turn on **Direct uploads** in **System → Web address & HTTPS** for the service you upload to. The page lists each address with its status:
 
 - **Direct**: uploads skip Cloudflare. A computer that looked the name up earlier can take a few minutes to notice.
 - **Conflict**: a proxied record you made points somewhere else. Remove it or make it DNS-only, then select **Check records**.
@@ -352,7 +352,7 @@ See [MCP](/clients/mcp) for the tools and the connection steps.
 | `/etc/yoal/yoal.env` | Runtime settings and secrets for the control plane and agent. |
 | `/etc/yoal/master.key` | The master key, delivered to the control plane as a systemd credential. Back it up. |
 | `/etc/yoal/agent.env` | A node's join result and control URL. Written by `yoal-agent join`. |
-| `/etc/yoal/cloudflare.token` | The DNS-01 token saved from Platform → Domains & HTTPS. |
+| `/etc/yoal/cloudflare.token` | The DNS-01 token saved from System → Web address & HTTPS. |
 | `/var/lib/yoal/data/yoal.db` | The platform SQLite database. |
 | `/var/lib/yoal/backups` | Snapshots taken before upgrades and restores. |
 | `/var/lib/yoal/drill` | Restore-drill scratch space and `status.json`. |

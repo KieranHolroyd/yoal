@@ -25,7 +25,7 @@ import { effectiveRuntime } from './runtime-tier.ts';
 /** Whether this install can build images for a Dockerfile import, and why not. */
 export function imageBuildsAvailable(ctx: CoreContext): { available: boolean; reason: string | null } {
 	if (!ctx.registry.enabled())
-		return { available: false, reason: 'Turn on the registry in Settings → Registry to build Dockerfiles here.' };
+		return { available: false, reason: 'Turn on the registry in System → Image registry to build Dockerfiles here.' };
 	return { available: true, reason: null };
 }
 

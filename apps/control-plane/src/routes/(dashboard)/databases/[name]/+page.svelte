@@ -1026,7 +1026,7 @@
 				<p class="text-xs text-muted-foreground">
 					Next dump goes to <span class="font-mono">{policy.target.targetName}</span>
 					({policy.targetIsOwn ? 'chosen for this database' : 'the organisation default'}). Change
-					it in the backup schedule or under Settings → Backup targets.
+					it in the backup schedule or under Settings → Backup locations.
 				</p>
 			{/if}
 			{#if policy.lastBackupError}

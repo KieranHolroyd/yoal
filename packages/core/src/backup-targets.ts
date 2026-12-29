@@ -139,7 +139,7 @@ export type RecordedStore =
 	  }
 	| { available: false; reason: string; location: DatabaseBackupLocation };
 
-/** A network share a backup target could live on (Settings → Backup targets, D291). */
+/** A network share a backup target could live on (Settings → Backup locations, D291). */
 export interface BackupShareChoice {
 	name: string;
 	protocol: 'nfs' | 'smb';
@@ -1250,7 +1250,7 @@ export class BackupTargetService {
 			this.ctx.db.select().from(shares).where(eq(shares.name, ref)).get();
 		if (!share) throw new NotFoundError(`Network share "${ref}"`);
 		if (share.readOnly)
-			throw new ValidationError(`Network share "${share.name}" is read-only. Make it read-write in Platform → Network shares first.`);
+			throw new ValidationError(`Network share "${share.name}" is read-only. Make it read-write in System → Disks & shares → Network shares first.`);
 		if (orgId !== null) {
 			const grants = this.ctx.db
 				.select()
@@ -1458,7 +1458,7 @@ function shareNotMountedMessage(target: BackupTargetView): string {
 	const name = target.share?.name ?? target.path ?? 'the share';
 	return (
 		`Network share "${name}" is not mounted on this control plane's node (${target.path}), so backup target "${target.name}" cannot be used. ` +
-		'Mount it on that node in Platform → Network shares.'
+		'Mount it on that node in System → Disks & shares → Network shares.'
 	);
 }
 

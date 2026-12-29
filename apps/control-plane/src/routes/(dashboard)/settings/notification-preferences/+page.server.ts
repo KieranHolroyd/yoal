@@ -3,7 +3,7 @@ import { deliveryChannels } from '#lib/server/inbox.js';
 import type { PageServerLoad } from './$types';
 
 /**
- * Settings → Notification preferences: which topics reach which channel, quiet hours, desktop
+ * Settings → Notifications: which topics reach which channel, quiet hours, desktop
  * alerts (docs/NOTIFICATIONS.md §3.4).
  */
 export const load: PageServerLoad = ({ locals }) => {

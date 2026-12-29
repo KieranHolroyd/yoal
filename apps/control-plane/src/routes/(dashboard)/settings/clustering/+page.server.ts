@@ -36,7 +36,10 @@ export const actions: Actions = {
 			} catch (caught) {
 				return fail(failStatus(caught), { ...toFormFailure(caught), section: 'ha' });
 			}
-			return { success: 'HA mode is on. High availability is under Platform → High availability.', section: 'ha' };
+			return {
+				success: 'HA mode is on. High availability is under System → High availability.',
+				section: 'ha'
+			};
 		}
 		let off;
 		try {

@@ -5,7 +5,7 @@
 
 	/**
 	 * "Storage" picker on create forms (docs/STORAGE.md §2.2): the system disk, fast disks or bulk
-	 * disks, preselected to the default from Platform → Disks. A tier without a ready disk is
+	 * disks, preselected to the default from System → Disks & shares. A tier without a ready disk is
 	 * listed but disabled. Hidden while the system disk is the only choice.
 	 */
 	let {
@@ -46,7 +46,7 @@
 			{/each}
 		</NativeSelect.Root>
 		<Field.Description
-			>Where its data is stored. The default comes from Platform → Disks.</Field.Description
+			>Where its data is stored. The default comes from System → Disks & shares.</Field.Description
 		>
 	</Field.Field>
 {/if}

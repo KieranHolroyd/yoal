@@ -627,7 +627,7 @@ export class NotificationService {
 			email && mailTo.length
 				? email(mailTo, {
 						subject: `Yoal: ${row.title}`,
-						text: `${text}\n\n${url.startsWith('/') ? `${this.ctx.config.platformOrigin}${url}` : url}\n\nChange what you receive in Settings → Notification preferences.`,
+						text: `${text}\n\n${url.startsWith('/') ? `${this.ctx.config.platformOrigin}${url}` : url}\n\nChange what you receive in Settings → Notifications.`,
 					})
 				: Promise.resolve(),
 		]);
@@ -772,7 +772,7 @@ export class NotificationService {
 			return `• ${flag}${row.title}${count}${org ? ` · ${org}` : ''}\n  ${url}`;
 		});
 		const more = items.length > DIGEST_MAX_ITEMS ? `\n…and ${items.length - DIGEST_MAX_ITEMS} more.` : '';
-		return `${intro}\n\n${lines.join('\n')}${more}\n\nOpen your inbox: ${origin}/notifications\nChange what you receive in Settings → Notification preferences.`;
+		return `${intro}\n\n${lines.join('\n')}${more}\n\nOpen your inbox: ${origin}/notifications\nChange what you receive in Settings → Notifications.`;
 	}
 
 	// ── rows ──────────────────────────────────────────────────────────────────────────────────

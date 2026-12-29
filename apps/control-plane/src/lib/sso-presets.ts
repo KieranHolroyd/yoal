@@ -2,7 +2,7 @@
  * Ready-made OIDC set-ups for the larger identity providers (IAM.md §8.3, D180).
  *
  * A preset turns the one or two values an admin can copy from their IdP (a tenant id, an Okta
- * domain, a Keycloak realm) into everything Settings → SSO otherwise asks for: the exact issuer,
+ * domain, a Keycloak realm) into everything Settings → People & access → Single sign-on otherwise asks for: the exact issuer,
  * the discovery URL, the scopes that IdP accepts and the claims it puts the email, name and groups
  * in. It also carries the console steps to create the client, so nobody has to know that Entra
  * needs an optional `email` claim or that Okta's custom authorization servers reject `groups`.

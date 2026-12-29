@@ -435,7 +435,7 @@ and never alerts. Delete removes the issue, its events and counts; a fresh occur
 
 ## 10. UI: top-level Errors page
 
-**Observe → Errors** is an organization-level page, not a project sub-page. Opening it swaps the
+**Monitoring → Errors** is an organization-level page, not a project sub-page. Opening it swaps the
 sidebar to the Errors subnav (like Alerts): **Issues** (with the unresolved count), **Targets** (with
 the target count) and **Setup** (with a pulsing dot until any target has reported). The section is
 `?tab=`; with no tab an organization without targets lands on Setup, everyone else on Issues. The
@@ -604,7 +604,7 @@ events + stacks), `update_app_errors` (`resolve`/`ignore`/`reopen`). Read needs 
 
 ### Phase 1 — the usable product — **built**
 
-- Organization-level `Errors` page in the sidebar (Observe), with Issues and Targets tabs.
+- Organization-level `Errors` page in the sidebar (Monitoring), with Issues and Targets tabs.
 - Target list, auto-link switch, manual project link, off-platform attachment, setup panel, status
   actions, delete, test event.
 - Filters, search, pagination and issue detail.

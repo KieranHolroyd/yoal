@@ -354,7 +354,7 @@ yoal operations [list | show <id> | watch <id> | cancel <id>]
 
 **Trash** (§4): the same table at `?view=trash`, with Restore and Delete permanently.
 
-**Settings → Maintenance** (new page next to Backups/Updates)
+**Settings → Clean-up** (new page next to Backups/Updates)
 - **Prune** card: a scope toggle (org; platform for admins) and a **Scan** button. The scan shows
   live per-category progress. The plan table has one row per category (items, size, checkbox),
   expandable to items. Then the **Prune N items (X MB)** button runs it with per-category progress
@@ -385,7 +385,7 @@ yoal operations [list | show <id> | watch <id> | cancel <id>]
 2. `project.delete` / `restore` / `purge` definitions. REST. Trash view and the bulk bar in the
    dashboard.
 3. CLI `projects delete|restore|trash|purge` and `operations`.
-4. `ObjectStore.list()` (local and R2), the prune categories, Settings → Maintenance, `yoal prune`.
+4. `ObjectStore.list()` (local and R2), the prune categories, Settings → Clean-up, `yoal prune`.
 5. MCP `delete_projects`, `restore_projects`, `get_operation`.
 
 Steps 1–5 are a feature and an additive migration, which means a **minor** bump
@@ -543,7 +543,7 @@ caller's principal, so it sees exactly what the API would show them. A section t
 `not_found`, and org-level sections are still exported. Each export writes a `config.export`
 audit row with the project count, filter and skipped sections.
 
-**Dashboard.** **Settings → Config export** (Organisation group, needs `project:read`) picks YAML
+**Dashboard.** **Settings → Export** (Organisation group, needs `project:read`) picks YAML
 or JSON and all or some projects, then downloads the file from
 `/settings/export/download?format=&project=` (same service call, `Content-Disposition:
 attachment`, YAML via `Bun.YAML.stringify`). Opening the page lists projects only; the audit row is

@@ -159,7 +159,7 @@ describe('visited pages', () => {
 		expect(destinationForPath('/functions/new', index)).toBeNull();
 		expect(destinationForPath('/settings/unknown', index)).toBeNull();
 		expect(destinationForPath('/logs/abc', index)).toBeNull();
-		// The Nodes page is a page; it is never mistaken for one of the nodes that link to it.
+		// The Servers page is a page; it is never mistaken for one of the nodes that link to it.
 		expect(destinationForPath('/nodes', index)).toBeNull();
 	});
 });

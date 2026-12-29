@@ -134,14 +134,14 @@
 </script>
 
 <svelte:head>
-	<title>{allView ? 'All schedules' : 'Cron'} · Yoal</title>
+	<title>{allView ? 'All schedules' : 'Scheduled jobs'} · Yoal</title>
 </svelte:head>
 
 <div class="space-y-6">
 	<PageHeader
 		target="page.cron"
 		eyebrow="Apps"
-		title="Cron"
+		title="Scheduled jobs"
 		description="Call a URL, a database function, a queue, a function, an app endpoint or a job on a timetable. Every call is a run you can inspect, with retries and alerts."
 	>
 		{#if data.can.create && data.enabled}

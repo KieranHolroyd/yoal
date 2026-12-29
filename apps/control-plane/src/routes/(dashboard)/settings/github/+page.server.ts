@@ -4,7 +4,7 @@ import { core } from '#lib/server/core.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Settings → GitHub (docs/GITHUB.md): Yoal's GitHub App (platform admins register it) and the
+ * Settings → GitHub & Git (docs/GITHUB.md): Yoal's GitHub App (platform admins register it) and the
  * installations linked to this organisation, which git builds, pipelines, runners and registry
  * trusts then use instead of hand-made webhooks and tokens.
  */

@@ -3,7 +3,7 @@ title: Organisations, members and roles
 description: How organisations contain projects and people, how invitations work, what each role can do, and how roles limit API keys and OAuth tokens.
 ---
 
-Everything in Yoal belongs to an **organisation**, and what you can do inside it depends on your **role**. This page explains how organisations work, how to invite and manage members in **Settings → Members**, what each built-in role allows, and how roles interact with API keys and OAuth tokens. For the vocabulary used throughout the docs, see [core concepts](/getting-started/concepts).
+Everything in Yoal belongs to an **organisation**, and what you can do inside it depends on your **role**. This page explains how organisations work, how to invite and manage members in **Settings → People & access**, what each built-in role allows, and how roles interact with API keys and OAuth tokens. For the vocabulary used throughout the docs, see [core concepts](/getting-started/concepts).
 
 ## Organisations
 
@@ -101,13 +101,13 @@ Each role is a set of permissions written as `resource:action`, for example `dep
 > [!NOTE]
 > A viewer cannot read secret values, credentials or API keys, and cannot see the Members page's email addresses. Only owners and admins see member email addresses.
 
-## Settings → Members
+## Settings → People & access
 
-**Settings → Members** lists everyone in the organisation with their role and join date. Everyone can open the page, but you only see the controls your role allows. Anyone with `member:invite` also sees the list of pending invitations.
+**Settings → People & access** lists everyone in the organisation with their role and join date. Everyone can open the page, but you only see the controls your role allows. Anyone with `member:invite` also sees the list of pending invitations.
 
 ### Inviting someone
 
-1. Open **Settings → Members** and select **Invite member**. This needs `member:invite`, so owners and admins can do it.
+1. Open **Settings → People & access** and select **Invite member**. This needs `member:invite`, so owners and admins can do it.
 2. Enter the person's email address and choose a role. Only owners see the owner role in the list.
 3. Select **Send invitation**. Yoal emails them a link to `/accept-invitation/<id>` on your platform address. The invitation also appears under **Pending invitations**, where you can copy the link.
 
@@ -121,7 +121,7 @@ The invitee follows the link and does the following:
 2. **Checks the account.** The accept page shows the address they are signed in as. Yoal refuses the invitation if that address does not match the invited one, so the invitation must be opened from the right account.
 3. **Selects Accept invitation.** Yoal adds them to the organisation with the invited role and opens the overview.
 
-An expired or cancelled invitation cannot be accepted. Send the invitation again from **Settings → Members**.
+An expired or cancelled invitation cannot be accepted. Send the invitation again from **Settings → People & access**.
 
 ### Changing a role
 
@@ -171,4 +171,4 @@ This has three consequences:
 - Changing a member's role changes what all of their keys and tokens can do straight away.
 - Removing a member stops all of their keys and tokens for the organisation.
 
-A key created in **Settings → API keys** carries only the scopes you ticked. A key with no recorded scopes, such as an older one created by the CLI's browser login, acts with its owner's full current role; the API keys page marks a key like that with **Full access, no expiry** when it never expires. New CLI logins are narrowed to the deployer role by default and expire after 90 days (Settings → SSO → Token policy). The OAuth scopes an MCP client asks for are shown on the consent screen. See [API keys and tokens](/accounts/api-keys-and-tokens) for how to create and scope keys, and [the MCP page](/clients/mcp) for connecting a client.
+A key created in **Settings → API keys** carries only the scopes you ticked. A key with no recorded scopes, such as an older one created by the CLI's browser login, acts with its owner's full current role; the API keys page marks a key like that with **Full access, no expiry** when it never expires. New CLI logins are narrowed to the deployer role by default and expire after 90 days (Settings → People & access → Single sign-on → Token policy). The OAuth scopes an MCP client asks for are shown on the consent screen. See [API keys and tokens](/accounts/api-keys-and-tokens) for how to create and scope keys, and [the MCP page](/clients/mcp) for connecting a client.

@@ -37,13 +37,13 @@
 </script>
 
 <svelte:head>
-	<title>Topology · Yoal</title>
+	<title>Outage impact · Servers · Yoal</title>
 </svelte:head>
 
 <PageHeader
-	eyebrow="Platform"
-	title="Topology"
-	description="Which machines fail together, what each one may run, and what losing each would take down."
+	eyebrow="System"
+	title="Outage impact"
+	description="What losing each server would take down, which ones fail together, and what each may run."
 	bordered={false}
 />
 
@@ -91,7 +91,7 @@
 
 		<Card.Root>
 			<Card.Header>
-				<Card.Title>Nodes</Card.Title>
+				<Card.Title>Servers</Card.Title>
 				<Card.Description>
 					What each machine may run, and what is on it now: the last column is what an outage of
 					that machine alone would take down.

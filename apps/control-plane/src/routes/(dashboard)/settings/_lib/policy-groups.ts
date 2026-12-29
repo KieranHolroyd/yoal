@@ -80,7 +80,7 @@ export const POLICY_GROUPS: Record<PolicyGroupId, PolicyGroup> = {
 				unit: 'days',
 				min: 1,
 				max: 365,
-				description: 'Finished bulk operations and prunes shown under Settings → Maintenance.'
+				description: 'Finished bulk operations and prunes shown under Settings → Clean-up.'
 			},
 			{
 				key: 'registryRetentionDays',

@@ -471,7 +471,7 @@
 				<p class="text-muted-foreground">
 					{data.storage.nodes} node{data.storage.nodes === 1 ? '' : 's'} enrolled ·
 					{data.storage.mounts} extra filesystem{data.storage.mounts === 1 ? '' : 's'} detected. You can
-					change this any time under Platform → Disks.
+					change this any time under System → Disks & shares.
 				</p>
 			</div>
 			<Button size="lg" class="h-10 w-full" href="/settings/storage?onboarding=1">
@@ -672,7 +672,7 @@
 						features. It contains counts only — no hostname, address, user, organisation, project or
 						domain name. Off unless you tick it, and changeable later under
 						<a class="underline underline-offset-4" href="/settings/usage-analytics"
-							>Platform → Usage reporting</a
+							>System → Usage reporting</a
 						>.
 					</p>
 					<form

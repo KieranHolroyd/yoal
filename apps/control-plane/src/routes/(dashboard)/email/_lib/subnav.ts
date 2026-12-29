@@ -45,7 +45,7 @@ export function emailSubnav(
 		depth: 1,
 		title: 'Email',
 		icon: MailIcon,
-		back: { href: resolve('/(dashboard)/overview'), label: 'Overview' },
+		back: { href: resolve('/(dashboard)/overview'), label: 'Home' },
 		active: emailSection(url.pathname),
 		target: 'email.tab',
 		groups: [
@@ -100,7 +100,7 @@ export function emailSubnav(
 				? [
 						{
 							id: 'platform',
-							label: 'Platform',
+							label: 'System',
 							items: [
 								{
 									id: 'requests',

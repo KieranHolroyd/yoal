@@ -297,7 +297,7 @@ yoal export [-o, --out <file>] [--format yaml|json] [-p, --project <slug>] [--fo
 
 Writes your organisation's configuration to one file: every project's settings, environments, domains, workload spec, jobs, volumes, secrets (by name) and attachments, plus the managed databases, storage and brokers, IAM, service accounts, access keys, federation trusts, access policies, user pools and their clients, log drains, backup targets, event and alert rules, email, pipelines, registry logins, forge connections, shares and templates.
 
-The file holds configuration only: no deployments, database rows, objects, logs or pool users, and no secret values. Each section is read with your own permissions. A section you can't read, or whose feature is off, is listed under `skipped` with the reason instead of failing the export. The same file is available from **Settings → Config export**. The export is not a backup; to recover a whole platform with its data, see [platform backups](/self-hosting/platform-backups).
+The file holds configuration only: no deployments, database rows, objects, logs or pool users, and no secret values. Each section is read with your own permissions. A section you can't read, or whose feature is off, is listed under `skipped` with the reason instead of failing the export. The same file is available from **Settings → Export**. The export is not a backup; to recover a whole platform with its data, see [platform backups](/self-hosting/platform-backups).
 
 After writing, the command prints the path, format and size, a table of sections with their item counts, and any skipped sections.
 

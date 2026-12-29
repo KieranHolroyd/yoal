@@ -588,7 +588,7 @@ promotes B; the checker reports RPO equal to the measured lag and no divergent w
 ### W14 — Setup
 
 H27. `yoal ha init|preflight|drill`, `yoal doctor`, blueprint keys with `plan` showing an HA diff,
-the dashboard's **Platform → High availability** becoming a guided setup with the same checks,
+the dashboard's **System → High availability** becoming a guided setup with the same checks,
 cloud-init templates, Terraform modules for Azure first (the reference), then Hetzner and AWS, and
 a recipe page per balancer. Exit: section 8's walkthrough, timed, from four empty machines to a
 passing `yoal ha drill --all` in under 30 minutes by someone who has not done it before.
@@ -835,16 +835,16 @@ yoal ha drill --all
 
 `yoal ha init` asks at most four questions (steering, arbiter, certificate source, standby region),
 each with a default that preflight has already checked. Everything it sets is visible in
-**Platform → High availability** and reversible with `yoal ha init --profile single`.
+**System → High availability** and reversible with `yoal ha init --profile single`.
 
-**The dashboard's form of step 3 (built, D257).** Platform → High availability opens on the same
+**The dashboard's form of step 3 (built, D257).** System → High availability opens on the same
 plan as six steps, one open at a time: Machines (two online holders of each of `ingress`,
 `compute`, `data` and `control`, in two zones; one click makes a node a full member, and a join
 command for a new one carries `--roles` and `--zone`), Shared storage (the object store and the
 arbiter), Traffic (the steering question), Turn on (the profile's flags), Checks (only what still
 blocks) and Finish (apply). The steps add no rule of their own: each preflight entry is shown in
 the step that fixes it, and `HaInitService.apply` refuses what it always did. Turn on queues the
-Platform → Environment → Switches `configure` request for the plan's `YOAL_FEATURE_*` keys instead of asking the
+System → Environment → Switches `configure` request for the plan's `YOAL_FEATURE_*` keys instead of asking the
 operator to edit `yoal.env`, on the host where the root helper runs; any other control-plane host
 still gets the lines by hand. `yoal ha init --yes` makes the same request (`POST
 /api/v1/ha/apply-flags`, D301), waits for `/readyz` and a re-plan with the features running, and

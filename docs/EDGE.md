@@ -94,7 +94,7 @@ the wildcard covers exactly one label.
 ## Direct uploads
 
 Cloudflare's proxy refuses a request body over 100 MB on Free and Pro (200 MB on Business), and no
-origin setting changes that. **Platform → Domains & HTTPS → Direct uploads** (D521) takes the hosts
+origin setting changes that. **System → Web address & HTTPS → Direct uploads** (D521) takes the hosts
 that need more out of the proxy, one service at a time. All are off by default.
 
 | Service | Hosts | What it carries |

@@ -92,7 +92,7 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
 		since: '0.16.16',
 		title: 'Mesh mode: direct private paths between nodes, through NAT',
 		summary:
-			'Settings → Clustering → Overlay network can now connect every pair of nodes directly, as Tailscale does, instead of relaying pairs behind NAT through an ingress hub.',
+			'System → Server networking → Overlay network can now connect every pair of nodes directly, as Tailscale does, instead of relaying pairs behind NAT through an ingress hub.',
 		body: 'Off by default. When it is on, the control plane reads the public address each node is seen on from the hubs and lets each pair dial the other. A pair switches to the direct path only after a handshake proves it works, and falls back to the hub if it stops answering, so turning it on interrupts nothing. Each node also gets a <node>.yoal.internal name in its hosts file. Nodes need this release before they take part; nodes on older agents stay on the hubs.',
 		attention: 'info',
 		href: '/settings/clustering',
@@ -115,7 +115,7 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
 		title: 'Choose where each service backs up to',
 		summary:
 			'Database dumps, point-in-time recovery, app volume snapshots and Kubernetes snapshots can now each go to their own backup target, and a database, volume or cluster can pick one for itself.',
-		body: 'Settings → Backup targets has a new Where backups go table: set an organisation default for every service and override it per service; platform admins set platform defaults the same way. Nothing changes until you set one: backups keep going to your oldest target, as before. Point-in-time recovery can now keep its repository on a backup target instead of the yoal.env one; the target is fixed while PITR is on. Existing backups never move. From the CLI: yoal backup-target defaults and yoal backup-target default <service> <target>.',
+		body: 'Settings → Backup locations has a new Where backups go table: set an organisation default for every service and override it per service; platform admins set platform defaults the same way. Nothing changes until you set one: backups keep going to your oldest target, as before. Point-in-time recovery can now keep its repository on a backup target instead of the yoal.env one; the target is fixed while PITR is on. Existing backups never move. From the CLI: yoal backup-target defaults and yoal backup-target default <service> <target>.',
 		attention: 'info',
 		href: '/settings/backup-targets',
 		learnMore: 'https://github.com/yoal-dev/yoal/blob/main/docs/BACKUPS.md'
@@ -125,7 +125,7 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
 		since: '0.16.27',
 		title: 'High availability in six guided steps, and one place for your machines',
 		summary:
-			'Settings → High availability now walks you from one machine to an install that keeps serving when one is lost. Fleet and Topology are tabs on Nodes.',
+			'System → High availability now walks you from one machine to an install that keeps serving when one is lost. Connections and Outage impact are tabs on Servers.',
 		body: 'The setup opens on the first step that still needs something: machines (make one a full member or add one with a ready join command), shared storage, how traffic reaches a healthy machine, the features to turn on (one button for the owner, instead of editing yoal.env), what still blocks, and apply. The second profile, certificates and the way back are under Advanced options; status, drills, history and the controller internals each have their own tab. Nothing about an install that is already set up changes. In the sidebar, Infrastructure is now Nodes and High availability: Fleet is the Capacity & links tab on Nodes, and Topology the tab beside it. Add a machine asks what the machine is for, and Edit node keeps addresses, labels, limits and storage paths under Advanced.',
 		attention: 'info',
 		href: '/settings/high-availability',
@@ -136,11 +136,22 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
 		since: '0.19.0',
 		title: 'Cron: call a URL, a database function, a queue or your app on a schedule',
 		summary:
-			'Cron in the sidebar runs schedules that call an HTTPS URL, a PostgreSQL, MySQL or MariaDB function, a queue, a function, an app endpoint or a job, with time zones, retries and a run history.',
+			'Scheduled jobs in the sidebar runs schedules that call an HTTPS URL, a PostgreSQL, MySQL or MariaDB function, a queue, a function, an app endpoint or a job, with time zones, retries and a run history.',
 		body: 'A schedule takes five cron fields in any time zone, @hourly-style nicknames, @every 15m or a one-off @at time. App and function targets are called on their node, so an internal endpoint needs no public route; database targets call a function you name, with arguments bound as parameters, never raw SQL. Each schedule runs as the person who made it (or a service account) and stops working if they lose access. Failures retry with backoff, raise a cron event, fire the Cron schedule failing system alert, and can pause the schedule after a number of failures in a row. Database and app targets need this release on the node that runs them. Turn it off with YOAL_FEATURE_CRON=0.',
 		attention: 'info',
 		href: '/cron',
 		learnMore: 'https://github.com/yoal-dev/yoal/blob/main/docs/CRON.md'
+	},
+	{
+		id: 'plain-menus',
+		since: '0.24.0',
+		title: 'The menus are simpler, and some names changed',
+		summary:
+			'Everything is grouped under Apps, Data & services, Monitoring and System, related pages are tabs of one entry, and Updates is back in the sidebar.',
+		body: 'Platform is now called System, Nodes is Servers, Cron is Scheduled jobs and User pools is App users. Members, roles, access requests, service accounts and single sign-on are tabs of People & access. The install’s own image registry has its own page under System, and rebalancing moved to Servers → Capacity. No address changed, so bookmarks and pins still work, and Jump to… finds every page by its old name.',
+		attention: 'info',
+		href: '/overview',
+		learnMore: 'https://github.com/yoal-dev/yoal/blob/main/docs/V2-UI.md'
 	}
 ];
 

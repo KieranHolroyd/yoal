@@ -143,8 +143,8 @@ jobs:
 				{:else}
 					<p class="font-medium">Add a GitHub webhook</p>
 					<p class="text-muted-foreground">
-						Repository settings → Webhooks → Add webhook. Use the same secret you set here. Or install
-						Yoal’s GitHub App (Settings → GitHub) and skip this step.
+						Repository settings → Webhooks → Add webhook. Use the same secret you set here. Or
+						install Yoal’s GitHub App (Settings → GitHub & Git) and skip this step.
 					</p>
 				{/if}
 				<dl class="grid grid-cols-[8rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2 text-xs">

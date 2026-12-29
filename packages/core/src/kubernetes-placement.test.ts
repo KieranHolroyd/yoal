@@ -15,7 +15,7 @@ describe('kubernetes placement refusals (D470)', () => {
 	test('lists a reason for every refused node, not just the first', () => {
 		const refusals = kubernetesRefusals(
 			[
-				node('a', { problem: 'Node "a" does not have the Kubernetes component. Install it from Platform → Kubernetes component.' }),
+				node('a', { problem: 'Node "a" does not have the Kubernetes component. Install it from System → Kubernetes add-on.' }),
 				node('b', { problem: 'Node "b" is dedicated to another organisation\'s clusters.' }),
 				node('c', { edgeOrControl: true }),
 				node('d', { machineSubnet: null }),

@@ -11,7 +11,7 @@ import { turnOnGate } from '../../routes/(dashboard)/settings/high-availability/
 
 /**
  * The HA setup's Turn on step as one server function (D257, D301): which `YOAL_FEATURE_*` lines
- * the plan still needs, as the Platform → Environment → Switches `configure` request's `set`/`unset`. The
+ * the plan still needs, as the System → Environment → Switches `configure` request's `set`/`unset`. The
  * dashboard's `enableFeatures` action and `POST /api/v1/ha/apply-flags` (what `yoal ha init`
  * calls) both use it, then queue the request through `queuePlatformConfig`, so the rules (the
  * plan's permission, the arbiter gate for `CONTROL_STANDBY`, "already running") are one copy.

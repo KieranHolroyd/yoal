@@ -105,7 +105,7 @@ export function docsSubnav(data: { docsNav: NavSection[] }, url: RouteUrl): Subn
 		depth: 1,
 		title: 'Docs',
 		icon: BookOpenIcon,
-		back: { href: resolve('/(dashboard)/overview'), label: 'Overview' },
+		back: { href: resolve('/(dashboard)/overview'), label: 'Home' },
 		active: current || null,
 		target: 'docs.page',
 		groups: data.docsNav.map((section) => ({

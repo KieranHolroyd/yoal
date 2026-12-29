@@ -4,7 +4,7 @@ import { core } from '#lib/server/core.js';
 import type { PageServerLoad } from './$types';
 
 /**
- * Settings → Config export (docs/OPERATIONS.md §13). The page only lists projects for the scope
+ * Settings → Export (docs/OPERATIONS.md §13). The page only lists projects for the scope
  * picker; the export itself runs when the file is downloaded (`./download`), so opening the page
  * never writes a `config.export` audit row.
  */

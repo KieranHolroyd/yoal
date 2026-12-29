@@ -79,7 +79,7 @@
 <div class="space-y-6">
 	<PageHeader
 		target="page.email.requests"
-		eyebrow="Email · Platform"
+		eyebrow="Email · System"
 		title="Production access requests"
 		description="Organisations in the sandbox ask here to send to anyone. Approving moves the organisation to Active with the limits you pick; denying keeps it in the sandbox. The requester is emailed either way."
 	/>

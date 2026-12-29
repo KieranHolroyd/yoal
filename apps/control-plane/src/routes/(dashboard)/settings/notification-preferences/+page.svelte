@@ -168,10 +168,6 @@
 	}
 </script>
 
-<svelte:head>
-	<title>Notification preferences · Settings · Yoal</title>
-</svelte:head>
-
 <div class="space-y-6">
 	<SettingsHeader id="notification-preferences">
 		{#snippet actions()}

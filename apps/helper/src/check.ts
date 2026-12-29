@@ -231,7 +231,7 @@ async function keepalivedChecks(deps: HelperCheckDeps, systemctl: string): Promi
 				title: 'keepalived is configured but not running',
 				status: 'fail',
 				detail: `${status.virtualAddress ?? 'The VIP'} on ${status.interface ?? '?'} cannot move to this node.`,
-				fix: 'systemctl start keepalived (Platform → High availability → Steering restarts it on apply).',
+				fix: 'systemctl start keepalived (System → High availability → Steering restarts it on apply).',
 			},
 		];
 	return [

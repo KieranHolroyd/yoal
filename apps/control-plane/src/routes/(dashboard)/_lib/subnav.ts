@@ -52,7 +52,7 @@ function paneFor(
 	const d = data as never;
 
 	// Settings and Platform (D317): the section a URL belongs to decides the pane, not its path,
-	// so Platform sections that still live under `/settings/…` open the Platform pane, and so do
+	// so Platform sections that still live under `/settings/…` open the System pane, and so do
 	// Nodes and its tabs.
 	const area = areaForPath(url.pathname);
 	if (area && ['can', 'permissions', 'org', 'role'].every((key) => layout[key] != null)) {

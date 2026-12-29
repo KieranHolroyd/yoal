@@ -112,7 +112,7 @@ export function assertRunnerResolvable(ctx: CoreContext, project: ProjectRow, sp
 	if (spec.runner.auth.method === 'installation') {
 		if (!ctx.githubApp.hasInstallationFor(project.orgId, spec.runner.owner))
 			throw new ValidationError(
-				`Yoal's GitHub App is not installed on ${spec.runner.owner} for this organisation. Install it from Settings → GitHub, or use a token.`,
+				`Yoal's GitHub App is not installed on ${spec.runner.owner} for this organisation. Install it from Settings → GitHub & Git, or use a token.`,
 			);
 		return;
 	}

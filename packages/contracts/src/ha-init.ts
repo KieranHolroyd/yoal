@@ -35,9 +35,9 @@ import { REGIONS_DOWNGRADE_NOTE, nodeRegionSchema } from './region.ts';
  *
  * `haInitPlanesPlan` (and its legacy wrapper `haInitPlan`) are pure and deterministic: equal inputs
  * always give the same plan, byte for byte. Feature flags remain env-only (`YOAL_FEATURE_*` in
- * `yoal.env`); `ha init` never writes a flag directly, while Platform → High availability (D257)
+ * `yoal.env`); `ha init` never writes a flag directly, while System → High availability (D257)
  * and `yoal ha init --yes` (`POST /api/v1/ha/apply-flags`, D301) queue them through the
- * Platform → Environment → Switches helper.
+ * System → Environment → Switches helper.
  */
 
 // ------------------------------------------------------------------ questions
@@ -510,7 +510,7 @@ export type HaInitRequest = z.input<typeof haInitRequestSchema>;
 
 /**
  * `POST /api/v1/ha/apply-flags` (D301): the same plan input as `ha init`, to turn on (or off) the
- * `YOAL_FEATURE_*` lines that plan still needs. The control plane queues the Platform → Environment → Switches
+ * `YOAL_FEATURE_*` lines that plan still needs. The control plane queues the System → Environment → Switches
  * `configure` request the dashboard's Turn on step uses; the root helper writes `yoal.env` and
  * restarts the control plane, reverting when it does not come back.
  */

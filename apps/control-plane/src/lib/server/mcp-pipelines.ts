@@ -219,7 +219,7 @@ export function pipelineTools(principal: Principal): PipelineToolSpec[] {
 				description:
 					'Repositories the org can use through Yoal\'s GitHub App (docs/GITHUB.md): full name, clone URL, default branch, private. ' +
 					'Use a clone URL from here for a git build source or a pipeline repository: events, private clones and commit statuses then ' +
-					'need no webhook or token. `connected: false` means no installation is linked; an org owner installs the App in Settings → GitHub.',
+					'need no webhook or token. `connected: false` means no installation is linked; an org owner installs the App in Settings → GitHub & Git.',
 				inputSchema: z.object({
 					query: z.string().min(1).max(100).optional().describe('Only repositories whose full name contains this'),
 				}),
@@ -270,7 +270,7 @@ export function pipelineTools(principal: Principal): PipelineToolSpec[] {
 					'Repositories from every git provider the org connects (docs/FORGES.md): the GitHub App and each GitLab, Gitea or Forgejo connection. ' +
 					'Each row has provider, connectionId (null for GitHub), full name (GitLab names may be nested: group/sub/repo), clone URL, default branch and private. ' +
 					'Use a clone URL for a git build source or pipeline repository: Yoal creates the webhook, clones privately and posts commit statuses. ' +
-					'`errors` lists providers that could not be asked; owners connect forges in Settings → Git providers.',
+					'`errors` lists providers that could not be asked; owners connect forges in Settings → GitHub & Git → GitLab & others.',
 				inputSchema: z.object({
 					query: z.string().min(1).max(100).optional().describe('Only repositories whose full name contains this'),
 					provider: z.enum(['github', 'gitlab', 'gitea', 'forgejo']).optional().describe('Only this provider'),

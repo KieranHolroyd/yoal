@@ -67,7 +67,7 @@ export interface FailoverEventView {
 export type FailoverLeaseState = 'holder' | 'standby' | 'fenced' | 'idle';
 
 export interface FailoverStatusView {
-	/** `failover.enabled` in Platform → Clustering. Drains move copies either way. */
+	/** `failover.enabled` in System → Server networking. Drains move copies either way. */
 	enabled: boolean;
 	policy: {
 		graceSeconds: number;

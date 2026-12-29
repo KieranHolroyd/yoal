@@ -454,7 +454,7 @@ export class GithubAppService {
 		else if (!this.ctx.platformIam.canAdminister(principal))
 			throw new CoreError(
 				'github_state_invalid',
-				'Start the installation from Settings → GitHub → Install on GitHub so Yoal knows which organisation it is for.',
+				'Start the installation from Settings → GitHub & Git → Install on GitHub so Yoal knows which organisation it is for.',
 				400,
 			);
 		let verified = false;
@@ -465,7 +465,7 @@ export class GithubAppService {
 		} else if (!this.ctx.platformIam.canAdminister(principal)) {
 			throw new CoreError(
 				'forbidden',
-				'GitHub did not confirm who installed the App, so only a platform admin can link this installation. Ask one to link it from Settings → GitHub.',
+				'GitHub did not confirm who installed the App, so only a platform admin can link this installation. Ask one to link it from Settings → GitHub & Git.',
 				403,
 			);
 		}
@@ -763,7 +763,7 @@ export class GithubAppService {
 		if (!access)
 			throw new CoreError(
 				'github_installation_missing',
-				`Yoal's GitHub App cannot reach ${fullName} for this organisation. Install it, or grant it the repository, in Settings → GitHub.`,
+				`Yoal's GitHub App cannot reach ${fullName} for this organisation. Install it, or grant it the repository, in Settings → GitHub & Git.`,
 				409,
 			);
 		const clean = path.replace(/^\.?\/+/, '').replace(/\/+$/, '');
@@ -788,7 +788,7 @@ export class GithubAppService {
 
 	private requireApp(): StoredApp {
 		const app = this.stored();
-		if (!app) throw new CoreError('github_app_missing', 'No GitHub App is connected. A platform admin can add one in Settings → GitHub.', 409);
+		if (!app) throw new CoreError('github_app_missing', 'No GitHub App is connected. A platform admin can add one in Settings → GitHub & Git.', 409);
 		return app;
 	}
 
@@ -856,7 +856,7 @@ export class GithubAppService {
 		if (!installation)
 			throw new CoreError(
 				'github_installation_missing',
-				`Yoal's GitHub App is not installed on ${owner} for this organisation. Install it from Settings → GitHub.`,
+				`Yoal's GitHub App is not installed on ${owner} for this organisation. Install it from Settings → GitHub & Git.`,
 				409,
 			);
 		return this.installationToken(installation.installationId, {
@@ -1111,7 +1111,7 @@ export class GithubAppService {
 
 	private verifyState(state: string, expected: { kind: 'manifest' | 'install'; userId: string; orgId?: string }): void {
 		const [body, mac] = state.split('.');
-		const fail = () => new CoreError('github_state_invalid', 'This GitHub link has expired or was started by someone else. Start again from Settings → GitHub.', 400);
+		const fail = () => new CoreError('github_state_invalid', 'This GitHub link has expired or was started by someone else. Start again from Settings → GitHub & Git.', 400);
 		if (!body || !mac) throw fail();
 		const want = createHmac('sha256', this.stateKey()).update(body).digest('base64url');
 		if (want.length !== mac.length || !timingSafeEqual(Buffer.from(want), Buffer.from(mac))) throw fail();
@@ -1123,7 +1123,7 @@ export class GithubAppService {
 		}
 		if (claims.kind !== expected.kind || claims.userId !== expected.userId || !claims.exp || claims.exp < this.ctx.now()) throw fail();
 		if (expected.orgId && claims.orgId !== expected.orgId)
-			throw new CoreError('github_state_invalid', 'You switched organisation while installing the App. Switch back, or start again from Settings → GitHub.', 400);
+			throw new CoreError('github_state_invalid', 'You switched organisation while installing the App. Switch back, or start again from Settings → GitHub & Git.', 400);
 	}
 
 	private async request<T>(

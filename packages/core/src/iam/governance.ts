@@ -1505,7 +1505,7 @@ export class GovernanceService {
 					body: notification.detail,
 					audience: { type: 'user', userId },
 					orgId: people!.orgId,
-					href: '/settings/access',
+					href: '/settings/access/requests',
 					groupKey: notification.key,
 				});
 			} catch (error) {

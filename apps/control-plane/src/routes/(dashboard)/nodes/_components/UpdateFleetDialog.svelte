@@ -52,7 +52,7 @@
 	let pending = $state(false);
 	let error = $state('');
 
-	// Each opening starts from Platform → Clustering → Node updates.
+	// Each opening starts from System → Server networking → Node updates.
 	$effect(() => {
 		if (!open) return;
 		untrack(() => {

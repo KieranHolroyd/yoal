@@ -34,9 +34,9 @@ export function assertJoinTokenUnused(ctx: CoreContext, input: JoinRefusalInput)
 	if (!used) return;
 	const node = used.name ? `node "${used.name}" (${used.nodeId})` : `node ${used.nodeId ?? 'that has since been removed'}`;
 	throw new ConflictError(
-		`This join token was already used, by ${node}. A join token works once: create a new join token on the Nodes page ` +
+		`This join token was already used, by ${node}. A join token works once: create a new join token on the Servers page ` +
 			(used.heartbeat === null && used.name
-				? `and run the join again. "${used.name}" has never sent a heartbeat, so if that join did not finish, remove "${used.name}" on the Nodes page first.`
+				? `and run the join again. "${used.name}" has never sent a heartbeat, so if that join did not finish, remove "${used.name}" on the Servers page first.`
 				: 'and run the join again.'),
 	);
 }
@@ -51,6 +51,6 @@ export function assertJoinKeyFree(ctx: CoreContext, input: JoinRefusalInput): vo
 	throw new ConflictError(
 		`This machine's WireGuard key already belongs to node "${holder.name}" (${holder.id}). A join token cannot take over ` +
 			'another node\'s key. If this machine is that node, it is already joined; to join it again, remove ' +
-			`"${holder.name}" on the Nodes page first.`,
+			`"${holder.name}" on the Servers page first.`,
 	);
 }

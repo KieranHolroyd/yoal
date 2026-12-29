@@ -115,8 +115,6 @@
 
 </script>
 
-<svelte:head><title>Notification channels · Platform · Yoal</title></svelte:head>
-
 <SettingsHeader id="notifications" />
 
 <div class="space-y-6">

@@ -10,6 +10,7 @@ import {
 	AREA_LABELS,
 	GROUP_LABELS,
 	areaOf,
+	listedSection,
 	sectionForPath,
 	visibleSections,
 	type Section,
@@ -50,14 +51,17 @@ export function areaSections(area: SectionArea, data: SettingsSubnavData): Secti
 }
 
 function areaSubnav(area: SectionArea, data: SettingsSubnavData, pathname: string): Subnav {
-	const sections = areaSections(area, data);
+	const allowed = areaSections(area, data);
+	// Tabs are drawn on their pages; the pane lists the section they belong to.
+	const sections = allowed.filter((entry) => !entry.tabOf);
+	const current = sectionForPath(pathname, allowed);
 	return {
 		key: area,
 		depth: 1,
 		title: AREA_LABELS[area],
 		icon: area === 'platform' ? ServerCogIcon : SettingsIcon,
-		back: { href: resolve('/(dashboard)/overview'), label: 'Overview' },
-		active: sectionForPath(pathname, sections)?.id ?? null,
+		back: { href: resolve('/(dashboard)/overview'), label: 'Home' },
+		active: current ? listedSection(current).id : null,
 		target: `${area}.tab`,
 		groups: AREA_GROUPS[area]
 			.map((group) => ({
@@ -72,7 +76,7 @@ function areaSubnav(area: SectionArea, data: SettingsSubnavData, pathname: strin
 						icon: entry.icon,
 						href: resolve(entry.href),
 						// A section can be kept in the main sidebar, unless it is an entry there already
-						// (Nodes, Updates); pins store the registry id only.
+						// (Servers, Updates); pins store the registry id only.
 						pin: inMainNav(entry.href)
 							? undefined
 							: { id: `section:${entry.id}`, label: entry.label, href: resolve(entry.href) },
@@ -96,7 +100,7 @@ export function settingsSubnav(data: SettingsSubnavData, pathname: string): Subn
 	return areaSubnav('settings', data, pathname);
 }
 
-/** Platform: this Yoal install, for the people who run it. */
+/** System: this Yoal install, for the people who run it. */
 export function platformSubnav(data: SettingsSubnavData, pathname: string): Subnav {
 	return areaSubnav('platform', data, pathname);
 }

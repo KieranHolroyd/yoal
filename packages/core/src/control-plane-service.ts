@@ -317,7 +317,7 @@ export class ControlPlaneService {
 	}
 
 	/**
-	 * Whether a refused write may still queue this host's self-update (Settings → Updates): only a
+	 * Whether a refused write may still queue this host's self-update (System → Updates): only a
 	 * standby whose lease still names this node. See `ControlStandby.acceptsSelfUpdate`.
 	 */
 	acceptsSelfUpdate(): boolean {

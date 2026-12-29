@@ -138,7 +138,7 @@ ownership, links, pins and a usage snapshot, the same split as storage buckets.
   content domain's cookie scope gains nothing. The slug `registry` is reserved.
 - **The DNS record must be DNS-only (grey cloud).** Cloudflare's proxy caps request bodies (about
   100 MB on Free and Pro), and Docker and Podman usually send a whole layer in one PATCH. Turn on
-  **Direct uploads** for the registry in Platform → Domains & HTTPS and Yoal creates and maintains
+  **Direct uploads** for the registry in System → Web address & HTTPS and Yoal creates and maintains
   that record (D521, [EDGE.md](./EDGE.md) "Direct uploads"). *(Verify the cap in spike S2.)*
 - The Caddy route copies the S3 route (`compileProxyRoute`): no `max_size`, `flush_interval -1`,
   `response_header_timeout 5m`, `Host` preserved, and an upstream on the registry node over the
@@ -239,7 +239,7 @@ insecure = true                  # plain HTTP on loopback only
 | CLI | `yoal registry login` (calls `podman`/`docker login` with a freshly minted push-scoped key, or prints the command); `yoal image ls [repo]`; `yoal image rm`; `yoal deploy --image <ref>` sets the workload image and deploys; `yoal image push <local-ref> [--deploy]` tags into the org namespace and pushes |
 | REST | `GET /registry` (host, usage); `GET/DELETE /registry/repositories[/:name]`; `GET /registry/repositories/:name/tags`; `DELETE …/tags/:tag`; `PATCH …` (project link, description); `GET/POST/DELETE /registry/credentials` |
 | MCP | Read-only `list_images` / `image_tags`. Deploying an image goes through the existing workload tools. No push or delete (D29/D53). |
-| Dashboard | **Registry** (sidebar, `/registry`; built): repositories with size, pushes and deploy on push, GitHub OIDC trusts, push snippet; `/registry/<org>/<name>`: tags with digest and the projects running them, pinning deployments, deploy a tag, deploy on push, CVE scan, delete tag, delete repository (also on the list). **Project → Runtime**: image picker from linked and org repos with tag dropdown and resolved digest. **Settings → Registry logins**: platform setup (host, node, mirrors, retention, signatures, CVE, S3) and the org's external registry credentials. |
+| Dashboard | **Container images** (sidebar, `/registry`; built): repositories with size, pushes and deploy on push, GitHub OIDC trusts, push snippet; `/registry/<org>/<name>`: tags with digest and the projects running them, pinning deployments, deploy a tag, deploy on push, CVE scan, delete tag, delete repository (also on the list). **Project → Runtime**: image picker from linked and org repos with tag dropdown and resolved digest. **Settings → Registry logins**: platform setup (host, node, mirrors, retention, signatures, CVE, S3) and the org's external registry credentials. |
 | Events | `registry.push` joins EVENTS.md sources. An optional **deploy on push** per project and tag (like the GitHub webhook path) triggers a deployment of the new digest. zot event sink if the spike confirms one, otherwise the control plane learns of pushes from the token flow plus a tag poll. |
 
 ---
@@ -284,7 +284,7 @@ insecure = true                  # plain HTTP on loopback only
   plus per-repo defaults (keep the newest `keepTags` tags, default 20). The count is editable in
   Settings → Registry logins.
 - On demand, `yoal prune --only registry_images` (or `yoal registry prune`) plans then deletes
-  user tags older than `registryRetentionDays` (default 90, Platform → Retention & defaults) that
+  user tags older than `registryRetentionDays` (default 90, System → Retention & defaults) that
   are beyond the newest `keepTags` per repository. `latest`, deployment pins, and tags a live
   workload still names are always kept. zot's GC then frees the blobs no manifest references.
 - Yoal: when a deployment is created on a registry image it writes `yoal-d-<deploymentId>` →
@@ -293,7 +293,7 @@ insecure = true                  # plain HTTP on loopback only
   tags.
 - `yoal-d-*` tags are hidden in every list and refused for user pushes by the token service.
 
-**Rules, overrides and the preview (D395, D396).** Settings → Registry also takes `keepDays`
+**Rules, overrides and the preview (D395, D396).** System → Image registry also takes `keepDays`
 (keep tags younger than this; blank uses `registryRetentionDays`) and up to 20 tag rules, one per
 line, first match wins:
 

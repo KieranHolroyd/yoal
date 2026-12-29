@@ -205,8 +205,8 @@
 		</Notice>
 	{:else if data.nodes.length === 0}
 		<Notice tone="info" title="No node runs Kubernetes yet">
-			A platform admin installs the optional component from Platform → Kubernetes component.
-			Clusters are only placed on nodes that have it.
+			A platform admin installs the optional component from System → Kubernetes add-on. Clusters are
+			only placed on nodes that have it.
 		</Notice>
 	{/if}
 

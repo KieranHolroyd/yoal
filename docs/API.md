@@ -156,7 +156,7 @@ committed at `docs/openapi.json`:
 | GET | `/nodes` | platform admin | any surface (session, API key, MCP) of a platform-admin user |
 | GET | `/nodes/capacity` | platform admin | workload-slice budget per node (`sliceMemoryMb`, reserved, free) |
 | GET | `/nodes/resources` | platform admin | server resource history (D518): `?range=1h\|24h\|7d\|30d` (default `1h`; minute buckets up to 24 h, hourly beyond) and `?node=<id>` (repeatable). Returns `{ range, history }`; `history` has `{ from, to, interval, step, nodes: [{ nodeId, name, status, cpus, points }], fleet }`, each point `{ at, cpuPercent, cpuMaxPercent, memoryUsedBytes, memoryMaxBytes, memoryTotalBytes, load1, load1Max, diskUsedBytes, diskTotalBytes }` (bucket averages and peaks; disk is the bucket's last value). Buckets without a heartbeat are absent |
-| PATCH | `/nodes/:id` | platform admin **session** | any of `{ name, publicAddress (host[:port] or null), sliceMemoryMb (32–65536, ≥ reserved), sliceCpuWeight (1–10000), canBuild, dataDir, buildDir, zone, roles, labels, lanEndpoint, cpuBudgetMillis }`; agents apply it on their next pull. `zone` is the failure domain; `roles` is the set the node may run (removing a role in use is 409); `labels` are operator `key=value` pairs (`yoal.io/*` reserved); `cpuBudgetMillis` is the CPU admission ceiling (null = uncapped). `dataDir`/`buildDir` (absolute paths, `null` = default) move node storage (D48); progress is in `storage.status` on the node. Where new services go is set per kind in Platform → Disks, not per node (docs/STORAGE.md) |
+| PATCH | `/nodes/:id` | platform admin **session** | any of `{ name, publicAddress (host[:port] or null), sliceMemoryMb (32–65536, ≥ reserved), sliceCpuWeight (1–10000), canBuild, dataDir, buildDir, zone, roles, labels, lanEndpoint, cpuBudgetMillis }`; agents apply it on their next pull. `zone` is the failure domain; `roles` is the set the node may run (removing a role in use is 409); `labels` are operator `key=value` pairs (`yoal.io/*` reserved); `cpuBudgetMillis` is the CPU admission ceiling (null = uncapped). `dataDir`/`buildDir` (absolute paths, `null` = default) move node storage (D48); progress is in `storage.status` on the node. Where new services go is set per kind in System → Disks & shares, not per node (docs/STORAGE.md) |
 | DELETE | `/nodes/:id` | platform admin **session** | removes a worker node: its token is revoked, its disk registrations and studio sessions are dropped, and builds it claimed are requeued (`{ ok, requeuedBuilds }`). History keeps the node id. 409 for the edge node, or while projects are placed on it or workloads, databases, storage instances or app volumes still live there. Nothing on the machine changes; uninstall the agent there |
 | POST | `/nodes/:id/builder` | platform admin **session** | `{ builder: boolean }`; lets the node claim git builds |
 | POST | `/nodes/join-token` | platform admin **session** | `{ name?, roles? }`; single-use, 1 h; 403 for API keys / OAuth tokens. `roles` (0135) are the roles a join with it may request: the join may ask for a subset and gets 403 for more; none allows none (the node joins with its default roles). Returns `{ token, expiresAt, roles }` |
@@ -216,7 +216,7 @@ committed at `docs/openapi.json`:
 | GET | `/ha/roles` | `platform:read` | D444 `HaRolesView`: `arbiter`, `controlStandby`, per node `control` (`primary`/`standby`/null), `databasePrimaries`, `databaseReplicas` and `changed` (moved in the last role change), `lastChangeAt` |
 | GET | `/ha/init?profile=&steering=&certificates=&standbyRegion=` | `platform:ha` | `HaInitPlanView`: the plan (`flags` with exact `env` lines, `cluster` patch, `questions`, `notes`), `flagsToChange`, `settingsToChange`, `preflight`, `ready`, `blockers`. Default profile `ha`. MCP `get_ha_init_plan` |
 | POST | `/ha/init` | plan: `platform:ha`; `apply: true`: platform admin **session** | `HaInitRequest` `{ profile, answers?, apply? }`. Without `apply` the same `HaInitPlanView`. With it, one `ClusterConfigService.update` (`ha.profile`, `ha.applied` and the profile's settings), audited `ha.init` → `HaInitApplyView` `{ profile, applied, auditId }`; `409` with every blocker (and the `yoal.env` lines) while a flag differs, a question is open or a required check fails. Flags are never written |
-| POST | `/ha/apply-flags` | `platform:ha`, then the owner gate of every platform settings change (platform admin **session** under D129, owner of the current org) | D301. `{ profile?, planes?, answers? }` as `/ha/init`. Queues the Platform → Environment → Switches `configure` request for the plan's `flagsToChange` (the dashboard's HA Turn on step, same planner): the root helper writes `yoal.env`, restarts the control plane and reverts when it does not start → `202` `HaApplyFlagsView` `{ requestId, flags, set, unset, message }`. Refusals carry `error`: `not-owner` (403), `helper-unavailable` (not an installed release), `multiple-control-hosts`, `arbiter` (`CONTROL_STANDBY` before `arbiter-conditional-writes` passes), `restart-needed`, `in-flight` (409), `nothing-to-change` (400). `yoal ha init` calls it, then waits for `/readyz` and a re-plan with no `flagsToChange`. Not an MCP tool |
+| POST | `/ha/apply-flags` | `platform:ha`, then the owner gate of every platform settings change (platform admin **session** under D129, owner of the current org) | D301. `{ profile?, planes?, answers? }` as `/ha/init`. Queues the System → Environment → Switches `configure` request for the plan's `flagsToChange` (the dashboard's HA Turn on step, same planner): the root helper writes `yoal.env`, restarts the control plane and reverts when it does not start → `202` `HaApplyFlagsView` `{ requestId, flags, set, unset, message }`. Refusals carry `error`: `not-owner` (403), `helper-unavailable` (not an installed release), `multiple-control-hosts`, `arbiter` (`CONTROL_STANDBY` before `arbiter-conditional-writes` passes), `restart-needed`, `in-flight` (409), `nothing-to-change` (400). `yoal ha init` calls it, then waits for `/readyz` and a re-plan with no `flagsToChange`. Not an MCP tool |
 | GET | `/ha/verify` | `platform:ha` | D451. The last post-apply smoke test, evaluated now: `HaVerifyView` `{ id, kind (flags\|profile), state (running\|passed\|failed\|reverted), checks: [{ id, title, status, detail }], canRevert, revertSummary, startedAt, deadlineAt, finishedAt }`, or `null`. Not an MCP tool |
 | POST | `/ha/verify` | profile: platform admin; flags: the owner gate of `/ha/apply-flags` | D451. `{ id }`: revert a failed run, exactly what its step changed (cluster settings, or yoal.env queued as it was, which restarts the control plane) → `202 { message }`. 409 when the run passed or was already reverted. Not an MCP tool |
 | GET | `/ha/profile` | `platform:ha` | the W12 platform view (formerly `GET /ha/preflight`): the HA profile, its findings with a fix each, and the platform dependencies: store kind/bucket, registry storage mode and node, identity/mail node and movability, and each node's telemetry spool counters |
@@ -297,7 +297,7 @@ committed at `docs/openapi.json`:
 | GET | `/templates` | `project:read` | first-party app templates and their form fields (plan 21) |
 | GET | `/templates/:id` | `project:read` | one template |
 | POST | `/templates/:id` | `project:create` + `project:update` + `deployment:create` (+ `secret:create` when a credential is pasted) | `{ values }`; creates the project, its secrets, the workload spec and the first deployment in one step. Returns `{ project, deployment, secrets }` where `secrets` lists names only. A failure purges the half-made project |
-| GET/POST | `/projects/:slug/volumes` | `project:read` / `project:update` | app volumes (plan 07); create takes `{ name, sizeMb?, storage?, singleWriter? }` (`storage`: `system`, `fast`, `bulk` or a disk name; default: Platform → Disks) and returns `AppVolumeView` with `disk` and no host path |
+| GET/POST | `/projects/:slug/volumes` | `project:read` / `project:update` | app volumes (plan 07); create takes `{ name, sizeMb?, storage?, singleWriter? }` (`storage`: `system`, `fast`, `bulk` or a disk name; default: System → Disks & shares) and returns `AppVolumeView` with `disk` and no host path |
 | GET/PATCH/DELETE | `/projects/:slug/volumes/:name` | `project:read` / `project:update` | get, grow/rename, or soft-delete (refused while attached; data kept 7 days) |
 | POST/DELETE | `/projects/:slug/volumes/:name/attach` | `project:update` | `{ workload, environment?, mountPath, readOnly? }` / `{ workload, environment? }`; a second read-write mount on a single-writer volume is a 409 |
 | GET/PUT/DELETE | `/projects/:slug/git` | `build:read` / `build:create` | git source, branch, build/output dirs, webhook secret |
@@ -324,7 +324,7 @@ wire protocol is versioned in `packages/studio/src/protocol.ts` and may change b
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | GET | `/databases` | `database:read` | `?includeDeleted=1` adds the trash → `{ databases }` |
-| POST | `/databases` | `database:create` (+ `project:update` with `project`) | `{ name, engine?, version? (16\|17), placement? (auto\|edge\|node id), memoryMb?, cpus?, storageMb?, storage? (`system`, `fast`, `bulk` or a disk name; default: the kind's default from Platform → Disks, docs/STORAGE.md §2.2), project?, envPrefix?, extensions?, pooler? }` → `201 { database }`. Placement is resolved once; with `project` it follows the project's node and the attachment is created in the same call |
+| POST | `/databases` | `database:create` (+ `project:update` with `project`) | `{ name, engine?, version? (16\|17), placement? (auto\|edge\|node id), memoryMb?, cpus?, storageMb?, storage? (`system`, `fast`, `bulk` or a disk name; default: the kind's default from System → Disks & shares, docs/STORAGE.md §2.2), project?, envPrefix?, extensions?, pooler? }` → `201 { database }`. Placement is resolved once; with `project` it follows the project's node and the attachment is created in the same call |
 | GET | `/databases/:name` | `database:read` | `?includeDeleted=1` to read a trashed one → `{ database }` |
 | PATCH | `/databases/:name` | `database:update` | any of `{ memoryMb, cpus, storageMb, version, extensions, pooler }`; more memory re-checks admission; `version` moves forward in place for engines that allow it (409 on a downgrade, a PostgreSQL major or MongoDB) → `{ database }` |
 | DELETE | `/databases/:name` | `database:delete` | soft delete, restorable 7 days; 409 while projects are attached → `{ database }` |
@@ -389,7 +389,7 @@ secret keys, except `/credentials`.
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | GET | `/storage` | `storage:read` | `?includeDeleted=1` adds the trash → `{ storage: StorageView[] }` |
-| POST | `/storage` | `storage:create` (+ `project:update` with `project`) | `{ name, engine? (rustfs), version?, placement? (auto\|edge\|node id), memoryMb?, cpus?, storageMb?, storage? (`system`, `fast`, `bulk` or a disk name; default: the kind's default from Platform → Disks, docs/STORAGE.md §2.2), public?, buckets? (names, created private), project?, envPrefix? }` → `201 { storage }`. `project` needs at least one bucket and is granted read-write on all of them; a private instance with `project` follows the project's node |
+| POST | `/storage` | `storage:create` (+ `project:update` with `project`) | `{ name, engine? (rustfs), version?, placement? (auto\|edge\|node id), memoryMb?, cpus?, storageMb?, storage? (`system`, `fast`, `bulk` or a disk name; default: the kind's default from System → Disks & shares, docs/STORAGE.md §2.2), public?, buckets? (names, created private), project?, envPrefix? }` → `201 { storage }`. `project` needs at least one bucket and is granted read-write on all of them; a private instance with `project` follows the project's node |
 | GET | `/storage/:name` | `storage:read` | `?includeDeleted=1` to read a trashed one → `{ storage }`, including `sts` (`{ enabled, endpoint, issuer, audience, claim, rolePolicy }`) and `capabilities.sts` for the pinned RustFS build |
 | PATCH | `/storage/:name` | `storage:update` | any of `{ memoryMb, cpus, storageMb, public, version }`; more memory re-checks admission; going private is refused (409) while apps on other nodes use it → `{ storage }` |
 | DELETE | `/storage/:name` | `storage:delete` | soft delete, restorable 7 days; the container and public route stop; 409 while projects are attached → `{ storage }` |
@@ -466,7 +466,7 @@ server (JetStream on) per broker, placed once and reachable only on its node.
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | GET | `/brokers` | `broker:read` | `?includeDeleted=1` adds the trash → `{ brokers: BrokerView[] }` |
-| POST | `/brokers` | `broker:create` (+ `project:update` with `project`) | `{ name, engine? (nats), version? (2.12\|2.11), placement? (auto\|edge\|node id), memoryMb? (≥64, default 256), cpus? (default 0.5), storageMb? (message-store cap, default 2048), storage? (`system`, `fast`, `bulk` or a disk name; default: the kind's default from Platform → Disks, docs/STORAGE.md §2.2), project?, envPrefix? (default NATS) }` → `201 { broker }`. Only nodes whose agent advertises the `brokers` capability are candidates; `project` places it on that project's node. 422 when `YOAL_FEATURE_BROKERS=0` |
+| POST | `/brokers` | `broker:create` (+ `project:update` with `project`) | `{ name, engine? (nats), version? (2.12\|2.11), placement? (auto\|edge\|node id), memoryMb? (≥64, default 256), cpus? (default 0.5), storageMb? (message-store cap, default 2048), storage? (`system`, `fast`, `bulk` or a disk name; default: the kind's default from System → Disks & shares, docs/STORAGE.md §2.2), project?, envPrefix? (default NATS) }` → `201 { broker }`. Only nodes whose agent advertises the `brokers` capability are candidates; `project` places it on that project's node. 422 when `YOAL_FEATURE_BROKERS=0` |
 | GET | `/brokers/:name` | `broker:read` | `?includeDeleted=1` to read a trashed one → `{ broker }` |
 | PATCH | `/brokers/:name` | `broker:update` | any of `{ memoryMb, cpus, storageMb, version }`; more memory re-checks admission and the memory quota; `version` only moves forward (409 on a downgrade) → `{ broker }` |
 | DELETE | `/brokers/:name` | `broker:delete` | soft delete, restorable for the trash period; 409 while projects are attached → `{ broker }` |
@@ -1027,7 +1027,7 @@ RSA key; its certificate (and the previous one during the 30-day rollover) is in
 SP metadata document. With `wantAssertionsEncrypted` on, a separate sealed RSA encryption key is
 published in `spEncryption` with `use="encryption"`; its previous certificate stays in the metadata
 during a rollover, but only the current private key decrypts, so import the new certificate at the
-IdP before the old one is used to encrypt. Rotate either key in Settings → SSO; there is no REST
+IdP before the old one is used to encrypt. Rotate either key in Settings → People & access → Single sign-on; there is no REST
 rotate route.
 
 ### Access policies (Yoal Access)
@@ -1038,7 +1038,7 @@ email or domain, an SSO provider, a user pool and its groups, a CIDR, or a servi
 
 A **machine token** is a named `yoal_svc_…` secret stored as a header name and its SHA-256
 (legacy `serviceToken` rule matchers still work and the edge merges both). The raw value is
-returned once from `POST` and never again; Settings → Access policies → Machines is the same
+returned once from `POST` and never again; Settings → People & access → Roles policies → Machines is the same
 surface. Desired state carries only header names, hashes and actions, and the agent decides a
 matching machine before any login redirect. Creating a token does not sign existing visitors out;
 revoking a token (or editing/removing a rule, disabling a policy, or reassigning a host) bumps that
@@ -1210,7 +1210,7 @@ carries the session expiry (`sexp`).
 
 ## Dashboard assistant (optional)
 
-Enabled only when an owner has configured a model provider (Platform → Assistant,
+Enabled only when an owner has configured a model provider (System → Assistant,
 [ASSISTANT.md](./ASSISTANT.md)). The session cookie is the intended credential; an API key works
 too, with the user's normal permissions. One message is at most 8,000 characters, and a user gets
 12 turns a minute.
@@ -1218,6 +1218,6 @@ too, with the user's normal permissions. One message is at most 8,000 characters
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | GET | `/assistant/status` | signed in | `{ enabled, configured, provider, model }`; never the API key |
-| GET | `/assistant/models?provider=openrouter` | owner | OpenRouter's catalogue, filtered to models that support tools; `?refresh=1` bypasses the 10-minute cache. Owner-only, like Platform → Assistant |
+| GET | `/assistant/models?provider=openrouter` | owner | OpenRouter's catalogue, filtered to models that support tools; `?refresh=1` bypasses the 10-minute cache. Owner-only, like System → Assistant |
 | POST | `/assistant/chat` | `project:read` | `{ message, history?, context: { path, title?, project?, targets? } }` → SSE of `run.started`, `text.delta`, `tool.started`, `tool.finished`, `ui.guide`, `confirmation.required`, `run.finished`, `error` |
 | POST | `/assistant/confirm` | `project:read` | `{ token }` from a `confirmation.required` event; runs exactly the approved destructive tool, bound to the user, org, tool and arguments (10 min) |

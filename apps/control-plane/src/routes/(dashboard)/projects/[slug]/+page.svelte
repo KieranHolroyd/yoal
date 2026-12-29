@@ -1089,7 +1089,7 @@
 							<EmptyState
 								icon={ShieldCheckIcon}
 								title="No policies for this project"
-								description="Create a policy under Settings → Yoal Access, then assign it to production, previews or a named environment."
+								description="Create a policy under Settings → Site access, then assign it to production, previews or a named environment."
 							/>
 						{/if}
 					</Card.Content>
@@ -1501,7 +1501,7 @@
 						{/each}
 					</NativeSelect.Root>
 					<Field.Description
-						>Manage the ordered rules under Settings → Yoal Access.</Field.Description
+						>Manage the ordered rules under Settings → Site access.</Field.Description
 					>
 					{#if result?.fieldErrors?.policyId}<Field.Error>{result.fieldErrors.policyId}</Field.Error>{/if}
 				</Field.Field>

@@ -12,7 +12,7 @@ import { core } from '#lib/server/core.js';
 import { renderJoinCommand } from './_join-command.js';
 
 /**
- * The join command for a new machine, shared by Nodes → Add a machine and the high availability
+ * The join command for a new machine, shared by Servers → Add a server and the high availability
  * setup. The token works once and expires after an hour; the roles it names are the only ones the
  * join may take. The first node to join becomes the edge and takes no flags.
  */

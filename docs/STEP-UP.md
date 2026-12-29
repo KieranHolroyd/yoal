@@ -71,7 +71,7 @@ action.level !== 'always'
   for that user, "Lock now" in the user menu, and the failure budget running out (§5).
 - `always`-level actions ignore the window and ask every time. Kept to a very short list (§4).
 
-The window is a constant at first. Making it a platform policy (5–120 min, in Platform → Retention & defaults) is
+The window is a constant at first. Making it a platform policy (5–120 min, in System → Retention & defaults) is
 a cheap follow-up if anyone asks.
 
 ## 4. Which actions need it
@@ -194,7 +194,7 @@ so it gets the dialog.
 
 - `YOAL_STEP_UP=0|1`. Unset means **on**, except with `YOAL_DEV_PASSWORD_LOGIN=1` (dev
   password-login mode, the way `YOAL_OWNER_2FA` does) and under `NODE_ENV=test`, so headless e2e
-  keeps working. One e2e suite turns it on. Settings → Environment → Switches shows it as on
+  keeps working. One e2e suite turns it on. System → Environment → Switches shows it as on
   unless the env file says `0`.
 - The dialog opens for `fetch` callers (via `runAction`/the query helpers) and for SvelteKit form
   actions: a form that fails with `step_up_required` opens it, and after verifying the person

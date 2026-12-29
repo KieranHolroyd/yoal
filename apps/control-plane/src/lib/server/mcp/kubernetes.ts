@@ -331,9 +331,16 @@ export function registerKubernetesTools({ tool, principal, era }: McpToolContext
 				'claimed route hosts, attachment Secrets and their keys, storage, memory), lints and repairs the result, and returns ' +
 				'`summary`, `yaml`, `objects`, `findings` (with `fixed` for automatic repairs), `assumptions`, `questions` and `ok`. ' +
 				'Pass existing YAML as `yaml` to change it instead of starting over. `dryRun: true` also validates it on the cluster ' +
-				'as the caller. Nothing is applied: use apply_k8s_config. Needs a model provider in Platform → Assistant; takes tens of seconds.',
-			inputSchema: kubernetesGenerateSchema.extend({ cluster: z.string().describe('Cluster name') }),
-			annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+				'as the caller. Nothing is applied: use apply_k8s_config. Needs a model provider in System → Assistant; takes tens of seconds.',
+			inputSchema: kubernetesGenerateSchema.extend({
+				cluster: z.string().describe('Cluster name')
+			}),
+			annotations: {
+				readOnlyHint: true,
+				destructiveHint: false,
+				idempotentHint: false,
+				openWorldHint: true
+			},
 			scopeChallenge: requires('kubernetes:read'),
 			feature: 'KUBERNETES',
 		},

@@ -26,8 +26,6 @@
 	}
 </script>
 
-<svelte:head><title>Maintenance · Settings · Yoal</title></svelte:head>
-
 <SettingsHeader id="maintenance" />
 
 <div class="space-y-6">
@@ -43,7 +41,7 @@
 		title="History"
 		icon={HistoryIcon}
 		description="Recent mass actions and prune runs. Finished operations are kept for {data.policies
-			.operationHistoryDays} days (Platform → Retention & defaults)."
+			.operationHistoryDays} days (System → Retention & defaults)."
 		count={data.history.length}
 		flush
 	>

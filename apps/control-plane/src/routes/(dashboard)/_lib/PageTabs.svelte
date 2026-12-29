@@ -13,10 +13,8 @@
 		| '/(dashboard)/activity'
 		| '/(dashboard)/runs'
 		| '/(dashboard)/audit'
-		| '/(dashboard)/settings/platform'
-		| '/(dashboard)/settings/system'
-		| '/(dashboard)/settings/telemetry'
-		| '/(dashboard)/settings/metrics';
+		| '/(dashboard)/deployments'
+		| '/(dashboard)/pipelines';
 
 	export type PageTab = {
 		label: string;
@@ -46,7 +44,17 @@
 		tabs: readonly PageTab[];
 	} = $props();
 
-	const current = $derived(page.url.pathname);
+	/** The deepest matching tab: Service accounts sits below Roles' own path. */
+	const current = $derived(
+		tabs
+			.filter((tab) => under(tab.path, page.url.pathname))
+			.sort((a, b) => b.path.length - a.path.length)[0]?.path
+	);
+
+	/** `/settings` is a tab (General), but not every settings page is part of it. */
+	function under(path: string, pathname: string): boolean {
+		return pathname === path || (path !== '/settings' && pathname.startsWith(`${path}/`));
+	}
 
 	// Separate returns: a ternary of an href and a `resolve()` call widens past what TypeScript infers.
 	function hrefOf(tab: PageTab): string {
@@ -58,7 +66,7 @@
 {#if tabs.length > 1}
 	<nav aria-label={label} class="flex gap-1 overflow-x-auto border-b">
 		{#each tabs as tab (tab.path)}
-			{@const active = current === tab.path || current.startsWith(`${tab.path}/`)}
+			{@const active = current === tab.path}
 			<!-- eslint-disable svelte/no-navigation-without-resolve -- hrefOf() resolves the route id, or the caller already did -->
 			<a
 				href={hrefOf(tab)}

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { CapacityOverviewView, NodeCapacityView } from '@yoal/contracts';
+	import type { CapacityOverviewView, NodeCapacityView, SchedulingView } from '@yoal/contracts';
 	import GaugeIcon from '@lucide/svelte/icons/gauge';
 	import ServerIcon from '@lucide/svelte/icons/server';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -9,12 +9,16 @@
 	import PageHeader from '../_lib/PageHeader.svelte';
 	import { formatBytes, formatRelative } from '../_lib/format.js';
 	import { barTone, cores, diskUsedBytes, megabytes, percent } from './capacity.js';
+	import Placement from './Placement.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
 	const overview = $derived(data.overview as CapacityOverviewView | null);
-	const nodeNames = $derived(new Map((overview?.nodes ?? []).map((node) => [node.nodeId, node.name])));
+	const scheduling = $derived(data.scheduling as SchedulingView | null);
+	const nodeNames = $derived(
+		new Map((overview?.nodes ?? []).map((node) => [node.nodeId, node.name]))
+	);
 
 	/** One resource row per node: memory, disk and CPU, each used of total and what is free. */
 	function rows(node: NodeCapacityView) {
@@ -50,13 +54,13 @@
 </script>
 
 <svelte:head>
-	<title>Capacity · Yoal</title>
+	<title>Capacity · Servers · Yoal</title>
 </svelte:head>
 
 <PageHeader
-	eyebrow="Platform"
+	eyebrow="System"
 	title="Capacity"
-	description="What each machine has reserved and free, who holds the most, and why recent placements were refused. Read only."
+	description="What each server has reserved and free, what could move to even it out, and why recent placements were refused."
 	bordered={false}
 />
 
@@ -79,12 +83,12 @@
 {:else if overview}
 	{@const fleet = overview.fleet}
 	<div class="flex flex-col gap-6">
-		<section class="grid gap-3 sm:grid-cols-3" aria-label="Fleet totals">
+		<section class="grid gap-3 sm:grid-cols-3" aria-label="Totals across all servers">
 			{#each [{ label: 'Memory', value: percent(fleet.reservedMemoryMb, fleet.memoryMb), used: `${megabytes(fleet.reservedMemoryMb)} of ${megabytes(fleet.memoryMb)} reserved`, free: `${megabytes(fleet.freeMemoryMb)} free` }, { label: 'Disk', value: percent(fleet.diskTotalBytes - fleet.diskFreeBytes, fleet.diskTotalBytes), used: `${formatBytes(Math.max(0, fleet.diskTotalBytes - fleet.diskFreeBytes))} of ${formatBytes(fleet.diskTotalBytes)} used`, free: `${formatBytes(fleet.diskFreeBytes)} free` }, { label: 'CPU', value: percent(fleet.reservedCpuMillis, fleet.cpuBudgetMillis), used: `${cores(fleet.reservedCpuMillis)} of ${fleet.cpuBudgetMillis ? cores(fleet.cpuBudgetMillis) : 'unknown'} reserved`, free: fleet.cpuBudgetMillis ? `${cores(Math.max(0, fleet.cpuBudgetMillis - fleet.reservedCpuMillis))} free` : '' }] as total (total.label)}
 				<Card.Root class="gap-2 py-4">
 					<Card.Content class="flex flex-col gap-2 px-4">
 						<div class="flex items-baseline justify-between gap-2">
-							<span class="text-sm font-medium">Fleet {total.label.toLowerCase()}</span>
+							<span class="text-sm font-medium">Total {total.label === 'CPU' ? 'CPU' : total.label.toLowerCase()}</span>
 							<span class="text-lg font-semibold tabular-nums">{total.value === null ? '—' : `${total.value}%`}</span>
 						</div>
 						{@render bar(total.value)}
@@ -98,7 +102,7 @@
 
 		<Card.Root>
 			<Card.Header>
-				<Card.Title>Nodes</Card.Title>
+				<Card.Title>Servers</Card.Title>
 				<Card.Description>
 					Memory and CPU are what is placed there has reserved against the node's workload budget; disk is what the node
 					last reported.
@@ -152,6 +156,10 @@
 				{/each}
 			</Card.Content>
 		</Card.Root>
+
+		{#if scheduling}
+			<Placement {scheduling} />
+		{/if}
 
 		<div class="grid gap-6 lg:grid-cols-2">
 			<Card.Root>

@@ -287,7 +287,7 @@ export const HA_MODE_FLAGS = [
 	'EXTERNAL_PROBER',
 ] as const satisfies readonly FeatureName[];
 
-/** Something that keeps HA mode on: shown on Platform → Clustering next to the switch. */
+/** Something that keeps HA mode on: shown on System → Server networking next to the switch. */
 export interface HaModeHold {
 	/** `flag:INGRESS_SET`, `profile`, `steering`, `failover`, `database:<name>`. */
 	id: string;

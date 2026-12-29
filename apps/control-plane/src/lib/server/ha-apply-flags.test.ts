@@ -11,7 +11,7 @@ const realPlatformConfig = await import('./platform-config.ts');
 /**
  * `POST /api/v1/ha/apply-flags` (D301) against a fake `core` and settings helper: the dashboard's
  * owner gate and helper rules, the refusal codes `yoal ha init` falls back on, and the one queued
- * Platform → Environment → Switches `configure` request with exactly the plan's flag keys.
+ * System → Environment → Switches `configure` request with exactly the plan's flag keys.
  */
 
 const FLAG = { name: 'INGRESS_SET', value: true, plane: 'workloads', env: 'YOAL_FEATURE_INGRESS_SET=1' };

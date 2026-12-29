@@ -159,7 +159,7 @@
 				: ('neutral' as const);
 </script>
 
-<svelte:head><title>{repo.name} · Registry · Yoal</title></svelte:head>
+<svelte:head><title>{repo.name} · Container images · Yoal</title></svelte:head>
 
 <div class="space-y-6">
 	<div>

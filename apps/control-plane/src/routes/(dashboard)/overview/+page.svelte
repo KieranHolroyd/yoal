@@ -98,7 +98,7 @@
 					: `${formatBytes(data.storage.bytes)} in ${data.storage.objects.toLocaleString('en-GB')} ${plural(data.storage.objects, 'object')}`
 		},
 		{
-			label: 'Nodes online',
+			label: 'Servers online',
 			value: data.nodesDenied && !data.status ? '—' : String(online),
 			unit: data.nodesDenied && !data.status ? undefined : `/ ${totalNodes}`,
 			icon: ServerIcon,
@@ -209,14 +209,14 @@
 </script>
 
 <svelte:head>
-	<title>Overview · Yoal</title>
+	<title>Home · Yoal</title>
 </svelte:head>
 
 <div class="space-y-6">
 	<PageHeader
 		target="page.overview"
 		eyebrow={data.org.name}
-		title="Overview"
+		title="Home"
 		description="Everything served on {data.contentDomain}, and anything that needs you."
 	>
 		{#if data.can.createProject}
@@ -474,7 +474,7 @@
 		</Panel>
 
 		<Panel
-			title="Nodes"
+			title="Servers"
 			icon={ServerIcon}
 			count={data.nodesDenied ? undefined : data.nodes.length}
 			description="Heartbeats arrive about every 10 seconds."

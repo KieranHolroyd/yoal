@@ -33,7 +33,7 @@ export function registerVolumeTools({ tool, principal }: McpToolContext): void {
 		{
 			title: 'Create app volume',
 			description:
-				'Create a project-owned persistent volume with a size quota. `storage` picks where it lives: `system` (the node\'s system disk), `fast` or `bulk` disks, or one disk by name; omitted uses the app-volumes default from Platform → Disks. Disk admission reserves at most 90% of free space. Attach it with attach_volume.',
+				"Create a project-owned persistent volume with a size quota. `storage` picks where it lives: `system` (the node's system disk), `fast` or `bulk` disks, or one disk by name; omitted uses the app-volumes default from System → Disks & shares. Disk admission reserves at most 90% of free space. Attach it with attach_volume.",
 			inputSchema: z.object({
 				project: z.string().describe('Project slug'),
 				name: z.string().min(3).max(40).describe('Volume name (slug rules)'),

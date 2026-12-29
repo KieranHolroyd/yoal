@@ -66,7 +66,7 @@ export class SsoSpKeyUnavailableError extends Error {
 		super(
 			`The sealed SAML SP ${purpose} key for provider ${providerId} is ${
 				cause ? 'unreadable' : 'missing'
-			}. Rotate it in Settings → SSO before enabling sign-in again.`,
+			}. Rotate it in Settings → People & access → Single sign-on before enabling sign-in again.`,
 			{ cause }
 		);
 		this.name = 'SsoSpKeyUnavailableError';

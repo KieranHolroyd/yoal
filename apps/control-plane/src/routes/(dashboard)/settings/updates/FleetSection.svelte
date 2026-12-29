@@ -15,7 +15,7 @@
 	/**
 	 * The nodes follow the control plane's release (CLUSTERING §3.11). One card: how much of the
 	 * fleet is on it, the button that rolls the rest, and only the nodes that need a look. The
-	 * Nodes page has the full list and rollout history.
+	 * Servers page has the full list and rollout history.
 	 */
 	let {
 		fleet,

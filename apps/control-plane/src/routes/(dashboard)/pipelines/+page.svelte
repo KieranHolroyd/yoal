@@ -18,6 +18,7 @@
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import EmptyState from '../_lib/EmptyState.svelte';
+	import DeliveryTabs from '../_lib/DeliveryTabs.svelte';
 	import PageHeader from '../_lib/PageHeader.svelte';
 	import Panel from '../_lib/Panel.svelte';
 	import { formatRelative, shortSha } from '../_lib/format.js';
@@ -104,16 +105,20 @@
 </svelte:head>
 
 <div class="space-y-6">
-	<PageHeader
-		target="page.pipelines"
-		eyebrow="Delivery"
-		title="Pipelines"
-		description="GitHub Actions–style workflows from .yoal/workflows, run on your build nodes on push, pull request or by hand."
-	>
-		{#if data.can.manage && !data.denied}
-			<Button onclick={() => (createOpen = true)}><PlusIcon />Add repository</Button>
-		{/if}
-	</PageHeader>
+	<div>
+		<PageHeader
+			target="page.pipelines"
+			eyebrow="Apps"
+			title="Pipelines"
+			description="GitHub Actions–style workflows from .yoal/workflows, run on your build nodes on push, pull request or by hand."
+			bordered={false}
+		>
+			{#if data.can.manage && !data.denied}
+				<Button onclick={() => (createOpen = true)}><PlusIcon />Add repository</Button>
+			{/if}
+		</PageHeader>
+		<DeliveryTabs />
+	</div>
 
 	{#if data.denied}
 		<EmptyState

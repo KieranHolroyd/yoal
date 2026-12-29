@@ -557,7 +557,7 @@ list|add|rm`, `yoal email addresses list|add|rm`, `yoal email request-access --u
 create|list|revoke`, `yoal email attach|detach`, `yoal email routes …`, `yoal email webhooks …`.
 
 **Dashboard: Email.** Every email surface lives in the Email area (D179); Platform keeps only an
-entry that opens Mail server, and Platform → Notification channels keeps the platform SMTP relay (§10).
+entry that opens Mail server, and System → Notification channels keeps the platform SMTP relay (§10).
 - **Overview** (`/email`): the setup checklist, then the org's sending state, quota, reputation,
   domains and recent activity. The checklist has seven steps from a fresh install to an app sending
   real mail, each judged from live state and each doing its work in place: choose the mail node
@@ -610,7 +610,7 @@ built in `apps/control-plane/src/lib/server/platform-mail.ts` and the core's `co
 - **Once Email has a mail node, platform mail goes through Yoal Email.** Each message is queued in
   the outbox with `Auto-Submitted: auto-generated` and a `yoal` tag naming its kind (`sign-in`,
   `password-reset`, `invite`, `alert`, `access-request`, `user-pool-<purpose>`, `platform-test`).
-- **The sender is chosen in Platform → Notification channels** (Outbound email → *Send from*), stored in the
+- **The sender is chosen in System → Notification channels** (Outbound email → *Send from*), stored in the
   setting `email.platform_sender` (platform admins only, audited as `email.platform_sender.update`):
   - *`no-reply@<mailDomain>` (the default, `auto`)*: the platform sender of §4.3, signed with the
     platform DKIM key and logged under the platform (`orgId '*'`, which has no sending state, so it
@@ -699,7 +699,7 @@ These are summaries; the rows in [DECISIONS.md](./DECISIONS.md) are authoritativ
   org on a shared IP.
 - **D238 (amends D22, D114).** Platform mail goes through Yoal Email once a mail node is set, from
   `no-reply@` the platform mail domain or one of the admin's own org's verified sending domains
-  (chosen in Platform → Notification channels), and falls back to the SMTP relay whenever the mail node
+  (chosen in System → Notification channels), and falls back to the SMTP relay whenever the mail node
   can't take it. *Why:* the user wants the platform's own mail sent by the platform's own MTA when
   it is set up. *Rejected:* keeping platform mail on the relay only (D22 as written); sending from
   any tenant's domain.

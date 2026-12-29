@@ -75,7 +75,7 @@ export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 		role: principal.role,
 		/** The session's step-up window, for the user-menu chip (STEP-UP.md §6). */
 		stepUp,
-		/** Platform policies the UI quotes in copy (Platform → Retention & defaults, Alerts → System alerts). */
+		/** Platform policies the UI quotes in copy (System → Retention & defaults, Alerts → System alerts). */
 		policies: (({ trashDays, logRetentionDays, nodeAlertMinutes, operationHistoryDays }) => ({
 			trashDays,
 			logRetentionDays,
@@ -118,11 +118,11 @@ export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 				core.ctx.platformIam.canAdminister(principal) &&
 				hasPermission(principal, 'iam:manage-owners'),
 			manageStorage: core.ctx.platformIam.can(principal, 'platform:storage'),
-			/** Platform → High availability and every HA control; hidden while HA mode is off (D519). */
+			/** System → High availability and every HA control; hidden while HA mode is off (D519). */
 			manageHa: haMode && core.ctx.platformIam.can(principal, 'platform:ha'),
 			manageUpdates: core.ctx.platformIam.can(principal, 'platform:updates'),
 			manageQuotas: core.ctx.platformIam.can(principal, 'platform:quotas'),
-			/** Platform → Organisations and creating an org for someone else (docs/ORGANISATIONS.md O11). */
+			/** System → Organisations and creating an org for someone else (docs/ORGANISATIONS.md O11). */
 			manageOrgs: core.ctx.platformIam.allows(principal, 'platform:orgs'),
 			manageAi: core.ctx.platformIam.allows(principal, 'platform:ai'),
 			manageApiKeys: hasPermission(principal, 'apiKey:create'),
@@ -146,7 +146,7 @@ export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 			/** A person's own terminal with the CLI (D236), for roles holding `cloudShell:use`. */
 			cloudShell: features.CLOUD_SHELL && hasPermission(principal, 'cloudShell:use'),
 			/**
-			 * HA mode (D519, Platform → Clustering): off, every HA page, card, badge and control is
+			 * HA mode (D519, System → Server networking): off, every HA page, card, badge and control is
 			 * hidden, so a single-host install never sees high availability.
 			 */
 			ha: haMode

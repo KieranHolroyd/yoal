@@ -51,7 +51,7 @@
 		can: { manageVolumes: boolean };
 	} = $props();
 
-	/** Platform → Retention & defaults trash period; the layout loads it. */
+	/** System → Retention & defaults trash period; the layout loads it. */
 	const trashDays = $derived<number>(page.data.policies?.trashDays ?? 7);
 
 	let createOpen = $state(false);
@@ -405,7 +405,8 @@
 						<Field.Label for="volume-disk">Disk name</Field.Label>
 						<Input id="volume-disk" name="disk" bind:value={diskName} placeholder="nvme" required class="font-mono text-sm" />
 						<Field.Description>
-							A disk on the project's node, as Platform → Disks names it. Ask a platform admin if you do not know it.
+							A disk on the project's node, as System → Disks & shares names it. Ask a platform
+							admin if you do not know it.
 						</Field.Description>
 					</Field.Field>
 				{/if}

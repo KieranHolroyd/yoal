@@ -25,7 +25,7 @@ function planView(overrides: Partial<HaInitPlanView> = {}): HaInitPlanView {
 		settingsToChange: [{ path: 'ha.planes.workloads', value: 'ha' }],
 		preflight: { ok: false, counts: { pass: 1, warn: 0, fail: 1, skip: 0 }, checks: [] } as never,
 		ready: false,
-		blockers: [`Turn on ${FLAG.env} (Platform → Environment → Switches, or the setup's Turn on step).`],
+		blockers: [`Turn on ${FLAG.env} (System → Environment → Switches, or the setup's Turn on step).`],
 		...overrides,
 	} as HaInitPlanView;
 }

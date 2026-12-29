@@ -86,7 +86,7 @@ export function planIntegrations(ctx: ImportContext): void {
 			if (!existing) {
 				if (repo.hasWebhookSecret) plan.manualStep('pipelines', name, 'Set the webhook secret again and point the forge webhook at the new URL');
 				if (repo.hasStatusToken) plan.manualStep('pipelines', name, 'Set the commit-status token again');
-				if (repo.githubAppInstallationId) plan.manualStep('pipelines', name, 'Install the GitHub App on this repository again (Settings → GitHub)');
+				if (repo.githubAppInstallationId) plan.manualStep('pipelines', name, 'Install the GitHub App on this repository again (Settings → GitHub & Git)');
 			}
 			const variables = existing ? (ctx.maybe(() => core.pipelines.listVariables(principal, name)) ?? []) : [];
 			for (const variable of arr(repo.variables)) {
@@ -327,8 +327,8 @@ export function planIntegrations(ctx: ImportContext): void {
 
 	if (ctx.wants('forgeConnections'))
 		for (const forge of ctx.items('forgeConnections'))
-			plan.manualStep('forgeConnections', String(forge.name ?? forge.baseUrl), `Connect ${String(forge.kind)} at ${String(forge.baseUrl)} again with a token (Settings → Git providers)`);
+			plan.manualStep('forgeConnections', String(forge.name ?? forge.baseUrl), `Connect ${String(forge.kind)} at ${String(forge.baseUrl)} again with a token (Settings → GitHub & Git → GitLab & others)`);
 
 	if (ctx.wants('shares') && live(ctx.items('shares')).length)
-		plan.manualStep('shares', `${live(ctx.items('shares')).length} share(s)`, 'Network shares are platform settings: a platform admin adds them again (Platform → Network shares)');
+		plan.manualStep('shares', `${live(ctx.items('shares')).length} share(s)`, 'Network shares are platform settings: a platform admin adds them again (System → Disks & shares → Network shares)');
 }

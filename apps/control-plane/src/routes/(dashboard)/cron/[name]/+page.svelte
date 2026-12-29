@@ -163,11 +163,15 @@
 </script>
 
 <svelte:head>
-	<title>{schedule.name} · Cron · Yoal</title>
+	<title>{schedule.name} · Scheduled jobs · Yoal</title>
 </svelte:head>
 
 <div class="space-y-6">
-	<PageHeader eyebrow="Cron" title={schedule.name} description={schedule.description ?? undefined}>
+	<PageHeader
+		eyebrow="Scheduled jobs"
+		title={schedule.name}
+		description={schedule.description ?? undefined}
+	>
 		{#snippet meta()}
 			<div class="flex flex-wrap items-center gap-2 pt-1 text-sm">
 				<Badge variant={SCHEDULE_STATUS[schedule.status].variant}

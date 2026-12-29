@@ -158,7 +158,7 @@ export class FleetDoctorService {
 				title: `The last Yoal update failed: ${last.title}`,
 				status: 'fail',
 				evidence: [`${last.error ?? last.message ?? 'No error was recorded.'} (${new Date(last.finished_at ?? last.updated_at).toISOString()})`],
-				fix: { kind: 'setting', value: 'Platform → Updates: read the run log, then retry the update; journalctl -u yoal-updater on the control-plane host has the detail.' },
+				fix: { kind: 'setting', value: 'System → Updates: read the run log, then retry the update; journalctl -u yoal-updater on the control-plane host has the detail.' },
 				href: '/settings/updates',
 				subject: null,
 			});

@@ -154,7 +154,7 @@ function organisationFacts(principal: Principal): OrganisationFacts | null {
 }
 
 /**
- * Platform → Overview (D317): is this install healthy, and what should an operator do next. Every
+ * System → Overview (D317): is this install healthy, and what should an operator do next. Every
  * awaited read is a few rows from the control database or a small file; the two checks that leave
  * the process (the backup check inside `hints`, the newest release on GitHub) are streamed.
  */

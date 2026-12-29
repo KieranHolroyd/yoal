@@ -1,7 +1,7 @@
 /**
  * HA mode's request gate (D519, docs/CLUSTERING.md "HA mode"). With HA mode off, every HA surface
  * is refused: the REST endpoints answer 409 `ha_mode_off`, and the dashboard's High availability
- * page sends the person to Platform → Clustering, where the switch is. The HA rows and settings
+ * page sends the person to System → Server networking, where the switch is. The HA rows and settings
  * stay as they were, so turning the mode on again restores every surface unchanged.
  *
  * The gate reads the effective mode, which is never off while HA is in use (an HA flag, profile,
@@ -32,4 +32,4 @@ export function haModeGate(pathname: string, haMode: boolean): HaModeGate {
 }
 
 export const HA_MODE_OFF_MESSAGE =
-	'High availability is turned off on this install (HA mode). A platform admin can turn it on in Platform → Clustering.';
+	'High availability is turned off on this install (HA mode). A platform admin can turn it on in System → Server networking.';

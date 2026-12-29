@@ -71,7 +71,7 @@ export function alertsSubnav(viewer: AlertsViewer, url: RouteUrl, on: AlertsPage
 		depth: 1,
 		title: 'Alerts',
 		icon: BellIcon,
-		back: { href: resolve('/(dashboard)/overview'), label: 'Overview' },
+		back: { href: resolve('/(dashboard)/overview'), label: 'Home' },
 		active:
 			on === 'slo'
 				? 'slo'
@@ -91,7 +91,7 @@ export function alertsSubnav(viewer: AlertsViewer, url: RouteUrl, on: AlertsPage
 					{ id: 'status', label: 'Status pages', icon: RadioTowerIcon, href: href('status') }
 				]
 			},
-			...(platform.length > 0 ? [{ id: 'platform', label: 'Platform', items: platform }] : [])
+			...(platform.length > 0 ? [{ id: 'platform', label: 'System', items: platform }] : [])
 		]
 	};
 }

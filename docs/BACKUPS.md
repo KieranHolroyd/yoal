@@ -22,7 +22,7 @@ for a platform target) and never returned after create or rotation. `writeOnly` 
 
 ### 1.1 Targets on network shares (D291–D293)
 
-A `share` target is a folder on a share from **Platform → Network shares** (D143): a NAS, or a
+A `share` target is a folder on a share from **System → Disks & shares → Network shares** (D143): a NAS, or a
 Hetzner Storage Box over SMB. It is stored as a `local` row with `share_id` set (0150): `path` is
 the share's mount point, `/mnt/yoal-shares/<share>`, and `path_prefix` is the folder in it
 (default `yoal/backups`). A control plane from before 0150 reads it as an ordinary local directory
@@ -121,7 +121,7 @@ it. Renaming a target updates the recorded names on all four tables.
 | REST | `GET /api/v1/backup-targets/defaults` | `PUT /api/v1/backup-targets/defaults` `{ service, target \| null, platform? }` |
 | CLI | `yoal backup-target defaults`; `yoal backup-target add <name> --kind share --share <share> [--prefix <folder>]` | `yoal backup-target default <service> <target\|none> [--platform]`; `yoal db backup-policy --target`, `yoal db pitr --enable --target`, `yoal volume update --backup-target`, `yoal k8s update --backup-target` (`default` clears) |
 | MCP | `get_backup_locations` | `set_backup_target_default`; `set_database_backup_policy` and `set_database_pitr` take `target`, `update_k8s_cluster` takes `backupTarget` |
-| Dashboard | Settings → Backup targets, "Where backups go" | Same page (org and platform defaults); the database backup dialog picks a database's own target |
+| Dashboard | Settings → Backup locations, "Where backups go" | Same page (org and platform defaults); the database backup dialog picks a database's own target |
 
 Views carry the effective choice: a database's `backup.target`, a volume's `backupTarget`, a
 cluster's `backup.target` and PITR status `target`.
@@ -132,7 +132,7 @@ default ([DATABASES.md](./DATABASES.md) §8, D414). Volumes and clusters do not 
 ## 7. Not covered
 
 - Managed object storage has no backups yet (D70); bucket replication is its redundancy path.
-- The control plane's SQLite (Litestream) is configured in Platform → Platform backups and `yoal.env`. It
+- The control plane's SQLite (Litestream) is configured in System → System backups and `yoal.env`. It
   replicates to an S3-compatible bucket only: the standby control plane restores and follows that
   bucket, which a share cannot serve. A share as a second Litestream replica is not built.
 - PITR on a share does not follow a replica promotion (`PITR_REWIND`): a replica unit gets no

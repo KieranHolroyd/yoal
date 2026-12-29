@@ -41,7 +41,7 @@ flowchart LR
 
 ## Scheduled backups
 
-New databases get the platform default policy: a backup every day at 03:00 UTC, kept for 7 days. A platform admin can change these defaults under **Platform → Retention & defaults → New databases**, in the **Backup schedule** and **Backup retention** fields. Changing the defaults does not affect databases that already exist.
+New databases get the platform default policy: a backup every day at 03:00 UTC, kept for 7 days. A platform admin can change these defaults under **System → Retention & defaults → New databases**, in the **Backup schedule** and **Backup retention** fields. Changing the defaults does not affect databases that already exist.
 
 You can change the policy for one database from its **Backups** panel with **Schedule**, or from the CLI:
 
@@ -125,7 +125,7 @@ Attach the restored database to an app only after you have confirmed the data, u
 
 A backup target is where backups are written. You can use a directory on the control-plane host, a folder on a [network share](#targets-on-network-shares) such as a NAS or a Hetzner Storage Box, or any S3-compatible bucket, such as Cloudflare R2, AWS S3, MinIO, RustFS or Garage. The same targets hold database dumps, point-in-time recovery repositories, [app volume snapshots](/compute/volumes#snapshots) and Kubernetes cluster snapshots.
 
-Open **Settings → Backup targets** to add, test and remove targets. Organisation targets need permission to update databases. Platform targets are added by a platform admin and every organisation can see and use them.
+Open **Settings → Backup locations** to add, test and remove targets. Organisation targets need permission to update databases. Platform targets are added by a platform admin and every organisation can see and use them.
 
 ### Where each service's backups go
 
@@ -150,7 +150,7 @@ Yoal picks the target for each new backup in this order, and uses the first that
 
 If you set no defaults, steps 3, 4 and 6's defaults do nothing and backups go where they always did: your oldest target, then the platform's.
 
-Set defaults under **Where backups go** on **Settings → Backup targets**, or from the CLI:
+Set defaults under **Where backups go** on **Settings → Backup locations**, or from the CLI:
 
 ```sh
 yoal backup-target default all offsite-r2        # everything goes offsite by default
@@ -191,7 +191,7 @@ A local target needs an absolute `path`, such as `/var/lib/yoal/backups`. Use on
 
 ### Targets on network shares
 
-A share target writes to a folder on a share from **Platform → Network shares**. Choose **Network share** when you add a target, pick the share and a folder (default `yoal/backups`):
+A share target writes to a folder on a share from **System → Disks & shares → Network shares**. Choose **Network share** when you add a target, pick the share and a folder (default `yoal/backups`):
 
 ```sh
 yoal backup-target add nas --kind share --share storagebox --prefix yoal/backups

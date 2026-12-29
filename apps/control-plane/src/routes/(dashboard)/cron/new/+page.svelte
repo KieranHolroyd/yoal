@@ -7,12 +7,12 @@
 </script>
 
 <svelte:head>
-	<title>New schedule · Cron · Yoal</title>
+	<title>New schedule · Scheduled jobs · Yoal</title>
 </svelte:head>
 
 <div class="mx-auto max-w-4xl space-y-6">
 	<PageHeader
-		eyebrow="Cron"
+		eyebrow="Scheduled jobs"
 		title="New schedule"
 		description="Pick when it runs and what it calls. You can test it from its page once it is saved."
 	/>

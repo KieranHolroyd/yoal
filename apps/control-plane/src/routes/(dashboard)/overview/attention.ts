@@ -63,7 +63,7 @@ export function buildAttention(input: AttentionInput): AttentionItem[] {
 				id: `node:${node.id}`,
 				tone: 'danger',
 				kind: 'node',
-				title: `Node ${node.name} is offline`,
+				title: `Server ${node.name} is offline`,
 				detail: [
 					node.lastHeartbeatAt
 						? 'Sites placed on it are not being served.'

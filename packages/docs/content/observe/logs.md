@@ -32,7 +32,7 @@ Before a line is stored, Yoal masks secrets it recognises: your organisation's s
 
 ## Lite mode and the search index
 
-The Explorer works on every install. With the optional telemetry store (ClickHouse, installed in **Platform → Telemetry & metrics**), Yoal also builds a search index of your logs and the Explorer can do more. Without it, the Explorer runs in **lite mode** over the recent log store and shows a banner saying so.
+The Explorer works on every install. With the optional telemetry store (ClickHouse, installed in **System → Charts & metrics**), Yoal also builds a search index of your logs and the Explorer can do more. Without it, the Explorer runs in **lite mode** over the recent log store and shows a banner saying so.
 
 | | Lite mode | With ClickHouse |
 | --- | --- | --- |
@@ -193,11 +193,11 @@ The endpoint only accepts records for the app it was issued to, and Yoal decides
 
 ## Retention, quotas and rules
 
-Organisation owners and admins set these in **Settings → Log retention & rules**, for the organisation or for one project. Platform admins set the defaults.
+Organisation owners and admins set these in **Settings → Logs**, for the organisation or for one project. Platform admins set the defaults.
 
 | Setting | Default | Range |
 | --- | --- | --- |
-| Recent log store | 3 days with ClickHouse; without it, **Platform → Retention & defaults → Log retention** (7 days) | 1 to 14 days |
+| Recent log store | 3 days with ClickHouse; without it, **System → Retention & defaults → Log retention** (7 days) | 1 to 14 days |
 | Search index | 14 days | 1 to 90 days, per organisation and per project |
 | Archive | Off | 30 to 400 days |
 | Ingest rate per project | 1,000 lines/s, bursts of 20,000 | Lower only |

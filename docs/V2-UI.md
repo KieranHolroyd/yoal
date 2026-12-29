@@ -8,7 +8,7 @@ multi-screen flows, and deliberate limits. Rationale: [DESIGN.md](./DESIGN.md), 
 | Projects | `/projects`        | Create by runtime + placement; production state                            |
 | Project  | `/projects/<slug>` | Deployments, Environments, Builds, Domains, Runtime, Share links, Settings |
 | New      | `/new`, `/new/<id>` | The one way to create a project (D371): Git, templates, blank runtimes     |
-| Nodes    | `/nodes`           | Platform-admin fleet: slice capacity, draining, Builder role               |
+| Servers  | `/nodes`           | Platform-admin fleet: slice capacity, draining, Builder role               |
 
 ## Projects list
 
@@ -62,45 +62,49 @@ control. A new catalog entry needs no dashboard change.
 
 The sidebar, the breadcrumbs, the command palette and pins all read two registries (D317):
 `routes/(dashboard)/_lib/nav/main-nav.ts` for the main navigation and
-`routes/(dashboard)/settings/_lib/sections.ts` for every Settings and Platform section. Each entry
+`routes/(dashboard)/settings/_lib/sections.ts` for every Settings and System section. Each entry
 has a stable id, so a pin or an assistant tour target (`nav.<id>`) survives a rename.
 
 ### Main sidebar
 
 Top to bottom: the organisation switcher (moved here from the page header), the **Jump to…**
-button, then the groups.
+button, then the groups. Each group answers one question.
 
-| Group           | Entries                                                            |
-| --------------- | ------------------------------------------------------------------ |
-| (unlabelled)    | Overview                                                           |
-| Pinned          | The person's own pinned sections and resources; hidden while empty |
-| Apps            | Projects, Functions, Cron                                          |
-| Data & services | Databases, Storage, Queues, Email, AI                              |
-| Delivery        | Deployments, Pipelines, Registry                                   |
-| Observe         | Logs, Alerts, Errors, Dashboards, Activity (tabs: Jobs, Audit log) |
-| Platform        | Nodes, Platform overview                                           |
-| More            | Kubernetes, User pools (collapsed; one "More" row opens it)        |
-| (footer)        | Settings, Docs                                                     |
+| Group           | Question it answers    | Entries                                                                                        |
+| --------------- | ---------------------- | ---------------------------------------------------------------------------------------------- |
+| (unlabelled)    |                        | Home                                                                                           |
+| Pinned          |                        | The person's own pinned sections and resources; hidden while empty                             |
+| Apps            | What am I running?     | Projects, Deployments (tab: Pipelines), Functions, Scheduled jobs, Container images, Kubernetes |
+| Data & services | What does it use?      | Databases, Storage, Queues, Email, AI, App users                                               |
+| Monitoring      | How is it doing?       | Logs, Errors, Alerts, Dashboards, Activity (tabs: Jobs, Runs, Audit log)                       |
+| System          | What does it run on?   | Servers (tabs below), Updates, System settings                                                 |
+| (footer)        |                        | Settings, Docs                                                                                 |
 
-No group holds more than six entries. An entry appears only when its feature is on and the viewer
-holds its permission or platform capability; a group with nothing left is hidden. The Platform
-group's two entries each open the Platform pane, which lists Updates, High availability and the
-rest of the install (D360).
-
-**More** holds real destinations most people open a few times a month (D360). It is one row that
-opens the group, closed by default; the browser remembers that it was opened, and it is open
-whatever was remembered while one of its pages is current. Its entries are still in Jump to…, the
-breadcrumbs and resource pins. What a person opens daily belongs in **Pinned**: Updates and High
-availability left the main list for that reason and can now be pinned from the Platform pane.
+No group holds more than six entries, and none is folded away (D525 removed the **More** group). An
+entry appears only when its feature is on and the viewer holds its permission or platform
+capability; a group with nothing left is hidden. Each System entry opens the System pane.
 
 Settings and Docs sit side by side in the sidebar's footer, above the account menu. They are
 outside the list that scrolls and stay there in every pane, so both are one click away from
 anywhere, a project or a database included. Settings is marked current only in the Settings pane:
-most Platform sections have `/settings/…` URLs and are not Settings.
+most System sections have `/settings/…` URLs and are not Settings.
+
+### Naming (D525)
+
+1. Say what the person will find, in everyday words: Servers, not Fleet; Scheduled jobs, not Cron.
+   A technical term is fine when it is what people call the thing (Kubernetes, API keys).
+2. One subject, one entry. Two pages about the same subject are tabs of one entry, not neighbours
+   with similar names. A page that serves two audiences or two subjects is split.
+3. No two entries in the same menu share a name, and no entry is called after our architecture.
+4. A rename keeps the id, the URL and the old name in `keywords`. `palette-index.test.ts` lists
+   every former name with the page it must still find.
+
+The dashboard says **server** where the CLI, API, logs and these docs say **node**, and **System**
+where code, permissions and role names say **platform**.
 
 The list is denser than the sidebar primitives' defaults: 28px rows and tighter groups
 (`lib/nav/rhythm.ts`, shared by the main navigation and every pane so a swap does not shift the
-rows). An owner's full navigation is some twenty entries in six groups; at the default spacing
+rows). An owner's full navigation is some twenty entries in four groups; at the default spacing
 everything after Errors fell below the fold of a 900px-tall window, Settings included. The list
 has no scrollbar, so a fade at its top or bottom edge says it continues, and a pane that opens on
 an entry below the fold scrolls it into view.
@@ -113,58 +117,53 @@ fold into "…".
 
 A pane's first row leads back. A resource's pane names its list ("Projects"); a pane that leads
 to the organisation's home names the organisation, as the breadcrumbs do. It used to say
-"Overview", which read as a second copy of the pane's own first entry in Platform and Alerts.
+"Overview", which read as a second copy of the pane's own first entry in System and Alerts.
 
-### Settings and Platform
+### Settings and System
 
-The old Settings area (39 sections in 8 groups) is split by scope into two panes. Each takes over
-the sidebar the way a project does.
+Configuration is split by scope into two panes (D317). Each takes over the sidebar the way a
+project does. In both, a section in **bold** has tabs.
 
 **Settings** is about you and the organisation you are signed in to.
 
-| Group             | Sections                                                              |
-| ----------------- | --------------------------------------------------------------------- |
-| Account           | Profile & sign-in, API keys, Connected apps, Notification preferences |
-| Organisation      | General, Members, Usage & limits, Config export                       |
-| Access & security | Roles & access, SSO, Yoal Access                                      |
-| Integrations      | GitHub, Git providers, Registry logins, Log drains                    |
-| Data              | Backup targets, Log retention & rules, Maintenance                    |
+| Group        | Sections                                                                                                                                                      |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| You          | Profile & sign-in, Notifications, API keys, Connected apps                                                                                                    |
+| Organisation | **General** (General, Export), **People & access** (Members, Roles, Requests & reviews, Service accounts, Single sign-on), Site access, Usage & limits           |
+| Connections  | **GitHub & Git** (GitHub, GitLab & others), Registry logins                                                                                                   |
+| Data         | Backup locations, **Logs** (Retention & rules, Forwarding), Clean-up                                                                                          |
 
-**Platform** is about this install, for the people who run it.
+**System** is about this install, for the people who run it.
 
-| Group             | Sections                                                                                                                                                |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| (unlabelled)      | Overview                                                                                                                                                |
-| Fleet             | Nodes (tabs: Machines, Capacity & links, Topology), Updates, High availability, Kubernetes component                                                    |
-| Storage & backups | Disks, Network shares, Platform backups, Retention & defaults                                                                                           |
-| Services          | Domains & HTTPS, Notification channels, Mail server (opens Email → Mail server), Assistant, Telemetry & metrics (tabs: Telemetry store, Metrics export) |
-| Tenants           | Organisations, Platform roles                                                                                                                           |
-| Advanced          | Clustering, Environment (tabs: Values, Switches), Usage reporting                                                                                       |
+| Group             | Sections                                                                                                                                                                     |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| (unlabelled)      | Overview                                                                                                                                                                     |
+| Servers           | **Servers** (All servers, Capacity, Usage history, Connections, Outage impact), Updates, High availability, Kubernetes add-on                                                |
+| Storage & backups | **Disks & shares** (Disks, Network shares), System backups, Retention & defaults                                                                                             |
+| Features          | Web address & HTTPS, Notification channels, Mail server (opens Email → Mail server), Image registry, Assistant, **Charts & metrics** (Charts, Metrics export)                |
+| People            | Organisations, System admins                                                                                                                                                 |
+| Advanced          | Server networking, **Environment** (Values, Switches), Usage reporting                                                                                                       |
 
-A section page has one heading, `SettingsHeader`: the area as a one-word eyebrow ("Platform"),
-the section's name as the page title, its summary, and the page's actions. The pane and the
-breadcrumbs already name the area, so there is no area banner above it. Platform → Overview is
-headed "Platform" under the install's hostname. It says when it last finished its checks
-("Checked 4 min ago", with **Check again**), so a stale "Nothing needs attention" is visible (D375).
+A section page has one heading, `SettingsHeader`: the area as a one-word eyebrow ("System"), the
+name of its sidebar entry as the page title, its summary, and the page's actions. When the entry has
+tabs the header draws them, from the registry and limited to what the viewer may open; the summary is
+the open tab's own. The tab title in the browser comes from the breadcrumbs, so section pages set
+none. System → Overview is headed "System" under the install's hostname. It says when it last
+finished its checks ("Checked 4 min ago", with **Check again**), so a stale "Nothing needs
+attention" is visible (D375).
 
-The section a URL belongs to chooses the pane, not its path: most Platform sections keep their
-`/settings/<name>` URLs, and `/nodes`, `/fleet` and `/topology` open the Platform pane too.
-Visibility is per section, so a member who does not run the platform sees no Platform sections.
-
-Several sections were renamed in the move so that no name means two things: Account → Profile &
-sign-in, Access → Roles & access, Container registries → Registry logins, Logs → Log retention &
-rules, Storage → Disks, Backups → Platform backups, Domains → Domains & HTTPS, Notifications →
-Notification channels, Email → Mail server, Platform access → Platform roles, Usage analytics →
-Usage reporting and Kubernetes → Kubernetes component. Telemetry and Metrics became the two tabs of
-Telemetry & metrics, and Server and System became the Values and Switches tabs of Environment.
+The section a URL belongs to chooses the pane, not its path: most System sections keep their
+`/settings/<name>` URLs, and `/nodes`, `/capacity`, `/resources`, `/fleet` and `/topology` open the
+System pane too. The longest matching path wins, so `/settings/access/requests` is not Roles.
+Visibility is per section, so a member who does not run the install sees no System sections.
 
 ### Where a new page goes
 
 1. A page you watch or act on repeatedly is a destination in the main navigation or in an area,
    not a setting.
-2. A page that configures one area lives in that area's pane, in a **Platform** group there when
+2. A page that configures one area lives in that area's pane, in a **System** group there when
    it is operator-only (Alerts and Email already do this).
-3. Anything else goes by scope: Account (you), Settings (the organisation) or Platform (the
+3. Anything else goes by scope: Account (you), Settings (the organisation) or System (the
    install).
 
 ### Jump to and pins
@@ -180,7 +179,7 @@ A person pins sections and resources to the **Pinned** group. Pins are kept in a
 (`yoal_nav_pins`, at most 12), so they belong to the browser, not the account, and the server
 draws them on first paint. A section pin is the registry id only. A resource pin records its
 organisation and is drawn only there, because the same address in another organisation is a
-different resource. A section that is already a main-navigation entry (Nodes, Platform overview)
+different resource. A section that is already a main-navigation entry (Servers, Updates)
 offers no pin.
 
 A failed resource load shows a **Resources unavailable** row with **Retry** at the foot of the
@@ -190,7 +189,7 @@ palette; pages, sections and actions keep working meanwhile (D362).
 
 Every shortcut is listed once, in `lib/nav/shortcut-owners.ts` (`SHORTCUT_GROUPS`), grouped by
 where it works: everywhere (`⌘K` Jump to, `?` this list, `⌘B` sidebar, `⌘I` assistant, `Ctrl+\``
-cloud shell), inside Jump to…, Errors (`/`, `j`/`k`, `x`, `o`, `r`, `i`, `u`), Platform switches
+cloud shell), inside Jump to…, Errors (`/`, `j`/`k`, `x`, `o`, `r`, `i`, `u`), Environment switches
 (`/`, `⌘S`), the Logs Explorer and the database Studio. `?` opens an overlay drawing that list, the
 current page's groups first; the account menu opens it too. Like `⌘K`, `?` can be claimed by a tool
 in use: the Logs Explorer keeps it for its own help sheet. A component that adds or changes a key
@@ -201,25 +200,35 @@ eslint rejects them: ask with `askConfirm`, or `confirmLeave` from a `beforeNavi
 (D363).
 
 The panes and the palette read who is looking from the dashboard layout's data, never from the
-page's: a page may return a `can` of its own (a project and Platform roles do), which says nothing
+page's: a page may return a `can` of its own (a project and System admins do), which says nothing
 about which sections the viewer may open.
 
 ### Moved URLs
 
 | Page                                | URL                                  | Old URL (redirects, query kept)       |
 | ----------------------------------- | ------------------------------------ | ------------------------------------- |
-| Platform → Overview                 | `/platform`                          | new                                   |
-| User pools                          | `/user-pools`                        | `/settings/identity`                  |
-| Settings → Notification preferences | `/settings/notification-preferences` | `/notifications/preferences`          |
+| System → Overview                   | `/platform`                          | new                                   |
+| App users                           | `/user-pools`                        | `/settings/identity`                  |
+| Settings → Notifications            | `/settings/notification-preferences` | `/notifications/preferences`          |
 | Alerts → SLOs                       | `/alerts/slo`                        | `/settings/slo`                       |
 | Errors → Server errors              | `/errors/platform`                   | `/settings/errors` (and issue pages)  |
 
-The audit log keeps `/audit` and is now a tab of Activity (`/activity`).
+The audit log keeps `/audit` and is a tab of Activity (`/activity`).
+
+D525 changed no address. It added three, for pages split out of another:
+
+| New page                                         | URL                                 | Was part of                        |
+| ------------------------------------------------ | ----------------------------------- | ---------------------------------- |
+| System → Image registry                          | `/settings/platform-registry`       | `/settings/registry`               |
+| Settings → People & access → Requests & reviews  | `/settings/access/requests`         | `/settings/access`                 |
+| Settings → People & access → Service accounts    | `/settings/access/service-accounts` | `/settings/access`                 |
+
+Rebalancing moved from `/fleet` (now Connections) to `/capacity`.
 
 ## Project navigation
 
 Header shows runtime and placement badges. Opening a project swaps the dashboard sidebar for the
-project's own sections, sliding the main navigation out (the same takeover Settings, Platform, Alerts, and
+project's own sections, sliding the main navigation out (the same takeover Settings, System, Alerts, and
 every database, storage, queue, function and deployment page use; **Back** at its top slides the
 main navigation back): **Monitor** (Traffic, Logs), **Ship** (Deployments, Environments, Builds,
 Source) and **Configure** (Domains, Data, Variables, Runtime, Share links, Settings). A container

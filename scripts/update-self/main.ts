@@ -583,7 +583,7 @@ function ensureTriggerUnits(): void {
 		runCoalesced(['systemctl', 'enable', '--now', TRIGGER_PATH_UNIT]);
 		host.log(`dashboard updates enabled (${TRIGGER_PATH_UNIT})`);
 	}
-	// The same trick for Platform → Platform backups / Notification channels (docs/OPS.md §4.3).
+	// The same trick for System → System backups / Notification channels (docs/OPS.md §4.3).
 	ensurePlatformConfigUnits({
 		systemdDir: SYSTEMD_DIR,
 		optDir: layout.optDir,
@@ -650,7 +650,7 @@ function ensureTriggerUnits(): void {
 
 /**
  * Keep the optional telemetry store (D101) current on hosts that installed it (installer prompt or
- * Platform → Telemetry & metrics): a pinned-version bump or config change lands with the release. Hosts
+ * System → Charts & metrics): a pinned-version bump or config change lands with the release. Hosts
  * without it are left alone; an update never installs ClickHouse. Any problem is a warning.
  */
 async function ensureTelemetryStore(): Promise<void> {

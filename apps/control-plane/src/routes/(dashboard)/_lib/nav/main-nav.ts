@@ -3,6 +3,7 @@ import BellIcon from '@lucide/svelte/icons/bell';
 import BookOpenIcon from '@lucide/svelte/icons/book-open';
 import ChartAreaIcon from '@lucide/svelte/icons/chart-area';
 import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
+import CircleArrowUpIcon from '@lucide/svelte/icons/circle-arrow-up';
 import CylinderIcon from '@lucide/svelte/icons/cylinder';
 import DatabaseIcon from '@lucide/svelte/icons/database';
 import FolderKanbanIcon from '@lucide/svelte/icons/folder-kanban';
@@ -24,15 +25,16 @@ import ZapIcon from '@lucide/svelte/icons/zap';
 import type { LayoutData } from '../../$types';
 
 /**
- * The dashboard's main navigation (D317): the one list the sidebar, the breadcrumbs, the command
- * palette and pinned items all read.
+ * The dashboard's main navigation (D317, D525): the one list the sidebar, the breadcrumbs, Jump to…
+ * and pinned items all read.
  *
- * Groups run from what you build, through how it ships and how it behaves, to the machines it runs
- * on. No group holds more than six entries. Settings and Docs sit apart at the bottom, because they
- * are visited least. Platform lists Nodes and the Platform overview; each opens the Platform pane
- * (`settings/_lib/sections.ts`), which lists everything else about the install, Updates and High
- * availability included. Rarely used destinations sit in the collapsed "More" group, and a person
- * pins what they open daily (D360).
+ * Four groups, each answering one question: what am I running (Apps), what does it use (Data &
+ * services), how is it doing (Monitoring), and what does it run on (System). No group holds more
+ * than six entries, and nothing is folded away under a name like "More". Names are everyday words;
+ * the technical and former names are `keywords`, so Jump to… still finds them.
+ *
+ * Settings and Docs sit apart at the bottom, because they are visited least. Each System entry opens
+ * the System pane (`settings/_lib/sections.ts`), which lists everything else about the install.
  */
 
 /**
@@ -51,7 +53,6 @@ export type MainNavHref =
 	| '/(dashboard)/email'
 	| '/(dashboard)/ai'
 	| '/(dashboard)/deployments'
-	| '/(dashboard)/pipelines'
 	| '/(dashboard)/registry'
 	| '/(dashboard)/logs'
 	| '/(dashboard)/alerts'
@@ -77,20 +78,15 @@ export interface MainNavItem {
 	/** Hidden unless the viewer has this platform capability. */
 	can?: keyof LayoutData['can'];
 	/** Sibling pages shown as tabs of this one: the item stays active on them, and leads their breadcrumb. */
-	also?: Array<{ path: string; label: string }>;
+	also?: Array<{ path: string; label: string; keywords?: string[] }>;
 	/** Words people search for that the label does not contain. */
 	keywords?: string[];
 }
 
 export interface MainNavGroup {
 	id: string;
-	/** The first group is unlabelled, so Overview sits on its own at the top. */
+	/** The first group is unlabelled, so Home sits on its own at the top. */
 	label?: string;
-	/**
-	 * Drawn as one row that opens the group (D360). Its entries stay in the palette, the breadcrumbs
-	 * and the resource pins as before.
-	 */
-	collapsible?: boolean;
 	items: MainNavItem[];
 }
 
@@ -100,11 +96,11 @@ export const MAIN_NAV: MainNavGroup[] = [
 		items: [
 			{
 				id: 'overview',
-				label: 'Overview',
+				label: 'Home',
 				href: '/(dashboard)/overview',
 				path: '/overview',
 				icon: LayoutDashboardIcon,
-				keywords: ['home', 'dashboard']
+				keywords: ['overview', 'dashboard']
 			}
 		]
 	},
@@ -121,6 +117,15 @@ export const MAIN_NAV: MainNavGroup[] = [
 				keywords: ['sites', 'apps', 'services', 'containers', 'deploy']
 			},
 			{
+				id: 'deployments',
+				label: 'Deployments',
+				href: '/(dashboard)/deployments',
+				path: '/deployments',
+				icon: RocketIcon,
+				also: [{ path: '/pipelines', label: 'Pipelines' }],
+				keywords: ['releases', 'rollback', 'promote', 'pipelines', 'ci', 'builds', 'runs']
+			},
+			{
 				id: 'functions',
 				label: 'Functions',
 				href: '/(dashboard)/functions',
@@ -131,13 +136,30 @@ export const MAIN_NAV: MainNavGroup[] = [
 			},
 			{
 				id: 'cron',
-				label: 'Cron',
+				label: 'Scheduled jobs',
 				href: '/(dashboard)/cron',
 				path: '/cron',
 				icon: TimerIcon,
 				feature: 'cron',
 				permission: 'cron:read',
-				keywords: ['schedules', 'scheduled jobs']
+				keywords: ['cron', 'schedules', 'timers']
+			},
+			{
+				id: 'registry',
+				label: 'Container images',
+				href: '/(dashboard)/registry',
+				path: '/registry',
+				icon: PackageIcon,
+				keywords: ['registry', 'docker', 'repositories', 'tags']
+			},
+			{
+				id: 'kubernetes',
+				label: 'Kubernetes',
+				href: '/(dashboard)/kubernetes',
+				path: '/kubernetes',
+				icon: ShipWheelIcon,
+				feature: 'kubernetes',
+				keywords: ['k3s', 'k8s', 'clusters']
 			}
 		]
 	},
@@ -188,42 +210,22 @@ export const MAIN_NAV: MainNavGroup[] = [
 				feature: 'ai',
 				permission: 'ai:read',
 				keywords: ['models', 'inference', 'llm', 'gateway']
+			},
+			{
+				id: 'user-pools',
+				label: 'App users',
+				// See `MainNavHref`: the route is real, but `resolve()` cannot infer past its union limit.
+				href: '/(dashboard)/user-pools' as unknown as MainNavHref,
+				path: '/user-pools',
+				icon: IdCardIcon,
+				permission: 'userPool:read',
+				keywords: ['user pools', 'identity', 'auth', 'oidc', 'sign-in for my app', 'end users']
 			}
 		]
 	},
 	{
-		id: 'delivery',
-		label: 'Delivery',
-		items: [
-			{
-				id: 'deployments',
-				label: 'Deployments',
-				href: '/(dashboard)/deployments',
-				path: '/deployments',
-				icon: RocketIcon,
-				keywords: ['releases', 'rollback', 'promote']
-			},
-			{
-				id: 'pipelines',
-				label: 'Pipelines',
-				href: '/(dashboard)/pipelines',
-				path: '/pipelines',
-				icon: WorkflowIcon,
-				keywords: ['ci', 'builds', 'runs', 'jobs']
-			},
-			{
-				id: 'registry',
-				label: 'Registry',
-				href: '/(dashboard)/registry',
-				path: '/registry',
-				icon: PackageIcon,
-				keywords: ['images', 'containers', 'repositories']
-			}
-		]
-	},
-	{
-		id: 'observe',
-		label: 'Observe',
+		id: 'monitoring',
+		label: 'Monitoring',
 		items: [
 			{
 				id: 'logs',
@@ -234,20 +236,20 @@ export const MAIN_NAV: MainNavGroup[] = [
 				permission: 'logs:read'
 			},
 			{
-				id: 'alerts',
-				label: 'Alerts',
-				href: '/(dashboard)/alerts',
-				path: '/alerts',
-				icon: BellIcon,
-				keywords: ['rules', 'silences', 'slo', 'firing']
-			},
-			{
 				id: 'errors',
 				label: 'Errors',
 				href: '/(dashboard)/errors',
 				path: '/errors',
 				icon: CircleAlertIcon,
 				keywords: ['exceptions', 'issues', 'sentry']
+			},
+			{
+				id: 'alerts',
+				label: 'Alerts',
+				href: '/(dashboard)/alerts',
+				path: '/alerts',
+				icon: BellIcon,
+				keywords: ['rules', 'silences', 'slo', 'firing']
 			},
 			{
 				id: 'dashboards',
@@ -275,60 +277,59 @@ export const MAIN_NAV: MainNavGroup[] = [
 		]
 	},
 	{
-		id: 'platform',
-		label: 'Platform',
+		id: 'system',
+		label: 'System',
 		items: [
 			{
 				id: 'nodes',
-				label: 'Nodes',
+				label: 'Servers',
 				href: '/(dashboard)/nodes',
 				path: '/nodes',
 				icon: ServerIcon,
 				also: [
-					{ path: '/capacity', label: 'Capacity' },
-					{ path: '/resources', label: 'Resources' },
-					{ path: '/fleet', label: 'Capacity & links' },
-					{ path: '/topology', label: 'Topology' }
+					{ path: '/capacity', label: 'Capacity', keywords: ['rebalance', 'placement'] },
+					{ path: '/resources', label: 'Usage history', keywords: ['resources', 'cpu', 'memory'] },
+					{ path: '/fleet', label: 'Connections', keywords: ['fleet', 'links', 'latency'] },
+					{ path: '/topology', label: 'Outage impact', keywords: ['topology', 'map'] }
 				],
-				keywords: ['machines', 'servers', 'fleet', 'cpu', 'memory', 'disk', 'resources']
+				keywords: [
+					'nodes',
+					'machines',
+					'fleet',
+					'links',
+					'topology',
+					'cpu',
+					'memory',
+					'disk',
+					'resources'
+				]
+			},
+			{
+				id: 'updates',
+				label: 'Updates',
+				// See `MainNavHref`. Opened nearly as often as Home, so it is a click away (D525).
+				href: '/(dashboard)/settings/updates' as unknown as MainNavHref,
+				path: '/settings/updates',
+				icon: CircleArrowUpIcon,
+				can: 'manageUpdates',
+				keywords: ['upgrade', 'version', 'release', 'rollback']
 			},
 			{
 				id: 'platform',
-				label: 'Platform overview',
+				label: 'System settings',
 				// See `MainNavHref`.
 				href: '/(dashboard)/platform' as unknown as MainNavHref,
 				path: '/platform',
 				icon: GaugeIcon,
 				can: 'viewPlatform',
-				keywords: ['platform settings', 'install', 'operator', 'admin']
-			}
-		]
-	},
-	{
-		// Real destinations that most people open rarely (D360): folded away, so the daily entries fit
-		// on one screen. Open while one of them is the current page; otherwise as the viewer left it.
-		id: 'more',
-		label: 'More',
-		collapsible: true,
-		items: [
-			{
-				id: 'kubernetes',
-				label: 'Kubernetes',
-				href: '/(dashboard)/kubernetes',
-				path: '/kubernetes',
-				icon: ShipWheelIcon,
-				feature: 'kubernetes',
-				keywords: ['k3s', 'k8s', 'clusters']
-			},
-			{
-				id: 'user-pools',
-				label: 'User pools',
-				// See `MainNavHref`: the route is real, but `resolve()` cannot infer past its union limit.
-				href: '/(dashboard)/user-pools' as unknown as MainNavHref,
-				path: '/user-pools',
-				icon: IdCardIcon,
-				permission: 'userPool:read',
-				keywords: ['identity', 'auth', 'oidc', 'sign-in for my app', 'end users']
+				keywords: [
+					'platform',
+					'platform overview',
+					'install',
+					'server settings',
+					'operator',
+					'admin'
+				]
 			}
 		]
 	}
@@ -342,7 +343,7 @@ export const MAIN_NAV_FOOTER: MainNavItem[] = [
 		href: '/(dashboard)/settings',
 		path: '/settings',
 		icon: SettingsIcon,
-		keywords: ['organisation', 'account', 'members', 'preferences']
+		keywords: ['organisation', 'account', 'preferences']
 	},
 	{
 		id: 'docs',
@@ -380,8 +381,8 @@ export function allMainNavItems(): MainNavItem[] {
 const MAIN_NAV_HREFS: ReadonlySet<string> = new Set(allMainNavItems().map((item) => item.href));
 
 /**
- * Whether a route is an entry of the main navigation. A Settings or Platform section that is one
- * (Nodes, Platform overview) is already a click away, so it is not offered as a pin.
+ * Whether a route is an entry of the main navigation. A Settings or System section that is one
+ * (Servers, Updates) is already a click away, so it is not offered as a pin.
  */
 export function inMainNav(href: string): boolean {
 	return MAIN_NAV_HREFS.has(href);

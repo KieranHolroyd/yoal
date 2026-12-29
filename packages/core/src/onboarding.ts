@@ -16,7 +16,7 @@ export type OnboardingStepId = 'node' | 'project' | 'deploy' | 'domain' | 'secon
 export interface OnboardingFacts {
 	/** Nodes online now; null when the viewer cannot see the fleet. */
 	nodesOnline: number | null;
-	/** Whether the viewer may enrol a node (Nodes → Add a machine). */
+	/** Whether the viewer may enrol a node (Servers → Add a server). */
 	canAddNode: boolean;
 	/** Projects in the organisation (functions excluded). */
 	projects: number;
@@ -76,14 +76,14 @@ export function onboardingChecklist(facts: OnboardingFacts): OnboardingChecklist
 		const done = facts.nodesOnline > 0;
 		steps.push({
 			id: 'node',
-			title: 'Bring a node online',
+			title: 'Bring a server online',
 			description: done
 				? 'A machine is running the agent and serving sites.'
 				: 'Sites are served once a machine runs the Yoal agent. Add one and run the command it shows.',
 			done,
 			optional: false,
 			href: facts.canAddNode ? '/nodes?new=1' : null,
-			actionLabel: 'Add a machine',
+			actionLabel: 'Add a server',
 		});
 	}
 

@@ -110,7 +110,7 @@
 	<div>
 		<PageHeader
 			target="page.audit"
-			eyebrow="Observe"
+			eyebrow="Monitoring"
 			title="Audit log"
 			description="Every mutating surface writes here: the dashboard, REST API, CLI and MCP. Tokens and secrets are redacted in args."
 			bordered={tabs.length < 2}

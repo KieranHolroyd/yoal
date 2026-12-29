@@ -80,7 +80,7 @@ export function planIdentityEarly(ctx: ImportContext): void {
 		for (const member of arr(iam.members)) {
 			const email = str(member.email);
 			if (!email || ctx.userIdByEmail(email)) continue;
-			plan.manualStep('members', email, `Invite them as ${String(member.role ?? 'member')} (Settings → Members); their grants import once they have joined`);
+			plan.manualStep('members', email, `Invite them as ${String(member.role ?? 'member')} (Settings → People & access); their grants import once they have joined`);
 		}
 
 		for (const role of arr(iam.roles)) {
@@ -223,7 +223,7 @@ export function planIdentityEarly(ctx: ImportContext): void {
 						public: client.public === true,
 					});
 				});
-				plan.manualStep('userPools', `${name}/${clientName}`, 'Gets a new client id (and secret, shown on the User pools page): update the app that uses it');
+				plan.manualStep('userPools', `${name}/${clientName}`, 'Gets a new client id (and secret, shown on the App users page): update the app that uses it');
 			}
 			const groups = existing ? (ctx.maybe(() => core.userPools.listGroups(principal, existing)) ?? []) : [];
 			for (const group of arr(pool.groups)) {

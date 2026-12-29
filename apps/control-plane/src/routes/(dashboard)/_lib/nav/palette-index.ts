@@ -67,19 +67,19 @@ export interface PalettePageSource {
 	href: string;
 	keywords?: string[];
 	/** Pages shown as tabs of this one (Audit log under Activity). */
-	tabs?: Array<{ label: string; href: string }>;
+	tabs?: Array<{ label: string; href: string; keywords?: string[] }>;
 }
 
-/** A Settings or Platform section the viewer may open. */
+/** A Settings or System section the viewer may open. */
 export interface PaletteSectionSource {
 	id: string;
 	label: string;
 	href: string;
 	summary: string;
 	keywords?: string[];
-	/** "Settings" or "Platform". */
+	/** "Settings" or "System". */
 	area: string;
-	/** The group's label; empty for a group that has none (Platform's overview). */
+	/** The group's label; empty for a group that has none (System's overview). */
 	group: string;
 }
 
@@ -102,14 +102,14 @@ const RESOURCE_LABELS: Record<PaletteResourceKind, { one: string; many: string }
 	bucket: { one: 'Bucket', many: 'Buckets' },
 	queue: { one: 'Queue', many: 'Queues' },
 	cluster: { one: 'Kubernetes cluster', many: 'Kubernetes clusters' },
-	node: { one: 'Node', many: 'Nodes' }
+	node: { one: 'Server', many: 'Servers' }
 };
 
 export function isResourceKind(kind: string): kind is PaletteResourceKind {
 	return (RESOURCE_KINDS as readonly string[]).includes(kind);
 }
 
-/** Every node opens the Nodes page, so a node is told apart by name and the rest by address. */
+/** Every node opens the Servers page, so a node is told apart by name and the rest by address. */
 export function resourceId(resource: Pick<PaletteResource, 'kind' | 'name' | 'href'>): string {
 	return resource.kind === 'node' ? `node:${resource.name}` : `${resource.kind}:${resource.href}`;
 }
@@ -131,7 +131,7 @@ export function resourceEntry(resource: PaletteResource): PaletteEntry {
  * The static part of the index: main navigation (each page's tabs after it), other pages, both
  * areas' sections, then actions.
  *
- * A section that opens the same page as a main navigation entry (Nodes, Updates) is folded into
+ * A section that opens the same page as a main navigation entry (Servers, Updates) is folded into
  * that entry instead of being listed twice: the entry keeps its place and gains the section's
  * name, keywords, summary and area.
  */
@@ -155,7 +155,8 @@ export function buildIndex(sources: PaletteSources): PaletteEntry[] {
 				label: tab.label,
 				href: tab.href,
 				group: GO_TO,
-				context: item.label
+				context: item.label,
+				keywords: tab.keywords
 			});
 	}
 	const extras = sources.extras ?? [];

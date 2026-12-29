@@ -35,7 +35,7 @@
 	import type { PageProps } from './$types';
 
 	/**
-	 * Platform → Overview (D317): what an operator lands on. Problems and pending work first, each
+	 * System → Overview (D317): what an operator lands on. Problems and pending work first, each
 	 * linking to the section that fixes it, then one card per subsystem. Only sections this viewer
 	 * may open are linked or shown.
 	 */
@@ -202,16 +202,12 @@
 	});
 </script>
 
-<svelte:head>
-	<title>Overview · Platform · Yoal</title>
-</svelte:head>
-
 <!-- One heading, like every section page: the install's name above, what the page shows below. -->
 <div class="w-full max-w-5xl min-w-0 space-y-6">
 	<SettingsHeader
 		id="platform-overview"
 		eyebrow={data.platform.hostname}
-		title="Platform"
+		title="System"
 		description="This Yoal install at a glance: machines, updates, high availability and backups, and what needs doing next."
 	/>
 

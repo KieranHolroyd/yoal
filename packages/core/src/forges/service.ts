@@ -233,7 +233,7 @@ export class ForgeService {
 		const baseKey = forgeBaseKey(parsed.baseUrl);
 		if (!baseKey) throw new ValidationError('Enter the instance URL, e.g. https://gitlab.com.');
 		if (baseKey === 'github.com' || baseKey.endsWith('.github.com'))
-			throw new ValidationError('GitHub connects through Yoal’s GitHub App, in Settings → GitHub.');
+			throw new ValidationError('GitHub connects through Yoal’s GitHub App, in Settings → GitHub & Git.');
 		if (this.rows(principal.orgId).some((row) => forgeBaseKey(row.baseUrl) === baseKey))
 			throw new ConflictError(`${parsed.baseUrl} is already connected. Update its token instead.`);
 		const allowPrivate = await this.privateNetworkFor(principal, parsed.baseUrl);

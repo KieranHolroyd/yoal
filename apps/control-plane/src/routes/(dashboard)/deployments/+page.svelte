@@ -17,6 +17,7 @@
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
 	import EmptyState from '../_lib/EmptyState.svelte';
+	import DeliveryTabs from '../_lib/DeliveryTabs.svelte';
 	import PageHeader from '../_lib/PageHeader.svelte';
 	import { runtimeIcon } from '../_lib/runtime.js';
 	import { displayUrl, formatBytes, formatDateTime, shortSha } from '../_lib/format.js';
@@ -142,12 +143,16 @@
 </svelte:head>
 
 <div class="space-y-6">
-	<PageHeader
-		target="page.deployments"
-		eyebrow="Delivery"
-		title="Deployments"
-		description="Every deployment has an immutable preview URL. Only the production pointer moves on promote or rollback."
-	/>
+	<div>
+		<PageHeader
+			target="page.deployments"
+			eyebrow="Apps"
+			title="Deployments"
+			description="Every deployment has an immutable preview URL. Only the production pointer moves on promote or rollback."
+			bordered={false}
+		/>
+		<DeliveryTabs />
+	</div>
 
 	{#if data.filterMissing}
 		<Alert.Root variant="warning">

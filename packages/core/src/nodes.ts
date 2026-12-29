@@ -1178,7 +1178,7 @@ export class NodeService {
 		this.assertPlatformAdmin(principal);
 		if (this.ctx.config.edgeNodeId)
 			throw new ConflictError(
-				'The edge is pinned to a node in Platform → Environment → Values → Platform (YOAL_EDGE_NODE_ID). Clear it there first.',
+				'The edge is pinned to a node in System → Environment → Values → Platform (YOAL_EDGE_NODE_ID). Clear it there first.',
 			);
 		const target = this.ctx.db.select().from(nodes).where(eq(nodes.id, nodeId)).get();
 		if (!target) throw new NotFoundError('Node');

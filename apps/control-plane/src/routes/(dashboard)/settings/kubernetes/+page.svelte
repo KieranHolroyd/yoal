@@ -70,10 +70,6 @@
 	}
 </script>
 
-<svelte:head>
-	<title>Kubernetes component · Platform · Yoal</title>
-</svelte:head>
-
 <SettingsHeader id="kubernetes" />
 
 <div class="mt-5 space-y-5">

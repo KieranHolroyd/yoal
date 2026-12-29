@@ -122,7 +122,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
 	{
 		id: 'switches',
 		label: 'Platform switches',
-		where: 'Platform → Environment → Switches',
+		where: 'System → Environment → Switches',
 		on: (pathname) => pathname === '/settings/system',
 		shortcuts: [
 			{ keys: ['/'], label: 'Search switches' },

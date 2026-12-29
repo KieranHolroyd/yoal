@@ -121,11 +121,9 @@
 	}
 </script>
 
-<svelte:head><title>Network shares · Platform · Yoal</title></svelte:head>
-
 <SettingsHeader
 	id="shares"
-	description="Define an NFS export or SMB share once and mount it on the nodes that need it. A read-write share becomes a disk under Platform → Disks. Looking for a link that lets someone view a protected site? Share links live on each project's Share links tab."
+	description="Define an NFS export or SMB share once and mount it on the nodes that need it. A read-write share becomes a disk under System → Disks & shares. Looking for a link that lets someone view a protected site? Share links live on each project's Share links tab."
 >
 	{#snippet actions()}
 		<Button size="sm" onclick={() => (addOpen = true)}><PlusIcon />Add network share</Button>
@@ -354,8 +352,16 @@
 				{:else}
 					<Field.Field>
 						<Field.Label for="mount-disk">Disk name</Field.Label>
-						<Input id="mount-disk" name="diskName" value={active.name} maxlength={40} class="font-mono text-sm" />
-						<Field.Description>Once mounted it is a bulk, network disk under Platform → Disks.</Field.Description>
+						<Input
+							id="mount-disk"
+							name="diskName"
+							value={active.name}
+							maxlength={40}
+							class="font-mono text-sm"
+						/>
+						<Field.Description
+							>Once mounted it is a bulk, network disk under System → Disks & shares.</Field.Description
+						>
 					</Field.Field>
 				{/if}
 			</Field.Group>
@@ -366,7 +372,8 @@
 				bind:open={linkOpen}
 				icon={LinkIcon}
 				title="Use {active.name} as a disk"
-				description="Makes the mount on {activeMount.nodeName ?? activeMount.nodeId} a disk under Platform → Disks, so services can be stored on it."
+				description="Makes the mount on {activeMount.nodeName ??
+					activeMount.nodeId} a disk under System → Disks & shares, so services can be stored on it."
 				action="?/link"
 				submitLabel="Use as disk"
 			>

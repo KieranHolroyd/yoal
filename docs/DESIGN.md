@@ -476,7 +476,7 @@ is still pipeline repository secrets (D333).
 
 - **Stores:** SQLite holds platform state. A small local **ClickHouse** server (`yoal-clickhouse.service`,
   HTTP on 127.0.0.1:18123, ~768 MiB cap, D101) holds telemetry. It is **optional and off by default** to
-  keep the base install light; an owner adds it from Platform → Telemetry & metrics or at the installer's prompt. The control plane reaches it with `fetch`,
+  keep the base install light; an owner adds it from System → Charts & metrics or at the installer's prompt. The control plane reaches it with `fetch`,
   so no native addon can fail to load, and the zero-downtime standby shares it with the primary.
 - **OTel-conformant.** Agents emit OTLP with semantic conventions (`service.name` = project slug,
   `deployment.id`, `host.name`, `http.*`). Each agent runs an **OTLP/HTTP logs receiver** on loopback for its
@@ -528,7 +528,7 @@ is still pipeline repository secrets (D333).
     off 5 s → 5 min on failure and drops (and counts) a batch after 8 attempts or a 400/413/415/422. Delivery is at
     least once; each line has a stable `id`. Header values and signing secrets are sealed with the org key. Drains
     reach public addresses only, unless a platform admin allows private networks for one. Org owners and admins
-    manage them (Settings → Log drains, `/api/v1/log-drains`, `yoal log-drain`, MCP `*_log_drain`); at most 10 per
+    manage them (Settings → Logs → Forwarding, `/api/v1/log-drains`, `yoal log-drain`, MCP `*_log_drain`); at most 10 per
     org (`packages/core/src/log-drains.ts`, migration 0063).
   - Raw Caddy logs are kept 7 days, compressed.
 - **Audit log:** every mutating surface writes `audit_log` (DESIGN §6.3). Reads take a date range (`from`/`to`: a
@@ -604,7 +604,7 @@ is still pipeline repository secrets (D333).
   The installer collects domains, R2 and SMTP, checks the domains resolve (re-checkable while
   records propagate) and offers the recovery kit; it never asks for a DNS token. Domains are
   optional: without them the dashboard is at `http://<ip>` and sites at `<ip>.sslip.io`, and
-  Platform → Domains & HTTPS adds or changes them (and HTTPS) later (D105).
+  System → Web address & HTTPS adds or changes them (and HTTPS) later (D105).
   The wizard (`/setup`, token-gated) then:
   1. Checks the instance: HTTPS, passkey support on this origin, email mode, storage, nodes,
      shared-domain mode.
@@ -620,7 +620,7 @@ is still pipeline repository secrets (D333).
   3. Run forward-only Drizzle migrations.
   4. Atomic symlink swap and restart.
   5. Health check, with automatic rollback on failure.
-- Update policy: nothing updates on its own, patch releases included. Platform → Updates shows platform
+- Update policy: nothing updates on its own, patch releases included. System → Updates shows platform
   admins when a newer signed release exists, and an update runs only when someone starts it there or with
   `yoal-update-self` on the host.
 

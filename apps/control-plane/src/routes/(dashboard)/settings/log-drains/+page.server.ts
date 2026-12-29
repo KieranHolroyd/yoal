@@ -10,7 +10,7 @@ import {
 import { core } from '#lib/server/core.js';
 import type { Actions, PageServerLoad } from './$types';
 
-/** Settings → Log drains (DESIGN §8). Every check lives in `core.logDrains`. */
+/** Settings → Logs → Forwarding (DESIGN §8). Every check lives in `core.logDrains`. */
 export const load: PageServerLoad = ({ locals }) => {
 	const principal = locals.principal!;
 	if (!hasPermission(principal, 'logs:read'))

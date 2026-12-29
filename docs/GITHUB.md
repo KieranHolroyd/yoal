@@ -18,8 +18,8 @@ covers a repository, and leaves every old path working for repositories it does 
 
 | What | Where | Decision |
 |---|---|---|
-| Register the App by GitHub's manifest flow, or paste an existing App | Settings → GitHub (platform admin) | D163 |
-| Link each installation to one Yoal org after GitHub confirms the installer can see it | Settings → GitHub (org owner/admin) | D163 |
+| Register the App by GitHub's manifest flow, or paste an existing App | Settings → GitHub & Git (platform admin) | D163 |
+| Link each installation to one Yoal org after GitHub confirms the installer can see it | Settings → GitHub & Git (org owner/admin) | D163 |
 | Clone private repositories with a one-hour, single-repository token per build/job | build claim `auth`, pipeline claim `gitToken` | D164 |
 | `secrets.GITHUB_TOKEN` for trusted pipeline jobs | `PipelineEngine.secrets` | D164 |
 | Commit statuses for builds and runs; GitHub deployments for builds | `GithubAppService.commitStatus` / `deployment` | D164 |
@@ -28,7 +28,7 @@ covers a repository, and leaves every old path working for repositories it does 
 | Repository pickers in the git source, pipeline repository and registry trust forms | `GET /api/v1/github/repositories`, `GithubRepoPicker.svelte`, MCP `list_github_repositories` | — |
 | "Sign in with GitHub" falls back to the App's OAuth client | `auth.ts` at boot | D166 |
 | Deploy from GitHub: detect a framework, create project + git source + first build (+ pipeline repository) | `/new/github`, `GithubImportService`, `POST /api/v1/github/import`, MCP `deploy_from_github` | D172 |
-| A push with `.yoal/workflows` adds an App-covered repository to Pipelines | `PipelineService.autoRegister`, Settings → GitHub → Pipelines | D172 |
+| A push with `.yoal/workflows` adds an App-covered repository to Pipelines | `PipelineService.autoRegister`, Settings → GitHub & Git → Pipelines | D172 |
 
 ## 2. Registration and installations (D163)
 
@@ -111,12 +111,12 @@ cannot be asked the answer is false.
 ## 5. Sign-in (D166)
 
 `auth.ts` computes `github ?? core.githubApp.oauthCredentials()` once at module load and passes it
-to Better Auth's GitHub provider; the login and setup pages read `githubSignIn`. Settings → GitHub
+to Better Auth's GitHub provider; the login and setup pages read `githubSignIn`. Settings → GitHub & Git
 says which source is in use.
 
 ## 6. Surfaces
 
-- **Dashboard.** Settings → GitHub (`/settings/github`): App panel (create, paste, update, remove),
+- **Dashboard.** Settings → GitHub & Git (`/settings/github`): App panel (create, paste, update, remove),
   installations (install, choose repositories on GitHub, disconnect), platform-admin view of
   unclaimed and other-org installations with Sync and Link here, and what the App does. Callback
   pages `/settings/github/created` and `/settings/github/installed` redirect back or show the error.
@@ -259,7 +259,7 @@ linked the installation, audits `pipeline.repository.auto_create`, and routes th
 - Deleting a GitHub pipeline repository records it in the org's ignore list
   (`settings` key `pipelines.autoSetup.<orgId>`, `{ enabled, ignored[] }`); adding it by hand removes
   it from the list. Owners and admins turn the behaviour off, or forget an ignored repository, in
-  Settings → GitHub → Pipelines (`GET`/`PATCH /api/v1/github/pipeline-setup`).
+  Settings → GitHub & Git → Pipelines (`GET`/`PATCH /api/v1/github/pipeline-setup`).
 - The pipeline repository page uses `GithubAppService.coverage` (`covered`, `not-selected`,
   `not-installed`, `no-app`, `not-github`) instead of an owner match, so a repository the
   installation does not select links to the installation's settings instead of claiming the App

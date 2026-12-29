@@ -5,7 +5,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import SettingsHeader from '../../_lib/SettingsHeader.svelte';
 
-	/** Only rendered when the GitHub round-trip failed; success redirects to Settings → GitHub. */
+	/** Only rendered when the GitHub round-trip failed; success redirects to Settings → GitHub & Git. */
 	let { data } = $props();
 </script>
 

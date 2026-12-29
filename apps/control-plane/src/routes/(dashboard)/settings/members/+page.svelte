@@ -92,10 +92,6 @@
 	}
 </script>
 
-<svelte:head>
-	<title>Members · Settings · Yoal</title>
-</svelte:head>
-
 <SettingsHeader id="members">
 	{#snippet actions()}
 		{#if data.memberCan.invite}

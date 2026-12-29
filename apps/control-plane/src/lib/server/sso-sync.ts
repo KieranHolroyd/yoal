@@ -1,7 +1,7 @@
 /**
  * Copies Yoal's SSO provider rows into the table Better Auth's `@better-auth/sso` plugin reads.
  *
- * `sso_providers` stays the source of truth: it is what Settings → SSO edits, what the sealed
+ * `sso_providers` stays the source of truth: it is what Settings → People & access → Single sign-on edits, what the sealed
  * secret belongs to, and what is scoped to the organisation. The plugin's `ssoProvider` row is a
  * derived, boot-migrated copy (`organizationId`, `providerId`, `issuer`, OIDC config or SAML
  * config, `domain`). Nothing writes the plugin row except this sync:

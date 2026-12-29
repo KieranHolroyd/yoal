@@ -1,6 +1,6 @@
 ---
 title: Upgrades and maintenance
-description: Check the running Yoal version, update Yoal from Platform → Updates or the command line, update worker nodes, and roll back.
+description: Check the running Yoal version, update Yoal from System → Updates or the command line, update worker nodes, and roll back.
 ---
 
 This page covers keeping a self-hosted Yoal current: how versions are numbered, the two ways to update the platform, how worker nodes and managed databases are handled, and how to go back when an update goes wrong. For a first install, see [installation](/self-hosting/installation).
@@ -11,7 +11,7 @@ Yoal's version is the single line in the repository's `VERSION` file, written as
 
 To see the version that is running:
 
-- In the dashboard, open **Platform → Updates**. It shows the running version and the newest one available.
+- In the dashboard, open **System → Updates**. It shows the running version and the newest one available.
 - On the server, run `sudo yoal-update-self check`. It prints the running and latest versions and changes nothing.
 - Read the `version` field from the readiness document on the server:
 
@@ -50,7 +50,7 @@ curl -fsSL https://raw.githubusercontent.com/KieranHolroyd/yoal/main/install.sh 
 
 The converter stops the old services and leaves them stopped; the installer starts the new release. It keeps a copy and a rollback manifest under `/var/backups/yoal-skiff-<timestamp>`. If a failed upgrade left both `skiff.db` and `yoal.db` populated, it stops unless you pass `--prefer legacy` or `--prefer current`.
 
-## Update from Platform → Updates
+## Update from System → Updates
 
 Only platform owners and admins can use this page.
 
@@ -145,7 +145,7 @@ Destructive migration 0074_pipelines_phase2.sql (DROP TABLE on line 33): it chan
 
 Approve it in either of two ways:
 
-- **Dashboard:** Platform → Updates shows the migration with its SQL. Choose **Review and approve**, confirm you've read it, and the update starts. The approval covers exactly that SQL: if the release changes the migration, or adds another destructive one, you are asked again.
+- **Dashboard:** System → Updates shows the migration with its SQL. Choose **Review and approve**, confirm you've read it, and the update starts. The approval covers exactly that SQL: if the release changes the migration, or adds another destructive one, you are asked again.
 - **Server:** `sudo yoal-update-self --allow-destructive` approves every destructive migration in that run.
 
 Either way the control database is snapshotted first and restored if the update rolls back. The dashboard approval needs an updater that knows about it; on older releases use the command line.
@@ -166,14 +166,14 @@ The installer takes the same kind of pre-upgrade snapshot. If a step fails, it r
 
 ## Worker nodes
 
-Worker nodes run `yoal-agent` and `yoal-helper` from a signed node bundle. Update a node from **Nodes**: open its menu and choose **Update node**, or **Retry update** after a failure. Only platform admins can do this.
+Worker nodes run `yoal-agent` and `yoal-helper` from a signed node bundle. Update a node from **Servers**: open its menu and choose **Update node**, or **Retry update** after a failure. Only platform admins can do this.
 
 - The node downloads the signed bundle, checks its signature and checksum itself, replaces both binaries and restarts them. Sites and workloads keep running. The node shows as offline for a few seconds.
 - A node installs only the control plane's own version. It never downgrades.
 - After an update, each node checks for the storage tools (`fio`, `nfs-common`, `cifs-utils`) and installs any that are missing, once per version, in the background. This applies to the control-plane host too. Set `YOAL_HELPER_STORAGE_TOOLS=0` in `/etc/yoal/helper.env` to manage them yourself.
 - The menu item is missing when the agent is too old to update itself. Those agents need a one-time manual update first. This page does not cover that; see [nodes and fleet](/self-hosting/nodes-and-fleet).
 
-The control-plane host is not updated from **Nodes**. Its own binaries belong to the release managed by `yoal-update-self`, so use that command for it.
+The control-plane host is not updated from **Servers**. Its own binaries belong to the release managed by `yoal-update-self`, so use that command for it.
 
 ## Managed databases
 
@@ -191,7 +191,7 @@ The plan lists blockers, warnings and the manual steps. Add `--apply` to queue a
 
 Yoal has no maintenance mode and no scheduled update window. Updates run when you start them.
 
-**Settings → Maintenance** runs prune. It scans for data that nothing references any more, such as leftovers of deleted projects, orphaned domains and unused releases. You review the plan, and nothing is removed until you confirm. Platform admins can also run a platform-wide prune. The page keeps the history of prune runs and other mass operations for 90 days.
+**Settings → Clean-up** runs prune. It scans for data that nothing references any more, such as leftovers of deleted projects, orphaned domains and unused releases. You review the plan, and nothing is removed until you confirm. Platform admins can also run a platform-wide prune. The page keeps the history of prune runs and other mass operations for 90 days.
 
 Background housekeeping runs every minute without you. It purges trash past its retention window, expires uploads, prunes logs, and raises alerts for nodes that stop reporting.
 

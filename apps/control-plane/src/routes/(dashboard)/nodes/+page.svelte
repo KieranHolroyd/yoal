@@ -65,7 +65,7 @@
 	let { data, form }: PageProps = $props();
 	const result = $derived(form as NodesFormResult | null);
 
-	/** `?new=1` (the Overview's Get started list) opens Add a machine straight away. */
+	/** `?new=1` (the Overview's Get started list) opens Add a server straight away. */
 	let addOpen = $state(page.url.searchParams.get('new') === '1');
 	let commandOpen = $state(false);
 	let tokenOpen = $state(false);
@@ -275,15 +275,15 @@
 </script>
 
 <svelte:head>
-	<title>Nodes · Yoal</title>
+	<title>Servers · Yoal</title>
 </svelte:head>
 
 <div class="space-y-6">
 	<PageHeader
 		target="page.nodes"
-		eyebrow="Platform"
-		title="Nodes"
-		description="The machines that run your sites, apps and databases. Each one checks in for its work, so it needs no inbound ports."
+		eyebrow="System"
+		title="Servers"
+		description="The servers that run your sites, apps and databases, called nodes in commands and docs. Each one checks in for its work, so it needs no inbound ports."
 		bordered={false}
 	>
 		{#if !data.denied}
@@ -301,7 +301,7 @@
 			{/if}
 			<Button onclick={() => (addOpen = true)}>
 				<PlusIcon />
-				Add a machine
+				Add a server
 			</Button>
 		{/if}
 	</PageHeader>
@@ -329,7 +329,7 @@
 			title="No machines yet"
 			description="Create a one-time join command, run it on the machine, and it appears here after its first check-in."
 		>
-			<Button size="sm" onclick={() => (addOpen = true)}><PlusIcon />Add a machine</Button>
+			<Button size="sm" onclick={() => (addOpen = true)}><PlusIcon />Add a server</Button>
 		</EmptyState>
 	{:else}
 		{#if data.activeRollout}
@@ -690,7 +690,7 @@
 											class="text-xs text-muted-foreground underline-offset-2 hover:underline"
 											href={resolve('/(dashboard)/settings/storage')}
 										>
-											Manage in Platform → Disks
+											Manage in System → Disks & shares
 										</a>
 									</div>
 									{#each nodeDisks as disk (disk.id)}

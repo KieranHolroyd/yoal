@@ -42,10 +42,6 @@
 	}
 </script>
 
-<svelte:head>
-	<title>Connected apps · Settings · Yoal</title>
-</svelte:head>
-
 <SettingsHeader id="connected-apps" />
 
 {#snippet client(app: App)}

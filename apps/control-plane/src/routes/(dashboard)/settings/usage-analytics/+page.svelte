@@ -34,7 +34,7 @@
 		users: 'User accounts',
 		members: 'Organisation memberships',
 		nodes: 'Nodes',
-		nodesOnline: 'Nodes online',
+		nodesOnline: 'Servers online',
 		projects: 'Projects',
 		projectsStatic: 'Static projects',
 		projectsProcess: 'Process projects',
@@ -66,8 +66,6 @@
 	const sample = $derived(view.sample);
 	const payload = $derived(JSON.stringify(sample, null, 2));
 </script>
-
-<svelte:head><title>Usage reporting · Platform · Yoal</title></svelte:head>
 
 <SettingsHeader id="usage-analytics" />
 

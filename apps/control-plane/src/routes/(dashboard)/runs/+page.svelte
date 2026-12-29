@@ -95,7 +95,7 @@
 	<div>
 		<PageHeader
 			target="page.runs"
-			eyebrow="Observe"
+			eyebrow="Monitoring"
 			title="Runs"
 			description="Durable multi-step changes such as database moves and node rollouts. Each step is written down before the next starts, so a run survives a restart and always ends succeeded, failed or cancelled. Finished runs are kept for 30 days."
 			bordered={tabs.length < 2}

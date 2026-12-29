@@ -113,7 +113,7 @@ export const init: ServerInit = async () => {
 		console.info(`[setup] No owner account yet. Finish setup at ${setupUrl(platformOrigin, token)} (token: ${file})`);
 	}
 
-	// Platform → Domains & HTTPS restarts us with new domains: move stored hosts and re-push routes (D105).
+	// System → Web address & HTTPS restarts us with new domains: move stored hosts and re-push routes (D105).
 	try {
 		const domains = reconcilePlatformDomains(sqlite, { platformOrigin, contentDomain });
 		if (domains.changed)
@@ -389,7 +389,7 @@ const handleRequest: Handle = async ({ event, resolve }) => {
 		);
 
 	// HA mode off (D519): HA's REST endpoints and pages are refused, so a single-host install never
-	// reaches them. The switch is on Platform → Clustering.
+	// reaches them. The switch is on System → Server networking.
 	const haGate = haModeGate(event.url.pathname, core.ctx.cluster.haModeEnabled());
 	if (haGate?.kind === 'api') return withFrameProtection(apiError(409, 'ha_mode_off', HA_MODE_OFF_MESSAGE));
 	if (haGate?.kind === 'page') return withFrameProtection(new Response(null, { status: 303, headers: { location: haGate.location } }));

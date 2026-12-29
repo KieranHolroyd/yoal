@@ -14,7 +14,7 @@ import { core } from '#lib/server/core.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Settings → Log retention & rules (docs/LOGS.md §10): retention, archive, ingest quotas and edge sampling for the
+ * Settings → Logs (docs/LOGS.md §10): retention, archive, ingest quotas and edge sampling for the
  * org (and per project), the platform defaults for platform admins, ingest/index/redaction rules
  * with a preview, and log volume per project. Every check lives in core (`logSettings`,
  * `logRules`, `logQuotas`).
@@ -27,9 +27,17 @@ export const load: PageServerLoad = ({ locals }) => {
 	const canPlatform = core.ctx.platformIam.canAdminister(principal);
 	const projects = core.projects
 		.list(principal)
-		.map((project) => ({ id: project.id, slug: project.slug, name: project.name, orgId: principal.orgId }));
+		.map((project) => ({
+			id: project.id,
+			slug: project.slug,
+			name: project.name,
+			orgId: principal.orgId
+		}));
 	const overrides = projects
-		.map((project) => ({ project, view: core.logSettings.view(principal, { level: 'project', project }) }))
+		.map((project) => ({
+			project,
+			view: core.logSettings.view(principal, { level: 'project', project })
+		}))
 		.filter((entry) => entry.view.project && Object.keys(entry.view.project).length > 0)
 		.map((entry) => ({
 			slug: entry.project.slug,
@@ -103,7 +111,9 @@ function failure(cause: unknown) {
 		.filter(Boolean)
 		.join('; ');
 	const message = (cause as Error).message;
-	return fail(400, { message: detail && !message.includes(detail) ? `${message} ${detail}` : message });
+	return fail(400, {
+		message: detail && !message.includes(detail) ? `${message} ${detail}` : message
+	});
 }
 
 function rate(data: FormData): number | null {
@@ -117,8 +127,10 @@ export const actions: Actions = {
 		const data = await request.formData();
 		try {
 			const requested = string(data, 'level') as LogSettingsLevel;
-			const level: LogSettingsLevel = requested === 'platform' || requested === 'project' ? requested : 'org';
-			const project = level === 'project' ? core.projects.requireRow(principal, string(data, 'project')) : null;
+			const level: LogSettingsLevel =
+				requested === 'platform' || requested === 'project' ? requested : 'org';
+			const project =
+				level === 'project' ? core.projects.requireRow(principal, string(data, 'project')) : null;
 			core.logSettings.update(
 				principal,
 				{ level, project: project ? { id: project.id, orgId: project.orgId } : null },
@@ -178,7 +190,9 @@ export const actions: Actions = {
 		const principal = locals.principal!;
 		const data = await request.formData();
 		try {
-			const rule = core.logRules.update(principal, string(data, 'id'), { enabled: string(data, 'enabled') === 'true' });
+			const rule = core.logRules.update(principal, string(data, 'id'), {
+				enabled: string(data, 'enabled') === 'true'
+			});
 			return { success: rule.enabled ? `${rule.name} is on.` : `${rule.name} is paused.` };
 		} catch (cause) {
 			return failure(cause);

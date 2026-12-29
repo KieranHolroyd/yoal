@@ -768,7 +768,7 @@ export const heartbeatSchema = z.object({
 	upstreamCounters: z.array(upstreamCounterSchema).max(2_000).optional(),
 	/** What the node's storage service last applied (D48). */
 	storage: nodeStorageStatusSchema.optional(),
-	/** Mounts and block devices the node reports, from which Platform → Disks lists disk candidates (D72, D80). */
+	/** Mounts and block devices the node reports, from which System → Disks & shares lists disk candidates (D72, D80). */
 	volumes: volumeInventorySchema.optional(),
 	/** The node's view of every desired share mount, each heartbeat. */
 	shareMounts: z.array(shareMountReportSchema).max(200).optional(),

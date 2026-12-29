@@ -74,8 +74,6 @@
 	const newestFirst = $derived([...history].reverse());
 </script>
 
-<svelte:head><title>Usage · Settings · Yoal</title></svelte:head>
-
 <SettingsHeader
 	id="usage"
 	description="What this organisation is using against its limits. {limitedCount === 0
@@ -269,7 +267,7 @@
 	<Panel
 		title="Logs, last 7 days"
 		icon={LogsIcon}
-		description="Log volume kept per project (and per database, bucket, broker or cluster), for showback. Limits and rules are in Settings → Log retention & rules."
+		description="Log volume kept per project (and per database, bucket, broker or cluster), for showback. Limits and rules are in Settings → Logs."
 		count={data.logs?.rows.length ?? 0}
 		flush
 	>

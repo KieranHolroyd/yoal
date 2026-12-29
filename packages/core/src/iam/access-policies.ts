@@ -278,7 +278,7 @@ export class AccessPolicyService {
 			.map((token) => serviceTokenView(token));
 	}
 
-	/** Batch-fetch named service tokens for many policies in two queries (Settings → Access Policies). */
+	/** Batch-fetch named service tokens for many policies in two queries (Settings → People & access → Roles Policies). */
 	listServiceTokensByPolicy(principal: Principal, policyIds: readonly string[]): Map<string, AccessServiceToken[]> {
 		const out = new Map<string, AccessServiceToken[]>();
 		const uniqueIds = [...new Set(policyIds)];

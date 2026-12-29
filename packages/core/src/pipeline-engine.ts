@@ -1889,7 +1889,7 @@ export class PipelineEngine {
 		if (!this.ctx.serviceAccounts.pipelineAccountEnabled(job.orgId, serviceAccountId))
 			throw new CoreError(
 				'forbidden',
-				'The repository pipeline service account is disabled. Re-enable it in Settings → Roles & access to resume deploys.',
+				'The repository pipeline service account is disabled. Re-enable it in Settings → People & access → Service accounts to resume deploys.',
 				403,
 			);
 		// IAM.md §7.2: the control-plane side acts as the repository's account, with the run's

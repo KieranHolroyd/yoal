@@ -224,18 +224,18 @@
 	}
 </script>
 
-<svelte:head><title>User pools · Yoal</title></svelte:head>
+<svelte:head><title>App users · Yoal</title></svelte:head>
 
 <div class="space-y-6">
 	<PageHeader
 		target="page.user-pools"
 		eyebrow="Data & services"
-		title="User pools"
-		description="Managed user pools: the OIDC issuer, clients and signing keys for your apps’ own end users."
+		title="App users"
+		description="Sign-in for the people who use your apps. Each user pool is a separate set of users with its own sign-in pages, OIDC clients and signing keys."
 	/>
 
 	<Panel
-		title="User pools"
+		title="App users"
 		icon={FingerprintIcon}
 		count={data.pools.length}
 		description="An OIDC provider for one app’s own end users. Each pool has its own issuer, signing key and client registrations."

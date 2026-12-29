@@ -46,7 +46,7 @@ export function errorsSubnav(data: ErrorsNavData | null, viewPlatform: boolean):
 		depth: 1,
 		title: 'Errors',
 		icon: CircleAlertIcon,
-		back: { href: resolve('/(dashboard)/overview'), label: 'Overview' },
+		back: { href: resolve('/(dashboard)/overview'), label: 'Home' },
 		active: data ? data.tab : SERVER_ERRORS_ITEM,
 		target: 'errors.tab',
 		groups: [
@@ -82,7 +82,7 @@ export function errorsSubnav(data: ErrorsNavData | null, viewPlatform: boolean):
 				? [
 						{
 							id: 'platform',
-							label: 'Platform',
+							label: 'System',
 							items: [
 								{
 									id: SERVER_ERRORS_ITEM,

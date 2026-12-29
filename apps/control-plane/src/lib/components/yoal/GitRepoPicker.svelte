@@ -84,8 +84,10 @@
 			<ForgeMark kind="generic" class="size-3.5" />
 			<span>
 				Connect GitHub, GitLab, Gitea or Forgejo in
-				<a class="underline underline-offset-2" href={resolve('/(dashboard)/settings/github')}>Settings → GitHub</a> or Settings → Git providers
-				to pick a repository here, clone private repositories and skip webhook setup.
+				<a class="underline underline-offset-2" href={resolve('/(dashboard)/settings/github')}
+					>Settings → GitHub & Git</a
+				> or Settings → GitHub & Git → GitLab & others to pick a repository here, clone private repositories
+				and skip webhook setup.
 			</span>
 		</p>
 	{/if}

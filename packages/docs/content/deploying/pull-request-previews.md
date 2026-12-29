@@ -45,7 +45,7 @@ Yoal reports three things, and updates them on every push:
 - **A commit status** `yoal-preview/my-site`: pending, then success or failure. A fork or bot pull request that is not previewed gets no failing status.
 - **A deployment** `my-site-pr-<n>` on GitHub and GitLab, with the preview URL. Older ones are marked inactive.
 
-On GitHub the comment needs the App's *Pull requests: write* permission. Installations made before previews existed show it as a missing permission in **Settings → GitHub**; accept the new permission on GitHub to get comments. Statuses and deployments work either way.
+On GitHub the comment needs the App's *Pull requests: write* permission. Installations made before previews existed show it as a missing permission in **Settings → GitHub & Git**; accept the new permission on GitHub to get comments. Statuses and deployments work either way.
 
 ## Branch databases
 

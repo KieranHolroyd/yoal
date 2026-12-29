@@ -93,8 +93,6 @@
 	};
 </script>
 
-<svelte:head><title>Platform backups · Platform · Yoal</title></svelte:head>
-
 <SettingsHeader id="backups" />
 
 <div class="space-y-6">

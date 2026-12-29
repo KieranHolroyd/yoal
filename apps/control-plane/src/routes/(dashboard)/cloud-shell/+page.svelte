@@ -25,9 +25,12 @@
 	import EmptyState from '../_lib/EmptyState.svelte';
 	import CloudShellFiles from './_lib/CloudShellFiles.svelte';
 	import PageHeader from '../_lib/PageHeader.svelte';
+	import { viewerSections } from '../settings/_lib/section-context.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
+	const sections = viewerSections();
+	const canAskForAccess = $derived(sections().some((entry) => entry.id === 'access-requests'));
 
 	/**
 	 * Cloud shell details (D236). The terminal itself lives in the drawer at the bottom of every
@@ -244,7 +247,11 @@
 									Signed in as you
 								{:else}
 									Not signed in: your role cannot create keys.
-									<a href="/settings/access" class="underline">Ask for access</a>
+									{#if canAskForAccess}
+										<a href="/settings/access/requests" class="underline">Ask for access</a>
+									{:else}
+										Ask an administrator for access.
+									{/if}
 								{/if}
 							{:else}
 								Signed in when the shell starts

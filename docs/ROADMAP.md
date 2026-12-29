@@ -34,7 +34,7 @@
 **Access**
 - [x] Better Auth: passkeys, GitHub, 2FA, orgs + access control, admin, API keys, OAuth provider
 - [x] Owners must prove a passkey or TOTP per session, including after GitHub / magic-link sign-in (D10)
-- [x] Settings → Members: invite, cancel, change role, remove (last owner protected)
+- [x] Settings → People & access: invite, cancel, change role, remove (last owner protected)
 - [x] Protected sites (`public / password / platform`) via `forward_auth` → agent
 - [x] Share links with limits + revocation push
 - [x] Two-domain and shared-domain modes (with mandatory hardening)
@@ -49,7 +49,7 @@
 - [x] Dashboard: fleet, projects, deployments, traffic/errors, audit log, live logs (now the Logs Explorer, see [Logs Explorer](#logs-explorer-logsmd-d243d254))
 - [x] Prometheus `/metrics` on control plane and agents (optional OTLP exporter remains)
 - [x] Alerts: email (SES SMTP) + webhook; node offline > 2 min, disk > 85%, backup/drill failure (`OnFailure=` → `yoal-alert`)
-- [x] Cert expiring < 14 d (agent TLS probe) and 5xx spike after promote; drill results in Platform → Platform backups
+- [x] Cert expiring < 14 d (agent TLS probe) and 5xx spike after promote; drill results in System → System backups
 - [x] Backups: Litestream → R2, restore script, monthly restore drill, installed and enabled by the installer when R2 + the `litestream` binary are present
 - [x] Recovery kit: `yoal-recovery-kit` (age passphrase format), offered at install, `yoal-restore --recovery-kit`
 
@@ -58,7 +58,7 @@
 - [x] `install.sh` (builds from the source tarball on the host; snapshots the DB and keeps existing settings on re-run)
 - [ ] Installer consumes and verifies the signed release bundle with a pinned key (today the signed artifacts are published but not used at install time)
 - [x] Browser setup wizard: token-gated owner creation, instance checks, passkey or authenticator enrolment (D102; domains/Cloudflare/R2/SMTP stay in the installer and Settings)
-- [x] Optional domains: IP + sslip.io installs over HTTP, and Platform → Domains & HTTPS to add or change domains and HTTPS with verify-or-revert (D105)
+- [x] Optional domains: IP + sslip.io installs over HTTP, and System → Web address & HTTPS to add or change domains and HTTPS with verify-or-revert (D105)
 - [ ] Self-update with snapshot, migrations, health check, auto-rollback (installer upgrade path + rollback exist; in-process updater pending)
 
 ## v2
@@ -82,7 +82,7 @@
 - [x] Trash cascade fixes: owned rows, domains + Cloudflare records, stale workload reservations, snapshot GC, `cleanupRows` wired
 - [x] Operation primitive (plan → apply, resumable, SSE progress) with bulk delete / restore / purge
 - [x] Prune (org + platform scope, incl. unreferenced stored objects via `ObjectStore.list`)
-- [x] Dashboard: bulk selection, Trash, Undo, Settings → Maintenance, operation detail
+- [x] Dashboard: bulk selection, Trash, Undo, Settings → Clean-up, operation detail
 - [x] CLI: `projects delete|restore|trash|purge`, `prune`, `operations`
 - [x] MCP: `delete_projects`, `restore_projects`, `get_operation`
 - [ ] More bulk actions: pause/resume, set access, set placement, redeploy (§3.1)
@@ -187,8 +187,8 @@
 ## Observability & dashboards (D101, [OPS.md §3.6](./OPS.md))
 **Telemetry store**
 - [x] ClickHouse replaces embedded DuckDB: HTTP client (no native addon), ReplacingMergeTree tables, `*_hourly` views, same retention/rollups/Parquet archive
-- [x] Optional and off by default: Platform → Telemetry & metrics install/remove (root helper action `telemetry`), installer Yes/No prompt after the domains (`--clickhouse`), updater only maintains an installed store
-- [x] Calm "not installed" states on traffic, database and storage pages; owners get a link to Platform → Telemetry & metrics
+- [x] Optional and off by default: System → Charts & metrics install/remove (root helper action `telemetry`), installer Yes/No prompt after the domains (`--clickhouse`), updater only maintains an installed store
+- [x] Calm "not installed" states on traffic, database and storage pages; owners get a link to System → Charts & metrics
 - [ ] Measure idle/peak RSS on a 4 GB Linux VPS and tune `max_server_memory_usage`, caches and merge pools from real numbers
 - [ ] Run the installer/updater/helper ClickHouse paths in the systemd e2e harness (OrbStack container) in CI
 - [ ] Query the R2 Parquet archive from dashboards (`s3()` table function) for ranges past 90 days
@@ -235,7 +235,7 @@
 
 ## Disks ([STORAGE.md](./STORAGE.md))
 - [x] Disks with a `fast`/`bulk` tier derived from the hardware and editable; the system disk on every node; fail-closed mount verification (D72, D76, D78, D169)
-- [x] One default per kind (databases, object storage, queues, app volumes, builds, site data) in Platform → Disks and the setup Storage step; `storage` on create, replica add, move and restore (REST, MCP), `--disk` on the CLI
+- [x] One default per kind (databases, object storage, queues, app volumes, builds, site data) in System → Disks & shares and the setup Storage step; `storage` on create, replica add, move and restore (REST, MCP), `--disk` on the CLI
 - [x] **Use this disk**: register a mounted filesystem at once, or mount an unmounted ext/xfs/btrfs/f2fs filesystem by UUID at `/mnt/yoal-disks/<name>`; everything else folded under **Not usable** with a reason. Yoal never formats
 - [x] Network shares become `bulk`, network disks once mounted (D143)
 - [x] Disk profiling: sequential, random and sync-write benchmarks (fio, `dd` fallback)
@@ -275,10 +275,10 @@ Execution plan for the unbuilt phases, the gaps beyond them and the agent lanes:
 
 ## Identity and access ([IAM.md](./IAM.md), D168, D181–D207)
 - [x] Permission catalog with metadata, principal v2, named system principals, the lint guard, the owner/admin split and audit actor columns (D181)
-- [x] Scoped bindings engine: platform/org/project/environment/resource scopes, custom roles, groups, guests, explain and who-can, Settings → Roles & access and project Access tabs (D182)
+- [x] Scoped bindings engine: platform/org/project/environment/resource scopes, custom roles, groups, guests, explain and who-can, Settings → People & access → Roles and project Access tabs (D182)
 - [x] Service accounts and org-bound access keys (SHA-256, expiry, CIDR, restrictions, last-used) with REST and CLI, and an MCP service-account list (D183)
-- [x] Service-account keys and impersonation tokens: `/service-accounts/:id/keys`, `POST /service-accounts/:id/token` (`serviceAccount:impersonate`), `yoal sa token|keys` and Settings → Roles & access (D190)
-- [x] Federation-trust CRUD: `/api/v1/federation-trusts`, `yoal federation`, and Settings → Roles & access (D190)
+- [x] Service-account keys and impersonation tokens: `/service-accounts/:id/keys`, `POST /service-accounts/:id/token` (`serviceAccount:impersonate`), `yoal sa token|keys` and Settings → People & access → Roles (D190)
+- [x] Federation-trust CRUD: `/api/v1/federation-trusts`, `yoal federation`, and Settings → People & access → Roles (D190)
 - [x] One signing-key ring with a unified JWKS, monthly rotation sweep, operator list/rotate routes, RFC 8693 STS and federation trusts (D184, D196)
 - [x] Workload identity: a service account per workload, a rotated token file and the loopback metadata endpoint (D184)
 - [x] Workload and STS tokens accepted as `Bearer` by REST, MCP and the registry realm; the registry also takes one as its Basic password, narrowed by `scope`/`resources` (D195)
@@ -292,12 +292,12 @@ Execution plan for the unbuilt phases, the gaps beyond them and the agent lanes:
 - [x] Platform IAM roles, platform-scope bindings (users and groups) and platform guardrails (D187)
 - [x] Yoal Access: the `access` protection mode, ordered policies, the agent's `forward_auth` and host-bound login (D188)
 - [x] Yoal Access service tokens evaluated before login, user-pool session/bearer identity with groups, SSO attribution and per-policy version revocation (D192)
-- [x] Yoal Access named machine tokens: `access_service_tokens`, list/create/revoke, last-used tracking, Settings → Access policies → Machines, with legacy rule matchers still working (D203)
+- [x] Yoal Access named machine tokens: `access_service_tokens`, list/create/revoke, last-used tracking, Settings → People & access → Roles policies → Machines, with legacy rule matchers still working (D203)
 - [x] User pools and OIDC clients with discovery/JWKS; the native engine with password, magic link, reset, verification, invites and the OAuth code flow; attachments, `env.AUTH` and pool events (D189)
 - [x] Pool passkeys, TOTP MFA and groups: WebAuthn registration/sign-in with counter checks, sealed TOTP secrets with recovery codes and replay protection, pool-local groups in the `groups` claim, and User pools plus the hosted account page (D194)
 - [x] Pool social login: Google, GitHub, Microsoft and Apple through sealed per-pool OAuth clients, server-side state/PKCE and verified-email linking; hosted login buttons and User pools (D200)
 - [x] Storage STS (RustFS `AssumeRoleWithWebIdentity`): short-lived per-attachment S3 credentials at activation, with the sealed static key as fallback (D201)
-- [x] SAML encrypted assertions: a separate sealed SP encryption key, `use="encryption"` in SP metadata, a 30-day previous-certificate rollover and the Settings → SSO toggle (D202)
+- [x] SAML encrypted assertions: a separate sealed SP encryption key, `use="encryption"` in SP metadata, a 30-day previous-certificate rollover and the Settings → People & access → Single sign-on toggle (D202)
 - [ ] SAML encrypted-key rollover: the previous certificate stays published but only the current private key decrypts, so an IdP must import the new certificate before using the old one
 - [x] Identity process scaffold: `yoal-identity.service` with its own SQLite file, Litestream unit, agent bridge, node selection and `auth.<sitesDomain>` Caddy routes (D206)
 - [ ] Identity process completeness: project client secrets and the passkey/social/OTP/account/invite pages, move existing pool rows, and add per-pool placement/HA

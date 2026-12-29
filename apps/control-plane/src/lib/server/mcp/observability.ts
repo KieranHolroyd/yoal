@@ -139,7 +139,9 @@ export function registerObservabilityTools({ tool, principal, era }: McpToolCont
 					...(schema.error ? { error: schema.error } : {}),
 					...(schema.installed
 						? {}
-						: { note: 'The telemetry store is not installed. Dashboards can still be created and edited; panels show data once a platform owner installs it in Platform → Telemetry & metrics.' }),
+						: {
+								note: 'The telemetry store is not installed. Dashboards can still be created and edited; panels show data once a platform owner installs it in System → Charts & metrics.'
+							}),
 					canUseSql: schema.canUseSql,
 					retention: schema.retention,
 					aggregations: { counter: ['sum', 'rate', 'avg', 'max', 'min', 'count'], gauge: ['avg', 'max', 'min', 'last'], derived: ['value'] },

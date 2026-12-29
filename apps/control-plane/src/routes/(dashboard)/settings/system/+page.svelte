@@ -20,7 +20,7 @@
 	import { confirmLeave } from '#lib/confirm.svelte.js';
 	import EmptyState from '../../_lib/EmptyState.svelte';
 	import ConfigProgress from '../ConfigProgress.svelte';
-	import EnvironmentHeader from '../platform/_EnvironmentHeader.svelte';
+	import SettingsHeader from '../_lib/SettingsHeader.svelte';
 	import ReviewDialog from './ReviewDialog.svelte';
 	import ToggleRow from './ToggleRow.svelte';
 	import { AREAS } from './_lib/areas.js';
@@ -171,16 +171,15 @@
 	}
 </script>
 
-<svelte:head><title>Switches · Environment · Platform · Yoal</title></svelte:head>
 <svelte:window {onkeydown} {onbeforeunload} />
 
-<EnvironmentHeader tab="switches">
+<SettingsHeader id="system">
 	<p class="text-xs text-muted-foreground">
 		Writes <code class="font-mono"
 			>{local ? '.data/platform-settings.json' : '/etc/yoal/yoal.env'}</code
 		>. Each node's own <code class="font-mono">agent.env</code> is not changed here.
 	</p>
-</EnvironmentHeader>
+</SettingsHeader>
 
 <div class="space-y-6">
 	<ConfigProgress

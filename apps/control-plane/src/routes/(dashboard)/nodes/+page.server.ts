@@ -27,7 +27,7 @@ export const load: PageServerLoad = ({ locals }) => {
 		denied = true;
 	}
 
-	// Disks per node, read-only here; adding and editing them is Platform → Disks (D169).
+	// Disks per node, read-only here; adding and editing them is System → Disks & shares (D169).
 	const disksByNode: Record<string, DiskView[]> = {};
 	if (!denied) {
 		try {
@@ -66,7 +66,7 @@ export const load: PageServerLoad = ({ locals }) => {
 	const cluster = core.cluster.get();
 
 	return {
-		/** Counts and status dots for the Platform pane, which this page opens (D317). */
+		/** Counts and status dots for the System pane, which this page opens (D317). */
 		hints: navHints(principal),
 		nodes,
 		capacity,
@@ -300,7 +300,7 @@ export const actions: Actions = {
 		}
 	},
 
-	// Fleet updates in waves (CLUSTERING §3.11); shared with Platform → Updates.
+	// Fleet updates in waves (CLUSTERING §3.11); shared with System → Updates.
 	...rolloutActions,
 
 	rotateToken: async ({ request, locals }) => {

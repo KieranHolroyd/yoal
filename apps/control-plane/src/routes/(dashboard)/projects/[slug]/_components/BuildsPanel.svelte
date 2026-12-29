@@ -284,14 +284,15 @@
 								? ' and a deployment'
 								: ''}. A hand-made webhook for the same repository is ignored.
 						{:else if gitSource.gitProvider?.connectionId}
-							{FORGE_LABELS[gitSource.gitProvider.kind]} is connected, but Yoal could not create the webhook yet; see
-							Settings → Git providers. Private clones and commit statuses already work.
+							{FORGE_LABELS[gitSource.gitProvider.kind]} is connected, but Yoal could not create the webhook
+							yet; see Settings → GitHub & Git → GitLab & others. Private clones and commit statuses already
+							work.
 						{:else if gitSource.hasWebhookSecret}
 							Signed deliveries only. Add the webhook in GitHub, GitLab, Gitea or Forgejo with the same secret you set
 							here (GitLab calls it the secret token).
 						{:else}
-							No webhook secret is set. Add one before enabling a webhook; unsigned deliveries are rejected. Or connect
-							the provider (Settings → GitHub or Git providers) and skip webhooks.
+							No webhook secret is set. Add one before enabling a webhook; unsigned deliveries are
+							rejected. Or connect the provider (Settings → GitHub & Git) and skip webhooks.
 						{/if}
 					</span>
 				</p>

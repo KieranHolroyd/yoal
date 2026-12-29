@@ -80,7 +80,7 @@
 
 <div class="space-y-6">
 	<PageHeader
-		eyebrow="Email · Platform"
+		eyebrow="Email · System"
 		title="Mail server"
 		description="The one mail node that sends for every organisation, the domain its host names live under, the DNS it needs and the global pause. Setting email up for the first time? The checklist on the Email overview walks through it in order."
 	>
@@ -277,7 +277,7 @@
 	<Panel
 		title="Platform mail"
 		icon={MailIcon}
-		description="Mail Yoal sends for itself, apart from what organisations send. Sign-in links and alerts go through this mail node from the sender chosen in Platform → Notification channels, and through the SMTP relay whenever the node can't take them (D238)."
+		description="Mail Yoal sends for itself, apart from what organisations send. Sign-in links and alerts go through this mail node from the sender chosen in System → Notification channels, and through the SMTP relay whenever the node can't take them (D238)."
 	>
 		{#snippet actions()}
 			<StatusBadge
@@ -330,7 +330,7 @@
 					</Button>
 				{:else}
 					<span
-						>An organisation owner who is a platform admin sets it in Platform → Notification
+						>An organisation owner who is a platform admin sets it in System → Notification
 						channels.</span
 					>
 				{/if}

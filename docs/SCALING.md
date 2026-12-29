@@ -212,7 +212,7 @@ Reservations admit work; measurements advise and guard.
 
 ## 6. Links: history and alerts (amends D216)
 
-`node_link_history` keeps one round-trip point a minute per ordered pair for a day; the Fleet page
+`node_link_history` keeps one round-trip point a minute per ordered pair for a day; the Connections page
 draws the last hour, with a gap where a minute was lost. `node_links.down_since` starts when a link
 stops answering. A link silent for three minutes between two nodes that are themselves reporting
 raises a `link` alert, and a resolved alert when it answers; a node that is offline has its own

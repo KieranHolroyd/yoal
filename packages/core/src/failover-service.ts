@@ -1456,8 +1456,8 @@ export interface FailoverLoopOptions {
 }
 
 /**
- * Run the controller: tick, then wait `intervalMs()` (re-read every time, so a Platform →
- * Clustering change applies on the next tick) and tick again. Ticks never overlap. Returns a stop
+ * Run the controller: tick, then wait `intervalMs()` (re-read every time, so a System →
+ * Server networking change applies on the next tick) and tick again. Ticks never overlap. Returns a stop
  * function that also releases the lease, so a clean shutdown hands over without waiting a TTL.
  */
 export function startFailoverLoop(service: FailoverService, options: FailoverLoopOptions = {}): () => Promise<void> {

@@ -47,7 +47,7 @@ export function aiSubnav(
 		depth: 1,
 		title: 'AI',
 		icon: SparklesIcon,
-		back: { href: resolve('/(dashboard)/overview'), label: 'Overview' },
+		back: { href: resolve('/(dashboard)/overview'), label: 'Home' },
 		active: aiSection(url.pathname),
 		target: 'ai.tab',
 		groups: [

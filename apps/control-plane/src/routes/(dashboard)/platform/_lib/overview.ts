@@ -5,7 +5,7 @@ import type { BackupStatus } from '../../settings/_lib/backup-status.js';
 import type { SectionId } from '../../settings/_lib/sections.js';
 
 /**
- * Platform → Overview as pure functions: what needs attention, and the state each subsystem card
+ * System → Overview as pure functions: what needs attention, and the state each subsystem card
  * shows. The load sends compact facts; the page calls these with the facts, the two streamed
  * checks (backups, the newest release) and the live notices, so the rules are testable without it.
  */
@@ -34,7 +34,7 @@ export interface NodeFacts {
 	versions: Array<{ version: string | null; count: number }>;
 	/** The release nodes should run: the control plane's own (D99). */
 	target: string | null;
-	/** Nodes not on `target` yet, counted the way the Nodes page counts them. */
+	/** Nodes not on `target` yet, counted the way the Servers page counts them. */
 	behind: number;
 	rollout: { status: 'running' | 'paused'; targetVersion: string; detail: string | null } | null;
 	/** Offline nodes and nearly full disks, worded as on the main Overview. */

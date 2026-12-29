@@ -306,7 +306,7 @@ curl -sS -o /dev/null -w '%{http_code}\\n' -H 'Host: ${probeHost}' http://${tunn
 </script>
 
 <svelte:head>
-	<title>Worker over WireGuard · Nodes · Yoal</title>
+	<title>Worker over WireGuard · Servers · Yoal</title>
 </svelte:head>
 
 {#snippet stepTitle(index: number)}
@@ -321,7 +321,7 @@ curl -sS -o /dev/null -w '%{http_code}\\n' -H 'Host: ${probeHost}' http://${tunn
 
 <div class="space-y-6">
 	<PageHeader
-		eyebrow="Nodes"
+		eyebrow="Servers"
 		title="Add a worker over WireGuard"
 		description="Enrol a machine behind NAT, such as a homelab VM, as a worker. It dials out to the edge over WireGuard, so it needs no open ports. The edge terminates TLS and proxies that node's sites through the tunnel."
 	>
@@ -469,7 +469,7 @@ curl -sS -o /dev/null -w '%{http_code}\\n' -H 'Host: ${probeHost}' http://${tunn
 					<Field.Field>
 						<Field.Label for="vpn-name">Node name</Field.Label>
 						<Input id="vpn-name" bind:value={nodeName} maxlength={64} />
-						<Field.Description>Shown on the Nodes page.</Field.Description>
+						<Field.Description>Shown on the Servers page.</Field.Description>
 					</Field.Field>
 					<Field.Field>
 						<Field.Label for="vpn-endpoint">Edge public address</Field.Label>
@@ -631,8 +631,8 @@ curl -sS -o /dev/null -w '%{http_code}\\n' -H 'Host: ${probeHost}' http://${tunn
 				<div class="space-y-2">
 					<h3 class="text-sm font-medium">Builder unit</h3>
 					<p class="text-sm text-muted-foreground">
-						Lets this node run git builds once you give it the Builder role on the Nodes page. Until
-						then it idles. Builds run as <code class="font-mono">yoal-build</code> in a sandboxed
+						Lets this node run git builds once you give it the Builder role on the Servers page.
+						Until then it idles. Builds run as <code class="font-mono">yoal-build</code> in a sandboxed
 						transient unit (2 GB, 200% CPU, 10 minutes), so install the toolchains they need, such as
 						Node or Bun, on the worker.
 					</p>
@@ -655,8 +655,8 @@ curl -sS -o /dev/null -w '%{http_code}\\n' -H 'Host: ${probeHost}' http://${tunn
 				<Card.Description>
 					The join command registers the node with its tunnel address,
 					<code class="font-mono">{tunnelAddress}</code>, which the edge then proxies to. The
-					address is set at join time; change it later with <span class="font-medium">Edit node</span> on
-					the Nodes page.
+					address is set at join time; change it later with
+					<span class="font-medium">Edit node</span> on the Servers page.
 				</Card.Description>
 			</Card.Header>
 			<Card.Content class="space-y-4">
@@ -718,7 +718,7 @@ curl -sS -o /dev/null -w '%{http_code}\\n' -H 'Host: ${probeHost}' http://${tunn
 			<Card.Header>
 				{@render stepTitle(6)}
 				<Card.Description>
-					The node appears on the Nodes page as a worker after its first heartbeat, with
+					The node appears on the Servers page as a worker after its first heartbeat, with
 					<code class="font-mono">{tunnelAddress}</code> as its address.
 				</Card.Description>
 			</Card.Header>

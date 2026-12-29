@@ -314,7 +314,7 @@ working.
 
 ### 7.2 Service accounts and keys (I13, I14)
 
-- Created at Settings → Roles & access → Service accounts, with `yoal sa create` or `create_service_account`.
+- Created at Settings → People & access → Roles → Service accounts, with `yoal sa create` or `create_service_account`.
   They're bound like any principal.
 - Keys are `yoal_` keys owned by the service account. They're shown once, have a maximum TTL from
   org policy (default 90 days for service accounts, never for nothing), and can be limited by CIDR.
@@ -457,7 +457,7 @@ rotatable).
 - `session_max_age` and `idle_timeout` are checked in `hooks.server.ts` against `session.createdAt`
   and a `lastSeenAt` that is written at most once a minute.
 - `ip_allowlist` applies to sessions and user keys. Service-account keys have their own CIDR lists.
-- **Token policy** (migration `0157`, D485–D487), edited in Settings → SSO → Token policy:
+- **Token policy** (migration `0157`, D485–D487), edited in Settings → People & access → Single sign-on → Token policy:
   - `cli_key_scope` (`deployer`, the default, or `role` for the person's whole role) and
     `cli_key_ttl_days` (0–365, default 90; 0 means no expiry) shape the key `yoal login` mints.
     Either way the key never exceeds the person's role.
@@ -575,7 +575,7 @@ workload".
 - **Caddy** gets a `forward_auth` to the edge's local `yoal-access` handler (inside the agent, like
   the studio and console paths), which answers from a signed session cookie scoped to the site's
   host.
-  - **Service tokens:** a named `yoal_svc_…` secret is minted in Settings → Access policies
+  - **Service tokens:** a named `yoal_svc_…` secret is minted in Settings → People & access → Roles policies
     (shown once) and stored as a header name plus its SHA-256 in `access_service_tokens`, with a
     name, last-used time and revoke action (migration `0106`). Legacy `serviceToken` matchers in the
     policy's rule JSON still work and the edge merges both. Desired state carries only the header
@@ -636,7 +636,7 @@ standby are CLUSTERING work and still deferred.
 
 | Surface | Live |
 |---|---|
-| Dashboard | Settings → **Roles & access** (Roles, Bindings, Groups, Guardrails, Access requests, Access reviews, Service accounts with keys and impersonation tokens, Federation trusts, explain), Settings → **SSO** (SSO providers with SLO, SP signing, IdP certificate and SP encryption key rollover, domains, group mappings, auth policy, SCIM tokens), **User pools** in the main navigation (user pools with passkeys, import, the MFA/breach switches and groups), Settings → **Access policies** (rules, machine tokens, revocation), Platform → **Platform roles**, Settings → **Members**, a project's **Access** tab, and the org switcher. Every 403 offers "Why can't I?" through explain. User access keys have REST and CLI surfaces; service-account keys are also in Settings → Roles & access. |
+| Dashboard | Settings → **People & access → Roles** (Roles, Bindings, Groups, Guardrails, Access requests, Access reviews, Service accounts with keys and impersonation tokens, Federation trusts, explain), Settings → **People & access → Single sign-on** (SSO providers with SLO, SP signing, IdP certificate and SP encryption key rollover, domains, group mappings, auth policy, SCIM tokens), **User pools** in the main navigation (user pools with passkeys, import, the MFA/breach switches and groups), Settings → **People & access → Roles policies** (rules, machine tokens, revocation), System → **System admins**, Settings → **People & access**, a project's **Access** tab, and the org switcher. Every 403 offers "Why can't I?" through explain. User access keys have REST and CLI surfaces; service-account keys are also in Settings → People & access → Roles. |
 | REST | `/api/v1/iam/{roles,groups,bindings,explain,who-can,simulate,guardrails,access-requests,access-reviews,usage,keys,keys/rotate}`, `/api/v1/service-accounts` (plus `/keys` and `/token`), `/api/v1/federation-trusts`, `/api/v1/access-keys`, `/api/v1/sso/{providers,domains,presets,resolve,policy,group-mappings,scim}`, `/api/v1/access-policies` (plus `/:id/service-tokens`), `/api/v1/access/service-tokens/touch`, `/api/v1/user-pools` (clients, users, invites, export/import, `oauth/*` including the social callback, discovery and JWKS), `/api/v1/platform/iam/{roles,bindings,guardrails}`, `/api/v1/access/authorize`, `/api/v1/org/switch`, `/api/iam/token` (STS), `/.well-known/jwks.json` and `/.well-known/openid-configuration`. Browser routes outside `/api/v1`: `/sso/logout`, the hosted `/pool/:id/*` pages, and an assigned pool's `auth.<sitesDomain>/<pool>/*` surface served by `yoal-identity`. |
 | CLI | `yoal iam roles\|bindings\|groups\|bind\|unbind\|explain\|who-can\|keys list\|keys rotate`, `yoal sa` (`token`, `keys`), `yoal key`, `yoal federation`, `yoal pool`, `yoal access-policy`, `yoal access request\|approve`, `yoal org switch`, `yoal identity token`, `yoal sts exchange`. |
 | MCP | Secrets (D350): `list_secrets`, `set_secret`, `delete_secret` (project scope, values never returned). Read: `whoami`, `explain_access`, `who_can`, `simulate_access`, `list_roles`, `list_service_accounts`, `list_federation_trusts`. Write: `create_service_account`, `bind_role`, `request_access`, `unbind_role` (confirmed; platform bindings and approval stay off MCP). |
@@ -686,7 +686,7 @@ What is built now:
 
 - **I0/I1** — catalog, principal v2, named system principals, audit actor columns, the lint guard
   (the baseline is now empty), the owner/admin split, roles/groups/bindings, `/api/v1/iam`,
-  Settings → Roles & access, explain/who-can/simulate, and the MCP reads and writes (`explain_access`,
+  Settings → People & access → Roles, explain/who-can/simulate, and the MCP reads and writes (`explain_access`,
   `who_can`, `simulate_access`, `list_roles`, `create_service_account`, `bind_role`,
   `request_access`, `unbind_role`).
 - **I2** — the core modules authorize through `iam.require` with a resource (projects, deployments,

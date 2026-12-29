@@ -181,7 +181,7 @@ export class ShareService {
 		const targets = this.backupTargetNames(row.id);
 		if (targets.length > 0)
 			throw new ConflictError(
-				`Share "${name}" holds the backup target${targets.length === 1 ? '' : 's'} ${targets.map((item) => `"${item}"`).join(', ')}. Delete ${targets.length === 1 ? 'it' : 'them'} in Settings → Backup targets first.`,
+				`Share "${name}" holds the backup target${targets.length === 1 ? '' : 's'} ${targets.map((item) => `"${item}"`).join(', ')}. Delete ${targets.length === 1 ? 'it' : 'them'} in Settings → Backup locations first.`,
 			);
 		this.ctx.db.transaction(() => {
 			this.ctx.db.delete(shareGrants).where(eq(shareGrants.shareId, row.id)).run();
@@ -712,7 +712,7 @@ export function shareGrantCovers(grantPrefix: string, folder: string): boolean {
 	return grant === '' || path === grant || path.startsWith(`${grant}/`);
 }
 
-/** ISO for a stored timestamp; a malformed row must not take Platform → Disks down. */
+/** ISO for a stored timestamp; a malformed row must not take System → Disks & shares down. */
 function isoOrEpoch(value: unknown): string {
 	if (value === null || value === undefined || value === '') return new Date(0).toISOString();
 	const date = new Date(value as string | number | Date);

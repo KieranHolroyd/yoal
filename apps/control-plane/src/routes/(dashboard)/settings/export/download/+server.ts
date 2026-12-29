@@ -4,7 +4,7 @@ import { core } from '#lib/server/core.js';
 import type { RequestHandler } from './$types';
 
 /**
- * Settings → Config export → Download (docs/OPERATIONS.md §13): the same snapshot as
+ * Settings → Export → Download (docs/OPERATIONS.md §13): the same snapshot as
  * `GET /api/v1/export`, served as a file. `?format=yaml|json`, `?project=<slug>` (repeatable).
  */
 export const GET: RequestHandler = async ({ locals, url }) => {

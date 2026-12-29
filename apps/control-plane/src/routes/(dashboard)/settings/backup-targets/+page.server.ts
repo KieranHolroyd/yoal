@@ -3,7 +3,7 @@ import { hasPermission } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
 import type { Actions, PageServerLoad } from './$types';
 
-/** Settings → Backup targets (plan 05). Org targets plus the read-only platform default. */
+/** Settings → Backup locations (plan 05). Org targets plus the read-only platform default. */
 export const load: PageServerLoad = ({ locals }) => {
 	const principal = locals.principal!;
 	if (!hasPermission(principal, 'database:read'))

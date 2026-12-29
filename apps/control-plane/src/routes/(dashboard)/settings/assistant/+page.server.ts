@@ -27,7 +27,7 @@ import {
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Platform → Assistant is owner-only, like the other platform settings. The API key is write-only:
+ * System → Assistant is owner-only, like the other platform settings. The API key is write-only:
  * it is never sent back to the browser, and a blank field keeps the saved one. Saving validates by
  * listing the provider's models first, so a typo fails here instead of at the first chat turn.
  */

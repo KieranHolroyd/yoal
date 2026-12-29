@@ -79,7 +79,7 @@
 <div class="space-y-6">
 	<div>
 		<PageHeader
-			eyebrow="Observe"
+			eyebrow="Monitoring"
 			title="Activity"
 			description="Everything Yoal is doing or did for you: deploys, backups, updates, mass actions and workflows. Follow a job to hear when it ends. Finished jobs are kept for {data.historyDays} days."
 			target="activity.header"

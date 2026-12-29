@@ -287,7 +287,7 @@ export function registerIamTools({ tool, principal, era }: McpToolContext): void
 			title: 'Bind a role',
 			description:
 				'Grant a role to a user, group or service account at a scope, optionally expiring and with a reason. ' +
-				'Refuses platform bindings: those are a platform-admin grant written from Platform → Platform roles. ' +
+				'Refuses platform bindings: those are a platform-admin grant written from System → System admins. ' +
 				'Use explain_access first when the caller needs to see the decision a binding would produce.',
 			inputSchema: z.object({
 				principalType: z.enum(['user', 'group', 'serviceAccount']).describe('What is being bound'),
@@ -360,7 +360,7 @@ export function registerIamTools({ tool, principal, era }: McpToolContext): void
 			title: 'Unbind a role',
 			description:
 				'Remove a binding by id. The access it grants (and every permission it contributes) stops immediately. ' +
-				'Platform bindings are refused: a platform admin removes those from Platform → Platform roles. Requires confirmation.',
+				'Platform bindings are refused: a platform admin removes those from System → System admins. Requires confirmation.',
 			inputSchema: z.object({
 				bindingId: z.string().min(1).describe('Binding id (bind_…) from who_can or the binding list'),
 			}),
@@ -380,8 +380,8 @@ export function registerIamTools({ tool, principal, era }: McpToolContext): void
 					isError: true,
 					...text(
 						`Removing binding ${bindingId} needs your confirmation, which this MCP client can't show. ` +
-							`Ask the user to remove it in the Yoal dashboard (Settings → Roles & access → Bindings).`,
-					),
+							`Ask the user to remove it in the Yoal dashboard (Settings → People & access → Roles → Bindings).`
+					)
 				};
 			const key = `confirm_unbind_role:${bindingId}`;
 			const schema = z.object({ confirm: z.boolean() });

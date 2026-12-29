@@ -26,7 +26,7 @@ import { haBlockers } from './ha-preflight.ts';
 import { buildSystemPrincipal } from './iam/system.ts';
 
 /**
- * Cluster configuration (Platform → Clustering). One settings row, cached and re-read on save.
+ * Cluster configuration (System → Server networking). One settings row, cached and re-read on save.
  * Platform-wide: platform admins read it (`view`), and only a platform admin's own dashboard
  * session changes it (`update`; API keys and OAuth tokens never carry platform scope, D107).
  * `get()` is the unchecked internal read the scheduler, nodes and replicas use.
@@ -78,7 +78,7 @@ export class ClusterConfigService {
 	}
 
 	/**
-	 * HA mode (D519) as Platform → Clustering shows it: the effective value, the stored choice, and
+	 * HA mode (D519) as System → Server networking shows it: the effective value, the stored choice, and
 	 * what is holding it on. Read fresh (not from the cache) because a database can be armed
 	 * without a cluster configuration save.
 	 */
@@ -320,7 +320,7 @@ export class ClusterConfigService {
 		const holds = this.#holds(merged.data);
 		if (sentHa.enabled === false && holds.length > 0 && !options.turningOff)
 			throw new ValidationError(
-				`HA mode cannot be turned off here while high availability is in use (${holds.map((hold) => hold.title).join('; ')}). Turn it off with the HA mode switch on Platform → Clustering, which turns each of these off.`,
+				`HA mode cannot be turned off here while high availability is in use (${holds.map((hold) => hold.title).join('; ')}). Turn it off with the HA mode switch on System → Server networking, which turns each of these off.`,
 			);
 		merged.data.ha.enabled = nextChosen === true || holds.length > 0;
 		if (merged.data.endpoints.portMin >= merged.data.endpoints.portMax)

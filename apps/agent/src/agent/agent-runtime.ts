@@ -198,7 +198,7 @@ export class AgentRuntime {
 	/** Disk benchmarks (docs/STORAGE.md §5.1). */
 	readonly volumeProfiles: VolumeProfileRunner;
 	readonly pools: PoolRunner;
-	/** The dashboard's agent.env settings (Platform → Environment → Values → Nodes). */
+	/** The dashboard's agent.env settings (System → Environment → Values → Nodes). */
 	readonly nodeEnv: NodeEnvRunner;
 	readonly linkTests: LinkTestRunner;
 	readonly runLease: RunLeaseClock;

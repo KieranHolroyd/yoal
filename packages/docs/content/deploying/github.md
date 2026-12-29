@@ -27,7 +27,7 @@ Each feature applies to every repository the installation can see. Repositories 
 
 A platform admin does this once per Yoal install.
 
-1. Open **Settings → GitHub** and choose **Create GitHub App**.
+1. Open **Settings → GitHub & Git** and choose **Create GitHub App**.
 2. Enter a name. It must be unique across GitHub, and it is shown on commit statuses and deployments. To own the App with a GitHub organisation instead of your personal account, enter the organisation's name. You must be an owner of that organisation.
 3. Tick **Installable by any GitHub account** if organisations in this Yoal use different GitHub accounts. Leave it unticked to keep the App installable only by its owner.
 4. Choose **Continue to GitHub** and confirm on GitHub.
@@ -62,7 +62,7 @@ In the App's settings on GitHub, set:
 
 An organisation owner or admin installs the App for their Yoal organisation.
 
-1. Open **Settings → GitHub** and choose **Install on GitHub**.
+1. Open **Settings → GitHub & Git** and choose **Install on GitHub**.
 2. Pick the GitHub account or organisation, then choose **All repositories** or the repositories Yoal may use.
 3. GitHub asks you to authorise the App and sends you back to Yoal.
 
@@ -100,8 +100,8 @@ Connect a repository as usual in **Projects → my-site → Builds**. When the A
 
 You don't have to add repositories the App covers. Push a commit that contains a workflow in `.yoal/workflows`, and the repository appears under **Pipelines** and its workflows run. Yoal adds it on behalf of the person who connected the installation. Pull requests never add a repository, so a fork can't register one.
 
-- To stop a repository from running, disable it in its settings. If you delete it instead, Yoal remembers that and does not add it back. **Settings → GitHub → Pipelines** lists these repositories, with **Allow again** for each one.
-- Owners and admins can turn this off in **Settings → GitHub → Pipelines → Set up pipelines automatically**.
+- To stop a repository from running, disable it in its settings. If you delete it instead, Yoal remembers that and does not add it back. **Settings → GitHub & Git → Pipelines** lists these repositories, with **Allow again** for each one.
+- Owners and admins can turn this off in **Settings → GitHub & Git → Pipelines → Set up pipelines automatically**.
 
 You can still add a repository by hand under **Pipelines → Add repository** and pick it from the list. You can leave the webhook secret empty. If the App is installed on the repository's owner but doesn't include that repository, its setup steps link to the installation on GitHub, where you can add it.
 
@@ -123,7 +123,7 @@ In **New → GitHub Actions runner**, set **Authenticate with** to **Yoal's GitH
 
 ## Disconnect or remove
 
-- **Disconnect** an installation from its menu in **Settings → GitHub**. Builds and pipelines for its repositories fall back to hand-made webhooks and node credentials. The App stays installed on GitHub until you uninstall it there.
+- **Disconnect** an installation from its menu in **Settings → GitHub & Git**. Builds and pipelines for its repositories fall back to hand-made webhooks and node credentials. The App stays installed on GitHub until you uninstall it there.
 - **Remove App** forgets the App and every installation, for every organisation. Delete the App on GitHub as well if you no longer need it.
 
 Uninstalling the App on GitHub tells Yoal through the webhook, and the installation disappears from Settings.

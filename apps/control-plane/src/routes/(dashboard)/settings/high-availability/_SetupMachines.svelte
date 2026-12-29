@@ -270,7 +270,7 @@
 					class="text-xs text-muted-foreground underline-offset-4 hover:underline"
 					href={resolve('/(dashboard)/nodes')}
 				>
-					All machine settings are on the Nodes page
+					All machine settings are on the Servers page
 				</a>
 			</div>
 		{:else}
@@ -327,7 +327,7 @@
 		{/if}
 	{:else}
 		<p class="text-xs text-muted-foreground">
-			A platform admin adds machines and changes their roles and zones on the Nodes page.
+			A platform admin adds machines and changes their roles and zones on the Servers page.
 		</p>
 	{/if}
 </div>

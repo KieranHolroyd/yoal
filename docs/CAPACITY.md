@@ -34,7 +34,7 @@ Six ideas carry the plan:
 
 1. **One capacity ledger** (§4, RA1). Everything that holds hardware writes one **claim** row: an app copy, a
    database, a replica, a bucket server, a broker, a Kubernetes machine, a cloud shell, a running build or
-   pipeline job, a platform service, a GPU, a set of cores, or bytes on a disk. Admission, the Fleet page, quotas,
+   pipeline job, a platform service, a GPU, a set of cores, or bytes on a disk. Admission, the Capacity page, quotas,
    rebalance and showback all read that one table. The scattered `reservedByNode` sums go away. This is the
    host-port ledger (D225) applied to memory, CPU, disk and devices.
 2. **Resources are a vector** (§4.2, RA2). Every claim carries memory, CPU millis, disk bytes on a named disk,
@@ -68,7 +68,7 @@ An install that never creates a pool or a grant behaves exactly as it does today
 
 Verified in the tree on 2026-11-25. File references are from `packages/core/src` unless they say otherwise.
 
-Since then, a **read-only Capacity page** (Platform → Nodes → Capacity, `/capacity`, D473) shows
+Since then, a **read-only Capacity page** (System → Servers → Capacity, `/capacity`, D473) shows
 what exists today without the ledger: per node and for the fleet, memory and CPU reserved against
 the budget and disk as reported, the largest holders (`capacity-overview.ts`), and the last 50
 placement refusals with each node's reason. The refusals are held in memory per control plane,
@@ -141,7 +141,7 @@ There is no pool, no ownership of a node by an org or project, no guaranteed cap
 
 ### 1.5 Who can see it
 
-Nodes, the Fleet page, Topology and Platform → Disks are platform-only (`platform:read`, `platform:nodes`).
+The Servers pages (Capacity, Connections, Outage impact) and System → Disks & shares are platform-only (`platform:read`, `platform:nodes`).
 Org members cannot see nodes, with one leak: `KubernetesService.capableNodes()` (`kubernetes.ts:174`) returns node
 ids, names and `dedicatedTo` to anyone with `kubernetes:read` (`GET /api/v1/kubernetes/nodes`). §10.5 fixes it.
 
@@ -772,7 +772,7 @@ missing piece.
 
 - **Accrual.** The maintenance sweep integrates claims over time into `capacity_usage_daily` (org, project, pool,
   kind, day): MiB-hours, core-hours (shared and dedicated apart), GPU-hours, disk GiB-days per tier. Measured use
-  from `workload_usage` sits beside reserved use. CSV from Settings → Usage and `yoal usage --capacity`.
+  from `workload_usage` sits beside reserved use. CSV from Settings → Usage & limits and `yoal usage --capacity`.
 - **Efficiency.** Per project, reserved vs peak (D222's "raise"/"lower" advice) summed: "acme reserves 12 GiB and
   peaks at 4.1 GiB".
 - **Dedicated pools** show the whole pool as the owner's, whatever runs, because no one else may use it.
@@ -793,9 +793,9 @@ missing piece.
 | **A5** | Grants and the new quota fields; admission steps 2–3; grant alerts; grant slices with `MemoryLow`/`CPUWeight`/`IOWeight` on nodes with `capacity-slices` | A shared tenant's memory hog cannot push a guaranteed tenant's database out of page cache (S1 scenario rerun) |
 | **A6** | Dedicated cores: probe, `reserved_cores`, core allocation, `AllowedCPUs` on units and shared slices; Postgres memory tuning (§8.4) | A dedicated-core database's p99 latency holds while a CPU-bound neighbour runs |
 | **A7** | GPUs: inventory with UUIDs, `node_devices`, CDI and DRI hand-over for containers, processes and pipeline jobs, fail-closed on `missing`, GPU quota | An app on the homelab sees exactly its GPU; a second GPU app is refused, not co-scheduled |
-| **A8** | Showback accrual and CSV, efficiency view, optional pool price, IO bandwidth caps, blueprint keys, assistant answers | Settings → Usage shows MiB-hours and GPU-hours per project |
+| **A8** | Showback accrual and CSV, efficiency view, optional pool price, IO bandwidth caps, blueprint keys, assistant answers | Settings → Usage & limits shows MiB-hours and GPU-hours per project |
 
-A1–A2 are worth doing even if nothing after them is: they make every number on the Fleet page true.
+A1–A2 are worth doing even if nothing after them is: they make every number on the Capacity page true.
 
 ---
 

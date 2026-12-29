@@ -10,7 +10,7 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import Panel from '../../_lib/Panel.svelte';
-	import TelemetryHeader from '../telemetry/_TelemetryHeader.svelte';
+	import SettingsHeader from '../_lib/SettingsHeader.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -111,9 +111,7 @@
       - targets: ['${origin.replace(/^https?:\/\//, '')}']`);
 </script>
 
-<svelte:head><title>Metrics export · Telemetry & metrics · Platform · Yoal</title></svelte:head>
-
-<TelemetryHeader tab="export" />
+<SettingsHeader id="metrics" />
 
 <form
 	method="POST"

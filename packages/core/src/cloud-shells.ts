@@ -93,7 +93,7 @@ export function cloudShellEnv(input: {
 		YOAL_URL: origin,
 		YOAL_CONTENT_DOMAIN: input.contentDomain,
 		YOAL_CLOUD_SHELL: '1',
-		YOAL_ACCESS_URL: `${origin}/settings/access`,
+		YOAL_ACCESS_URL: `${origin}/settings/access/requests`,
 		YOAL_SHELL_IDLE_STOP_MINUTES: String(idleMinutes),
 		...(input.startedAt !== null
 			? { YOAL_SHELL_SESSION_ENDS_AT: String(Math.floor((input.startedAt + cloudShellLimits.maxSessionMs) / 1000)) }

@@ -57,7 +57,7 @@ Leave the domain questions blank, or pass `--yes` to skip them. The dashboard is
 | `--public-address <ipv4>` | When the detected address is wrong, for example behind NAT. |
 | `--yes` | No prompts. |
 
-Everything is plain HTTP. Browsers allow passkeys only over HTTPS, so the owner signs in with a password and an authenticator app. When you have a domain, add it and turn on HTTPS in **Platform → Domains & HTTPS**. You do not need to reinstall.
+Everything is plain HTTP. Browsers allow passkeys only over HTTPS, so the owner signs in with a password and an authenticator app. When you have a domain, add it and turn on HTTPS in **System → Web address & HTTPS**. You do not need to reinstall.
 
 ## Terraform: several machines and a load balancer
 

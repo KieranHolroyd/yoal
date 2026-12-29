@@ -10,7 +10,7 @@ A cron schedule calls one target on a timetable: an HTTPS URL, a function in a m
 
 ## Create a schedule
 
-In the dashboard, open **Cron** and choose **New schedule**. Pick a target, write the timetable (the form shows the next five times), and press **Test** to call it once before you save.
+In the dashboard, open **Scheduled jobs** and choose **New schedule**. Pick a target, write the timetable (the form shows the next five times), and press **Test** to call it once before you save.
 
 From the CLI:
 

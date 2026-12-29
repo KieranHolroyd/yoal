@@ -63,7 +63,7 @@
 		},
 		{
 			title: 'Deploy from Git',
-			body: 'Projects → Deploy from Git imports a repository: Yoal detects the framework, connects it and deploys every push. GitLab, Gitea and Forgejo connect in Settings → Git providers.'
+			body: 'Projects → Deploy from Git imports a repository: Yoal detects the framework, connects it and deploys every push. GitLab, Gitea and Forgejo connect in Settings → GitHub & Git → GitLab & others.'
 		},
 		{
 			title: 'Pipelines set themselves up',
@@ -134,8 +134,6 @@
 	}
 </script>
 
-<svelte:head><title>GitHub · Settings · Yoal</title></svelte:head>
-
 <SettingsHeader id="github" />
 
 <div class="space-y-6">
@@ -148,7 +146,9 @@
 	>
 		{#snippet actions()}
 			{#if data.isAdmin && data.app.configured}
-				<Button size="sm" variant="outline" onclick={() => (manualOpen = true)}><KeyRoundIcon />Update credentials</Button>
+				<Button size="sm" variant="outline" onclick={() => (manualOpen = true)}
+					><KeyRoundIcon />Update credentials</Button
+				>
 			{/if}
 		{/snippet}
 
@@ -158,8 +158,11 @@
 				<dd class="flex items-center gap-2 text-sm">
 					<GitHubMark class="size-3.5" />
 					{#if data.app.htmlUrl}
-						<a class="font-medium underline-offset-2 hover:underline" href={data.app.htmlUrl} target="_blank" rel="noreferrer"
-							>{data.app.name ?? data.app.slug}</a
+						<a
+							class="font-medium underline-offset-2 hover:underline"
+							href={data.app.htmlUrl}
+							target="_blank"
+							rel="noreferrer">{data.app.name ?? data.app.slug}</a
 						>
 					{:else}
 						<span class="font-medium">{data.app.name ?? `App ${data.app.appId}`}</span>
@@ -173,7 +176,9 @@
 					{#if data.app.signInFromEnv}
 						Uses <span class="font-mono text-xs">GITHUB_CLIENT_ID</span> from the environment
 					{:else if data.app.signInReady}
-						Through this App <span class="text-muted-foreground">(after the next control-plane restart)</span>
+						Through this App <span class="text-muted-foreground"
+							>(after the next control-plane restart)</span
+						>
 					{:else}
 						<span class="text-muted-foreground">Off: the App has no OAuth client secret</span>
 					{/if}
@@ -181,11 +186,14 @@
 				{#if data.isAdmin}
 					<dt>Webhook URL</dt>
 					<dd class="flex items-center gap-1 font-mono text-xs">
-						<span class="truncate">{data.app.webhookUrl}</span><CopyButton value={data.app.webhookUrl} />
+						<span class="truncate">{data.app.webhookUrl}</span><CopyButton
+							value={data.app.webhookUrl}
+						/>
 					</dd>
 					<dt>Added</dt>
 					<dd class="text-xs text-muted-foreground">
-						{data.app.createdAt ? formatDateTime(data.app.createdAt) : '—'} · {data.app.source === 'manifest'
+						{data.app.createdAt ? formatDateTime(data.app.createdAt) : '—'} · {data.app.source ===
+						'manifest'
 							? 'created from Yoal'
 							: 'credentials pasted'}
 					</dd>
@@ -193,7 +201,9 @@
 			</DetailList>
 			{#if data.isAdmin}
 				<div class="mt-4 flex justify-end">
-					<Button size="sm" variant="ghost" class="text-destructive" onclick={removeApp}><TrashIcon />Remove App</Button>
+					<Button size="sm" variant="ghost" class="text-destructive" onclick={removeApp}
+						><TrashIcon />Remove App</Button
+					>
 				</div>
 			{/if}
 		{:else if data.isAdmin}
@@ -204,14 +214,18 @@
 				description="Yoal registers an App on your GitHub account or organisation with exactly the permissions it uses, and stores its key sealed on the control plane."
 			>
 				<div class="flex flex-wrap justify-center gap-2">
-					<Button size="sm" onclick={() => (createOpen = true)}><GitHubMark class="size-3.5" />Create GitHub App</Button>
-					<Button size="sm" variant="outline" onclick={() => (manualOpen = true)}><KeyRoundIcon />Use an existing App</Button>
+					<Button size="sm" onclick={() => (createOpen = true)}
+						><GitHubMark class="size-3.5" />Create GitHub App</Button
+					>
+					<Button size="sm" variant="outline" onclick={() => (manualOpen = true)}
+						><KeyRoundIcon />Use an existing App</Button
+					>
 				</div>
 			</EmptyState>
 		{:else}
 			<p class="text-sm text-muted-foreground">
-				No GitHub App is connected yet. A platform admin can create one here; until then builds and pipelines use webhooks and
-				tokens you set up by hand.
+				No GitHub App is connected yet. A platform admin can create one here; until then builds and
+				pipelines use webhooks and tokens you set up by hand.
 			</p>
 		{/if}
 	</Panel>
@@ -259,7 +273,9 @@
 							: 'An organisation owner or admin can install the App and connect it here.'}
 					>
 						{#if data.installUrl && data.canLink}
-							<Button size="sm" href={data.installUrl}><GitHubMark class="size-3.5" />Install on GitHub</Button>
+							<Button size="sm" href={data.installUrl}
+								><GitHubMark class="size-3.5" />Install on GitHub</Button
+							>
 						{/if}
 					</EmptyState>
 				</div>
@@ -279,29 +295,41 @@
 								<Table.Cell class="pl-4">
 									<div class="flex items-center gap-3">
 										{#if installation.account.avatarUrl}
-											<img src="{installation.account.avatarUrl}&s=64" alt="" class="size-8 shrink-0 rounded-md" />
+											<img
+												src="{installation.account.avatarUrl}&s=64"
+												alt=""
+												class="size-8 shrink-0 rounded-md"
+											/>
 										{:else}
-											<span class="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted"><GitHubMark /></span>
+											<span
+												class="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted"
+												><GitHubMark /></span
+											>
 										{/if}
 										<div class="min-w-0 space-y-0.5">
 											<p class="flex items-center gap-2 text-sm font-medium">
 												{installation.account.login}
-												{#if installation.suspended}<Badge variant="destructive">suspended</Badge>{/if}
+												{#if installation.suspended}<Badge variant="destructive">suspended</Badge
+													>{/if}
 											</p>
 											<p class="text-xs text-muted-foreground">
-												{installation.account.type === 'Organization' ? 'Organisation' : 'User'} · installation {installation.id}
+												{installation.account.type === 'Organization' ? 'Organisation' : 'User'} · installation
+												{installation.id}
 											</p>
 										</div>
 									</div>
 								</Table.Cell>
 								<Table.Cell class="text-sm">
-									{installation.repositorySelection === 'all' ? 'All repositories' : 'Selected repositories'}
+									{installation.repositorySelection === 'all'
+										? 'All repositories'
+										: 'Selected repositories'}
 									{#if installation.missingPermissions.length > 0}
 										<p class="mt-1 flex items-start gap-1 text-xs text-warning">
 											<CircleAlertIcon class="mt-0.5 size-3 shrink-0" />
 											<span>
-												Not granted: {installation.missingPermissions.map((name) => PERMISSION_LABELS[name] ?? name).join(', ')}.
-												Accept the App’s new permissions on GitHub.
+												Not granted: {installation.missingPermissions
+													.map((name) => PERMISSION_LABELS[name] ?? name)
+													.join(', ')}. Accept the App’s new permissions on GitHub.
 											</span>
 										</p>
 									{/if}
@@ -312,11 +340,17 @@
 								<Table.Cell class="pr-4">
 									<div class="flex justify-end">
 										<RowMenu label="Actions for {installation.account.login}">
-											<DropdownMenu.Item onSelect={() => window.open(installation.settingsUrl, '_blank', 'noreferrer')}>
+											<DropdownMenu.Item
+												onSelect={() =>
+													window.open(installation.settingsUrl, '_blank', 'noreferrer')}
+											>
 												<ExternalLinkIcon />Choose repositories on GitHub
 											</DropdownMenu.Item>
 											{#if data.canLink || data.isAdmin}
-												<DropdownMenu.Item variant="destructive" onSelect={() => unlink(installation)}>
+												<DropdownMenu.Item
+													variant="destructive"
+													onSelect={() => unlink(installation)}
+												>
 													<UnlinkIcon />Disconnect
 												</DropdownMenu.Item>
 											{/if}
@@ -331,8 +365,8 @@
 
 			{#snippet footer()}
 				<span>
-					Linking checks with GitHub that you can see the installation, so nobody can claim another account’s repositories.
-					Tokens are minted per use and never stored.
+					Linking checks with GitHub that you can see the installation, so nobody can claim another
+					account’s repositories. Tokens are minted per use and never stored.
 				</span>
 			{/snippet}
 		</Panel>
@@ -362,12 +396,18 @@
 					onCheckedChange={() => void tick().then(() => autoForm?.requestSubmit())}
 				/>
 				<div class="space-y-0.5">
-					<label for="auto-pipelines" class="text-sm font-medium">Set up pipelines automatically</label>
+					<label for="auto-pipelines" class="text-sm font-medium"
+						>Set up pipelines automatically</label
+					>
 					<p class="text-sm text-muted-foreground">
 						On a push, a repository with workflow files that is not in
-						<a class="underline underline-offset-2" href={resolve('/(dashboard)/pipelines')}>Pipelines</a> yet
-						is added (as whoever linked the installation) and its workflows run. Pull requests never add
-						one, so a fork cannot.{data.canLink ? '' : ' Owners and admins can change this.'}
+						<a class="underline underline-offset-2" href={resolve('/(dashboard)/pipelines')}
+							>Pipelines</a
+						>
+						yet is added (as whoever linked the installation) and its workflows run. Pull requests
+						never add one, so a fork cannot.{data.canLink
+							? ''
+							: ' Owners and admins can change this.'}
 					</p>
 				</div>
 			</form>
@@ -411,13 +451,19 @@
 					<Table.Body>
 						{#each [...data.unclaimed, ...data.elsewhere] as installation (installation.id)}
 							<Table.Row>
-								<Table.Cell class="pl-4 text-sm font-medium">{installation.account.login}</Table.Cell>
+								<Table.Cell class="pl-4 text-sm font-medium"
+									>{installation.account.login}</Table.Cell
+								>
 								<Table.Cell class="text-xs text-muted-foreground">
-									{installation.orgId ? `Linked to ${installation.orgName ?? installation.orgId}` : 'Not linked to any organisation'}
+									{installation.orgId
+										? `Linked to ${installation.orgName ?? installation.orgId}`
+										: 'Not linked to any organisation'}
 								</Table.Cell>
 								<Table.Cell class="pr-4 text-right">
 									{#if !installation.orgId && data.canLink}
-										<Button size="sm" variant="outline" onclick={() => link(installation)}><LinkIcon />Link here</Button>
+										<Button size="sm" variant="outline" onclick={() => link(installation)}
+											><LinkIcon />Link here</Button
+										>
 									{/if}
 								</Table.Cell>
 							</Table.Row>
@@ -428,7 +474,11 @@
 		{/if}
 	{/if}
 
-	<Panel title="What the App does" icon={GitHubMark} description="Everything is per repository the App can see; repositories it cannot see work as before.">
+	<Panel
+		title="What the App does"
+		icon={GitHubMark}
+		description="Everything is per repository the App can see; repositories it cannot see work as before."
+	>
 		<ul class="grid gap-4 sm:grid-cols-2">
 			{#each FEATURES as feature (feature.title)}
 				<li class="space-y-1">
@@ -464,18 +514,30 @@
 			<Field.Field>
 				<Field.Label for="app-name">Name</Field.Label>
 				<Input id="app-name" name="name" value={data.defaultName} maxlength={34} required />
-				<Field.Description>Unique across GitHub; shown on commit statuses and deployments.</Field.Description>
+				<Field.Description
+					>Unique across GitHub; shown on commit statuses and deployments.</Field.Description
+				>
 			</Field.Field>
 			<Field.Field>
 				<Field.Label for="app-owner">GitHub organisation (optional)</Field.Label>
-				<Input id="app-owner" name="owner" placeholder="my-org" spellcheck="false" autocapitalize="off" />
-				<Field.Description>Leave blank to register it on your personal account. You must own the organisation.</Field.Description>
+				<Input
+					id="app-owner"
+					name="owner"
+					placeholder="my-org"
+					spellcheck="false"
+					autocapitalize="off"
+				/>
+				<Field.Description
+					>Leave blank to register it on your personal account. You must own the organisation.</Field.Description
+				>
 			</Field.Field>
 			<Field.Field orientation="horizontal">
 				<Checkbox id="app-public" name="public" />
 				<Field.Content>
 					<Field.Label for="app-public">Installable by any GitHub account</Field.Label>
-					<Field.Description>Needed when organisations in this Yoal use different GitHub accounts.</Field.Description>
+					<Field.Description
+						>Needed when organisations in this Yoal use different GitHub accounts.</Field.Description
+					>
 				</Field.Content>
 			</Field.Field>
 		</Field.Group>
@@ -492,26 +554,54 @@
 	>
 		<Field.Group>
 			<Notice tone="info">
-				Set the App’s webhook URL to <span class="font-mono text-xs break-all">{data.app.webhookUrl}</span>, its callback URL to
-				<span class="font-mono text-xs break-all">{data.app.setupUrl}</span> with “Request user authorization (OAuth) during
-				installation” on, and subscribe to Push and Pull request events.
+				Set the App’s webhook URL to <span class="font-mono text-xs break-all"
+					>{data.app.webhookUrl}</span
+				>, its callback URL to
+				<span class="font-mono text-xs break-all">{data.app.setupUrl}</span> with “Request user authorization
+				(OAuth) during installation” on, and subscribe to Push and Pull request events.
 			</Notice>
 			<Field.Field>
 				<Field.Label for="manual-app-id">App ID</Field.Label>
-				<Input id="manual-app-id" name="appId" type="number" min={1} value={data.app.appId ?? ''} required />
+				<Input
+					id="manual-app-id"
+					name="appId"
+					type="number"
+					min={1}
+					value={data.app.appId ?? ''}
+					required
+				/>
 			</Field.Field>
 			<Field.Field>
 				<Field.Label for="manual-key">Private key</Field.Label>
-				<Textarea id="manual-key" name="privateKey" rows={5} placeholder="-----BEGIN RSA PRIVATE KEY-----" class="font-mono text-xs" required />
+				<Textarea
+					id="manual-key"
+					name="privateKey"
+					rows={5}
+					placeholder="-----BEGIN RSA PRIVATE KEY-----"
+					class="font-mono text-xs"
+					required
+				/>
 			</Field.Field>
 			<Field.Field>
 				<Field.Label for="manual-secret">Webhook secret</Field.Label>
-				<Input id="manual-secret" name="webhookSecret" type="password" minlength={16} required autocomplete="off" />
+				<Input
+					id="manual-secret"
+					name="webhookSecret"
+					type="password"
+					minlength={16}
+					required
+					autocomplete="off"
+				/>
 			</Field.Field>
 			<div class="grid gap-4 sm:grid-cols-2">
 				<Field.Field>
 					<Field.Label for="manual-client-id">Client ID (optional)</Field.Label>
-					<Input id="manual-client-id" name="clientId" value={data.app.clientId ?? ''} autocomplete="off" />
+					<Input
+						id="manual-client-id"
+						name="clientId"
+						value={data.app.clientId ?? ''}
+						autocomplete="off"
+					/>
 				</Field.Field>
 				<Field.Field>
 					<Field.Label for="manual-client-secret">Client secret (optional)</Field.Label>
@@ -525,8 +615,9 @@
 				</Field.Field>
 			</div>
 			<p class="text-xs text-muted-foreground">
-				The client credentials let org owners link installations themselves (GitHub confirms who installed it) and enable
-				“Sign in with GitHub”. Without them only platform admins can link installations.
+				The client credentials let org owners link installations themselves (GitHub confirms who
+				installed it) and enable “Sign in with GitHub”. Without them only platform admins can link
+				installations.
 			</p>
 		</Field.Group>
 	</FormDialog>

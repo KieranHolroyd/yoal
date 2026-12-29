@@ -4,7 +4,7 @@ import { core } from '#lib/server/core.js';
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Settings → Git providers (docs/FORGES.md): the org's GitLab, Gitea and Forgejo connections, the
+ * Settings → GitHub & Git → GitLab & others (docs/FORGES.md): the org's GitLab, Gitea and Forgejo connections, the
  * hooks Yoal created on them, and where the GitHub App stands (it has its own page).
  */
 export const load: PageServerLoad = ({ locals }) => {
@@ -96,7 +96,7 @@ export const actions: Actions = {
 		}
 	},
 
-	/** The same org setting as Settings → GitHub → Pipelines (D172, D177). */
+	/** The same org setting as Settings → GitHub & Git → Pipelines (D172, D177). */
 	autoPipelines: async ({ request, locals }) => {
 		const enabled = (await request.formData()).get('enabled') !== null;
 		try {

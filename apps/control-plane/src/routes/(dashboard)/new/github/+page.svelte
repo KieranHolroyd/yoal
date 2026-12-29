@@ -353,13 +353,16 @@
 		<EmptyState
 			icon={GitHubMark}
 			title="Connect a git provider first"
-			description="A platform admin creates Yoal’s GitHub App once, in Settings → GitHub; owners connect GitLab, Gitea or Forgejo with a token in Settings → Git providers. After that, anyone who can create projects can deploy repositories from here."
+			description="A platform admin creates Yoal’s GitHub App once, in Settings → GitHub & Git; owners connect GitLab, Gitea or Forgejo with a token in Settings → GitHub & Git → GitLab & others. After that, anyone who can create projects can deploy repositories from here."
 		>
 			<Button href={resolve('/(dashboard)/settings/github')}>
-				<GitHubMark />Settings → GitHub
+				<GitHubMark />Settings → GitHub & Git
 			</Button>
-			<Button variant="outline" href={resolve('/(dashboard)/settings/git' as '/(dashboard)/settings/github')}>
-				<ForgeMark kind="gitlab" />Settings → Git providers
+			<Button
+				variant="outline"
+				href={resolve('/(dashboard)/settings/git' as '/(dashboard)/settings/github')}
+			>
+				<ForgeMark kind="gitlab" />Settings → GitHub & Git → GitLab & others
 			</Button>
 		</EmptyState>
 	{:else if !data.connected}
@@ -378,7 +381,7 @@
 				</p>
 			{/if}
 			<Button variant="outline" href={resolve('/(dashboard)/settings/github')}
-				>Settings → GitHub</Button
+				>Settings → GitHub & Git</Button
 			>
 		</EmptyState>
 	{:else if !data.repo}
@@ -477,8 +480,11 @@
 				{#if repos.data?.truncated}Some providers list more repositories than were fetched.
 				{/if}
 				Missing a repository? Grant the GitHub App access to it, check the forge token’s access in
-				<a class="underline underline-offset-2 hover:text-foreground" href={resolve('/(dashboard)/settings/git' as '/(dashboard)/settings/github')}>Settings → Git providers</a>,
-				then refresh.
+				<a
+					class="underline underline-offset-2 hover:text-foreground"
+					href={resolve('/(dashboard)/settings/git' as '/(dashboard)/settings/github')}
+					>Settings → GitHub & Git → GitLab & others</a
+				>, then refresh.
 				{#each repos.data?.errors ?? [] as failure (`${failure.provider}:${failure.connectionId}`)}
 					<span class="block text-destructive">{failure.name}: {failure.error}</span>
 				{/each}

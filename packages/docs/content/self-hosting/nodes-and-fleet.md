@@ -17,21 +17,21 @@ Every node has a mode (`edge` or `worker`) and a set of roles that say what it m
 | `data` | Runs managed databases and storage instances. Every node has it by default. |
 | `build` | Claims git builds. Off by default; see [Builders](#builders). |
 
-Roles are set per node on the **Platform → Nodes** page (**Edit node**). The dashboard shows each role in plain words beside its id: **Serves traffic** (`ingress`), **Control plane** (`control`), **Runs apps** (`compute`), **Holds data** (`data`) and **Builds** (`build`). You cannot remove a role that is still in use: removing `compute` is refused while the node runs app workloads, and removing `data` is refused while it holds databases or storage instances.
+Roles are set per node on the **System → Servers** page (**Edit node**). The dashboard shows each role in plain words beside its id: **Serves traffic** (`ingress`), **Control plane** (`control`), **Runs apps** (`compute`), **Holds data** (`data`) and **Builds** (`build`). You cannot remove a role that is still in use: removing `compute` is refused while the node runs app workloads, and removing `data` is refused while it holds databases or storage instances.
 
 ## Adding a node
 
 Adding a node takes three steps: generate a join token, run one command on the new machine, and wait for the node to appear.
 
 1. Install the signed Yoal release bundle (`yoal-agent` and `yoal-helper`) on the new machine. See [installation](/self-hosting/installation).
-2. In the dashboard, go to **Nodes → Add a machine**. Say what the machine is for, optionally give it a name and a [zone](/self-hosting/clustering#zones), and select **Create join command**. Or run [`yoal nodes enrol`](/cli/platform#nodes-enrol) from a dashboard session.
-3. Run the command on the new machine as root. The node appears on the **Nodes** page after its first heartbeat, usually within seconds.
+2. In the dashboard, go to **Servers → Add a server**. Say what the machine is for, optionally give it a name and a [zone](/self-hosting/clustering#zones), and select **Create join command**. Or run [`yoal nodes enrol`](/cli/platform#nodes-enrol) from a dashboard session.
+3. Run the command on the new machine as root. The node appears on the **Servers** page after its first heartbeat, usually within seconds.
 
 A join token is single-use and expires one hour after you create it. Only a platform admin can create one, from their dashboard session.
 
 A token also says which roles its join may take, and **What is this machine for?** sets them. **Run apps and databases** allows none, so the node joins as `compute` and `data`. **A full member, for high availability** allows `ingress`, `compute`, `data` and `control`. **Choose the roles** lets you tick each one. `--roles` on the join command can ask for the token's roles or fewer; asking for more is refused, and the token stays unused. A name and a zone given in the dialog are written into the command as `--name` and `--zone`. The network (below) is under **Advanced: network** and defaults to the Yoal network. An ingress receives the shared certificate and session secrets, so only allow `ingress` for a machine you trust with them.
 
-A join token works once. Using it a second time is refused with a message that names the node the first join created. This happens even when the first attempt failed after the control plane accepted it. To try again, create a new join token. If that node never sent a heartbeat, remove it on the **Nodes** page first. The node's own credentials don't change, so a copied or leaked token can't take over a node. A join is also refused if another node already holds its WireGuard key, and that message names the node. The token is not used up in that case. To join that machine again, first remove the node on the **Nodes** page.
+A join token works once. Using it a second time is refused with a message that names the node the first join created. This happens even when the first attempt failed after the control plane accepted it. To try again, create a new join token. If that node never sent a heartbeat, remove it on the **Servers** page first. The node's own credentials don't change, so a copied or leaked token can't take over a node. A join is also refused if another node already holds its WireGuard key, and that message names the node. The token is not used up in that case. To join that machine again, first remove the node on the **Servers** page.
 
 On a Yoal network, the join exchanges the token for a node identity and an overlay address before the agent starts converging:
 
@@ -86,7 +86,7 @@ Use this when the edge already reaches the machine over an address you manage, s
 sudo yoal-agent join https://control.example.com --token <token> --name <name> --public-address <tunnel-ip>:<port>
 ```
 
-Redirect the output to `/etc/yoal/agent.env` as the install script does. For a NAT'd homelab machine, the dashboard's WireGuard worker guide (**Nodes → Add a machine → Advanced: network → Existing private network**) walks through the tunnel and gives you the right `--public-address`.
+Redirect the output to `/etc/yoal/agent.env` as the install script does. For a NAT'd homelab machine, the dashboard's WireGuard worker guide (**Servers → Add a server → Advanced: network → Existing private network**) walks through the tunnel and gives you the right `--public-address`.
 
 ### yoal-agent join
 
@@ -163,7 +163,7 @@ Each node has a memory budget for its workloads, applied to the systemd slice `y
 | Slice CPU weight | 200 | 1 to 10,000 | **Edit node → Advanced** |
 | CPU budget | none | millicores | **Edit node → Advanced** |
 
-The budget cannot be lowered below the memory that workloads on the node already reserve. The **Nodes** page shows reserved and free memory for each node.
+The budget cannot be lowered below the memory that workloads on the node already reserve. The **Servers** page shows reserved and free memory for each node.
 
 Placement admits a workload only where there is room for its memory, its disk and its CPU budget:
 
@@ -171,7 +171,7 @@ Placement admits a workload only where there is room for its memory, its disk an
 - **A specific node** is refused if the node is offline, or if it has no room. The error names the shortfall rather than saying "no capacity".
 - **`edge`** places the workload on the edge, with the same checks.
 
-A placement can also carry hard constraints such as a zone, roles or labels. Nodes can be labelled on the **Nodes** page, and the agent reports hardware labels such as `yoal.io/arch`, `yoal.io/gpu` and `yoal.io/memory-gb`. Labels beginning with `yoal.io/` are reserved for those derived facts.
+A placement can also carry hard constraints such as a zone, roles or labels. Nodes can be labelled on the **Servers** page, and the agent reports hardware labels such as `yoal.io/arch`, `yoal.io/gpu` and `yoal.io/memory-gb`. Labels beginning with `yoal.io/` are reserved for those derived facts.
 
 ## Node tasks
 
@@ -212,11 +212,11 @@ Each disk is **fast** or **bulk**:
 | Fast | Databases, queues and app volumes | SSD and NVMe drives |
 | Bulk | Object storage, builds and other large data | Spinning disks, network shares, and anything it cannot identify |
 
-Setup ends with a **Storage** step that shows the same page as **Platform → Disks**, and you can change it at any time. If you skip it with **Use the system disk for now**, everything stays on each node's system disk, as before.
+Setup ends with a **Storage** step that shows the same page as **System → Disks & shares**, and you can change it at any time. If you skip it with **Use the system disk for now**, everything stays on each node's system disk, as before.
 
 ### Add a disk
 
-1. Go to **Platform → Disks**. Under **Disks**, each node lists its system disk, the disks already added, and an **Add a disk** list of filesystems Yoal can use.
+1. Go to **System → Disks & shares**. Under **Disks**, each node lists its system disk, the disks already added, and an **Add a disk** list of filesystems Yoal can use.
 2. Select **Use this disk** on one. Give it a name and check the tier. Both are filled in for you.
 3. A filesystem that is already mounted is added at once. An unmounted ext4, ext3, ext2, xfs, btrfs or f2fs filesystem is mounted by the node at `/mnt/yoal-disks/<name>` and shows **Mounting…** until the node reports it. The node mounts it again after a reboot. A node with an older agent lists such a filesystem under **Not usable** until you update it, or until you mount it yourself under `/mnt`.
 
@@ -251,11 +251,11 @@ To see how fast a disk really is, select **Benchmark** on it. Yoal measures sequ
 
 ## Disk pools
 
-With **Disk pools** turned on in **Platform → Environment → Switches**, **Platform → Disks** can join disks into a **disk pool**. A pool is one filesystem at `/mnt/yoal-pools/<name>`. It shows up as a disk you can store services on. Nothing is formatted: every file stays whole, as a plain file, on one of the pool's disks, so a disk taken out still reads on its own. Hot files move to fast disks.
+With **Disk pools** turned on in **System → Environment → Switches**, **System → Disks & shares** can join disks into a **disk pool**. A pool is one filesystem at `/mnt/yoal-pools/<name>`. It shows up as a disk you can store services on. Nothing is formatted: every file stays whole, as a plain file, on one of the pool's disks, so a disk taken out still reads on its own. Hot files move to fast disks.
 
 - **One node, or several.** A pool has a **primary** node, the one that writes. It may also have **replicas** on other nodes, each keeping a full copy on its own disks. A sync replica must share a [private network](#private-networking) with the primary; there, every `fsync` waits for it. An async replica works across the internet: its lag is what a lost primary would lose, and the pool's card shows it.
 - **A witness.** Two storage nodes need a third vote to fail over safely. That can be a Yoal node, or a small machine outside Yoal such as a Raspberry Pi: add an **external witness** with its IP address, then run the **Install script** from its card as root on that machine. The card shows when the primary last heard from it.
-- **Failover.** If the primary is lost, a replica takes over the pool. With automatic failover on (Platform → High availability), what is stored on the pool moves to that node by itself: databases, object storage, queues, app volumes and the apps that use them. Otherwise the card shows **Move apps to <node>**. Nothing is copied, because the replica already has the files.
+- **Failover.** If the primary is lost, a replica takes over the pool. With automatic failover on (System → High availability), what is stored on the pool moves to that node by itself: databases, object storage, queues, app volumes and the apps that use them. Otherwise the card shows **Move apps to <node>**. Nothing is copied, because the replica already has the files.
 - **Removing a disk.** Untick it in **Edit**. The pool first moves the disk's files to the node's other disks. The card shows what is left, and the disk leaves the pool once it is empty.
 - **Speed tests.** **Test pool speed** measures through the pool's mount. **Test network** measures between two members over the pool's own addresses.
 
@@ -266,14 +266,14 @@ The same is in the CLI as [`yoal disk-pool`](/cli/platform#disk-pool).
 A NAS or file server can give a node more storage. Yoal mounts an NFS export or SMB share on the nodes you choose. A read-write share then becomes a **bulk** disk on that node, marked *network*, and databases, storage instances and app volumes can be stored on it like any other disk. A read-only share is mounted for reading only and does not become a disk.
 
 1. Install the mount tools on each node that will mount the share: `nfs-common` (Debian and Ubuntu) or `nfs-utils` for NFS, and `cifs-utils` for SMB.
-2. Go to **Platform → Network shares → Add network share**. Enter the server and the export path. For SMB, enter the share name with a leading slash, such as `/media`, and a username and password. Leave **Mount read-only** off if Yoal should keep data on the share.
+2. Go to **System → Disks & shares → Network shares → Add network share**. Enter the server and the export path. For SMB, enter the share name with a leading slash, such as `/media`, and a username and password. Leave **Mount read-only** off if Yoal should keep data on the share.
 3. Select **Mount on node** and pick the node. The **Disk name** defaults to the share's name.
 
-The node mounts the share at `/mnt/yoal-shares/<share name>`. About a minute later the disk appears under that node in **Platform → Disks**. To keep a share mounted without storing services on it, select **Stop using as disk** on the mount. **Use as disk** turns it back into a disk.
+The node mounts the share at `/mnt/yoal-shares/<share name>`. About a minute later the disk appears under that node in **System → Disks & shares**. To keep a share mounted without storing services on it, select **Stop using as disk** on the mount. **Use as disk** turns it back into a disk.
 
 - **Credentials.** SMB passwords are encrypted. The node fetches them only to mount and they are never shown again. To change them, select **Credentials**. A mount that failed retries straight away with the new ones.
 - **Failures.** A mount that fails shows the error on the mount, for example missing mount tools, a refused login, or a server the node cannot reach. Yoal retries after 5 s, 15 s and 45 s, then every 5 minutes. After a reboot the agent mounts the share again. Apps and databases on the share do not start until it is mounted, so they never write to the node's own disk instead.
-- **Unmount.** Select **Unmount** on the mount. Yoal removes the disk first, and refuses while anything is still stored on it. It never forces an unmount and never deletes files on the share. A share's disk cannot be removed from **Platform → Disks**; unmount the share instead.
+- **Unmount.** Select **Unmount** on the mount. Yoal removes the disk first, and refuses while anything is still stored on it. It never forces an unmount and never deletes files on the share. A share's disk cannot be removed from **System → Disks & shares**; unmount the share instead.
 - **Changes.** You cannot change a share's server, export or read-only setting, or delete it, while it is mounted on any node.
 
 > [!WARNING]
@@ -281,7 +281,7 @@ The node mounts the share at `/mnt/yoal-shares/<share name>`. About a minute lat
 
 ## Draining and removing nodes
 
-Every action on a node is in the **Actions** menu on the **Nodes** page. Each one needs a platform admin.
+Every action on a node is in the **Actions** menu on the **Servers** page. Each one needs a platform admin.
 
 - **Drain node** stops new placements on the node and moves what can move to other nodes: copies of multi-copy apps, single-copy HTTP apps (with no downtime) and workers. Static sites, databases, and apps pinned by their data stay and keep serving; a pinned app is reported as blocked. On a one-node install there is nowhere to move anything, so a drain only stops new placements. Draining is an operator decision: the agent's heartbeats do not clear it. **Resume placements** undoes it; nothing moves back on its own.
 - **Edit node** changes the name, the zone (and the region, once regions are on) and the roles. The address the edge proxies to, the LAN endpoint and private network, labels, the CPU budget, the slice budget and the storage paths are under **Advanced** in the same dialog, which is closed until you open it.
@@ -293,21 +293,21 @@ Every action on a node is in the **Actions** menu on the **Nodes** page. Each on
 
 Any node can be a Builder, which gives it the `build` role. Its `yoal-builder.service` claims one git build at a time and sits idle when the role is off. The build scratch directory is set separately from the data directory, and the two must not contain one another. Builds run in a sandboxed transient unit.
 
-## Topology
+## Outage impact
 
-The **Platform → Nodes** page has three tabs: **Machines** (the nodes themselves), **Capacity & links** and **Topology**.
+The **System → Servers** page has five tabs: **All servers** (the nodes themselves), **Capacity**, **Usage history**, **Connections** and **Outage impact**.
 
-**Topology** shows the fleet as a platform-level view. It is for platform admins only, because it names every node, zone and workload.
+**Outage impact** (at `/topology`) shows the fleet as a platform-level view. It is for platform admins only, because it names every node, zone and workload.
 
 - **Zones** group nodes that share power, uplink and provider fate. Set a node's zone under **Edit node**. Nodes default to the `default` zone.
 - **Nodes** lists each node's status, mode, roles, labels, hardware, disks, and its addresses on the public and overlay networks.
 - **If it is lost** counts what an outage of that node would take down (its blast radius): apps, databases, storage instances and disks. The counts come from current placement, so they change when workloads move.
 
-Topology is read-only. To change roles, zones or labels, use **Edit node** on the **Machines** tab.
+Outage impact is read-only. To change roles, zones or labels, use **Edit node** on the **All servers** tab.
 
 ## Fleet: capacity, rebalancing and links
 
-**Platform → Nodes → Capacity & links** (at `/fleet`) shows how the nodes are used and how well they are connected. It is for platform admins.
+**System → Servers → Capacity** (at `/capacity`) shows how full the nodes are and what could move. **System → Servers → Connections** (at `/fleet`) shows how well they reach each other. Both are for platform admins.
 
 ### Capacity and rebalancing
 
@@ -326,7 +326,7 @@ Two strategies decide where new work goes and what a rebalance aims for:
 
 An HTTP app with nothing attached moves without downtime. An app whose data lives on its node is not moved by a rebalance; `yoal fleet status --pinned` lists those and why. To move one with its volumes, see [scaling](/compute/scaling#move-an-app-to-another-node).
 
-**Platform → Clustering** has the rest under `scheduling`: `autoRebalance` moves one copy at a time on its own when the fleet drifts, and `memoryOvercommitPercent` lets a node admit more reservations than its budget.
+**System → Server networking** has the rest under `scheduling`: `autoRebalance` moves one copy at a time on its own when the fleet drifts, and `memoryOvercommitPercent` lets a node admit more reservations than its budget.
 
 > [!WARNING]
 > Memory overcommit above 100 is a bet that apps do not all reach their limit at once. The limit on the host itself does not change, so if they do, the kernel kills something.
@@ -348,7 +348,7 @@ Nodes that share a private network (a provider VPC, a vSwitch, a home LAN) can u
 
 ### Links
 
-The map on **Capacity & links** draws every pair of nodes. A thick line is a private network, a thin line a public endpoint, and a dashed line a pair that talks through a hub. Each link shows its latency, sampled about twice a minute, and selecting one shows the last hour.
+The map on **Connections** draws every pair of nodes. A thick line is a private network, a thin line a public endpoint, and a dashed line a pair that talks through a hub. Each link shows its latency, sampled about twice a minute, and selecting one shows the last hour.
 
 **Test every link** measures throughput as well: for a few seconds in each direction one node pushes data to the other. A test loads the link while it runs, and each node takes part in one test at a time.
 

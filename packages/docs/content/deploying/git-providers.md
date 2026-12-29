@@ -28,7 +28,7 @@ An organisation owner or admin does this.
    - **GitLab**: a group access token (role *Maintainer*, scope `api`) is best, because it can create deploy tokens and webhooks for every project in the group. A personal access token with `api` also works.
    - **Gitea or Forgejo**: an access token with `write:repository` and `read:user`. Add `write:organization` if you want to watch an organisation.
 2. Optionally, create a second, read-only token for clones: `read_repository` on GitLab, `read:repository` on Gitea or Forgejo. Build nodes may receive this token, so use a bot account that can read only the repositories Yoal builds.
-3. In Yoal, open **Settings → Git providers** and choose **Connect**. Pick the forge, enter the instance URL (gitlab.com and Codeberg are filled in for you), and paste the token or tokens.
+3. In Yoal, open **Settings → GitHub & Git → GitLab & others** and choose **Connect**. Pick the forge, enter the instance URL (gitlab.com and Codeberg are filled in for you), and paste the token or tokens.
 
 As soon as you connect, Yoal creates webhooks for the repositories your projects and pipelines already use on that forge, so nothing needs re-saving.
 
@@ -40,8 +40,8 @@ An instance on a private network (a homelab address such as `192.168.0.9`, or a 
 
 - **Deploy from Git.** **Projects → Deploy from Git** lists repositories from every connected provider. Pick one, and Yoal reads it, picks a framework preset, creates the project and its git source, makes the webhook, and queues the first build.
 - **Git sources and pipelines.** Choose a repository in the picker, or paste its clone URL. When a connection serves that URL, Yoal creates the webhook as soon as you save, so you don't need a webhook secret.
-- **Pipelines on push.** Watch a group or organisation, and a push that adds `.yoal/workflows` to one of its repositories adds that repository to Pipelines. The **Set up pipelines automatically** switch on **Settings → Git providers** is the same setting as on Settings → GitHub, and it lists removed repositories you can allow again.
-- **Retry or add webhooks.** Each connection on **Settings → Git providers** lists the webhooks Yoal created and any error the forge returned, with a **Retry** button. **Add a repository webhook** re-creates one by hand.
+- **Pipelines on push.** Watch a group or organisation, and a push that adds `.yoal/workflows` to one of its repositories adds that repository to Pipelines. The **Set up pipelines automatically** switch on **Settings → GitHub & Git → GitLab & others** is the same setting as on Settings → GitHub & Git, and it lists removed repositories you can allow again.
+- **Retry or add webhooks.** Each connection on **Settings → GitHub & Git → GitLab & others** lists the webhooks Yoal created and any error the forge returned, with a **Retry** button. **Add a repository webhook** re-creates one by hand.
 
 When Yoal's webhook already delivers a repository, a hand-made webhook for the same repository is accepted and ignored, so one push never starts two builds.
 
@@ -72,7 +72,7 @@ Yoal checks the token's signature against the instance's published keys, then it
 
 ## Sign in
 
-GitLab, Gitea and Forgejo are OpenID Connect providers, so an organisation can require sign-in through any of them under **Settings → SSO**. Presets fill in the issuer for you.
+GitLab, Gitea and Forgejo are OpenID Connect providers, so an organisation can require sign-in through any of them under **Settings → People & access → Single sign-on**. Presets fill in the issuer for you.
 
 A platform-wide **Continue with GitLab** button appears on the sign-in page when the control plane has `GITLAB_CLIENT_ID` and `GITLAB_CLIENT_SECRET`. For a self-managed instance, also set `GITLAB_ISSUER`. The application's redirect URI is `https://<your control plane>/api/auth/callback/gitlab`, with the `read_user` scope.
 

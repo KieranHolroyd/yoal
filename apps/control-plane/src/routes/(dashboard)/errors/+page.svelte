@@ -50,7 +50,7 @@
 
 <div class="space-y-6">
 	{#if !data.service}
-		<PageHeader title="Errors" eyebrow="Observe" />
+		<PageHeader title="Errors" eyebrow="Monitoring" />
 		<EmptyState
 			icon={CircleAlertIcon}
 			title="No access to errors"

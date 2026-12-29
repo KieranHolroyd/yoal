@@ -259,8 +259,6 @@
 	}
 </script>
 
-<svelte:head><title>Assistant · Platform · Yoal</title></svelte:head>
-
 <SettingsHeader id="assistant" />
 
 <div class="space-y-6">

@@ -624,7 +624,7 @@ export function deliverabilityChecks(input: DeliverabilityInput): Deliverability
 
 	const ptrNote = 'Set reverse DNS where the address is hosted (the server provider\'s panel), not at the domain\'s DNS host. One PTR serves every domain on this platform.';
 	if (!input.ptr.ip)
-		checks.push({ key: 'ptr', label: 'Reverse DNS (PTR)', state: 'warn', summary: 'The mail node has no public IPv4 recorded yet, so reverse DNS cannot be checked.', found: [], fix: null, fixNote: 'A platform admin sets the mail node in Platform → Email.' });
+		checks.push({ key: 'ptr', label: 'Reverse DNS (PTR)', state: 'warn', summary: 'The mail node has no public IPv4 recorded yet, so reverse DNS cannot be checked.', found: [], fix: null, fixNote: 'A platform admin sets the mail node in Email → Mail server.' });
 	else if (input.ptr.names.map(dnsName).includes(dnsName(input.ptr.expected)))
 		checks.push({ key: 'ptr', label: 'Reverse DNS (PTR)', state: 'pass', summary: `${input.ptr.ip} points back at ${input.ptr.expected}.`, found: input.ptr.names, fix: null, fixNote: null });
 	else

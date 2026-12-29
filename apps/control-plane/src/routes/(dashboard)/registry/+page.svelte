@@ -162,13 +162,13 @@ steps:
 	}
 </script>
 
-<svelte:head><title>Registry · Yoal</title></svelte:head>
+<svelte:head><title>Container images · Yoal</title></svelte:head>
 
 <div class="space-y-6">
 	<PageHeader
 		target="page.registry"
-		eyebrow="Delivery"
-		title="Registry"
+		eyebrow="Apps"
+		title="Container images"
 		description="Container images pushed to this install's own registry. Workflows push with their job login, deploys pin the digest, and a push can deploy a project."
 	>
 		{#snippet meta()}
@@ -187,7 +187,12 @@ steps:
 			{/if}
 		{/snippet}
 		{#if !data.denied && data.canAdminister}
-			<Button variant="outline" href={resolve('/(dashboard)/settings/registry')}>
+			<Button
+				variant="outline"
+				href={resolve(
+					'/(dashboard)/settings/platform-registry' as '/(dashboard)/settings/registry'
+				)}
+			>
 				<SettingsIcon />Registry settings
 			</Button>
 		{/if}
@@ -204,12 +209,14 @@ steps:
 			icon={PackageIcon}
 			title="The registry is off"
 			description={data.canAdminister
-				? 'Turn it on in Settings and choose the node that stores images; prefer one with a large disk, or use an S3 bucket.'
-				: 'A platform admin can turn it on in Settings → Registry logins. Until then, containers pull public images or use registry credentials.'}
+				? 'Turn it on and choose the node that stores images; prefer one with a large disk, or use an S3 bucket.'
+				: 'A platform admin can turn it on in System → Image registry. Until then, containers pull public images, or private ones with a login from Settings → Registry logins.'}
 		>
 			{#if data.canAdminister}
-				<Button href={resolve('/(dashboard)/settings/registry')}
-					><SettingsIcon />Set up the registry</Button
+				<Button
+					href={resolve(
+						'/(dashboard)/settings/platform-registry' as '/(dashboard)/settings/registry'
+					)}><SettingsIcon />Set up the registry</Button
 				>
 			{/if}
 		</EmptyState>

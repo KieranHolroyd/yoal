@@ -255,7 +255,7 @@ export const auth = betterAuth({
 	rateLimit: {
 		customRules: { ...AUTH_RATE_LIMIT_RULES },
 	},
-	// SSO providers are managed only by Settings → SSO (sso_providers → syncSsoProviders). The
+	// SSO providers are managed only by Settings → People & access → Single sign-on (sso_providers → syncSsoProviders). The
 	// plugin's own register/update/delete and domain-verification endpoints are closed, so a
 	// signed-in user cannot register an IdP of their own or edit the synced rows.
 	disabledPaths: [
@@ -502,7 +502,7 @@ export const auth = betterAuth({
 		// JIT membership, so organisation provisioning and the plugin's domain verification are off.
 		// `syncSsoProviders()` copies each enabled row into the plugin's `ssoProvider` table at boot
 		// and after every settings change. The callback is the plugin default,
-		// `/api/auth/sso/callback/:providerId`, which Settings → SSO shows for the IdP registration.
+		// `/api/auth/sso/callback/:providerId`, which Settings → People & access → Single sign-on shows for the IdP registration.
 		// `providersLimit: 0` plus `disabledPaths` above means only this sync writes providers.
 		ssoPlugin({
 			organizationProvisioning: { disabled: true },

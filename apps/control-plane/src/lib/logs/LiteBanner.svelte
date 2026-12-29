@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * Lite mode (docs/LOGS.md §0, §15.1): without ClickHouse the Explorer still searches the SQLite
-	 * hot tail. Say what that means once, calmly, with the way to Platform → Telemetry & metrics. Embedded
+	 * hot tail. Say what that means once, calmly, with the way to System → Charts & metrics. Embedded
 	 * explorers can dismiss it (remembered per browser).
 	 */
 	import { browser } from '$app/env';
@@ -43,7 +43,7 @@
 		</p>
 		{#if canInstall}
 			<Button href={resolve('/(dashboard)/settings/telemetry')} variant="outline" size="xs"
-				>Platform → Telemetry &amp; metrics</Button
+				>System → Charts &amp; metrics</Button
 			>
 		{/if}
 		{#if dismissible}

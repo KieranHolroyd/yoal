@@ -162,10 +162,6 @@
 	}
 </script>
 
-<svelte:head>
-	<title>Profile & sign-in · Settings · Yoal</title>
-</svelte:head>
-
 <SettingsHeader id="account" />
 
 <div class="space-y-5">

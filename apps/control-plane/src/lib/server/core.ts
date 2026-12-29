@@ -86,12 +86,12 @@ const emailTransport = platformMail;
 const notifiers: Notifier[] = [];
 if (alertEmail) notifiers.push(new EmailNotifier(emailTransport, alertEmail));
 if (webhookUrl) notifiers.push(webhookNotifierFor(webhookUrl, { secret: webhookSecret }));
-// Discord, Slack, Telegram, ntfy (Platform → Notification channels).
+// Discord, Slack, Telegram, ntfy (System → Notification channels).
 notifiers.push(...chatNotifiersFromEnv(process.env));
 if (twilio && alertSms.length)
 	notifiers.push(new SmsNotifier(new TwilioSmsTransport(twilio), alertSms));
 
-// Web Push to the installed dashboard app (Platform → Notification channels, D108).
+// Web Push to the installed dashboard app (System → Notification channels, D108).
 if (pushNotifier) notifiers.push(pushNotifier);
 
 /** The single service layer shared by the dashboard, REST API, MCP server and CLI (DESIGN §3.2). */

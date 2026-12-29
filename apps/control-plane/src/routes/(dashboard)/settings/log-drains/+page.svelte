@@ -131,8 +131,6 @@
 	}
 </script>
 
-<svelte:head><title>Log drains · Settings · Yoal</title></svelte:head>
-
 <SettingsHeader id="log-drains" />
 
 <div class="space-y-6">

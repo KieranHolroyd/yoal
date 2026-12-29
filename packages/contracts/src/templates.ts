@@ -281,7 +281,7 @@ export const githubRunnerTemplate: AppTemplate = {
 				{
 					value: 'installation',
 					label: 'Yoal’s GitHub App',
-					description: 'The App connected in Settings → GitHub, installed on this owner. Nothing to paste.',
+					description: 'The App connected in Settings → GitHub & Git, installed on this owner. Nothing to paste.',
 				},
 			],
 		},

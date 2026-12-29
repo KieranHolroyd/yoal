@@ -18,7 +18,7 @@ import { configState, queueConfig, requireOwnerPage } from '../_platform.server.
 import type { Actions, PageServerLoad } from './$types';
 
 /**
- * Platform → Domains & HTTPS (D105): the dashboard host, the content domain and HTTPS. The values come
+ * System → Web address & HTTPS (D105): the dashboard host, the content domain and HTTPS. The values come
  * from this process's environment (yoal.env as of the last restart); a change goes to the root
  * helper, which rewrites yoal.env and the edge agent's agent.env, restarts both and reverts if the
  * new address does not answer.

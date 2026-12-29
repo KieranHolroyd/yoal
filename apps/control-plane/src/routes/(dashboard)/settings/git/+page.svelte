@@ -57,7 +57,9 @@
 	/** Follows the server after each save; the switch writes it first. */
 	let autoEnabled = $derived(data.pipelineSetup.enabled);
 	/** Ignore-list entries for forges are `host/full name`; GitHub's are `owner/name` (owners never contain a dot). */
-	const forgeIgnored = $derived(data.pipelineSetup.ignored.filter((name) => /[.:]/.test(name.split('/')[0] ?? '')));
+	const forgeIgnored = $derived(
+		data.pipelineSetup.ignored.filter((name) => /[.:]/.test(name.split('/')[0] ?? ''))
+	);
 
 	/** Switching kind swaps the hosted preset in, unless the person typed their own instance. */
 	function chooseKind(next: ForgeKind) {
@@ -109,20 +111,26 @@
 		});
 	}
 
-	const namespaceWord = (connection: ForgeConnectionView) => (connection.kind === 'gitlab' ? 'group' : 'organisation');
+	const namespaceWord = (connection: ForgeConnectionView) =>
+		connection.kind === 'gitlab' ? 'group' : 'organisation';
 </script>
-
-<svelte:head><title>Git providers · Settings · Yoal</title></svelte:head>
 
 <SettingsHeader id="git" />
 
 <div class="space-y-6">
-	<Panel title="GitHub" icon={GitHubMark} description="GitHub connects through Yoal’s GitHub App, which has its own page.">
+	<Panel
+		title="GitHub"
+		icon={GitHubMark}
+		description="GitHub connects through Yoal’s GitHub App, which has its own page."
+	>
 		<div class="flex flex-wrap items-center justify-between gap-3">
 			<p class="flex items-center gap-2 text-sm">
 				{#if data.github.configured && data.github.installations > 0}
 					<CircleCheckIcon class="size-4 text-success" />
-					{data.github.name ?? 'The GitHub App'} · {data.github.installations} installation{data.github.installations === 1 ? '' : 's'} linked here
+					{data.github.name ?? 'The GitHub App'} · {data.github.installations} installation{data
+						.github.installations === 1
+						? ''
+						: 's'} linked here
 				{:else if data.github.configured}
 					<CircleAlertIcon class="size-4 text-muted-foreground" />
 					The App is registered but not installed for this organisation.
@@ -131,7 +139,9 @@
 					No GitHub App yet. A platform admin can create one.
 				{/if}
 			</p>
-			<Button size="sm" variant="outline" href={resolve('/(dashboard)/settings/github')}>Open GitHub settings</Button>
+			<Button size="sm" variant="outline" href={resolve('/(dashboard)/settings/github')}
+				>Open GitHub settings</Button
+			>
 		</div>
 	</Panel>
 
@@ -162,22 +172,41 @@
 			</EmptyState>
 		{:else}
 			<p class="text-sm text-muted-foreground">
-				Use a connected repository’s clone URL in a project’s git source or in Pipelines, or import it from
-				<a class="underline underline-offset-2" href={resolve('/(dashboard)/new/github')}>Deploy from Git</a>.
+				Use a connected repository’s clone URL in a project’s git source or in Pipelines, or import
+				it from
+				<a class="underline underline-offset-2" href={resolve('/(dashboard)/new/github')}
+					>Deploy from Git</a
+				>.
 			</p>
 		{/if}
 	</Panel>
 
 	{#each data.connections as connection (connection.id)}
-		<Panel title={connection.name} icon={GitMergeIcon} description="{FORGE_LABELS[connection.kind]} · {connection.baseUrl}" flush>
+		<Panel
+			title={connection.name}
+			icon={GitMergeIcon}
+			description="{FORGE_LABELS[connection.kind]} · {connection.baseUrl}"
+			flush
+		>
 			{#snippet actions()}
 				{#if data.canManage}
-					<Button size="sm" variant="outline" onclick={() => openHook(connection, 'namespace')}><WebhookIcon />Watch a {namespaceWord(connection)}</Button>
+					<Button size="sm" variant="outline" onclick={() => openHook(connection, 'namespace')}
+						><WebhookIcon />Watch a {namespaceWord(connection)}</Button
+					>
 					<RowMenu label="Actions for {connection.name}">
-						<DropdownMenu.Item onSelect={() => openHook(connection, 'repository')}><WebhookIcon />Add a repository webhook</DropdownMenu.Item>
-						<DropdownMenu.Item onSelect={() => openEdit(connection)}><KeyRoundIcon />Rename or replace tokens</DropdownMenu.Item>
-						<DropdownMenu.Item onSelect={() => window.open(connection.baseUrl, '_blank', 'noreferrer')}><ExternalLinkIcon />Open {FORGE_LABELS[connection.kind]}</DropdownMenu.Item>
-						<DropdownMenu.Item variant="destructive" onSelect={() => remove(connection)}><TrashIcon />Remove</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={() => openHook(connection, 'repository')}
+							><WebhookIcon />Add a repository webhook</DropdownMenu.Item
+						>
+						<DropdownMenu.Item onSelect={() => openEdit(connection)}
+							><KeyRoundIcon />Rename or replace tokens</DropdownMenu.Item
+						>
+						<DropdownMenu.Item
+							onSelect={() => window.open(connection.baseUrl, '_blank', 'noreferrer')}
+							><ExternalLinkIcon />Open {FORGE_LABELS[connection.kind]}</DropdownMenu.Item
+						>
+						<DropdownMenu.Item variant="destructive" onSelect={() => remove(connection)}
+							><TrashIcon />Remove</DropdownMenu.Item
+						>
 					</RowMenu>
 				{/if}
 			{/snippet}
@@ -192,16 +221,22 @@
 					<dt>Clones</dt>
 					<dd class="text-sm">
 						{#if connection.kind === 'gitlab'}
-							Per-repository deploy tokens{connection.hasCloneToken ? `, else the clone token of ${connection.cloneLogin ?? 'its account'}` : ' when the token has Maintainer; otherwise the build node’s own credentials'}
+							Per-repository deploy tokens{connection.hasCloneToken
+								? `, else the clone token of ${connection.cloneLogin ?? 'its account'}`
+								: ' when the token has Maintainer; otherwise the build node’s own credentials'}
 						{:else if connection.hasCloneToken}
 							Clone token of {connection.cloneLogin ?? 'its account'}
 						{:else}
-							<span class="text-muted-foreground">The build node’s own credentials (no clone token)</span>
+							<span class="text-muted-foreground"
+								>The build node’s own credentials (no clone token)</span
+							>
 						{/if}
 					</dd>
 					<dt>Webhook URL</dt>
 					<dd class="flex items-center gap-1 font-mono text-xs">
-						<span class="truncate">{connection.webhookUrl}</span><CopyButton value={connection.webhookUrl} />
+						<span class="truncate">{connection.webhookUrl}</span><CopyButton
+							value={connection.webhookUrl}
+						/>
 					</dd>
 					<dt>Connected</dt>
 					<dd class="text-xs text-muted-foreground">{formatDateTime(connection.createdAt)}</dd>
@@ -222,7 +257,11 @@
 							<Table.Row>
 								<Table.Cell class="pl-4">
 									<p class="font-mono text-xs">{hook.path}</p>
-									<p class="text-xs text-muted-foreground">{hook.scope === 'namespace' ? `Every repository in this ${namespaceWord(connection)}` : 'Repository'}</p>
+									<p class="text-xs text-muted-foreground">
+										{hook.scope === 'namespace'
+											? `Every repository in this ${namespaceWord(connection)}`
+											: 'Repository'}
+									</p>
 								</Table.Cell>
 								<Table.Cell class="text-sm">
 									{#if hook.error}
@@ -249,10 +288,17 @@
 													<input type="hidden" name="id" value={connection.id} />
 													<input type="hidden" name="scope" value={hook.scope} />
 													<input type="hidden" name="path" value={hook.path} />
-													<Button size="sm" variant="ghost" type="submit"><RefreshCwIcon />Retry</Button>
+													<Button size="sm" variant="ghost" type="submit"
+														><RefreshCwIcon />Retry</Button
+													>
 												</form>
 											{/if}
-											<Button size="sm" variant="ghost" class="text-destructive" onclick={() => removeHook(connection, hook)}>
+											<Button
+												size="sm"
+												variant="ghost"
+												class="text-destructive"
+												onclick={() => removeHook(connection, hook)}
+											>
 												<TrashIcon /><span class="sr-only">Remove</span>
 											</Button>
 										</div>
@@ -266,8 +312,12 @@
 
 			{#snippet footer()}
 				<span>
-					Yoal adds a repository webhook when a git source or pipeline names the repository. A {namespaceWord(connection)} webhook
-					also lets pushes add repositories with .yoal/workflows to Pipelines{data.pipelineSetup.enabled ? '' : ' (turned off below)'}.
+					Yoal adds a repository webhook when a git source or pipeline names the repository. A {namespaceWord(
+						connection
+					)} webhook also lets pushes add repositories with .yoal/workflows to Pipelines{data
+						.pipelineSetup.enabled
+						? ''
+						: ' (turned off below)'}.
 				</span>
 			{/snippet}
 		</Panel>
@@ -299,12 +349,19 @@
 					onCheckedChange={() => void tick().then(() => autoForm?.requestSubmit())}
 				/>
 				<div class="space-y-0.5">
-					<label for="auto-pipelines" class="text-sm font-medium">Set up pipelines automatically</label>
+					<label for="auto-pipelines" class="text-sm font-medium"
+						>Set up pipelines automatically</label
+					>
 					<p class="text-sm text-muted-foreground">
-						On a push through a group or organisation webhook, a repository with workflow files that is not in
-						<a class="underline underline-offset-2" href={resolve('/(dashboard)/pipelines')}>Pipelines</a> yet is added
-						(as whoever connected the forge) and its workflows run. Merge and pull requests never add one, so a fork
-						cannot. This is the same switch as for the GitHub App.{data.canManage ? '' : ' Owners and admins can change this.'}
+						On a push through a group or organisation webhook, a repository with workflow files that
+						is not in
+						<a class="underline underline-offset-2" href={resolve('/(dashboard)/pipelines')}
+							>Pipelines</a
+						>
+						yet is added (as whoever connected the forge) and its workflows run. Merge and pull
+						requests never add one, so a fork cannot. This is the same switch as for the GitHub App.{data.canManage
+							? ''
+							: ' Owners and admins can change this.'}
 					</p>
 				</div>
 			</form>
@@ -326,7 +383,9 @@
 								>
 									<input type="hidden" name="repository" value={repository} />
 									<span class="font-mono text-xs">{repository}</span>
-									{#if data.canManage}<Button size="xs" variant="ghost" type="submit">Allow again</Button>{/if}
+									{#if data.canManage}<Button size="xs" variant="ghost" type="submit"
+											>Allow again</Button
+										>{/if}
 								</form>
 							</li>
 						{/each}
@@ -336,35 +395,65 @@
 		</Panel>
 	{/if}
 
-	<Panel title="What a connection does" icon={GitMergeIcon} description="The GitHub App’s features, through each forge’s API.">
+	<Panel
+		title="What a connection does"
+		icon={GitMergeIcon}
+		description="The GitHub App’s features, through each forge’s API."
+	>
 		<ul class="grid gap-4 sm:grid-cols-2">
 			<li class="space-y-1">
 				<p class="text-sm font-medium">Webhooks Yoal creates</p>
-				<p class="text-sm text-muted-foreground">No secret to copy: pushes and merge or pull requests arrive signed. Hand-made webhooks for the same repository are ignored.</p>
+				<p class="text-sm text-muted-foreground">
+					No secret to copy: pushes and merge or pull requests arrive signed. Hand-made webhooks for
+					the same repository are ignored.
+				</p>
 			</li>
 			<li class="space-y-1">
 				<p class="text-sm font-medium">Private clones</p>
-				<p class="text-sm text-muted-foreground">GitLab: a read-only deploy token per repository that expires in two days. Gitea and Forgejo: the read-only clone token, sent to that host only.</p>
+				<p class="text-sm text-muted-foreground">
+					GitLab: a read-only deploy token per repository that expires in two days. Gitea and
+					Forgejo: the read-only clone token, sent to that host only.
+				</p>
 			</li>
 			<li class="space-y-1">
 				<p class="text-sm font-medium">Statuses and deployments</p>
-				<p class="text-sm text-muted-foreground">Builds and pipeline runs post commit statuses; promoted GitLab builds appear under Operate → Environments.</p>
+				<p class="text-sm text-muted-foreground">
+					Builds and pipeline runs post commit statuses; promoted GitLab builds appear under Operate
+					→ Environments.
+				</p>
 			</li>
 			<li class="space-y-1">
 				<p class="text-sm font-medium">Fork merge requests stay untrusted</p>
-				<p class="text-sm text-muted-foreground">A merge or pull request from another project runs without secrets, environments or deploys, as on GitHub.</p>
+				<p class="text-sm text-muted-foreground">
+					A merge or pull request from another project runs without secrets, environments or
+					deploys, as on GitHub.
+				</p>
 			</li>
 		</ul>
 	</Panel>
 </div>
 
 {#if data.canManage}
-	<FormDialog bind:open={createOpen} icon={GitMergeIcon} title="Connect a forge" description="Yoal checks the token with the forge before saving it." action="?/create" submitLabel="Connect" size="lg">
+	<FormDialog
+		bind:open={createOpen}
+		icon={GitMergeIcon}
+		title="Connect a forge"
+		description="Yoal checks the token with the forge before saving it."
+		action="?/create"
+		submitLabel="Connect"
+		size="lg"
+	>
 		<Field.Group>
 			<div class="grid gap-4 sm:grid-cols-[10rem_1fr]">
 				<Field.Field>
 					<Field.Label for="forge-kind">Forge</Field.Label>
-					<NativeSelect.Root id="forge-kind" name="kind" value={kind} onchange={(event) => chooseKind((event.currentTarget as HTMLSelectElement).value as ForgeKind)}>
+					<NativeSelect.Root
+						id="forge-kind"
+						name="kind"
+						value={kind}
+						onchange={(event) =>
+							chooseKind((event.currentTarget as HTMLSelectElement).value as ForgeKind)}
+					>
 						<NativeSelect.Option value="gitlab">GitLab</NativeSelect.Option>
 						<NativeSelect.Option value="forgejo">Forgejo</NativeSelect.Option>
 						<NativeSelect.Option value="gitea">Gitea</NativeSelect.Option>
@@ -372,8 +461,18 @@
 				</Field.Field>
 				<Field.Field>
 					<Field.Label for="forge-base">Instance URL</Field.Label>
-					<Input id="forge-base" name="baseUrl" bind:value={baseUrl} placeholder="https://git.example.com" spellcheck="false" autocapitalize="off" required />
-					<Field.Description>{FORGE_PRESETS[kind].label} is filled in; replace it for a self-hosted instance.</Field.Description>
+					<Input
+						id="forge-base"
+						name="baseUrl"
+						bind:value={baseUrl}
+						placeholder="https://git.example.com"
+						spellcheck="false"
+						autocapitalize="off"
+						required
+					/>
+					<Field.Description
+						>{FORGE_PRESETS[kind].label} is filled in; replace it for a self-hosted instance.</Field.Description
+					>
 				</Field.Field>
 			</div>
 			<Field.Field>
@@ -382,10 +481,19 @@
 			</Field.Field>
 			<Field.Field>
 				<Field.Label for="forge-token">API token</Field.Label>
-				<Input id="forge-token" name="token" type="password" autocomplete="off" required minlength={8} />
+				<Input
+					id="forge-token"
+					name="token"
+					type="password"
+					autocomplete="off"
+					required
+					minlength={8}
+				/>
 				<Field.Description>
 					{help.api}
-					<a class="underline underline-offset-2" href={tokenPage} target="_blank" rel="noreferrer">Create one</a>.
+					<a class="underline underline-offset-2" href={tokenPage} target="_blank" rel="noreferrer"
+						>Create one</a
+					>.
 				</Field.Description>
 			</Field.Field>
 			<Field.Field>
@@ -393,12 +501,22 @@
 				<Input id="forge-clone" name="cloneToken" type="password" autocomplete="off" />
 				<Field.Description>{help.clone}</Field.Description>
 			</Field.Field>
-			<Notice tone="info">The API token stays on the control plane, sealed with this organisation’s key. Build nodes only ever receive a deploy or clone token for the one repository they clone.</Notice>
+			<Notice tone="info"
+				>The API token stays on the control plane, sealed with this organisation’s key. Build nodes
+				only ever receive a deploy or clone token for the one repository they clone.</Notice
+			>
 		</Field.Group>
 	</FormDialog>
 
 	{#if editing}
-		<FormDialog bind:open={editOpen} icon={KeyRoundIcon} title="Edit {editing.name}" description="Leave a token blank to keep it. A new token is checked before it is saved." action="?/update" submitLabel="Save">
+		<FormDialog
+			bind:open={editOpen}
+			icon={KeyRoundIcon}
+			title="Edit {editing.name}"
+			description="Leave a token blank to keep it. A new token is checked before it is saved."
+			action="?/update"
+			submitLabel="Save"
+		>
 			<input type="hidden" name="id" value={editing.id} />
 			<Field.Group>
 				<Field.Field>
@@ -407,11 +525,23 @@
 				</Field.Field>
 				<Field.Field>
 					<Field.Label for="edit-token">New API token</Field.Label>
-					<Input id="edit-token" name="token" type="password" autocomplete="off" placeholder="Unchanged" />
+					<Input
+						id="edit-token"
+						name="token"
+						type="password"
+						autocomplete="off"
+						placeholder="Unchanged"
+					/>
 				</Field.Field>
 				<Field.Field>
 					<Field.Label for="edit-clone">New clone token</Field.Label>
-					<Input id="edit-clone" name="cloneToken" type="password" autocomplete="off" placeholder={editing.hasCloneToken ? 'Unchanged' : 'None'} />
+					<Input
+						id="edit-clone"
+						name="cloneToken"
+						type="password"
+						autocomplete="off"
+						placeholder={editing.hasCloneToken ? 'Unchanged' : 'None'}
+					/>
 				</Field.Field>
 				{#if editing.hasCloneToken}
 					<Field.Field orientation="horizontal">
@@ -425,7 +555,9 @@
 		<FormDialog
 			bind:open={hookOpen}
 			icon={WebhookIcon}
-			title={hookScope === 'namespace' ? `Watch a ${namespaceWord(editing)}` : 'Add a repository webhook'}
+			title={hookScope === 'namespace'
+				? `Watch a ${namespaceWord(editing)}`
+				: 'Add a repository webhook'}
 			description={hookScope === 'namespace'
 				? `One webhook on the ${namespaceWord(editing)} delivers every repository in it${editing.kind === 'gitlab' ? ' (GitLab group webhooks need Premium or a self-managed instance with them)' : ''}.`
 				: 'Yoal adds these by itself for repositories it builds; use this to re-create one.'}
@@ -436,14 +568,24 @@
 			<input type="hidden" name="scope" value={hookScope} />
 			<Field.Group>
 				<Field.Field>
-					<Field.Label for="hook-path">{hookScope === 'namespace' ? (editing.kind === 'gitlab' ? 'Group path' : 'Organisation') : 'Repository'}</Field.Label>
+					<Field.Label for="hook-path"
+						>{hookScope === 'namespace'
+							? editing.kind === 'gitlab'
+								? 'Group path'
+								: 'Organisation'
+							: 'Repository'}</Field.Label
+					>
 					<Input
 						id="hook-path"
 						name="path"
 						required
 						spellcheck="false"
 						autocapitalize="off"
-						placeholder={hookScope === 'namespace' ? (editing.kind === 'gitlab' ? 'acme/platform' : 'acme') : 'acme/app or a clone URL'}
+						placeholder={hookScope === 'namespace'
+							? editing.kind === 'gitlab'
+								? 'acme/platform'
+								: 'acme'
+							: 'acme/app or a clone URL'}
 					/>
 				</Field.Field>
 			</Field.Group>

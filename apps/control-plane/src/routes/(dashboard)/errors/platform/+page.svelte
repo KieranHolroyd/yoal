@@ -152,7 +152,7 @@
 <div class="space-y-6">
 	<PageHeader
 		title="Server errors"
-		eyebrow="Errors · Platform"
+		eyebrow="Errors · System"
 		description="Exceptions and 5xx answers from the control plane itself, grouped into issues, with optional forwarding to Sentry."
 	/>
 

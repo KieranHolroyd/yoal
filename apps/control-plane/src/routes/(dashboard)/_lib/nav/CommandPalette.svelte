@@ -274,7 +274,8 @@
 				// A tab is registered by path alone; `resolve()` takes one, but not as this union's type.
 				tabs: item.also?.map((tab) => ({
 					label: tab.label,
-					href: resolve(tab.path as unknown as MainNavHref)
+					href: resolve(tab.path as unknown as MainNavHref),
+					keywords: tab.keywords
 				}))
 			};
 		});
@@ -511,7 +512,7 @@
 		}
 	}
 
-	/** Under the heading "Platform", "Platform · Fleet" says only "Fleet": the heading said the rest. */
+	/** Under the heading "System", "System · Servers" says only "Servers": the heading said the rest. */
 	function contextUnder(context: string, heading: string): string {
 		const prefix = `${heading} · `;
 		return context.startsWith(prefix) ? context.slice(prefix.length) : context;

@@ -14,7 +14,7 @@
 	} from '../../_lib/node-roles.js';
 
 	/**
-	 * Add a machine: say what it is for, optionally name it and give it a zone, and get a one-time
+	 * Add a server: say what it is for, optionally name it and give it a zone, and get a one-time
 	 * join command. The network mode (almost always Yoal's own) is under Advanced.
 	 */
 	let {
@@ -33,7 +33,7 @@
 <FormDialog
 	bind:open
 	icon={ServerIcon}
-	title="Add a machine"
+	title="Add a server"
 	description="Any Linux server that can reach this dashboard. You get one command to run on it."
 	action="?/createToken"
 	submitLabel="Create join command"

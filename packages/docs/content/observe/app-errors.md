@@ -10,7 +10,7 @@ organisations, teams, replays, performance traces, crons or alert rules to confi
 
 ## Set up
 
-Open **Observe → Errors**. The sidebar switches to the Errors sections: **Issues**, **Targets** and
+Open **Monitoring → Errors**. The sidebar switches to the Errors sections: **Issues**, **Targets** and
 **Setup**. A fresh organization lands on **Setup**, a three-step guide:
 
 1. **Choose where errors go.** Link every Yoal project at once (recommended), link one project, or

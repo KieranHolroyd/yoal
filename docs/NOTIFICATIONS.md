@@ -5,7 +5,7 @@ Decisions D307–D314. Built 2026-12-13.
 Before this, Yoal told people things in a dozen unrelated ways: toasts that vanished after four
 seconds, four stacked banners above every page (What's new, storage setup, shared-domain mode, an
 org suspended), an "Update available" badge in the header and a dot on Settings, a 1-second poller
-and a hand-rolled state machine on Settings → Updates, a progress card under every platform
+and a hand-rolled state machine on System → Updates, a progress card under every platform
 settings page, a floating progress card for mass actions, and alert emails as the only record that
 a backup had failed. None of it survived a page change, none of it reached someone who was not
 looking, and "what is Yoal doing right now?" had no answer.
@@ -130,12 +130,12 @@ Pages that show state a job changes refresh on that job's activity events instea
 `inbox.refreshOn(match, refresh)` calls `refresh` (debounced) whenever a matching activity changes,
 and returns an unsubscribe for an `$effect` (D315):
 
-- the nodes page and Platform → Updates' fleet section: `node-update`, `node-drain`, `node-join`
+- the nodes page and System → Updates' fleet section: `node-update`, `node-drain`, `node-join`
   and `node.rollout`;
-- Platform → Disks and Network shares: `disk` and `pool`; Platform → Kubernetes component: `kubernetes`;
+- System → Disks & shares and Network shares: `disk` and `pool`; System → Kubernetes add-on: `kubernetes`;
 - the HA page's drill panels: `drill`; its machine setup: `node-join`;
 - the pipelines list and a repository's runs: `pipeline`;
-- Platform → Updates' run detail (phase, log): `self-update`. The host mirrors the updater's status
+- System → Updates' run detail (phase, log): `self-update`. The host mirrors the updater's status
   file into the activity every 2 s while it runs; when the control plane restarts mid-update, the
   stream's reconnect snapshot re-sends the activity, which re-reads the detail.
 
@@ -194,7 +194,7 @@ Adding a topic needs no migration; an unknown stored topic is shown with the `sy
 
 Channels are `inApp`, `push` (Web Push to the person's registered devices) and `email` (the
 platform mail transport, D238). Each topic has channel defaults; a person overrides them per topic
-at Settings → Notification preferences (`/settings/notification-preferences`). Required topics keep `inApp` on whatever is sent. Quiet hours hold
+at Settings → Notifications (`/settings/notification-preferences`). Required topics keep `inApp` on whatever is sent. Quiet hours hold
 push and email (they still land in the bell); critical severity always goes through. "Desktop
 notifications" shows a system notification from an open dashboard tab when it is in the
 background. Channels the install cannot deliver (no VAPID keys, no mail route, no email on the
@@ -282,7 +282,7 @@ cannot call core directly. The host mirrors them:
 - A run started outside the dashboard (the CLI, an automatic update) gets its own activity.
 - When the activity finishes, `update.finished` goes to holders of `platform:updates` (except the
   actor, who gets their follower notification), and the update notices are recomputed.
-- Platform → Updates follows the activity for the run's lifecycle (start, end, "never started")
+- System → Updates follows the activity for the run's lifecycle (start, end, "never started")
   and reads `/settings/updates/status` only for the detail it draws (phase, method, log), every
   2 s while a run is in flight. The stream survives the control plane restarting (EventSource
   reconnects), and the page says it is reconnecting meanwhile.
@@ -310,7 +310,7 @@ the page's data once it ends; the person who asked is notified even if they left
 
 ## 7. Retention
 
-- Finished activities: `operationHistoryDays` (Platform → Retention & defaults); stale running
+- Finished activities: `operationHistoryDays` (System → Retention & defaults); stale running
   activities fail after 6 hours.
 - Notifications and their receipts: 30 days.
 - Notice dismissals: until the notice's version changes.

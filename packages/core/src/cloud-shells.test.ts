@@ -18,7 +18,7 @@ describe('cloudShellEnv (D236, D467)', () => {
 			YOAL_URL: 'https://control.example.com',
 			YOAL_CONTENT_DOMAIN: 'example.app',
 			YOAL_CLOUD_SHELL: '1',
-			YOAL_ACCESS_URL: 'https://control.example.com/settings/access',
+			YOAL_ACCESS_URL: 'https://control.example.com/settings/access/requests',
 			YOAL_SHELL_IDLE_STOP_MINUTES: '45',
 			YOAL_SHELL_SESSION_ENDS_AT: String(Math.floor((startedAt + cloudShellLimits.maxSessionMs) / 1000)),
 			YOAL_TOKEN: 'yoal_key',
@@ -35,7 +35,7 @@ describe('cloudShellEnv (D236, D467)', () => {
 		});
 		expect(env.YOAL_TOKEN).toBeUndefined();
 		expect(env.YOAL_SHELL_SESSION_ENDS_AT).toBeUndefined();
-		expect(env.YOAL_ACCESS_URL).toBe('https://control.example.com/settings/access');
+		expect(env.YOAL_ACCESS_URL).toBe('https://control.example.com/settings/access/requests');
 		expect(env.YOAL_SHELL_IDLE_STOP_MINUTES).toBe(String(cloudShellLimits.idleMs / 60_000));
 	});
 });

@@ -26,7 +26,7 @@ const policyFields = {
 	logRetentionDays: int(1, 90),
 	/** Soft-deleted deployments, revoked share links and expired redemptions are purged after this. */
 	deletedHistoryDays: int(1, 365),
-	/** Finished maintenance operations (Settings → Maintenance) are kept this long. */
+	/** Finished maintenance operations (Settings → Clean-up) are kept this long. */
 	operationHistoryDays: int(1, 365),
 	/** Registry tags older than this are prunable (the newest `keepTags` per repository always stay). */
 	registryRetentionDays: int(1, 3650),

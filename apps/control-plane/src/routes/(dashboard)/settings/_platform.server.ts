@@ -19,7 +19,7 @@ import {
 	type PlatformConfigBody
 } from '#lib/server/platform-config-queue.js';
 
-/** Shared by Platform → Platform backups and Platform → Notification channels. */
+/** Shared by System → System backups and System → Notification channels. */
 
 export function requireOwnerPage(locals: App.Locals): Principal {
 	if (!canConfigure(locals.principal)) error(403, OWNER_ONLY_MESSAGE);

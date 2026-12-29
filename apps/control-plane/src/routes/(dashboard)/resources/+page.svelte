@@ -294,13 +294,13 @@
 </script>
 
 <svelte:head>
-	<title>Resources · Yoal</title>
+	<title>Usage history · Servers · Yoal</title>
 </svelte:head>
 
 <PageHeader
-	eyebrow="Platform"
-	title="Resources"
-	description="CPU, memory, load and disk on every machine, now and over time. Each heartbeat adds a point: minute detail for two days, hourly for ninety."
+	eyebrow="System"
+	title="Usage history"
+	description="CPU, memory, load and disk on every server, now and over time. Each heartbeat adds a point: minute detail for two days, hourly for ninety."
 	bordered={false}
 >
 	{#if view && view.live.fleet.online > 0}

@@ -150,7 +150,7 @@ export class ScimTokenService {
 		return row;
 	}
 
-	/** Tokens for Settings → SSO. Hashes and raw values never appear in the view. */
+	/** Tokens for Settings → People & access → Single sign-on. Hashes and raw values never appear in the view. */
 	list(principal: Principal): ScimTokenView[] {
 		this.#requireRead(principal);
 		try {
@@ -161,7 +161,7 @@ export class ScimTokenService {
 				.all(principal.orgId)
 				.map(view);
 		} catch (error) {
-			// A build whose migration has not been embedded yet still renders Settings → SSO.
+			// A build whose migration has not been embedded yet still renders Settings → People & access → Single sign-on.
 			if (String(error).includes('no such table')) return [];
 			throw error;
 		}

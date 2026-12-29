@@ -1,6 +1,6 @@
 /**
  * Platform domains (D105): the dashboard host and the content domain sites are served under, and
- * whether they use HTTPS. One set of rules for the installer, the dashboard (Platform → Domains & HTTPS)
+ * whether they use HTTPS. One set of rules for the installer, the dashboard (System → Web address & HTTPS)
  * and the root helper that applies a change, so all three agree on what is valid and on exactly
  * which env keys a change writes.
  *

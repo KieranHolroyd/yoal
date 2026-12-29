@@ -271,7 +271,7 @@ export class MaintenanceService {
 			const key = `node_offline:${node.nodeId}`;
 			alertsFired.push(key);
 			// A drill pages like the real thing (the alert path is part of what it tests), but says so.
-			const drill = this.ctx.nodeDrills?.isRunningOn(node.nodeId) ? ' This is a disaster drill (Platform → High availability); it comes back by itself.' : '';
+			const drill = this.ctx.nodeDrills?.isRunningOn(node.nodeId) ? ' This is a disaster drill (System → High availability); it comes back by itself.' : '';
 			await this.notify({
 				key,
 				title: 'Node offline',

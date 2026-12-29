@@ -137,8 +137,6 @@
 	}
 </script>
 
-<svelte:head><title>Backup targets · Settings · Yoal</title></svelte:head>
-
 <SettingsHeader id="backup-targets" />
 
 <div class="space-y-6">
@@ -426,8 +424,8 @@
 					</ToggleGroup.Root>
 					{#if data.shares.length === 0}
 						<Field.Description>
-							To back up to a NAS or a storage box, add it as a read-write share in Platform →
-							Network shares first.
+							To back up to a NAS or a storage box, add it as a read-write share in System → Disks &
+							shares → Network shares first.
 						</Field.Description>
 					{/if}
 				</Field.Field>

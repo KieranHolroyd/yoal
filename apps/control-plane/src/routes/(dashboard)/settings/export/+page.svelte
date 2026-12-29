@@ -32,8 +32,6 @@
 	] as const;
 </script>
 
-<svelte:head><title>Config export · Settings · Yoal</title></svelte:head>
-
 <SettingsHeader id="export" />
 
 <div class="space-y-6">

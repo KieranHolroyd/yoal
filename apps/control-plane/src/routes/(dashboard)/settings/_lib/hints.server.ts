@@ -3,7 +3,7 @@ import { core } from '#lib/server/core.js';
 import { backupHealth, configAvailability, currentSection } from '#lib/server/platform-config.js';
 import { backupStatus, type BackupStatus } from './backup-status.js';
 
-/** How long a page outside Settings may reuse the last backup check (Platform → Nodes → Capacity & links polls). */
+/** How long a page outside Settings may reuse the last backup check (System → Servers → Connections polls). */
 const BACKUP_REUSE_MS = 15_000;
 let lastBackup: { at: number; status: Promise<BackupStatus | null> } | null = null;
 
@@ -34,10 +34,10 @@ function emailConfigured(): boolean {
 }
 
 /**
- * Small, cheap facts for the Settings and Platform panes: counts beside Members, API keys and
+ * Small, cheap facts for the Settings and System panes: counts beside Members, API keys and
  * Connected apps, and a status dot beside each platform section an owner is expected to set up.
- * One function, because the Platform pane is also open on pages outside the settings layout
- * (Platform → Overview, Nodes and its tabs), and each of those loads returns the same `hints`.
+ * One function, because the System pane is also open on pages outside the settings layout
+ * (System → Overview, Nodes and its tabs), and each of those loads returns the same `hints`.
  *
  * `fresh` re-runs the backup check; the settings layout asks for it so the dot beside Platform
  * backups agrees with the page straight after a change.

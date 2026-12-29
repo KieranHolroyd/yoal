@@ -163,8 +163,6 @@
 	}
 </script>
 
-<svelte:head><title>High availability · Platform · Yoal</title></svelte:head>
-
 <SettingsHeader
 	id="high-availability"
 	description="Split HA into three independent planes: Workloads (always HA), Agent (high-priority runtime), and Control Plane (optional standby)."
@@ -485,7 +483,14 @@
 					</p>
 					<p class="mt-1 text-xs text-muted-foreground">{data.ha.dependencies.registry.detail}</p>
 					{#if data.canEditPolicies && data.ha.dependencies.registry.enabled}
-						<Button variant="ghost" size="sm" class="mt-2 h-7 px-2 text-xs" href={resolve('/(dashboard)/settings/registry')}>
+						<Button
+							variant="ghost"
+							size="sm"
+							class="mt-2 h-7 px-2 text-xs"
+							href={resolve(
+								'/(dashboard)/settings/platform-registry' as '/(dashboard)/settings/registry'
+							)}
+						>
 							Registry storage
 						</Button>
 					{/if}

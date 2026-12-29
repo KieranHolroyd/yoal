@@ -27,7 +27,7 @@ import {
 import { nodeRoleCopy } from '../../../_lib/node-roles.js';
 
 /**
- * The guided setup on Platform → High availability, as pure functions: what the machines still
+ * The guided setup on System → High availability, as pure functions: what the machines still
  * lack, which step is current, whether apply may be pressed, how each check and its fix read, the
  * drill gates and the honest database failover state. The Svelte components only render what these
  * return, so the tests here cover the rules the page enforces.
@@ -116,7 +116,7 @@ export const profileChoices: ReadonlyArray<{ id: HaProfile; label: string; summa
 export const undoFacts: readonly string[] = [
 	'It sets the profile to single and puts back each cluster setting an earlier HA apply recorded changing, at its earlier value. A setting nothing recorded is left as it is.',
 	'It is refused while anything still depends on an HA feature, such as a synchronous or armed database, an enrolled standby or a node in a named region. Each refusal names its own way back.',
-	'Once nothing depends on them, the Turn off step turns off each feature the earlier apply recorded and restarts the control plane. A feature you had on before HA goes off with the rest: turn it back on in Platform → Environment → Switches. With more than one control-plane host, set the same YOAL_FEATURE_…=0 lines in yoal.env on each.',
+	'Once nothing depends on them, the Turn off step turns off each feature the earlier apply recorded and restarts the control plane. A feature you had on before HA goes off with the rest: turn it back on in System → Environment → Switches. With more than one control-plane host, set the same YOAL_FEATURE_…=0 lines in yoal.env on each.',
 	'Steering goes back to the driver it had before, usually direct, in the same change. After a driver that writes at a provider (a floating IP, DNS records, a webhook target), set steering to direct and withdraw what it wrote by hand first: the way back is refused until then.'
 ];
 
@@ -186,7 +186,7 @@ export const areaLabel: Readonly<Record<HaCheckArea, string>> = {
 export const fixKindLabel: Readonly<Record<HaCheckFix['kind'], string>> = {
 	command: 'Run',
 	setting: 'Change the setting',
-	env: 'Set in Platform → Environment (the control plane restarts)',
+	env: 'Set in System → Environment (the control plane restarts)',
 	manual: 'Do by hand'
 };
 
@@ -501,7 +501,7 @@ export const steeringChoices: readonly SteeringChoice[] = [
 		title: 'DNS failover',
 		summary:
 			'Yoal keeps one DNS record per healthy machine and removes a machine’s record when it stops answering. Nothing extra to run; slower than a balancer.',
-		youDo: 'Yoal needs a Cloudflare API token for your DNS zone (Platform → Domains & HTTPS).',
+		youDo: 'Yoal needs a Cloudflare API token for your DNS zone (System → Web address & HTTPS).',
 		common: true
 	},
 	{

@@ -70,8 +70,6 @@
 	};
 </script>
 
-<svelte:head><title>Clustering · Platform · Yoal</title></svelte:head>
-
 <SettingsHeader
 	id="clustering"
 	description="How machines network with each other and follow new releases. Most installs change nothing here: the high availability setup writes the settings it needs."
@@ -247,7 +245,7 @@
 					<Field.Label for="updates-auto" class="font-normal">Update nodes automatically</Field.Label>
 					<Field.Description>
 						After the control plane updates itself, update every node with these settings. One
-						rollout per control-plane version; a paused one waits for you on the Nodes page.
+						rollout per control-plane version; a paused one waits for you on the Servers page.
 					</Field.Description>
 				</Field.Content>
 			</Field.Field>

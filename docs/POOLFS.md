@@ -430,7 +430,7 @@ over the addresses the pool replicates on.
 
 ## 7. P4: Yoal integration (D268)
 
-Built 2026-11-28, behind the opt-in **`DISK_POOLS`** flag (Platform → Environment → Switches, Storage; off by
+Built 2026-11-28, behind the opt-in **`DISK_POOLS`** flag (System → Environment → Switches, Storage; off by
 default). With the flag off nothing about pools reaches a node, the Pool card is hidden and every
 pool write is refused; a pool that already runs is left alone, because apps may keep data on it.
 
@@ -496,13 +496,13 @@ row follows the member that holds the lease (§7.6).
 
 ### 7.4 Dashboard and speed test (D264)
 
-Platform → Disks shows a **Disk pools** card while the flag is on: each pool's state, members
+System → Disks & shares shows a **Disk pools** card while the flag is on: each pool's state, members
 with role, mode, network and address, disks with fill, the daemon's report (role, epoch, replica
 lag, last heard, errors), mover counters, **Test pool speed** (sequential, random-read and flush
 through the pool's own mount on the primary) and **Test network** between two members over the
 pool's own addresses (the listener runs `yoal-pool bench serve --for 90` on the bench port 19939,
 the other side measures once it reports listening). The same is in the API under
-`/platform/storage/pools` (docs/API.md). The Fleet page keeps the D216 link tests for any node pair.
+`/platform/storage/pools` (docs/API.md). The Connections page (`/fleet`) keeps the D216 link tests for any node pair.
 
 Alerts (failover controller tick): a member's daemon failed (critical on the primary), a
 clustered pool with no primary, a sync replica demoted to async, a replica more than 100,000

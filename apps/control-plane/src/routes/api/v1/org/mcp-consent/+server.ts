@@ -34,7 +34,7 @@ export const POST: RequestHandler = (event) =>
 				{
 					error: 'forbidden',
 					message:
-						'This organisation does not allow new MCP client connections. Ask an admin to change Settings → Single sign-on → Token policy.'
+						'This organisation does not allow new MCP client connections. Ask an admin to change Settings → People & access → Single sign-on → Token policy.'
 				},
 				403
 			);

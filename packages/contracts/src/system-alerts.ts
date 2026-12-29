@@ -180,7 +180,7 @@ export const systemAlertCatalog: SystemAlertInfo[] = [
 	{
 		kind: 'link',
 		label: 'Link between nodes down',
-		description: 'Two nodes on the managed overlay have not reached each other for several minutes, or reach each other again (Platform → Nodes → Capacity & links).',
+		description: 'Two nodes on the managed overlay have not reached each other for several minutes, or reach each other again (System → Servers → Connections).',
 		severity: 'warning',
 		thresholds: [],
 	},
@@ -271,7 +271,7 @@ export interface SystemAlertView extends SystemAlertInfo {
 	recentCount: number;
 }
 
-/** Every notifier Yoal can configure (Platform → Notification channels), by its `Notifier.name`. */
+/** Every notifier Yoal can configure (System → Notification channels), by its `Notifier.name`. */
 export const knownAlertChannels = [
 	{ name: 'email', label: 'Email', description: 'Through the platform’s SMTP settings to the alert address.' },
 	{ name: 'webhook', label: 'Webhook', description: 'A JSON POST to any URL (Home Assistant, a custom receiver).' },

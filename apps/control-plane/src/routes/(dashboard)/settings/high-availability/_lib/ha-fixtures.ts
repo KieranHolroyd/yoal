@@ -107,7 +107,7 @@ export function failingChecks(profile: HaProfile): HaCheck[] {
 				evidence: ['Registry blobs are on edge-a’s disk.'],
 				fix: {
 					kind: 'setting',
-					value: 'Settings → Registry logins → Storage: platform object store'
+					value: 'System → Image registry → Storage: platform object store'
 				}
 			};
 		if (check.id === 'mail')
@@ -117,7 +117,7 @@ export function failingChecks(profile: HaProfile): HaCheck[] {
 				evidence: ['The mail node edge-c is offline.'],
 				fix: {
 					kind: 'setting',
-					value: 'Platform → High availability → Mail: move it to an online node'
+					value: 'System → High availability → Mail: move it to an online node'
 				}
 			};
 		return check;

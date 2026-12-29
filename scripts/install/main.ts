@@ -653,7 +653,7 @@ async function promptOptions(): Promise<void> {
 	if (!interactive) return;
 	step('Configuration');
 	const address = serverAddress();
-	log(color.dim('Domains are optional: leave them blank to start on the IP address and add them later in Platform → Domains & HTTPS.'));
+	log(color.dim('Domains are optional: leave them blank to start on the IP address and add them later in System → Web address & HTTPS.'));
 	options.platformHost = await ask(
 		`Dashboard domain ${color.dim(`(blank: http://${address ?? '<server-ip>'})`)}`,
 		options.platformHost,
@@ -671,7 +671,7 @@ async function promptOptions(): Promise<void> {
 			color.dim(
 				'Traffic charts and custom dashboards need the optional ClickHouse telemetry store: a ~240 MB\n' +
 					'download and ~300–800 MB of RAM. Skip it to keep the install light; you can add it any time\n' +
-					'from Platform → Telemetry & metrics.',
+					'from System → Charts & metrics.',
 			),
 		);
 		options.clickhouse = await askYesNo('Install the ClickHouse telemetry store now?', false);
@@ -837,7 +837,7 @@ function serverAddress(): string | null {
 /**
  * Fill in what was left blank (D105): no dashboard domain → the server's IP; no content domain →
  * `<ip>.sslip.io`. HTTPS only with an ACME email and real domains for both; everything else is
- * plain HTTP until Platform → Domains & HTTPS changes it.
+ * plain HTTP until System → Web address & HTTPS changes it.
  */
 function resolveDomains(): void {
 	options.platformHost = options.platformHost.trim().toLowerCase();
@@ -873,7 +873,7 @@ function resolveDomains(): void {
 		log(color.yellow('warning: ignoring the ACME email: HTTPS needs real domains for the dashboard and sites (not an IP or sslip.io)'));
 		options.acmeEmail = '';
 	} else if (realDomains && !options.tls) {
-		log(color.yellow('warning: no ACME email, so this install serves plain HTTP. Add HTTPS later in Platform → Domains & HTTPS.'));
+		log(color.yellow('warning: no ACME email, so this install serves plain HTTP. Add HTTPS later in System → Web address & HTTPS.'));
 	}
 }
 
@@ -1840,7 +1840,7 @@ function writeUnits(release: string, firstInstall: boolean): void {
 	}
 	for (const [name, body] of Object.entries(triggerUnits())) writeFileSync(join(SYSTEMD_DIR, name), body);
 	unitsRunner.exec(['systemctl', 'daemon-reload']);
-	// Platform → Platform backups / Notification channels in the dashboard (docs/OPS.md §4.3).
+	// System → System backups / Notification channels in the dashboard (docs/OPS.md §4.3).
 	ensurePlatformConfigUnits({
 		systemdDir: SYSTEMD_DIR,
 		optDir: OPT_DIR,
@@ -2058,8 +2058,8 @@ async function installClickHouse(): Promise<void> {
 		log(
 			color.dim(
 				installed
-					? 'telemetry store: left as is (--no-clickhouse); remove it from Platform → Telemetry & metrics'
-					: 'telemetry store: skipped (optional). Install it later from Platform → Telemetry & metrics, or re-run with --upgrade --clickhouse',
+					? 'telemetry store: left as is (--no-clickhouse); remove it from System → Charts & metrics'
+					: 'telemetry store: skipped (optional). Install it later from System → Charts & metrics, or re-run with --upgrade --clickhouse',
 			),
 		);
 		return;

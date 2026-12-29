@@ -13,7 +13,7 @@ const refuse = (status: number, code: HaApplyFlagsRefusal, message: string) => j
 /**
  * `POST { profile?, planes?, answers }` (D301): turn on (or off) the `YOAL_FEATURE_*` lines an
  * `ha init` plan still needs, as the dashboard's HA Turn on step does: the same planner
- * (`planHaFeatureChange`) and the same queued Platform → Environment → Switches `configure` request, so the root
+ * (`planHaFeatureChange`) and the same queued System → Environment → Switches `configure` request, so the root
  * helper writes `yoal.env`, restarts the control plane and reverts when it does not come back.
  * 202 with `HaApplyFlagsView`; the caller waits for `/readyz` and re-plans to see the new flags.
  *

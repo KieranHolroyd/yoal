@@ -148,7 +148,7 @@ taken from the connection that serves the URL, else from the clone URL's origin.
 
 ## 6. Surfaces
 
-- **Settings → Git providers** (`/settings/git`): the GitHub App's state with a link to its page,
+- **Settings → GitHub & Git → GitLab & others** (`/settings/git`): the GitHub App's state with a link to its page,
   then the org's connections: add (kind, base URL with gitlab.com / codeberg.org presets, token,
   optional clone token), the account each token belongs to, the hooks Yoal created (with errors and
   retry), "Receive events for a whole group / organisation", update tokens, remove (deletes the hooks
@@ -190,7 +190,7 @@ time, then matches `project_path` and `refs/heads/<ref>` or `refs/tags/<ref>` (f
 `provider IN ('github')` check and adds `issuer`.
 
 **Sign-in.** GitLab, Gitea and Forgejo are OpenID Connect providers, so an org can use any of them
-through Settings → Single sign-on; the preset list has GitLab, Forgejo and Gitea (GitLab's issuer has
+through Settings → People & access → Single sign-on; the preset list has GitLab, Forgejo and Gitea (GitLab's issuer has
 no trailing slash, Gitea/Forgejo's `ROOT_URL` has one). A platform-wide "Continue with GitLab"
 button reads `GITLAB_CLIENT_ID`, `GITLAB_CLIENT_SECRET` and optional `GITLAB_ISSUER` (self-managed)
 at boot, like `GITHUB_CLIENT_ID`; `gitlab` is a sign-in method an org's auth policy can allow or

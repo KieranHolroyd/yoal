@@ -214,7 +214,7 @@ export function provisionSsoUser(input: {
 		});
 	} catch (error) {
 		// Never turn a successful authentication into a 500: the session exists, and an operator can
-		// add the membership from Settings → Members. The failure is still audited.
+		// add the membership from Settings → People & access. The failure is still audited.
 		console.error('[sso] JIT provisioning failed:', error);
 		try {
 			core.ctx.audit.record({

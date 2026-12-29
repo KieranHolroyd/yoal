@@ -45,12 +45,12 @@ export class GithubImportService {
 			throw ref.connectionId
 				? new CoreError(
 						'forge_repository_missing',
-						`${this.ctx.git.label(orgId, ref)} cannot reach ${ref.fullName} with its token. Check the repository name and the token's access in Settings → Git providers.`,
+						`${this.ctx.git.label(orgId, ref)} cannot reach ${ref.fullName} with its token. Check the repository name and the token's access in Settings → GitHub & Git → GitLab & others.`,
 						409,
 					)
 				: new CoreError(
 						'github_installation_missing',
-						`Yoal's GitHub App cannot reach ${ref.fullName} for this organisation. Install it on ${ref.fullName.split('/')[0]}, or grant it the repository, in Settings → GitHub.`,
+						`Yoal's GitHub App cannot reach ${ref.fullName} for this organisation. Install it on ${ref.fullName.split('/')[0]}, or grant it the repository, in Settings → GitHub & Git.`,
 						409,
 					);
 		if (repo.archived) throw new ValidationError(`${repo.fullName} is archived on ${FORGE_LABELS[repo.provider]}, so it cannot be built on push.`);

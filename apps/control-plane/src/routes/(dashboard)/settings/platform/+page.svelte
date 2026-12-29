@@ -13,7 +13,7 @@
 	import * as NativeSelect from '#lib/components/ui/native-select/index.js';
 	import Panel from '../../_lib/Panel.svelte';
 	import ConfigProgress from '../ConfigProgress.svelte';
-	import EnvironmentHeader from './_EnvironmentHeader.svelte';
+	import SettingsHeader from '../_lib/SettingsHeader.svelte';
 	import NodeEnvCard from './_NodeEnvCard.svelte';
 	import type { PageProps } from './$types';
 
@@ -47,15 +47,13 @@
 		ha: {
 			title: 'Control-plane addresses',
 			description:
-				'Where agents reach each control plane in a high-availability install. The rest of HA is on Platform → High availability.',
+				'Where agents reach each control plane in a high-availability install. The rest of HA is on System → High availability.',
 			icon: ShieldIcon
 		}
 	};
 </script>
 
-<svelte:head><title>Values · Environment · Platform · Yoal</title></svelte:head>
-
-<EnvironmentHeader tab="values" />
+<SettingsHeader id="platform-settings" />
 
 <div class="space-y-6">
 	<ConfigProgress

@@ -1,5 +1,5 @@
 /**
- * The contract between the dashboard's platform settings (Platform → Platform backups / Notification channels) and
+ * The contract between the dashboard's platform settings (System → System backups / Notification channels) and
  * the root-owned `yoal-platform-config` helper (docs/OPS.md §4.3).
  *
  * The control plane is unprivileged and `/etc/yoal` is read-only to it, so it cannot change its
@@ -116,7 +116,7 @@ export const PLATFORM_CONFIG_SECTIONS = {
 		'YOAL_ASSISTANT_MODEL',
 		'YOAL_ASSISTANT_API_KEY',
 	],
-	/** Platform → Environment → Switches: every on/off setting in yoal.env (system-settings.ts). Values are `0` or `1`. */
+	/** System → Environment → Switches: every on/off setting in yoal.env (system-settings.ts). Values are `0` or `1`. */
 	system: SYSTEM_TOGGLE_KEYS,
 	/** The valued settings of platform-settings.ts, one section per dashboard card. */
 	signin: platformSettingKeys('signin'),

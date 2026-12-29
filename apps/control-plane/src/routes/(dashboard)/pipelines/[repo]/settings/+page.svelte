@@ -219,13 +219,15 @@
 		<div class="grid gap-5">
 			{#if data.repository.githubAppInstallationId}
 				<p class="text-sm text-muted-foreground">
-					Pushes and pull requests arrive through the GitHub App (Settings → GitHub). A webhook you add
-					here as well is ignored while the App covers the repository, so nothing runs twice.
+					Pushes and pull requests arrive through the GitHub App (Settings → GitHub & Git). A
+					webhook you add here as well is ignored while the App covers the repository, so nothing
+					runs twice.
 				</p>
 			{:else if data.repository.gitProvider?.delivered}
 				<p class="text-sm text-muted-foreground">
-					Pushes and merge or pull requests arrive through the webhook Yoal created (Settings → Git providers).
-					A webhook you add here as well is ignored, so nothing runs twice.
+					Pushes and merge or pull requests arrive through the webhook Yoal created (Settings →
+					GitHub & Git → GitLab & others). A webhook you add here as well is ignored, so nothing
+					runs twice.
 				</p>
 			{/if}
 			<dl class="grid grid-cols-[8rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2 text-sm">
@@ -306,9 +308,10 @@
 						<code class="font-mono text-xs">yoal/&lt;workflow&gt;</code> on its commit and pull request; no
 						token is needed. A token set here is used instead of the App.
 					{:else}
-						A GitHub token with <em>Commit statuses: write</em> on this repository. Each run then shows as
-						<code class="font-mono text-xs">yoal/&lt;workflow&gt;</code> on its commit and pull request. Or
-						install Yoal’s GitHub App (Settings → GitHub) and skip the token.
+						A GitHub token with <em>Commit statuses: write</em> on this repository. Each run then
+						shows as
+						<code class="font-mono text-xs">yoal/&lt;workflow&gt;</code> on its commit and pull request.
+						Or install Yoal’s GitHub App (Settings → GitHub & Git) and skip the token.
 					{/if}
 				</p>
 				<div class="flex items-center gap-2 text-sm">

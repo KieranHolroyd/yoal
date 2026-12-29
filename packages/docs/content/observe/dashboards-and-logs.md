@@ -7,7 +7,7 @@ Yoal keeps four kinds of operational history: request traffic and errors, dashbo
 
 ## Overview
 
-The **Overview** page is the first thing you see after signing in. It has four parts:
+The **Home** page is the first thing you see after signing in. It has four parts:
 
 - **Needs attention** lists current problems, most severe first: an offline node, a node whose disk is 90% full, a database or storage instance at 85% of its budget, a failed database or backup, a latest deployment or build that failed in the last 24 hours, a domain that could not be verified, and quota warnings. Each item links to where it is fixed. When nothing is wrong, a single "All clear" line appears instead.
 - **Fleet summary** counts nodes, projects, active deployments and storage.
@@ -54,7 +54,7 @@ The telemetry store is a small ClickHouse server on the control-plane host. It i
 - Agents keep working. While the control plane is unreachable, an agent holds up to 5,000 one-minute buckets in memory and then drops the oldest.
 - Deploys, logs, the audit log and every other page are unaffected.
 
-Installing or removing ClickHouse is done by a platform owner in **Platform → Telemetry & metrics**. The page shows whether the store is installed, whether it is answering and what it holds. You can choose:
+Installing or removing ClickHouse is done by a platform owner in **System → Charts & metrics**. The page shows whether the store is installed, whether it is answering and what it holds. You can choose:
 
 - **Install ClickHouse**, which downloads and starts it, then restarts the dashboard for a few seconds.
 - **Remove**, which stops and uninstalls ClickHouse but keeps its data, so a reinstall picks up where it left off.
@@ -124,7 +124,7 @@ In short:
 
 ### Retention
 
-Recent lines are kept in the control plane's own database. Without the ClickHouse telemetry store they are kept for the number of days set in **Platform → Retention & defaults → Log retention** (default 7, range 1 to 90). With it, recent lines are kept for 3 days and a search index holds 14 days. Organisation owners and admins can change both, add an archive, and set ingest quotas and rules in **Settings → Log retention & rules**. Each project or service keeps at most 100,000 recent lines per log store, so one noisy app cannot push out another's history. See [retention, quotas and rules](/observe/logs#retention-quotas-and-rules).
+Recent lines are kept in the control plane's own database. Without the ClickHouse telemetry store they are kept for the number of days set in **System → Retention & defaults → Log retention** (default 7, range 1 to 90). With it, recent lines are kept for 3 days and a search index holds 14 days. Organisation owners and admins can change both, add an archive, and set ingest quotas and rules in **Settings → Logs**. Each project or service keeps at most 100,000 recent lines per log store, so one noisy app cannot push out another's history. See [retention, quotas and rules](/observe/logs#retention-quotas-and-rules).
 
 Log drains (below) keep their own copy elsewhere if you need logs for longer.
 
@@ -132,7 +132,7 @@ Log drains (below) keep their own copy elsewhere if you need logs for longer.
 
 A log drain forwards your logs to a service you run or pay for: any HTTPS endpoint that accepts a POST, or an OpenTelemetry (OTLP) receiver such as Grafana Cloud, Datadog, Honeycomb, New Relic, Axiom or your own OpenTelemetry Collector. Yoal sends each line it stores, a few seconds after it arrives, starting from when you create the drain. Earlier lines are not sent.
 
-Set one up under **Settings → Log drains**, with `yoal log-drain create`, through `POST /api/v1/log-drains` or with the MCP tool `create_log_drain`. Organisation owners and admins manage drains; anyone with `logs:read` can see them. An organisation can have up to 10.
+Set one up under **Settings → Logs → Forwarding**, with `yoal log-drain create`, through `POST /api/v1/log-drains` or with the MCP tool `create_log_drain`. Organisation owners and admins manage drains; anyone with `logs:read` can see them. An organisation can have up to 10.
 
 | Setting | Meaning |
 | --- | --- |
@@ -217,10 +217,10 @@ Yoal does not delete audit entries automatically, and there is no setting that s
 
 | Setting | Where | Who can change it |
 | --- | --- | --- |
-| Install or remove ClickHouse | **Platform → Telemetry & metrics** | Platform owners |
-| Log retention without ClickHouse, 1 to 90 days | **Platform → Retention & defaults** | Platform owners |
-| Log retention, archive, ingest quotas and rules | **Settings → Log retention & rules** | Organisation owners and admins; platform admins set the defaults |
+| Install or remove ClickHouse | **System → Charts & metrics** | Platform owners |
+| Log retention without ClickHouse, 1 to 90 days | **System → Retention & defaults** | Platform owners |
+| Log retention, archive, ingest quotas and rules | **Settings → Logs** | Organisation owners and admins; platform admins set the defaults |
 | Dashboard access | `metrics:read` on the role | Organisation owners and admins |
-| Log drains | **Settings → Log drains** | Organisation owners and admins; private-network drains need a platform admin |
+| Log drains | **Settings → Logs → Forwarding** | Organisation owners and admins; private-network drains need a platform admin |
 
 For alerts on the same data, see [alerts](/observe/alerts). For metrics, see [metrics](/observe/metrics).

@@ -586,7 +586,7 @@ ai_usage_hourly
 ```
 
 Plus `ai_server_hours` (GPU-hours and CPU-hours per server per hour) from the CAPACITY claims. Quotas register
-counters (`aiTokensPerDay`, `aiServers`, `aiGpus`) through `quota.registerCounter`. Settings → Usage gains an AI
+counters (`aiTokensPerDay`, `aiServers`, `aiGpus`) through `quota.registerCounter`. Settings → Usage & limits gains an AI
 section; showback joins CAPACITY A8.
 
 ### 7.6 Policies (AI17)

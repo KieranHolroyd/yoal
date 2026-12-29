@@ -445,7 +445,7 @@ async function nodeOfflineDrill(args: ReturnType<typeof parseArgs>, json: boolea
 		if (json) printJson(drill);
 		else
 			console.log(
-				`Drill ${drill.id}: ${drill.nodeName}${drill.random ? ' (picked at random)' : ''} is offline until ${new Date(drill.endsAt).toISOString()}.\nFollow it with \`yoal ha drill show ${drill.id}\` or Platform → High availability; end it early with \`yoal ha drill cancel ${drill.id}\`.`,
+				`Drill ${drill.id}: ${drill.nodeName}${drill.random ? ' (picked at random)' : ''} is offline until ${new Date(drill.endsAt).toISOString()}.\nFollow it with \`yoal ha drill show ${drill.id}\` or System → High availability; end it early with \`yoal ha drill cancel ${drill.id}\`.`,
 			);
 		return;
 	}
