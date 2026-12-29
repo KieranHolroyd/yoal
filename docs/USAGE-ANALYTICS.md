@@ -11,20 +11,30 @@ exactly what leaves their server and, if they prefer, run the collector themselv
 - Wire format: [`packages/contracts/src/usage-analytics.ts`](../packages/contracts/src/usage-analytics.ts)
 - Collector: [`apps/usage`](../apps/usage)
 - Sender: [`packages/core/src/usage-analytics.ts`](../packages/core/src/usage-analytics.ts)
-- Decisions: [D211](./DECISIONS.md) (the ping), [D526](./DECISIONS.md) (the collector accepts any well-formed counter; page openings)
+- Page openings: [`packages/core/src/page-openings.ts`](../packages/core/src/page-openings.ts)
+- Decisions: [D211](./DECISIONS.md) (the ping), [D526](./DECISIONS.md) (the collector accepts any
+  well-formed counter), [D527](./DECISIONS.md) (page openings)
 
 ## Consent
 
-There are two ways to opt in, and both write the same setting:
+There are three ways to opt in, and all write the same setting:
 
 1. **The setup wizard**, on the last step. A checkbox labelled "Send anonymous usage data", with a
    link to Settings, is unticked. Saving the step records the choice.
-2. **Platform → Usage reporting**, for anyone who skipped it or wants to change their mind.
+2. **System → Usage reporting**, for anyone who skipped it or wants to change their mind.
+3. **What's new**, for an install updated from a release before D211, which asks once.
 
 Either way the page shows the exact JSON body of the next ping before it is sent, built from the
 install's current state. Turning the setting off stops sending immediately; the next maintenance
 sweep is a settings read and nothing else. Only a user who can administer the platform
 (`platform:settings`) can change it, and the change is audited as `usage.analytics.update`.
+
+**Page openings need a yes of their own (D527).** Every opt-in above names them, so turning
+reporting on answers for both. An install that was already on when the release with D527 arrived
+agreed to a report without them: it keeps sending exactly that until a platform owner answers the
+question on System → Usage reporting. Saving the page again is not an answer. The choice can be
+changed there at any time (audited as `usage.analytics.pages`), and a no survives turning reporting
+off and on again.
 
 ## What is sent
 
@@ -41,7 +51,7 @@ One ping a day at most. Every field is a fixed count, an enum or a random id:
 | `metrics` | `{ "projects": 4, … }` | Counts from the table below. |
 | `features` | `["FUNCTIONS", "EMAIL"]` | Feature flags that are switched on. |
 | `capabilities` | `["telemetryStore", "email"]` | Optional services that are actually configured. |
-| `pages` (optional) | `{ "projects": { "opens30d": 31, "days30d": 9 } }` | Dashboard pages opened in the last 30 days: total openings and the number of days with at least one, for the whole install. Only pages opened at least once are listed. |
+| `pages` | `{ "logs": { "opens30d": 12, "days30d": 5 } }` | Optional: how often each dashboard page was opened, below. |
 
 The sender's lists are fixed: every key comes from the contract in
 `packages/contracts/src/usage-analytics.ts`, and there is no string field other than the version,
@@ -63,11 +73,11 @@ Features are the `YOAL_FEATURE_*` flags that are on. Capabilities are the opt-in
 configured: `telemetryStore`, `email`, `backups`, `githubApp`, `sentry`, `logDrains`, `sso`,
 `userPools`, `registry`.
 
-Pages are keyed by the stable ids in `usagePageKeys`: the main menu's ids, the settings and server
-sections as `settings.<id>`, and the pages about one thing (`project`, `database`, `node`, …).
-They are ids, never URLs, so no project, organisation, resource or person is named, and the counts
-are one total per page for the whole install, not per person. They are rolling 30-day totals, so a
-missed ping loses nothing.
+`pages` lists the dashboard pages opened at least once in the last 30 days, each with the number of
+openings (`opens30d`) and the number of different days (`days30d`), for the whole install. The keys
+are a fixed list (`usagePageKeys`), never an address or a name. They are rolling totals, so a missed
+report loses nothing. The field is absent while page openings are not shared or not counted. `{}`
+means shared, and nothing was opened.
 
 A representative body:
 
@@ -90,7 +100,12 @@ A representative body:
     "shareLinks": 0, "accessKeys": 2
   },
   "features": ["FUNCTIONS", "EMAIL", "BACKUPS_RESTORE"],
-  "capabilities": ["telemetryStore", "email"]
+  "capabilities": ["telemetryStore", "email"],
+  "pages": {
+    "overview": { "opens30d": 61, "days30d": 19 },
+    "project": { "opens30d": 44, "days30d": 15 },
+    "settings.members": { "opens30d": 2, "days30d": 1 }
+  }
 }
 ```
 
@@ -103,13 +118,40 @@ of a ping from Yoal. The payload has no room for any of these:
 - hostnames, IP addresses, domain names, node names or labels;
 - user, organisation, project, database, storage, broker or pipeline names and ids;
 - file paths, environment variable names or values, secret names or values;
-- request logs, URLs, visitor addresses or cookies (page openings are per-page totals keyed by a
-  fixed id, see above);
+- request logs, visits to your sites, visitor addresses or cookies;
+- who opened a dashboard page, in which organisation, which project or database it was, or when;
 - email addresses, billing details or licence keys;
 - anything derived from the server's identity: the `installId` is random bytes.
 
 The collector does not store the client address. Rate limiting keys in memory only and the key is
 discarded within a minute.
+
+## Page openings (D527)
+
+Yoal can count how often each dashboard page is opened, and shows
+it to platform admins under System → Usage reporting → **Pages opened**: openings and days per
+page over 30 days, and the menu entries nobody opened. **Counting is off by default,
+like the report.** It runs while the report shares page openings, and stops when reporting is turned
+off. The switch there overrides that either way: on counts for this install alone, off counts and
+sends nothing. A later yes to sharing lifts an earlier off. **Clear counts** deletes them.
+
+- **What counts.** One opening when a signed-in person arrives at a page, by a link, the back
+  button or a full load. Not: hover preloads, data refreshes, form actions, a tab sitting open,
+  reloading, a page that answered with an error, or moving between a page's own tabs. A tab with a
+  key of its own (Audit log under Activity) and another project's page do count.
+- **Which page.** `apps/control-plane/src/routes/(dashboard)/_lib/nav/page-openings.ts` maps a
+  route to a key through the two menu registries' stable ids, so renaming or regrouping a menu entry
+  keeps its count. A page on no menu and not listed there (Cloud shell, What's new) is not counted.
+  A test fails when a menu entry has no key. To add one, add it to `usagePageKeys`. The
+  collector accepts keys it does not know (D526); redeploying it only adds the page to its "nobody
+  opened" list.
+- **What is stored.** `page_openings` (migration 0177): UTC day, page key, number. No user,
+  organisation, address or time of day. Days older than the 30-day window are deleted.
+- **What it costs.** The browser sends the key once per opening. The server adds it up in memory,
+  and the 60-second maintenance sweep writes the batch in one statement, or does nothing when there
+  is none. A restart writes what is left; a crash loses at most the last minute.
+- **HA.** Only a confirmed primary runs the sweep, and hooks refuse writes on a standby, so a
+  standby never counts or writes.
 
 ## Lifecycle
 
@@ -119,6 +161,9 @@ discarded within a minute.
   maintenance loop (`MaintenanceService.run`, every 60 s) sends at most one a day.
 - A failed ping records the reason on the settings page (an HTTP status or a short transport error)
   and is retried on the next day's tick — never in a loop. A collector outage costs one day.
+- After three failed days in a row, platform admins get the `usage-reporting-failing` notice in the
+  bell, with the last error (D527). Several tries on one day count as one day. The next successful
+  ping, or turning reporting off, clears it.
 - Disabling stops sending, clears the scheduled time and the recorded error, and keeps the id so a
   later opt-in does not look like a new install.
 - The ping has a 10-second timeout, and the send is fire-and-forget from maintenance: a slow or
@@ -132,7 +177,7 @@ The default is `https://yoal-analytics-engine.kierancloud.dev/api/v1/ping`.
 
 - `YOAL_USAGE_ANALYTICS_ENDPOINT` on the control plane pins another endpoint and wins over the
   dashboard field. Use it when a host should never talk to the default collector.
-- Platform → Usage reporting can set a different endpoint for one install without editing files.
+- System → Usage reporting can set a different endpoint for one install without editing files.
 - An endpoint must be an absolute `http(s)` URL with no credentials. `http://` is accepted so a
   collector on a private network works; the page warns that it is unencrypted.
 
@@ -240,7 +285,7 @@ every variable and the deployment shape on Yoal.
 
 ## Verifying it
 
-- **Platform → Usage reporting → Send one ping now** sends a single ping and reports the result.
+- **System → Usage reporting → Send one ping now** sends a single ping and reports the result.
 - The raw JSON panel on the same page is the body that would be sent; it is built live from the
   database.
 - The audit log records each send, and the collector's dashboard (or `GET /api/v1/stats` with the

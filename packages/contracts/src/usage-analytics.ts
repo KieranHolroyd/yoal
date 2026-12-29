@@ -6,7 +6,7 @@ import { FEATURE_FLAGS } from './features.ts';
  *
  * A self-hosted Yoal install sends one small ping a day to a collector the operator can see the
  * source of: this repo. Nothing is sent until the platform owner ticks "Send anonymous usage data"
- * during setup or in Platform → Usage reporting, and turning it off stops the sender immediately.
+ * during setup or in System → Usage reporting, and turning it off stops the sender immediately.
  *
  * The wire format is deliberately narrow and fixed. There is no free-form field, no hostname, no
  * address, no organisation, user or project name, and no ids except a random `installId` this
@@ -27,6 +27,9 @@ export const USAGE_ANALYTICS_INGEST_PATH = '/api/v1/ping';
 
 /** One ping a day; the sender tracks the last success and never bursts to catch up. */
 export const USAGE_ANALYTICS_INTERVAL_MS = 24 * 60 * 60 * 1_000;
+
+/** Failed days in a row before platform admins get a notice (D527). */
+export const USAGE_FAILURE_NOTICE_DAYS = 3;
 
 /** A ping is a few hundred bytes; the cap protects the collector from anything else. */
 export const USAGE_ANALYTICS_MAX_BODY_BYTES = 32 * 1024;
@@ -97,6 +100,12 @@ export const usageCapabilityKeys = [
 
 export type UsageCapability = (typeof usageCapabilityKeys)[number];
 
+export const usageOsNames = ['linux', 'darwin', 'win32', 'freebsd', 'other'] as const;
+export type UsageOs = (typeof usageOsNames)[number];
+
+export const usageArchNames = ['x64', 'arm64', 'arm', 'other'] as const;
+export type UsageArch = (typeof usageArchNames)[number];
+
 /** Dashboard pages whose openings are counted. Stable ids from the two menu registries, never a URL or a name. */
 export const usagePageKeys = [
 	// Main menu ids (`_lib/nav/main-nav.ts`)
@@ -105,8 +114,8 @@ export const usagePageKeys = [
 	'runs', 'audit', 'nodes', 'capacity', 'resources', 'fleet', 'topology', 'platform', 'docs', 'new', 'notifications',
 	// Settings and server section ids (`settings/_lib/sections.ts`), prefixed so 'settings.storage' is not 'storage'
 	'settings.account', 'settings.api-keys', 'settings.connected-apps', 'settings.notification-preferences',
-	'settings.general', 'settings.members', 'settings.usage', 'settings.export', 'settings.access', 'settings.access-requests',
-	'settings.service-accounts', 'settings.sso',
+	'settings.general', 'settings.members', 'settings.usage', 'settings.export', 'settings.access', 'settings.sso',
+	'settings.access-requests', 'settings.service-accounts',
 	'settings.access-policies', 'settings.github', 'settings.git', 'settings.registry', 'settings.platform-registry',
 	'settings.log-drains', 'settings.backup-targets', 'settings.logs', 'settings.maintenance', 'settings.updates',
 	'settings.high-availability', 'settings.kubernetes', 'settings.storage', 'settings.shares', 'settings.backups',
@@ -121,11 +130,12 @@ export type UsagePageKey = (typeof usagePageKeys)[number];
 /** Rolling 30-day totals, so a missed or refused ping loses nothing (same idea as `deployments30d`). */
 export interface UsagePageCount { opens30d: number; days30d: number }
 
-export const usageOsNames = ['linux', 'darwin', 'win32', 'freebsd', 'other'] as const;
-export type UsageOs = (typeof usageOsNames)[number];
+/** How far back `pages` counts, today included. */
+export const USAGE_PAGES_WINDOW_DAYS = 30;
 
-export const usageArchNames = ['x64', 'arm64', 'arm', 'other'] as const;
-export type UsageArch = (typeof usageArchNames)[number];
+export function isUsagePageKey(value: unknown): value is UsagePageKey {
+	return (usagePageKeys as readonly unknown[]).includes(value);
+}
 
 export const installIdLength = 32;
 
@@ -159,7 +169,22 @@ export const usagePingSchema = z
 		capabilities: z
 			.array(z.enum(usageCapabilityKeys as unknown as [string, ...string[]]))
 			.max(32)
-			.default([])
+			.default([]),
+		/**
+		 * Dashboard pages opened at least once in the last 30 days. Absent when page counts are not
+		 * shared (D527), which is not the same as `{}`: shared, and nothing was opened.
+		 */
+		pages: z
+			.partialRecord(
+				z.enum(usagePageKeys),
+				z
+					.object({
+						opens30d: z.number().int().min(0).max(USAGE_METRIC_MAX),
+						days30d: z.number().int().min(0).max(USAGE_PAGES_WINDOW_DAYS)
+					})
+					.strict()
+			)
+			.optional()
 	})
 	.strict();
 
@@ -195,7 +220,25 @@ export function usageEndpointProblem(endpoint: string): string | null {
 	return null;
 }
 
-/** What Platform → Usage reporting and the setup wizard show. */
+/** One page's openings over the window, for the "Pages opened" panel (D527). */
+export interface PageOpeningsRow {
+	page: UsagePageKey;
+	opens: number;
+	/** Different days it was opened on. */
+	days: number;
+}
+
+export interface PageOpeningsView {
+	/** Off by default: on while the report shares page openings, or when switched on here (D527). */
+	counting: boolean;
+	windowDays: number;
+	/** The first day (`YYYY-MM-DD`, UTC) with a count in the window, or null when there is none. */
+	since: string | null;
+	/** Pages opened at least once, most opened first. */
+	pages: PageOpeningsRow[];
+}
+
+/** What System → Usage reporting and the setup wizard show. */
 export interface UsageAnalyticsView {
 	/** Off until the platform owner turns it on. */
 	enabled: boolean;
@@ -208,6 +251,13 @@ export interface UsageAnalyticsView {
 	lastSentAt: string | null;
 	lastAttemptAt: string | null;
 	lastError: string | null;
+	/** Different days in a row on which no report got through; 0 after a success (D527). */
+	failedDays: number;
+	/**
+	 * Whether page openings go into the report (D527). `answer` is null on an install that opted in
+	 * before they existed: it keeps sending the old report until an owner answers.
+	 */
+	pages: { answer: 'yes' | 'no' | null; counting: boolean; included: boolean };
 	/** When the next ping is due while off or waiting; null when nothing is scheduled. */
 	nextSendAt: string | null;
 	intervalMs: number;

@@ -6,11 +6,13 @@ import {
 	USAGE_ANALYTICS_DEFAULT_ENDPOINT,
 	USAGE_ANALYTICS_INTERVAL_MS,
 	USAGE_ANALYTICS_VERSION,
+	USAGE_FAILURE_NOTICE_DAYS,
 	usageAnalyticsSettingsSchema,
 	usageCapabilityKeys,
 	usageMetricKeys,
 	usagePingSchema,
 	usageEndpointProblem,
+	type NoticeView,
 	type Principal,
 	type UsageAnalyticsSettingsInput,
 	type UsageAnalyticsView,
@@ -41,7 +43,11 @@ import { newId, parseJson } from './util.ts';
  * stops all sending (the id is kept so a later opt-in does not look like a new install).
  *
  * Failures are recorded on that page and never retried in a loop: the next ping is a day
- * away, so a collector outage costs one day, not a request storm.
+ * away, so a collector outage costs one day, not a request storm. After
+ * `USAGE_FAILURE_NOTICE_DAYS` failed days in a row, platform admins get a notice (D527).
+ *
+ * How often each dashboard page is opened (D527) goes into the ping only with its own yes. Opting
+ * in now covers it; an install that opted in before keeps the old report until an owner answers.
  */
 
 const SETTINGS_KEY = 'usage.analytics';
@@ -58,6 +64,13 @@ interface StoredUsageAnalytics {
 	lastAttemptAt: number | null;
 	lastSentAt: number | null;
 	lastError: string | null;
+	/** Different UTC days in a row on which no ping got through, and the last of them. */
+	failedDays: number;
+	lastFailedDay: string | null;
+	/** Whether page openings may be sent; null until somebody is asked (D527). */
+	pagesAnswer: 'yes' | 'no' | null;
+	pagesAnsweredAt: number | null;
+	pagesAnsweredBy: string | null;
 }
 
 const EMPTY: StoredUsageAnalytics = {
@@ -68,7 +81,12 @@ const EMPTY: StoredUsageAnalytics = {
 	consentedBy: null,
 	lastAttemptAt: null,
 	lastSentAt: null,
-	lastError: null
+	lastError: null,
+	failedDays: 0,
+	lastFailedDay: null,
+	pagesAnswer: null,
+	pagesAnsweredAt: null,
+	pagesAnsweredBy: null
 };
 
 export interface UsageAnalyticsOptions {
@@ -102,7 +120,13 @@ export class UsageAnalyticsService {
 			consentedBy: typeof parsed.consentedBy === 'string' ? parsed.consentedBy : null,
 			lastAttemptAt: typeof parsed.lastAttemptAt === 'number' ? parsed.lastAttemptAt : null,
 			lastSentAt: typeof parsed.lastSentAt === 'number' ? parsed.lastSentAt : null,
-			lastError: typeof parsed.lastError === 'string' ? parsed.lastError : null
+			lastError: typeof parsed.lastError === 'string' ? parsed.lastError : null,
+			failedDays: typeof parsed.failedDays === 'number' ? parsed.failedDays : 0,
+			lastFailedDay: typeof parsed.lastFailedDay === 'string' ? parsed.lastFailedDay : null,
+			pagesAnswer:
+				parsed.pagesAnswer === 'yes' || parsed.pagesAnswer === 'no' ? parsed.pagesAnswer : null,
+			pagesAnsweredAt: typeof parsed.pagesAnsweredAt === 'number' ? parsed.pagesAnsweredAt : null,
+			pagesAnsweredBy: typeof parsed.pagesAnsweredBy === 'string' ? parsed.pagesAnsweredBy : null
 		};
 	}
 
@@ -158,6 +182,12 @@ export class UsageAnalyticsService {
 			lastSentAt: stored.lastSentAt ? new Date(stored.lastSentAt).toISOString() : null,
 			lastAttemptAt: stored.lastAttemptAt ? new Date(stored.lastAttemptAt).toISOString() : null,
 			lastError: stored.lastError,
+			failedDays: stored.failedDays,
+			pages: {
+				answer: stored.pagesAnswer,
+				counting: this.ctx.pageOpenings.counting(),
+				included: sample.pages !== undefined
+			},
 			nextSendAt: stored.enabled ? new Date(Math.max(due, now)).toISOString() : null,
 			intervalMs: USAGE_ANALYTICS_INTERVAL_MS,
 			sample,
@@ -190,17 +220,26 @@ export class UsageAnalyticsService {
 		}
 
 		const now = this.ctx.now();
+		// Turning reporting on answers for page openings too, because every opt-in names them. An
+		// install that is already on is never switched over by saving, and an earlier no stands.
+		const answersPages = input.enabled && !previous.enabled && previous.pagesAnswer === null;
 		const next: StoredUsageAnalytics = {
 			...previous,
+			...(answersPages
+				? { pagesAnswer: 'yes' as const, pagesAnsweredAt: now, pagesAnsweredBy: principal.userId ?? 'system' }
+				: {}),
 			enabled: input.enabled,
 			endpoint,
 			installId: previous.installId ?? (input.enabled ? randomBytes(16).toString('hex') : null),
 			consentedAt: input.enabled ? (previous.enabled ? previous.consentedAt : now) : previous.consentedAt,
 			consentedBy: input.enabled ? (previous.enabled ? previous.consentedBy : principal.userId ?? 'system') : previous.consentedBy,
 			lastAttemptAt: input.enabled ? previous.lastAttemptAt : null,
-			lastError: input.enabled ? previous.lastError : null
+			lastError: input.enabled ? previous.lastError : null,
+			failedDays: input.enabled ? previous.failedDays : 0,
+			lastFailedDay: input.enabled ? previous.lastFailedDay : null
 		};
 		this.write(next);
+		this.failureNoticeMayHaveChanged(previous, next);
 		this.ctx.audit.record({
 			principal,
 			action: 'usage.analytics.update',
@@ -213,6 +252,61 @@ export class UsageAnalyticsService {
 			result: 'ok'
 		});
 		return this.buildView();
+	}
+
+	/** Answer whether page openings go into the report (D527). Can be changed at any time. */
+	setPagesIncluded(principal: Principal, included: boolean): UsageAnalyticsView {
+		this.assertWrite(principal);
+		// A yes needs counts to share, so it outranks an earlier "do not count" (D527).
+		if (included && this.ctx.pageOpenings.choice() === false) this.ctx.pageOpenings.followReport();
+		this.write({
+			...this.stored(),
+			pagesAnswer: included ? 'yes' : 'no',
+			pagesAnsweredAt: this.ctx.now(),
+			pagesAnsweredBy: principal.userId ?? 'system'
+		});
+		this.ctx.audit.record({
+			principal,
+			action: 'usage.analytics.pages',
+			resource: 'usage',
+			args: { included },
+			result: 'ok'
+		});
+		return this.buildView();
+	}
+
+	// ---------------------------------------------------------------- failures
+
+	/**
+	 * The notice platform admins see once reports have failed for `USAGE_FAILURE_NOTICE_DAYS` days
+	 * in a row (D527). It is computed from the stored state, so the next success clears it.
+	 */
+	failureNotice(principal: Principal): NoticeView | null {
+		// The page it opens needs both: a platform admin who owns the organisation they are in.
+		if (!this.ctx.platformIam.canAdminister(principal) || !principal.permissions.has('iam:manage-owners'))
+			return null;
+		const stored = this.stored();
+		if (!stored.enabled || stored.failedDays < USAGE_FAILURE_NOTICE_DAYS) return null;
+		return {
+			id: 'usage-reporting-failing',
+			severity: 'warning',
+			title: 'Usage reports are not getting through',
+			body: `The daily usage report has failed ${stored.failedDays} days in a row. Last error: ${(stored.lastError ?? 'unknown').replace(/\.$/, '')}. Nothing else in Yoal depends on it.`,
+			href: '/settings/usage-analytics',
+			actionLabel: 'Open Usage reporting',
+			presentation: 'inbox',
+			hideOn: ['/settings/usage-analytics'],
+			dismissible: true,
+			// One streak is one notice: hiding it lasts until a report gets through and they fail again.
+			version: `since:${stored.lastSentAt ?? 'never'}`
+		};
+	}
+
+	/** Tell open bells when the notice appears or clears; a longer streak alone is not news. */
+	private failureNoticeMayHaveChanged(before: StoredUsageAnalytics, after: StoredUsageAnalytics): void {
+		const failing = (state: StoredUsageAnalytics) =>
+			state.enabled && state.failedDays >= USAGE_FAILURE_NOTICE_DAYS;
+		if (failing(before) !== failing(after)) this.ctx.inbox?.notices.changed();
 	}
 
 	// ---------------------------------------------------------------- sending
@@ -259,12 +353,18 @@ export class UsageAnalyticsService {
 		}
 
 		const latest = this.stored();
-		this.write({
+		// Days, not attempts: three quick tries of "Send one ping" are not three days of failure.
+		const today = new Date(now).toISOString().slice(0, 10);
+		const next: StoredUsageAnalytics = {
 			...latest,
 			lastAttemptAt: now,
 			lastSentAt: error ? latest.lastSentAt : now,
-			lastError: error
-		});
+			lastError: error,
+			failedDays: !error ? 0 : latest.failedDays + (latest.lastFailedDay === today ? 0 : 1),
+			lastFailedDay: error ? today : null
+		};
+		this.write(next);
+		this.failureNoticeMayHaveChanged(latest, next);
 		if (error) console.warn(`[usage-analytics] ping failed: ${error}`);
 		return { sent: error === null, error };
 	}
@@ -285,8 +385,24 @@ export class UsageAnalyticsService {
 			features: Object.keys(FEATURE_FLAGS).filter((name) =>
 				featureEnabled(this.ctx.config, name as keyof typeof FEATURE_FLAGS)
 			),
-			capabilities: this.capabilities()
+			capabilities: this.capabilities(),
+			...(this.pagesIncluded(stored) ? { pages: this.ctx.pageOpenings.totals() } : {})
 		};
+	}
+
+	/**
+	 * Whether the next ping carries page openings. While reporting is off this describes what
+	 * turning it on would send, so the preview is right before anybody agrees to it.
+	 */
+	private pagesIncluded(stored: StoredUsageAnalytics): boolean {
+		if (this.ctx.pageOpenings.choice() === false) return false;
+		return stored.enabled ? stored.pagesAnswer === 'yes' : stored.pagesAnswer !== 'no';
+	}
+
+	/** Reporting is on and page openings were agreed to: the default for counting them (D527). */
+	sharesPages(): boolean {
+		const stored = this.stored();
+		return stored.enabled && stored.pagesAnswer === 'yes';
 	}
 
 	/** A `COUNT(*)`, or 0 when the table does not exist on this version. */

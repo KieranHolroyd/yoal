@@ -106,6 +106,9 @@ export class InboxService {
 				version: 'pending',
 			};
 		});
+		this.notices.register('usage-reporting-failing', (principal): NoticeView | null =>
+			ctx.usageAnalytics?.failureNotice(principal) ?? null,
+		);
 		this.notices.register('whats-new', (principal): NoticeView | null => {
 			if (!ctx.platformIam?.canAdminister(principal)) return null;
 			const summary = ctx.whatsNew?.summary(principal);

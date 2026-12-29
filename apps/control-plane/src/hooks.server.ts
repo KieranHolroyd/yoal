@@ -57,6 +57,12 @@ export const init: ServerInit = async () => {
 		globalShutdown.__yoalShutdownHooked = true;
 		(process as unknown as { on(event: string, listener: () => void): void }).on('sveltekit:shutdown', () => {
 			try {
+				// Page openings counted since the last sweep (D527); never from a node that lost the lease.
+				if (!isControlStandby && core.controlPlane.mayActAsPrimary()) core.pageOpenings.flush();
+			} catch {
+				// Best effort.
+			}
+			try {
 				sqlite.close(false);
 			} catch {
 				// Best effort.

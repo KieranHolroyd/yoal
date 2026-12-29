@@ -1,11 +1,13 @@
 <script lang="ts">
 	import ActivityIcon from '@lucide/svelte/icons/activity';
+	import MousePointerClickIcon from '@lucide/svelte/icons/mouse-pointer-click';
 	import SendIcon from '@lucide/svelte/icons/send';
 	import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import { enhance } from '$app/forms';
 	import { toast } from '#lib/inbox/toast.js';
-	import { usageMetricKeys, type UsageMetricKey } from '@yoal/contracts';
+	import { usageMetricKeys, type UsageMetricKey, type UsagePageKey } from '@yoal/contracts';
+	import { runAction } from '#lib/actions.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -13,7 +15,9 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import Panel from '../../_lib/Panel.svelte';
+	import { countedLabel } from '../../_lib/nav/page-openings.js';
 	import SettingsHeader from '../_lib/SettingsHeader.svelte';
+	import PagesOpenedPanel from './PagesOpenedPanel.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -23,6 +27,7 @@
 	let endpoint = $state('');
 	let saving = $state(false);
 	let sending = $state(false);
+	let answering = $state(false);
 
 	$effect.pre(() => {
 		enabled = view.enabled;
@@ -65,6 +70,21 @@
 
 	const sample = $derived(view.sample);
 	const payload = $derived(JSON.stringify(sample, null, 2));
+	const samplePages = $derived(
+		Object.entries(sample.pages ?? {}).map(([key, count]) => ({
+			...countedLabel(key as UsagePageKey),
+			key,
+			...count
+		}))
+	);
+	/** Opted in before page counts existed: they stay out of the report until somebody answers. */
+	const asking = $derived(view.enabled && view.pages.answer === null);
+
+	async function sharePages(included: boolean) {
+		answering = true;
+		await runAction('?/pages', { included: included ? 'true' : '' });
+		answering = false;
+	}
 </script>
 
 <SettingsHeader id="usage-analytics" />
@@ -75,7 +95,40 @@
 			<TriangleAlertIcon />
 			<Alert.Title>The last ping did not reach the collector</Alert.Title>
 			<Alert.Description>
-				{view.lastError} The next attempt is in about a day. Nothing is retried in a loop.
+				{view.lastError}
+				{#if view.failedDays > 1}
+					No report has got through for {view.failedDays} days in a row.
+				{/if}
+				The next attempt is in about a day. Nothing is retried in a loop.
+			</Alert.Description>
+		</Alert.Root>
+	{/if}
+
+	{#if asking}
+		<Alert.Root variant="info">
+			<MousePointerClickIcon />
+			<Alert.Title>Add page openings to your daily report?</Alert.Title>
+			<Alert.Description>
+				<p>
+					You agreed to send anonymous counts before Yoal could count which dashboard pages are
+					opened. Nothing is counted yet. Sharing those too starts the counting and shows which
+					pages are worth improving. It adds one total per page for the last 30 days, for the whole
+					install: no person, project, address or time of day. Until you answer, your report stays
+					as it was.
+				</p>
+				<div class="mt-3 flex flex-wrap gap-2">
+					<Button size="sm" disabled={answering} onclick={() => sharePages(true)}>
+						Share page openings
+					</Button>
+					<Button
+						size="sm"
+						variant="outline"
+						disabled={answering}
+						onclick={() => sharePages(false)}
+					>
+						No, keep the report as it is
+					</Button>
+				</div>
 			</Alert.Description>
 		</Alert.Root>
 	{/if}
@@ -117,8 +170,11 @@
 							Send anonymous usage data
 						</Field.Label>
 						<Field.Description>
-							One small ping a day with counts — never a hostname, address, user, organisation,
-							project or domain name. The payload is listed below and the collector is open source.
+							{view.pages.included
+								? 'One small ping a day with counts, including how often each dashboard page is opened across the whole install.'
+								: 'One small ping a day with counts.'}
+							Never a hostname, address, user, organisation, project or domain name. The payload is listed
+							below and the collector is open source.
 						</Field.Description>
 					</Field.Content>
 				</Field.Field>
@@ -234,6 +290,46 @@
 			</div>
 		</div>
 
+		<div class="mt-6 text-sm">
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<p class="text-xs text-muted-foreground">
+					Dashboard pages opened in the last 30 days (openings, on how many days)
+				</p>
+				{#if view.pages.answer !== null && (view.enabled || view.pages.answer === 'no')}
+					<Button
+						variant="outline"
+						size="xs"
+						disabled={answering}
+						onclick={() => sharePages(view.pages.answer === 'no')}
+					>
+						{view.pages.answer === 'no' ? 'Share page openings' : 'Stop sharing page openings'}
+					</Button>
+				{/if}
+			</div>
+			{#if view.pages.included}
+				<div class="mt-1 grid gap-x-8 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
+					{#each samplePages as page (page.key)}
+						<div class="flex items-baseline justify-between gap-3 border-b border-dashed pb-1">
+							<span class="min-w-0 truncate text-muted-foreground"
+								>{page.label}{page.context ? ` · ${page.context}` : ''}</span
+							>
+							<span class="font-mono tabular-nums">{page.opens30d}, {page.days30d}d</span>
+						</div>
+					{:else}
+						<span class="text-muted-foreground">None</span>
+					{/each}
+				</div>
+			{:else}
+				<p class="mt-1 text-muted-foreground">
+					{asking
+						? 'Not sent until you answer the question above.'
+						: view.pages.answer === 'no'
+							? 'Not sent.'
+							: 'Not sent: counting is off on this install.'}
+				</p>
+			{/if}
+		</div>
+
 		<details class="mt-6">
 			<summary class="cursor-pointer text-sm text-muted-foreground">Show the raw JSON</summary>
 			<pre
@@ -256,18 +352,21 @@
 			<li>No hostnames, IP addresses or domain names.</li>
 			<li>No user, organisation or project names, or their ids.</li>
 			<li>No file paths, environment variables or secret names.</li>
-			<li>No request logs, page views or visitor addresses.</li>
+			<li>No request logs, visitor addresses, or visits to your sites.</li>
+			<li>Nothing about who opened a dashboard page, which project it was, or when.</li>
 			<li>No email addresses or billing details.</li>
 			<li>No cookies, and no identifier derived from your server.</li>
 		</ul>
 		<p class="mt-4 text-sm text-muted-foreground">
 			The only identifier is the random install id above. The collector keeps raw pings for a
 			bounded retention window and never stores an address. Read the design, the payload and the
-			collector's source in <a class="underline underline-offset-4" href={data.sourceUrl}
-				>docs/USAGE-ANALYTICS.md</a
-			>.
+			collector's source in
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external docs link -->
+			<a class="underline underline-offset-4" href={data.sourceUrl}>docs/USAGE-ANALYTICS.md</a>.
 		</p>
 	</Panel>
+
+	<PagesOpenedPanel view={data.pageOpenings} viewer={data} />
 
 	{#if view.enabled}
 		<Panel

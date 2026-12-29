@@ -231,6 +231,13 @@ export class MaintenanceService {
 		this.cleanupRows();
 		// Registry repository sizes for usage and the push quota; throttled to hourly inside.
 		void this.ctx.registry.sampleUsage().catch((error: unknown) => console.warn('[registry] usage sample failed:', error));
+		// Page openings counted since the last sweep, in one transaction (D527). Nothing when idle.
+		try {
+			this.ctx.pageOpenings.flush();
+			this.ctx.pageOpenings.prune();
+		} catch (error) {
+			console.error('[maintenance] page openings:', error);
+		}
 		// Opt-in anonymous usage ping (D211): one a day at most, and a settings read when off.
 		void this.ctx.usageAnalytics.tick().catch((error: unknown) => console.warn('[usage] ping failed:', error));
 		// Signing keys reach zot once it runs (G5); retried until they land.

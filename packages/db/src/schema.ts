@@ -2731,6 +2731,21 @@ export const settings = sqliteTable('settings', {
 	updatedAt: integer('updated_at').notNull().$defaultFn(now),
 });
 
+/**
+ * How often each dashboard page was opened, per UTC day, for the whole install (D527). `page` is a
+ * `UsagePageKey`. No user, organisation or time of day on purpose.
+ */
+export const pageOpenings = sqliteTable(
+	'page_openings',
+	{
+		/** `YYYY-MM-DD`, UTC. */
+		day: text('day').notNull(),
+		page: text('page').notNull(),
+		opens: integer('opens').notNull().default(0),
+	},
+	(t) => [primaryKey({ columns: [t.day, t.page] })],
+);
+
 export const backupRuns = sqliteTable('backup_runs', {
 	id: text('id').primaryKey(),
 	kind: text('kind', { enum: ['backup', 'restore-drill'] }).notNull(),

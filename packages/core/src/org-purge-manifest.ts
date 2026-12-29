@@ -263,6 +263,7 @@ export const ORG_PURGE_NOT_ORG_SCOPED = [
 	'node_link_history',
 	'node_links',
 	'node_resource_history',
+	'page_openings',
 	'node_rollouts',
 	'platform_rollbacks',
 	'ha_verifications',

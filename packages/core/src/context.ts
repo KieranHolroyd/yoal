@@ -122,6 +122,7 @@ import type { ScimTokenService } from './iam/scim.ts';
 import type { ServerErrorService } from './server-errors.ts';
 import type { AppErrorService } from './app-errors.ts';
 import type { SentryService } from './sentry.ts';
+import type { PageOpeningsService } from './page-openings.ts';
 import type { UsageAnalyticsService } from './usage-analytics.ts';
 import type { WhatsNewService } from './whats-new.ts';
 import type { PoolService } from './pools.ts';
@@ -343,6 +344,8 @@ export interface CoreContext {
 	sentry: SentryService;
 	/** Opt-in anonymous usage pings (docs/USAGE-ANALYTICS.md, D211). */
 	usageAnalytics: UsageAnalyticsService;
+	/** Which dashboard pages get opened, as daily totals (D527). */
+	pageOpenings: PageOpeningsService;
 	/** Post-update onboarding for platform admins (docs/WHATS-NEW.md, D212). */
 	whatsNew: WhatsNewService;
 	/** Platform roles and bindings at `{ type: 'platform' }` (IAM.md I24, D129). */
