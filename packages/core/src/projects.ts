@@ -109,6 +109,9 @@ export const projectOwnedTables = [
 	// Pull request previews (D400); preview apps and branch databases are torn down first.
 	'preview_settings',
 	'pull_request_previews',
+	// Links to model servers and to the AI gateway; its keys are revoked first (docs/AI.md §10).
+	'ai_server_attachments',
+	'ai_project_attachments',
 ] as const;
 
 export class ProjectService {
@@ -520,6 +523,14 @@ export class ProjectService {
 				'DELETE FROM app_volume_snapshots WHERE volume_id IN (SELECT id FROM app_volumes WHERE project_id = ?)',
 				[row.id],
 			);
+			// Its AI keys stop working with it. A model server made for it belongs to the organisation and stays.
+			this.ctx.sqlite.run(
+				`UPDATE access_keys SET revoked_at = ? WHERE revoked_at IS NULL AND id IN (
+					SELECT key_id FROM ai_key_limits WHERE project_id = ? UNION SELECT key_id FROM ai_project_attachments WHERE project_id = ?)`,
+				[this.ctx.now(), row.id, row.id],
+			);
+			this.ctx.sqlite.run('UPDATE ai_servers SET project_id = NULL WHERE project_id = ?', [row.id]);
+			this.ctx.sqlite.run("DELETE FROM ai_policies WHERE scope = 'project' AND target_id = ?", [row.id]);
 			for (const table of projectOwnedTables)
 				this.ctx.sqlite.run(`DELETE FROM ${table} WHERE project_id = ?`, [row.id]);
 			// App errors (docs/APP-ERRORS.md) key hourly counts by issue, not project.

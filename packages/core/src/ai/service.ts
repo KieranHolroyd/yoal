@@ -1757,12 +1757,15 @@ export class AiService {
 				.all()
 				.map((p) => [p.id, p.slug]),
 		);
-		return rows.map((r) => ({
-			projectId: r.projectId,
-			projectSlug: projs.get(r.projectId) ?? r.projectId,
-			envPrefix: r.envPrefix,
-			createdAt: r.createdAt,
-		}));
+		// A project purged before 0.24.5 left its row behind; nobody could detach it, so it must not count.
+		return rows
+			.filter((r) => projs.has(r.projectId))
+			.map((r) => ({
+				projectId: r.projectId,
+				projectSlug: projs.get(r.projectId)!,
+				envPrefix: r.envPrefix,
+				createdAt: r.createdAt,
+			}));
 	}
 
 	private attachmentsForProject(projectId: string): AiServerAttachmentView[] {

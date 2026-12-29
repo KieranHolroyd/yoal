@@ -373,6 +373,41 @@ describe('AiService lifecycle (N1)', () => {
 		expect(afterRevoke.keys.some((k) => k.id === minted.accessKey.id)).toBe(false);
 	});
 
+	test('a purged project takes its AI links and keys with it, and its server can be deleted', async () => {
+		const create = async (slug: string) => {
+			await h.core.projects.create(h.admin, {
+				name: slug,
+				slug,
+				runtime: 'process',
+				placement: 'auto',
+				productionAccess: 'public',
+				previewAccess: 'public',
+			});
+			return h.core.projects.requireRow(h.admin, slug);
+		};
+		const proj = await create('gone-app');
+		const server = h.core.ai.createServer(h.admin, { name: 'left-behind', model: 'nsfw', memoryMb: 512, project: 'gone-app' });
+		h.core.ai.gateway.attachProject(h.admin, proj, { injectOpenaiEnv: true });
+		const keyId = h.sqlite
+			.query<{ key_id: string }, [string]>('SELECT key_id FROM ai_project_attachments WHERE project_id = ?')
+			.get(proj.id)!.key_id;
+		const liveKeys = () => h.core.ai.gateway.desiredForNode('nod_warm', true)!.keys.map((k) => k.id);
+		expect(liveKeys()).toContain(keyId);
+
+		await h.core.projects.purgeRow(proj);
+		expect(liveKeys()).not.toContain(keyId);
+		for (const table of ['ai_server_attachments', 'ai_project_attachments', 'ai_servers'])
+			expect(h.sqlite.query(`SELECT 1 FROM ${table} WHERE project_id = ?`).all(proj.id)).toEqual([]);
+
+		// A row an older release left behind does not hold the server either.
+		h.sqlite.run(
+			"INSERT INTO ai_server_attachments (id, server_id, project_id, env_prefix, created_at) VALUES ('old', ?, 'prj_purged', 'X', 0)",
+			[server.id],
+		);
+		h.core.ai.deleteServer(h.admin, 'left-behind', { purge: true });
+		h.core.ai.applyPurged(server.nodeId!, [server.id]);
+	});
+
 	test('N3 providers, aliases, ingress-only projection and Functions env.AI binding', async () => {
 		// Create BYOK Anthropic & OpenAI-compatible provider connections (API key sealed, never returned)
 		const anth = h.core.ai.providers.createProvider(h.admin, {
