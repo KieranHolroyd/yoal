@@ -4,6 +4,7 @@ import { startHelperServer, type RunningHelper } from './server.ts';
 import { spawnRunner, SystemdDriver } from './systemd.ts';
 import { JournalTail } from './journal-tail.ts';
 import { NodeUpdater } from './node-update.ts';
+import { HostRuntime } from './host-runtime.ts';
 import { ControlRollbacker } from './control-rollback.ts';
 import { defaultRunner, WireguardManager } from './wireguard.ts';
 import { NetworkManager } from './network.ts';
@@ -110,11 +111,21 @@ export async function runHelper(options: RunHelperOptions = {}): Promise<void> {
 	signals.once('SIGTERM', () => void stop());
 	signals.once('SIGINT', () => void stop());
 
+	// D528: a worker's Bun and apt packages follow the helper it runs (control-plane hosts follow
+	// their release instead). Declared before the updater so a confirm can trigger it.
+	let hostRuntime: HostRuntime | null = null;
 	const nodeUpdate = new NodeUpdater({
 		paths: config.nodeUpdate,
 		currentVersion: config.version,
 		systemctlPath: config.systemctlPath,
 		log: (level, message) => log(level, `node update: ${message}`),
+		onConfirmed: () => void hostRuntime?.converge(),
+	});
+	hostRuntime = new HostRuntime({
+		stateDir: config.stateDir,
+		systemctlPath: config.systemctlPath,
+		updatePending: async () => (await nodeUpdate.guardStatus()).guard !== null,
+		log: (level, message) => log(level, `host runtime: ${message}`),
 	});
 	const publicDb = new PublicDbManager();
 	const wireguard = new WireguardManager({ firewall });
@@ -176,7 +187,7 @@ export async function runHelper(options: RunHelperOptions = {}): Promise<void> {
 			verify: (input) => driver.verifyVolume(input),
 			log: (level, message) => log(level, `pools: ${message}`),
 		}),
-		// The dashboard's agent.env settings (Platform → Environment → Values → Nodes).
+		// The dashboard's agent.env settings (System → Environment → Values → Nodes).
 		agentEnv: new AgentEnvManager({
 			systemctl: async (args) => (await spawnPoolRunner([config.systemctlPath, ...args])).code,
 			log: (message) => log('info', message),
@@ -225,6 +236,9 @@ export async function runHelper(options: RunHelperOptions = {}): Promise<void> {
 			log: (level, message) => log(level, `storage tools: ${message}`),
 		});
 	}
+
+	// Off the request path, and only when nothing waits on a node update's confirm.
+	if (options.extend === undefined) void hostRuntime.converge();
 
 	// Every node's caddy.service restarts on failure (F10). Workers update through `node/update`,
 	// which never runs release convergence, so the helper makes sure of it on each start. Fixed

@@ -17,7 +17,9 @@ import { dirname, join } from 'node:path';
 import { SELF_UPDATE_DEFAULTS } from '../../packages/contracts/src/self-update.ts';
 import { ensureVapidKeys } from '../../packages/contracts/src/vapid.ts';
 import { ensureHostCommands } from '../install/commands.ts';
+import { bunAsset, prepareReleaseBun } from '../install/bun.ts';
 import { readEnvFile, writeEnvFile } from '../install/env-file.ts';
+import { upgradeSystemPackages } from '../install/system-packages.ts';
 import { ensurePlatformConfigUnits } from '../platform-config/units.ts';
 import { bundledLitestream, ensureLitestreamV5Configs, LITESTREAM_CONFIGS, renderLitestreamUnit } from './litestream-lineage.ts';
 import { ensureAgentUnit } from '../systemd/agent.ts';
@@ -136,6 +138,21 @@ export async function prepareHost(input: Omit<ConvergeInput, 'mode'>): Promise<C
 		runner.run(['chmod', '0640', envFile]);
 		input.log?.('generated the Web Push (VAPID) key pair');
 		return true;
+	});
+	// D528: install the Bun this release pins and point the release at it, before the canary and
+	// standby boot it, so the new Bun is tested before it serves. Older releases are pinned to the
+	// Bun they run today and the shared Bun follows `current`, so nothing running changes until the
+	// switch. A failure leaves the release on today's Bun.
+	await step(report, 'bun', async () => {
+		const asset = bunAsset(process.arch);
+		if (!asset) throw new Error(`no Bun build for ${process.arch}`);
+		return prepareReleaseBun({
+			release: input.release,
+			optDir: paths.optDir,
+			root: dirname(dirname(paths.bunBin)),
+			asset,
+			log: input.log,
+		});
 	});
 	return report;
 }
@@ -499,6 +516,15 @@ export async function convergeHost(input: ConvergeInput): Promise<ConvergeReport
 				return result.changed;
 			});
 		}
+	}
+
+	// D528: Podman and the other apt packages Yoal installed, upgraded in place at most once a day.
+	// Never on rollback: an older release has no reason to move them.
+	if (mode === 'update') {
+		await step(report, 'system-packages', async () => {
+			const result = await upgradeSystemPackages({ marker: join(paths.varDir, 'system-packages.json'), log });
+			return result.status === 'upgraded';
+		});
 	}
 
 	try {

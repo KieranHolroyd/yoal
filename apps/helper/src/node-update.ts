@@ -109,6 +109,8 @@ export interface NodeUpdateDeps {
 	exec?: (argv: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
 	now?: () => number;
 	log?: (level: 'info' | 'warn' | 'error', message: string) => void;
+	/** Called once a new release confirms its heartbeat (D528: the node's Bun may move then). */
+	onConfirmed?: (version: string) => void;
 }
 
 export class NodeUpdateError extends Error {}
@@ -187,6 +189,7 @@ export class NodeUpdater {
 		await this.disarm();
 		await fs.rm(files.guard, { force: true });
 		this.log('info', `${version} confirmed a healthy heartbeat; rollback guard disarmed`);
+		this.deps.onConfirmed?.(version);
 		return { confirmed: true };
 	}
 

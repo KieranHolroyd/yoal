@@ -2256,10 +2256,20 @@ function readCachedSha256(binaryPath: string): string | null {
 /** Same layout the installer produces: repo/, runtime/{bun,bunx,bin/…} -> shared Bun, agent/, cli/. */
 export function assembleRelease(release: string, bunBin: string): void {
 	mkdirSync(join(release, 'runtime', 'bin'), { recursive: true });
+	// Since D528 the shared Bun on a control-plane host links to `current/runtime/bun`; a release
+	// linked to that path would loop once it became `current`. Link to what it resolves to now; the
+	// release's own `prepare` hook then pins the Bun it ships with.
+	let bunTarget = bunBin;
+	try {
+		bunTarget = realpathSync(bunBin);
+	} catch {
+		bunTarget = bunBin;
+	}
 	for (const dir of [join(release, 'runtime', 'bin'), join(release, 'runtime')]) {
 		for (const name of ['bun', 'bunx']) {
 			rmSync(join(dir, name), { force: true });
-			symlinkSync(bunBin, join(dir, name));
+			// `bunx` is the same binary; Bun reads the name it was started as.
+			symlinkSync(bunTarget, join(dir, name));
 		}
 	}
 	mkdirSync(join(release, 'agent'), { recursive: true });
