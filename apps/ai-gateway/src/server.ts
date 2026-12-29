@@ -190,6 +190,9 @@ class MediaInputError extends Error {
 	}
 }
 
+/** The model takes no input of this kind. Another model of the same alias may. */
+class UnsupportedInputError extends MediaInputError {}
+
 async function resolveMediaInput(
 	input: { url?: string; data?: string; mime?: string },
 	maxBytes: number,
@@ -200,6 +203,31 @@ async function resolveMediaInput(
 	} catch (error) {
 		throw new MediaInputError(error instanceof Error ? error.message : String(error));
 	}
+}
+
+/** The texts and pictures of a chat (`messages`), completion (`prompt`) or response (`input`) request. */
+function moderatedContent(body: Record<string, unknown>): { texts: string[]; images: string[] } {
+	const texts: string[] = [];
+	const images: string[] = [];
+	const visit = (value: unknown): void => {
+		if (typeof value === 'string') texts.push(value);
+		else if (Array.isArray(value)) value.forEach(visit);
+		else if (typeof value === 'object' && value !== null) {
+			const part = value as { text?: unknown; content?: unknown; image_url?: unknown };
+			if (typeof part.text === 'string') texts.push(part.text);
+			const image =
+				typeof part.image_url === 'object' && part.image_url !== null
+					? (part.image_url as { url?: unknown }).url
+					: part.image_url;
+			if (typeof image === 'string' && image) images.push(image);
+			visit(part.content);
+		}
+	};
+	visit(body.messages);
+	visit(body.prompt);
+	visit(body.input);
+	visit(body.instructions);
+	return { texts, images };
 }
 
 /**
@@ -887,11 +915,28 @@ export class AiGatewayApp {
 		// Input moderation policy guard (AI17, N4): applies uniformly to local AND BYOK routes.
 		let moderationHeaders: Record<string, string> = {};
 		if (
-			path === '/v1/chat/completions' &&
+			(path === '/v1/chat/completions' || path === '/v1/completions' || path === '/v1/responses') &&
 			caller.policy &&
 			caller.policy.moderation.input !== 'off'
 		) {
-			const modCheck = await this.evaluateInputModeration(body, caller, requestId);
+			let modCheck: { flagged: boolean; categories: string[] } = { flagged: false, categories: [] };
+			try {
+				modCheck = await this.evaluateInputModeration(body, caller);
+			} catch (error) {
+				// `block` promises that nothing unchecked gets through; `flag` only adds a header.
+				if (caller.policy.moderation.input === 'block') {
+					const badInput = error instanceof MediaInputError;
+					return errorJson(
+						badInput ? 400 : 503,
+						badInput ? 'invalid_media' : 'moderation_unavailable',
+						badInput
+							? error.message
+							: `The moderation policy could not check this request, so it was not sent on: ${error instanceof Error ? error.message : 'unknown error'}`,
+						requestId,
+						badInput ? {} : { 'retry-after': '5' },
+					);
+				}
+			}
 			if (modCheck.flagged) {
 				if (caller.policy.moderation.input === 'block') {
 					return new Response(
@@ -1192,6 +1237,7 @@ export class AiGatewayApp {
 			decCopy();
 			reservation.release(0);
 			const isMediaInput = error instanceof MediaInputError;
+			const unsupported = error instanceof UnsupportedInputError;
 			if (!isMediaInput) {
 				this.ejectedUntil.set(copy.copyId, Date.now() + 30_000);
 			}
@@ -1213,10 +1259,10 @@ export class AiGatewayApp {
 				...(isMediaInput ? {} : { ejectedSeconds: 30 }),
 			});
 			return {
-				retryableReason: isMediaInput ? undefined : isTimeout ? 'timeout' : 'unavailable',
+				retryableReason: unsupported ? 'error' : isMediaInput ? undefined : isTimeout ? 'timeout' : 'unavailable',
 				response: errorJson(
 					isMediaInput ? 400 : isTimeout ? 504 : 502,
-					isMediaInput ? 'invalid_media' : isTimeout ? 'timeout' : 'model_unavailable',
+					unsupported ? 'unsupported_input' : isMediaInput ? 'invalid_media' : isTimeout ? 'timeout' : 'model_unavailable',
 					error instanceof Error ? error.message : 'Upstream model server error.',
 					requestId,
 					{ ...mergedHeaders, 'x-yoal-copy': copy.copyId },
@@ -1586,7 +1632,27 @@ export class AiGatewayApp {
 		});
 
 		if (upstreamRes.status >= 500) {
-			this.ejectedUntil.set(copy.copyId, Date.now() + 30_000);
+			const text = await upstreamRes.text();
+			// llama.cpp answers 500 when a text-only model gets a picture. That is the request's fault.
+			const wrongInput = /(image|audio) input is not supported/i.exec(text)?.[1]?.toLowerCase();
+			if (wrongInput)
+				throw new UnsupportedInputError(
+					`Model "${route.routeName}" does not take ${wrongInput === 'image' ? 'images' : 'audio'}.`,
+				);
+			this.ejectIfSpare(route, copy);
+			decCopy();
+			reservation.release(0);
+			this.usage.record({
+				orgId: caller.orgId,
+				projectId: caller.projectId,
+				keyId: caller.keyId,
+				serverId: route.serverId,
+				route: route.routeName,
+				task: 'chat',
+				error: true,
+				latencyMs: performance.now() - startedAt,
+			});
+			return engineError(upstreamRes.status, text, requestId, { ...reservation.headers, 'x-yoal-copy': copy.copyId });
 		}
 
 		if (isStream && upstreamRes.ok && upstreamRes.body) {
@@ -2161,49 +2227,35 @@ export class AiGatewayApp {
 
 	/**
 	 * Evaluate key/project/org input moderation policy (AI17, N4).
-	 * Inspects image_url parts in chat messages via the configured moderation route (local or BYOK).
+	 * Checks the pictures (and, with a provider's model, the text) of a chat, completion or response
+	 * request with the configured moderation route. Throws when something could not be checked.
 	 */
 	private async evaluateInputModeration(
 		body: Record<string, unknown>,
 		caller: AuthenticatedCaller,
-		_requestId: string,
 	): Promise<{ flagged: boolean; categories: string[] }> {
 		const mod = caller.policy?.moderation;
 		if (!mod || mod.input === 'off') return { flagged: false, categories: [] };
 
-		const messages = Array.isArray(body.messages) ? body.messages : [];
-		const imageUrls: string[] = [];
-		const textSnippets: string[] = [];
-		for (const msg of messages) {
-			if (typeof msg !== 'object' || msg === null) continue;
-			const content = (msg as { content?: unknown }).content;
-			if (typeof content === 'string') {
-				textSnippets.push(content);
-			} else if (Array.isArray(content)) {
-				for (const part of content) {
-					if (typeof part !== 'object' || part === null) continue;
-					const p = part as { type?: string; text?: string; image_url?: { url?: string } | string };
-					if (p.type === 'text' && typeof p.text === 'string') textSnippets.push(p.text);
-					if (p.type === 'image_url') {
-						const u = typeof p.image_url === 'string' ? p.image_url : p.image_url?.url;
-						if (u) imageUrls.push(u);
-					}
-				}
-			}
-		}
+		const { texts: textSnippets, images: imageUrls } = moderatedContent(body);
 
 		// Resolve configured moderation route (bypasses key model allowlist since this is a platform/org policy).
 		const targetRes = this.resolveSingleTarget(caller, mod.model, 'moderate', false);
-		if (!targetRes.ok) return { flagged: false, categories: [] };
+		if (!targetRes.ok) {
+			if (imageUrls.length === 0 && textSnippets.length === 0) return { flagged: false, categories: [] };
+			throw new Error(targetRes.message);
+		}
 
 		if (targetRes.target.kind === 'local') {
 			if (imageUrls.length === 0) return { flagged: false, categories: [] };
+			const maxImages = caller.policy?.maxImages ?? 10;
+			if (imageUrls.length > maxImages) throw new MediaInputError(`At most ${maxImages} images per request.`);
 			const copyRes = await this.pickOrWakeCopy(targetRes.target.route);
-			if (!copyRes.ok) return { flagged: false, categories: [] };
+			if (!copyRes.ok) throw new Error(copyRes.message);
 			const categories = new Set<string>();
 			let flagged = false;
-			for (const imgUrl of imageUrls.slice(0, caller.policy?.maxImages ?? 10)) {
-				const media = await resolveMediaBytes({ url: imgUrl }, caller.limits.maxRequestBytes, this.fetchFn);
+			for (const imgUrl of imageUrls) {
+				const media = await resolveMediaInput({ url: imgUrl }, caller.limits.maxRequestBytes, this.fetchFn);
 				const res = await this.fetchFn(`${copyRes.copy.upstreamUrl}/tasks/classify-image`, {
 					method: 'POST',
 					headers: { 'content-type': 'application/json' },
@@ -2212,7 +2264,9 @@ export class AiGatewayApp {
 						threshold: mod.threshold,
 					}),
 				});
-				if (!res.ok) continue;
+				if (res.status >= 400 && res.status < 500 && res.status !== 429)
+					throw new MediaInputError('An image in this request could not be read.');
+				if (!res.ok) throw new Error(`the moderation model answered HTTP ${res.status}`);
 				const raw = (await res.json()) as { flagged?: boolean; scores?: Record<string, number> };
 				const nsfwScore = raw.scores?.nsfw ?? raw.scores?.NSFW ?? 0;
 				if (raw.flagged || nsfwScore >= mod.threshold) {
@@ -2240,7 +2294,7 @@ export class AiGatewayApp {
 				},
 				body: JSON.stringify({ model: targetRes.target.providerModel, input: inputItems }),
 			});
-			if (!res.ok) return { flagged: false, categories: [] };
+			if (!res.ok) throw new Error(`the moderation provider answered HTTP ${res.status}`);
 			const parsed = (await res.json()) as {
 				results?: Array<{ flagged?: boolean; categories?: Record<string, boolean> }>;
 			};
@@ -2255,7 +2309,7 @@ export class AiGatewayApp {
 			return { flagged, categories: [...categories] };
 		}
 
-		return { flagged: false, categories: [] };
+		throw new Error(`"${mod.model}" is not a model that can check requests`);
 	}
 
 	private async handleSpeak(
@@ -2674,6 +2728,19 @@ export class AiGatewayApp {
 			};
 		}
 		return { ok: true, copy: wakeable };
+	}
+
+	/**
+	 * Rest a copy that answered with a 5xx, but only while another one can take over. An engine that
+	 * answers is alive: resting the only copy would turn one failed request into 30 s without a model
+	 * for everyone.
+	 */
+	private ejectIfSpare(route: AiGatewayRoute, copy: AiGatewayCopy): void {
+		const now = Date.now();
+		const spare = route.copies.some(
+			(c) => c.copyId !== copy.copyId && c.status === 'ready' && (this.ejectedUntil.get(c.copyId) ?? 0) <= now,
+		);
+		if (spare) this.ejectedUntil.set(copy.copyId, now + 30_000);
 	}
 
 	private async wakeAndWait(route: AiGatewayRoute, copy: AiGatewayCopy): Promise<boolean> {

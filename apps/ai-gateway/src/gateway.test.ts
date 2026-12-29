@@ -785,6 +785,103 @@ describe('AiGatewayApp (N2)', () => {
 		expect(flaggedRes.headers.get('x-yoal-moderation-categories')).toBe('sexual');
 	});
 
+	describe('one bad request does not take a model away, and a block policy never lets unchecked input through (D536)', () => {
+		const rawKey = 'yoal_ai_block_1234567890abcdef';
+		const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } };
+
+		function setup(options: { policy?: 'block' | 'flag'; llm?: () => Response; classify?: () => Response; copies?: number; model?: string }) {
+			const state = buildTestState(rawKey, pubJwk);
+			const nsfw = state.routes.find((r) => r.routeName === 'yoal/nsfw')!;
+			nsfw.copies[0]!.status = 'ready';
+			const chat = state.routes.find((r) => r.routeName === 'org_1/chat-4b')!;
+			if (options.copies === 2) chat.copies.push({ ...chat.copies[0]!, copyId: 'copy_2', upstreamUrl: 'http://fake-llama-2' });
+			if (options.policy)
+				state.keys[0]!.policy = {
+					moderation: { input: options.policy, output: 'off', model: options.model ?? 'yoal/nsfw', threshold: 0.7 },
+					logging: 'off',
+					maxImages: 2,
+					maxPdfPages: 50,
+				};
+			const calls: string[] = [];
+			const app = new AiGatewayApp(state, {
+				fetchFn: (async (input: string | URL) => {
+					calls.push(String(input));
+					return String(input).includes('classify-image')
+						? (options.classify?.() ?? Response.json({ flagged: false, scores: { nsfw: 0.1 } }))
+						: (options.llm?.() ?? Response.json({ choices: [], usage: {} }));
+				}) as typeof fetch,
+			});
+			const post = async (content: unknown, path = '/v1/chat/completions', body?: object) => {
+				const res = await app.handle(
+					new Request(`http://ai.sites.test${path}`, {
+						method: 'POST',
+						headers: { authorization: `Bearer ${rawKey}`, 'content-type': 'application/json' },
+						body: JSON.stringify({ model: 'chat-4b', ...(body ?? { messages: [{ role: 'user', content }] }) }),
+					}),
+				);
+				const json = (await res.json()) as { error?: { code: string; message: string } };
+				return { status: res.status, code: json.error?.code, message: json.error?.message };
+			};
+			return { post, calls };
+		}
+
+		test('an image for a text-only model is a 400, and the next caller is served', async () => {
+			let bad = true;
+			const { post } = setup({
+				llm: () =>
+					bad
+						? Response.json({ error: { code: 500, message: 'image input is not supported - hint: mmproj' } }, { status: 500 })
+						: Response.json({ choices: [], usage: {} }),
+			});
+			expect(await post([image])).toEqual({
+				status: 400,
+				code: 'unsupported_input',
+				message: 'Model "org_1/chat-4b" does not take images.',
+			});
+			bad = false;
+			expect((await post('hi')).status).toBe(200);
+		});
+
+		test('a 5xx rests a copy only when another can take over', async () => {
+			let bad = true;
+			const llm = () => (bad ? Response.json({ error: { message: 'boom' } }, { status: 500 }) : Response.json({ choices: [], usage: {} }));
+			const one = setup({ llm });
+			expect(await one.post('hi')).toEqual({ status: 500, code: 'model_unavailable', message: 'boom' });
+			bad = false;
+			expect((await one.post('hi')).status).toBe(200);
+
+			bad = true;
+			const two = setup({ llm, copies: 2 });
+			await two.post('hi');
+			bad = false;
+			await two.post('hi');
+			await two.post('hi');
+			expect(new Set(two.calls.slice(1))).toEqual(new Set(['http://fake-llama-2/v1/chat/completions']));
+		});
+
+		test('block refuses what it could not check; flag lets it through', async () => {
+			const down = () => new Response('busy', { status: 503 });
+			const blocked = setup({ policy: 'block', classify: down });
+			expect(await blocked.post([image])).toMatchObject({ status: 503, code: 'moderation_unavailable' });
+			expect(blocked.calls.filter((c) => c.includes('llama'))).toEqual([]);
+			expect((await blocked.post('only text')).status).toBe(200);
+			expect((await setup({ policy: 'flag', classify: down }).post([image])).status).toBe(200);
+			expect((await setup({ policy: 'block', model: 'yoal/gone' }).post([image])).code).toBe('moderation_unavailable');
+		});
+
+		test('block checks every image, on every text route, and says when one is unreadable', async () => {
+			const { post, calls } = setup({ policy: 'block' });
+			expect((await post([image, image])).status).toBe(200);
+			expect(calls.filter((c) => c.includes('classify-image')).length).toBe(2);
+			expect(await post([image, image, image])).toMatchObject({ status: 400, code: 'invalid_media' });
+			const bad = setup({ policy: 'block', classify: () => Response.json({ detail: 'not an image' }, { status: 400 }) });
+			expect(await bad.post([image])).toMatchObject({ status: 400, code: 'invalid_media' });
+			const flagged = setup({ policy: 'block', classify: () => Response.json({ flagged: true, scores: { nsfw: 0.9 } }) });
+			const input = [{ role: 'user', content: [{ type: 'input_image', image_url: image.image_url.url }] }];
+			expect((await flagged.post(null, '/v1/responses', { input })).code).toBe('moderation_blocked');
+		});
+	});
+
 	test('N5: public direct access serves TEI /embed with AI key, refuses admin routes, and enforces opt-in full logging', async () => {
 		const mockFetch = (async (input: string | URL) => {
 			const url = String(input);

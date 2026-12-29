@@ -301,6 +301,21 @@ describe('upload rules (D534)', () => {
 		expect(runs().map((run) => [run.status, run.flagged])).toContainEqual(['completed', false]);
 	});
 
+	test('the store’s own upload event is enough: no event rule is needed beside the AI rule', async () => {
+		store.put('/files/staging/a b.jpg', JPEG, 'image/jpeg', 'e9');
+		const event = (key: string) =>
+			JSON.stringify({
+				Records: [{ eventName: 's3:ObjectCreated:Put', s3: { bucket: { name: 'files' }, object: { key, size: 7, eTag: 'e9' } } }],
+			});
+		const send = (key: string) =>
+			core.events.ingestStorage('str_1', `Bearer ${core.events.storageNotifyToken('str_1')}`, event(key));
+		expect(send('elsewhere/a.jpg')).toBe(0);
+		expect(send('staging/a+b.jpg')).toBe(1);
+		answer = flagged(false);
+		await runQueued();
+		expect(store.objects.has('/files/public/a b.jpg')).toBe(true);
+	});
+
 	test('a file swapped while it was being checked is not let through', async () => {
 		upload('staging/a.jpg', 'e1');
 		answer = () => {

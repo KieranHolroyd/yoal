@@ -499,8 +499,9 @@ enabled it for the caller's org.
 - Among ready copies, the gateway picks by least outstanding requests, weighted by the engine's queue depth
   metric scraped every 2 s. Requests with the same `user`/`session` header prefer the same copy, so prefix caches
   hit.
-- A copy that fails health or returns 5xx is ejected for 30 s. Streaming requests are never retried after the
-  first byte.
+- A copy that cannot be reached is ejected for 30 s. One that answers with a 5xx is ejected only while another ready
+  copy can take over: an engine that answers is alive, and resting the only copy would take the model from everyone
+  (D536). Streaming requests are never retried after the first byte.
 - The task decides the translation: `openai` engines pass through; `tei` and `yoal-tasks` are translated to and
   from the OpenAI or Yoal shapes in the gateway.
 
@@ -615,8 +616,12 @@ section; showback joins CAPACITY A8.
 
 A **policy** (`aip_`) attaches to a key, project or org (nearest wins, field by field):
 
-- `moderation.input` / `moderation.output`: run a `moderate` model on prompts, image inputs or outputs; `block`
-  (400 with the categories), `flag` (header and usage flag) or `off`.
+- `moderation.input`: run a `moderate` model on the input of chat, completions and responses; `block` (400 with the
+  categories), `flag` (response headers) or `off`. A local model checks the images; a provider's moderation model also
+  checks the text. With `block`, input that could not be checked is refused (D536): 503 `moderation_unavailable` when
+  the model is missing or down, 400 `invalid_media` for an unreadable image or more than `maxImages`. With `flag` it
+  goes through.
+- `moderation.output` is stored but **not built**: nothing checks answers yet, and the dashboard does not offer it.
 - `logging`: `off` (default), `metadata` (route, tokens, latency, status), or `full` (bodies, into the org's Logs
   Explorer stream with its retention; never for shared models unless the org turns it on for itself). Bodies are
   never logged by default.
@@ -628,7 +633,8 @@ A **policy** (`aip_`) attaches to a key, project or org (nearest wins, field by 
 
 OpenAI-shaped errors (`{error: {message, type, code}}`) with Yoal codes: `model_not_found`, `model_not_allowed`,
 `model_starting` (503 + `Retry-After`), `model_unavailable`, `unsupported_endpoint`, `rate_limited`,
-`budget_exhausted`, `moderation_blocked`, `request_too_large`. Every response carries `x-yoal-request-id` and
+`budget_exhausted`, `moderation_blocked`, `moderation_unavailable`, `unsupported_input` (an image or audio for a model
+that takes none), `invalid_media`, `request_too_large`. Every response carries `x-yoal-request-id` and
 `x-yoal-copy` (copy id, not node name; node names are not shown to org members, CAPACITY §10.5); cache-eligible
 alias requests also carry `x-yoal-cache: hit|miss`.
 

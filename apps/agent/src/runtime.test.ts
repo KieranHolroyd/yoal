@@ -709,7 +709,10 @@ describe('AI model servers start in the background (D530)', () => {
 		fx.finish(new Error('HTTP 404 for m.onnx'));
 		await fx.runtime.aiServersSettled();
 		// What the control plane gets: without the reason the dashboard shows a bare "failed".
-		const sent = workloadHeartbeat(fx.runtime.currentReports());
+		// The heartbeat asks systemd first, which has no unit and so only says "stopped".
+		fx.helper.statuses.set('ais_1', { id: 'ais_1', status: 'stopped', restarts: 0 });
+		const sent = workloadHeartbeat(await fx.runtime.refreshReports());
+		expect(sent.find((r) => r.id === 'ais_1')?.status).toBe('failed');
 		expect(sent.find((r) => r.id === 'ais_1')?.reason).toContain('HTTP 404 for m.onnx');
 		expect(sent.find((r) => r.id === 'app')).not.toHaveProperty('reason');
 		expect(fx.report()).toMatchObject({ status: 'failed', reason: expect.stringContaining('HTTP 404 for m.onnx') });

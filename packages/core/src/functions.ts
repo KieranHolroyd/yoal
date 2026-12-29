@@ -508,7 +508,8 @@ export class FunctionService {
 				case 'queue':
 				case 'analytics_engine':
 				case 'assets':
-				case 'auth': {
+				case 'auth':
+				case 'ai': {
 					if (binding.type === 'assets' && !manifest?.assets?.directory)
 						throw new ValidationError(
 							`Binding ${binding.name}: an assets binding needs the manifest's assets directory.`,
@@ -527,7 +528,9 @@ export class FunctionService {
 				default: {
 					// Every manifest type is handled above; this only catches a caller bypassing the
 					// contract with a type this build does not know.
-					const unknown = binding as unknown as { name: string; type: string };
+					// `never` makes the compiler refuse a contract type with no case here.
+					const missed: never = binding;
+					const unknown = missed as { name: string; type: string };
 					throw new ValidationError(
 						`Binding ${unknown.name}: ${unknown.type} is not a supported function binding.`,
 					);

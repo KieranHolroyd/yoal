@@ -150,7 +150,7 @@ Entries are keyed by a SHA-256 hash of the organisation id, alias id and route n
 A cache hit skips the upstream model server or external provider, but still runs the caller's full authorisation path:
 
 - Authentication, key model allowlists and request size limits are checked before cache lookup.
-- Input moderation policies (`block` or `flag`) still run on cache hits.
+- Input moderation policies (`block` or `flag`) still run on cache hits. With `block`, a request the moderation model could not check is refused with `moderation_unavailable`; with `flag` it goes through.
 - Rate limits (RPM, concurrency) and daily/monthly budgets are still enforced. A cache hit settles zero upstream tokens against TPM and token budgets.
 - Usage records count the request and increment `cache_hits` with zero input/output tokens. **AI → Usage** displays the overall cache hit rate and per-model cached share, and `GET /api/v1/ai/usage?format=csv` includes a `cache_hits` column.
 

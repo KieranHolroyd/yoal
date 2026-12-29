@@ -194,6 +194,8 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 	private aiPrefetching = false;
 	/** The failure reason read from a unit's journal, kept until its restart count moves. */
 	private readonly aiReasons = new Map<string, { restarts: number; reason: string | null }>();
+	/** Why the last start of an AI server ended before it had a unit (a failed download, say). */
+	private readonly aiStartErrors = new Map<string, string>();
 
 	private readonly applied = new Map<string, AppliedWorkload>();
 	private readonly reports = new Map<string, WorkloadRuntimeReport>();
@@ -795,6 +797,7 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 					this.reports.delete(id);
 					this.unhealthy.delete(id);
 					this.aiReasons.delete(id);
+					this.aiStartErrors.delete(id);
 					// The removal above failed: the next pass still has it in `applied` and tries again.
 					if (this.applied.has(id)) this.scheduleRetry();
 				} else if (this.reports.get(id)?.status === 'failed' || !this.applied.has(id)) this.scheduleRetry();
@@ -830,8 +833,12 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 		const report = reportFromStatus(status);
 		if (status.status === 'running') {
 			this.aiReasons.delete(workload.id);
+			this.aiStartErrors.delete(workload.id);
 			return report;
 		}
+		// No unit was made, so systemd only knows "stopped": the start itself says what went wrong.
+		const startError = this.aiStartErrors.get(workload.id);
+		if (startError) return { ...report, status: 'failed', reason: startError };
 		if (status.status !== 'failed' && status.restarts === 0) return { ...report, reason: AI_LOADING_REASON };
 		const known = this.aiReasons.get(workload.id);
 		if (known?.restarts === status.restarts && known.reason) return { ...report, reason: known.reason };
@@ -1139,6 +1146,7 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 					? { function: this.renderFunction(workload, activation.env) }
 					: {}),
 			});
+			this.aiStartErrors.delete(id);
 			this.holdMonitor(workload, activation);
 			this.holdStorageAdmin(workload, storageAdmin);
 			if (workload.runner) this.runnerAppliedAt.set(id, Date.now());
@@ -1190,12 +1198,9 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 				);
 			}
 		} catch (error) {
-			this.reports.set(id, {
-				id,
-				status: 'failed',
-				restarts,
-				...(workload.aiServer ? { reason: errorText(error).slice(0, 300) } : {}),
-			});
+			const reason = workload.aiServer ? errorText(error).slice(0, 300) : undefined;
+			if (reason) this.aiStartErrors.set(id, reason);
+			this.reports.set(id, { id, status: 'failed', restarts, ...(reason ? { reason } : {}) });
 			this.log('error', `Workload ${id} (${workload.projectSlug}) failed: ${errorText(error)}`);
 			this.aiServerEvent(workload, 'error', `The model server could not start: ${errorText(error)}`);
 		}

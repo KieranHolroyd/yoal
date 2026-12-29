@@ -398,7 +398,8 @@ export class EventService {
 			? ((parsed as { Records: unknown[] }).Records.slice(0, MAX_STORAGE_RECORDS) as Array<Record<string, any>>)
 			: [];
 		const rules = this.rulesFor(instance.org_id, 'storage').filter((rule) => parseJson<StoredFilter>(rule.filter_json, {}).storageId === instance.id);
-		if (rules.length === 0) return 0;
+		// AI upload rules (AI24) watch a bucket on their own, with no event rule beside them.
+		if (rules.length === 0 && this.ctx.ai.products.watchedBuckets(instance.id).size === 0) return 0;
 		let queued = 0;
 		const now = this.ctx.now();
 		for (const record of records) {
@@ -435,7 +436,9 @@ export class EventService {
 				try {
 					const aiQueued = this.ctx.ai.products.onStorageObjectCreated(instance.id, bucket, key, eTag ?? '');
 					queued += aiQueued.length;
-				} catch {}
+				} catch (error) {
+					console.error('[events] AI upload rules failed:', (error as Error).message);
+				}
 			}
 		}
 		return queued;

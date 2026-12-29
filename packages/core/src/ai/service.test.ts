@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AI_SERVERS_CAPABILITY, DEFAULT_FEATURES, OPEN_WEBUI_TEMPLATE_ID, buildAppTemplate } from '@yoal/contracts';
+import { AI_SERVERS_CAPABILITY, DEFAULT_FEATURES, OPEN_WEBUI_TEMPLATE_ID, buildAppTemplate, type FunctionManifest } from '@yoal/contracts';
 import { createDb, nodes } from '@yoal/db';
 import { buildPrincipal } from '../orgs.ts';
 import { createCore, type Core } from '../index.ts';
@@ -373,7 +373,7 @@ describe('AiService lifecycle (N1)', () => {
 		expect(afterRevoke.keys.some((k) => k.id === minted.accessKey.id)).toBe(false);
 	});
 
-	test('N3 providers, aliases, ingress-only projection and Functions env.AI binding', () => {
+	test('N3 providers, aliases, ingress-only projection and Functions env.AI binding', async () => {
 		// Create BYOK Anthropic & OpenAI-compatible provider connections (API key sealed, never returned)
 		const anth = h.core.ai.providers.createProvider(h.admin, {
 			name: 'anthropic',
@@ -431,8 +431,18 @@ describe('AiService lifecycle (N1)', () => {
 			baseUrl: 'https://ai.sites.test/v1',
 		});
 
+		// A manifest may also declare it itself; the deploy path has to know the type.
+		const deployed = () =>
+			(
+				h.core.functions as unknown as {
+					resolveBindings(p: typeof proj, b: FunctionManifest['bindings']): Promise<{ bindings: unknown[] }>;
+				}
+			).resolveBindings(proj, [{ type: 'ai', name: 'MODELS' }]);
+		expect((await deployed()).bindings).toEqual([{ type: 'ai', name: 'MODELS', baseUrl: 'https://ai.sites.test/v1' }]);
+
 		h.core.ai.gateway.detachProject(h.admin, proj);
 		expect(() => h.core.ai.providers.aiBindingForProject(proj.id)).toThrow(/not attached/i);
+		await expect(deployed()).rejects.toThrow(/yoal ai gateway attach/i);
 
 		// Cleanup provider & alias
 		h.core.ai.providers.deleteAlias(h.admin, alias.id);
