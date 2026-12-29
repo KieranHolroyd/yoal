@@ -158,4 +158,4 @@ Yoal has an MCP server, so an AI agent can deploy and inspect sites with the sam
 claude mcp add --transport http yoal https://control.example.com/mcp
 ```
 
-The client finds the sign-in server itself. You then approve it on a consent screen, and choose which permissions it gets. Destructive actions ask you to confirm. The tool list and the rules for tokens are on [MCP](/clients/mcp).
+For Claude, ChatGPT, VS Code and others, see [Connect an AI](/clients/connect-an-ai). The client finds the sign-in server itself. You then approve it on a consent screen, and choose which permissions it gets. Destructive actions ask you to confirm. The tool list and the rules for tokens are on [MCP](/clients/mcp).

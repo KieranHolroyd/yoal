@@ -24,6 +24,35 @@
 	const selectedCount = $derived(Object.values(selected).filter(Boolean).length);
 	const orgPolicy = $derived(data.orgs.find((org) => org.id === orgId)?.mcpGrants ?? 'allow');
 
+	// What Select all ticks: the sign-in scopes are always on, and an organisation that allows only
+	// read access ignores the rest, so ticking those would promise access the client never gets.
+	const selectable = $derived(
+		data.scopes.filter((s) => s.permission && (orgPolicy !== 'read-only' || s.read))
+	);
+	const allSelected = $derived(
+		selectable.length > 0 && selectable.every((s) => selected[s.scope])
+	);
+	const destructiveSelected = $derived(
+		data.scopes.filter((s) => s.destructive && selected[s.scope]).length
+	);
+
+	/** Select all, or clear every permission once they are all ticked. */
+	function toggleAll() {
+		const on = !allSelected;
+		if (on) for (const s of selectable) selected[s.scope] = true;
+		else for (const s of data.scopes) if (s.permission) selected[s.scope] = false;
+	}
+
+	const readable = $derived(data.scopes.filter((s) => s.permission && s.read));
+	const readOnlySelected = $derived(
+		data.scopes.every((s) => !s.permission || Boolean(selected[s.scope]) === s.read)
+	);
+
+	/** Tick every permission that only looks at things, and nothing else. */
+	function selectReadOnly() {
+		for (const s of data.scopes) if (s.permission) selected[s.scope] = s.read;
+	}
+
 	onMount(async () => {
 		const { data: client } = await authClient.oauth2.publicClient({
 			query: { client_id: data.clientId }
@@ -66,6 +95,7 @@
 	eyebrow="Authorization request"
 	title="Authorize {clientName || 'application'}"
 	description="Choose what this client may do on your behalf. You can revoke access at any time."
+	wide
 >
 	<div class="mb-4 flex items-center gap-3 rounded-xl border bg-card p-3 shadow-xs">
 		<span
@@ -110,37 +140,73 @@
 		>
 	{/if}
 
-	<fieldset class="overflow-hidden rounded-xl border bg-card shadow-xs">
+	<!-- `min-w-0`: a fieldset is otherwise never narrower than its longest unbroken line. -->
+	<fieldset class="min-w-0 overflow-hidden rounded-xl border bg-card shadow-xs">
 		<legend class="sr-only">Requested permissions</legend>
-		<div class="flex items-center justify-between border-b bg-muted/40 px-3.5 py-2">
-			<span class="text-xs font-medium text-muted-foreground">Permissions</span>
-			<span class="font-mono text-xs text-muted-foreground tabular-nums"
-				>{selectedCount}/{data.scopes.length}</span
+		<div class="flex items-center justify-between gap-3 border-b bg-muted/40 py-1.5 pr-2 pl-3.5">
+			<span class="text-xs font-medium text-muted-foreground"
+				>Permissions
+				<span class="ml-1 font-mono font-normal tabular-nums" aria-live="polite"
+					>{selectedCount}/{data.scopes.length}</span
+				></span
 			>
+			<div class="flex shrink-0 items-center gap-1">
+				{#if readable.length > 0}
+					<Button
+						variant="ghost"
+						size="xs"
+						aria-pressed={readOnlySelected}
+						class={readOnlySelected ? 'bg-background shadow-xs ring-1 ring-border' : ''}
+						disabled={pending}
+						onclick={selectReadOnly}>Read only</Button
+					>
+				{/if}
+				{#if selectable.length > 0}
+					<Button variant="ghost" size="xs" disabled={pending} onclick={toggleAll}
+						>{allSelected ? 'Clear all' : 'Select all'}</Button
+					>
+				{/if}
+			</div>
 		</div>
-		<ul class="max-h-80 divide-y overflow-y-auto">
+		<ul class="max-h-80 divide-y overflow-x-hidden overflow-y-auto">
 			{#each data.scopes as s (s.scope)}
 				<li>
 					<label
 						for={s.scope}
-						class="flex items-center gap-3 px-3.5 py-2.5 transition-colors {s.permission
+						class="flex items-start gap-3 px-3.5 py-2.5 transition-colors {s.permission
 							? 'cursor-pointer hover:bg-muted/40'
 							: 'cursor-not-allowed opacity-55'}"
 					>
-						<Checkbox id={s.scope} bind:checked={selected[s.scope]} disabled={!s.permission} />
-						<span class="min-w-0 flex-1 truncate text-xs" title={s.scope}
-							>{s.label ?? s.scope}
-							{#if s.label}<span class="font-mono text-muted-foreground"> · {s.scope}</span>{/if}</span
-						>
-						{#if orgPolicy === 'read-only' && s.permission && !s.read}<Badge variant="neutral"
-								>read-only org</Badge
-							>{/if}
-						{#if s.destructive}<Badge variant="danger">destructive</Badge>{/if}
-						{#if !s.permission}<Badge variant="neutral">not in your role</Badge>{/if}
+						<Checkbox
+							id={s.scope}
+							class="mt-px"
+							bind:checked={selected[s.scope]}
+							disabled={!s.permission}
+						/>
+						<span class="min-w-0 flex-1 text-xs">
+							<span class="flex flex-wrap items-center gap-x-2 gap-y-1">
+								<span class="min-w-0 wrap-anywhere">{s.label ?? s.scope}</span>
+								{#if orgPolicy === 'read-only' && s.permission && !s.read}<Badge variant="neutral"
+										>read-only org</Badge
+									>{/if}
+								{#if s.destructive}<Badge variant="danger">destructive</Badge>{/if}
+								{#if !s.permission}<Badge variant="neutral">sign-in</Badge>{/if}
+							</span>
+							{#if s.label}<span class="mt-0.5 block font-mono wrap-anywhere text-muted-foreground"
+									>{s.scope}</span
+								>{/if}
+						</span>
 					</label>
 				</li>
 			{/each}
 		</ul>
+		{#if destructiveSelected > 0}
+			<p class="border-t px-3.5 py-2 text-xs text-destructive" aria-live="polite">
+				Includes {destructiveSelected}
+				destructive {destructiveSelected === 1 ? 'permission' : 'permissions'}, such as deleting
+				things.
+			</p>
+		{/if}
 	</fieldset>
 
 	{#if error}<Alert.Root variant="destructive" class="mt-4"

@@ -38,6 +38,7 @@ import TerminalIcon from '@lucide/svelte/icons/terminal';
 import UsersIcon from '@lucide/svelte/icons/users';
 import WebhookIcon from '@lucide/svelte/icons/webhook';
 import ZapIcon from '@lucide/svelte/icons/zap';
+import PlugIcon from '@lucide/svelte/icons/plug';
 import type { NavSection } from '@yoal/docs';
 import type { RouteUrl, Subnav, SubnavIcon } from '#lib/nav/subnav.js';
 
@@ -71,6 +72,7 @@ const PAGE_ICONS: Record<string, SubnavIcon> = {
 	'observe/alerts': BellIcon,
 	'clients/cli': TerminalIcon,
 	'clients/rest-api': BracesIcon,
+	'clients/connect-an-ai': PlugIcon,
 	'clients/mcp': BotIcon,
 	'clients/assistant': MessageSquareIcon,
 	'cli/accounts-and-settings': SlidersHorizontalIcon,

@@ -57,6 +57,7 @@ export type SectionId =
 	| 'account'
 	| 'api-keys'
 	| 'connected-apps'
+	| 'connect-ai'
 	| 'general'
 	| 'members'
 	| 'access'
@@ -227,12 +228,38 @@ export const SECTIONS: Section[] = [
 		id: 'connected-apps',
 		group: 'you',
 		label: 'Connected apps',
+		tabLabel: 'Connected',
 		keywords: ['mcp', 'agents', 'claude', 'oauth'],
 		summary:
 			'The MCP clients and agents you have approved, what each may do, and when it last called.',
 		href: '/(dashboard)/settings/connected-apps',
 		path: '/settings/connected-apps',
 		icon: PlugIcon
+	},
+	{
+		id: 'connect-ai',
+		group: 'you',
+		label: 'Connect an AI',
+		tabLabel: 'Connect an AI',
+		tabOf: 'connected-apps',
+		keywords: [
+			'set up mcp',
+			'setup mcp',
+			'mcp server',
+			'claude code',
+			'chatgpt',
+			'codex',
+			'cursor',
+			'grok',
+			'copilot',
+			'gemini',
+			'agents'
+		],
+		summary: 'Let Claude, ChatGPT, Codex and other AI apps work with Yoal, step by step.',
+		// See `SectionHref`: the route is real, but `resolve()` cannot infer past 25 members.
+		href: '/(dashboard)/settings/connected-apps/connect' as unknown as SectionHref,
+		path: '/settings/connected-apps/connect',
+		icon: BotIcon
 	},
 	{
 		id: 'general',

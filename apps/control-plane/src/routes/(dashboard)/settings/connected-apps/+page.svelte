@@ -105,8 +105,10 @@
 				title="No connected apps"
 				description="When you approve an MCP client or agent on the consent screen, it appears here."
 			>
-				<Button size="sm" variant="outline" href={resolve('/(dashboard)/docs/[...slug]', { slug: 'clients/mcp' })}
-					>Connect an MCP client</Button
+				<Button
+					size="sm"
+					variant="outline"
+					href={resolve('/(dashboard)/settings/connected-apps/connect')}>Connect an AI</Button
 				>
 			</EmptyState>
 		</div>

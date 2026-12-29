@@ -13,7 +13,7 @@ The endpoint is your control plane's origin with `/mcp` added, for example `http
 claude mcp add --transport http yoal https://control.example.com/mcp
 ```
 
-Claude.ai and other clients that support remote MCP servers take the same URL in their own settings. The client finds the authorization server by itself, so you don't create client IDs or secrets by hand. If a client doesn't start sign-in on its own, run `/mcp` in Claude Code and choose `yoal`.
+Claude.ai and other clients that support remote MCP servers take the same URL in their own settings. [Connect an AI](/clients/connect-an-ai) has the steps for each of the common ones, and **Settings → Connected apps → Connect an AI** shows them with your address filled in. The client finds the authorization server by itself, so you don't create client IDs or secrets by hand. If a client doesn't start sign-in on its own, run `/mcp` in Claude Code and choose `yoal`.
 
 > [!NOTE]
 > MCP accepts OAuth tokens only. An API key (`yoal_…`) does not work at `/mcp`. Scripts and CI should call the [REST API](/clients/rest-api) or the [CLI](/clients/cli) with a key instead; see [API keys and tokens](/accounts/api-keys-and-tokens).
@@ -50,12 +50,13 @@ sequenceDiagram
 
 ### The consent screen
 
-The consent screen lists every permission the client asked for, with a count of how many are selected. You choose what to allow, then select **Allow access** or **Deny**.
+The consent screen lists every permission the client asked for, with a count of how many are selected. You choose what to allow, then select **Allow access** or **Deny**. **Select all** ticks every permission at once, the destructive ones included, and becomes **Clear all** once they are all ticked. In an organisation that allows only read access, it ticks only the read permissions. **Read only** ticks every permission that only looks at things and clears the rest. A client with only those can still create dashboards, edit the ones you made and cancel bulk operations you started, because Yoal asks for no write permission for those.
 
-- The sign-in scopes (`openid`, `profile`, `email`, `offline_access`) and the deployer-level permissions are ticked by default.
+- The sign-in scopes (`openid`, `profile`, `email`, `offline_access`) are always on, and carry a **sign-in** badge.
+- The deployer-level permissions are ticked by default.
 - Credential and console permissions (`database:credentials`, `storage:credentials`, `broker:credentials`, `email:credentials`, `database:console`) start unticked, because revealing passwords is a human decision.
 - Destructive permissions carry a **destructive** badge and start unticked.
-- Permissions your role does not include are shown greyed out with **not in your role**, and you cannot select them.
+- You can tick a permission your role does not include, but it has no effect: Yoal checks your role on every call.
 
 If you own the organisation and have not verified a second factor yet, Yoal sends you to the two-factor page before the consent screen appears. See [sign-in and two-factor](/accounts/sign-in-and-2fa).
 

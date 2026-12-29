@@ -113,7 +113,7 @@ export const usagePageKeys = [
 	'user-pools', 'deployments', 'pipelines', 'registry', 'logs', 'alerts', 'errors', 'dashboards', 'activity',
 	'runs', 'audit', 'nodes', 'capacity', 'resources', 'fleet', 'topology', 'platform', 'docs', 'new', 'notifications',
 	// Settings and server section ids (`settings/_lib/sections.ts`), prefixed so 'settings.storage' is not 'storage'
-	'settings.account', 'settings.api-keys', 'settings.connected-apps', 'settings.notification-preferences',
+	'settings.account', 'settings.api-keys', 'settings.connected-apps', 'settings.connect-ai', 'settings.notification-preferences',
 	'settings.general', 'settings.members', 'settings.usage', 'settings.export', 'settings.access', 'settings.sso',
 	'settings.access-requests', 'settings.service-accounts',
 	'settings.access-policies', 'settings.github', 'settings.git', 'settings.registry', 'settings.platform-registry',
