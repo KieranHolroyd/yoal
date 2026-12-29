@@ -1586,6 +1586,7 @@ export class NodeService {
 			this.ctx.moves.forgetNode(nodeId);
 			this.ctx.databaseReplicas.forgetNode(nodeId);
 		});
+		this.ctx.ai.rehomeServers();
 		this.ctx.audit.record({
 			principal,
 			action: 'node.remove',
@@ -1870,6 +1871,10 @@ export class NodeService {
 			...(() => {
 				const purges = this.ctx.ai.purgesForNode(node.id);
 				return purges.length > 0 ? { aiServerPurges: purges } : {};
+			})(),
+			...(() => {
+				const standby = this.ctx.ai.standbyForNode(node.id);
+				return standby.length > 0 ? { aiStandby: standby } : {};
 			})(),
 			...(() => {
 				const gw = this.ctx.ai.gateway.desiredForNode(node.id, isIngress);

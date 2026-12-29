@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, lte, or } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lte, or } from 'drizzle-orm';
 import {
 	aiKeyLimits,
 	aiModels,
@@ -12,6 +12,7 @@ import {
 } from '@yoal/db';
 import {
 	AI_KEY_PREFIX,
+	AI_COLD_START_SECONDS,
 	AI_SERVER_ID_PREFIX,
 	AI_SERVER_PORT_MAX,
 	AI_SERVER_PORT_MIN,
@@ -456,7 +457,7 @@ export class AiGatewayService {
 				cpus: 2,
 				deviceJson: JSON.stringify({ kind: 'cpu' }),
 				copies: 1,
-				idleJson: JSON.stringify({ mode: 'stop', afterSeconds: 900, coldStartTimeoutSeconds: 30 }),
+				idleJson: JSON.stringify({ mode: 'stop', afterSeconds: 900, coldStartTimeoutSeconds: AI_COLD_START_SECONDS }),
 				limitsJson: JSON.stringify({ maxConcurrency: 4 }),
 				directJson: JSON.stringify({ private: false, public: false }),
 				optionsJson: JSON.stringify(entry.options),
@@ -517,7 +518,7 @@ export class AiGatewayService {
 			const idle = parseJson<AiServerIdle>(row.idleJson, {
 				mode: 'stop',
 				afterSeconds: 900,
-				coldStartTimeoutSeconds: 30,
+				coldStartTimeoutSeconds: AI_COLD_START_SECONDS,
 			});
 			const enabled = orgOverrides.has(row.id) ? orgOverrides.get(row.id)! : true;
 			return {
@@ -589,7 +590,7 @@ export class AiGatewayService {
 		const idle = parseJson<AiServerIdle>(row.idleJson, {
 			mode: 'always',
 			afterSeconds: 900,
-			coldStartTimeoutSeconds: 60,
+			coldStartTimeoutSeconds: AI_COLD_START_SECONDS,
 		});
 		const now = this.ctx.now();
 
@@ -619,13 +620,14 @@ export class AiGatewayService {
 
 	/**
 	 * Maintenance sweep (AI10): stop `idle.mode: stop` servers that have seen no traffic for
-	 * `afterSeconds`, releasing their host RAM back to the node.
+	 * `afterSeconds`, releasing their host RAM back to the node. One that never came up goes to sleep
+	 * too, keeping its reason: the next request then starts it afresh instead of finding it `failed`.
 	 */
 	reapIdleServers(now = this.ctx.now()): number {
 		const rows = this.ctx.db
 			.select()
 			.from(aiServers)
-			.where(and(eq(aiServers.status, 'ready'), isNull(aiServers.deletedAt)))
+			.where(and(inArray(aiServers.status, ['ready', 'starting', 'failed']), isNotNull(aiServers.nodeId), isNull(aiServers.deletedAt)))
 			.all();
 
 		let stopped = 0;
@@ -633,17 +635,20 @@ export class AiGatewayService {
 			const idle = parseJson<AiServerIdle>(row.idleJson, {
 				mode: 'always',
 				afterSeconds: 900,
-				coldStartTimeoutSeconds: 60,
+				coldStartTimeoutSeconds: AI_COLD_START_SECONDS,
 			});
 			if (idle.mode !== 'stop') continue;
-			const last = row.lastActiveAt ?? row.updatedAt;
+			const last = row.lastActiveAt ?? (row.status === 'ready' ? row.updatedAt : row.createdAt);
 			if (now - last < idle.afterSeconds * 1000) continue;
 
 			this.ctx.db
 				.update(aiServers)
 				.set({
 					status: 'stopped',
-					statusReason: `Idle for ${idle.afterSeconds}s`,
+					statusReason:
+						row.status === 'failed' && row.statusReason
+							? `Its last start failed: ${row.statusReason}`.slice(0, 500)
+							: `Idle for ${idle.afterSeconds}s`,
 					updatedAt: now,
 				})
 				.where(eq(aiServers.id, row.id))
@@ -1014,7 +1019,7 @@ export class AiGatewayService {
 			const idle = parseJson<AiServerIdle>(server.idleJson, {
 				mode: 'always',
 				afterSeconds: 900,
-				coldStartTimeoutSeconds: 60,
+				coldStartTimeoutSeconds: AI_COLD_START_SECONDS,
 			});
 			const limits = parseJson<AiServerLimits>(server.limitsJson, { maxConcurrency: 4 });
 			const direct = parseJson<AiServerDirect>(server.directJson, { private: true, public: false });

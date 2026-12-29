@@ -484,6 +484,7 @@ export class AgentRuntime {
 						resource: {},
 					},
 				),
+			onAiServerReport: () => this.wakeHeartbeat(),
 			// docs/LOGS.md LP7: OTEL_* for process/container apps, never replacing the app's own.
 			...(config.otlpLogs
 				? {

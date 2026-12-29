@@ -25,9 +25,9 @@ describe('estimateParams', () => {
 	});
 
 	test('does not mistake version numbers for sizes', () => {
-		// "v2-m3" and "qwen3" carry no size; the weights decide (2.29 GB of 16-bit safetensors).
+		// "v2-m3" and "qwen3" carry no size; the weights decide (0.64 GB at 8 bits: about 0.6 billion).
 		const reranker = entry('bge-reranker-v2-m3');
-		expect(estimateParams(reranker)).toBe(Math.round(reranker.bytes / 2));
+		expect(estimateParams(reranker)).toBe(Math.round(reranker.bytes / 1.06));
 	});
 
 	test('falls back to the weight size and format', () => {

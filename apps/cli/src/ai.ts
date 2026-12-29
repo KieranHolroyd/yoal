@@ -48,6 +48,7 @@ export interface AiServerView {
 	memoryMb: number;
 	cpus: number;
 	status: string;
+	statusReason?: string | null;
 	attachments: AiServerAttachmentView[];
 }
 
@@ -173,7 +174,7 @@ export function formatModelRows(models: readonly AiModelView[]): string[][] {
 export function formatServerRows(servers: readonly AiServerView[]): string[][] {
 	return servers.map((s) => [
 		s.name,
-		s.status,
+		s.status === 'ready' || !s.statusReason ? s.status : `${s.status}: ${s.statusReason.slice(0, 80)}`,
 		s.modelName,
 		s.engine,
 		`${s.memoryMb} MB`,

@@ -106,7 +106,8 @@ describe('AI engine seam & format allowlist (AI3, AI4)', () => {
 		const llama = getEngineDriver('llama.cpp').render({
 			modelName: 'qwen3-4b',
 			modelDir: '/models/qwen3-4b',
-			engineVersion: 'b5400',
+			tasks: ['chat'],
+			engineVersion: 'b13741',
 			device: 'cpu',
 			cpus: 4,
 			memoryMb: 5120,
@@ -117,6 +118,42 @@ describe('AI engine seam & format allowlist (AI3, AI4)', () => {
 		expect(llama.args).toContain('/models/qwen3-4b/Qwen3-4B-Q4_K_M.gguf');
 		expect(llama.args).toContain('--metrics');
 		expect(llama.readinessPath).toBe('/health');
+
+		expect(llama.image).toBe('ghcr.io/ggml-org/llama.cpp:server-b13741');
+		// All slots share the context; divided by --parallel, a 1,100-token prompt was refused.
+		expect(llama.args).toContain('--kv-unified');
+		expect(llama.args).not.toContain('--embedding');
+
+		const gguf = (task: 'embed' | 'rerank') =>
+			getEngineDriver('llama.cpp').render({
+				modelName: 'm',
+				modelDir: '/models/m',
+				tasks: [task],
+				engineVersion: 'b13741',
+				device: 'cpu',
+				cpus: 4,
+				memoryMb: 2048,
+				maxConcurrency: 4,
+				options: { modelFile: 'm.gguf' },
+			}).args;
+		expect(gguf('embed').join(' ')).toContain('--embedding --pooling last');
+		expect(gguf('rerank')).toContain('--reranking');
+		expect(gguf('rerank')).not.toContain('--kv-unified');
+
+		// TEI counts texts: one full batch from each of the four callers must fit.
+		const tei = getEngineDriver('tei').render({
+			modelName: 'e',
+			modelDir: '/models/e',
+			tasks: ['embed'],
+			engineVersion: '1.9',
+			device: 'cpu',
+			cpus: 2,
+			memoryMb: 512,
+			maxConcurrency: 4,
+			options: { maxClientBatchSize: 256 },
+		}).args;
+		expect(tei[tei.indexOf('--max-concurrent-requests') + 1]).toBe('1024');
+		expect(tei[tei.indexOf('--max-client-batch-size') + 1]).toBe('256');
 
 		const vllm = getEngineDriver('vllm');
 		expect(vllm.deniedAdminPaths).toContain('/sleep');
@@ -599,7 +636,7 @@ describe('AiService lifecycle (N1)', () => {
 	});
 });
 
-describe('AiService catalogue sync moves first-party engine servers (yoal-tasks 0.2)', () => {
+describe('AiService catalogue sync moves first-party engine servers (yoal-tasks 0.3)', () => {
 	const h = makeHarness();
 	afterAll(() => h.cleanup());
 
@@ -614,7 +651,7 @@ describe('AiService catalogue sync moves first-party engine servers (yoal-tasks 
 		const before = h.core.projects.stateVersion();
 
 		expect(h.core.ai.syncCatalogueModels()).toBe(1);
-		expect(imageOf()).toBe('ghcr.io/kieranholroyd/yoal-tasks:0.2');
+		expect(imageOf()).toBe('ghcr.io/kieranholroyd/yoal-tasks:0.3');
 		expect(h.core.projects.stateVersion()).toBe(before + 1);
 		expect(h.core.ai.syncCatalogueModels()).toBe(0);
 	});
@@ -798,5 +835,124 @@ describe('Cross-node AI gateway mTLS service endpoints (docs/AI.md §7.1)', () =
 		const afterWorker = await h.core.nodes.desiredState('tok_worker');
 		expect(afterIngress.serviceEndpoints.find((e) => e.serviceId === server.id)).toBeUndefined();
 		expect(afterWorker.serviceProviders.find((p) => p.listenPort === server.hostPort)).toBeUndefined();
+	});
+});
+
+describe('AI servers that sleep, fail or lose their node (D530-D533)', () => {
+	const h = makeHarness();
+	afterAll(() => h.cleanup());
+	const row = (id: string) =>
+		h.sqlite
+			.query<
+				{ status: string; status_reason: string | null; node_id: string | null; host_port: number; engine: string; engine_version: string; memory_mb: number },
+				[string]
+			>('SELECT status, status_reason, node_id, host_port, engine, engine_version, memory_mb FROM ai_servers WHERE id = ?')
+			.get(id)!;
+
+	test('a heartbeat reason is shown until the server is ready', () => {
+		h.addNode('nod_a', 'worker-a');
+		h.core.ai.enableCatalogueEntry(h.admin, 'falconsai-nsfw-int8');
+		const { id } = h.core.ai.createServer(h.admin, { name: 'mod', model: 'nsfw' });
+		h.core.ai.applyHeartbeat('nod_a', [{ id, status: 'starting', reason: 'Downloading the model' }]);
+		expect(row(id)).toMatchObject({ status: 'starting', status_reason: 'Downloading the model' });
+		h.core.ai.applyHeartbeat('nod_a', [{ id, status: 'failed', reason: 'It ran out of memory' }]);
+		expect(h.core.ai.getServer(h.admin, id)).toMatchObject({ status: 'failed', statusReason: 'It ran out of memory' });
+		// An agent that sends no reason does not wipe the last one.
+		h.core.ai.applyHeartbeat('nod_a', [{ id, status: 'failed' }]);
+		expect(row(id).status_reason).toBe('It ran out of memory');
+		// An engine between two starts is not a server somebody stopped.
+		h.core.ai.applyHeartbeat('nod_a', [{ id, status: 'stopped' }]);
+		expect(row(id).status).toBe('starting');
+		h.core.ai.applyHeartbeat('nod_a', [{ id, status: 'running' }]);
+		expect(row(id)).toMatchObject({ status: 'ready', status_reason: null });
+	});
+
+	test('a sleeping server is a standby, ignores late reports, and a failed one goes to sleep too', () => {
+		const { id } = h.core.ai.createServer(h.admin, { name: 'naps', model: 'nsfw', idle: { mode: 'stop', afterSeconds: 60 } });
+		h.core.ai.applyHeartbeat('nod_a', [{ id, status: 'running' }]);
+		expect(h.core.ai.standbyForNode('nod_a')).toEqual([]);
+		h.core.ai.gateway.reapIdleServers(Date.now() + 120_000);
+		expect(row(id).status).toBe('stopped');
+		// The node had not stopped the engine yet when it sent this.
+		h.core.ai.applyHeartbeat('nod_a', [{ id, status: 'running' }]);
+		expect(row(id).status).toBe('stopped');
+		expect(h.core.ai.desiredForNode('nod_a').some((w) => w.id === id)).toBe(false);
+		const model = h.core.ai.getModel(h.admin, 'nsfw');
+		expect(h.core.ai.standbyForNode('nod_a')).toEqual([
+			{
+				id,
+				image: 'ghcr.io/kieranholroyd/yoal-tasks:0.3',
+				manifestHash: model.manifestHash,
+				prefetch: true,
+				source: model.source,
+				taskManifest: expect.objectContaining({ head: 'classify-image' }),
+			},
+		]);
+
+		expect(h.core.ai.gateway.wakeServer(id)).toMatchObject({ status: 'starting', coldStartTimeoutSeconds: 90 });
+		h.core.ai.applyHeartbeat('nod_a', [{ id, status: 'failed', reason: 'No image' }]);
+		h.core.ai.gateway.reapIdleServers(Date.now() + 120_000);
+		expect(row(id)).toMatchObject({ status: 'stopped', status_reason: 'Its last start failed: No image' });
+	});
+
+	test('the built-in moderation server is not downloaded before its first use, and gets the longer wait', () => {
+		const { serverId } = h.core.ai.gateway.ensureDefaultSharedNsfw()!;
+		const standby = () => h.core.ai.standbyForNode(row(serverId).node_id!).find((s) => s.id === serverId);
+		expect(standby()?.prefetch).toBe(false);
+		h.core.ai.gateway.wakeServer(serverId);
+		h.core.ai.gateway.reapIdleServers(Date.now() + 2_000_000);
+		expect(standby()?.prefetch).toBe(true);
+		h.sqlite.run("UPDATE ai_servers SET idle_json = json_set(idle_json, '$.coldStartTimeoutSeconds', 30) WHERE id = ?", [serverId]);
+		expect(h.core.ai.syncCatalogueModels()).toBe(1);
+		expect(h.core.ai.gateway.wakeServer(serverId).coldStartTimeoutSeconds).toBe(90);
+	});
+
+	test('an entry that changed engine takes its servers along, and versions that never worked are replaced', () => {
+		h.core.ai.enableCatalogueEntry(h.admin, 'qwen3-embedding-0.6b');
+		const { id, hostPort } = h.core.ai.createServer(h.admin, { name: 'vectors', model: 'qwen3-embed-0.6b', memoryMb: 1536 });
+		// What 0.24.0 created.
+		h.sqlite.run("UPDATE ai_models SET engine = 'tei', options_json = '{}' WHERE catalogue_id = 'qwen3-embedding-0.6b'");
+		h.sqlite.run("UPDATE ai_servers SET engine = 'tei', engine_version = '1.7', options_json = '{}', memory_mb = 1024 WHERE id = ?", [id]);
+		expect(h.core.ai.syncCatalogueModels()).toBe(2);
+		expect(row(id)).toMatchObject({ engine: 'llama.cpp', engine_version: 'b13741', memory_mb: 1536, host_port: hostPort! });
+		const desired = h.core.ai.desiredForNode(row(id).node_id!).find((w) => w.id === id)!;
+		expect(desired.aiServer!.args.join(' ')).toContain('/Qwen3-Embedding-0.6B-Q8_0.gguf');
+		expect(desired.aiServer!.args).toContain('--embedding');
+
+		h.sqlite.run("UPDATE ai_servers SET engine_version = 'b5400' WHERE id = ?", [id]);
+		expect(h.core.ai.syncCatalogueModels()).toBe(1);
+		expect(row(id).engine_version).toBe('b13741');
+		expect(h.core.ai.syncCatalogueModels()).toBe(0);
+	});
+
+	test('servers of a removed node start on another one, or say why they cannot', () => {
+		h.addNode('nod_b', 'worker-b', 4096);
+		h.sqlite.run("UPDATE nodes SET status = 'offline' WHERE id = 'nod_a'");
+		const { id } = h.core.ai.createServer(h.admin, { name: 'lost', model: 'nsfw' });
+		expect(row(id).node_id).toBe('nod_b');
+		h.core.ai.applyHeartbeat('nod_b', [{ id, status: 'running' }]);
+		expect(h.core.ai.rehomeServers()).toBe(0);
+
+		h.sqlite.run("UPDATE nodes SET status = 'online' WHERE id = 'nod_a'");
+		h.core.nodes.remove(h.admin, 'nod_b');
+		expect(row(id)).toMatchObject({ node_id: 'nod_a', status: 'pending' });
+		const ports = h.core.ai.desiredForNode('nod_a').map((w) => w.port);
+		expect(new Set(ports).size).toBe(ports.length);
+
+		h.sqlite.run("DELETE FROM nodes WHERE id = 'nod_a'");
+		expect(h.core.ai.rehomeServers()).toBeGreaterThan(0);
+		expect(row(id)).toMatchObject({ node_id: null, status: 'failed' });
+		expect(row(id).status_reason).toContain('Its node was removed');
+		// Nothing new to say on the next pass.
+		expect(h.core.ai.rehomeServers()).toBe(0);
+		h.addNode('nod_c', 'worker-c');
+		h.core.ai.rehomeServers();
+		expect(row(id)).toMatchObject({ node_id: 'nod_c', status: 'pending' });
+
+		// A deleted server whose node is gone has nobody to confirm its purge.
+		h.core.ai.deleteServer(h.admin, 'lost', { purge: true });
+		h.sqlite.run("DELETE FROM nodes WHERE id = 'nod_c'");
+		h.core.ai.rehomeServers();
+		expect(row(id)).toBeNull();
 	});
 });

@@ -1045,8 +1045,8 @@ export class HelperClient
 	}
 
 	/** Remove images no unit or container needs (docs/REGISTRY.md R3). Local images are kept. */
-	async pruneImages(): Promise<{ removed: number; kept: number; reclaimedBytes: number; failed: number }> {
-		const body = asRecord(await this.request('POST', '/v1/images/prune', {}, IMAGE_PRUNE_TIMEOUT_MS));
+	async pruneImages(keep: readonly string[] = []): Promise<{ removed: number; kept: number; reclaimedBytes: number; failed: number }> {
+		const body = asRecord(await this.request('POST', '/v1/images/prune', keep.length > 0 ? { keep } : {}, IMAGE_PRUNE_TIMEOUT_MS));
 		const count = (value: unknown) => (Array.isArray(value) ? value.length : 0);
 		const number = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
 		return {

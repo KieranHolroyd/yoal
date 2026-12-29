@@ -26,6 +26,34 @@ curl -X POST https://ai.example.com/v1/chat/completions \
   }'
 ```
 
+## Running a model yourself
+
+An admin enables a model once under **AI → Models**, which also records that you accept its licence. Then create a server for it under **AI → Servers**, or from the CLI:
+
+```sh
+yoal ai models enable qwen3-4b
+yoal ai servers create chat-4b --model qwen3-4b
+```
+
+The first start downloads the model and its engine, from a few seconds to several minutes. The server's page says what it is doing, and why if it does not start. Call it through the gateway as `<org>/<server>` or just `<server>`.
+
+| Model | What it does | Endpoint | Memory |
+| --- | --- | --- | --- |
+| `qwen3-4b`, `qwen3-8b` | Chat | `/v1/chat/completions` | 5 GB, 9 GB |
+| `bge-small-en` | English embeddings | `/v1/embeddings` | 0.5 GB |
+| `qwen3-embed-0.6b` | Multilingual embeddings | `/v1/embeddings` | 1.5 GB |
+| `bge-reranker-v2-m3` | Orders documents by relevance | `/v1/rerank` | 1.5 GB |
+| `whisper-turbo` | Speech to text | `/v1/audio/transcriptions` | 2.5 GB |
+| `kokoro-82m` | Text to speech | `/v1/audio/speech` | 1.5 GB |
+| `pp-ocrv5` | Reads text in images and PDFs | `/v1/read` | 1 GB |
+| `nsfw` | Image moderation, ready on every install as `yoal/nsfw` | `/v1/moderations` | 0.5 GB |
+
+These run on the processor, so expect them to be slower than a hosted service. On an older 6-core server the 4B chat model writes about 9 words a second and reads about 20, and a short recording takes about 12 seconds to transcribe. Stream chat answers, and keep prompts short.
+
+- **Speech** accepts OpenAI's voice names (`alloy`, `nova`, …) and Kokoro's own, and `response_format` `wav` (the default), `mp3`, `opus`, `flac` or `pcm`.
+- **Transcription** accepts `response_format` `json`, `verbose_json`, `text`, `srt` or `vtt`. Passing `language` avoids a wrong guess on very short clips.
+- **Sleeping servers**: with idle mode `stop`, a server frees its memory after a quiet period and the next request wakes it. That request waits, normally for a few seconds and at most 90 before it gets `503 model_starting`.
+
 ## Aliases and fallbacks
 
 An **alias** gives your apps a stable model name backed by an ordered list of targets (dedicated model servers, shared platform models, or BYOK provider routes). When a target is unavailable, overloaded, timed out or rate-limited, the gateway tries the next target in order.

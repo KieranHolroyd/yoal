@@ -202,11 +202,17 @@ interface InferenceEngine {
 | Engine | Use | Device | Notes |
 |---|---|---|---|
 | `vllm` | chat, embed, rerank, transcribe, read (VLMs), moderate (guard models) | NVIDIA first; AMD/Intel/CPU later | Image `vllm/vllm-openai` pinned by digest. OpenAI routes, `/v1/rerank`, `/score`, `/pooling`, `/tokenize`. Multi-LoRA. Sleep mode for idle GPUs. One process per model. `/metrics` gives `vllm:num_requests_waiting` and `vllm:kv_cache_usage_perc` (*verify names per version*). |
-| `llama.cpp` | chat, embed, rerank | CPU, small NVIDIA/Vulkan | `llama-server`, GGUF, OpenAI-compatible. The CPU path for chat. |
-| `tei` | embed, rerank | CPU, NVIDIA | Hugging Face text-embeddings-inference. Native `/embed`, `/rerank`; the gateway translates. |
+| `llama.cpp` | chat, embed, rerank | CPU, small NVIDIA/Vulkan | `llama-server`, GGUF, OpenAI-compatible, pinned to a build tag (`server-b13741`). The CPU path for chat, and for embedding and reranking models that TEI needs 3–4 GB for. One server does one task: the driver picks `--embedding`, `--reranking` or chat from the model's `tasks`. Chat slots share one context (`--kv-unified`): `maxModelLen` is what a single request may use, and what all of them share. |
+| `tei` | embed, rerank | CPU, NVIDIA | Hugging Face text-embeddings-inference 1.9 (1.7 crashes on CPUs without AVX-512). Native `/embed`, `/rerank`; the gateway translates. |
 | `yoal-tasks` | moderate, detect, read (classic OCR) | CPU, NVIDIA (CUDA execution provider) | First-party image: Python + ONNX Runtime + a fixed set of task heads (§4.3). |
-| `whisper` | transcribe | CPU | faster-whisper (MIT) behind an OpenAI-shaped route. GPU transcription uses `vllm`. |
+| `whisper` | transcribe | CPU | `yoal-whisper`: faster-whisper (MIT) behind an OpenAI-shaped route, with `json`, `verbose_json`, `text`, `srt` and `vtt` answers. A CPU works in 30-second windows, so a short clip costs as much as 30 seconds of audio (12 s on a 2015 Xeon D). GPU transcription uses `vllm`. |
 | `custom` | any declared | any | Org-supplied image that declares `protocol` and tasks. Dedicated servers only (§11.4). |
+
+**What the status says (D530).** The agent starts model servers in the background, outside the reconcile pass, so
+a download or a crashing engine never holds up apps or the gateway's routes. Its heartbeat carries a `reason` per
+server: what a starting one waits for ("Downloading the model"), or why one is not running, read from the unit's
+journal (`apps/agent/src/ai-failure.ts`: out of memory, image pull, crash, the engine's last error). The control
+plane shows it as `statusReason` and clears it when the server is ready.
 
 Ollama is not an engine (§16): its own model manager would fight the catalogue and cache.
 
@@ -218,7 +224,8 @@ registry, with:
 
 - A fixed HTTP contract: `POST /tasks/{classify-image|detect-image|redact-image|ocr|raster-pdf|speak}` taking
   image, PDF or text inputs and returning raw scores, boxes, redacted images, text lines, rasterised page images
-  or audio. `GET /healthz`, `GET /metrics`.
+  or audio. `GET /healthz`, `GET /metrics`. `speak` takes OpenAI's voice names and `response_format` `wav`
+  (default), `mp3`, `opus`, `flac` and `pcm`. Input it cannot read is a 400, never a 500.
 - Heads loaded from the mounted model directory by a manifest file (`yoal-task.json`) that names the head, its
   ONNX files, labels and thresholds. New classifier models need a manifest, not new code.
 - The base `yoal-tasks` image stays **lean and ONNX-only** (no PyTorch): image classification (ViT/CLIP-style NSFW
@@ -266,6 +273,9 @@ ai_models
   created_by, created_at
 ```
 
+`syncCatalogueModels` copies a corrected entry to the enabled model at boot. An entry that moved to another engine
+takes its servers along, in place (same name, port and keys), since weights and engine only work as a pair (D531).
+
 The **revision is a commit**, never a branch, and every file has a digest. A model whose files cannot be listed
 with digests (some gated repos) is refused until it can. Pickled `.bin`/`.pt` weights are refused; `safetensors`,
 `gguf`, `onnx` and `ctranslate2` only (`faster-whisper` uses CTranslate2 `model.bin`, validated by its binary
@@ -281,11 +291,11 @@ card before shipping; licences change*):
 | Task | CPU entries | GPU entries |
 |---|---|---|
 | chat | `Qwen/Qwen3-4B-GGUF` (`Q4_K_M`, 2.5 GB, Apache-2.0, `bc640142c66e`) and `Qwen3-8B-GGUF` (5.0 GB) on `llama.cpp` | Qwen3 8B/30B-A3B (Apache-2.0), `openai/gpt-oss-20b` (Apache-2.0, `6cee5e81ee83`), `google/gemma-4-E2B/E4B-it` (Apache-2.0) on `vllm` |
-| embed | `BAAI/bge-small-en-v1.5` (MIT, 134 MB `safetensors`, `5c38ec7c405e`), `Qwen/Qwen3-Embedding-0.6B` (Apache-2.0, 1.19 GB `safetensors`, `97b0c614be4d`) on `tei` | same on `tei`/`vllm` (`BAAI/bge-m3` ships ONNX/pickle only, no upstream `safetensors`) |
-| rerank | `BAAI/bge-reranker-v2-m3` (Apache-2.0, 2.27 GB `safetensors`, `953dc6f6f85a`) on `tei` | Qwen3-Reranker on `vllm` |
+| embed | `BAAI/bge-small-en-v1.5` (MIT, 134 MB `safetensors`, `5c38ec7c405e`), on `tei`; `Qwen/Qwen3-Embedding-0.6B-GGUF` (`Q8_0`, 0.64 GB, Apache-2.0, `370f27d7550e`) on `llama.cpp` | same on `tei`/`vllm` (`BAAI/bge-m3` ships ONNX/pickle only, no upstream `safetensors`) |
+| rerank | `gpustack/bge-reranker-v2-m3-GGUF` (`Q8_0`, 0.64 GB, Apache-2.0, `3093af03b1a6`) on `llama.cpp` | Qwen3-Reranker on `vllm` |
 | transcribe | `mobiuslabsgmbh/faster-whisper-large-v3-turbo` (MIT, 1.62 GB `ctranslate2`, `0a363e9161cb`) on `whisper` | `openai/whisper-large-v3-turbo` (MIT, `41f01f3fe87f`) on `vllm` |
 | speak | `Kokoro-82M` v1.0 ONNX (Apache-2.0, `1939ad2a8e41` / `kokoro-onnx` v1.0) on `yoal-tasks` (N1 head) | — |
-| read | PP-OCRv5 mobile ONNX via RapidOCR (Apache-2.0) on `yoal-tasks`; `ibm-granite/granite-docling-258M` (Apache-2.0, `cfc93c2fafd4`) on `yoal-tasks-docling` (N4) | `PaddlePaddle/PaddleOCR-VL` (Apache-2.0, custom code), `allenai/olmOCR-2-7B-1025` (Apache-2.0, `7c6fa1611328`) on `vllm` |
+| read | PP-OCRv5 mobile ONNX via RapidOCR (Apache-2.0; detector from `PaddlePaddle/PP-OCRv5_mobile_det_onnx`, `e6f4fa85f00e`) on `yoal-tasks`; `ibm-granite/granite-docling-258M` (Apache-2.0, `cfc93c2fafd4`) on `yoal-tasks-docling` (N4) | `PaddlePaddle/PaddleOCR-VL` (Apache-2.0, custom code), `allenai/olmOCR-2-7B-1025` (Apache-2.0, `7c6fa1611328`) on `vllm` |
 | moderate (image) | `onnx-community/nsfw_image_detection-ONNX` (`model_uint8.onnx`, 83 MB, Apache-2.0 from `Falconsai/nsfw_image_detection`, `1ceb3c7fe1e9`) on `yoal-tasks`; `Marqo/nsfw-image-detection-384` (Apache-2.0, 22 MB, needs ONNX export) | `google/shieldgemma-2-4b-it` (Gemma Terms, gated, `eaf60452b5fc`) on `vllm`, opt-in |
 | moderate (text) | — | `ibm-granite/granite-guardian-3.2-5b` (Apache-2.0, `d97903719a4f`), Llama Guard 4 (Llama licence) on `vllm`, opt-in |
 | detect | `notAI-tech/NudeNet` v3 (**confirmed AGPL-3.0** + YOLOv8n/m): not in the default catalogue; opt-in only after accepting AGPL-3.0 | same |
@@ -403,10 +413,14 @@ RAM on CPU nodes and VRAM on GPU nodes are both scarce. `idle.mode`:
 - `always`: stays loaded.
 - `stop` **(ships in N2, default for `yoal/nsfw` and CPU servers)**: after `afterSeconds` (default 600–900 s)
   with no requests, the unit stops and its memory/GPU claim is released to a `standby` claim that may be taken by
-  others; the next gateway request starts it on any matching node with a warm cache and holds the request up to
-  `coldStartTimeoutSeconds` (default 30 s for CPU ONNX, 300 s for large models) before returning
-  `503 model_starting` with a `Retry-After`. On a warm local cache, lean ONNX `yoal-tasks` containers cold-start
-  in a few seconds.
+  others; the next gateway request starts it and holds the request up to `coldStartTimeoutSeconds` (default 90 s)
+  before returning `503 model_starting` with a `Retry-After`. The node knows its sleeping servers from
+  `aiStandby` in its desired state: it keeps their engine image through the hourly image prune and their weights
+  in the cache, and fetches both weights and task manifest ahead of the first request (not for the built-in
+  `yoal/nsfw` before its first use). Waking is then a container start: seconds for ONNX and small GGUF models. A
+  server that failed to start goes to sleep as well, so the next request tries it afresh.
+- **A removed node (D533).** Model servers hold no data, so they do not block removing a node: they are placed on
+  another one, or marked `failed` with the reason and tried again on every maintenance pass.
 - `sleep` **(vLLM GPU, ships in N6)**: after `afterSeconds` with no requests, the agent calls `/sleep?level=1`
   (weights to host RAM, KV cache freed). The gateway wakes it on the next request and holds that request until
   `/wake_up` returns (seconds, S2 measures). The GPU claim is kept: sleeping frees memory for nothing else in the
@@ -448,6 +462,14 @@ zero extra hop use private direct access (§8).
   file from desired state and signals a reload. If the control plane is down, the gateway keeps serving the last
   state; a key revoked while the control plane is down stays valid until it is back (the same bound as every
   other desired-state change).
+
+**Slow answers and Cloudflare (D532).** Cloudflare ends a request that stays silent for 100 seconds, and a small CPU
+can need longer to read a long prompt. For a request that came through Cloudflare (`cf-ray`), the gateway starts the
+reply after 80 seconds: spaces in front of JSON, comment lines in an event stream. A failure after that point is an
+error body with status 200. Speech and images are binary and cannot start early; everyone else keeps exact statuses.
+
+**Errors (D532).** An engine's 4xx becomes `invalid_request` with the engine's own sentence, media that cannot be
+fetched or read is a 400 `invalid_media`, and only a server that is really down is `model_unavailable`.
 
 ### 7.2 Authentication (AI12)
 

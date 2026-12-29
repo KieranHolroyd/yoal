@@ -9,6 +9,7 @@ import {
 	workloads,
 } from '@yoal/db';
 import {
+	AI_COLD_START_SECONDS,
 	AI_MODEL_ID_PREFIX,
 	AI_SERVER_ID_PREFIX,
 	AI_SERVER_PORT_MAX,
@@ -55,6 +56,7 @@ import {
 	type AiServerUpdateInput,
 	type AiServerView,
 	type AiSharedServerCreateInput,
+	type AiStandby,
 	type AiTask,
 	type Permission,
 	type Principal,
@@ -91,6 +93,16 @@ const ACTIVE_SERVER_STATUSES: AiServerStatus[] = ['pending', 'pulling', 'startin
  */
 /** Engines whose images Yoal builds and publishes (docker/yoal-tasks*, docker/yoal-whisper). */
 const FIRST_PARTY_ENGINES: ReadonlySet<string> = new Set(['yoal-tasks', 'yoal-tasks-docling', 'whisper']);
+
+/**
+ * Third-party engine versions that never served a request, so servers pinned to them move to the
+ * driver's default (D531): llama.cpp `b5400` is a tag that was never published (Yoal ran whatever
+ * `server` pointed at), and TEI 1.7 crashes on CPUs without AVX-512.
+ */
+const UNUSABLE_ENGINE_VERSIONS: Partial<Record<AiEngineId, readonly string[]>> = {
+	'llama.cpp': ['b5400'],
+	tei: ['1.7'],
+};
 
 export class AiService {
 	readonly gateway: AiGatewayService;
@@ -261,12 +273,13 @@ export class AiService {
 	 * its entry when it is enabled, so a corrected entry (a weights file the engine cannot load, a
 	 * new revision) would otherwise never reach the servers running it: the new manifest hash moves
 	 * their desired state and each node fetches the new weights and restarts the server on its own.
-	 * A row whose engine or licence terms changed is left alone: servers pin the engine, and new
-	 * licence terms need a person to accept them.
+	 * A row whose licence terms changed is left alone: a person has to accept new terms.
 	 *
-	 * Servers of a first-party engine (an image Yoal builds and publishes) also move to the
-	 * catalogue's `engineVersion`, so a fixed image reaches them without a redeploy. Third-party
-	 * engine versions stay pinned per server. Returns how many model and server rows changed.
+	 * When an entry moved to another engine, its servers move with it, in place: same name, address,
+	 * port and keys, because the weights and the engine only work as a pair. Servers of a first-party
+	 * engine (an image Yoal builds and publishes) also move to the catalogue's `engineVersion`, so a
+	 * fixed image reaches them without a redeploy. Third-party versions stay pinned per server, except
+	 * the ones in `UNUSABLE_ENGINE_VERSIONS`. Returns how many model and server rows changed.
 	 */
 	syncCatalogueModels(): number {
 		const rows = this.ctx.db.select().from(aiModels).where(isNotNull(aiModels.catalogueId)).all();
@@ -277,11 +290,12 @@ export class AiService {
 		let changed = 0;
 		for (const row of rows) {
 			const entry = findCatalogueEntry(row.catalogueId!);
-			if (!entry || entry.engine !== row.engine) continue;
+			if (!entry) continue;
 			const stored = parseJson<Partial<AiModelLicence>>(row.licenceJson, {});
 			if (licenceTerms(stored) !== licenceTerms(entry.licence)) continue;
 			const next = {
 				tasksJson: JSON.stringify(entry.tasks),
+				engine: entry.engine,
 				sourceJson: JSON.stringify(entry.source),
 				format: entry.format,
 				bytes: entry.bytes,
@@ -299,6 +313,25 @@ export class AiService {
 					.run();
 				changed += 1;
 			}
+			const relocated = this.ctx.db
+				.select()
+				.from(aiServers)
+				.where(and(eq(aiServers.modelId, row.id), ne(aiServers.engine, entry.engine), isNull(aiServers.deletedAt)))
+				.all();
+			for (const server of relocated) {
+				this.ctx.db
+					.update(aiServers)
+					.set({
+						engine: entry.engine,
+						engineVersion: entry.engineVersion,
+						optionsJson: JSON.stringify(entry.options),
+						memoryMb: Math.max(server.memoryMb, entry.profile.minMemoryMb),
+						updatedAt: Date.now(),
+					})
+					.where(eq(aiServers.id, server.id))
+					.run();
+			}
+			changed += relocated.length;
 			if (FIRST_PARTY_ENGINES.has(entry.engine)) {
 				const moved = this.ctx.db
 					.update(aiServers)
@@ -315,6 +348,29 @@ export class AiService {
 					.all();
 				changed += moved.length;
 			}
+		}
+		// Every server, an organisation's own models included.
+		for (const [engine, versions] of Object.entries(UNUSABLE_ENGINE_VERSIONS))
+			changed += this.ctx.db
+				.update(aiServers)
+				.set({ engineVersion: getEngineDriver(engine as AiEngineId).defaultVersion, updatedAt: Date.now() })
+				.where(and(eq(aiServers.engine, engine), inArray(aiServers.engineVersion, [...versions]), isNull(aiServers.deletedAt)))
+				.returning({ id: aiServers.id })
+				.all().length;
+		// The built-in moderation server was created with a 30-second limit no cold start could meet.
+		for (const server of this.ctx.db
+			.select({ id: aiServers.id, idleJson: aiServers.idleJson })
+			.from(aiServers)
+			.where(and(eq(aiServers.createdBy, 'system'), isNull(aiServers.deletedAt)))
+			.all()) {
+			const idle = parseJson<AiServerIdle | null>(server.idleJson, null);
+			if (!idle || idle.coldStartTimeoutSeconds >= AI_COLD_START_SECONDS) continue;
+			this.ctx.db
+				.update(aiServers)
+				.set({ idleJson: JSON.stringify({ ...idle, coldStartTimeoutSeconds: AI_COLD_START_SECONDS }), updatedAt: Date.now() })
+				.where(eq(aiServers.id, server.id))
+				.run();
+			changed += 1;
 		}
 		if (changed > 0) this.ctx.projects.bump();
 		return changed;
@@ -463,7 +519,7 @@ export class AiService {
 		const idle: AiServerIdle = {
 			mode: input.idle?.mode ?? 'stop',
 			afterSeconds: input.idle?.afterSeconds ?? 900,
-			coldStartTimeoutSeconds: input.idle?.coldStartTimeoutSeconds ?? 60,
+			coldStartTimeoutSeconds: input.idle?.coldStartTimeoutSeconds ?? AI_COLD_START_SECONDS,
 		};
 		if (idle.mode === 'sleep') {
 			throw new ValidationError('GPU sleep mode ships in phase N6; use "stop" or "always".');
@@ -694,7 +750,7 @@ export class AiService {
 		const idle: AiServerIdle = {
 			mode: input.idle?.mode ?? 'always',
 			afterSeconds: input.idle?.afterSeconds ?? 900,
-			coldStartTimeoutSeconds: input.idle?.coldStartTimeoutSeconds ?? 60,
+			coldStartTimeoutSeconds: input.idle?.coldStartTimeoutSeconds ?? AI_COLD_START_SECONDS,
 		};
 		const direct: AiServerDirect = {
 			private: true,
@@ -705,6 +761,7 @@ export class AiService {
 		driver.render({
 			modelName: model.name,
 			modelDir: `/models/${model.name}`,
+			tasks: parseJson<AiTask[]>(model.tasksJson, []),
 			engineVersion: driver.defaultVersion,
 			device: 'cpu',
 			cpus,
@@ -815,7 +872,7 @@ export class AiService {
 		const currentIdle = parseJson<AiServerIdle>(row.idleJson, {
 			mode: 'always',
 			afterSeconds: 900,
-			coldStartTimeoutSeconds: 60,
+			coldStartTimeoutSeconds: AI_COLD_START_SECONDS,
 		});
 		const nextIdle: AiServerIdle = {
 			...currentIdle,
@@ -1091,7 +1148,8 @@ export class AiService {
 		return [gwVer, directVer].filter(Boolean).join(':');
 	}
 
-	desiredForNode(nodeId: string): WorkloadDesired[] {
+	/** Live servers on a node with their model and what their engine should run. */
+	private renderedServers(nodeId: string) {
 		const rows = this.ctx.db
 			.select()
 			.from(aiServers)
@@ -1109,42 +1167,73 @@ export class AiService {
 				.map((m) => [m.id, m]),
 		);
 
-		const orgNetworks = featureEnabled(this.ctx.config, 'ORG_NETWORKS');
-		const out: WorkloadDesired[] = [];
-
-		for (const row of rows) {
-			if (!row.hostPort) continue;
+		return rows.flatMap((row) => {
 			const model = modelsById.get(row.modelId);
-			if (!model) continue;
-
+			if (!row.hostPort || !model) return [];
 			const idle = parseJson<AiServerIdle>(row.idleJson, {
 				mode: 'always',
 				afterSeconds: 900,
-				coldStartTimeoutSeconds: 60,
+				coldStartTimeoutSeconds: AI_COLD_START_SECONDS,
 			});
-			// Stopped idle servers stay absent from desired workloads until woken (N2).
-			if (row.status === 'stopped' && idle.mode === 'stop') continue;
-
-			const driver = getEngineDriver(row.engine as AiEngineId);
 			const limits = parseJson<AiServerLimits>(row.limitsJson, { maxConcurrency: 4 });
-			const options = parseJson<AiEngineOptions>(row.optionsJson, {});
-			const source = parseJson<AiModelSource | null>(model.sourceJson, null);
-			const taskManifest = model.taskManifestJson
-				? parseJson<Record<string, unknown> | null>(model.taskManifestJson, null)
-				: null;
-
-			const rendered = driver.render({
+			const modelOptions = parseJson<AiEngineOptions>(model.optionsJson, {});
+			const rendered = getEngineDriver(row.engine as AiEngineId).render({
 				modelName: model.name,
 				modelDir: `/models/${model.name}`,
+				tasks: parseJson<AiTask[]>(model.tasksJson, []),
 				engineVersion: row.engineVersion,
 				device: 'cpu',
 				cpus: row.cpus,
 				memoryMb: row.memoryMb,
 				maxConcurrency: limits.maxConcurrency,
 				maxModelLen: limits.maxModelLen,
-				options,
+				options: {
+					...parseJson<AiEngineOptions>(row.optionsJson, {}),
+					// Facts about the weights, not choices of this server: its copy goes stale when the
+					// catalogue ships other files.
+					modelFile: modelOptions.modelFile,
+					voicesFile: modelOptions.voicesFile,
+					pooling: modelOptions.pooling,
+				},
 			});
+			return [
+				{
+					row: { ...row, hostPort: row.hostPort },
+					model,
+					rendered,
+					source: parseJson<AiModelSource | null>(model.sourceJson, null),
+					taskManifest: model.taskManifestJson
+						? parseJson<Record<string, unknown> | null>(model.taskManifestJson, null)
+						: null,
+					// Asleep: absent from the desired workloads until a request wakes it (N2).
+					asleep: row.status === 'stopped' && idle.mode === 'stop',
+				},
+			];
+		});
+	}
 
+	/** Sleeping servers of a node, so it keeps (or fetches) what a wake-up needs. */
+	standbyForNode(nodeId: string): AiStandby[] {
+		return this.renderedServers(nodeId)
+			.filter((server) => server.asleep)
+			.slice(0, 200)
+			.map(({ row, model, rendered, source, taskManifest }) => ({
+				id: row.id,
+				image: rendered.image,
+				manifestHash: model.manifestHash,
+				// The built-in moderation server exists on every install; most never call it.
+				prefetch: row.createdBy !== 'system' || row.lastActiveAt !== null,
+				...(source ? { source } : {}),
+				...(taskManifest ? { taskManifest } : {}),
+			}));
+	}
+
+	desiredForNode(nodeId: string): WorkloadDesired[] {
+		const orgNetworks = featureEnabled(this.ctx.config, 'ORG_NETWORKS');
+		const out: WorkloadDesired[] = [];
+
+		for (const { row, model, rendered, source, taskManifest, asleep } of this.renderedServers(nodeId)) {
+			if (asleep) continue;
 			const activationVersion = sha256Hex(
 				JSON.stringify({
 					id: row.id,
@@ -1218,7 +1307,7 @@ export class AiService {
 
 	applyHeartbeat(
 		nodeId: string,
-		reports: ReadonlyArray<{ id: string; status: WorkloadStatus }> | undefined,
+		reports: ReadonlyArray<{ id: string; status: WorkloadStatus; reason?: string }> | undefined,
 	): void {
 		if (!reports?.length) return;
 		const byId = new Map(reports.filter((r) => isAiServerId(r.id)).map((r) => [r.id, r]));
@@ -1234,18 +1323,20 @@ export class AiService {
 		for (const row of rows) {
 			const rep = byId.get(row.id);
 			if (!rep) continue;
+			// Put to sleep here: the node may still report the engine it is about to stop, and believing
+			// that would wake the server again. Only a request does (`wakeServer`).
+			const idle = parseJson<Partial<AiServerIdle>>(row.idleJson, {});
+			if (row.status === 'stopped' && idle.mode === 'stop') continue;
+			// `stopped` from a node is an engine between two starts. A server that should sleep is not
+			// in its desired state, so it never reports one.
 			const next: AiServerStatus =
-				rep.status === 'running'
-					? 'ready'
-					: rep.status === 'starting' || rep.status === 'pending'
-						? 'starting'
-						: rep.status === 'stopped'
-							? 'stopped'
-							: 'failed';
-			if (row.status !== next) {
+				rep.status === 'running' ? 'ready' : rep.status === 'failed' ? 'failed' : 'starting';
+			const reason =
+				next === 'ready' ? null : (rep.reason?.slice(0, 500) ?? (row.status === next ? row.statusReason : null));
+			if (row.status !== next || row.statusReason !== reason) {
 				this.ctx.db
 					.update(aiServers)
-					.set({ status: next, updatedAt: now })
+					.set({ status: next, statusReason: reason, updatedAt: now })
 					.where(eq(aiServers.id, row.id))
 					.run();
 			}
@@ -1330,6 +1421,88 @@ export class AiService {
 				this.ctx.db.delete(aiServers).where(eq(aiServers.id, id)).run();
 			}
 		})();
+	}
+
+	/**
+	 * Move servers whose node is gone (D533). A model server keeps nothing but a cache of its weights,
+	 * so it starts somewhere else by itself; without this it stayed `starting` on the deleted node for
+	 * good. One that fits nowhere says so and is tried again on every maintenance pass. Returns how
+	 * many rows changed.
+	 */
+	rehomeServers(): number {
+		const known = new Set(this.ctx.db.select({ id: nodes.id }).from(nodes).all().map((node) => node.id));
+		const lost = this.ctx.db
+			.select()
+			.from(aiServers)
+			.all()
+			.filter((row) => !row.nodeId || !known.has(row.nodeId));
+		let changed = 0;
+		for (const row of lost) {
+			if (row.deletedAt) {
+				// Nobody is left to confirm the purge, and there is nothing to purge.
+				if (!row.purgeRequestedAt) continue;
+				this.ctx.sqlite.transaction(() => {
+					this.ctx.db.delete(aiServerAttachments).where(eq(aiServerAttachments.serverId, row.id)).run();
+					this.ctx.db.delete(aiServers).where(eq(aiServers.id, row.id)).run();
+				})();
+				changed += 1;
+				continue;
+			}
+			const model = this.ctx.db.select().from(aiModels).where(eq(aiModels.id, row.modelId)).get();
+			if (!model) continue;
+			const asleep =
+				row.status === 'stopped' && parseJson<Partial<AiServerIdle>>(row.idleJson, {}).mode === 'stop';
+			let next: Partial<typeof aiServers.$inferInsert>;
+			try {
+				const nodeId = this.placeNear(this.attachedAppNode(row.id), row.memoryMb, model.manifestHash);
+				next = {
+					nodeId,
+					hostPort: this.allocatePort(nodeId),
+					...(asleep ? {} : { status: 'pending', statusReason: 'Moved here because its node was removed' }),
+				};
+			} catch (error) {
+				const why = error instanceof Error ? error.message : String(error);
+				next = {
+					nodeId: null,
+					status: 'failed',
+					statusReason: `Its node was removed and it fits on no other one: ${why}`.slice(0, 500),
+				};
+				if (row.nodeId === null && row.statusReason === next.statusReason) continue;
+			}
+			this.ctx.db
+				.update(aiServers)
+				.set({ ...next, updatedAt: Date.now() })
+				.where(eq(aiServers.id, row.id))
+				.run();
+			changed += 1;
+		}
+		if (changed > 0) {
+			this.gateway.reconcileIngressEndpoints();
+			this.ctx.projects.bump();
+		}
+		return changed;
+	}
+
+	/** The preferred node when it fits there, any other one otherwise. */
+	private placeNear(preferred: string | null, memoryMb: number, manifestHash: string): string {
+		if (preferred) {
+			try {
+				return this.place(preferred, memoryMb, manifestHash);
+			} catch {}
+		}
+		return this.place('auto', memoryMb, manifestHash);
+	}
+
+	/** Where an app attached to this server runs: private access only works on the same node. */
+	private attachedAppNode(serverId: string): string | null {
+		return (
+			this.ctx.db
+				.select({ nodeId: workloads.nodeId })
+				.from(aiServerAttachments)
+				.innerJoin(workloads, eq(workloads.projectId, aiServerAttachments.projectId))
+				.where(eq(aiServerAttachments.serverId, serverId))
+				.get()?.nodeId ?? null
+		);
 	}
 
 	reservedByNode(): Map<string, number> {
@@ -1730,7 +1903,7 @@ export class AiService {
 			idle: parseJson<AiServerIdle>(row.idleJson, {
 				mode: 'always',
 				afterSeconds: 900,
-				coldStartTimeoutSeconds: 60,
+				coldStartTimeoutSeconds: AI_COLD_START_SECONDS,
 			}),
 			limits: parseJson<AiServerLimits>(row.limitsJson, { maxConcurrency: 4 }),
 			direct: parseJson<AiServerDirect>(row.directJson, { private: true, public: false }),

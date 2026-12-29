@@ -2135,8 +2135,8 @@ export class SystemdDriver {
 	}
 
 	/** Remove images no unit or container needs (docs/REGISTRY.md R3); local images are kept. */
-	async pruneImages(): Promise<ImagePruneResult> {
-		return pruneNodeImages({ runner: this.runner, podmanPath: this.podmanPath, quadletDir: this.quadletDir });
+	async pruneImages(keep: readonly string[] = []): Promise<ImagePruneResult> {
+		return pruneNodeImages({ runner: this.runner, podmanPath: this.podmanPath, quadletDir: this.quadletDir, keep });
 	}
 
 	async startStudio(): Promise<void> {

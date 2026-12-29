@@ -25,6 +25,7 @@ import {
 	assertRecord,
 	assertString,
 	parseApplyRequest,
+	parseKeepImages,
 	ValidationError,
 	type WorkloadActivation,
 	type WorkloadDesired,
@@ -142,7 +143,7 @@ export interface HelperRuntime {
 	/** Role, replay position and read-only state of one member (W9-SPEC §5.6). */
 	memberStatus?(id: string): Promise<{ inRecovery: boolean; lsn: string | null; streaming: boolean; readOnly: boolean }>;
 	/** Remove images no unit or container needs (docs/REGISTRY.md R3). Optional for test fakes. */
-	pruneImages?(): Promise<ImagePruneResult>;
+	pruneImages?(keep?: readonly string[]): Promise<ImagePruneResult>;
 	/** The platform registry's pull-through mirror (docs/REGISTRY.md G4). Optional for test fakes. */
 	applyRegistryMirror?(request: MirrorRequest): Promise<{ upstreams: string[]; changed: boolean }>;
 	startStudio(): Promise<void>;
@@ -320,7 +321,7 @@ export function createHandler(
 			if (path === '/v1/images/prune') {
 				if (method !== 'POST') return methodNotAllowed('POST');
 				if (!runtime.pruneImages) return json({ error: 'not_found', path }, 404);
-				return json({ ok: true, ...(await runtime.pruneImages()) });
+				return json({ ok: true, ...(await runtime.pruneImages(parseKeepImages(await readJson(request, maxBodyBytes)))) });
 			}
 
 			if (path === '/v1/slice') {

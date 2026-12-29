@@ -11,6 +11,8 @@ import type { CommandRunner } from './systemd.ts';
  * - **Kept:** every image a Quadlet unit names (`Image=`, apps and managed services alike), every
  *   image a container (running or stopped) uses, and every `localhost/…` image. Local images were
  *   loaded with `podman load` and cannot be pulled again, so only an operator removes them.
+ *   Also the engine images of AI servers that are scaled to zero (`keep`): they have no unit while
+ *   they sleep, and pulling a gigabyte again would make every wake-up time out.
  * - **Removed:** everything else, including dangling layers, with `podman rmi` and no `--force`,
  *   so an image podman still considers in use is skipped rather than broken.
  *
@@ -98,6 +100,8 @@ export async function pruneNodeImages(options: {
 	runner: CommandRunner;
 	podmanPath: string;
 	quadletDir: string;
+	/** More references to keep, already validated by the caller. */
+	keep?: readonly string[];
 }): Promise<ImagePruneResult> {
 	const { runner, podmanPath, quadletDir } = options;
 	const unitTexts: string[] = [];
@@ -107,6 +111,7 @@ export async function pruneNodeImages(options: {
 		if (text !== null) unitTexts.push(text);
 	}
 	const keepRefs = imagesInUnits(unitTexts);
+	for (const ref of options.keep ?? []) keepRefs.add(normalizeImageRef(ref));
 	const listed = await runner.run([podmanPath, 'images', '--all', '--format', 'json']);
 	if (listed.code !== 0)
 		throw new Error(`podman images failed (${listed.code}): ${(listed.stderr || listed.stdout).trim().slice(0, 300)}`);

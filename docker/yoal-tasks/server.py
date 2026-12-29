@@ -4,7 +4,7 @@ yoal-tasks: lean, offline, ONNX-only CPU inference server (docs/AI.md §4.3).
 Loads one head from YOAL_MODEL_DIR using `yoal-task.json` (mounted read-only, no egress):
   - classify-image : ViT/CLIP ONNX image classification (e.g. Falconsai NSFW int8)
   - ocr            : PP-OCRv5 ONNX via RapidOCR + pypdfium2 PDF rasterisation
-  - speak          : Kokoro-82M ONNX text-to-speech (WAV output)
+  - speak          : Kokoro-82M ONNX text-to-speech (wav, mp3, opus, flac or raw pcm)
   - raster-pdf     : pypdfium2 PDF page rasterisation (always available)
 
 Endpoints:
@@ -47,6 +47,26 @@ _metrics = {
 }
 
 
+def open_image(raw: bytes) -> Image.Image:
+    """Decode an uploaded image, as a caller's mistake (400) when it is not one."""
+    try:
+        img = Image.open(io.BytesIO(raw))
+        img.load()
+        return img
+    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError(f"The upload is not an image this server can read ({type(exc).__name__}).") from exc
+
+
+def open_pdf(raw: bytes) -> Any:
+    """Open an uploaded PDF, as a caller's mistake (400) when it is damaged or locked."""
+    import pypdfium2 as pdfium
+
+    try:
+        return pdfium.PdfDocument(raw)
+    except pdfium.PdfiumError as exc:
+        raise ValueError("The upload is not a PDF this server can read (damaged or password-protected).") from exc
+
+
 def load_manifest() -> dict[str, Any]:
     manifest_path = MODEL_DIR / "yoal-task.json"
     if not manifest_path.exists():
@@ -72,7 +92,7 @@ class ClassifyImageHead:
         self.default_threshold = float(manifest.get("defaultThreshold", 0.7))
 
     def run(self, image_bytes: bytes, threshold: float | None = None) -> dict[str, Any]:
-        img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        img = open_image(image_bytes).convert("RGB")
         img = img.resize((self.input_size[0], self.input_size[1]), Image.BILINEAR)
         arr = np.asarray(img, dtype=np.float32) / 255.0
         arr = (arr - self.mean) / self.std
@@ -153,9 +173,7 @@ class OcrHead:
     def run(self, raw_bytes: bytes, mime: str, max_pages: int = 50) -> dict[str, Any]:
         pages: list[dict[str, Any]] = []
         if mime == "application/pdf" or raw_bytes[:4] == b"%PDF":
-            import pypdfium2 as pdfium
-
-            doc = pdfium.PdfDocument(raw_bytes)
+            doc = open_pdf(raw_bytes)
             try:
                 count = min(len(doc), max(1, max_pages))
                 for idx in range(count):
@@ -164,7 +182,7 @@ class OcrHead:
             finally:
                 doc.close()
         else:
-            img = Image.open(io.BytesIO(raw_bytes))
+            img = open_image(raw_bytes)
             pages.append(self._ocr_image(img, 1))
         return {"model": MODEL_NAME, "pages": pages, "usage": {"pages": len(pages)}}
 
@@ -192,34 +210,108 @@ def _load_espeak_without_copy() -> None:
     api.shutil = shim
 
 
+# OpenAI's voice names, so a client written for OpenAI works unchanged. Kokoro has its own voice
+# under most of these names; the rest map to the closest one.
+OPENAI_VOICES = {
+    "alloy": "af_alloy",
+    "ash": "am_michael",
+    "ballad": "bm_george",
+    "cedar": "am_fenrir",
+    "coral": "af_bella",
+    "echo": "am_echo",
+    "fable": "bm_fable",
+    "marin": "af_heart",
+    "nova": "af_nova",
+    "onyx": "am_onyx",
+    "sage": "af_sarah",
+    "shimmer": "af_sky",
+    "verse": "am_puck",
+}
+
+# The first letter of a Kokoro voice is the accent it was trained on. Reading text with another
+# language's rules makes it mispronounce, so the voice decides unless the caller says otherwise.
+VOICE_LANGS = {
+    "a": "en-us",
+    "b": "en-gb",
+    "e": "es",
+    "f": "fr-fr",
+    "h": "hi",
+    "i": "it",
+    "j": "ja",
+    "p": "pt-br",
+    "z": "cmn",
+}
+
+# response_format -> (soundfile format, soundfile subtype, content type)
+SPEECH_FORMATS = {
+    "wav": ("WAV", "PCM_16", "audio/wav"),
+    "mp3": ("MP3", "MPEG_LAYER_III", "audio/mpeg"),
+    "opus": ("OGG", "OPUS", "audio/ogg"),
+    "flac": ("FLAC", "PCM_16", "audio/flac"),
+    "pcm": ("RAW", "PCM_16", "audio/pcm"),
+}
+
+
 class SpeakHead:
     def __init__(self, manifest: dict[str, Any]) -> None:
         _load_espeak_without_copy()
+        import onnxruntime as ort
         from kokoro_onnx import Kokoro
 
         model_path = str(MODEL_DIR / manifest["modelFile"])
         voices_path = str(MODEL_DIR / manifest["voicesFile"])
         self.default_voice = str(manifest.get("defaultVoice", "af_heart"))
-        self.kokoro = Kokoro(model_path, voices_path)
+        # Kokoro's own session takes one thread per core of the machine, not of the CPU claim, and
+        # the threads then wait on each other inside the container's quota.
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = CPU_THREADS
+        opts.inter_op_num_threads = 1
+        session = ort.InferenceSession(model_path, sess_options=opts, providers=["CPUExecutionProvider"])
+        self.kokoro = Kokoro.from_session(session, voices_path)
+        self.voices = sorted(self.kokoro.get_voices())
 
-    def run(self, text: str, voice: str | None = None, speed: float = 1.0, lang: str = "en-us") -> tuple[bytes, float]:
+    def resolve_voice(self, voice: str | None) -> str:
+        if not voice:
+            return self.default_voice
+        if voice in self.voices:
+            return voice
+        mapped = OPENAI_VOICES.get(voice.lower())
+        if mapped in self.voices:
+            return mapped
+        raise ValueError(f"Unknown voice '{voice}'. Use one of: {', '.join(self.voices)}.")
+
+    def run(
+        self,
+        text: str,
+        voice: str | None = None,
+        speed: float = 1.0,
+        lang: str | None = None,
+        fmt: str = "wav",
+    ) -> tuple[bytes, str, float]:
         import soundfile as sf
 
+        if not text.strip():
+            raise ValueError("'input' is empty: send the text to read aloud.")
+        if fmt not in SPEECH_FORMATS:
+            raise ValueError(f"Unknown response_format '{fmt}'. Use one of: {', '.join(SPEECH_FORMATS)}.")
+        name = self.resolve_voice(voice)
+        # Kokoro refuses a speed outside 0.5-2.0 with an assertion.
         samples, sr = self.kokoro.create(
             text,
-            voice=voice or self.default_voice,
-            speed=max(0.25, min(4.0, float(speed))),
-            lang=lang,
+            voice=name,
+            speed=max(0.5, min(2.0, float(speed))),
+            lang=lang or VOICE_LANGS.get(name[:1], "en-us"),
         )
+        container, subtype, content_type = SPEECH_FORMATS[fmt]
         buf = io.BytesIO()
-        sf.write(buf, samples, sr, format="WAV")
-        return buf.getvalue(), len(samples) / float(sr)
+        sf.write(buf, np.clip(samples, -1.0, 1.0), sr, format=container, subtype=subtype)
+        if fmt == "pcm":
+            content_type = f"{content_type}; rate={sr}; channels=1"
+        return buf.getvalue(), content_type, len(samples) / float(sr)
 
 
 def raster_pdf_bytes(raw_bytes: bytes, max_pages: int = 50, scale: float = 2.0) -> dict[str, Any]:
-    import pypdfium2 as pdfium
-
-    doc = pdfium.PdfDocument(raw_bytes)
+    doc = open_pdf(raw_bytes)
     out = []
     try:
         count = min(len(doc), max(1, max_pages))
@@ -276,7 +368,7 @@ class DetectImageHead:
         threshold: float | None = None,
         labels_filter: list[str] | None = None,
     ) -> dict[str, Any]:
-        orig = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        orig = open_image(image_bytes).convert("RGB")
         orig_w, orig_h = orig.size
         in_w, in_h = self.input_size[0], self.input_size[1]
         resized = orig.resize((in_w, in_h), Image.BILINEAR)
@@ -338,7 +430,7 @@ def redact_image_bytes(
     out_format: str = "PNG",
 ) -> tuple[bytes, str]:
     """Redact detected or supplied regions strictly inside the sandboxed container (Q5)."""
-    img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    img = open_image(image_bytes).convert("RGB")
     w, h = img.size
     for box in boxes:
         if len(box) != 4:
@@ -527,25 +619,28 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_json(400, {"error": f"Server head is {HEAD_KIND}, not speak"})
                     return
                 data = json.loads(body.decode("utf-8"))
-                wav, duration_s = HEAD.run(
-                    text=str(data["input"]),
-                    voice=data.get("voice"),
-                    speed=float(data.get("speed", 1.0)),
-                    lang=str(data.get("lang", "en-us")),
+                voice = data.get("voice")
+                audio, content_type, duration_s = HEAD.run(
+                    text=str(data.get("input") or ""),
+                    voice=str(voice) if voice else None,
+                    speed=float(data.get("speed") or 1.0),
+                    lang=str(data["lang"]) if data.get("lang") else None,
+                    fmt=str(data.get("response_format") or "wav").lower(),
                 )
                 self.send_response(200)
-                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Content-Type", content_type)
                 self.send_header("X-Yoal-Audio-Seconds", f"{duration_s:.3f}")
-                self.send_header("Content-Length", str(len(wav)))
+                self.send_header("Content-Length", str(len(audio)))
                 self.end_headers()
-                self.wfile.write(wav)
+                self.wfile.write(audio)
                 return
 
             self._send_json(404, {"error": "not_found"})
-        except ValueError as exc:
+        except (ValueError, KeyError) as exc:
             with _metrics_lock:
                 _metrics["errors_total"] += 1
-            self._send_json(400, {"error": str(exc)})
+            message = f"Missing field {exc}." if isinstance(exc, KeyError) else str(exc)
+            self._send_json(400, {"error": message})
         except Exception as exc:
             with _metrics_lock:
                 _metrics["errors_total"] += 1

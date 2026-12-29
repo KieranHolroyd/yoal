@@ -632,3 +632,104 @@ describe('managed databases', () => {
 		expect(warnings.join('\n')).toContain('still a desired workload');
 	});
 });
+
+describe('AI model servers start in the background (D530)', () => {
+	const HASH = 'c'.repeat(64);
+	const aiServer = (id = 'ais_1') =>
+		workload(id, {
+			runtime: 'container',
+			image: 'ghcr.io/kieranholroyd/yoal-tasks:0.3',
+			upstream: '127.0.0.1:14800',
+			port: 14800,
+			socketActivation: false,
+			aiServer: {
+				engine: 'yoal-tasks',
+				engineVersion: '0.3',
+				modelName: 'nsfw',
+				manifestHash: HASH,
+				containerPort: 8000,
+				readinessPath: '/healthz',
+				source: { kind: 'url', files: [{ path: 'm.onnx', bytes: 1, url: 'https://example.com/m.onnx' }] },
+			},
+		});
+
+	/** An AI server whose weights arrive when the test says so. */
+	function slowDownload(options: Parameters<typeof fixture>[0] = {}) {
+		const fx = fixture(options);
+		fx.activations.set('app', activationFor('app'));
+		fx.activations.set('ais_1', activationFor('ais_1'));
+		let finish!: (error?: Error) => void;
+		const downloads: string[] = [];
+		const done = new Promise<void>((resolve, reject) => {
+			finish = (error) => (error ? reject(error) : resolve());
+		});
+		fx.runtime.aiCache.ensureCached = (async (hash: string) => {
+			downloads.push(hash);
+			await done;
+		}) as never;
+		fx.runtime.aiCache.pruneLru = (async () => []) as never;
+		const report = () => fx.runtime.currentReports().find((r) => r.id === 'ais_1');
+		return { ...fx, finish, downloads, report };
+	}
+
+	test('apps behind it start at once, and its report says what it waits for', async () => {
+		const fx = slowDownload();
+		await fx.runtime.converge(state([aiServer(), workload('app')]));
+		expect(fx.helper.applyCalls).toEqual(['app']);
+		await Bun.sleep(1);
+		expect(fx.report()).toMatchObject({ status: 'starting', reason: 'Downloading the model' });
+
+		// A second pass while it downloads does not start a second download.
+		await fx.runtime.converge(state([aiServer(), workload('app')], 2));
+		expect(fx.downloads).toEqual([HASH]);
+
+		fx.finish();
+		await fx.runtime.aiServersSettled();
+		expect(fx.helper.applyCalls).toContain('ais_1');
+		expect(fx.report()?.status).toBe('running');
+		expect(fx.report()?.reason).toBeUndefined();
+	});
+
+	test('one that is no longer wanted when its download ends is not left running', async () => {
+		const fx = slowDownload();
+		await fx.runtime.converge(state([aiServer()]));
+		await Bun.sleep(1);
+		await fx.runtime.converge(state([], 2));
+		fx.finish();
+		await fx.runtime.aiServersSettled();
+		await fx.runtime.converge(state([], 3));
+		expect([...fx.helper.applied.keys()]).toEqual([]);
+		expect(fx.report()).toBeUndefined();
+	});
+
+	test('a failed download is the reason, and only this server is affected', async () => {
+		const fx = slowDownload();
+		await fx.runtime.converge(state([aiServer(), workload('app')]));
+		fx.finish(new Error('HTTP 404 for m.onnx'));
+		await fx.runtime.aiServersSettled();
+		expect(fx.report()).toMatchObject({ status: 'failed', reason: expect.stringContaining('HTTP 404 for m.onnx') });
+		expect(fx.runtime.currentReports().find((r) => r.id === 'app')?.status).toBe('running');
+	});
+
+	test('a sleeping server has its weights fetched and kept, but is not started', async () => {
+		const fx = slowDownload();
+		fx.finish();
+		let kept: ReadonlySet<string> = new Set();
+		fx.runtime.aiCache.pruneLru = (async (keep: Set<string>) => {
+			kept = keep;
+			return [];
+		}) as never;
+		const { aiServer: ai, image } = aiServer();
+		await fx.runtime.converge({
+			...state([]),
+			aiStandby: [
+				{ id: 'ais_1', image: image!, manifestHash: HASH, prefetch: true, source: ai!.source! },
+				{ id: 'ais_2', image: image!, manifestHash: 'd'.repeat(64), prefetch: false, source: ai!.source! },
+			],
+		});
+		await Bun.sleep(1);
+		expect(fx.downloads).toEqual([HASH]);
+		expect([...kept].sort()).toEqual([HASH, 'd'.repeat(64)]);
+		expect(fx.helper.applyCalls).toEqual([]);
+	});
+});

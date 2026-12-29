@@ -50,6 +50,8 @@ interface RequestNote {
 	copyId?: string;
 	direct?: boolean;
 	cache?: 'hit' | 'miss';
+	/** What may be sent ahead of a slow answer; absent when nothing may. */
+	keepAlive?: KeepAliveKind;
 	upstreamError?: string;
 	/** Targets that failed before a fallback answered (`route:status`). */
 	attempts: string[];
@@ -98,6 +100,9 @@ export interface AiGatewayRuntimeOptions {
 	nodeToken?: string;
 	/** Poll interval when waiting for a waking server to pass readiness (default 250 ms). */
 	wakePollIntervalMs?: number;
+	/** When a slow answer behind Cloudflare starts early, and how often it says so (tests). */
+	keepAliveAfterMs?: number;
+	keepAliveEveryMs?: number;
 	/** Optional exact-match response cache instance (defaults to bounded in-memory LRU). */
 	cache?: GatewayResponseCache;
 	/** Optional byte cap for the default in-memory exact-match response cache. */
@@ -195,6 +200,92 @@ async function resolveMediaInput(
 	} catch (error) {
 		throw new MediaInputError(error instanceof Error ? error.message : String(error));
 	}
+}
+
+/**
+ * An engine's own error, in the gateway's words. Engines answer `{"error": "..."}` or an OpenAI-style
+ * `{"error": {"message": ...}}`, which used to reach the caller as JSON inside a message. A 4xx is the
+ * caller's request (a text that is too long, a voice that does not exist), not a server that is down.
+ */
+function engineError(
+	status: number,
+	text: string,
+	requestId: string,
+	headers: Record<string, string>,
+): Response {
+	let message = text.trim();
+	try {
+		const parsed = JSON.parse(text) as { error?: string | { message?: string }; message?: string };
+		message = (typeof parsed.error === 'string' ? parsed.error : parsed.error?.message) ?? parsed.message ?? message;
+	} catch {}
+	const code = status === 429 ? 'model_busy' : status < 500 ? 'invalid_request' : 'model_unavailable';
+	return errorJson(status, code, message.slice(0, 1000) || `The model server answered HTTP ${status}.`, requestId, headers);
+}
+
+/** The base64 form of a vector (little-endian float32) that OpenAI's SDKs ask for by default. */
+function embeddingBase64(vector: readonly number[]): string {
+	const bytes = Buffer.alloc(vector.length * 4);
+	vector.forEach((value, index) => bytes.writeFloatLE(value, index * 4));
+	return bytes.toString('base64');
+}
+
+/**
+ * Cloudflare drops a request that has been silent for 100 seconds, and a small CPU can need longer
+ * to read a long prompt or finish one answer. Shortly before that the reply starts with a 200 and
+ * something every reader skips: a space in front of JSON, a comment line in an event stream. The
+ * price is that a failure after this point is an error body with status 200, where the caller would
+ * otherwise have got Cloudflare's 524 page.
+ */
+const KEEPALIVE_AFTER_MS = 80_000;
+const KEEPALIVE_EVERY_MS = 20_000;
+
+type KeepAliveKind = 'json' | 'sse';
+
+function startEarly(pending: Promise<Response>, kind: KeepAliveKind, requestId: string, everyMs: number): Response {
+	const encoder = new TextEncoder();
+	const filler = encoder.encode(kind === 'sse' ? ': waiting for the model\n\n' : ' ');
+	let beat: ReturnType<typeof setInterval> | undefined;
+	let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+	const body = new ReadableStream<Uint8Array>({
+		async start(controller) {
+			controller.enqueue(filler);
+			beat = setInterval(() => controller.enqueue(filler), everyMs);
+			try {
+				const response = await pending;
+				if (kind === 'sse' && !response.ok) {
+					clearInterval(beat);
+					const error = JSON.stringify(await response.json());
+					controller.enqueue(encoder.encode(`data: ${error}\n\ndata: [DONE]\n\n`));
+				} else if (response.body) {
+					reader = response.body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
+					for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+						clearInterval(beat);
+						controller.enqueue(chunk.value);
+					}
+				}
+				controller.close();
+			} catch (error) {
+				// Ends the connection without a clean finish, so the caller sees a cut-off answer.
+				try {
+					controller.error(error);
+				} catch {}
+			} finally {
+				clearInterval(beat);
+			}
+		},
+		async cancel(reason) {
+			clearInterval(beat);
+			await reader?.cancel(reason);
+		},
+	});
+	return new Response(body, {
+		status: 200,
+		headers: {
+			'content-type': kind === 'sse' ? 'text/event-stream; charset=utf-8' : 'application/json',
+			'cache-control': 'no-cache',
+			'x-yoal-request-id': requestId,
+		},
+	});
 }
 
 /**
@@ -359,6 +450,8 @@ export class AiGatewayApp {
 	private readonly onLogEntry?: (entry: AiGatewayLogEntry) => void;
 	private readonly nodeToken?: string;
 	private readonly wakePollIntervalMs: number;
+	private readonly keepAliveAfterMs: number;
+	private readonly keepAliveEveryMs: number;
 	private readonly now: () => number;
 	private readonly copyInFlight = new Map<string, number>();
 	private readonly ejectedUntil = new Map<string, number>();
@@ -383,6 +476,8 @@ export class AiGatewayApp {
 		this.onLogEntry = options.onLogEntry;
 		this.nodeToken = options.nodeToken;
 		this.wakePollIntervalMs = options.wakePollIntervalMs ?? 250;
+		this.keepAliveAfterMs = options.keepAliveAfterMs ?? KEEPALIVE_AFTER_MS;
+		this.keepAliveEveryMs = options.keepAliveEveryMs ?? KEEPALIVE_EVERY_MS;
 		this.cache =
 			options.cache ??
 			new GatewayResponseCache({
@@ -538,6 +633,20 @@ export class AiGatewayApp {
 
 		const note: RequestNote = { requestId, method: req.method, path, startedAt: performance.now(), attempts: [] };
 		this.notes.set(requestId, note);
+		const answer = this.answer(req, url, clientIp, note);
+		// Only behind Cloudflare: everybody else keeps exact status codes.
+		if (!req.headers.has('cf-ray')) return answer;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const slow = new Promise<null>((resolve) => {
+			timer = setTimeout(() => resolve(null), this.keepAliveAfterMs);
+		});
+		const first = await Promise.race([answer, slow]).finally(() => clearTimeout(timer));
+		if (first || !note.keepAlive) return first ?? answer;
+		return startEarly(answer, note.keepAlive, requestId, this.keepAliveEveryMs);
+	}
+
+	private async answer(req: Request, url: URL, clientIp: string | null, note: RequestNote): Promise<Response> {
+		const { requestId, path } = note;
 		let response: Response;
 		try {
 			response = await this.handleRequest(req, url, clientIp, requestId);
@@ -757,7 +866,14 @@ export class AiGatewayApp {
 		}
 
 		const task = this.taskForPath(path);
-		if (task) this.note(requestId, { task });
+		if (task)
+			this.note(requestId, {
+				task,
+				// Speech and redacted images are binary: nothing can be put in front of them.
+				...(path === '/v1/audio/speech' || path === '/v1/images/redact'
+					? {}
+					: { keepAlive: body.stream === true ? ('sse' as const) : ('json' as const) }),
+			});
 		if (!task) {
 			return errorJson(404, 'not_found', `Unknown gateway route ${path}.`, requestId);
 		}
@@ -1089,7 +1205,8 @@ export class AiGatewayApp {
 				error: true,
 				latencyMs: performance.now() - startedAt,
 			});
-			const isTimeout = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+			const isTimeout =
+				!isMediaInput && error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
 			this.noteUpstreamError(requestId, error, {
 				server: route.serverId,
 				copy: copy.copyId,
@@ -1098,8 +1215,8 @@ export class AiGatewayApp {
 			return {
 				retryableReason: isMediaInput ? undefined : isTimeout ? 'timeout' : 'unavailable',
 				response: errorJson(
-					isTimeout ? 504 : 502,
-					isTimeout ? 'timeout' : 'model_unavailable',
+					isMediaInput ? 400 : isTimeout ? 504 : 502,
+					isMediaInput ? 'invalid_media' : isTimeout ? 'timeout' : 'model_unavailable',
 					error instanceof Error ? error.message : 'Upstream model server error.',
 					requestId,
 					{ ...mergedHeaders, 'x-yoal-copy': copy.copyId },
@@ -1574,7 +1691,7 @@ export class AiGatewayApp {
 			decCopy();
 			if (!res.ok) {
 				reservation.release(0);
-				return errorJson(res.status, 'model_unavailable', await res.text(), requestId, reservation.headers);
+				return engineError(res.status, await res.text(), requestId, reservation.headers);
 			}
 			const vectors = (await res.json()) as number[][];
 			const estToks = inputs.reduce<number>((sum, item) => sum + Math.ceil(String(item).length / 4), 0);
@@ -1593,7 +1710,11 @@ export class AiGatewayApp {
 				JSON.stringify({
 					object: 'list',
 					model: route.routeName,
-					data: vectors.map((embedding, index) => ({ object: 'embedding', index, embedding })),
+					data: vectors.map((embedding, index) => ({
+						object: 'embedding',
+						index,
+						embedding: body.encoding_format === 'base64' ? embeddingBase64(embedding) : embedding,
+					})),
 					usage: { prompt_tokens: estToks, total_tokens: estToks },
 				}),
 				{
@@ -1674,7 +1795,7 @@ export class AiGatewayApp {
 		decCopy();
 		if (!res.ok) {
 			reservation.release(0);
-			return errorJson(res.status, 'model_unavailable', await res.text(), requestId, reservation.headers);
+			return engineError(res.status, await res.text(), requestId, reservation.headers);
 		}
 		const raw = await res.json();
 		const results =
@@ -1686,7 +1807,17 @@ export class AiGatewayApp {
 							relevance_score: item.score,
 							document: { text: docs[item.index] ?? '' },
 						}))
-				: ((raw as { results?: unknown[] }).results ?? raw);
+				: ((raw as { results?: Array<{ index: number; relevance_score: number }> }).results ?? [])
+						// llama.cpp answers with the model's raw logit (-10 … 10). Everybody else, TEI included,
+						// gives the 0 … 1 score that thresholds are written for.
+						.map((item) => ({
+							index: item.index,
+							relevance_score:
+								route.engine === 'llama.cpp' ? 1 / (1 + Math.exp(-item.relevance_score)) : item.relevance_score,
+							document: { text: docs[item.index] ?? '' },
+						}))
+						.sort((a, b) => b.relevance_score - a.relevance_score)
+						.slice(0, topN);
 
 		reservation.release(0);
 		this.usage.record({
@@ -1802,7 +1933,7 @@ export class AiGatewayApp {
 			if (!res.ok) {
 				decCopy();
 				reservation.release(0);
-				return errorJson(res.status, 'model_unavailable', await res.text(), requestId, reservation.headers);
+				return engineError(res.status, await res.text(), requestId, reservation.headers);
 			}
 			const raw = (await res.json()) as {
 				scores: Record<string, number>;
@@ -1888,7 +2019,7 @@ export class AiGatewayApp {
 		decCopy();
 		if (!res.ok) {
 			reservation.release(0);
-			return errorJson(res.status, 'model_unavailable', await res.text(), requestId, reservation.headers);
+			return engineError(res.status, await res.text(), requestId, reservation.headers);
 		}
 		const payload = (await res.json()) as { pages?: unknown[]; usage?: { pages?: number } };
 		const pages = payload.usage?.pages ?? payload.pages?.length ?? 1;
@@ -1943,7 +2074,7 @@ export class AiGatewayApp {
 		decCopy();
 		if (!res.ok) {
 			reservation.release(0);
-			return errorJson(res.status, 'model_unavailable', await res.text(), requestId, reservation.headers);
+			return engineError(res.status, await res.text(), requestId, reservation.headers);
 		}
 		const payload = (await res.json()) as Record<string, unknown>;
 		reservation.release(0);
@@ -2002,7 +2133,7 @@ export class AiGatewayApp {
 		decCopy();
 		if (!res.ok) {
 			reservation.release(0);
-			return errorJson(res.status, 'model_unavailable', await res.text(), requestId, reservation.headers);
+			return engineError(res.status, await res.text(), requestId, reservation.headers);
 		}
 		const redactedBytes = new Uint8Array(await res.arrayBuffer());
 		reservation.release(0);
@@ -2146,13 +2277,14 @@ export class AiGatewayApp {
 				input: String(body.input ?? ''),
 				voice: body.voice,
 				speed: body.speed ?? 1.0,
-				lang: body.lang ?? 'en-us',
+				...(typeof body.lang === 'string' ? { lang: body.lang } : {}),
+				...(typeof body.response_format === 'string' ? { response_format: body.response_format } : {}),
 			}),
 		});
 		decCopy();
 		if (!res.ok) {
 			reservation.release(0);
-			return errorJson(res.status, 'model_unavailable', await res.text(), requestId, reservation.headers);
+			return engineError(res.status, await res.text(), requestId, reservation.headers);
 		}
 		const audioBytes = new Uint8Array(await res.arrayBuffer());
 		const audioSeconds = Number(res.headers.get('x-yoal-audio-seconds') ?? '0') || 0;
@@ -2193,6 +2325,8 @@ export class AiGatewayApp {
 		if (!modelName && contentType.includes('multipart/form-data')) {
 			const parsed = await new Response(rawBytes, { headers: { 'content-type': contentType } }).formData();
 			modelName = String(parsed.get('model') ?? '');
+			const format = String(parsed.get('response_format') ?? '') || 'json';
+			if (format === 'json' || format === 'verbose_json') this.note(requestId, { keepAlive: 'json' });
 		}
 		this.note(requestId, { task: 'transcribe', ...(modelName ? { model: modelName } : {}) });
 		if (!modelName) {
@@ -2229,10 +2363,12 @@ export class AiGatewayApp {
 				body: rawBytes,
 			});
 			const text = await upstream.text();
-			let audioSeconds = 0;
-			try {
-				audioSeconds = Number((JSON.parse(text) as { duration?: number }).duration ?? 0) || 0;
-			} catch {}
+			let audioSeconds = Number(upstream.headers.get('x-yoal-audio-seconds') ?? '0') || 0;
+			if (!audioSeconds) {
+				try {
+					audioSeconds = Number((JSON.parse(text) as { duration?: number }).duration ?? 0) || 0;
+				} catch {}
+			}
 			limit.reservation.release(0);
 			this.usage.record({
 				orgId: caller.orgId,
@@ -2245,10 +2381,15 @@ export class AiGatewayApp {
 				audioSeconds,
 				latencyMs: performance.now() - startedAt,
 			});
+			if (!upstream.ok)
+				return engineError(upstream.status, text, requestId, {
+					'x-yoal-copy': copyRes.copy.copyId,
+					...limit.reservation.headers,
+				});
 			return new Response(text, {
 				status: upstream.status,
 				headers: {
-					'content-type': 'application/json',
+					'content-type': upstream.headers.get('content-type') ?? 'application/json',
 					'x-yoal-request-id': requestId,
 					'x-yoal-copy': copyRes.copy.copyId,
 					...limit.reservation.headers,

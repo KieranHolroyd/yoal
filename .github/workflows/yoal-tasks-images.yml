@@ -1,7 +1,8 @@
 name: yoal-tasks images
 
 # The first-party AI task engines (docs/AI.md §5): `yoal-tasks` (ONNX NSFW/detect, PP-OCRv5,
-# Kokoro TTS) and `yoal-tasks-docling` (PyTorch document layout), built from docker/yoal-tasks*.
+# Kokoro TTS), `yoal-tasks-docling` (PyTorch document layout) and `yoal-whisper` (speech to text),
+# built from docker/yoal-tasks* and docker/yoal-whisper.
 # Published as ghcr.io/<owner>/<image>:<version> for linux/amd64 (Yoal ships no arm64 builds).
 # Nodes pull them anonymously, so each GHCR package must be public.
 #
@@ -15,12 +16,14 @@ on:
     paths:
       - 'docker/yoal-tasks/**'
       - 'docker/yoal-tasks-docling/**'
+      - 'docker/yoal-whisper/**'
       - '.github/workflows/yoal-tasks-images.yml'
   push:
     branches: [main]
     paths:
       - 'docker/yoal-tasks/**'
       - 'docker/yoal-tasks-docling/**'
+      - 'docker/yoal-whisper/**'
       - '.github/workflows/yoal-tasks-images.yml'
   workflow_dispatch:
 
@@ -32,8 +35,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  YOAL_TASKS_VERSION: '0.2'
+  YOAL_TASKS_VERSION: '0.3'
   YOAL_TASKS_DOCLING_VERSION: '0.1'
+  YOAL_WHISPER_VERSION: '1.2'
 
 jobs:
   changes:
@@ -56,7 +60,8 @@ jobs:
           set -euo pipefail
           tasks="{\"image\":\"yoal-tasks\",\"version\":\"${YOAL_TASKS_VERSION}\"}"
           docling="{\"image\":\"yoal-tasks-docling\",\"version\":\"${YOAL_TASKS_DOCLING_VERSION}\"}"
-          all="[$tasks,$docling]"
+          whisper="{\"image\":\"yoal-whisper\",\"version\":\"${YOAL_WHISPER_VERSION}\"}"
+          all="[$tasks,$docling,$whisper]"
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "matrix=$all" >> "$GITHUB_OUTPUT"
             echo "any=true" >> "$GITHUB_OUTPUT"
@@ -72,6 +77,7 @@ jobs:
           items=()
           if printf '%s\n' "$changed" | grep -Eq '^docker/yoal-tasks/'; then items+=("$tasks"); fi
           if printf '%s\n' "$changed" | grep -Eq '^docker/yoal-tasks-docling/'; then items+=("$docling"); fi
+          if printf '%s\n' "$changed" | grep -Eq '^docker/yoal-whisper/'; then items+=("$whisper"); fi
           if [ "${#items[@]}" -eq 0 ]; then
             echo "matrix=[]" >> "$GITHUB_OUTPUT"
             echo "any=false" >> "$GITHUB_OUTPUT"
@@ -106,7 +112,9 @@ jobs:
         run: |
           set -eu
           # `image(version)` and the `defaultVersion` it is rendered with sit in the same engine block.
-          block="$(awk "/id: '${{ matrix.image }}',/,/image\\(version/" packages/core/src/ai/engines.ts)"
+          id='${{ matrix.image }}'
+          [ "$id" = yoal-whisper ] && id=whisper
+          block="$(awk "/id: '$id',/,/image\\(version/" packages/core/src/ai/engines.ts)"
           echo "$block" | grep -q "defaultVersion: '$VERSION'" || {
             echo "packages/core/src/ai/engines.ts: ${{ matrix.image }} defaultVersion is not '$VERSION'"
             exit 1
@@ -174,6 +182,35 @@ jobs:
           test "$(head -c 4 /tmp/smoke.wav)" = RIFF
           test "$(stat -c %s /tmp/smoke.wav)" -gt 10000
           echo "Kokoro TTS OK ($(stat -c %s /tmp/smoke.wav) bytes)"
+          # OpenAI's voice names and formats, and a mistake answered as one.
+          curl -fsS -o /tmp/smoke.mp3 -H 'Content-Type: application/json' \
+            -d '{"input":"Smoke test.","voice":"alloy","response_format":"mp3"}' http://127.0.0.1:8000/tasks/speak
+          file /tmp/smoke.mp3 | grep -q 'MPEG ADTS'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d '{"input":"x","voice":"nobody"}' http://127.0.0.1:8000/tasks/speak)" = 400
+
+      # The tiny model with the same file layout: this proves the server, not the accuracy.
+      - name: Smoke test (Whisper under the helper's sandbox)
+        if: steps.published.outputs.exists != 'true' && matrix.image == 'yoal-whisper'
+        run: |
+          set -eu
+          models="$(mktemp -d)/whisper"
+          mkdir -p "$models"
+          base=https://huggingface.co/Systran/faster-whisper-tiny/resolve/d90ca5fe260221311c53c58e660288d3deb8d356
+          for f in model.bin config.json tokenizer.json vocabulary.txt; do curl -fsSL -o "$models/$f" "$base/$f"; done
+          chmod 0755 "$models" && chmod 0644 "$models"/*
+          docker run -d --name whisper-smoke --read-only --cap-drop=all --security-opt=no-new-privileges \
+            --tmpfs /tmp:rw,size=256m --shm-size=64m -p 127.0.0.1:8000:8000 \
+            -e YOAL_MODEL_DIR=/models/whisper -v "$models:/models/whisper:ro" "$SMOKE"
+          trap 'docker logs whisper-smoke 2>&1 | tail -50; docker rm -f whisper-smoke >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8000/healthz >/dev/null 2>&1 && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/healthz | grep -q '"ok": true'
+          docker exec whisper-smoke ffmpeg -v error -f lavfi -i 'sine=frequency=440:duration=2' -f wav - > /tmp/tone.wav
+          curl -fsS -F file=@/tmp/tone.wav http://127.0.0.1:8000/v1/audio/transcriptions | grep -q '"duration": 2.0'
+          curl -fsS -F file=@/tmp/tone.wav -F response_format=vtt http://127.0.0.1:8000/v1/audio/transcriptions | head -1 | grep -q WEBVTT
+          echo 'Whisper OK'
 
       - name: Smoke test (Docling imports under a read-only root)
         if: steps.published.outputs.exists != 'true' && matrix.image == 'yoal-tasks-docling'

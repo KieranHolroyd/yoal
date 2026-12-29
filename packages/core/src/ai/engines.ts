@@ -21,6 +21,8 @@ import { ValidationError } from '../errors.ts';
 export interface EngineRenderContext {
 	modelName: string;
 	modelDir: string;
+	/** What the model is for: llama.cpp serves chat, embeddings or reranking, never two at once. */
+	tasks: readonly AiTask[];
 	engineVersion: string;
 	device: AiDeviceKind;
 	cpus: number;
@@ -81,7 +83,7 @@ const yoalTasksDriver: InferenceEngineDriver = {
 	devices: ['cpu', 'nvidia'],
 	formats: ['onnx'],
 	protocol: 'yoal-tasks',
-	defaultVersion: '0.2',
+	defaultVersion: '0.3',
 	containerPort: 8000,
 	readinessPath: '/healthz',
 	nativePaths: ['/healthz', '/metrics', '/tasks/classify-image', '/tasks/detect-image', '/tasks/redact-image', '/tasks/ocr', '/tasks/raster-pdf', '/tasks/speak'],
@@ -113,22 +115,25 @@ const llamaCppDriver: InferenceEngineDriver = {
 	devices: ['cpu', 'nvidia'],
 	formats: ['gguf'],
 	protocol: 'openai',
-	defaultVersion: 'b5400',
+	defaultVersion: 'b13741',
 	containerPort: 8080,
 	readinessPath: '/health',
-	nativePaths: ['/health', '/metrics', '/v1/models', '/v1/chat/completions', '/v1/completions', '/v1/embeddings', '/tokenize', '/detokenize', '/embedding', '/rerank'],
+	nativePaths: ['/health', '/metrics', '/v1/models', '/v1/chat/completions', '/v1/completions', '/v1/embeddings', '/tokenize', '/detokenize', '/embedding', '/rerank', '/v1/rerank'],
 	deniedAdminPaths: ['/slots'],
 	metrics: {
 		tokensIn: 'llamacpp:prompt_tokens_total',
 		tokensOut: 'llamacpp:tokens_predicted_total',
 	},
-	image(_version, device) {
-		if (device === 'nvidia') return 'ghcr.io/ggml-org/llama.cpp:server-cuda';
-		return 'ghcr.io/ggml-org/llama.cpp:server';
+	image(version, device) {
+		// Always a build tag: the bare `server` tag moves several times a day.
+		if (device === 'nvidia') return `ghcr.io/ggml-org/llama.cpp:server-cuda-${version}`;
+		return `ghcr.io/ggml-org/llama.cpp:server-${version}`;
 	},
 	render(ctx) {
 		const modelFile = safeModelFile(ctx.options.modelFile, 'model.gguf');
-		const ctxSize = ctx.maxModelLen ?? ctx.options.maxModelLen ?? 4096;
+		const ctxSize = ctx.maxModelLen ?? ctx.options.maxModelLen ?? 8192;
+		const embed = ctx.tasks.includes('embed');
+		const rerank = ctx.tasks.includes('rerank');
 		const threads = threadsFor(ctx);
 		const args = [
 			'--model',
@@ -147,6 +152,18 @@ const llamaCppDriver: InferenceEngineDriver = {
 			String(Math.max(1, Math.min(32, ctx.maxConcurrency))),
 			'--metrics',
 		];
+		if (embed || rerank) {
+			// A text has to fit in one physical batch, so this is also the longest text it accepts.
+			args.push('--batch-size', '2048', '--ubatch-size', '2048');
+			if (rerank) args.push('--reranking');
+			else args.push('--embedding', '--pooling', ctx.options.pooling ?? 'last');
+		} else {
+			// One context shared by all slots. Without it llama.cpp divides `--ctx-size` by
+			// `--parallel`, and a server "with 4096 tokens" refuses a prompt of 1,100.
+			// `--cache-ram` holds prompts of earlier conversations; its default of 8 GB is more than
+			// most of these servers may use in total.
+			args.push('--kv-unified', '--cache-ram', '256');
+		}
 		return {
 			image: this.image(ctx.engineVersion, ctx.device),
 			containerPort: this.containerPort,
@@ -164,7 +181,7 @@ const teiDriver: InferenceEngineDriver = {
 	devices: ['cpu', 'nvidia'],
 	formats: ['safetensors', 'onnx'],
 	protocol: 'tei',
-	defaultVersion: '1.7',
+	defaultVersion: '1.9',
 	containerPort: 8000,
 	readinessPath: '/health',
 	nativePaths: ['/health', '/metrics', '/info', '/embed', '/embed_all', '/rerank', '/predict', '/tokenize', '/v1/embeddings'],
@@ -174,6 +191,7 @@ const teiDriver: InferenceEngineDriver = {
 		return `ghcr.io/huggingface/text-embeddings-inference:cpu-${version}`;
 	},
 	render(ctx) {
+		const batch = ctx.options.maxClientBatchSize ?? 256;
 		const args = [
 			'--model-id',
 			ctx.modelDir,
@@ -181,12 +199,12 @@ const teiDriver: InferenceEngineDriver = {
 			'0.0.0.0',
 			'--port',
 			String(this.containerPort),
+			// Counts texts, not HTTP requests: one call with a full batch takes that many permits.
 			'--max-concurrent-requests',
-			String(Math.max(1, Math.min(256, ctx.maxConcurrency * 4))),
+			String(Math.min(4096, batch * Math.max(1, ctx.maxConcurrency))),
+			'--max-client-batch-size',
+			String(batch),
 		];
-		if (ctx.options.maxClientBatchSize) {
-			args.push('--max-client-batch-size', String(ctx.options.maxClientBatchSize));
-		}
 		return {
 			image: this.image(ctx.engineVersion, ctx.device),
 			containerPort: this.containerPort,
@@ -206,7 +224,7 @@ const whisperDriver: InferenceEngineDriver = {
 	devices: ['cpu', 'nvidia'],
 	formats: ['ctranslate2'],
 	protocol: 'openai',
-	defaultVersion: '1.1',
+	defaultVersion: '1.2',
 	containerPort: 8000,
 	readinessPath: '/healthz',
 	nativePaths: ['/healthz', '/metrics', '/v1/audio/transcriptions', '/v1/audio/translations'],

@@ -883,6 +883,19 @@ export function isAllowedAiImage(engine: AiEngineId, image: string): boolean {
 	return AI_ENGINE_IMAGE_PREFIXES[engine].some((prefix) => image.startsWith(prefix));
 }
 
+/** `keep` of an image prune: only built-in AI engine images can be named, at most 200 of them. */
+export function parseKeepImages(value: unknown): string[] {
+	const keep = typeof value === 'object' && value !== null ? (value as { keep?: unknown }).keep : undefined;
+	if (keep === undefined) return [];
+	if (!Array.isArray(keep) || keep.length > 200) throw new ValidationError('keep must be an array of at most 200 images');
+	const prefixes = Object.values(AI_ENGINE_IMAGE_PREFIXES).flat();
+	return keep.map((image) => {
+		if (typeof image !== 'string' || image.length > 300 || /\s/.test(image) || !prefixes.some((prefix) => image.startsWith(prefix)))
+			throw new ValidationError('keep may only name AI engine images');
+		return image;
+	});
+}
+
 /** The image the helper runs for a broker profile. */
 export function brokerImage(broker: WorkloadBroker): string {
 	return BROKER_ENGINES[broker.engine].image(broker.version);

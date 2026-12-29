@@ -173,6 +173,8 @@ export const aiEngineOptionsSchema = z
 		ocrLanguage: z.string().min(2).max(32).optional(),
 		computeType: z.enum(['int8', 'float16', 'float32']).optional(),
 		maxClientBatchSize: z.number().int().min(1).max(256).optional(),
+		/** How llama.cpp turns token vectors into one text vector; the model's card says which. */
+		pooling: z.enum(['mean', 'cls', 'last']).optional(),
 	})
 	.default({});
 export type AiEngineOptions = z.infer<typeof aiEngineOptionsSchema>;
@@ -189,10 +191,17 @@ export const aiServerDeviceSchema = z.discriminatedUnion('kind', [
 ]);
 export type AiServerDevice = z.infer<typeof aiServerDeviceSchema>;
 
+/**
+ * How long a request waits for a sleeping server. A wake-up is a container start plus loading the
+ * weights (seconds for a classifier, up to a minute for a large chat model), and a proxy such as
+ * Cloudflare gives up on a silent request after 100 seconds.
+ */
+export const AI_COLD_START_SECONDS = 90;
+
 export const aiServerIdleSchema = z.object({
 	mode: z.enum(aiIdleModes).default('always'),
 	afterSeconds: z.number().int().min(60).max(86_400).default(900),
-	coldStartTimeoutSeconds: z.number().int().min(10).max(600).default(60),
+	coldStartTimeoutSeconds: z.number().int().min(10).max(600).default(AI_COLD_START_SECONDS),
 });
 export type AiServerIdle = z.infer<typeof aiServerIdleSchema>;
 
@@ -235,6 +244,21 @@ export const workloadAiServerSchema = z.object({
 	taskManifest: z.record(z.string(), z.unknown()).optional(),
 });
 export type WorkloadAiServer = z.infer<typeof workloadAiServerSchema>;
+
+/**
+ * An AI server that is scaled to zero on this node. It has no unit while it sleeps, so this is how
+ * the node knows to keep its engine image and weights, and what to download ahead of a wake-up.
+ */
+export const aiStandbySchema = z.object({
+	id: z.string().min(1).max(64),
+	image: z.string().min(1).max(300),
+	manifestHash: z.string().regex(/^[a-f0-9]{64}$/),
+	/** Download the weights now. False for a server nobody has used yet. */
+	prefetch: z.boolean(),
+	source: aiModelSourceSchema.optional(),
+	taskManifest: z.record(z.string(), z.unknown()).optional(),
+});
+export type AiStandby = z.infer<typeof aiStandbySchema>;
 
 /** One cached model revision reported by an agent in `Heartbeat.aiModelCache`. */
 export const aiModelCacheEntrySchema = z.object({

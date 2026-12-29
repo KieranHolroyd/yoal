@@ -117,8 +117,14 @@
 {#snippet statusCell(row: Row)}
 	<div class="space-y-1">
 		<StatusBadge status={row.status} tone={aiStatusTone(row.status)} />
-		{#if row.status === 'failed' && row.statusReason}
-			<p class="max-w-56 truncate text-xs text-destructive" title={row.statusReason}>
+		{#if row.statusReason && row.status !== 'stopped'}
+			<p
+				class={[
+					'max-w-56 truncate text-xs',
+					row.status === 'failed' ? 'text-destructive' : 'text-muted-foreground'
+				]}
+				title={row.statusReason}
+			>
 				{row.statusReason}
 			</p>
 		{/if}

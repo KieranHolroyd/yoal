@@ -149,7 +149,7 @@
 		</Notice>
 	{:else if busy}
 		<Notice tone="info" title={server.status === 'pulling' ? 'Fetching weights' : 'Starting'}>
-			{server.status === 'pulling'
+			{server.statusReason ? `${server.statusReason}. ` : ''}{server.status === 'pulling'
 				? 'The node is downloading and checking the model files. Large models take a few minutes the first time.'
 				: 'The engine is loading the model. Requests sent now wait until it is ready.'}
 		</Notice>

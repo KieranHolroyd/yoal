@@ -47,7 +47,7 @@ import { workloadDesiredSchema, workloadStatuses } from './workload.ts';
 import { STORAGE_STS_CAPABILITY } from './object-storage.ts';
 import { databaseMetricBucketSchema, databaseSnapshotSchema } from './database.ts';
 import { brokerMetricBucketSchema, brokerQueueSnapshotSchema } from './broker.ts';
-import { AI_SERVERS_CAPABILITY, aiModelCacheEntrySchema } from './ai.ts';
+import { AI_SERVERS_CAPABILITY, aiModelCacheEntrySchema, aiStandbySchema } from './ai.ts';
 import { AI_GATEWAY_CAPABILITY, aiGatewayDesiredSchema } from './ai-gateway.ts';
 import {
 	kubernetesBackupResultSchema,
@@ -439,6 +439,12 @@ export const desiredStateSchema = z.object({
 	brokerPurges: z.array(z.string()).default([]),
 	/** Purged AI model servers whose unit/data this node must remove, then report (docs/AI.md). */
 	aiServerPurges: z.array(z.string().regex(/^ais_[A-Za-z0-9]{1,64}$/)).optional(),
+	/**
+	 * AI servers placed here that are scaled to zero (docs/AI.md AI10). The node keeps their engine
+	 * image through its hourly image prune, and with `prefetch` downloads the weights ahead of the
+	 * first request, so waking one is a container start and not a download.
+	 */
+	aiStandby: z.array(aiStandbySchema).max(200).optional(),
 	/** AI gateway config pushed to `ingress` nodes only (docs/AI.md AI11, N2). */
 	aiGateway: aiGatewayDesiredSchema.nullable().optional(),
 	/** Purged Kubernetes machines whose data dir this node must delete, then report. */
@@ -805,6 +811,8 @@ export const heartbeatSchema = z.object({
 		memoryBytes: z.number().int().nonnegative().optional(),
 		/** Cumulative CPU time the unit has used, in nanoseconds; a rate comes from two samples. */
 		cpuNanos: z.number().nonnegative().optional(),
+		/** AI servers: what it waits for or why it is not running (docs/AI.md §4.4). */
+		reason: z.string().max(500).optional(),
 	})).optional(),
 	/** Database ids whose data dir was deleted after a `databasePurges` entry (D59). */
 	purgedDatabases: z.array(z.string()).optional(),

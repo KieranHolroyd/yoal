@@ -139,7 +139,7 @@ export const workloadMethods = {
 		this.imagePruneRunning = true;
 		this.lastImagePruneAt = Date.now();
 		try {
-			const result = await this.helper.pruneImages();
+			const result = await this.helper.pruneImages([...new Set((this.desired?.aiStandby ?? []).map((server) => server.image))]);
 			this.imagePruneWarned = false;
 			if (result.removed > 0)
 				log('info', `Image prune removed ${result.removed} image(s), ${Math.round(result.reclaimedBytes / 1048576)} MiB; kept ${result.kept}`);

@@ -347,7 +347,7 @@ describe('AiGatewayApp (N2)', () => {
 				}),
 			}),
 		);
-		expect(ssrfRes.status).toBe(502);
+		expect(ssrfRes.status).toBe(400);
 		expect(await ssrfRes.text()).toContain('egress guard');
 	});
 
@@ -1452,7 +1452,8 @@ describe('AiGatewayApp (N2)', () => {
 				}),
 			}),
 		);
-		expect(badRes.status).toBe(502);
+		expect(badRes.status).toBe(400);
+		expect(((await badRes.json()) as { error: { code: string } }).error.code).toBe('invalid_media');
 
 		const afterBad = await app.handle(
 			new Request('http://ai.sites.test/v1/moderations?model=yoal/nsfw', {
@@ -1462,5 +1463,149 @@ describe('AiGatewayApp (N2)', () => {
 			}),
 		);
 		expect(afterBad.status).toBe(200);
+	});
+});
+
+describe('answers a client library can use (D532)', () => {
+	const kp = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+	const pubJwk = { ...(kp.publicKey.export({ format: 'jwk' }) as Record<string, unknown>), kid: 'kid_1' };
+	const rawKey = 'yoal_ai_testkey_0123456789abcdef';
+
+	function gateway(
+		reply: (url: string, body: Record<string, unknown>) => Response | Promise<Response>,
+		options: { keepAliveAfterMs?: number; keepAliveEveryMs?: number } = {},
+	) {
+		const state = buildTestState(rawKey, pubJwk);
+		// Reranking on llama.cpp, next to the chat model of the fixture.
+		const chat = state.routes[0]!;
+		state.routes.push({
+			...chat,
+			routeName: 'org_1/rank',
+			shortName: 'rank',
+			serverId: 'ais_rank',
+			tasks: ['rerank'],
+			copies: [{ ...chat.copies[0]!, copyId: 'ais_rank', serverId: 'ais_rank', upstreamUrl: 'http://fake-rank' }],
+		});
+		state.routes.push({
+			...chat,
+			routeName: 'org_1/stt',
+			shortName: 'stt',
+			serverId: 'ais_stt',
+			engine: 'whisper',
+			tasks: ['transcribe'],
+			copies: [{ ...chat.copies[0]!, copyId: 'ais_stt', serverId: 'ais_stt', upstreamUrl: 'http://fake-stt' }],
+		});
+		const app = new AiGatewayApp(state, {
+			...options,
+			fetchFn: (async (url: string | URL, init?: RequestInit) =>
+				reply(String(url), typeof init?.body === 'string' ? JSON.parse(init.body) : {})) as unknown as typeof fetch,
+		});
+		const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+			app.handle(
+				new Request(`http://ai.sites.test${path}`, {
+					method: 'POST',
+					headers: {
+						authorization: `Bearer ${rawKey}`,
+						...(body instanceof FormData ? {} : { 'content-type': 'application/json' }),
+						...headers,
+					},
+					body: body instanceof FormData ? body : JSON.stringify(body),
+				}),
+			);
+		return { app, post };
+	}
+
+	test('embeddings come back as base64 when asked, which the OpenAI SDK does by default', async () => {
+		const { post } = gateway(() => Response.json([[0.5, -0.25]]));
+		const res = await post('/v1/embeddings', { model: 'embed-small', input: 'x', encoding_format: 'base64' });
+		const { data } = (await res.json()) as { data: Array<{ embedding: string }> };
+		const bytes = Buffer.from(data[0]!.embedding, 'base64');
+		expect([bytes.readFloatLE(0), bytes.readFloatLE(4)]).toEqual([0.5, -0.25]);
+	});
+
+	test('llama.cpp reranking gives 0-1 scores, best first, with the document', async () => {
+		const { post } = gateway(() =>
+			Response.json({
+				results: [
+					{ index: 0, relevance_score: -7.8 },
+					{ index: 1, relevance_score: 0.457 },
+				],
+			}),
+		);
+		const res = await post('/v1/rerank', { model: 'rank', query: 'q', documents: ['train', 'bread'] });
+		const { results } = (await res.json()) as {
+			results: Array<{ index: number; relevance_score: number; document: { text: string } }>;
+		};
+		expect(results.map((r) => [r.index, Number(r.relevance_score.toFixed(3)), r.document.text])).toEqual([
+			[1, 0.612, 'bread'],
+			[0, 0, 'train'],
+		]);
+	});
+
+	test('a voice that does not exist is the caller\'s mistake, in plain words', async () => {
+		const seen: Array<Record<string, unknown>> = [];
+		const { post } = gateway((_url, body) => {
+			seen.push(body);
+			return Response.json({ error: "Unknown voice 'bob'." }, { status: 400 });
+		});
+		const res = await post('/v1/audio/speech', { model: 'tts-1', input: 'Hi', voice: 'bob', response_format: 'mp3' });
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({ error: { code: 'invalid_request', message: "Unknown voice 'bob'." } });
+		expect(seen[0]).toMatchObject({ voice: 'bob', response_format: 'mp3' });
+		// The voice decides the language unless the caller names one.
+		expect(seen[0]).not.toHaveProperty('lang');
+	});
+
+	test('a transcript keeps its own content type', async () => {
+		const { post } = gateway(
+			() => new Response('WEBVTT', { headers: { 'content-type': 'text/vtt', 'x-yoal-audio-seconds': '5.2' } }),
+		);
+		const form = new FormData();
+		form.set('model', 'stt');
+		form.set('response_format', 'vtt');
+		form.set('file', new Blob(['x']), 'a.wav');
+		const res = await post('/v1/audio/transcriptions', form);
+		expect(res.headers.get('content-type')).toBe('text/vtt');
+		expect(await res.text()).toBe('WEBVTT');
+	});
+
+	test('a slow answer behind Cloudflare starts early and is still valid JSON', async () => {
+		const slow = async () => {
+			await Bun.sleep(60);
+			return Response.json({ choices: [{ message: { content: 'done' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } });
+		};
+		const { post } = gateway(slow, { keepAliveAfterMs: 10, keepAliveEveryMs: 10 });
+		const res = await post('/v1/chat/completions', { model: 'chat-4b', messages: [] }, { 'cf-ray': '1' });
+		expect(res.status).toBe(200);
+		const text = await res.text();
+		expect(text.length - text.trimStart().length).toBeGreaterThan(1);
+		expect(JSON.parse(text).choices[0].message.content).toBe('done');
+
+		// Without Cloudflare in front nothing is sent ahead.
+		const direct = await post('/v1/chat/completions', { model: 'chat-4b', messages: [] });
+		expect((await direct.text()).startsWith('{')).toBe(true);
+	});
+
+	test('a slow event stream gets comment lines, and a late failure is an error event', async () => {
+		let fail = false;
+		const { post } = gateway(
+			async () => {
+				await Bun.sleep(40);
+				return fail
+					? Response.json({ error: { message: 'context too long' } }, { status: 400 })
+					: new Response('data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n', {
+							headers: { 'content-type': 'text/event-stream' },
+						});
+			},
+			{ keepAliveAfterMs: 10, keepAliveEveryMs: 10 },
+		);
+		const ask = () => post('/v1/chat/completions', { model: 'chat-4b', messages: [], stream: true }, { 'cf-ray': '1' });
+		const ok = await ask();
+		expect(ok.headers.get('content-type')).toContain('text/event-stream');
+		const text = await ok.text();
+		expect(text).toStartWith(': waiting for the model\n\n');
+		expect(text).toContain('"content":"hi"');
+		fail = true;
+		expect(await (await ask()).text()).toContain('context too long');
 	});
 });

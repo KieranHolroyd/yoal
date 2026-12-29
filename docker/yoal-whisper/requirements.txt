@@ -1,3 +1,12 @@
 faster-whisper==1.1.1
+# faster-whisper imports `requests` but never declares it: it used to come with huggingface-hub,
+# which dropped it in 1.0. Without this line the server dies at import.
+requests==2.34.2
+# Its other dependencies are only bounded from below, so they are pinned here: an engine image
+# must not change because somebody else published a release.
+av==19.1.0
+ctranslate2==4.9.5
+huggingface-hub==2.8.0
+onnxruntime==1.32.0
+tokenizers==0.23.3
 numpy==2.2.4
-soundfile==0.13.1

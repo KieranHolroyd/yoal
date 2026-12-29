@@ -19,6 +19,7 @@ import { renderPythonFunctionShim } from './function-shim-python.ts';
 import type { StorageTarget, StorageTargetSource } from './storage-admin.ts';
 import type { BrokerStatsTarget, BrokerTargetSource } from './broker-stats.ts';
 import { AiModelCache } from './ai-cache.ts';
+import { aiFailureReason } from './ai-failure.ts';
 import { addHostsFingerprint, assertGatewayHosts } from './gateway-networks.ts';
 import type { HelperApi, HelperWorkloadStatus } from './helper-client.ts';
 import type { ReleaseManager } from './releases.ts';
@@ -58,6 +59,8 @@ export interface WorkloadRuntimeReport {
 	cpuNanos?: number;
 	/** Managed databases only: TLS state from the helper (the CA PEM is public material). */
 	tls?: { enabled: boolean; caPem: string | null; error: string | null };
+	/** AI servers only: what it is waiting for, or why it is not running (docs/AI.md §4.4). */
+	reason?: string;
 }
 
 export type WorkloadLogLevel = 'info' | 'warn' | 'error';
@@ -115,6 +118,8 @@ export interface WorkloadRuntimeOptions {
 	 * The agent's own journal keeps its usual lines too.
 	 */
 	onAiServerEvent?: (workload: WorkloadDesired, level: 'info' | 'warn' | 'error', message: string) => void;
+	/** An AI server's background start changed its report: send it now, not on the next heartbeat. */
+	onAiServerReport?: () => void;
 }
 
 interface AppliedWorkload {
@@ -158,6 +163,7 @@ const DEFAULT_HEALTH_TIMEOUT_MS = 30_000;
 const DEFAULT_RETRY_DELAY_MS = 60_000;
 const HEALTH_PROBE_INTERVAL_MS = 500;
 const HEALTH_PROBE_TIMEOUT_MS = 2_000;
+const AI_LOADING_REASON = 'Loading the model';
 /** A runner reported stopped this soon after its apply may just not have started yet. */
 const RUNNER_SETTLE_MS = 20_000;
 
@@ -182,6 +188,12 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 	private readonly onAiServerEvent: WorkloadRuntimeOptions['onAiServerEvent'];
 	/** Last lifecycle line per AI server, so a failure retried every minute is said once. */
 	private readonly aiServerLastEvent = new Map<string, string>();
+	private readonly onAiServerReport: WorkloadRuntimeOptions['onAiServerReport'];
+	/** AI servers being started or checked right now, outside the reconcile pass (`startAiServer`). */
+	private readonly aiStarts = new Map<string, Promise<void>>();
+	private aiPrefetching = false;
+	/** The failure reason read from a unit's journal, kept until its restart count moves. */
+	private readonly aiReasons = new Map<string, { restarts: number; reason: string | null }>();
 
 	private readonly applied = new Map<string, AppliedWorkload>();
 	private readonly reports = new Map<string, WorkloadRuntimeReport>();
@@ -260,6 +272,7 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 		this.ensureIdentity = options.ensureIdentity;
 		this.extraEnv = options.extraEnv;
 		this.onAiServerEvent = options.onAiServerEvent;
+		this.onAiServerReport = options.onAiServerReport;
 		this.aiCache = new AiModelCache();
 	}
 
@@ -325,6 +338,8 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 			ids.map(async (id) => {
 				const actual = fetched.get(id);
 				if (!actual) return;
+				// Its start is still running and reports its own progress; the unit may not exist yet.
+				if (this.aiStarts.has(id)) return;
 				try {
 					// An ephemeral runner whose job finished exits cleanly (`stopped`). That is the
 					// normal cycle, not an outage: report it as starting and replace it right away.
@@ -341,10 +356,15 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 					if (actual.status === 'running' && desired && desired.ingress !== 'none' && !desired.runner && this.unhealthy.has(id)) {
 						const healthy = await this.probeHealth(desired, new AbortController().signal).catch(() => false);
 						this.noteHealth(id, healthy);
-						this.reports.set(id, healthy ? reportFromStatus(actual) : { ...reportFromStatus(actual), status: 'starting' });
+						this.reports.set(
+							id,
+							healthy
+								? reportFromStatus(actual)
+								: { ...reportFromStatus(actual), status: 'starting', ...(desired.aiServer ? { reason: AI_LOADING_REASON } : {}) },
+						);
 						return;
 					}
-					this.reports.set(id, reportFromStatus(actual));
+					this.reports.set(id, desired?.aiServer ? await this.aiServerReport(desired, actual) : reportFromStatus(actual));
 					// A function configured to scale to zero is stopped on purpose: the socket keeps
 					// listening and the next request cold-starts it, so this is steady state, not an
 					// outage to retry. A failed unit still gets the normal retry.
@@ -635,6 +655,8 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 		// Remove workloads that left this node before touching the slice or new units.
 		for (const id of [...this.applied.keys()]) {
 			if (desiredIds.has(id)) continue;
+			// Still starting in the background: that task removes it as soon as it returns.
+			if (this.aiStarts.has(id)) continue;
 			// HA-PLAN H25: the desired state that dropped this copy has already taken it out of
 			// every ingress's upstream list. Keep the unit alive for `drainSeconds` so requests
 			// already routed to it finish; only then stop it. Absent or zero means today's stop.
@@ -677,11 +699,14 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 
 		// Evict unreferenced cached model revisions once over the local cache cap (AI6).
 		const activeModelHashes = new Set(
-			desired.map((w) => w.aiServer?.manifestHash).filter((h): h is string => Boolean(h)),
+			[...desired.map((w) => w.aiServer?.manifestHash), ...(state.aiStandby ?? []).map((server) => server.manifestHash)].filter(
+				(h): h is string => Boolean(h),
+			),
 		);
 		await this.aiCache.pruneLru(activeModelHashes).catch((err) => {
 			this.log('warn', `AI model cache prune failed: ${errorText(err)}`);
 		});
+		this.prefetchAiStandby(state);
 
 		if (desired.length === 0) {
 			if (purgeFailed) this.scheduleRetry();
@@ -720,14 +745,109 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 		for (const workload of desired) {
 			if (signal.aborted) break;
 			if (this.held.has(workload.id)) continue;
-			await this.applyOne(workload, releaseSpecs, signal);
+			// Weights and engine images are gigabytes. Nothing else on the node waits for them.
+			if (workload.aiServer) this.startAiServer(workload.id, signal);
+			else await this.applyOne(workload, releaseSpecs, signal);
 		}
 
+		// A background start asks for its own retry when it fails.
 		const failed = desired.some(
-			(workload) => !this.applied.has(workload.id) || this.reports.get(workload.id)?.status === 'failed',
+			(workload) =>
+				!workload.aiServer &&
+				(!this.applied.has(workload.id) || this.reports.get(workload.id)?.status === 'failed'),
 		);
 		if (failed || purgeFailed) this.scheduleRetry();
 		else if (this.drainDeadlines.size === 0) this.pendingFailure = false;
+	}
+
+	/**
+	 * Start (or check) one AI server without holding up the reconcile pass: a first start downloads
+	 * weights and an engine image, and a crashing engine waits out its health check. One task per
+	 * server; it always works from the newest desired state, and goes round again when that changed
+	 * while it was busy.
+	 */
+	private startAiServer(id: string, signal: AbortSignal): void {
+		if (this.aiStarts.has(id)) return;
+		const wanted = () => {
+			const workload = this.desiredById.get(id);
+			return workload?.aiServer && !this.held.has(id) ? workload : null;
+		};
+		const run = (async () => {
+			let done: string | null = null;
+			for (let workload = wanted(); workload && !signal.aborted; workload = wanted()) {
+				const key = `${workloadFingerprint(workload)}:${workload.activationVersion}`;
+				if (key === done) break;
+				await this.applyOne(workload, new Map(), signal);
+				done = key;
+			}
+			// Deleted or scaled to zero while it was starting. (`applyOne` records it before the unit exists.)
+			if (!this.desiredById.has(id) && this.applied.has(id)) {
+				await this.helper.remove(id);
+				this.applied.delete(id);
+				this.dirty = true;
+				this.log('info', `Removed workload ${id}`);
+			}
+		})()
+			.catch((error) => this.log('warn', `AI server ${id}: ${errorText(error)}`))
+			.finally(async () => {
+				this.aiStarts.delete(id);
+				if (!this.desiredById.has(id)) {
+					this.reports.delete(id);
+					this.unhealthy.delete(id);
+					this.aiReasons.delete(id);
+					// The removal above failed: the next pass still has it in `applied` and tries again.
+					if (this.applied.has(id)) this.scheduleRetry();
+				} else if (this.reports.get(id)?.status === 'failed' || !this.applied.has(id)) this.scheduleRetry();
+				if (this.dirty) await this.persistState().catch(() => undefined);
+				this.onAiServerReport?.();
+			});
+		this.aiStarts.set(id, run);
+	}
+
+	/** Download the weights of sleeping AI servers that asked for it, one at a time, best effort. */
+	private prefetchAiStandby(state: DesiredState): void {
+		if (this.aiPrefetching) return;
+		const wanted = (state.aiStandby ?? []).filter((server) => server.prefetch && server.source);
+		if (wanted.length === 0) return;
+		this.aiPrefetching = true;
+		void (async () => {
+			for (const server of wanted)
+				await this.aiCache
+					.ensureCached(server.manifestHash, server.source!, server.taskManifest)
+					.catch((error) => this.log('warn', `Could not download the weights of ${server.id} ahead of time: ${errorText(error)}`));
+		})().finally(() => {
+			this.aiPrefetching = false;
+		});
+	}
+
+	/** Resolves once no AI server is being started (tests and a clean shutdown). */
+	async aiServersSettled(): Promise<void> {
+		while (this.aiStarts.size > 0) await Promise.all([...this.aiStarts.values()]);
+	}
+
+	/** A model server's report, with the reason from its journal when the unit is not running. */
+	private async aiServerReport(workload: WorkloadDesired, status: HelperWorkloadStatus): Promise<WorkloadRuntimeReport> {
+		const report = reportFromStatus(status);
+		if (status.status === 'running') {
+			this.aiReasons.delete(workload.id);
+			return report;
+		}
+		if (status.status !== 'failed' && status.restarts === 0) return { ...report, reason: AI_LOADING_REASON };
+		const known = this.aiReasons.get(workload.id);
+		if (known?.restarts === status.restarts && known.reason) return { ...report, reason: known.reason };
+		const reason = await this.helper
+			.logs?.(workload.id, { lines: 60 })
+			.then((result) => aiFailureReason(result.entries, workload.memoryMb))
+			.catch(() => null);
+		this.aiReasons.set(workload.id, { restarts: status.restarts, reason: reason ?? null });
+		return { ...report, reason: reason ?? 'The engine keeps stopping. Its logs say why.' };
+	}
+
+	/** Show what a starting server is busy with, right away. */
+	private aiServerProgress(workload: WorkloadDesired, restarts: number, reason: string): void {
+		if (!workload.aiServer) return;
+		this.reports.set(workload.id, { id: workload.id, status: 'starting', restarts, reason });
+		this.onAiServerReport?.();
 	}
 
 	/**
@@ -948,6 +1068,7 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 						id,
 						status: healthy ? 'running' : 'starting',
 						restarts: status.restarts,
+						...(!healthy && workload.aiServer ? { reason: AI_LOADING_REASON } : {}),
 						...(status.memoryBytes !== undefined ? { memoryBytes: status.memoryBytes } : {}),
 						...(status.cpuNanos !== undefined ? { cpuNanos: status.cpuNanos } : {}),
 						...(status.tls ? { tls: status.tls } : {}),
@@ -955,7 +1076,7 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 					return;
 				}
 				if (status.status === 'starting' || status.status === 'pending') {
-					this.reports.set(id, reportFromStatus(status));
+					this.reports.set(id, workload.aiServer ? await this.aiServerReport(workload, status) : reportFromStatus(status));
 					return;
 				}
 				if (status.status === 'stopped' && isIdleStoppable(workload)) {
@@ -976,6 +1097,7 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 			// Download and verify model weights on the host before starting the offline container (AI6).
 			if (workload.aiServer?.source) {
 				this.log('info', `Ensuring AI model cache for ${workload.id} (${workload.aiServer.modelName})`);
+				this.aiServerProgress(workload, restarts, 'Downloading the model');
 				try {
 					await this.aiCache.ensureCached(
 						workload.aiServer.manifestHash,
@@ -986,6 +1108,8 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 					throw new Error(`could not fetch the weights for ${workload.aiServer.modelName}: ${errorText(error)}`);
 				}
 			}
+
+			this.aiServerProgress(workload, restarts, 'Starting the engine (the first start downloads its image)');
 
 			// Secret values exist only in this variable and the helper's runtime dir.
 			const activation = await this.fetchActivation(id, signal);
@@ -1001,6 +1125,10 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 			// `monitor`, `databaseSetup` and `storageAdmin` are for this process only: the helper
 			// never sees them.
 			const { monitor: _monitor, databaseSetup: _databaseSetup, storageAdmin, ...helperActivation } = activation;
+			// Recorded first, with a fingerprint nothing matches: a start that throws halfway leaves a unit
+			// behind, and only ids in this map are ever removed.
+			if (workload.aiServer)
+				this.applied.set(id, { fingerprint: '', activationVersion: workload.activationVersion, restarts });
 			const applied = await this.helper.apply({
 				workload: withOptionalSpec(workload),
 				activation: this.withExtraEnv(workload, helperActivation),
@@ -1022,7 +1150,7 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 			this.dirty = true;
 
 			if (applied.status === 'failed') {
-				this.reports.set(id, reportFromStatus(applied));
+				this.reports.set(id, workload.aiServer ? await this.aiServerReport(workload, applied) : reportFromStatus(applied));
 				this.log('error', `Workload ${id} (${workload.projectSlug}) failed to start`);
 				this.aiServerEvent(
 					workload,
@@ -1042,6 +1170,7 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 				id,
 				status,
 				restarts: applied.restarts,
+				...(!healthy && workload.aiServer ? { reason: AI_LOADING_REASON } : {}),
 				...(applied.memoryBytes !== undefined ? { memoryBytes: applied.memoryBytes } : {}),
 				...(applied.cpuNanos !== undefined ? { cpuNanos: applied.cpuNanos } : {}),
 				...(applied.tls ? { tls: applied.tls } : {}),
@@ -1065,6 +1194,7 @@ export class WorkloadRuntime implements DatabaseTargetSource, StorageTargetSourc
 				id,
 				status: 'failed',
 				restarts,
+				...(workload.aiServer ? { reason: errorText(error).slice(0, 300) } : {}),
 			});
 			this.log('error', `Workload ${id} (${workload.projectSlug}) failed: ${errorText(error)}`);
 			this.aiServerEvent(workload, 'error', `The model server could not start: ${errorText(error)}`);
