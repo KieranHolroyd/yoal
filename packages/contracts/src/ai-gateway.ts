@@ -111,7 +111,7 @@ export type AiGatewayKey = z.infer<typeof aiGatewayKeySchema>;
 export const aiGatewayDirectRouteSchema = z.object({
 	serverId: z.string().min(1).max(100),
 	orgId: z.string().min(1).max(100),
-	/** Public direct-access hostname: `<server-id>.ai.<contentDomain>` (AI19). */
+	/** Public direct-access hostname: `ais-<id>.<contentDomain>` (AI19). */
 	host: z.string().min(1).max(253),
 	routeName: z.string().min(1).max(160),
 	shortName: z.string().min(1).max(80),
@@ -137,7 +137,7 @@ export const aiGatewayDesiredSchema = z.object({
 	/** Public JWKS JSON for verifying workload identity JWTs (`aud: 'ai'`). */
 	jwks: z.array(z.record(z.string(), z.unknown())).default([]),
 	routes: z.array(aiGatewayRouteSchema).default([]),
-	/** Public direct-access routes (`<server-id>.ai.<contentDomain>`, AI19–AI20, Phase N5). */
+	/** Public direct-access routes (`ais-<id>.<contentDomain>`, AI19–AI20, Phase N5). */
 	directRoutes: z.array(aiGatewayDirectRouteSchema).default([]),
 	providers: z.array(aiGatewayProviderSchema).default([]),
 	aliases: z.array(aiGatewayAliasSchema).default([]),

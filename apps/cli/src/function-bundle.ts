@@ -99,7 +99,6 @@ export interface BindingMapContext {
 
 /** Wrangler top-level keys Yoal cannot back; naming them beats silently dropping them. */
 const UNSUPPORTED_BINDINGS = [
-	'ai',
 	'browser',
 	'vectorize',
 	'images',
@@ -310,6 +309,10 @@ export function mapWranglerBindings(
 			dataset: optionalField(entry, 'dataset', label, 'analytics_engine_datasets') ?? name,
 		});
 	}
+
+	// `env.AI` is the project's AI gateway (docs/AI.md §10); the project needs `yoal ai gateway attach`.
+	if (config.ai !== undefined && config.ai !== null)
+		add({ name: optionalField(entryOf(config.ai, label, 'ai'), 'binding', label, 'ai') ?? 'AI', type: 'ai' });
 
 	const queues = recordOf(config.queues, label, 'queues');
 	for (const value of arrayOf(queues?.producers, label, 'queues.producers')) {

@@ -1356,6 +1356,7 @@ export function workloadHeartbeat(reports: WorkloadRuntimeReport[]): Array<{
 	restarts: number;
 	memoryBytes?: number;
 	cpuNanos?: number;
+	reason?: string;
 }> {
 	return reports.map((report) => ({
 		id: report.id,
@@ -1363,6 +1364,8 @@ export function workloadHeartbeat(reports: WorkloadRuntimeReport[]): Array<{
 		restarts: report.restarts,
 		...(report.memoryBytes !== undefined ? { memoryBytes: report.memoryBytes } : {}),
 		...(report.cpuNanos !== undefined ? { cpuNanos: report.cpuNanos } : {}),
+		// The protocol caps the text; one long journal line must not get the whole heartbeat refused.
+		...(report.reason ? { reason: report.reason.slice(0, 500) } : {}),
 	}));
 }
 

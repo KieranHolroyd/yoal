@@ -18,7 +18,7 @@ Groups:
   providers [list|add|rm]                   Manage BYOK external provider connections
   aliases [list|set|rm]                     Manage routing aliases with ordered fallback
   policies [list|create|rm]                 Manage moderation and logging policies
-  jobs [list|create|cancel]                 Submit and track async batch AI jobs
+  jobs [list|create|results|cancel]         Run many files through a model; results are JSON lines
   upload-rules [list|create|rm]             Manage storage-event AI upload rules
   usage                                     Show hourly AI gateway token/image/page usage
   gateway [attach|detach] <project>         Attach or detach the AI gateway env vars on a project
@@ -684,6 +684,18 @@ export async function aiCommand(argv: string[]): Promise<void> {
 			});
 			if (parsed.has('json')) return printJson(raw);
 			process.stdout.write(`Submitted AI job ${job.id} (${job.totalItems} item(s), status: ${job.status}).\n`);
+			return;
+		}
+		if (sub === 'results') {
+			const parsed = parseArgs(rest, jsonFlag);
+			const id = requirePositional(parsed, 0, 'job id');
+			rejectExtraPositionals(parsed, 1, 'yoal ai jobs results');
+			const { job, raw } = await client.getAiJob(id);
+			if (parsed.has('json')) return printJson(raw);
+			// Only results on stdout, so the output can be piped; how far it got goes to stderr.
+			if (job.status !== 'completed')
+				process.stderr.write(`${job.id} is ${job.status} (${job.completedItems + job.failedItems}/${job.totalItems}).${job.error ? ` ${job.error}` : ''}\n`);
+			if (job.resultsJsonl) process.stdout.write(`${job.resultsJsonl}\n`);
 			return;
 		}
 		if (sub === 'cancel') {

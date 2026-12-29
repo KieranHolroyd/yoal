@@ -681,8 +681,9 @@ or no extra hop at all. Direct access gives that for **dedicated servers only**.
 - **Private** (`direct.private`): the server appears as a loopback service endpoint in the org's workloads that
   attach it (`YOAL_AI_<NAME>_URL`), mTLS over the overlay. No key needed beyond the network path, the same trust
   as a database attachment.
-- **Public** (`direct.public`): `https://<server-id>.ai.<contentDomain>` (wildcard certificate by DNS-01),
-  Caddy → the copy, with `forward_auth` to the gateway's key check (an AI key scoped to this server). Off by
+- **Public** (`direct.public`): `https://ais-<id>.<contentDomain>` (D535), Caddy → the gateway,
+  which checks an AI key that may use this server and the path allowlist. One label deep and hyphenated, so the
+  content domain's wildcard certificate (and Cloudflare's) covers it. Off by
   default; turning it on is a step-up action and never an MCP tool, like `database:expose`.
 
 Direct traffic is not counted in tokens (Yoal does not parse it); it is counted in requests and bytes at Caddy,
@@ -761,16 +762,22 @@ the sandboxed `yoal-tasks` container alongside detection, never inside the gatew
 
 ### 9.4 Jobs and uploads (AI23–AI24)
 
-- **Async jobs** (`/v1/jobs`, `aij_`): for big PDFs, many images or long audio. The input is a list of `yoal://`
-  objects or a prefix; the output is written as JSONL to a bucket prefix the caller names; status by polling or a
-  queue message. Jobs run through the durable scheduler (SCHEDULER.md) and call servers through the gateway's
-  internal path, so limits and usage apply.
+- **Async jobs** (`POST /api/v1/ai/jobs`, `aij_`): many PDFs, images or recordings through one model. The input is
+  a list of `yoal://<storage>/<bucket>/<key>` objects, HTTPS URLs or small inline payloads, checked against the
+  caller's storage permissions when the job is created. Results are JSON lines on the job (`yoal ai jobs results
+  <id>`, or its page), and also `<job id>.jsonl` under `outputPrefix` when one is given. One job holds up to 16 MB of
+  results; it stops there and says so. Finished jobs are kept 30 days.
 - **Upload rules**: an event rule (EVENTS.md) on `object-create` can target a built-in **AI action** instead of
   only a queue: `moderate`, `read` or `detect` with a model, writing the result to object tags/metadata, a sidecar
   `<key>.yoal-ai.json`, and/or a queue message for the app; `moderate` can also move a flagged object to a
   quarantine prefix (or promote approved objects from a private staging prefix, since S3 copy+delete is not
   atomic and direct reads before quarantine completes are otherwise possible). At-least-once with dedupe on the
   object's ETag, as event delivery is today.
+- **The worker (D534)**: `core/src/ai/work.ts`, ticked by the primary control plane. It takes at most one job and
+  two upload checks per org at a time (two and four in all), calls the public gateway with a 15-minute workload
+  token for the org, so model access, limits and usage are the gateway's, and tries again while a model is busy or
+  waking. Each result is stored as it comes, so a restart goes on where it stopped. An upload is moved only if it is
+  still the file that was checked (`x-amz-copy-source-if-match`). Creating a rule needs `storage:update`.
 
 ---
 
@@ -778,7 +785,7 @@ the sandboxed `yoal-tasks` container alongside detection, never inside the gatew
 
 | Area | What changes |
 |---|---|
-| **Functions** | New stateless binding type `ai` (FUNCTIONS.md §4.5): `env.AI.run(model, input)` for any task, plus `env.AI.baseURL`/`env.AI.fetch` for OpenAI SDKs. Resolver in `core/src/function-bindings/ai.ts`, renderer in `agent/src/function-bindings/ai.ts` pointing at the ingress gateway over the overlay endpoint with the project's AI key. Replaces "Workers AI: not offered". |
+| **Functions** | New stateless binding type `ai` (FUNCTIONS.md §4.5): `env.AI.run(model, input)` for any task, plus `env.AI.fetch` and `env.AI.models()`. Attaching the gateway to a function project is enough; `"ai": { "binding": "AI" }` in the wrangler config names it. Resolver in `core/src/function-bindings/ai.ts`, renderer in `agent/src/function-bindings/ai.ts` pointing at the ingress gateway over the overlay endpoint with the project's AI key. Replaces "Workers AI: not offered". |
 | **Apps** | "Attach AI" on a project (§7.2) and per-server attachment for direct access (§8.1). Blueprint keys `ai.servers[]`, `ai.attach`. |
 | **Capacity** | Kind `aiServer` in the ledger; GPU claims (RA11); cache disk claims (RA12); platform claims for shared models. AI servers appear on the Capacity page and a project's Resources tab. |
 | **Assistant** | Provider `yoal` = a shared model or an org's alias through the gateway, so an install with a GPU needs no outside LLM. |
@@ -957,7 +964,7 @@ column of the catalogue and the `vllm`-on-NVIDIA path stay unshipped.
 | AI16 | An hourly usage ledger (`ai_usage_hourly`) plus server hours, fed by the gateway; quotas via `registerCounter` | §7.5 |
 | AI17 | Policies for moderation, logging (bodies off by default) and request size, inherited key → project → org | §7.6 |
 | AI18 | Shared servers isolate tenants with per-org fair queueing and prefix-cache salting | §11.2 |
-| AI19 | Direct access to dedicated servers: private by attachment, public on `<server>.ai.<contentDomain>` behind a step-up | §8.1 |
+| AI19 | Direct access to dedicated servers: private by attachment, public on `ais-<id>.<contentDomain>` (D535) behind a step-up | §8.1 |
 | AI20 | Per-engine native path allowlists; engine admin routes are agent-only | §8.2 |
 | AI21 | `/v1/read` for images and PDFs with text, Markdown and boxed blocks, from OCR heads or VLMs | §9.1 |
 | AI22 | `/v1/moderations` in OpenAI's shape, reporting only categories the model can judge; `/v1/images/detect` and `/redact` | §9.2 |

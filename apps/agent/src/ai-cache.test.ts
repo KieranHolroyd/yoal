@@ -73,6 +73,37 @@ describe('AiModelCache (AI6)', () => {
 		expect((await cache.listEntries()).map((e) => e.manifestHash)).toEqual([hashB]);
 	});
 
+	test('writes a body that arrives in many chunks in order, and cleans up when it breaks off', async () => {
+		const rootDir = tempDir();
+		const chunks = Array.from({ length: 40 }, (_, i) => Buffer.alloc(50_000, i));
+		const whole = Buffer.concat(chunks);
+		const sha256 = createHash('sha256').update(whole).digest('hex');
+		const body = (breakAt?: number) => {
+			let next = 0;
+			return new ReadableStream<Uint8Array>({
+				pull(controller) {
+					if (next === breakAt) return controller.error(new Error('connection reset'));
+					const chunk = chunks[next++];
+					if (chunk) controller.enqueue(chunk);
+					else controller.close();
+				},
+			});
+		};
+		const source = {
+			kind: 'hf' as const,
+			repo: 'org/model',
+			revision: '1'.repeat(40),
+			files: [{ path: 'm.gguf', sha256, bytes: whole.length }],
+		};
+		const cacheWith = (breakAt?: number) =>
+			new AiModelCache({ rootDir, fetchFn: (async () => new Response(body(breakAt))) as unknown as typeof fetch });
+
+		await expect(cacheWith(7).ensureCached('c'.repeat(64), source)).rejects.toThrow('connection reset');
+		expect(await cacheWith().listEntries()).toEqual([]);
+		const dir = await cacheWith().ensureCached('c'.repeat(64), source);
+		expect(readFileSync(join(dir, 'm.gguf')).equals(whole)).toBe(true);
+	});
+
 	test('fails closed and cleans up staging directory on SHA-256 mismatch', async () => {
 		const rootDir = tempDir();
 		const mockFetch = (async () => new Response(Buffer.from('corrupted-bytes'), { status: 200 })) as unknown as typeof fetch;

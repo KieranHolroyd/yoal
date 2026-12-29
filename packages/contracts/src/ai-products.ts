@@ -129,6 +129,12 @@ export const aiJobCreateSchema = z.object({
 });
 export type AiJobCreateInput = z.input<typeof aiJobCreateSchema>;
 
+/** `yoal://<storage>/<bucket>/<key or prefix>`, taken apart; null when it is something else. */
+export function parseAiObjectUri(uri: string): { storage: string; bucket: string; key: string } | null {
+	const match = /^yoal:\/\/([^/]+)\/([^/]+)(?:\/(.*))?$/s.exec(uri.trim());
+	return match ? { storage: match[1]!, bucket: match[2]!, key: match[3] ?? '' } : null;
+}
+
 export interface AiJobView {
 	id: string;
 	orgId: string;
@@ -140,7 +146,10 @@ export interface AiJobView {
 	completedItems: number;
 	failedItems: number;
 	outputPrefix: string | null;
+	/** One JSON line per finished item. Left out of lists; read one job to get it. */
 	resultsJsonl: string | null;
+	/** Size of the stored results, also in lists. */
+	resultsBytes: number;
 	error: string | null;
 	createdAt: number;
 	startedAt: number | null;

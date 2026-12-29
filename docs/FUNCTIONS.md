@@ -301,7 +301,8 @@ start; see §4.7.
 | Queues | 3 | A JetStream stream per queue on the project's **managed broker** (docs/BROKERS.md, D112). The producer service publishes over an `external` TCP service at the broker's loopback port; the agent pulls batches and POSTs them to the shim's `/__yoal/queue`, which returns per-message ack/retry verdicts. | At-least-once; `max_batch_size`, `max_batch_timeout`, `max_retries`, `retry_delay`, delays and a dead-letter queue; one consumer per queue; producers and consumers may be different functions on the same broker |
 | Workflows | 4 | workerd's `workflowsEngine` designator plus Miniflare's engine | After Durable Objects are durable across nodes |
 | Worker Loader (Dynamic Workers) | 5 | workerd's `workerLoader` binding, opt-in, `globalOutbound: null` by default | See §4.11 |
-| Containers, Workers AI, Vectorize, Browser Rendering, Email, Images | — | Not offered. Images can map to plan 15's image transforms later. | Rejected with a clear error at deploy time |
+| AI (`env.AI`) | 2 | A service Worker that calls the project's AI gateway with its key ([AI.md](./AI.md) §10) | Yoal's own models and providers, not Cloudflare's catalogue; needs `yoal ai gateway attach` |
+| Containers, Vectorize, Browser Rendering, Email, Images | — | Not offered. Images can map to plan 15's image transforms later. | Rejected with a clear error at deploy time |
 
 Each binding service is a Worker loaded into the **same** function host, so it shares the
 project's process, cgroup and volume. That needs no new daemon, keeps tenant data in the tenant's
@@ -634,7 +635,7 @@ advertises `process-node` while the binary exists; placement refuses Node apps e
 ## 8. Not doing
 
 - A hostile-multi-tenant "Workers for Platforms" product (dispatch namespaces for strangers).
-- Cloudflare's network-bound products: Workers AI, Vectorize, Browser Rendering and Email.
+- Cloudflare's network-bound products: Cloudflare's hosted AI models, Vectorize, Browser Rendering and Email.
 - Containers bindings. workerd's engine is Docker-only, which breaks invariant 8. Use a Yoal
   container app plus a binding.
 - A global edge network. Functions run where the project is placed. Cloudflare in front gives

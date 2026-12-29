@@ -52,7 +52,8 @@ export function checkSlug(slug: string, taken: Iterable<string> = []): SlugCheck
 		};
 	if (slug.includes('--'))
 		return { ok: false, problem: 'double-hyphen', reason: 'Double hyphens are reserved for preview URLs.' };
-	if (RESERVED_SLUGS.has(slug))
+	// `ais-<16 hex>` is a model server's own address (`aiDirectHost`, docs/AI.md §8.1).
+	if (RESERVED_SLUGS.has(slug) || /^ais-[0-9a-f]{16}$/.test(slug))
 		return { ok: false, problem: 'reserved', reason: `"${slug}" is reserved by the platform.` };
 	if (new Set(taken).has(slug)) return { ok: false, problem: 'taken', reason: `"${slug}" is already taken.` };
 	return { ok: true };

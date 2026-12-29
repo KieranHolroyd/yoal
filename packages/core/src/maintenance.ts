@@ -253,6 +253,7 @@ export class MaintenanceService {
 		this.ctx.logGuard.flushNotices(this.ctx.now());
 		// Server errors: 30 days of events and hourly counts, 90 days of quiet issues (D171).
 		this.ctx.serverErrors.prune(this.ctx.now());
+		this.ctx.ai.work.prune();
 		this.ctx.appErrors.prune(this.ctx.now());
 		// Server resource history: 48 h of minutes, 90 days of hours (D518).
 		this.ctx.nodeResources.prune(this.ctx.now());

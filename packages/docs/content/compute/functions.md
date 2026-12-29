@@ -354,4 +354,4 @@ The **Functions** area of the dashboard lists your function projects. Create one
 For log retention and searching across projects, see [dashboards and logs](/observe/dashboards-and-logs).
 
 > [!NOTE]
-> Not available yet: R2 multipart uploads, Workflows, Browser Rendering, Workers AI, Vectorize, Images, Email Workers, Containers, dispatch namespaces and mTLS certificates. Calls from one project's function to another's are `fetch` only. Durable Objects run on one node.
+> Not available yet: R2 multipart uploads, Workflows, Browser Rendering, Vectorize, Images, Email Workers, Containers, dispatch namespaces and mTLS certificates. Calls from one project's function to another's are `fetch` only. Durable Objects run on one node.

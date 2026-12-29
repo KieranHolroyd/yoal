@@ -54,6 +54,40 @@ These run on the processor, so expect them to be slower than a hosted service. O
 - **Transcription** accepts `response_format` `json`, `verbose_json`, `text`, `srt` or `vtt`. Passing `language` avoids a wrong guess on very short clips.
 - **Sleeping servers**: with idle mode `stop`, a server frees its memory after a quiet period and the next request wakes it. That request waits, normally for a few seconds and at most 90 before it gets `503 model_starting`.
 
+### From a function
+
+Attach the gateway to the project and the function gets `env.AI`:
+
+```sh
+yoal ai gateway attach my-function
+```
+
+```js
+const answer = await env.AI.run('chat-4b', { messages: [{ role: 'user', content: 'Hello' }] });
+const vectors = await env.AI.run('bge-small-en', { text: ['first', 'second'] });
+```
+
+To give it another name, add `"ai": { "binding": "MODELS" }` to `wrangler.jsonc`.
+
+### A server's own address
+
+Turn on **Public URL** on a server's page (or run `yoal ai servers expose <server>`) to reach the engine's native API at `https://ais-<id>.<your content domain>`. It needs an AI key that may use that server.
+
+## Many files at once
+
+A batch job runs a list of files through one model. Files come from your storage or from HTTPS URLs:
+
+```sh
+yoal ai jobs create --task read --model pp-ocrv5 \
+  --object yoal://media/invoices/march.pdf --url https://example.com/april.pdf
+yoal ai jobs list
+yoal ai jobs results aij_0123456789abcdef
+```
+
+The tasks are `read`, `moderate`, `detect` and `transcribe`. Results are JSON lines, one per file, in the order you gave them. A file that fails has its own error line and does not stop the rest. Add `--output-prefix yoal://media/results/` to also save them to a bucket. Finished jobs are kept for 30 days.
+
+To check every new upload to a bucket instead, add an upload rule under **AI → Automation**. A rule can tag each file, write its result next to it as `<file>.yoal-ai.json`, and move flagged files to one folder or clean ones to another.
+
 ## Aliases and fallbacks
 
 An **alias** gives your apps a stable model name backed by an ordered list of targets (dedicated model servers, shared platform models, or BYOK provider routes). When a target is unavailable, overloaded, timed out or rate-limited, the gateway tries the next target in order.

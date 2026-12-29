@@ -3038,6 +3038,11 @@ export class ApiClient {
 		return { jobs: (asArray(asRecord(raw)?.jobs) ?? []) as AiJobView[], raw };
 	}
 
+	async getAiJob(id: string): Promise<{ job: AiJobView; raw: unknown }> {
+		const raw = await this.request('GET', `/api/v1/ai/jobs/${encodeURIComponent(id)}`);
+		return { job: asRecord(raw)?.job as unknown as AiJobView, raw };
+	}
+
 	async createAiJob(input: Record<string, unknown>): Promise<{ job: AiJobView; raw: unknown }> {
 		const raw = await this.request('POST', '/api/v1/ai/jobs', { body: input });
 		return { job: asRecord(raw)?.job as unknown as AiJobView, raw };

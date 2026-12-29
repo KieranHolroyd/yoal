@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { AwsClient } from 'aws4fetch';
 import { STORAGE_REGION, type StorageObjectList } from '@yoal/contracts';
-import { CoreError, NotFoundError } from './errors.ts';
+import { ConflictError, CoreError, NotFoundError } from './errors.ts';
 
 /**
  * A minimal S3 client for the control plane's object browser (D82).
@@ -11,7 +11,7 @@ import { CoreError, NotFoundError } from './errors.ts';
  * right node. Signing the internal host and then overriding `Host` on the wire keeps the signature
  * valid end-to-end: Caddy preserves `Host` on both hops and RustFS verifies the same value.
  *
- * This is deliberately not a general S3 SDK: ListObjectsV2, Get/Head/Put/Delete and DeleteObjects
+ * This is deliberately not a general S3 SDK: ListObjectsV2, Get/Head/Put/Copy, tags and DeleteObjects
  * are all the control plane needs.
  */
 
@@ -178,6 +178,45 @@ export class S3Client {
 		});
 		if (!response.ok) await this.fail(response);
 		return { etag: trimEtag(response.headers.get('etag')) };
+	}
+
+	/** Copy inside one bucket, with its type and tags. `ifMatch` refuses when the source has changed since. */
+	async copyObject(bucket: string, from: string, to: string, ifMatch?: string | null): Promise<void> {
+		const response = await this.send('PUT', this.path(bucket, to), {
+			headers: {
+				'x-amz-copy-source': this.path(bucket, from),
+				...(ifMatch ? { 'x-amz-copy-source-if-match': `"${ifMatch}"` } : {}),
+			},
+		});
+		if (response.status === 412) {
+			await response.body?.cancel();
+			throw new ConflictError(`"${from}" changed while it was being checked.`);
+		}
+		if (!response.ok) await this.fail(response);
+		// S3 may answer 200 and put the failure in the body.
+		const xml = await response.text();
+		if (xml.includes('<Error>')) throw new CoreError('copy_failed', xmlTag(xml, 'Message') ?? 'The copy failed.', 502);
+	}
+
+	/** Replace an object's tags. */
+	async putObjectTags(bucket: string, key: string, tags: Record<string, string>): Promise<void> {
+		const xml =
+			'<?xml version="1.0" encoding="UTF-8"?><Tagging xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><TagSet>' +
+			Object.entries(tags)
+				.map(([name, value]) => `<Tag><Key>${escapeXml(name)}</Key><Value>${escapeXml(value)}</Value></Tag>`)
+				.join('') +
+			'</TagSet></Tagging>';
+		const body = new TextEncoder().encode(xml);
+		const response = await this.send('PUT', this.path(bucket, key), {
+			query: { tagging: '' },
+			headers: {
+				'content-type': 'application/xml',
+				'content-md5': createHash('md5').update(body).digest('base64'),
+			},
+			body,
+		});
+		if (!response.ok) await this.fail(response);
+		await response.body?.cancel();
 	}
 
 	async deleteObjects(bucket: string, keys: string[]): Promise<S3DeleteResult> {

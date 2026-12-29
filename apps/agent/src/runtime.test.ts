@@ -12,6 +12,7 @@ import {
 import type { HelperApi, HelperLogResult, HelperWorkloadStatus } from './helper-client.ts';
 import {
 	WorkloadRuntime,
+	workloadHeartbeat,
 } from './runtime.ts';
 
 const SHA = 'a'.repeat(64);
@@ -707,6 +708,10 @@ describe('AI model servers start in the background (D530)', () => {
 		await fx.runtime.converge(state([aiServer(), workload('app')]));
 		fx.finish(new Error('HTTP 404 for m.onnx'));
 		await fx.runtime.aiServersSettled();
+		// What the control plane gets: without the reason the dashboard shows a bare "failed".
+		const sent = workloadHeartbeat(fx.runtime.currentReports());
+		expect(sent.find((r) => r.id === 'ais_1')?.reason).toContain('HTTP 404 for m.onnx');
+		expect(sent.find((r) => r.id === 'app')).not.toHaveProperty('reason');
 		expect(fx.report()).toMatchObject({ status: 'failed', reason: expect.stringContaining('HTTP 404 for m.onnx') });
 		expect(fx.runtime.currentReports().find((r) => r.id === 'app')?.status).toBe('running');
 	});

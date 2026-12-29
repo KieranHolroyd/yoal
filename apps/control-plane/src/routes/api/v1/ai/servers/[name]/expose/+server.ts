@@ -5,7 +5,7 @@ import { readJson, route } from '#lib/server/api.js';
 import { requirePrincipal } from '#lib/server/principal.js';
 
 /**
- * Toggle public direct access (`<server-id>.ai.<contentDomain>`) on a dedicated AI server (AI19–AI20, N5).
+ * Toggle public direct access (`ais-<id>.<contentDomain>`) on a dedicated AI server (AI19–AI20, N5).
  * Requires `aiServer:expose` permission (step-up gated; never exposed over MCP).
  */
 export const POST: RequestHandler = (event) =>

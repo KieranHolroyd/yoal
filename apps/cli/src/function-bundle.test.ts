@@ -7,6 +7,7 @@ import {
 	buildFunctionBundle,
 	type BuiltFunctionBundle,
 	type ManifestBinding,
+	mapWranglerBindings,
 } from './function-bundle.ts';
 
 let dir = '';
@@ -217,9 +218,14 @@ describe('buildFunctionBundle', () => {
 		await expect(stat(join(bundle.dir, 'public', '.DS_Store'))).rejects.toThrow();
 	});
 
+	test('maps the ai binding to the project’s AI gateway', () => {
+		const bindings = (ai: unknown) => mapWranglerBindings({ ai }, { label: 'wrangler.jsonc' }).bindings;
+		expect(bindings({ binding: 'MODELS' })).toEqual([{ name: 'MODELS', type: 'ai' }]);
+		expect(bindings({})).toEqual([{ name: 'AI', type: 'ai' }]);
+	});
+
 	test('rejects unsupported wrangler bindings by name', async () => {
 		for (const key of [
-			'ai',
 			'browser',
 			'vectorize',
 			'images',

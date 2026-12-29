@@ -374,7 +374,7 @@ export function compileAiGatewayRoute(gateway: NonNullable<DesiredState['aiGatew
 }
 
 /**
- * Public direct-access Caddy routes for dedicated AI servers (`<server-id>.ai.<contentDomain>`, AI19–AI20).
+ * Public direct-access Caddy routes for dedicated AI servers (`ais-<id>.<contentDomain>`, AI19–AI20).
  * Routes to the ingress AI gateway socket, which checks the scoped AI key and per-engine path allowlist.
  */
 export function compileAiDirectRoutes(gateway: NonNullable<DesiredState['aiGateway']>): CaddyRoute[] {

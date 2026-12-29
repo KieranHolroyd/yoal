@@ -47,6 +47,7 @@ export const FUNCTION_BINDING_TYPES = [
 	'cache',
 	'assets',
 	'auth',
+	'ai',
 ] as const;
 export type FunctionBindingType = (typeof FUNCTION_BINDING_TYPES)[number];
 

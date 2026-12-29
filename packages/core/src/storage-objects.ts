@@ -163,6 +163,46 @@ export class StorageObjectsService {
 		};
 	}
 
+	/**
+	 * Objects of one instance for the platform's own work (AI jobs and upload rules, docs/AI.md §9.4).
+	 * No permission check here: whoever queues the work has checked the person who asked for it.
+	 */
+	platformAccess(storageId: string) {
+		const row = this.ctx.storage.byId(storageId);
+		if (!row) throw new NotFoundError('The storage instance');
+		const client = this.client(row);
+		const put = async (bucket: string, key: string, body: Uint8Array, contentType: string) => {
+			this.writable(this.bucket(row, bucket));
+			this.ctx.quota.assertCanCreateObject(row.orgId, null, 1, body.byteLength);
+			await client.putObject(bucket, storageObjectKeySchema.parse(key), body, contentType);
+		};
+		return {
+			read: async (bucket: string, key: string, maxBytes: number) => {
+				const response = await client.getObject(bucket, key);
+				const size = Number(response.headers.get('content-length') ?? 0);
+				if (size > maxBytes) {
+					await response.body?.cancel();
+					throw new CoreError('payload_too_large', `"${key}" is larger than ${formatLimit(maxBytes)}.`, 413);
+				}
+				return {
+					bytes: new Uint8Array(await response.arrayBuffer()),
+					mime: response.headers.get('content-type') ?? 'application/octet-stream',
+					etag: response.headers.get('etag')?.replace(/^(W\/)?"|"$/g, '') ?? null,
+				};
+			},
+			write: put,
+			tag: (bucket: string, key: string, tags: Record<string, string>) => client.putObjectTags(bucket, key, tags),
+			/** Copy, then delete the original; a source that changed since `etag` stays where it is. */
+			move: async (bucket: string, from: string, to: string, etag?: string | null) => {
+				this.writable(this.bucket(row, bucket));
+				await client.copyObject(bucket, from, storageObjectKeySchema.parse(to), etag);
+				const result = await client.deleteObjects(bucket, [from]);
+				if (result.errors.length > 0)
+					throw new CoreError('delete_failed', `"${from}" was copied but not removed: ${result.errors[0]!.message}`, 502);
+			},
+		};
+	}
+
 	// ---------------------------------------------------------------- mutations
 
 	async upload(

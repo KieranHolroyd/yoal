@@ -1,17 +1,20 @@
-import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { afterEach, beforeAll, describe, expect, mock, test } from 'bun:test';
+import { readdirSync, readFileSync } from 'node:fs';
 
-// workerd provides WorkerEntrypoint as a global; bun does not, so stub it before importing ai.js.
+// `cloudflare:workers` exists only inside workerd, so stub it before importing ai.js.
 let Ai: new (ctx: unknown, env: Record<string, string>) => {
 	run(model: string, input?: unknown, options?: Record<string, unknown>): Promise<unknown>;
 };
 
 beforeAll(async () => {
-	(globalThis as { WorkerEntrypoint?: unknown }).WorkerEntrypoint = class {
-		env: unknown;
-		constructor(_ctx: unknown, env: unknown) {
-			this.env = env;
-		}
-	};
+	mock.module('cloudflare:workers', () => ({
+		WorkerEntrypoint: class {
+			env: unknown;
+			constructor(_ctx: unknown, env: unknown) {
+				this.env = env;
+			}
+		},
+	}));
 	({ Ai } = (await import('./ai.js')) as unknown as { Ai: typeof Ai });
 });
 
@@ -59,4 +62,16 @@ describe('env.AI.run input handling', () => {
 		await makeAi().run('chat-default');
 		expect(JSON.parse(calls[0]?.body ?? '{}')).toEqual({ model: 'chat-default' });
 	});
+});
+
+test('a binding that extends WorkerEntrypoint imports it: workerd has no such global', () => {
+	const files = readdirSync(import.meta.dir).filter((name) => name.endsWith('.js'));
+	const extending = files.filter((name) =>
+		/extends WorkerEntrypoint/.test(readFileSync(`${import.meta.dir}/${name}`, 'utf8')),
+	);
+	expect(extending).toContain('ai.js');
+	for (const name of extending)
+		expect(readFileSync(`${import.meta.dir}/${name}`, 'utf8')).toMatch(
+			/^import \{ WorkerEntrypoint \} from 'cloudflare:workers';$/m,
+		);
 });

@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { functionBindingTypes } from '../../../packages/contracts/src/function.ts';
 import {
+	FUNCTION_BINDING_TYPES,
 	assertCommand,
 	assertId,
 	assertImage,
@@ -237,4 +239,8 @@ describe('app volume desired state', () => {
 			withVolumes([{ id: 'av_1', mountPath: '/var/lib/app', backing: 'node_volume' }]),
 		).toThrow(/nodeVolumeId/);
 	});
+});
+
+test('every function binding the control plane can send is one the helper accepts', () => {
+	expect([...FUNCTION_BINDING_TYPES].sort()).toEqual([...functionBindingTypes].sort());
 });

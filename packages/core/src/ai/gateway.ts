@@ -17,6 +17,7 @@ import {
 	AI_SERVER_PORT_MAX,
 	AI_SERVER_PORT_MIN,
 	AI_SERVERS_CAPABILITY,
+	aiDirectHost,
 	aiKeyCreateSchema,
 	aiKeyLimitsSchema,
 	aiProjectGatewayAttachSchema,
@@ -1061,12 +1062,13 @@ export class AiGatewayService {
 				],
 			});
 
-			// Dedicated servers with `direct.public === true` get `<server-id>.ai.<contentDomain>` (AI19–AI20).
-			if (server.scope === 'dedicated' && server.orgId && direct.public && direct.host) {
+			// Dedicated servers with `direct.public === true` get their own host (`aiDirectHost`, AI19–AI20).
+			if (server.scope === 'dedicated' && server.orgId && direct.public) {
 				directRoutes.push({
 					serverId: server.id,
 					orgId: server.orgId,
-					host: direct.host,
+					// Worked out here, not read from the row: rows from before D535 hold a host no certificate covers.
+					host: aiDirectHost(server.id, this.ctx.config.contentDomain),
 					routeName,
 					shortName: server.name,
 					engine: server.engine as AiEngineId,

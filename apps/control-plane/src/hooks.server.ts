@@ -233,6 +233,16 @@ export const init: ServerInit = async () => {
 				reportBackgroundError('cron', error);
 			}
 		}, 5_000).unref?.();
+		// AI batch jobs and upload checks (docs/AI.md §9.4): start queued work in the free slots. The
+		// queues are only read after something was queued or finished, and once a minute.
+		setInterval(() => {
+			if (!mayAct()) return;
+			try {
+				core.ai.work.tick();
+			} catch (error) {
+				reportBackgroundError('ai-work', error);
+			}
+		}, 2_000).unref?.();
 		// Log drains (DESIGN §8): ship new lines every 5 s. A drain is leased while it is delivered
 		// and a tick that is still running skips the next, so a slow receiver never overlaps itself.
 		setInterval(() => {

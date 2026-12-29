@@ -1,4 +1,4 @@
-import { and, desc, eq, or } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, or, sql } from 'drizzle-orm';
 import {
 	AI_JOB_ID_PREFIX,
 	AI_POLICY_ID_PREFIX,
@@ -10,6 +10,7 @@ import {
 	aiPolicyUpdateSchema,
 	aiUploadRuleCreateSchema,
 	aiUploadRuleUpdateSchema,
+	parseAiObjectUri,
 	type AiGatewayPolicy,
 	type AiJobCreateInput,
 	type AiJobInputItem,
@@ -77,6 +78,8 @@ export function effectivePolicyFromRows(
 
 export interface AiJobItemInvoker {
 	(item: {
+		orgId: string;
+		projectId?: string | null;
 		task: AiJobTask;
 		model: string;
 		input: AiJobInputItem;
@@ -85,11 +88,23 @@ export interface AiJobItemInvoker {
 }
 
 export interface AiUploadStorageOps {
-	getObjectBytes(bucket: string, key: string): Promise<{ bytes: Uint8Array; mime: string }>;
-	putObjectJson(bucket: string, key: string, payload: Record<string, unknown>): Promise<void>;
-	tagObject?(bucket: string, key: string, tags: Record<string, string>): Promise<void>;
-	moveObject(bucket: string, fromKey: string, toKey: string): Promise<void>;
+	getObjectBytes(
+		storageId: string,
+		bucket: string,
+		key: string,
+	): Promise<{ bytes: Uint8Array; mime: string; etag?: string | null }>;
+	putObjectJson(storageId: string, bucket: string, key: string, payload: Record<string, unknown>): Promise<void>;
+	tagObject?(storageId: string, bucket: string, key: string, tags: Record<string, string>): Promise<void>;
+	/** Refuses when the object is no longer the one with `etag`: only what was checked may move. */
+	moveObject(storageId: string, bucket: string, fromKey: string, toKey: string, etag?: string | null): Promise<void>;
 }
+
+/** Results one job may hold. Past it the job stops, with what it has. */
+const MAX_JOB_RESULT_BYTES = 16 * 1024 * 1024;
+
+/** Every job column but the two big ones, for lists. */
+const { inputsJson: _inputs, resultsJsonl: _results, ...jobListColumns } = getTableColumns(aiJobs);
+const resultsBytes = sql<number>`coalesce(length(cast(${aiJobs.resultsJsonl} as blob)), 0)`;
 
 /**
  * AI Reading & Moderation Products (docs/AI.md Phase N4):
@@ -235,13 +250,13 @@ export class AiProductService {
 	listJobs(principal: Principal, limit = 50): AiJobView[] {
 		this.ctx.iam.require(principal, 'ai:read', { type: 'org' });
 		const rows = this.ctx.db
-			.select()
+			.select({ ...jobListColumns, resultsBytes })
 			.from(aiJobs)
 			.where(eq(aiJobs.orgId, principal.orgId))
 			.orderBy(desc(aiJobs.createdAt))
 			.limit(Math.min(Math.max(limit, 1), 200))
 			.all();
-		return rows.map((row) => this.toJobView(row));
+		return rows.map((row) => this.toJobView({ ...row, resultsJsonl: null }));
 	}
 
 	getJob(principal: Principal, id: string): AiJobView {
@@ -254,6 +269,7 @@ export class AiProductService {
 		this.ctx.iam.require(principal, 'ai:invoke', { type: 'org' });
 
 		const input = aiJobCreateSchema.parse(raw);
+		this.assertJobObjects(principal, input);
 		const id = `${AI_JOB_ID_PREFIX}${newId('').slice(0, 16)}`;
 		const now = this.ctx.now();
 
@@ -289,6 +305,7 @@ export class AiProductService {
 			args: { task: input.task, model: input.model, totalItems: input.inputs.length },
 			result: 'ok',
 		});
+		this.ctx.ai.work.wake();
 
 		return this.toJobView(this.requireJobRow(principal.orgId, id));
 	}
@@ -309,81 +326,117 @@ export class AiProductService {
 	}
 
 	/**
-	 * Execute one queued async AI job into line-delimited JSONL (AI23).
-	 * Called by the scheduler/worker loop or directly in tests with a gateway invoker.
+	 * The job runs later, without the person who asked for it, so what it may read and write is
+	 * checked now.
+	 */
+	private assertJobObjects(principal: Principal, input: { inputs: AiJobInputItem[]; outputPrefix?: string | null }): void {
+		const checked = new Set<string>();
+		const check = (uri: string, permission: 'storage:read' | 'storage:update', needsKey: boolean) => {
+			const at = parseAiObjectUri(uri);
+			if (!at || (needsKey && !at.key))
+				throw new ValidationError(
+					`"${uri}" is not an object address. Use yoal://<storage>/<bucket>/${needsKey ? '<key>' : '<prefix>'}.`,
+				);
+			if (checked.has(`${permission} ${at.storage}`)) return;
+			const row = this.ctx.storage.requireRow(principal, at.storage);
+			this.ctx.storage.requireStoragePermission(principal, permission, row);
+			checked.add(`${permission} ${at.storage}`);
+		};
+		for (const item of input.inputs) if (item.object) check(item.object, 'storage:read', true);
+		if (input.outputPrefix) check(input.outputPrefix, 'storage:update', false);
+	}
+
+	/**
+	 * Run one job, item by item, into JSON lines (AI23). `AiWorkRunner` calls it with the gateway as
+	 * `invoker`. Each result is stored as it comes, so a job the last process left `running` goes on
+	 * where it stopped, and a cancelled one keeps what it had.
 	 */
 	async executeJob(jobId: string, invoker: AiJobItemInvoker): Promise<AiJobView> {
 		const row = this.ctx.db.select().from(aiJobs).where(eq(aiJobs.id, jobId)).get();
 		if (!row) throw new NotFoundError(`AI job "${jobId}"`);
-		if (row.status !== 'queued') return this.toJobView(row);
+		if (row.status !== 'queued' && row.status !== 'running') return this.toJobView(row);
 
-		const startedAt = this.ctx.now();
 		this.ctx.db
 			.update(aiJobs)
-			.set({ status: 'running', startedAt })
+			.set({ status: 'running', startedAt: row.startedAt ?? this.ctx.now() })
 			.where(eq(aiJobs.id, row.id))
 			.run();
 
 		const inputs = parseJson<AiJobInputItem[]>(row.inputsJson, []);
 		const options = parseJson<{ maxPages?: number; threshold?: number; labels?: string[] }>(row.optionsJson, {});
-		const lines: string[] = [];
-		let completed = 0;
-		let failed = 0;
+		let completed = row.completedItems;
+		let failed = row.failedItems;
+		let bytes = Buffer.byteLength(row.resultsJsonl ?? '');
+		let stopped: string | null = null;
 
-		for (let i = 0; i < inputs.length; i++) {
+		for (let i = completed + failed; i < inputs.length; i++) {
 			const item = inputs[i]!;
+			const about = { index: i, custom_id: item.customId ?? null, source: item.object ?? item.url ?? 'inline' };
+			let line: string;
 			try {
-				const output = await invoker({
+				const result = await invoker({
+					orgId: row.orgId,
+					projectId: row.projectId,
 					task: row.task as AiJobTask,
 					model: row.model,
 					input: item,
 					options,
 				});
-				lines.push(
-					JSON.stringify({
-						index: i,
-						custom_id: item.customId ?? null,
-						source: item.object ?? item.url ?? 'inline',
-						ok: true,
-						result: output,
-					}),
-				);
+				line = JSON.stringify({ ...about, ok: true, result });
 				completed++;
 			} catch (error) {
+				line = JSON.stringify({ ...about, ok: false, error: error instanceof Error ? error.message : String(error) });
 				failed++;
-				lines.push(
-					JSON.stringify({
-						index: i,
-						custom_id: item.customId ?? null,
-						source: item.object ?? item.url ?? 'inline',
-						ok: false,
-						error: error instanceof Error ? error.message : String(error),
-					}),
-				);
 			}
-			this.ctx.db
-				.update(aiJobs)
-				.set({ completedItems: completed, failedItems: failed })
-				.where(eq(aiJobs.id, row.id))
-				.run();
+			bytes += Buffer.byteLength(line) + 1;
+			const stored = this.ctx.sqlite.run(
+				`UPDATE ai_jobs SET completed_items = ?, failed_items = ?,
+				   results_jsonl = CASE WHEN results_jsonl IS NULL THEN ? ELSE results_jsonl || char(10) || ? END
+				 WHERE id = ? AND status = 'running'`,
+				[completed, failed, line, line, row.id],
+			);
+			// Cancelled (or its org was removed) while the item ran.
+			if (stored.changes === 0) return this.finishedJobView(row);
+			if (bytes > MAX_JOB_RESULT_BYTES && i + 1 < inputs.length) {
+				stopped = `Stopped after ${i + 1} of ${inputs.length} items: one job holds up to ${MAX_JOB_RESULT_BYTES / 1024 / 1024} MB of results. Put the rest in another job.`;
+				break;
+			}
 		}
 
-		const finishedAt = this.ctx.now();
-		const finalStatus: AiJobStatus = completed === 0 && failed > 0 ? 'failed' : 'completed';
+		let error = stopped ?? (completed === 0 && failed > 0 ? 'All items failed.' : null);
+		if (row.outputPrefix) {
+			try {
+				await this.writeJobOutput(row.orgId, row.outputPrefix, row.id);
+			} catch (cause) {
+				error ??= `The results were not written to ${row.outputPrefix}: ${cause instanceof Error ? cause.message : String(cause)}`;
+			}
+		}
 		this.ctx.db
 			.update(aiJobs)
-			.set({
-				status: finalStatus,
-				completedItems: completed,
-				failedItems: failed,
-				resultsJsonl: lines.join('\n'),
-				error: finalStatus === 'failed' ? 'All items failed.' : null,
-				finishedAt,
-			})
-			.where(eq(aiJobs.id, row.id))
+			.set({ status: error ? 'failed' : 'completed', error, finishedAt: this.ctx.now() })
+			.where(and(eq(aiJobs.id, row.id), eq(aiJobs.status, 'running')))
 			.run();
+		return this.finishedJobView(row);
+	}
 
-		return this.toJobView(this.ctx.db.select().from(aiJobs).where(eq(aiJobs.id, row.id)).get()!);
+	private finishedJobView(row: typeof aiJobs.$inferSelect): AiJobView {
+		return this.toJobView(this.ctx.db.select().from(aiJobs).where(eq(aiJobs.id, row.id)).get() ?? row);
+	}
+
+	/** `<prefix>/<job id>.jsonl`; the results also stay on the job. */
+	private async writeJobOutput(orgId: string, prefix: string, jobId: string): Promise<void> {
+		const at = parseAiObjectUri(prefix);
+		const storage = at && this.ctx.storage.byName(orgId, at.storage);
+		if (!at || !storage) throw new NotFoundError(`Storage for "${prefix}"`);
+		const row = this.ctx.db
+			.select({ results: aiJobs.resultsJsonl })
+			.from(aiJobs)
+			.where(eq(aiJobs.id, jobId))
+			.get();
+		const folder = at.key.replace(/^\/+|\/+$/g, '');
+		await this.ctx.storageObjects
+			.platformAccess(storage.id)
+			.write(at.bucket, `${folder ? `${folder}/` : ''}${jobId}.jsonl`, new TextEncoder().encode(`${row?.results ?? ''}\n`), 'application/x-ndjson');
 	}
 
 	// ---------------------------------------------------------------- Storage-Event Upload Rules (AI24)
@@ -420,7 +473,8 @@ export class AiProductService {
 
 		const input = aiUploadRuleCreateSchema.parse(raw);
 		const storage = this.ctx.storage.requireRow(principal, input.storage);
-		this.ctx.iam.require(principal, 'storage:read', { type: 'storage', id: storage.id });
+		// The rule tags, moves and writes objects on its own from here on.
+		this.ctx.storage.requireStoragePermission(principal, 'storage:update', storage);
 
 		const existing = this.ctx.db
 			.select({ id: aiUploadRules.id })
@@ -546,13 +600,19 @@ export class AiProductService {
 
 			const runId = `${AI_UPLOAD_RUN_ID_PREFIX}${newId('').slice(0, 16)}`;
 			const res = this.ctx.sqlite.run(
-				`INSERT OR IGNORE INTO ai_upload_runs
+				// The same file again under the same name is new work once the first one was moved away, or
+				// when its check failed; otherwise it is the same event delivered twice.
+				`INSERT INTO ai_upload_runs
 				  (id, rule_id, org_id, bucket, object_key, etag, status, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)`,
+				 VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)
+				 ON CONFLICT (rule_id, object_key, etag) DO UPDATE
+				   SET id = excluded.id, status = 'queued', error = NULL, finished_at = NULL, created_at = excluded.created_at
+				   WHERE status = 'failed' OR (status = 'completed' AND moved_to_key IS NOT NULL)`,
 				[runId, rule.id, rule.orgId, bucket, objectKey, normEtag, now],
 			);
 			if (res.changes > 0) createdIds.push(runId);
 		}
+		if (createdIds.length > 0) this.ctx.ai.work.wake();
 		return createdIds;
 	}
 
@@ -569,12 +629,31 @@ export class AiProductService {
 	): Promise<AiUploadRunView> {
 		const run = this.ctx.db.select().from(aiUploadRuns).where(eq(aiUploadRuns.id, runId)).get();
 		if (!run) throw new NotFoundError(`AI upload run "${runId}"`);
-		const rule = this.ctx.db.select().from(aiUploadRules).where(eq(aiUploadRules.id, run.ruleId)).get();
-		if (!rule) throw new NotFoundError(`AI upload rule "${run.ruleId}"`);
 
+		// Kept on a failure too: a file that was moved before something else failed must be findable.
+		let flagged: boolean | null = null;
+		let movedToKey = run.movedToKey;
 		try {
-			const obj = await storageOps.getObjectBytes(run.bucket, run.objectKey);
+			const rule = this.ctx.db.select().from(aiUploadRules).where(eq(aiUploadRules.id, run.ruleId)).get();
+			if (!rule) throw new Error('The rule was deleted before this upload was checked.');
+			let obj: Awaited<ReturnType<AiUploadStorageOps['getObjectBytes']>>;
+			try {
+				obj = await storageOps.getObjectBytes(rule.storageId, run.bucket, run.objectKey);
+			} catch (error) {
+				// A late second delivery of an upload that was checked and moved: that result stands.
+				if (error instanceof NotFoundError && run.movedToKey) {
+					this.ctx.db
+						.update(aiUploadRuns)
+						.set({ status: 'completed', finishedAt: this.ctx.now() })
+						.where(eq(aiUploadRuns.id, run.id))
+						.run();
+					return this.uploadRunView(run);
+				}
+				if (error instanceof NotFoundError) throw new Error('The object was gone before it was checked.');
+				throw error;
+			}
 			const result = await invoker({
+				orgId: run.orgId,
 				task: rule.action as AiJobTask,
 				model: rule.model,
 				input: {
@@ -585,35 +664,34 @@ export class AiProductService {
 				options: { threshold: rule.threshold },
 			});
 
-			const flagged = this.extractFlagged(result);
+			flagged = this.extractFlagged(result);
 			let sidecarKey: string | null = null;
-			let movedToKey: string | null = null;
-
-			if (rule.writeTags && storageOps.tagObject) {
-				await storageOps.tagObject(run.bucket, run.objectKey, {
-					'yoal-ai-action': rule.action,
-					'yoal-ai-status': flagged ? 'flagged' : 'approved',
-				});
-			}
 
 			if (flagged && rule.quarantinePrefix) {
 				const baseName = rule.prefix && run.objectKey.startsWith(rule.prefix)
 					? run.objectKey.slice(rule.prefix.length)
 					: run.objectKey;
 				movedToKey = `${rule.quarantinePrefix.replace(/\/?$/, '/')}${baseName.replace(/^\/+/, '')}`;
-				await storageOps.moveObject(run.bucket, run.objectKey, movedToKey);
+				await storageOps.moveObject(rule.storageId, run.bucket, run.objectKey, movedToKey, obj.etag);
 			} else if (!flagged && rule.approvePrefix) {
 				const baseName = rule.prefix && run.objectKey.startsWith(rule.prefix)
 					? run.objectKey.slice(rule.prefix.length)
 					: run.objectKey;
 				movedToKey = `${rule.approvePrefix.replace(/\/?$/, '/')}${baseName.replace(/^\/+/, '')}`;
-				await storageOps.moveObject(run.bucket, run.objectKey, movedToKey);
+				await storageOps.moveObject(rule.storageId, run.bucket, run.objectKey, movedToKey, obj.etag);
 			}
 
+			// After the move: a store that refuses tags must not leave a flagged file where it was.
+			const targetKey = movedToKey ?? run.objectKey;
+			if (rule.writeTags && storageOps.tagObject) {
+				await storageOps.tagObject(rule.storageId, run.bucket, targetKey, {
+					'yoal-ai-action': rule.action,
+					'yoal-ai-status': flagged ? 'flagged' : 'approved',
+				});
+			}
 			if (rule.writeSidecar) {
-				const targetKey = movedToKey ?? run.objectKey;
 				sidecarKey = `${targetKey}.yoal-ai.json`;
-				await storageOps.putObjectJson(run.bucket, sidecarKey, {
+				await storageOps.putObjectJson(rule.storageId, run.bucket, sidecarKey, {
 					rule: rule.name,
 					action: rule.action,
 					model: rule.model,
@@ -644,6 +722,8 @@ export class AiProductService {
 				.update(aiUploadRuns)
 				.set({
 					status: 'failed',
+					flagged,
+					movedToKey,
 					error: error instanceof Error ? error.message : String(error),
 					finishedAt: this.ctx.now(),
 				})
@@ -651,7 +731,11 @@ export class AiProductService {
 				.run();
 		}
 
-		return this.toUploadRunView(this.ctx.db.select().from(aiUploadRuns).where(eq(aiUploadRuns.id, run.id)).get()!);
+		return this.uploadRunView(run);
+	}
+
+	private uploadRunView(run: typeof aiUploadRuns.$inferSelect): AiUploadRunView {
+		return this.toUploadRunView(this.ctx.db.select().from(aiUploadRuns).where(eq(aiUploadRuns.id, run.id)).get() ?? run);
 	}
 
 	// ---------------------------------------------------------------- internals
@@ -712,7 +796,9 @@ export class AiProductService {
 		};
 	}
 
-	private toJobView(row: typeof aiJobs.$inferSelect): AiJobView {
+	private toJobView(
+		row: Omit<typeof aiJobs.$inferSelect, 'inputsJson'> & { resultsBytes?: number },
+	): AiJobView {
 		return {
 			id: row.id,
 			orgId: row.orgId,
@@ -725,6 +811,7 @@ export class AiProductService {
 			failedItems: row.failedItems,
 			outputPrefix: row.outputPrefix,
 			resultsJsonl: row.resultsJsonl,
+			resultsBytes: row.resultsBytes ?? Buffer.byteLength(row.resultsJsonl ?? ''),
 			error: row.error,
 			createdAt: row.createdAt,
 			startedAt: row.startedAt,

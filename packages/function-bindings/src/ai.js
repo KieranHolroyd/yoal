@@ -14,6 +14,8 @@
  * is ever written into the rendered capnp config.
  */
 
+import { WorkerEntrypoint } from 'cloudflare:workers';
+
 function normalizeBaseUrl(env) {
 	const raw = (env.YOAL_AI_URL || env.AI_BASE_URL || '').replace(/\/+$/, '');
 	if (!raw) throw new Error('env.AI is not configured: missing YOAL_AI_URL.');
@@ -89,7 +91,11 @@ export class Ai extends WorkerEntrypoint {
 		}
 		const contentType = response.headers.get('content-type') || '';
 		if (contentType.includes('application/json')) {
-			return await response.json();
+			const result = await response.json();
+			// A slow answer begins with a 200 before its outcome is known (docs/AI.md D532).
+			if (result && typeof result === 'object' && result.error?.message)
+				throw new Error(`AI gateway error: ${String(result.error.message).slice(0, 400)}`);
+			return result;
 		}
 		return await response.text();
 	}

@@ -473,8 +473,8 @@ describe('AiService lifecycle (N1)', () => {
 			task: 'read',
 			model: 'pp-ocrv5',
 			inputs: [
-				{ object: 'yoal://media/docs/a.pdf', customId: 'doc-a' },
-				{ object: 'yoal://media/docs/b.pdf', customId: 'doc-b' },
+				{ url: 'https://files.example/a.pdf', customId: 'doc-a' },
+				{ url: 'https://files.example/b.pdf', customId: 'doc-b' },
 			],
 		});
 		expect(job.id.startsWith('aij_')).toBe(true);
@@ -532,13 +532,13 @@ describe('AiService lifecycle (N1)', () => {
 			async getObjectBytes() {
 				return { bytes: new Uint8Array([1, 2, 3]), mime: 'image/jpeg' };
 			},
-			async putObjectJson(_b: string, key: string, payload: Record<string, unknown>) {
+			async putObjectJson(_s: string, _b: string, key: string, payload: Record<string, unknown>) {
 				sidecars.set(key, payload);
 			},
-			async tagObject(_b: string, key: string, t: Record<string, string>) {
+			async tagObject(_s: string, _b: string, key: string, t: Record<string, string>) {
 				tags.set(key, t);
 			},
-			async moveObject(_b: string, from: string, to: string) {
+			async moveObject(_s: string, _b: string, from: string, to: string) {
 				moves.push([from, to]);
 			},
 		};
@@ -551,7 +551,7 @@ describe('AiService lifecycle (N1)', () => {
 		expect(badRun.movedToKey).toBe('quarantine/bad.jpg');
 		expect(badRun.sidecarKey).toBe('quarantine/bad.jpg.yoal-ai.json');
 		expect(sidecars.has('quarantine/bad.jpg.yoal-ai.json')).toBe(true);
-		expect(tags.get('staging/bad.jpg')?.['yoal-ai-status']).toBe('flagged');
+		expect(tags.get('quarantine/bad.jpg')?.['yoal-ai-status']).toBe('flagged');
 
 		const goodRun = await h.core.ai.products.executeUploadRun(runIdsGood[0]!, fakeS3, async () => ({
 			results: [{ flagged: false, categories: { sexual: false } }],
@@ -609,12 +609,12 @@ describe('AiService lifecycle (N1)', () => {
 		const ded = h.core.ai.createServer(h.admin, { name: 'tei-direct', model: 'bge-small-en' });
 		const exposed = h.core.ai.setServerPublicDirect(h.admin, ded.name, { public: true });
 		expect(exposed.direct.public).toBe(true);
-		expect(exposed.direct.host).toBe(`${ded.id}.ai.sites.test`);
+		expect(exposed.direct.host).toBe(`${ded.id.replace('_', '-')}.sites.test`);
 
 		const desired = h.core.ai.gateway.desiredForNode('nod_warm', true)!;
 		const directRoute = desired.directRoutes.find((d) => d.serverId === ded.id);
 		expect(directRoute).toBeDefined();
-		expect(directRoute!.host).toBe(`${ded.id}.ai.sites.test`);
+		expect(directRoute!.host).toBe(`${ded.id.replace('_', '-')}.sites.test`);
 		expect(directRoute!.nativePaths).toContain('/embed');
 
 		// 4. Open WebUI first-party template

@@ -71,7 +71,15 @@
 	let model = $state('yoal/nsfw');
 	let outcome = $state<'none' | 'quarantine' | 'approve'>('quarantine');
 	let toggling = $state<string | null>(null);
+	interface JobOutput {
+		id: string;
+		jsonl: string | null;
+		error: string | null;
+	}
+
 	let selectedJobId = $state<string | null>(null);
+	/** The open job's results. The list leaves them out: one job can hold 16 MB. */
+	let output = $state<JobOutput | null>(null);
 	let refreshing = $state(false);
 
 	const buckets = $derived(data.storages.find((item) => item.name === storage)?.buckets ?? []);
@@ -98,7 +106,10 @@
 			{
 				label: 'Upload rules',
 				value: `${q.activeRules}/${q.totalRules}`,
-				caption: q.queuedRuns > 0 ? `${q.queuedRuns} upload${q.queuedRuns === 1 ? '' : 's'} queued` : 'queue clear'
+				caption:
+					q.queuedRuns > 0
+						? `${q.queuedRuns} upload${q.queuedRuns === 1 ? '' : 's'} queued`
+						: 'queue clear'
 			},
 			{
 				label: 'Uploads checked',
@@ -117,12 +128,24 @@
 		}
 	}
 
-	function jobOutputLines(job: AiJobView): string[] {
-		if (!job.resultsJsonl) return [];
-		return job.resultsJsonl
-			.split('\n')
-			.map((line) => line.trim())
-			.filter(Boolean);
+	async function openOutput(job: AiJobView) {
+		selectedJobId = job.id;
+		output = null;
+		let loaded: JobOutput;
+		try {
+			const response = await fetch(`/api/v1/ai/jobs/${job.id}`);
+			const body = await response.json();
+			loaded = response.ok
+				? { id: job.id, jsonl: body.job.resultsJsonl, error: null }
+				: { id: job.id, jsonl: null, error: body.message ?? 'The results could not be loaded.' };
+		} catch {
+			loaded = {
+				id: job.id,
+				jsonl: null,
+				error: 'The results could not be loaded. Check your connection.'
+			};
+		}
+		if (selectedJobId === job.id) output = loaded;
 	}
 
 	function openCreate() {
@@ -284,9 +307,9 @@
 	<div class="w-48 space-y-1">
 		<Progress value={row.completedItems + row.failedItems} max={Math.max(1, row.totalItems)} />
 		<p class="text-xs text-muted-foreground tabular-nums">
-			{row.completedItems}/{row.totalItems} done{pending > 0 ? ` · ${pending} queued` : ''}{row.failedItems
-				? ` · ${row.failedItems} failed`
-				: ''}
+			{row.completedItems}/{row.totalItems} done{pending > 0
+				? ` · ${pending} queued`
+				: ''}{row.failedItems ? ` · ${row.failedItems} failed` : ''}
 		</p>
 	</div>
 {/snippet}
@@ -301,11 +324,11 @@
 
 {#snippet jobActionsCell(row: AiJobView)}
 	<div class="flex items-center justify-end gap-1">
-		{#if row.resultsJsonl || row.outputPrefix || row.error}
+		{#if row.resultsBytes > 0 || row.error}
 			<Button
 				variant={selectedJobId === row.id ? 'secondary' : 'ghost'}
 				size="sm"
-				onclick={() => (selectedJobId = selectedJobId === row.id ? null : row.id)}
+				onclick={() => (selectedJobId === row.id ? (selectedJobId = null) : openOutput(row))}
 			>
 				<FileCode2Icon />
 				Output
@@ -351,7 +374,7 @@
 		{#if run.result || run.error}
 			<details class="rounded-md border bg-muted/30">
 				<summary
-					class="cursor-pointer select-none px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+					class="cursor-pointer px-3 py-1.5 text-xs font-medium text-muted-foreground select-none hover:text-foreground"
 				>
 					Previous output log
 				</summary>
@@ -364,7 +387,8 @@
 						<div class="flex justify-end">
 							<CopyButton value={formatted} label="Copy JSON" variant="ghost" size="xs" />
 						</div>
-						<pre class="max-h-56 overflow-auto font-mono text-xs text-foreground/90">{formatted}</pre>
+						<pre
+							class="max-h-56 overflow-auto font-mono text-xs text-foreground/90">{formatted}</pre>
 					{/if}
 				</div>
 			</details>
@@ -449,7 +473,7 @@
 		>
 			{#if data.jobs.length === 0}
 				<p class="px-4 py-4 text-sm text-muted-foreground">
-					Start one with <code class="font-mono">POST /v1/jobs</code> on the gateway or
+					Start one with <code class="font-mono">POST /api/v1/ai/jobs</code> or
 					<code class="font-mono">yoal ai jobs create</code>.
 				</p>
 			{:else}
@@ -464,39 +488,36 @@
 		</Panel>
 
 		{#if selectedJob}
-			{@const lines = jobOutputLines(selectedJob)}
 			<Panel
 				title={`Job output · ${taskLabel(selectedJob.task)}`}
 				icon={FileCode2Icon}
-				count={lines.length}
-				description={`${selectedJob.model} · job ${selectedJob.id}${selectedJob.outputPrefix ? ` · output prefix ${selectedJob.outputPrefix}` : ''}`}
+				count={selectedJob.completedItems + selectedJob.failedItems}
+				description={`${selectedJob.model} · job ${selectedJob.id}${selectedJob.outputPrefix ? ` · also in ${selectedJob.outputPrefix}` : ''}`}
 			>
 				{#snippet actions()}
 					<div class="flex items-center gap-1">
-						{#if selectedJob.resultsJsonl}
-							<CopyButton
-								value={selectedJob.resultsJsonl}
-								label="Copy JSONL"
-								variant="ghost"
-								size="sm"
-							/>
+						{#if output?.jsonl}
+							<CopyButton value={output.jsonl} label="Copy JSONL" variant="ghost" size="sm" />
 						{/if}
 						<Button variant="ghost" size="sm" onclick={() => (selectedJobId = null)}>Close</Button>
 					</div>
 				{/snippet}
 				<div class="space-y-3">
 					{#if selectedJob.error}
-						<p class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 font-mono text-xs text-destructive">
+						<p
+							class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 font-mono text-xs text-destructive"
+						>
 							{selectedJob.error}
 						</p>
 					{/if}
-					{#if lines.length > 0}
-						<pre class="max-h-96 overflow-auto rounded-md border bg-muted/30 p-3 font-mono text-xs leading-relaxed">{selectedJob.resultsJsonl}</pre>
+					{#if output?.jsonl}
+						<pre
+							class="max-h-96 overflow-auto rounded-md border bg-muted/30 p-3 font-mono text-xs leading-relaxed">{output.jsonl}</pre>
+					{:else if output?.error}
+						<p class="text-sm text-destructive">{output.error}</p>
 					{:else}
 						<p class="text-sm text-muted-foreground">
-							No inline JSONL output recorded for this job{selectedJob.outputPrefix
-								? ` (check storage prefix ${selectedJob.outputPrefix})`
-								: ''}.
+							{output ? 'No results yet.' : 'Loading results…'}
 						</p>
 					{/if}
 				</div>

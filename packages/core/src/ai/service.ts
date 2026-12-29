@@ -19,6 +19,7 @@ import {
 	aiCatalogueEnableSchema,
 	aiModelCreateSchema,
 	aiServerAlias,
+	aiDirectHost,
 	aiServerAttachSchema,
 	aiServerCreateSchema,
 	aiServerDirectUrl,
@@ -76,6 +77,7 @@ import { newId, parseJson, sha256Hex } from '../util.ts';
 import { assertSafeModelFiles, computeManifestHash, getEngineDriver } from './engines.ts';
 import { AiGatewayService } from './gateway.ts';
 import { AiProductService } from './products.ts';
+import { AiWorkRunner } from './work.ts';
 import { AiProviderService } from './providers.ts';
 
 export type AiModelRow = typeof aiModels.$inferSelect;
@@ -108,10 +110,13 @@ export class AiService {
 	readonly gateway: AiGatewayService;
 	readonly providers: AiProviderService;
 	readonly products: AiProductService;
+	/** Runs queued batch jobs and upload checks (docs/AI.md §9.4). */
+	readonly work: AiWorkRunner;
 
 	constructor(private readonly ctx: CoreContext) {
 		this.providers = new AiProviderService(ctx);
 		this.products = new AiProductService(ctx);
+		this.work = new AiWorkRunner(ctx);
 		this.gateway = new AiGatewayService(ctx, this.providers, this.products);
 	}
 
@@ -583,7 +588,7 @@ export class AiService {
 	}
 
 	/**
-	 * Toggle public direct access on a dedicated server (`<server-id>.ai.<contentDomain>`, AI19–AI20).
+	 * Toggle public direct access on a dedicated server (`aiDirectHost`, AI19–AI20).
 	 * Requires `aiServer:expose` permission (step-up gated at REST; never exposed over MCP).
 	 */
 	setServerPublicDirect(principal: Principal, nameOrId: string, raw: AiServerExposeInput): AiServerView {
@@ -596,7 +601,7 @@ export class AiService {
 		const input = aiServerExposeSchema.parse(raw);
 
 		const currentDirect = parseJson<AiServerDirect>(row.directJson, { private: true, public: false });
-		const publicHost = input.public ? `${row.id}.ai.${this.ctx.config.contentDomain}` : undefined;
+		const publicHost = input.public ? aiDirectHost(row.id, this.ctx.config.contentDomain) : undefined;
 		const nextDirect: AiServerDirect = {
 			...currentDirect,
 			public: input.public,
@@ -1879,6 +1884,12 @@ export class AiService {
 		};
 	}
 
+	/** The host is worked out, not read: rows from before D535 hold one no certificate covers. */
+	private directView(row: typeof aiServers.$inferSelect): AiServerDirect {
+		const { host: _stored, ...direct } = parseJson<AiServerDirect>(row.directJson, { private: true, public: false });
+		return direct.public ? { ...direct, host: aiDirectHost(row.id, this.ctx.config.contentDomain) } : direct;
+	}
+
 	private toServerView(row: AiServerRow): AiServerView {
 		const model = this.ctx.db.select().from(aiModels).where(eq(aiModels.id, row.modelId)).get();
 		const driver = getEngineDriver(row.engine as AiEngineId);
@@ -1906,7 +1917,7 @@ export class AiService {
 				coldStartTimeoutSeconds: AI_COLD_START_SECONDS,
 			}),
 			limits: parseJson<AiServerLimits>(row.limitsJson, { maxConcurrency: 4 }),
-			direct: parseJson<AiServerDirect>(row.directJson, { private: true, public: false }),
+			direct: this.directView(row),
 			status: row.status as AiServerStatus,
 			statusReason: row.statusReason,
 			attachments: this.attachmentsForServer(row.id),

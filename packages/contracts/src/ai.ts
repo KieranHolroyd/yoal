@@ -304,7 +304,16 @@ export const aiSharedServerCreateSchema = z.object({
 });
 export type AiSharedServerCreateInput = z.input<typeof aiSharedServerCreateSchema>;
 
-/** Toggle public direct access on a dedicated server (`<server-id>.ai.<contentDomain>`, AI19–AI20). */
+/**
+ * A dedicated server's own public host: `ais-<id>.<contentDomain>` (D535). One label under the content
+ * domain, because its wildcard certificate, and Cloudflare's, cover no deeper name; and with a hyphen,
+ * because an underscore is not valid in a certificate's host name.
+ */
+export function aiDirectHost(serverId: string, contentDomain: string): string {
+	return `${serverId.replaceAll('_', '-')}.${contentDomain}`;
+}
+
+/** Toggle public direct access on a dedicated server (`aiDirectHost`, AI19–AI20). */
 export const aiServerExposeSchema = z.object({
 	public: z.boolean(),
 });

@@ -98,6 +98,9 @@ export interface AiJobView {
 	totalItems: number;
 	completedItems: number;
 	failedItems: number;
+	error: string | null;
+	/** JSON lines; only when one job is read. */
+	resultsJsonl: string | null;
 }
 
 export interface AiUploadRuleView {

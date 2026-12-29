@@ -788,7 +788,7 @@ export class AiGatewayApp {
 		const caller = authRes.caller;
 		this.note(requestId, { caller });
 
-		// Public direct access on `<server-id>.ai.<contentDomain>` (AI19–AI20, Phase N5).
+		// Public direct access on `ais-<id>.<contentDomain>` (AI19–AI20, Phase N5).
 		const reqHost = (req.headers.get('host') ?? url.hostname).split(':')[0]!.toLowerCase();
 		const directRoute = (this.state.directRoutes ?? []).find((d) => d.host.toLowerCase() === reqHost);
 		if (directRoute) {
@@ -1376,7 +1376,7 @@ export class AiGatewayApp {
 	}
 
 	/**
-	 * Public direct access proxy for dedicated servers (`<server-id>.ai.<contentDomain>`, AI19–AI20).
+	 * Public direct access proxy for dedicated servers (`ais-<id>.<contentDomain>`, AI19–AI20).
 	 * Enforces org ownership, AI key model scope, and per-engine native path allowlist / admin blocklist.
 	 */
 	private async handleDirectAccess(

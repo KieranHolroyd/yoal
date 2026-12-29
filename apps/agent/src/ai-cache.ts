@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { createWriteStream, promises as fs } from 'node:fs';
+import { promises as fs } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { AiModelCacheEntry, AiModelSource } from '@yoal/contracts';
 
@@ -161,7 +161,9 @@ export class AiModelCache {
 			throw new Error(`Download failed (${res.status}) for ${url}`);
 		}
 		const hasher = createHash('sha256');
-		const out = createWriteStream(destPath, { mode: 0o644 });
+		// A file handle, not a stream: a full disk then fails this await instead of raising an error
+		// event nobody listens to while the next chunk is on its way.
+		const out = await fs.open(destPath, 'w', 0o644);
 		let bytes = 0;
 
 		try {
@@ -172,19 +174,15 @@ export class AiModelCache {
 				if (!value || value.byteLength === 0) continue;
 				hasher.update(value);
 				bytes += value.byteLength;
-				if (!out.write(value)) {
-					await new Promise<void>((resDrain, rejDrain) => {
-						out.once('drain', resDrain);
-						out.once('error', rejDrain);
-					});
+				for (let offset = 0; offset < value.byteLength; ) {
+					offset += (await out.write(value, offset, value.byteLength - offset)).bytesWritten;
 				}
 			}
-			await new Promise<void>((resEnd, rejEnd) => {
-				out.end((err?: Error | null) => (err ? rejEnd(err) : resEnd()));
-			});
 		} catch (error) {
-			out.destroy();
+			await res.body.cancel(error).catch(() => {});
 			throw error;
+		} finally {
+			await out.close();
 		}
 
 		const actualSha = hasher.digest('hex');
