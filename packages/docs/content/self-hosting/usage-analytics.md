@@ -22,9 +22,13 @@ install right now. There is also **Send one ping now**, which is useful after ch
 
 ## What it sends
 
-Counts, the release, the OS family, the feature flags that are on, the optional services you have
+Counts, how often each dashboard page is opened, the release, the OS family, the feature flags that are on, the optional services you have
 configured, and a random install id. It never sends a hostname, IP address, domain name, user,
 organisation, project or database name, or any file path, secret or log line.
+
+Page openings are one total per page for the whole install over the last 30 days: not who opened a
+page, which project it was, or when. If you turned reporting on before Yoal counted page openings,
+they are left out until you answer the question on **Platform → Usage reporting**.
 
 The full field list, an example payload and the collector's rules are in
 [Usage analytics](https://github.com/KieranHolroyd/yoal/blob/main/docs/USAGE-ANALYTICS.md) in the
@@ -33,6 +37,13 @@ repository, beside the source that builds it.
 The install id is 128 random bits, generated when you first turn the setting on. It exists only to
 count one install once. It is not derived from your server, and turning the setting off keeps it so
 that opting in again does not look like a new install.
+
+## Which pages are opened
+
+**Platform → Usage reporting → Pages opened** shows platform admins how often each dashboard page
+was opened on this install in the last 30 days, and which menu entries nobody opened. The counts
+stay on your server unless you share them in the report. The switch turns counting off, and **Clear
+counts** deletes them.
 
 ## Pointing it elsewhere
 
@@ -48,6 +59,7 @@ collector without the field being changeable.
 
 ## If a ping fails
 
-The settings page shows the HTTP status or transport error from the last attempt. The sender tries
+The settings page shows the HTTP status or transport error from the last attempt, and after three
+failed days in a row the bell shows platform admins a notice until a report gets through. The sender tries
 once a day, not in a loop: an outage or a blocked egress rule costs one day, and the dashboard keeps
 working. Nothing else in the platform depends on the ping.

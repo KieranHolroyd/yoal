@@ -669,8 +669,10 @@
 					<p class="font-medium">Anonymous usage data</p>
 					<p class="text-muted-foreground">
 						Optional: send one small ping a day so we can see how Yoal is used and where to add
-						features. It contains counts only — no hostname, address, user, organisation, project or
-						domain name. Off unless you tick it, and changeable later under
+						features. It contains counts only, including how often each dashboard page is opened
+						across the whole install. No hostname, address, user, organisation, project or domain
+						name, and nothing about who opened what. Off unless you tick it, and changeable later
+						under
 						<a class="underline underline-offset-4" href="/settings/usage-analytics"
 							>Platform → Usage reporting</a
 						>.

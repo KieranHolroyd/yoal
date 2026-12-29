@@ -23,6 +23,7 @@ import { MetricsExporter } from './metrics-export.ts';
 import { ServerErrorService } from './server-errors.ts';
 import { AppErrorService } from './app-errors.ts';
 import { SentryService } from './sentry.ts';
+import { PageOpeningsService } from './page-openings.ts';
 import { UsageAnalyticsService } from './usage-analytics.ts';
 import { WhatsNewService } from './whats-new.ts';
 import { PlatformPolicyService } from './platform-policies.ts';
@@ -351,6 +352,8 @@ export interface Core {
 	sentry: SentryService;
 	/** Opt-in anonymous usage pings (docs/USAGE-ANALYTICS.md, D211). */
 	usageAnalytics: UsageAnalyticsService;
+	/** Which dashboard pages get opened, as daily totals (D527). */
+	pageOpenings: PageOpeningsService;
 	/** Post-update onboarding for platform admins (docs/WHATS-NEW.md, D212). */
 	whatsNew: WhatsNewService;
 	secrets: SecretService;
@@ -568,6 +571,7 @@ export function createCore(options: CoreOptions): Core {
 	ctx.serverErrors = new ServerErrorService(ctx, options.version ?? null);
 	ctx.appErrors = new AppErrorService(ctx, options.version ?? null);
 	ctx.sentry = new SentryService(ctx);
+	ctx.pageOpenings = new PageOpeningsService(ctx);
 	ctx.usageAnalytics = new UsageAnalyticsService(ctx, { version: options.version ?? '0.0.0' });
 	ctx.whatsNew = new WhatsNewService(ctx, { version: options.version ?? '0.0.0' });
 	ctx.platformIam = new PlatformIamService(ctx);
@@ -860,6 +864,7 @@ export function createCore(options: CoreOptions): Core {
 		appErrors: ctx.appErrors,
 		sentry: ctx.sentry,
 		usageAnalytics: ctx.usageAnalytics,
+		pageOpenings: ctx.pageOpenings,
 		whatsNew: ctx.whatsNew,
 		platformIam: ctx.platformIam,
 		serviceAccounts: ctx.serviceAccounts,

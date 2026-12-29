@@ -65,7 +65,7 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
 		title: 'Anonymous usage analytics is now available',
 		summary:
 			'Yoal can send one small anonymous ping a day so the project can see which parts of the platform are used. It is off until you decide.',
-		body: 'The ping contains counts (projects, deployments, nodes, databases, users), the release, the OS and architecture, the feature flags that are on and the optional services that are configured. It never contains a hostname, address, organisation, user or project name, and there is no free-form field. You can see the exact payload in Settings before enabling it, pin a different collector, or turn it off at any time.',
+		body: 'The ping contains counts (projects, deployments, nodes, databases, users, and how often each dashboard page is opened across the whole install), the release, the OS and architecture, the feature flags that are on and the optional services that are configured. It never contains a hostname, address, organisation, user or project name, nothing about who opened which page, and there is no free-form field. You can see the exact payload in Settings before enabling it, pin a different collector, or turn it off at any time.',
 		attention: 'consent',
 		consent: 'usage-analytics',
 		consentLabels: {
@@ -141,6 +141,17 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
 		attention: 'info',
 		href: '/cron',
 		learnMore: 'https://github.com/yoal-dev/yoal/blob/main/docs/CRON.md'
+	},
+	{
+		id: 'pages-opened',
+		since: '0.23.10',
+		title: 'See which dashboard pages are used',
+		summary:
+			'Platform → Usage reporting now shows how often each dashboard page was opened in the last 30 days, and which menu entries nobody opened.',
+		body: 'Yoal keeps one total per page and day for the whole install: not who opened it, which project it was, or when. The counts stay on your server. If you already send the anonymous usage report, they are not added to it until you say so on that page. You can turn counting off or clear the counts there too. That page and the bell now also tell you when the usage report has failed for three days in a row.',
+		attention: 'info',
+		href: '/settings/usage-analytics',
+		learnMore: 'https://github.com/yoal-dev/yoal/blob/main/docs/USAGE-ANALYTICS.md'
 	}
 ];
 

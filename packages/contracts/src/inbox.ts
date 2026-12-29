@@ -331,6 +331,7 @@ export const noticeIds = [
 	'update-running',
 	// Recommended alerts after a project's first deploy (docs/ALERTS.md §8, D421).
 	'alerts-recommended',
+	'usage-reporting-failing',
 ] as const;
 export type NoticeId = (typeof noticeIds)[number];
 

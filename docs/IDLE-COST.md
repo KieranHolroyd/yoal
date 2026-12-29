@@ -169,7 +169,7 @@ and indexed, but each wakes the event loop and allocates promises, which feeds H
 | Timer | Every | Per tick | Grows with |
 |---|---|---|---|
 | Failover controller | 5 s | Lease CAS **write** (renews every tick by design: `failover-service.ts:193-197`), full `nodes` select and `nodes.view()` per node, then pools, rollouts, scheduling… | N, workloads |
-| Maintenance | 60 s | ~60–100 statements. `usage.captureSnapshots` reads four whole tables before checking its daily marker (`usage.ts:260-275`). `cron.sweep` runs a `NOT IN` delete and a `ROW_NUMBER()` over all terminal `cron_runs` (`cron-service.ts:657-676`). Plus H3. | Orgs, history |
+| Maintenance | 60 s | ~60–100 statements. `usage.captureSnapshots` reads four whole tables before checking its daily marker (`usage.ts:260-275`). `cron.sweep` runs a `NOT IN` delete and a `ROW_NUMBER()` over all terminal `cron_runs` (`cron-service.ts:657-676`). Plus H3. Page openings (D527) add no statement while nobody navigates, and one delete a day. | Orgs, history |
 | Log indexer | 5 s | ~28 cursor reads over 7 SQLite log sources | Log sources |
 | DB member and replica tick | 5 s | Recovery steps. With `SYNC_REPLICA`, one object-store GET per lease-holding DB (`database-member-service.ts:1865-1868`) | D |
 | Alerts | 20 s | One indexed query; full status-page re-render every 10 min | Rules, pages |

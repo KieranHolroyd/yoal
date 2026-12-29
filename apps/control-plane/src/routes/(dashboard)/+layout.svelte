@@ -49,6 +49,7 @@
 		type MainNavHref
 	} from './_lib/nav/main-nav.js';
 	import ShortcutsOverlay from './_lib/nav/ShortcutsOverlay.svelte';
+	import { countOpenings } from './_lib/nav/count-openings.js';
 	import { palette, shortcutsOverlay } from './_lib/nav/palette-state.svelte.js';
 	import { providePins } from './_lib/nav/pins.svelte.js';
 	import { subnavFor } from './_lib/subnav.js';
@@ -122,6 +123,8 @@
 	}
 	/** Pinned pages (D317), by context: the main navigation lists them, every pane toggles them. */
 	providePins(() => data);
+	/** Which pages get opened, as anonymous daily totals (D527). */
+	countOpenings(() => data.countOpenings);
 	/** Breadcrumbs name every entry, visible or not, so a deep link still reads correctly. */
 	const nav = allMainNavItems();
 	type CrumbRoute = MainNavHref | '/(dashboard)/new';

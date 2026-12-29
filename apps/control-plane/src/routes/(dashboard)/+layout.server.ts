@@ -153,6 +153,8 @@ export const load: LayoutServerLoad = ({ locals, url, cookies }) => {
 		},
 		/** Optional in-dashboard assistant; hidden until an owner configures a provider. */
 		assistant: assistantStatus(),
+		/** Whether page openings are counted on this install (D527, Platform → Usage reporting). */
+		countOpenings: core.pageOpenings.counting(),
 		/** shadcn sidebar persists its collapsed state in this cookie. */
 		sidebarOpen: cookies.get('sidebar_state') !== 'false',
 		/**
