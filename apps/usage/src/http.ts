@@ -1,17 +1,15 @@
 import { timingSafeEqual } from 'node:crypto';
-import {
-	USAGE_ANALYTICS_INGEST_PATH,
-	USAGE_ANALYTICS_MAX_BODY_BYTES,
-	usagePingSchema,
-	type UsagePing
-} from '@yoal/contracts';
+import { USAGE_ANALYTICS_INGEST_PATH, USAGE_ANALYTICS_MAX_BODY_BYTES } from '@yoal/contracts';
+import { readPing } from './ingest.ts';
 import type { UsageStats, UsageStore } from './store.ts';
 
 /**
  * The collector's HTTP surface (docs/USAGE-ANALYTICS.md).
  *
- * `POST /api/v1/ping` is the only public write. It accepts exactly the schema in
- * `@yoal/contracts`, so a field the sender adds by accident is refused rather than stored. There
+ * `POST /api/v1/ping` is the only public write. It reads the body by shape (`ingest.ts`, D526):
+ * any well-formed group of counters is kept, whatever its names, and anything else is dropped and
+ * noted by field name. Only a malformed identity field refuses the ping. The sender's strict
+ * schema in `@yoal/contracts` is what keeps an install from sending a field by accident. There
  * is no CORS header: no browser is supposed to post here, and a page that finds the endpoint
  * cannot make a visitor's browser look like an install.
  *
@@ -208,17 +206,24 @@ export async function handleUsageRequest(
 	} catch {
 		return json({ error: 'invalid_json' }, 400);
 	}
-	const parsed = usagePingSchema.safeParse(raw);
-	if (!parsed.success) {
+	const parsed = readPing(raw);
+	if (!parsed.ok) {
 		// Never echo the payload back: it is not ours to repeat, and it might be personal data.
-		options.log?.(`refused a ping: ${parsed.error.issues[0]?.path.join('.') ?? 'schema'}`);
-		return json({ error: 'invalid_ping', issues: parsed.error.issues.length }, 400);
+		options.log?.(`refused a ping: ${parsed.field}`);
+		return json({ error: 'invalid_ping', field: parsed.field }, 400);
 	}
 
-	const ping: UsagePing = parsed.data;
-	const { stored } = options.store.record(ping, now());
-	if (stored) options.log?.(`stored a ping from ${installHint(ping.installId)} (${ping.version})`);
-	return json({ ok: true, duplicate: !stored }, 202);
+	const { ping } = parsed;
+	const { stored, dropped } = options.store.record(ping, now());
+	const left = [...parsed.dropped, ...dropped];
+	if (stored) {
+		const groups = Object.keys(ping.groups).length;
+		options.log?.(
+			`stored a ping from ${installHint(ping.installId)} (${ping.version}, ${groups} ${groups === 1 ? 'group' : 'groups'})` +
+				(left.length > 0 ? `; left out ${left.join(', ')}` : '')
+		);
+	}
+	return json({ ok: true, duplicate: !stored, ...(stored && left.length > 0 ? { dropped: left.length } : {}) }, 202);
 }
 
 /** A short, non-reversible hint for logs; the full id is never logged. */

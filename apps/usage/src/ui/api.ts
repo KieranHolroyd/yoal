@@ -17,6 +17,30 @@ export interface SessionState {
 export interface Named {
 	name: string;
 	installs: number;
+	/** Defined by the contract the collector was built with. Absent means known. */
+	known?: boolean;
+}
+
+export interface CountItem extends Named {
+	total: number;
+	average: number;
+	median: number;
+}
+
+export interface RecordItem extends Named {
+	fields: Record<string, { total: number; median: number }>;
+}
+
+/** One group of counters as it arrived (D526): a list of names, name → count, or name → counts. */
+export type GroupStats =
+	| { name: string; kind: 'list'; reporting: number; items: Named[] }
+	| { name: string; kind: 'counts'; reporting: number; items: CountItem[] }
+	| { name: string; kind: 'records'; reporting: number; fields: string[]; items: RecordItem[] };
+
+export interface PageStats {
+	reporting: number;
+	opened: Array<{ name: string; installs: number; opens: number; medianDays: number; known: boolean }>;
+	unopened: string[];
 }
 
 export interface UsageStats {
@@ -27,7 +51,9 @@ export interface UsageStats {
 	versions: Named[];
 	os: Named[];
 	arch: Named[];
-	metrics: Record<string, { installs: number; total: number; average: number }>;
+	groups: GroupStats[];
+	pages: PageStats;
+	metrics: Record<string, { installs: number; total: number; average: number; median: number }>;
 	features: Named[];
 	capabilities: Named[];
 }
@@ -140,18 +166,56 @@ const LABELS: Record<string, string> = {
 	orgNetworks: 'Organisation networks'
 };
 
-const ACRONYMS: Record<string, string> = { db: 'DB', sso: 'SSO', mcp: 'MCP', api: 'API', s3: 'S3', oidc: 'OIDC', ip: 'IP', tls: 'TLS', smtp: 'SMTP', iam: 'IAM' };
+const ACRONYMS: Record<string, string> = { db: 'DB', sso: 'SSO', mcp: 'MCP', api: 'API', s3: 'S3', oidc: 'OIDC', ip: 'IP', tls: 'TLS', smtp: 'SMTP', iam: 'IAM', ai: 'AI', github: 'GitHub', git: 'Git', pitr: 'PITR', ha: 'HA' };
 
-/** camelCase metric and feature names as words: `nodesOnline` → "Nodes online". */
+/** camelCase, snake_case and kebab-case names as words: `nodesOnline` → "Nodes online". */
 export function humanize(name: string): string {
 	const known = LABELS[name] ?? LABELS[name.toLowerCase().replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())];
 	if (known) return known;
 	const spaced = name
-		.replace(/_/g, ' ')
+		.replace(/[_.-]/g, ' ')
 		.replace(/([a-z0-9])([A-Z])/g, '$1 $2')
 		.toLowerCase()
 		.split(' ')
 		.map((word) => ACRONYMS[word] ?? word)
 		.join(' ');
 	return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+/** Titles for the groups the contract defines; any other group is titled from its name. */
+export const GROUP_TITLES: Record<string, { title: string; note: string }> = {
+	features: { title: 'Features turned on', note: 'Share of reporting installs with each feature flag on' },
+	capabilities: { title: 'Services configured', note: 'Share of reporting installs that set each one up' },
+	metrics: { title: 'Platform size', note: "From each active install's latest ping" },
+	pages: { title: 'Pages opened', note: 'Dashboard pages opened in the 30 days before each ping' }
+};
+
+const PAGE_LABELS: Record<string, string> = {
+	new: 'New (create menu)',
+	project: 'A project',
+	function: 'A function',
+	database: 'A database',
+	'storage-instance': 'A storage instance',
+	broker: 'A broker',
+	cluster: 'A cluster',
+	deployment: 'A deployment',
+	node: 'A node',
+	'settings.api-keys': 'Settings › API keys',
+	'settings.sso': 'Settings › SSO',
+	'settings.github': 'Settings › GitHub',
+	'settings.high-availability': 'Settings › High availability'
+};
+
+/** Which part of the dashboard a page key belongs to. */
+export function pageSection(key: string): 'Main menu' | 'Settings' | 'One thing' {
+	if (key.startsWith('settings.')) return 'Settings';
+	if (['project', 'function', 'database', 'storage-instance', 'broker', 'cluster', 'deployment', 'node'].includes(key)) return 'One thing';
+	return 'Main menu';
+}
+
+/** A page key as a label. Menu labels change; keys do not, so this is only a reading aid. */
+export function pageLabel(key: string): string {
+	if (PAGE_LABELS[key]) return PAGE_LABELS[key];
+	if (key.startsWith('settings.')) return `Settings › ${humanize(key.slice('settings.'.length))}`;
+	return humanize(key);
 }

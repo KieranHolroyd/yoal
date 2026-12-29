@@ -6,6 +6,7 @@ import { Account } from './pages/Account.tsx';
 import { Installs } from './pages/Installs.tsx';
 import { Login } from './pages/Login.tsx';
 import { Overview } from './pages/Overview.tsx';
+import { Pages } from './pages/Pages.tsx';
 import { Setup } from './pages/Setup.tsx';
 import { Users } from './pages/Users.tsx';
 import { RouterProvider, useRouter } from './router.tsx';
@@ -71,6 +72,7 @@ function App() {
 	let page;
 	if (!session.secondFactor || path === '/account') page = <Account session={session} onChanged={refresh} />;
 	else if (path === '/installs') page = <Installs onUnauthorized={onUnauthorized} />;
+	else if (path === '/pages') page = <Pages onUnauthorized={onUnauthorized} />;
 	else if (path === '/users' && session.user.role === 'admin') page = <Users session={session} />;
 	else page = <Overview onUnauthorized={onUnauthorized} />;
 

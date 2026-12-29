@@ -12,7 +12,14 @@ is sent and what happens to it:
   [`docs/USAGE-ANALYTICS.md`](../../docs/USAGE-ANALYTICS.md).
 
 It is a plain Bun process with one SQLite file holding the pings, the installs and Better Auth's
-tables. There is no third-party analytics, no cookies on the ingest path, no IP storage and no user
+tables.
+
+It is a general counter store (D526). It does not copy the sender's schema: it reads a ping by
+shape, so a feature flag, metric, dashboard page or whole group of counts that a newer Yoal release
+sends is stored and shown without redeploying the collector. Only the identity fields must be
+exact; anything malformed is dropped by name and never refuses the rest. The rules and caps are in
+`src/ingest.ts` and [`docs/USAGE-ANALYTICS.md`](../../docs/USAGE-ANALYTICS.md) "What the collector
+accepts". There is no third-party analytics, no cookies on the ingest path, no IP storage and no user
 or organisation names.
 
 ## Run it
@@ -36,25 +43,40 @@ the log prints a setup token. Open `/setup`, enter it, and create the first admi
 | `YOAL_USAGE_ADMIN_TOKEN` | — | Bearer token for `GET /api/v1/stats` from scripts. Signed-in operators can use that route without it. |
 | `YOAL_USAGE_RETENTION_DAYS` | `400` | How long raw pings are kept (30–3650). |
 | `YOAL_USAGE_TRUST_PROXY` | `1` | Read the client address from `X-Forwarded-For` (Caddy) for rate limits. |
-| `YOAL_USAGE_VERSION` | `0.2.0` | Version shown by `/healthz`. |
+| `YOAL_USAGE_VERSION` | `0.3.0` | Version shown by `/healthz`. |
 
 ## Routes
 
 | Route | What it does |
 | --- | --- |
-| `POST /api/v1/ping` | Validate and store one ping. `202` accepted, `400` invalid, `413` too large, `429` rate-limited. |
+| `POST /api/v1/ping` | Read one ping by shape and store it. `202` accepted (with `dropped: n` when some fields were left out), `400` malformed identity field, `413` too large, `429` rate-limited. |
 | `GET /healthz` | `{ ok, version }`. |
-| `GET /`, `/login`, `/setup`, `/installs`, `/users`, `/account` | The dashboard (one React app). |
+| `GET /`, `/login`, `/setup`, `/installs`, `/pages`, `/users`, `/account` | The dashboard (one React app). |
 | `GET /api/v1` | What this service is, and where the docs are. |
 | `GET /api/v1/session` | Whether setup is needed, who is signed in, and whether they have a second factor. |
 | `POST /api/v1/setup` | Create the first admin with the setup token. Closed once any account exists. |
-| `GET /api/v1/overview?days=30` | Stats plus the daily series. Session with a second factor. |
+| `GET /api/v1/overview?days=30` | Stats (every group in `groups`, page openings in `pages`) plus the daily series. Session with a second factor. |
 | `GET /api/v1/installs?limit&offset&version` | Installs, newest first. Session with a second factor. |
 | `GET /api/v1/stats?days=30` | Stats as JSON: the bearer token or a session with a second factor. |
 | `/api/auth/*` | Better Auth: email and password, TOTP and backup codes, passkeys, sessions, account admin. |
 
 Ingest is limited to 60 requests a minute per client address, in memory. Pings are idempotent by
 their `id`, so a sender may retry safely.
+
+## Dashboard
+
+- **Overview:** installs per day, versions, OS and architecture, every list group (features,
+  services, anything new) as a share of reporting installs, the most opened pages, platform size
+  (installs reporting, total, median, average), and an "Other groups" section for groups this
+  dashboard has no dedicated view for.
+- **Pages:** dashboard pages ranked by the share of reporting installs that opened them, total
+  openings and median days, and the pages nobody opens. Installs that send no page counts are left
+  out, not counted as zero.
+- Names the contract does not define are marked "new"; one sent by a single install among several
+  is marked "one install", the sign of a junk sender.
+
+The first start of 0.3.0 rewrites pings stored by earlier versions into the generic format, once.
+Take a copy of `usage.db` before deploying a new version.
 
 ## Sign-in
 

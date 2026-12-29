@@ -11,7 +11,7 @@ exactly what leaves their server and, if they prefer, run the collector themselv
 - Wire format: [`packages/contracts/src/usage-analytics.ts`](../packages/contracts/src/usage-analytics.ts)
 - Collector: [`apps/usage`](../apps/usage)
 - Sender: [`packages/core/src/usage-analytics.ts`](../packages/core/src/usage-analytics.ts)
-- Decision: [D211](./DECISIONS.md)
+- Decisions: [D211](./DECISIONS.md) (the ping), [D526](./DECISIONS.md) (the collector accepts any well-formed counter; page openings)
 
 ## Consent
 
@@ -41,9 +41,11 @@ One ping a day at most. Every field is a fixed count, an enum or a random id:
 | `metrics` | `{ "projects": 4, … }` | Counts from the table below. |
 | `features` | `["FUNCTIONS", "EMAIL"]` | Feature flags that are switched on. |
 | `capabilities` | `["telemetryStore", "email"]` | Optional services that are actually configured. |
+| `pages` (optional) | `{ "projects": { "opens30d": 31, "days30d": 9 } }` | Dashboard pages opened in the last 30 days: total openings and the number of days with at least one, for the whole install. Only pages opened at least once are listed. |
 
-The metric keys are fixed. There is no map of arbitrary names and no string field other than the
-version, the OS family and the protocol-level enums:
+The sender's lists are fixed: every key comes from the contract in
+`packages/contracts/src/usage-analytics.ts`, and there is no string field other than the version,
+the OS family and the protocol-level enums. The metric keys:
 
 | Key | Counts |
 |---|---|
@@ -60,6 +62,12 @@ version, the OS family and the protocol-level enums:
 Features are the `YOAL_FEATURE_*` flags that are on. Capabilities are the opt-in services that are
 configured: `telemetryStore`, `email`, `backups`, `githubApp`, `sentry`, `logDrains`, `sso`,
 `userPools`, `registry`.
+
+Pages are keyed by the stable ids in `usagePageKeys`: the main menu's ids, the settings and server
+sections as `settings.<id>`, and the pages about one thing (`project`, `database`, `node`, …).
+They are ids, never URLs, so no project, organisation, resource or person is named, and the counts
+are one total per page for the whole install, not per person. They are rolling 30-day totals, so a
+missed ping loses nothing.
 
 A representative body:
 
@@ -88,13 +96,15 @@ A representative body:
 
 ## What is never sent
 
-The payload has no room for any of these, and the collector's schema is `strict`, so a field added
-by mistake is refused with `400` rather than stored:
+The sender builds every ping through the strict `usagePingSchema`, so a field added by mistake
+never leaves the install. That schema, and the code that fills it, are what guarantee the contents
+of a ping from Yoal. The payload has no room for any of these:
 
 - hostnames, IP addresses, domain names, node names or labels;
 - user, organisation, project, database, storage, broker or pipeline names and ids;
 - file paths, environment variable names or values, secret names or values;
-- request logs, page views, visitor addresses or cookies;
+- request logs, URLs, visitor addresses or cookies (page openings are per-page totals keyed by a
+  fixed id, see above);
 - email addresses, billing details or licence keys;
 - anything derived from the server's identity: the `installId` is random bytes.
 
@@ -137,7 +147,7 @@ receives our pings can be run on your own install.
 
 | Route | Purpose |
 |---|---|
-| `POST /api/v1/ping` | Validate against the schema and store. `202` accepted (also for a duplicate id), `400` invalid, `413` too large, `415` not JSON, `429` rate-limited, `405` wrong method. |
+| `POST /api/v1/ping` | Read by shape and store. `202` accepted (also for a duplicate id, and when some fields were left out), `400` malformed identity field (`{ error, field }`), `413` too large, `415` not JSON, `429` rate-limited, `405` wrong method. |
 | `GET /healthz` | `{ ok, version }`. |
 | `GET /` | The operator dashboard (sign-in page when signed out). |
 | `GET /api/v1` | What the service is and where the docs are, as JSON. |
@@ -145,11 +155,49 @@ receives our pings can be run on your own install.
 | `GET /api/v1/overview`, `/api/v1/installs` | The dashboard's data. A dashboard session with a second factor only. |
 | `/api/auth/*` | Better Auth (sign-in, two-factor, passkeys, account admin). |
 
-Storage is two tables: `installs` (one row per anonymous install, first/last seen, version, OS,
-arch, ping count) and `pings` (validated payloads, unique by ping id). Raw pings are kept for
-`YOAL_USAGE_RETENTION_DAYS` (default 400); installs are kept so totals survive pruning. The stats
-view aggregates each install's latest ping in the window, so a metric added later can still be
-answered from stored payloads.
+### What the collector accepts (D526)
+
+The collector does not copy the sender's schema. Until December 2026 it did, and because releases
+never redeploy it, its bundle knew only the feature flags of mid-November: from 19 November every
+ping from a newer install was refused whole for carrying `AI`, `CRON`, `KUBERNETES`, `REGIONS` or
+`STEERING`. Now it checks shape and bounds, never membership, so a new flag, capability, metric,
+page or whole new group is stored and shown with no collector change:
+
+- **Identity fields** (`v`, `id`, `installId`, `sentAt`) must be well formed or the ping is refused.
+  Any integer `v` from 1 is read. A malformed `version`, `os` or `arch` becomes `unknown`/`other`.
+- **Every other top-level field is a group** in one of three shapes: a list of names (`features`),
+  a map of name to count (`metrics`), or a map of name to a small flat map of counts (`pages`).
+  A field in any other shape, such as a string, is dropped.
+- **Names** are 1–48 characters of letters, digits, `.`, `-` and `_`, starting with a letter or
+  digit, and not an IPv4 address or a long hex id. **Counts** are integers from 0 to 1,000,000,000.
+- Bad entries are dropped one by one and never fail the rest of the ping. The log line for the
+  ping names the fields and counts what was left out, never a value.
+- **Caps:** 24 groups and 200 entries per group in a ping (8 counts per record), a 32 KiB body; at
+  most 48 groups and 400 names per group in the collector's catalogue. Names the contract defines
+  are always accepted, and catalogue entries not seen for the retention window are pruned.
+
+Flexible is not leaky: no string value is ever stored, only names, and a name is a short slug. A
+slug can still spell something (a hostname fits the pattern), so the guarantee about contents is
+the sender's fixed lists, not the collector. Against a junk sender, the caps bound what one can
+add, and the dashboard marks names the contract does not define: "new" for a newer release's name,
+"one install" when only one of several reporting installs sends it.
+
+### Storage
+
+`installs` is one row per anonymous install (first/last seen, version, OS, arch, ping count).
+`pings` holds each accepted ping as `{ identity…, groups: { name: { kind, … } } }`, unique by ping
+id. `counter_groups` and `counter_names` are the catalogue of every group and name that has
+arrived; the stats view is driven by it. Raw pings are kept for `YOAL_USAGE_RETENTION_DAYS`
+(default 400); installs are kept so totals survive pruning. Stored pings from before D526 are
+rewritten into groups once, at the first start of 0.3.0 (`PRAGMA user_version = 1`).
+
+The stats view aggregates each install's latest ping in the window. A list group shows each name's
+share of the installs that sent the group; a numbers group shows installs reporting, total, median
+and average per name. Installs whose latest ping lacks a group are "not reporting" for it, never
+zero. `GET /api/v1/stats` and `/api/v1/overview` carry every group in `groups`, page openings in
+`pages` (`reporting`, `opened[]` with installs, total opens and median days, and `unopened`, the
+contract's page keys nobody opened), and the older `metrics`, `features` and `capabilities` shapes
+for scripts.
 
 Limits: a 32 KiB body cap before parsing, 60 requests a minute per client address, and no CORS
 header (no browser should post here). The listener is loopback-only behind Caddy.
@@ -173,9 +221,11 @@ Operators sign in with Better Auth (the same version as the control plane):
   `YOAL_USAGE_AUTH_SECRET` is set. A restart or redeploy never signs anyone out.
 
 The dashboard shows active and new installs per day, versions, OS and architecture, feature and
-service adoption, and platform-size metrics. Every figure comes from each install's latest ping in
-the chosen window. **Installs** lists installs by last seen. Only a 12-character prefix of each
-random id is shown.
+service adoption, the most opened pages, platform-size metrics, and any other group that has
+arrived. Every figure comes from each install's latest ping in the chosen window. **Pages** ranks
+dashboard pages by the share of reporting installs that opened them and lists the pages nobody
+opens, which is what to merge, move or drop from the menus. **Installs** lists installs by last
+seen. Only a 12-character prefix of each random id is shown.
 
 ### Running it yourself
 

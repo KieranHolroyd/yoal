@@ -63,6 +63,7 @@ export function AuthLayout({ title, lede, children, foot }: { title: string; led
 const NAV = [
 	{ to: '/', label: 'Overview' },
 	{ to: '/installs', label: 'Installs' },
+	{ to: '/pages', label: 'Pages' },
 	{ to: '/users', label: 'Users', admin: true },
 	{ to: '/account', label: 'Account' }
 ];

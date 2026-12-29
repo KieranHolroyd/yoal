@@ -223,6 +223,27 @@ export function DailyChart({ days, loading }: { days: UsageDay[]; loading?: bool
 }
 
 /**
+ * Marks a name the collector's contract does not define: a newer release's flag, or junk. A name
+ * only one install sends, among several reporting, is the junk case and says so.
+ */
+export function NameFlag({ item, total }: { item: Named; total: number }) {
+	if (item.known !== false) return null;
+	const lonely = item.installs === 1 && total > 1;
+	return (
+		<span
+			className={`badge badge-flag${lonely ? ' badge-warn' : ''}`}
+			title={
+				lonely
+					? 'Not in the contract this collector was built with, and sent by a single install. Treat it with suspicion.'
+					: 'Not in the contract this collector was built with: a newer release added it.'
+			}
+		>
+			{lonely ? 'one install' : 'new'}
+		</span>
+	);
+}
+
+/**
  * Horizontal bars for a share of installs. Single series, so no legend: the card title names it.
  * The value sits at the bar tip with its share of `total`; the full list is the table.
  */
@@ -239,7 +260,10 @@ export function BarList({ items, total, limit = 8, label, format }: { items: Nam
 					const name = format ? format(item.name) : item.name;
 					return (
 						<li key={item.name} className="bar-row" tabIndex={0} title={`${name}: ${item.installs} of ${total} installs (${share})`} aria-label={`${name}: ${item.installs} installs, ${share}`}>
-							<span className="bar-name">{name}</span>
+							<span className="bar-name">
+								{name}
+								<NameFlag item={item} total={total} />
+							</span>
 							<span className="bar-track" aria-hidden="true">
 								<span className={`bar-fill ${item.installs === 0 ? 'zero' : ''}`} style={{ width: `${(item.installs / max) * 100}%`, display: 'block' }} />
 							</span>

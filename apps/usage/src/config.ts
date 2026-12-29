@@ -72,7 +72,7 @@ export function loadUsageConfig(env: NodeJS.ProcessEnv = process.env): UsageConf
 		adminToken: env.YOAL_USAGE_ADMIN_TOKEN?.trim() || null,
 		retentionDays: integer(env.YOAL_USAGE_RETENTION_DAYS, 400, 30, 3_650),
 		trustProxy: env.YOAL_USAGE_TRUST_PROXY !== '0',
-		version: env.YOAL_USAGE_VERSION?.trim() || '0.2.0',
+		version: env.YOAL_USAGE_VERSION?.trim() || '0.3.0',
 		publicUrl,
 		authSecret,
 		setupToken: env.YOAL_USAGE_SETUP_TOKEN?.trim() || null

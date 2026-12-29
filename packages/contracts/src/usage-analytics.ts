@@ -10,11 +10,12 @@ import { FEATURE_FLAGS } from './features.ts';
  *
  * The wire format is deliberately narrow and fixed. There is no free-form field, no hostname, no
  * address, no organisation, user or project name, and no ids except a random `installId` this
- * install generates for itself. The collector refuses anything outside this schema, so a field
- * added by accident cannot leak.
+ * install generates for itself. Every ping is built through the strict schema below, so a field
+ * added by accident never leaves the install. The collector (`apps/usage`, D526) does not copy
+ * this schema: it accepts any well-formed counter, so a newer install is never refused.
  */
 
-/** Protocol version. A collector refuses versions it does not know. */
+/** Protocol version. Additive fields keep it at 1; the collector reads any version by shape. */
 export const USAGE_ANALYTICS_VERSION = 1;
 
 /** Where pings go unless the operator overrides `YOAL_USAGE_ANALYTICS_ENDPOINT`. */
@@ -95,6 +96,30 @@ export const usageCapabilityKeys = [
 ] as const;
 
 export type UsageCapability = (typeof usageCapabilityKeys)[number];
+
+/** Dashboard pages whose openings are counted. Stable ids from the two menu registries, never a URL or a name. */
+export const usagePageKeys = [
+	// Main menu ids (`_lib/nav/main-nav.ts`)
+	'overview', 'projects', 'functions', 'cron', 'kubernetes', 'databases', 'storage', 'brokers', 'email', 'ai',
+	'user-pools', 'deployments', 'pipelines', 'registry', 'logs', 'alerts', 'errors', 'dashboards', 'activity',
+	'runs', 'audit', 'nodes', 'capacity', 'resources', 'fleet', 'topology', 'platform', 'docs', 'new', 'notifications',
+	// Settings and server section ids (`settings/_lib/sections.ts`), prefixed so 'settings.storage' is not 'storage'
+	'settings.account', 'settings.api-keys', 'settings.connected-apps', 'settings.notification-preferences',
+	'settings.general', 'settings.members', 'settings.usage', 'settings.export', 'settings.access', 'settings.access-requests',
+	'settings.service-accounts', 'settings.sso',
+	'settings.access-policies', 'settings.github', 'settings.git', 'settings.registry', 'settings.platform-registry',
+	'settings.log-drains', 'settings.backup-targets', 'settings.logs', 'settings.maintenance', 'settings.updates',
+	'settings.high-availability', 'settings.kubernetes', 'settings.storage', 'settings.shares', 'settings.backups',
+	'settings.policies', 'settings.domains', 'settings.notifications', 'settings.email', 'settings.assistant',
+	'settings.telemetry', 'settings.metrics', 'settings.organisations', 'settings.platform-access',
+	'settings.clustering', 'settings.platform-settings', 'settings.system', 'settings.usage-analytics',
+	// Pages about one thing. The thing itself is never named.
+	'project', 'function', 'database', 'storage-instance', 'broker', 'cluster', 'deployment', 'node'
+] as const;
+export type UsagePageKey = (typeof usagePageKeys)[number];
+
+/** Rolling 30-day totals, so a missed or refused ping loses nothing (same idea as `deployments30d`). */
+export interface UsagePageCount { opens30d: number; days30d: number }
 
 export const usageOsNames = ['linux', 'darwin', 'win32', 'freebsd', 'other'] as const;
 export type UsageOs = (typeof usageOsNames)[number];

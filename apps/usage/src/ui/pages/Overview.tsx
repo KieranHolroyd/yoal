@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { ApiError, formatCount, getJson, humanize, relativeTime, type Overview as OverviewData } from '../api.ts';
+import { ApiError, formatCount, getJson, GROUP_TITLES, pageLabel, relativeTime, type Overview as OverviewData } from '../api.ts';
 import { BarList, DailyChart } from '../charts.tsx';
 import { Card, Notice, PageHead, Segmented } from '../components.tsx';
-import { useRouter } from '../router.tsx';
+import { GroupCard } from '../groups.tsx';
+import { Link, useRouter } from '../router.tsx';
 
-const WINDOWS = [
+export const WINDOWS = [
 	{ value: 7, label: '7 days' },
 	{ value: 30, label: '30 days' },
 	{ value: 90, label: '90 days' },
@@ -42,6 +43,12 @@ export function Overview({ onUnauthorized }: { onUnauthorized: () => void }) {
 	const activeInWindow = stats ? stats.os.reduce((sum, row) => sum + row.installs, 0) : 0;
 	const newInWindow = data ? data.daily.reduce((sum, day) => sum + day.newInstalls, 0) : 0;
 	const windowLabel = WINDOWS.find((option) => option.value === days)?.label ?? `${days} days`;
+	const group = (name: string) => stats?.groups.find((entry) => entry.name === name);
+	const features = group('features');
+	const capabilities = group('capabilities');
+	const metrics = group('metrics');
+	// Any group a sender added that this dashboard has no dedicated view for.
+	const others = (stats?.groups ?? []).filter((entry) => !(entry.name in GROUP_TITLES) && entry.reporting > 0);
 
 	return (
 		<>
@@ -98,38 +105,48 @@ export function Overview({ onUnauthorized }: { onUnauthorized: () => void }) {
 					</div>
 
 					<div className="grid grid-2">
-						<Card title="Features turned on" note="Share of active installs with each feature flag on">
-							<BarList label="Feature adoption" items={stats.features} total={activeInWindow} limit={10} format={humanize} />
-						</Card>
-						<Card title="Services configured" note="Share of active installs that set each one up">
-							<BarList label="Configured services" items={stats.capabilities} total={activeInWindow} limit={10} format={humanize} />
-						</Card>
+						{features && <GroupCard group={features} active={activeInWindow} />}
+						{capabilities && <GroupCard group={capabilities} active={activeInWindow} />}
 					</div>
 
-					<Card title="Platform size" note="From each active install's latest ping">
-						<div className="table-wrap">
-							<table>
-								<thead>
-									<tr>
-										<th>Metric</th>
-										<th className="num">Installs reporting</th>
-										<th className="num">Total</th>
-										<th className="num">Average per install</th>
-									</tr>
-								</thead>
-								<tbody>
-									{Object.entries(stats.metrics).map(([key, metric]) => (
-										<tr key={key}>
-											<td>{humanize(key)}</td>
-											<td className="num">{formatCount(metric.installs)}</td>
-											<td className="num">{formatCount(metric.total)}</td>
-											<td className="num">{metric.average.toLocaleString('en')}</td>
-										</tr>
-									))}
-								</tbody>
-							</table>
-						</div>
+					<Card
+						title="Pages opened"
+						note={
+							stats.pages.reporting > 0
+								? `${formatCount(stats.pages.reporting)} of ${formatCount(activeInWindow)} active installs report the pages they open`
+								: 'No install reports the pages it opens yet.'
+						}
+						actions={
+							<Link to={`/pages?days=${days}`} className="btn btn-sm">
+								All pages
+							</Link>
+						}
+					>
+						{stats.pages.reporting > 0 ? (
+							<BarList
+								label="Most opened pages"
+								items={stats.pages.opened.map((page) => ({ name: page.name, installs: page.installs, known: page.known }))}
+								total={stats.pages.reporting}
+								limit={6}
+								format={pageLabel}
+							/>
+						) : (
+							<p className="empty">Nothing yet.</p>
+						)}
 					</Card>
+
+					{metrics && <GroupCard group={metrics} active={activeInWindow} />}
+
+					{others.length > 0 && (
+						<>
+							<h2 className="section-label">Other groups</h2>
+							<div className="grid grid-2 grid-top">
+								{others.map((group) => (
+									<GroupCard key={group.name} group={group} active={activeInWindow} />
+								))}
+							</div>
+						</>
+					)}
 				</div>
 			)}
 			{!stats && loading && <p className="empty">Loading…</p>}

@@ -25,7 +25,7 @@ export interface UsageServer {
 }
 
 /** Dashboard pages; the client router picks the screen. */
-export const DASHBOARD_PATHS = ['/', '/login', '/setup', '/installs', '/account', '/users'] as const;
+export const DASHBOARD_PATHS = ['/', '/login', '/setup', '/installs', '/pages', '/account', '/users'] as const;
 
 export async function startUsageServer(
 	config: UsageConfig,
@@ -35,11 +35,10 @@ export async function startUsageServer(
 	db.run('PRAGMA journal_mode = WAL');
 	db.run('PRAGMA synchronous = NORMAL');
 	db.run('PRAGMA busy_timeout = 5000');
-	const store = new UsageStore(db, config.retentionDays);
+	const log = (message: string) => console.log(`[usage] ${message}`);
+	const store = new UsageStore(db, config.retentionDays, log);
 	// A restart should not delete anything; the window is the retention policy.
 	store.prune();
-
-	const log = (message: string) => console.log(`[usage] ${message}`);
 	const usageAuth = await createUsageAuth(db, config);
 
 	// Until someone has set the dashboard up, `/setup` takes a token. One from the environment is
