@@ -79,7 +79,7 @@ async function* planTargets(
 		if (seen.has(project.id)) continue;
 		seen.add(project.id);
 		const base = { targetKind: 'project', targetId: project.id, label: project.slug };
-		if (!hasPermission(run.principal, permission)) {
+		if (!run.ctx.iam.can(run.principal, permission, { type: 'project', id: project.id })) {
 			yield { ...base, verdict: 'blocked', reason: 'forbidden' };
 			continue;
 		}

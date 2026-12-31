@@ -1,5 +1,5 @@
 import type { Principal } from '@yoal/contracts';
-import { requirePermission } from '@yoal/contracts';
+import { holdsAcrossOrg, requireAcrossOrg } from '@yoal/contracts';
 import type { CoreContext } from './context.ts';
 import { CoreError, NotFoundError } from './errors.ts';
 
@@ -100,7 +100,7 @@ export class ConnectedAppService {
 	 */
 	list(principal: Principal, options: { scope?: 'mine' | 'org' } = {}): ConnectedApp[] {
 		const org = options.scope === 'org';
-		if (org) requirePermission(principal, CONNECTED_APPS_ORG_PERMISSION);
+		if (org) requireAcrossOrg(principal, CONNECTED_APPS_ORG_PERMISSION);
 		const nowIso = new Date(this.ctx.now()).toISOString();
 		let rows: GrantRow[];
 		try {
@@ -144,13 +144,13 @@ export class ConnectedAppService {
 		if (!grant) throw new NotFoundError('Connected app');
 		const own = grant.userId === principal.userId;
 		if (!own) {
-			requirePermission(principal, CONNECTED_APPS_ORG_PERMISSION);
+			requireAcrossOrg(principal, CONNECTED_APPS_ORG_PERMISSION);
 			const role = this.ctx.sqlite
 				.query<{ role: string }, [string, string]>('SELECT role FROM member WHERE userId = ? AND organizationId = ? LIMIT 1')
 				.get(grant.userId, principal.orgId)?.role;
 			// Another organisation's grant is not this caller's to see, let alone revoke.
 			if (!role) throw new NotFoundError('Connected app');
-			if (role === 'owner' && !principal.permissions.has('iam:manage-owners'))
+			if (role === 'owner' && !holdsAcrossOrg(principal, 'iam:manage-owners'))
 				throw new CoreError('forbidden', "Only an owner can revoke an owner's connected apps.", 403);
 		}
 		return this.ctx.audit.wrap(

@@ -1,6 +1,5 @@
 import * as z from 'zod';
 import type { RequestHandler } from './$types';
-import { requirePermission } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
 import { json, readJson, route } from '#lib/server/api.js';
 import { requirePrincipal } from '#lib/server/principal.js';
@@ -16,7 +15,7 @@ export const GET: RequestHandler = (event) =>
 	route(() => {
 		const principal = requirePrincipal(event);
 		const project = core.projects.requireRow(principal, event.params.slug);
-		requirePermission(principal, 'email:read');
+		core.iam.require(principal, 'email:read', { type: 'project', id: project.id });
 		return { attachments: core.email.attachments(project.id) };
 	});
 

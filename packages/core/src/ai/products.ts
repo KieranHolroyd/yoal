@@ -266,9 +266,9 @@ export class AiProductService {
 
 	createJob(principal: Principal, raw: AiJobCreateInput): AiJobView {
 		this.assertFeatureEnabled();
-		this.ctx.iam.require(principal, 'ai:invoke', { type: 'org' });
-
 		const input = aiJobCreateSchema.parse(raw);
+		// By model, so an AI key limited to some models can start jobs on those and no others.
+		this.ctx.iam.require(principal, 'ai:invoke', { type: 'aiModel', id: input.model });
 		this.assertJobObjects(principal, input);
 		const id = `${AI_JOB_ID_PREFIX}${newId('').slice(0, 16)}`;
 		const now = this.ctx.now();
@@ -311,8 +311,8 @@ export class AiProductService {
 	}
 
 	cancelJob(principal: Principal, id: string): AiJobView {
-		this.ctx.iam.require(principal, 'ai:invoke', { type: 'org' });
 		const row = this.requireJobRow(principal.orgId, id);
+		this.ctx.iam.require(principal, 'ai:invoke', { type: 'aiModel', id: row.model });
 		if (row.status === 'completed' || row.status === 'failed' || row.status === 'cancelled') {
 			return this.toJobView(row);
 		}

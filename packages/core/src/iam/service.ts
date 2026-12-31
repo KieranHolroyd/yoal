@@ -21,6 +21,7 @@ import {
 	mcpConfirmedWrites,
 	permissionCatalog,
 	requireStepUp,
+	restrictionAllows,
 	roles,
 	stepUpLevel,
 	type Binding,
@@ -34,6 +35,7 @@ import {
 	type Restriction,
 	type Role,
 	type ScopeRef,
+	holdsAcrossOrg,
 } from '@yoal/contracts';
 import type { CoreContext } from '../context.ts';
 import { ConflictError, CoreError, ForbiddenError, NotFoundError, ValidationError } from '../errors.ts';
@@ -246,8 +248,14 @@ export class IamService {
 		permission: Permission,
 		by: 'project' | 'environment' = 'project',
 	): 'all' | Set<string> {
-		const grants = this.compiledFor(principal).index.get(permission) ?? [];
-		if (grants.some((grant) => grant.scope.type === 'org')) return 'all';
+		const { index, restriction } = this.compiledFor(principal);
+		const grants = index.get(permission) ?? [];
+		// The credential's own limit first (D541): lists must agree with `can`.
+		const anywhere = restrictionAllows(restriction, permission, { type: 'org' });
+		if (!anywhere && !restrictionAllows({ permissions: restriction?.permissions }, permission, { type: 'org' }))
+			return new Set();
+		if (grants.some((grant) => grant.scope.type === 'org'))
+			return anywhere ? 'all' : this.limitedIds(principal.orgId, restriction?.resources ?? [], by);
 		const ids = new Set<string>();
 		for (const grant of grants) {
 			const scope = grant.scope;
@@ -257,7 +265,27 @@ export class IamService {
 			else if (scope.type !== 'platform' && scope.type !== 'org' && scope.projectId)
 				ids.add(scope.projectId);
 		}
-		return ids;
+		if (anywhere) return ids;
+		const within = this.limitedIds(principal.orgId, restriction?.resources ?? [], by);
+		return new Set([...ids].filter((id) => within.has(id)));
+	}
+
+	/** The projects (or environments) of one org that a credential's resource limit names. */
+	private limitedIds(orgId: string, limits: readonly string[], by: 'project' | 'environment'): Set<string> {
+		const named = (type: string) => limits.filter((limit) => limit.startsWith(`${type}:`)).map((limit) => limit.slice(type.length + 1));
+		const projects = named('project');
+		if (by === 'project') {
+			if (!projects.includes('*')) return new Set(projects);
+			return new Set(this.#sqlite.query<{ id: string }, [string]>('SELECT id FROM projects WHERE org_id = ?').all(orgId).map((row) => row.id));
+		}
+		const environments = named('environment');
+		return new Set(
+			this.#sqlite
+				.query<{ id: string; project_id: string }, [string]>('SELECT e.id, e.project_id FROM environments e JOIN projects p ON p.id = e.project_id WHERE p.org_id = ?')
+				.all(orgId)
+				.filter((row) => environments.includes('*') || environments.includes(row.id) || projects.includes('*') || projects.includes(row.project_id))
+				.map((row) => row.id),
+		);
 	}
 
 	can(principal: Principal, permission: Permission, resource: ResourceRef): boolean {
@@ -1289,7 +1317,7 @@ export class IamService {
 	}
 
 	private requirePermission(principal: Principal, permission: Permission): void {
-		if (!principal.permissions.has(permission)) throw new ForbiddenError(permission);
+		if (!holdsAcrossOrg(principal, permission)) throw new ForbiddenError(permission);
 	}
 }
 

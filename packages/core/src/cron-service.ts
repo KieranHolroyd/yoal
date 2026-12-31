@@ -144,6 +144,8 @@ type StoredRunAs =
 			permissions: Permission[];
 			clientId?: string;
 			keyId?: string;
+			/** The limit of the key that made the schedule; a run never reaches past it (D541). */
+			restriction?: Principal['restriction'];
 	  }
 	| { kind: 'serviceAccount'; serviceAccountId: string; orgId: string; createdBy: string };
 
@@ -1283,6 +1285,7 @@ export class CronService {
 			permissions: [...principal.permissions],
 			...(principal.clientId ? { clientId: principal.clientId } : {}),
 			...(principal.keyId ? { keyId: principal.keyId } : {}),
+			...(principal.restriction ? { restriction: principal.restriction } : {}),
 		};
 	}
 
@@ -1329,7 +1332,9 @@ export class CronService {
 			keyId: stored.keyId,
 			credential: 'job',
 		});
-		return { principal: { ...principal, actingFor: { kind: 'user', id: stored.userId } } };
+		return {
+			principal: { ...principal, ...(stored.restriction ? { restriction: stored.restriction } : {}), actingFor: { kind: 'user', id: stored.userId } },
+		};
 	}
 
 	// ---------------------------------------------------------------- targets

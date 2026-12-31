@@ -8,6 +8,7 @@ import {
 	type Principal,
 	type PruneCategory,
 	type RetentionDecision,
+	holdsAcrossOrg,
 } from '@yoal/contracts';
 import { CoreError, ForbiddenError } from '../errors.ts';
 import { projectOwnedTables } from '../projects.ts';
@@ -539,7 +540,7 @@ function canPrunePlatform(principal: Principal): boolean {
 export const pruneAction: ActionDefinition = {
 	info: operationActions.prune,
 	authorize(principal, params) {
-		if (!hasPermission(principal, 'project:delete')) throw new ForbiddenError('project:delete');
+		if (!holdsAcrossOrg(principal, 'project:delete')) throw new ForbiddenError('project:delete');
 		if (params.scope === 'platform' && !canPrunePlatform(principal)) throw new ForbiddenError('platform:admin');
 		if (params.scope !== 'platform')
 			for (const id of params.categories ?? [])

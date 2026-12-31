@@ -20,6 +20,7 @@ import {
 	type Permission,
 	type Principal,
 	type Role,
+	holdsAcrossOrg,
 } from '@yoal/contracts';
 import type { CoreContext } from '../context.ts';
 import { ValidationError } from '../errors.ts';
@@ -259,7 +260,7 @@ export class NotificationService {
 		if (row.audience_type === 'user') return row.audience_id === principal.userId;
 		if (row.audience_type === 'org') {
 			if (row.audience_id !== principal.orgId) return false;
-			return !row.audience_permission || hasPermission(principal, row.audience_permission as Permission);
+			return !row.audience_permission || holdsAcrossOrg(principal, row.audience_permission as Permission);
 		}
 		if (row.audience_type === 'platform') {
 			const iam = this.ctx.platformIam;

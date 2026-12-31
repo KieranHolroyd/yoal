@@ -25,7 +25,8 @@ import {
 	type Permission,
 	type Principal,
 	type ResourceRef,
-	type ScopeRef
+	type ScopeRef,
+	holdsAcrossOrg,
 } from '@yoal/contracts';
 import type { CoreContext } from '../context.ts';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../errors.ts';
@@ -1149,7 +1150,7 @@ export class GovernanceService {
 	): UnusedServiceAccountView[] {
 		if (
 			!this.ctx.iam.can(principal, 'iam:read', { type: 'org' }) &&
-			!principal.permissions.has('serviceAccount:read')
+			!holdsAcrossOrg(principal, 'serviceAccount:read')
 		)
 			throw new ForbiddenError('iam:read');
 		const minDays = options.minDays ?? SERVICE_ACCOUNT_UNUSED_DAYS;

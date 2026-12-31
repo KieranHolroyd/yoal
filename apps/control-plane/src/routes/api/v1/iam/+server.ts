@@ -1,5 +1,4 @@
 import type { RequestHandler } from './$types';
-import { requirePermission } from '@yoal/contracts';
 import { core } from '#lib/server/core.js';
 import { route } from '#lib/server/api.js';
 import { requirePrincipal } from '#lib/server/principal.js';
@@ -8,7 +7,7 @@ import { requirePrincipal } from '#lib/server/principal.js';
 export const GET: RequestHandler = (event) =>
 	route(() => {
 		const principal = requirePrincipal(event);
-		requirePermission(principal, 'iam:read');
+		core.iam.require(principal, 'iam:read', { type: 'org' });
 		const org = { type: 'org' as const };
 		return {
 			version: core.iam.version(principal.orgId),

@@ -919,6 +919,11 @@ A key belongs to one org and one principal; the raw `yoal_…` key is returned e
 | POST | `/access-keys` | `accessKey:create` (user) / `serviceAccount:manage-keys` (service account) | `{ name, principalType? (user\|serviceAccount), principalId?, permissions?, resources?, expiresInSeconds?, allowedCidrs? }` → 201 `{ accessKey, key }`; `key` is shown once and never again |
 | DELETE | `/access-keys/:id` | `accessKey:revoke` (own) / `accessKey:revoke-any` (another's) | revoke at once → `{ ok: true }`; revoking twice is idempotent |
 
+`permissions` and `resources` are limits (D541). `project:<id>` covers that project and what is inside
+it; anything else, and anything that covers the whole organisation, answers 403 with reason
+`restricted`, and lists leave it out. A key made with another key of the same identity keeps that key's
+`permissions`: leaving them out copies them, and asking for more is a 403.
+
 ### Guardrails, access requests, reviews and usage
 
 Governance surfaces ([IAM.md](./IAM.md) §9.2–§9.5). A guardrail is a deny rule that beats every

@@ -12,6 +12,9 @@ import {
 	type Permission,
 	type Principal,
 	type ResourceRef,
+	hasPermission,
+	holdsAcrossOrg,
+	restrictionAllows,
 } from '@yoal/contracts';
 import type { CoreContext } from '../context.ts';
 import { ConflictError, NotFoundError, ValidationError } from '../errors.ts';
@@ -849,7 +852,11 @@ export class FlowService {
 		if (row.org_id === null ? !principal.platformAdmin : row.org_id !== principal.orgId && !principal.platformAdmin)
 			return false;
 		if (!row.read_permission) return true;
-		return principal.permissions.has(row.read_permission as Permission) || principal.platformAdmin === true;
+		if (principal.platformAdmin === true) return true;
+		const permission = row.read_permission as Permission;
+		if (row.subject_kind === 'project' && row.subject_id)
+			return hasPermission(principal, permission) && restrictionAllows(principal.restriction, permission, { type: 'project', id: row.subject_id });
+		return holdsAcrossOrg(principal, permission);
 	}
 
 	private canCancel(principal: Principal, row: FlowRunRow): boolean {

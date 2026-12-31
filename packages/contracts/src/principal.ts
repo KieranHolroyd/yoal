@@ -1,4 +1,4 @@
-import type { Restriction } from './iam/authorize.ts';
+import { restrictionAllows, type Restriction } from './iam/authorize.ts';
 import { describeForbidden, permissionCatalog, roles, type Permission, type Role, type StepUp } from './permissions.ts';
 import { forbiddenMessage, type ForbiddenDetails, type ForbiddenReason } from './iam/labels.ts';
 
@@ -133,6 +133,14 @@ export function hasPermission(principal: Principal, permission: Permission): boo
 	return principal.permissions.has(permission);
 }
 
+/**
+ * `hasPermission` for a check that covers the whole organisation. A key limited to one project holds
+ * the permission, but only there (D541). Where the resource is known, ask `iam.require` instead.
+ */
+export function holdsAcrossOrg(principal: Principal, permission: Permission): boolean {
+	return hasPermission(principal, permission) && restrictionAllows(principal.restriction, permission, { type: 'org' });
+}
+
 export class ForbiddenError extends Error {
 	readonly permission: Permission;
 	/** The actionable details a 403 body carries (D480). */
@@ -147,12 +155,20 @@ export class ForbiddenError extends Error {
 }
 
 export function requirePermission(principal: Principal, permission: Permission): void {
-	if (!hasPermission(principal, permission))
-		throw new ForbiddenError(permission, {
-			role: principal.role,
-			// A token narrower than the role is a restriction, not a missing role.
-			reason: principal.kind !== 'user' && roleIncludes(principal.role, permission) ? 'restricted' : undefined,
-		});
+	if (!hasPermission(principal, permission)) throw refused(principal, permission);
+}
+
+/** `requirePermission` for a check that covers the whole organisation (see `holdsAcrossOrg`). */
+export function requireAcrossOrg(principal: Principal, permission: Permission): void {
+	if (!holdsAcrossOrg(principal, permission)) throw refused(principal, permission);
+}
+
+function refused(principal: Principal, permission: Permission): ForbiddenError {
+	return new ForbiddenError(permission, {
+		role: principal.role,
+		// A token narrower than the role is a restriction, not a missing role.
+		reason: principal.kind !== 'user' && roleIncludes(principal.role, permission) ? 'restricted' : undefined,
+	});
 }
 
 function roleIncludes(role: Role, permission: Permission): boolean {

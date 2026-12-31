@@ -105,6 +105,10 @@ allowed = some binding grants `permission` at a scope that contains `resource`
       AND no guardrail denies
 ```
 
+Limits nest the same way: `project:<id>` in a restriction covers what is inside that project. A
+restriction with `resources` refuses everything that covers the whole org, unless it names `org:*` or
+`*:*`. Lists, schedules and operations carry the limit too (D541).
+
 Scopes nest: a binding at `org` covers every project, environment and org resource. A binding at
 `project` covers that project and its environments. Attachments never confer access: holding
 `project:update` on `web` doesn't grant anything on the database attached to it.

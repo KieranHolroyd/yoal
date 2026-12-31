@@ -66,7 +66,10 @@ export type Condition =
 export interface Restriction {
 	/** Permission ceiling. Absent means the binding's permissions are the only ceiling. */
 	permissions?: readonly Permission[];
-	/** Resource ceiling as `type:id` or `type:*`. A resource not listed is not permitted. */
+	/**
+	 * Resource ceiling as `type:id` or `type:*`. A resource not listed is not permitted. A project or
+	 * environment covers what is inside it, as a binding's scope does (IAM.md §2).
+	 */
 	resources?: readonly string[];
 }
 
@@ -292,7 +295,8 @@ export function permissionMatches(
 	return permissions.includes(`${resource}:*`);
 }
 
-function restrictionAllows(
+/** Whether a credential's own limit lets it use `permission` on `resource`. It says nothing about bindings. */
+export function restrictionAllows(
 	restriction: Restriction | undefined,
 	permission: Permission,
 	resource: ResourceRef,
@@ -306,10 +310,16 @@ function restrictionAllows(
 		const allowed =
 			restriction.resources.includes(`${type}:${id}`) ||
 			restriction.resources.includes(`${type}:*`) ||
-			(type !== 'platform' && restriction.resources.includes('*:*'));
+			(type !== 'platform' && restriction.resources.includes('*:*')) ||
+			insideLimit(restriction.resources, 'project', resource.projectId) ||
+			insideLimit(restriction.resources, 'environment', resource.environmentId);
 		if (!allowed) return false;
 	}
 	return true;
+}
+
+function insideLimit(limits: readonly string[], type: 'project' | 'environment', id: string | undefined): boolean {
+	return id !== undefined && (limits.includes(`${type}:${id}`) || limits.includes(`${type}:*`));
 }
 
 function conditionHolds(

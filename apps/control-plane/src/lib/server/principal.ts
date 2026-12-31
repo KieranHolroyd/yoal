@@ -3,7 +3,7 @@ import type { AuthInfo } from '@modelcontextprotocol/server';
 import { buildPrincipal, capMcpScopes, isPlatformAdminUser, mcpGrantOrg, mcpGrantRefused, mcpKeyPrincipal, membershipIn, resolveMembership } from '@yoal/core';
 import type { AccessKeyVerification, Membership, YoalTokenAudiences } from '@yoal/core';
 import { serviceAccountPrincipalFromYoalToken, verifyYoalToken } from '@yoal/core';
-import type { Permission, Principal, Role } from '@yoal/contracts';
+import type { Permission, Principal, Restriction, Role } from '@yoal/contracts';
 import {
 	WORKLOAD_IDENTITY_AUDIENCE,
 	effectivePermissions,
@@ -177,6 +177,15 @@ export async function principalFromYoalBearer(
 	};
 }
 
+/** What the key names as its limit. Absent when it names none, so an unlimited key stays unlimited. */
+function keyRestriction(verified: Pick<AccessKeyVerification, 'permissions' | 'resources'>): Restriction | undefined {
+	if (!verified.permissions && !verified.resources) return undefined;
+	return {
+		...(verified.permissions ? { permissions: verified.permissions } : {}),
+		...(verified.resources ? { resources: verified.resources } : {}),
+	};
+}
+
 /**
  * Build a principal from a verified access-key row. A user key is the user on an `apiKey`
  * credential, with the org role from the key's own org (never the user's first membership). A
@@ -197,8 +206,10 @@ function principalFromAccessKey(
 		};
 		const bound = new Set<Permission>(core.ctx.iam.compiledFor(shell).index.keys());
 		const ceiling = verified.permissions ? new Set<Permission>(verified.permissions) : undefined;
+		const restriction = keyRestriction(verified);
 		return {
 			...shell,
+			...(restriction ? { restriction } : {}),
 			permissions: new Set([...bound].filter((permission) => !ceiling || ceiling.has(permission))),
 			credential: 'apiKey',
 			keyId: verified.keyId,
@@ -209,7 +220,11 @@ function principalFromAccessKey(
 	const role = membershipRoleIn(verified.orgId, verified.principalId);
 	// A key outlives its owner's membership only until the next request: no member row, no access.
 	if (!role) return undefined;
-	return buildPrincipal({
+	// A person's permission limit already travels as `granted`, which the engine enforces, except for
+	// a guest, whose access is all bindings. A resource limit always has to be carried (D541), and
+	// it leaves no room for the platform: that is no project's.
+	const restriction = keyRestriction(role === 'guest' ? verified : { resources: verified.resources });
+	const principal = buildPrincipal({
 		userId: verified.principalId,
 		orgId: verified.orgId,
 		role,
@@ -217,8 +232,9 @@ function principalFromAccessKey(
 		granted: verified.permissions,
 		keyId: verified.keyId,
 		ipHash: hashIp(request),
-		platformAdmin: isPlatformAdminUser(sqlite, verified.principalId),
+		platformAdmin: !verified.resources && isPlatformAdminUser(sqlite, verified.principalId),
 	});
+	return restriction ? { ...principal, restriction } : principal;
 }
 
 function parseMetadata(metadata: unknown): { scopes?: string[]; permissions?: string[]; orgId?: string } {

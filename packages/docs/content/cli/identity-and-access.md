@@ -664,6 +664,8 @@ Mints a key and prints the secret once, then its expiry. Without `--service-acco
 | `--cidr <cidr>` | Accept the key only from these networks. Repeat it or comma-separate. A key with CIDRs is refused when the request carries no client IP. |
 | `--json` | Print the whole response, including the secret in `key` and the key record in `accessKey`. |
 
+A key limited with `--resource project:<id>` works on that project and everything inside it, such as its environments, builds and deployments. It cannot see other projects, or do anything that covers the whole organisation, such as creating projects or listing service accounts. Before version 0.25.1 the REST API did not apply `--resource`, or `--permission` on a service account's key. If an older key stops working after the update, create a new one with the access it needs.
+
 ```sh
 yoal key create ci --service-account ci-bot --expires 90d
 yoal key create ci --service-account ci-bot --permission project:read --cidr 10.0.0.0/8

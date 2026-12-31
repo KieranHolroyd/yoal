@@ -31,6 +31,7 @@ import {
 	isPermission,
 	type Permission,
 	type Principal,
+	holdsAcrossOrg,
 } from '@yoal/contracts';
 import type { CoreContext } from './context.ts';
 import { ForbiddenError, NotFoundError, ValidationError } from './errors.ts';
@@ -167,8 +168,8 @@ export class AccessKeyService {
 	 * optionally filtered to one principal id (`IAM.md` §3, §12).
 	 */
 	list(principal: Principal, options: { principalId?: string } = {}): AccessKeyView[] {
-		const readAll = principal.permissions.has('accessKey:read-all');
-		const manageKeys = principal.permissions.has('serviceAccount:manage-keys');
+		const readAll = holdsAcrossOrg(principal, 'accessKey:read-all');
+		const manageKeys = holdsAcrossOrg(principal, 'serviceAccount:manage-keys');
 		const filterId = options.principalId?.trim();
 		const forServiceAccount = Boolean(filterId?.startsWith('sa_'));
 
@@ -240,7 +241,7 @@ export class AccessKeyService {
 		}
 
 		const name = normalizeName(input.name);
-		const permissions = normalizePermissions(input.permissions);
+		const permissions = this.#withinOwnLimit(principal, principalType, principalId, normalizePermissions(input.permissions));
 		const resources = normalizeResources(input.resources);
 		const allowedCidrs = normalizeCidrs(input.allowedCidrs);
 		const now = this.ctx.now();
@@ -333,7 +334,7 @@ export class AccessKeyService {
 			this.#require(principal, 'accessKey:revoke');
 		} else if (
 			row.principal_type === 'serviceAccount' &&
-			principal.permissions.has('serviceAccount:manage-keys')
+			holdsAcrossOrg(principal, 'serviceAccount:manage-keys')
 		) {
 			// The same permission that mints an account's keys revokes them.
 			this.#requireServiceAccount(principal.orgId, row.principal_id);
@@ -467,7 +468,7 @@ export class AccessKeyService {
 	 */
 	migrateBetterAuthKeys(orgId?: string, principal?: Principal): AccessKeyMigrationResult {
 		const maintainsPlatform = principal !== undefined && canMaintainPlatform(principal);
-		if (principal && !maintainsPlatform && !principal.permissions.has('accessKey:read-all'))
+		if (principal && !maintainsPlatform && !holdsAcrossOrg(principal, 'accessKey:read-all'))
 			throw new ForbiddenError('accessKey:read-all');
 
 		const scopedOrgId = principal && !maintainsPlatform ? principal.orgId : (orgId?.trim() || undefined);
@@ -630,8 +631,25 @@ export class AccessKeyService {
 		}
 	}
 
+	/**
+	 * A key made with another key of the same identity keeps that key's permission limit, or it
+	 * would be a way out of it (D541). A key with a resource limit cannot make keys at all.
+	 */
+	#withinOwnLimit(principal: Principal, type: AccessKeyPrincipalType, id: string, wanted: Permission[] | undefined): Permission[] | undefined {
+		if (principal.credential !== 'apiKey' || !principal.keyId || type !== callerType(principal) || id !== principal.userId) return wanted;
+		// A Better Auth key nobody has migrated yet keeps its limit outside this table.
+		const row = this.#sqlite.query<{ restriction_json: string }, [string]>('SELECT restriction_json FROM access_keys WHERE id = ?').get(principal.keyId);
+		const limit = row ? parseRestriction(row.restriction_json).permissions : [...principal.permissions];
+		if (!limit) return wanted;
+		if (!wanted) return [...limit];
+		const beyond = wanted.filter((permission) => !limit.includes(permission));
+		if (beyond.length > 0)
+			throw new ForbiddenError(beyond[0]!, 'the key making this one does not hold it');
+		return wanted;
+	}
+
 	#require(principal: Principal, permission: Permission): void {
-		if (!principal.permissions.has(permission)) throw new ForbiddenError(permission);
+		if (!holdsAcrossOrg(principal, permission)) throw new ForbiddenError(permission);
 	}
 }
 

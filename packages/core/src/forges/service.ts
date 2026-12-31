@@ -19,6 +19,7 @@ import {
 	type ForgeWebhookView,
 	type GitRepositoryView,
 	type Principal,
+	holdsAcrossOrg,
 } from '@yoal/contracts';
 import type { CoreContext } from '../context.ts';
 import { ConflictError, CoreError, NotFoundError, ValidationError } from '../errors.ts';
@@ -727,5 +728,5 @@ export class ForgeService {
 
 /** Org managers (`org:update`); connections hold org-wide forge tokens (D173). */
 function isOrgManager(principal: Principal): boolean {
-	return principal.permissions.has('org:update');
+	return holdsAcrossOrg(principal, 'org:update');
 }

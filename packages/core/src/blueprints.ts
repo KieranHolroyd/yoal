@@ -45,6 +45,7 @@ import {
 	type Principal,
 	type StorageGrant,
 	type WorkloadSpec,
+	holdsAcrossOrg,
 } from '@yoal/contracts';
 import type { BrokerRow } from './brokers.ts';
 import { featureEnabled } from './config.ts';
@@ -475,7 +476,7 @@ export class BlueprintService {
 			steps.push({ ...step, reason });
 			if (step.action === 'noop') return;
 			for (const permission of permissions)
-				if (!hasPermission(principal, permission))
+				if (!holdsAcrossOrg(principal, permission))
 					problems.push({ path: [step.key], message: `Needs the ${permission} permission.` });
 		};
 		const fail = (key: string, message: string) => problems.push({ path: [key], message });
@@ -1317,7 +1318,7 @@ export class BlueprintService {
 	}
 
 	private require(principal: Principal, permission: Permission): void {
-		if (!hasPermission(principal, permission)) throw new ForbiddenError(permission);
+		if (!holdsAcrossOrg(principal, permission)) throw new ForbiddenError(permission);
 	}
 
 	private maybe<T>(read: () => T): T | undefined {
@@ -1607,12 +1608,12 @@ export const blueprintApplyAction: ActionDefinition = {
 	authorize(principal, params) {
 		if (!params.blueprint)
 			throw new ValidationError('Blueprint plans are made with POST /api/v1/blueprints/plan (or `yoal blueprint plan`), not POST /operations.');
-		if (!hasPermission(principal, 'project:read')) throw new ForbiddenError('project:read');
+		if (!holdsAcrossOrg(principal, 'project:read')) throw new ForbiddenError('project:read');
 	},
 	beforeApply(ctx, principal, params, input) {
 		if (!params.blueprint) throw new ValidationError('This operation has no blueprint plan.');
 		for (const permission of ctx.blueprints.requiredPermissions(params.blueprint))
-			if (!hasPermission(principal, permission)) throw new ForbiddenError(permission);
+			if (!holdsAcrossOrg(principal, permission)) throw new ForbiddenError(permission);
 		ctx.blueprints.checkBeforeApply(principal, params.blueprint, input.confirm);
 	},
 	async *plan(run) {

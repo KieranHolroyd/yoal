@@ -23,6 +23,7 @@ import {
 	type QueryColumn,
 	type QueryResult,
 	type QueryVariables,
+	holdsAcrossOrg,
 } from '@yoal/contracts';
 import { ClickHouseAbortedError, ClickHouseError, ClickHouseUnavailableError, type ClickHouseCompactResult } from './clickhouse.ts';
 import type { CoreContext } from './context.ts';
@@ -68,7 +69,7 @@ export interface ObservabilityQueryInput {
 }
 
 function requireMetrics(principal: Principal): void {
-	if (!principal.permissions.has('metrics:read')) throw new CoreError('forbidden', 'Missing permission metrics:read', 403);
+	if (!holdsAcrossOrg(principal, 'metrics:read')) throw new CoreError('forbidden', 'Missing permission metrics:read', 403);
 }
 
 function parseRange(range: { from: string; to: string }): { fromMs: number; toMs: number } {

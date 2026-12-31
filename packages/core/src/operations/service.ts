@@ -24,6 +24,7 @@ import {
 	type PruneCategory,
 	type PruneScope,
 	type Role,
+	holdsAcrossOrg,
 } from '@yoal/contracts';
 import type { CoreContext } from '../context.ts';
 import { ConflictError, CoreError, ForbiddenError, NotFoundError, ValidationError } from '../errors.ts';
@@ -90,6 +91,7 @@ interface StoredPrincipal {
 	clientId?: string;
 	keyId?: string;
 	platformAdmin?: boolean;
+	restriction?: Principal['restriction'];
 }
 
 const HEARTBEAT_MS = 1_000;
@@ -274,7 +276,7 @@ export class OperationService {
 	/** Stop after the current item. Unstarted items become `cancelled`. */
 	cancel(principal: Principal, id: string): OperationView {
 		const row = this.requireVisible(principal, id);
-		if (row.actor_id !== principal.userId && !principal.permissions.has('project:delete') && !seesPlatform(principal))
+		if (row.actor_id !== principal.userId && !holdsAcrossOrg(principal, 'project:delete') && !seesPlatform(principal))
 			throw new ForbiddenError('project:delete');
 		if (isTerminalOperation(row.status)) return this.view(row);
 		const now = this.ctx.now();
@@ -340,7 +342,7 @@ export class OperationService {
 		principal: Principal,
 		options: { kind?: OperationKind; status?: OperationStatus; limit?: number; scope?: PruneScope } = {},
 	): OperationView[] {
-		if (!principal.permissions.has('project:read')) throw new ForbiddenError('project:read');
+		if (!holdsAcrossOrg(principal, 'project:read')) throw new ForbiddenError('project:read');
 		const filters: string[] = [];
 		const args: Array<string | number> = [];
 		if (options.scope === 'platform') {
@@ -737,7 +739,7 @@ export class OperationService {
 		if (!row) throw new NotFoundError('Operation');
 		const visible = row.org_id === null ? seesPlatform(principal) : row.org_id === principal.orgId;
 		if (!visible) throw new NotFoundError('Operation');
-		if (row.actor_id !== principal.userId && !principal.permissions.has('project:read')) throw new ForbiddenError('project:read');
+		if (row.actor_id !== principal.userId && !holdsAcrossOrg(principal, 'project:read')) throw new ForbiddenError('project:read');
 		return row;
 	}
 
@@ -779,7 +781,7 @@ export class OperationService {
 		);
 		if (hasMembers && stored.kind !== 'system' && (!membership || membership.orgId !== stored.orgId))
 			throw new ForbiddenError('project:read (the actor is no longer a member of this org)');
-		return buildPrincipal({
+		const principal = buildPrincipal({
 			kind: stored.kind,
 			userId: stored.userId,
 			orgId: stored.orgId,
@@ -789,6 +791,7 @@ export class OperationService {
 			keyId: stored.keyId,
 			platformAdmin: stored.platformAdmin,
 		});
+		return stored.restriction ? { ...principal, restriction: stored.restriction } : principal;
 	}
 
 	private summarize(id: string): OperationSummary {
@@ -943,6 +946,7 @@ function storePrincipal(principal: Principal): StoredPrincipal {
 		...(principal.clientId ? { clientId: principal.clientId } : {}),
 		...(principal.keyId ? { keyId: principal.keyId } : {}),
 		...(principal.platformAdmin ? { platformAdmin: true } : {}),
+		...(principal.restriction ? { restriction: principal.restriction } : {}),
 	};
 }
 

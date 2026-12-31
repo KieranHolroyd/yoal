@@ -14,6 +14,7 @@ import {
 	SLUG_PATTERN,
 	type Permission,
 	type Principal,
+	holdsAcrossOrg,
 } from '@yoal/contracts';
 import type { CoreContext } from './context.ts';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from './errors.ts';
@@ -757,7 +758,7 @@ export class ServiceAccountService {
 	}
 
 	#require(principal: Principal, permission: Permission): void {
-		if (!principal.permissions.has(permission)) throw new ForbiddenError(permission);
+		if (!holdsAcrossOrg(principal, permission)) throw new ForbiddenError(permission);
 	}
 }
 
