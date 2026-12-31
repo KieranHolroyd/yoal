@@ -6,7 +6,10 @@ import { createHash, createPublicKey, generateKeyPairSync } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import {
+	AGENT,
 	CONTROL_PLANE,
+	IDENTITY,
+	MAIL,
 	LITESTREAM,
 	STANDBY,
 	type Host,
@@ -295,6 +298,24 @@ describe('update', () => {
 		expect(last).toMatchObject({ kind: 'update', from: original, to: current });
 		expect(existsSync(last.snapshot!)).toBe(true);
 		expect(host.critical).toBe(0);
+	});
+
+	test('mail and identity follow the agent onto the new release, and back', async () => {
+		host.enrolled = true;
+		for (const unit of [AGENT, MAIL]) host.active.set(unit, true);
+		const updater = new Updater(layout, host);
+		expect((await updater.update({ withAgent: true })).status).toBe('updated');
+		const after = host.calls.slice(host.calls.indexOf(`start ${AGENT}`));
+		expect(after).toContain(`try-restart ${MAIL}`);
+		expect(after).toContain(`start ${MAIL}`);
+		// A stopped unit stays stopped.
+		expect(after).toContain(`try-restart ${IDENTITY}`);
+		expect(host.calls).not.toContain(`start ${IDENTITY}`);
+
+		host.calls.length = 0;
+		await updater.rollback({ withAgent: true });
+		expect(host.calls).toContain(`start ${MAIL}`);
+		expect(host.calls).toContain(`try-restart ${IDENTITY}`);
 	});
 
 	test('a canary failure discards the release and remembers the commit', async () => {

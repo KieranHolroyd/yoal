@@ -265,6 +265,7 @@ export const heartbeatMethods = {
 			...(nodeEnvReport ? { nodeEnv: nodeEnvReport } : {}),
 			...(linkSamples.length > 0 ? { links: linkSamples } : {}),
 			...(linkTestResults.length > 0 ? { linkTestResults } : {}),
+			...(this.mail.isActive ? { mailStatus: this.mail.status() } : {}),
 			...(this.poolIdentity.isActive ? { identityStatus: this.poolIdentity.status() } : {}),
 			...(publicDatabases ? { publicDatabases } : {}),
 			...(publicDatabaseEvents.length > 0 ? { publicDatabaseEvents } : {}),

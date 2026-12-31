@@ -82,6 +82,8 @@ import type { Probe } from '../release/health.ts';
 import { PRIMARY_UNIT, STANDBY_UNIT } from '../systemd/control-plane.ts';
 import { STUDIO_UNIT } from '../systemd/studio.ts';
 import { AI_GATEWAY_UNIT } from '../systemd/ai-gateway.ts';
+import { IDENTITY_UNIT } from '../systemd/identity.ts';
+import { MAIL_UNIT } from '../systemd/mail.ts';
 import {
 	SignatureError,
 	verifyManifest,
@@ -99,6 +101,9 @@ export const AGENT = 'yoal-agent.service';
 export const STUDIO = STUDIO_UNIT;
 /** The AI gateway on ingress nodes (docs/AI.md §7.1). Never enabled; it follows the agent's binary. */
 export const AI_GATEWAY = AI_GATEWAY_UNIT;
+/** The mail server and the app-user identity process: never enabled, and they follow the agent's binary. */
+export const MAIL = MAIL_UNIT;
+export const IDENTITY = IDENTITY_UNIT;
 export const HELPER = 'yoal-helper.service';
 export const LITESTREAM = 'yoal-litestream.service';
 /** Binaries CI builds into the release root; units run them through `current`. */
@@ -1755,12 +1760,15 @@ export class Updater {
 	 * Restart the agent on `current`. The studio runs the same binary from its own unit: after an
 	 * update a running studio follows (`try-restart`, so a stopped one stays stopped); after a
 	 * rollback it is stopped, because the restored agent may predate `yoal-agent studio` and starts
-	 * it on demand anyway.
+	 * it on demand anyway. Mail and identity follow both ways: they serve people, and until they
+	 * restart they keep running the release that was just replaced.
 	 */
 	private async restartAgent(withAgent: boolean, studio: 'follow' | 'stop'): Promise<void> {
 		const { host } = this;
 		if (!withAgent || !host.agentEnrolled()) return;
 		await host.restart(AGENT);
+		// Together: the mail server gives open connections up to 30 seconds to finish.
+		await Promise.all([host.tryRestart?.(MAIL), host.tryRestart?.(IDENTITY)]);
 		if (studio === 'follow') {
 			await host.tryRestart?.(STUDIO);
 			await host.tryRestart?.(AI_GATEWAY);

@@ -48,8 +48,8 @@ if (import.meta.main) {
 	} else if (subcommand('mail') >= 0) {
 		// Email's MTA (docs/EMAIL.md), run by yoal-mail.service in its own cgroup. It reads no agent
 		// config and never sees the node token: the agent feeds it over /run/yoal/mail.sock.
-		const { runMailProcess } = await import('@yoal/mail/process');
-		await runMailProcess().catch((error: unknown) => {
+		const [{ runMailProcess }, { BUILD_VERSION }] = await Promise.all([import('@yoal/mail/process'), import('./build-version.ts')]);
+		await runMailProcess(BUILD_VERSION).catch((error: unknown) => {
 			console.error(`[yoal-agent mail] fatal: ${errorText(error)}`);
 			process.exit(1);
 		});

@@ -876,6 +876,8 @@ export const mailOutboxAckSchema = z.object({
 /** What `yoal-mail` returns from `GET /health` (the agent pushes state when `generation` is null or behind). */
 export const mailHealthSchema = z.object({
 	ok: z.boolean(),
+	/** The running build. Null from one that predates 0.25.2, so it is older than its agent. */
+	version: z.string().max(80).nullable().default(null),
 	generation: z.number().int().nullable(),
 	queued: z.number().int().nonnegative(),
 	deferred: z.number().int().nonnegative(),
@@ -889,6 +891,10 @@ export const mailHealthSchema = z.object({
 	spamFilter: z.enum(['off', 'ok', 'down']).default('off'),
 });
 export type MailHealth = z.infer<typeof mailHealthSchema>;
+
+/** The heartbeat's view of `yoal-mail`, from the mail node only. `health` is null when it does not answer. */
+export const mailNodeStatusSchema = z.object({ health: mailHealthSchema.nullable() });
+export type MailNodeStatus = z.infer<typeof mailNodeStatusSchema>;
 
 // --- receiving (EMAIL.md §6, D538) -----------------------------------------------------------
 

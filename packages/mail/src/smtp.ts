@@ -186,6 +186,14 @@ export interface InboundDeps {
 	log?: (message: string) => void;
 }
 
+/**
+ * How port 25 introduces itself: the name the node's reverse DNS gives, which is what mail checkers
+ * compare the greeting with (EMAIL.md §2).
+ */
+export function greetingName(names: MailHostnames | null): string {
+	return names?.helo ?? 'localhost';
+}
+
 /** Recipients of one inbound transaction; the sender retries the rest in another. */
 const MAX_INBOUND_RECIPIENTS = 20;
 /** Unknown addresses one connection may try, so nobody can list a domain's addresses cheaply. */
@@ -229,7 +237,8 @@ export function createInboundServer(deps: InboundDeps, tls: SmtpTls | null): SMT
 	};
 
 	return new SMTPServer({
-		name: deps.hostnames()?.mx ?? 'localhost',
+		// The state arrives after the listener is up; `MailServer.loadState` puts the real name in.
+		name: greetingName(deps.hostnames()),
 		banner: 'Yoal mail',
 		...(tls ? { key: tls.key, cert: tls.cert } : {}),
 		authOptional: true,

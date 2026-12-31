@@ -41,7 +41,7 @@ import { OBJECT_STORE_KINDS_CAPABILITY } from './object-store-target.ts';
 import { databaseStudioPrincipalResultSchema, databaseStudioPrincipalTaskSchema } from './database-studio-principal.ts';
 import { accessModes, deploymentStatuses, nodeStatuses, runtimes } from './model.ts';
 import { domainKinds } from './domain.ts';
-import { mailDesiredSchema } from './email.ts';
+import { mailDesiredSchema, mailNodeStatusSchema } from './email.ts';
 import { IDENTITY_CAPABILITY, identityDesiredSchema, identityUnitStatusSchema } from './identity.ts';
 import { workloadDesiredSchema, workloadStatuses } from './workload.ts';
 import { STORAGE_STS_CAPABILITY } from './object-storage.ts';
@@ -919,6 +919,8 @@ export const heartbeatSchema = z.object({
 	storageRootKeys: z.array(storageRootKeyReportSchema).max(200).optional(),
 	/** The identity unit's health on this node, so the fleet view can fall back to control-plane routes. */
 	identityStatus: identityUnitStatusSchema.nullable().optional(),
+	/** The mail server's health on the mail node, for Email → Troubleshoot (EMAIL.md §9.1). */
+	mailStatus: mailNodeStatusSchema.optional(),
 	/** Public database listeners on this ingress, one entry per listener in desired state (D241). */
 	publicDatabases: z.array(publicDatabaseStatusSchema).max(1000).optional(),
 	/** Refusals since the last heartbeat, newest last, at most 50 (D241). */

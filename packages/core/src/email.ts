@@ -1,6 +1,6 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { SignalWaiter } from './waiter.ts';
-import { resolveMx, reverse } from 'node:dns/promises';
+import { resolve4, resolveMx, reverse } from 'node:dns/promises';
 import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import MailComposer from 'nodemailer/lib/mail-composer';
 import {
@@ -60,6 +60,7 @@ import {
 	dmarcRampStep,
 	emailDmarcRampSchema,
 	parseDmarc,
+	type DeliverabilityCheck,
 	type EmailAccessRequestStatus,
 	type EmailDeliverabilityView,
 	type EmailDmarcRampView,
@@ -91,11 +92,13 @@ import {
 import { featureEnabled } from './config.ts';
 import type { CoreContext } from './context.ts';
 import { resolveTxtRecords } from './dns-txt.ts';
+import { EmailDiagnosisService, type DomainDns } from './email-diagnosis.ts';
 import type { CloudflareClient, CloudflareRecordInput } from './domains.ts';
 import { EmailInboundService } from './email-inbound.ts';
 import { ConflictError, CoreError, NotFoundError, QuotaError, RateLimitError, ValidationError } from './errors.ts';
 import { buildSystemPrincipal } from './iam/system.ts';
 import type { ProjectRow } from './projects.ts';
+import { probeSmtp, type SmtpProber } from './smtp-probe.ts';
 import { hashPassword, newId, parseJson, randomToken, sha256Hex } from './util.ts';
 
 /**
@@ -117,9 +120,11 @@ export interface EmailDnsResolver {
 	resolveMx(name: string): Promise<Array<{ exchange: string; priority: number }>>;
 	/** PTR names for an IP (D417); optional so older fakes keep working. */
 	reverse?(ip: string): Promise<string[]>;
+	/** A records, for Troubleshoot (D542); optional for the same reason. */
+	resolve4?(name: string): Promise<string[]>;
 }
 
-export const nodeEmailDnsResolver: EmailDnsResolver = { resolveTxt: resolveTxtRecords, resolveMx, reverse };
+export const nodeEmailDnsResolver: EmailDnsResolver = { resolveTxt: resolveTxtRecords, resolveMx, reverse, resolve4 };
 
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
@@ -144,6 +149,8 @@ export interface EmailServiceOptions {
 	cloudflareZoneName?: string | null;
 	/** Install-time default for the mail domain (`YOAL_MAIL_DOMAIN`); the dashboard setting wins. */
 	mailDomain?: string | null;
+	/** How Troubleshoot asks the mail server about an address; tests inject a fake. */
+	probe?: SmtpProber;
 }
 
 /** The capability a node must advertise before it is made the mail node. */
@@ -273,6 +280,8 @@ export class EmailService {
 	private readonly outboxWaiters = new SignalWaiter();
 	/** Receiving addresses and the inbox (EMAIL.md §6.3, D538). */
 	readonly inbound: EmailInboundService;
+	/** Email → Troubleshoot (EMAIL.md §9.1, D542). */
+	readonly diagnosis: EmailDiagnosisService;
 
 	constructor(
 		private readonly ctx: CoreContext,
@@ -290,6 +299,23 @@ export class EmailService {
 			isSuppressed: (orgId, address) => this.isSuppressed(orgId, address),
 			addSandboxAddress: (principal, raw) => this.addSandboxAddress(principal, raw),
 		});
+		this.diagnosis = new EmailDiagnosisService(
+			ctx,
+			{
+				dns: this.dns,
+				settings: () => this.settings(),
+				settingsChangedAt: () =>
+					this.ctx.sqlite.query<{ updated_at: number }, [string]>('SELECT updated_at FROM settings WHERE key = ?').get(SETTINGS.generation)?.updated_at ?? null,
+				orgView: (principal) => this.orgView(principal),
+				judgeDomain: (row, found) => this.judgeDomain(row, { ...found, ptr: [] }),
+				listRoutes: (principal) => this.inbound.listRoutes(principal),
+				inboxFull: (orgId) => this.inbound.inboxFull(orgId),
+				isSuppressed: (orgId, address) => this.isSuppressed(orgId, address),
+				confirmedAddress: (orgId, address) => (this.addressRow(orgId, normalizeAddress(address))?.verifiedAt ?? null) !== null,
+				listMessages: (principal, query) => this.listMessages(principal, query),
+			},
+			options.probe ?? probeSmtp,
+		);
 	}
 
 	// ------------------------------------------------------------------ platform settings
@@ -842,12 +868,28 @@ export class EmailService {
 
 	// ------------------------------------------------------------ deliverability (D417, D418)
 
+	/** What public DNS says about a domain, judged against what it should say. */
+	private judgeDomain(row: EmailDomainRow, found: DomainDns & { ptr: string[] }): DeliverabilityCheck[] {
+		const { ip, nodeId, hostnames: names } = this.settings();
+		return deliverabilityChecks({
+			domain: row.name,
+			include: spfInclude(this.mailDomain()),
+			dkim: { name: dkimRecordName(row.dkimSelector, row.name), value: dkimRecordValue(row.dkimPublic), publicKey: row.dkimPublic, found: found.dkim },
+			apexTxt: found.apexTxt,
+			dmarcTxt: found.dmarcTxt,
+			mx: found.mx,
+			receiving: row.receiving,
+			mxHost: names.mx,
+			ptr: { ip: nodeId ? ip : null, names: found.ptr, expected: names.helo },
+			rampStage: row.dmarcRampStage,
+		});
+	}
+
 	/** SPF, DKIM, DMARC, PTR and MX looked up in public DNS now, each with its exact fix. */
 	async deliverability(principal: Principal, name: string): Promise<EmailDeliverabilityView> {
 		const row = this.domainRow(principal, name);
 		this.ctx.iam.require(principal, 'email:read', { type: 'emailDomain', id: row.id });
 		const { ip, nodeId } = this.settings();
-		const names = this.hostnames();
 		const dkimName = dkimRecordName(row.dkimSelector, row.name);
 		const mailIp = nodeId ? ip : null;
 		// A resolver that hangs must not hang the page: each lookup gives up after 3 s as "none".
@@ -867,18 +909,7 @@ export class EmailService {
 			bounded(this.dns.resolveMx(row.name), []),
 			mailIp && this.dns.reverse ? bounded(this.dns.reverse(mailIp), []) : Promise.resolve([] as string[]),
 		]);
-		const checks = deliverabilityChecks({
-			domain: row.name,
-			include: spfInclude(this.mailDomain()),
-			dkim: { name: dkimName, value: dkimRecordValue(row.dkimPublic), publicKey: row.dkimPublic, found: dkimFound },
-			apexTxt,
-			dmarcTxt,
-			mx,
-			receiving: row.receiving,
-			mxHost: names.mx,
-			ptr: { ip: mailIp, names: ptrNames, expected: names.helo },
-			rampStage: row.dmarcRampStage,
-		});
+		const checks = this.judgeDomain(row, { apexTxt, dkim: dkimFound, dmarcTxt, mx, ptr: ptrNames });
 		const ramp = this.rampView(row);
 		const waiting =
 			ramp && !ramp.complete

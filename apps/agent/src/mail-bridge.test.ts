@@ -29,6 +29,7 @@ let dir: string;
 let mail: MailServer;
 let bridge: MailBridge;
 let answer: () => number;
+let silent = false;
 const taken: MailInboundDeliver[] = [];
 const logs: string[] = [];
 
@@ -57,8 +58,10 @@ beforeEach(async () => {
 	taken.length = 0;
 	logs.length = 0;
 	answer = () => 200;
+	silent = false;
 	dir = mkdtempSync(join(tmpdir(), 'yoal-bridge-'));
 	mail = new MailServer({
+		version: '1.2.3',
 		dataDir: dir,
 		controlSocket: null,
 		listen: { host: '127.0.0.1', inbound: 0, submission: null, submissions: null },
@@ -79,6 +82,7 @@ beforeEach(async () => {
 		loops: false,
 		fetch: async (url, init) => {
 			const { hostname, pathname } = new URL(url);
+			if (hostname === 'yoal-mail' && silent) throw new Error('connection refused');
 			if (hostname === 'yoal-mail') return mail.handle(new Request(url, init as RequestInit));
 			if (pathname === '/api/agent/email/state') return Response.json(state);
 			if (pathname === '/api/agent/email/events') return Response.json({ applied: 0 });
@@ -98,6 +102,15 @@ afterEach(async () => {
 });
 
 const waiting = () => mail.health().pendingInbound;
+
+test('the heartbeat carries the last answer, and none once the server is silent', async () => {
+	expect(bridge.status()).toEqual({ health: null });
+	await bridge.tick();
+	expect(bridge.status().health).toMatchObject({ version: '1.2.3', listeners: [{ name: 'inbound', ok: true }] });
+	silent = true;
+	await bridge.tick();
+	expect(bridge.status()).toEqual({ health: null });
+});
 
 describe('received mail', () => {
 	test('is handed over with its body when kept, without one when only forwarded, then forgotten', async () => {

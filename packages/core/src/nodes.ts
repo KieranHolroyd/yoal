@@ -850,6 +850,7 @@ export class NodeService {
 				this.ctx.releaseCommands.recordResults(node.id, input.releaseCommandResults);
 			if (input.upstreamCounters?.length)
 				this.ctx.workloads.recordUpstreamCounters(node.id, input.upstreamCounters);
+			if (input.mailStatus) this.ctx.email.diagnosis.reportMailStatus(node.id, input.agentVersion, input.mailStatus);
 			// Public database listeners and their refusals (D241); a bad report never fails the beat.
 			if (input.publicDatabases !== undefined || input.publicDatabaseEvents?.length)
 				try {

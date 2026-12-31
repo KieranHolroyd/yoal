@@ -292,6 +292,15 @@ backups work.
 
 ## Email is not delivering
 
+Start with **Email → Troubleshoot** in the dashboard. It checks the mail server, reverse DNS, every
+domain and every address, and says what to fix. See
+[Find out why mail doesn't arrive](/data/email#find-out-why-mail-doesnt-arrive). The rest of this
+section is for when the dashboard is not enough.
+
+If it says the mail server runs an older version than its machine, restart it with
+`systemctl restart yoal-mail`. Updates do this themselves from 0.25.2 on; the update *to* 0.25.2 is
+still done by the older updater, so restart it by hand once after that one.
+
 Email runs on a single node you choose in Email → Mail server. Its agent starts the `yoal-mail` unit
 through the helper, and the unit is normally stopped until then. Read the MTA's journal first:
 

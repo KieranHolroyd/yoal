@@ -365,19 +365,32 @@ yoal email log --follow                     # print new messages as they arrive
 
 `--json` works with every form, and `--follow --json` prints one message per line.
 
+## Find out why mail doesn't arrive
+
+Open **Email → Troubleshoot**. It needs the `email:read` permission, sends no mail and changes nothing.
+
+1. Enter an address under **Check one address**. Use your own address if mail to it is missing, or the address of somebody who didn't get your mail.
+2. Read the steps from the top. The first problem is the one to fix, and **What to do** says how, with the DNS record to copy where one is missing.
+3. Fix it and press **Check again**. A new DNS record can take a few minutes to show up.
+
+Below that, the page checks the mail server, your organisation's limits, every receiving address and every domain, and groups the mail that failed in the last 7 days by cause. Some checks can only be fixed by a platform admin. For those, press **Copy report** and send it to them. The report contains your domains and addresses, but no messages or passwords.
+
+The checks run from the Yoal server itself. If all of them pass and mail from outside still doesn't arrive, check that the firewall and the hosting provider allow incoming connections on port 25.
+
 ## Dashboard
 
 The **Email** section has these pages:
 
 - **Overview**: until email is fully set up, a checklist from choosing the mail node to leaving the sandbox. Each step does its work on the page: pick the node, check reverse DNS, add a domain, publish its records, request production access. Once every step is done the checklist folds away, and the page shows the organisation's sending state, daily quota, reputation, domains and recent activity.
 - **Domains**: add domains, see their records, check them again, and turn sending and receiving on or off.
-- **Addresses**: the addresses that receive mail, and where it goes.
+- **Troubleshoot**: find out why mail doesn't arrive.
 - **Inbox**: received mail.
+- **Addresses**: the addresses that receive mail, and where it goes.
 - **Activity**: the log of sent and forwarded messages.
 - **Send a test**: send one message from a verified domain.
-- **Sandbox**: sandbox recipients and the production access request.
-- **Suppressions**: add and remove addresses.
 - **SMTP credentials**: create and revoke credentials.
+- **Suppressions**: add and remove addresses.
+- **Sandbox**: sandbox recipients and the production access request.
 
 Platform admins also get **Access requests**, to approve or deny production access, and **Mail server** for the mail node, the mail domain, the Delivery switch, the spam filter, a live reverse DNS check, the platform DNS records, sending limits and how Yoal's own mail (sign-in links, alerts) goes out. **System → Mail server** opens the same page.
 

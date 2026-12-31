@@ -2132,7 +2132,7 @@ async function startServices(): Promise<void> {
 		run('systemctl', ['enable', 'yoal-agent.service']);
 		run('systemctl', ['restart', 'yoal-agent.service']);
 		// A running studio moves to the new binary; a stopped one stays stopped.
-		run('systemctl', ['try-restart', STUDIO_UNIT, MAIL_UNIT, AI_GATEWAY_UNIT], { allowFailure: true });
+		run('systemctl', ['try-restart', STUDIO_UNIT, MAIL_UNIT, IDENTITY_UNIT, AI_GATEWAY_UNIT], { allowFailure: true });
 		await waitFor('agent socket', () => existsSync(join(RUN_DIR, 'agent.sock')), 90_000);
 	}
 	if (!options.noAgent) {

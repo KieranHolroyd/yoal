@@ -1,12 +1,13 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dkimSign, dkimVerify } from 'mailauth';
 import nodemailer from 'nodemailer';
 import { SMTPServer } from 'smtp-server';
-import { mailHostnames, type MailInbound, type MailState } from '@yoal/contracts';
+import { judgeRecipientReply, mailHostnames, type MailInbound, type MailState } from '@yoal/contracts';
 import { MailServer } from './server.ts';
 
 // Receiving (EMAIL.md §6, D538): addresses, sender checks, storage and forwarding on port 25.
@@ -190,6 +191,52 @@ describe('addresses', () => {
 		server.loadState(state([route('sales')]));
 		await send('a@open.test', 'sales@example.com', message('a@open.test'));
 		await expect(send('a@open.test', 'sales@example.com', message('a@open.test'))).rejects.toThrow(/452/);
+	});
+});
+
+describe('what others see of the server', () => {
+	test('greets with the name reverse DNS gives, also when the state came after the start', async () => {
+		const greeting = () =>
+			new Promise<string>((resolve, reject) => {
+				const socket = connect(server.port('inbound')!, '127.0.0.1');
+				socket.once('data', (chunk) => {
+					socket.destroy();
+					resolve(chunk.toString());
+				});
+				socket.once('error', reject);
+			});
+		expect(await greeting()).toStartWith('220 localhost ');
+		server.loadState(state([route('sales')]));
+		expect(await greeting()).toStartWith(`220 ${HOSTS.helo} `);
+	});
+
+	test('health names the running build', async () => {
+		expect(server.health().version).toBeNull();
+		const named = new MailServer({ version: '1.2.3', dataDir: join(dir, 'named'), controlSocket: null, listen: { host: '127.0.0.1', inbound: null, submission: null, submissions: null }, log: () => {}, tickMs: 0 });
+		await named.start();
+		expect(named.health().version).toBe('1.2.3');
+		await named.stop();
+	});
+
+	test('Email → Troubleshoot understands every refusal', async () => {
+		const judged = async () => {
+			const error = (await send('a@open.test', 'sales@example.com', message('a@open.test')).then(
+				() => null,
+				(caught: unknown) => caught,
+			)) as { responseCode: number; response: string };
+			const judgement = judgeRecipientReply('sales@example.com', error.responseCode, error.response.replace(/^\d{3} /, ''));
+			return [judgement.state, judgement.summary];
+		};
+		server.loadState(state([route('info')]));
+		expect(await judged()).toEqual(['fail', expect.stringContaining('no such address')]);
+		server.loadState(state([route('sales', { enabled: false })]));
+		expect(await judged()).toEqual(['fail', expect.stringContaining('turned off')]);
+		server.loadState(state([]));
+		expect(await judged()).toEqual(['warn', expect.stringContaining('no addresses for this domain')]);
+		server.loadState(state([route('sales')], { inboxFull: true }));
+		expect(await judged()).toEqual(['fail', expect.stringContaining('inbox is full')]);
+		server.loadState(state([route('sales', { keep: false })]));
+		expect(await judged()).toEqual(['fail', expect.stringContaining('only forwards')]);
 	});
 });
 

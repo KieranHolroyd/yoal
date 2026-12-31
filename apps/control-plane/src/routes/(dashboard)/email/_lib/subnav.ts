@@ -6,6 +6,7 @@ import FlaskConicalIcon from '@lucide/svelte/icons/flask-conical';
 import GlobeIcon from '@lucide/svelte/icons/globe';
 import InboxIcon from '@lucide/svelte/icons/inbox';
 import KeyRoundIcon from '@lucide/svelte/icons/key-round';
+import LifeBuoyIcon from '@lucide/svelte/icons/life-buoy';
 import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
 import MailIcon from '@lucide/svelte/icons/mail';
 import MailOpenIcon from '@lucide/svelte/icons/mail-open';
@@ -18,13 +19,14 @@ export const EMAIL_SUBNAV_KEY = 'email';
 const SECTIONS = [
 	'overview',
 	'domains',
-	'addresses',
+	'troubleshoot',
 	'inbox',
+	'addresses',
 	'activity',
 	'send',
-	'sandbox',
-	'suppressions',
 	'credentials',
+	'suppressions',
+	'sandbox',
 	'requests',
 	'server'
 ] as const;
@@ -39,6 +41,9 @@ export function emailSection(pathname: string): EmailSection {
 /**
  * Email's sections (docs/EMAIL.md §9). Setup lives on the overview, as a checklist; platform admins
  * also get the production access queue and the mail server, so all of Email is in one place.
+ *
+ * What both directions need comes first, then receiving and sending, each with its daily page on
+ * top and its settings below.
  */
 export function emailSubnav(
 	data: { emailArea: { can: { platform: boolean } } },
@@ -69,17 +74,35 @@ export function emailSubnav(
 						href: resolve('/(dashboard)/email/domains')
 					},
 					{
-						id: 'addresses',
-						label: 'Addresses',
-						icon: AtSignIcon,
-						href: resolve('/(dashboard)/email/addresses')
-					},
+						id: 'troubleshoot',
+						label: 'Troubleshoot',
+						icon: LifeBuoyIcon,
+						href: resolve('/(dashboard)/email/troubleshoot')
+					}
+				]
+			},
+			{
+				id: 'receiving',
+				label: 'Receiving',
+				items: [
 					{
 						id: 'inbox',
 						label: 'Inbox',
 						icon: MailOpenIcon,
 						href: resolve('/(dashboard)/email/inbox')
 					},
+					{
+						id: 'addresses',
+						label: 'Addresses',
+						icon: AtSignIcon,
+						href: resolve('/(dashboard)/email/addresses')
+					}
+				]
+			},
+			{
+				id: 'sending',
+				label: 'Sending',
+				items: [
 					{
 						id: 'activity',
 						label: 'Activity',
@@ -93,10 +116,10 @@ export function emailSubnav(
 						href: resolve('/(dashboard)/email/send')
 					},
 					{
-						id: 'sandbox',
-						label: 'Sandbox',
-						icon: FlaskConicalIcon,
-						href: resolve('/(dashboard)/email/sandbox')
+						id: 'credentials',
+						label: 'SMTP credentials',
+						icon: KeyRoundIcon,
+						href: resolve('/(dashboard)/email/credentials')
 					},
 					{
 						id: 'suppressions',
@@ -105,10 +128,10 @@ export function emailSubnav(
 						href: resolve('/(dashboard)/email/suppressions')
 					},
 					{
-						id: 'credentials',
-						label: 'SMTP credentials',
-						icon: KeyRoundIcon,
-						href: resolve('/(dashboard)/email/credentials')
+						id: 'sandbox',
+						label: 'Sandbox',
+						icon: FlaskConicalIcon,
+						href: resolve('/(dashboard)/email/sandbox')
 					}
 				]
 			},

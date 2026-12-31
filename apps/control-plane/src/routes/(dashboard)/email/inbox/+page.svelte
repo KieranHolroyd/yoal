@@ -144,6 +144,9 @@
 					<Button variant="outline" href={resolve('/(dashboard)/email/addresses')}
 						>Go to Addresses</Button
 					>
+					<Button variant="outline" href={resolve('/(dashboard)/email/troubleshoot')}
+						>Find out why</Button
+					>
 				{/if}
 			</EmptyState>
 		{:else}

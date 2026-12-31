@@ -15,7 +15,7 @@ import { prepareHeaders, signMessage } from './message.ts';
 import { MailPolicy } from './policy.ts';
 import { DeliveryQueue } from './queue.ts';
 import { Shaper } from './shaping.ts';
-import { createInboundServer, createSubmissionServer, type SmtpTls } from './smtp.ts';
+import { createInboundServer, createSubmissionServer, greetingName, type SmtpTls } from './smtp.ts';
 import { RspamdFilter } from './spam.ts';
 import { Spool, type EventInput } from './spool.ts';
 
@@ -50,6 +50,8 @@ export interface MailServerConfig {
 	spamFilterUrl?: string | null;
 	/** Received bytes that may wait for the control plane before new mail is deferred. */
 	maxPendingInboundBytes?: number;
+	/** This build, reported in `/health`: a process that outlived an update shows up there. */
+	version?: string;
 	now?: () => number;
 	log?: (message: string) => void;
 	/** Scheduler tick; 0 leaves the timer off (tests tick by hand). */
@@ -187,6 +189,8 @@ export class MailServer {
 
 	loadState(state: MailState): void {
 		this.policy.load(state);
+		// smtp-server reads its name for every new connection, so running listeners pick these up.
+		for (const [name, { server }] of this.servers) server.options.name = name === 'inbound' ? greetingName(state.hostnames) : state.hostnames.submission;
 		this.queue.kick();
 	}
 
@@ -222,6 +226,7 @@ export class MailServer {
 			.filter((name) => this.config.listen[name] !== null)
 			.map((name) => ({ name, port: this.servers.get(name)?.port ?? this.config.listen[name]!, ok: this.servers.has(name) }));
 		return {
+			version: this.config.version ?? null,
 			ok: listeners.every((listener) => listener.ok || listener.name !== 'inbound') && this.policy.state !== null,
 			generation: this.policy.generation,
 			queued: counts.queued,

@@ -14,8 +14,9 @@ function port(name: string, fallback: number | null): number | null {
 	return parsed;
 }
 
-export async function runMailProcess(): Promise<void> {
+export async function runMailProcess(version: string): Promise<void> {
 	const server = new MailServer({
+		version,
 		dataDir: process.env.YOAL_MAIL_DATA_DIR ?? '/var/lib/yoal/mail',
 		controlSocket: process.env.YOAL_MAIL_SOCKET ?? '/run/yoal/mail.sock',
 		tlsDir: process.env.YOAL_MAIL_TLS_DIR ?? '/run/yoal/mail-tls',

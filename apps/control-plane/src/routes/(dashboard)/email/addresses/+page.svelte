@@ -3,6 +3,7 @@
 	import { resolve } from '$app/paths';
 	import AtSignIcon from '@lucide/svelte/icons/at-sign';
 	import ForwardIcon from '@lucide/svelte/icons/forward';
+	import LifeBuoyIcon from '@lucide/svelte/icons/life-buoy';
 	import MailOpenIcon from '@lucide/svelte/icons/mail-open';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import PlusIcon from '@lucide/svelte/icons/plus';
@@ -48,7 +49,13 @@
 
 	type Row = PageProps['data']['routes'][number];
 	const columns: DataColumn<Row>[] = [
-		{ id: 'address', header: 'Address', value: (row) => row.address, cell: addressCell, class: 'pl-4' },
+		{
+			id: 'address',
+			header: 'Address',
+			value: (row) => row.address,
+			cell: addressCell,
+			class: 'pl-4'
+		},
 		{ id: 'actions-taken', header: 'Mail goes to', cell: actionsTakenCell },
 		{ id: 'status', header: 'Status', value: (row) => status(row).label, cell: statusCell },
 		{
@@ -178,7 +185,12 @@
 			</EmptyState>
 		{:else}
 			<div class="overflow-hidden rounded-xl border bg-card shadow-xs">
-				<DataTable label="Receiving addresses" rows={data.routes} {columns} rowId={(row) => row.id} />
+				<DataTable
+					label="Receiving addresses"
+					rows={data.routes}
+					{columns}
+					rowId={(row) => row.id}
+				/>
 			</div>
 		{/if}
 	{/if}
@@ -319,6 +331,17 @@
 						goto(`${resolve('/(dashboard)/email/inbox')}?q=${encodeURIComponent(row.address)}`)}
 				>
 					<MailOpenIcon />Show its mail
+				</DropdownMenu.Item>
+			{/if}
+			{#if !row.catchAll}
+				<DropdownMenu.Item
+					onSelect={() =>
+						// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved route plus a query
+						goto(
+							`${resolve('/(dashboard)/email/troubleshoot')}?address=${encodeURIComponent(row.address)}`
+						)}
+				>
+					<LifeBuoyIcon />Troubleshoot
 				</DropdownMenu.Item>
 			{/if}
 			{#if canEdit}

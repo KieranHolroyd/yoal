@@ -174,6 +174,17 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
 		attention: 'info',
 		href: '/email/addresses',
 		learnMore: 'https://github.com/yoal-dev/yoal/blob/main/docs/EMAIL.md'
+	},
+	{
+		id: 'email-troubleshoot',
+		since: '0.25.2',
+		title: 'Email → Troubleshoot says why mail doesn’t arrive',
+		summary:
+			'It checks the mail server, your domains and every address, and says what to fix. If you use email, restart the mail server once by hand after this update.',
+		body: 'Until now an update did not restart the mail server, so it could keep running the old version. Updates do it from this release on, but the one that brought you here was still done by the old updater. Run systemctl restart yoal-mail on the mail server’s machine, and systemctl restart yoal-identity if you use App users. Troubleshoot shows whether the mail server runs the installed version.',
+		attention: 'info',
+		href: '/email/troubleshoot',
+		learnMore: 'https://github.com/yoal-dev/yoal/blob/main/docs/EMAIL.md'
 	}
 ];
 

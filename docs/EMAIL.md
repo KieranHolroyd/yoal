@@ -660,6 +660,11 @@ entry that opens Mail server, and System → Notification channels keeps the pla
   check, node picker and request dialog are the same components everywhere. `/email/setup` (the
   old setup guide) redirects here. Every other Email page shows a one-line "not set up" banner that
   points here until a mail node is chosen.
+- The nav lists what both directions need first (Overview, Domains, Troubleshoot), then **Receiving**
+  (Inbox, Addresses), **Sending** (Activity, Send a test, SMTP credentials, Suppressions, Sandbox)
+  and, for platform admins, **System** (Access requests, Mail server).
+- **Troubleshoot** (`/email/troubleshoot`): why mail doesn't arrive (§9.1). An address's menu and an
+  empty inbox link to it.
 - **Domains:** a records table with copy buttons and a live check per record, "Create in
   Cloudflare", DKIM rotation, and sending/receiving toggles.
 - **Activity:** message log with search by recipient, message id or tag, and a per-message event
@@ -689,6 +694,41 @@ entry that opens Mail server, and System → Notification channels keeps the pla
 **Flag:** `YOAL_FEATURE_EMAIL`, default on. Until a mail node is configured, the overview leads
 with the checklist and every other Email page shows a calm "not set up" banner pointing to it,
 which is the telemetry pattern.
+
+---
+
+### 9.1 Troubleshoot (D542)
+
+`/email/troubleshoot` answers "why doesn't mail arrive?" without a terminal. Anyone with `email:read`
+can open it, and it sends and changes nothing. `EmailDiagnosisService`
+(`packages/core/src/email-diagnosis.ts`) gathers the facts, and
+`packages/contracts/src/email-diagnosis.ts` holds the wording and judging, which is pure.
+
+- **One address.** For an address on one of the org's domains, the way in step by step: domain, MX,
+  address or catch-all, where its mail goes, the mail server's own answer, last arrival. For any
+  address, the way out: paused or sandboxed org, suppression, whether the recipient's domain takes
+  mail, and the last message with its reply in plain words. Another org's domain is treated like any
+  outside one.
+- **Everything else.** The mail server (running, version, settings generation, certificate, spam
+  filter, queue, port 25, greeting name, its A record and reverse DNS), the org (state, daily limit,
+  reputation, mail stuck in the outbox, inbox space), every receiving address, and each domain's
+  records looked up in public DNS. Then what failed in the last 7 days, grouped by cause.
+- **States.** `pass`, `warn`, `fail`, `info` (a note, such as DMARC still monitoring) and `unknown`.
+  A lookup that fails is `unknown`, never a missing record. Problems are listed first; what is fine
+  folds away. **Copy report** gives the whole result as text.
+- **The SMTP question.** The control plane connects to the mail node on port 25 and runs `EHLO`,
+  `MAIL FROM:<>`, `RCPT TO` and `QUIT` (`smtp-probe.ts`), never `DATA`. It is what a sender really
+  gets, so it finds a mail server that is out of step with the settings. Answers are kept for 10
+  seconds (pages load on hover) and an org gets 20 connections a minute. A firewall that blocks only
+  other networks is not seen from here, and the page says so.
+- **What the mail server reports.** The mail node's heartbeat carries `yoal-mail`'s `/health`
+  (`mailStatus`), which names its build. A build older than its agent means the process outlived an
+  update. The report is held in memory; one older than a minute counts as none.
+- **Who sees what.** Checks only a platform admin can fix reach other members without evidence,
+  commands, records or links, and say whom to ask.
+
+Updates restart `yoal-mail` and `yoal-identity` with the agent (`try-restart`, on update and
+rollback), because both run the agent's binary.
 
 ---
 
@@ -779,6 +819,9 @@ These are summaries; the rows in [DECISIONS.md](./DECISIONS.md) are authoritativ
   SQLite outbox that the mail node's agent pulls and injects; SMTP submission enters `yoal-mail`
   directly and is authorised there against the pushed state. *Rejected:* the control plane pushing to the MTA (breaks the pull model);
   everything through SMTP (the binding and REST would need credentials).
+- **D542.** Email → Troubleshoot checks settings, DNS and the mail server's own SMTP answer, and says
+  what to fix and who can (§9.1). *Rejected:* sending a real test message (needs an outside mailbox,
+  and proves nothing about why); a commands-only runbook; showing members the server's internals.
 - **D540.** Agents can read received mail and manage receiving addresses over MCP, once a person ticks
   `email:inbox`, and `/mcp` takes API keys for agents that cannot sign in. *Rejected:* keeping the
   inbox off MCP; deleting mail over MCP; letting a key confirm IAM changes.

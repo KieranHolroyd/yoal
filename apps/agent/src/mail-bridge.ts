@@ -6,6 +6,7 @@ import {
 	type MailHealth,
 	type MailInbound,
 	type MailInject,
+	type MailNodeStatus,
 } from '@yoal/contracts';
 
 /**
@@ -68,6 +69,8 @@ export class MailBridge {
 	/** What the spam filter was last told to do; null until it was told anything. */
 	private filter: boolean | null = null;
 	private lastFilterAt = 0;
+	/** `yoal-mail`'s last answer, for the heartbeat; null when it did not answer. */
+	private lastHealth: MailHealth | null = null;
 	private readonly fetch: Fetch;
 
 	constructor(private readonly options: MailBridgeOptions) {
@@ -83,6 +86,11 @@ export class MailBridge {
 
 	get isActive(): boolean {
 		return this.active;
+	}
+
+	/** Heartbeat view: what Email → Troubleshoot shows about the mail server. */
+	status(): MailNodeStatus {
+		return { health: this.lastHealth };
 	}
 
 	async close(): Promise<void> {
@@ -105,6 +113,7 @@ export class MailBridge {
 		this.controller?.abort();
 		this.controller = null;
 		this.started = false;
+		this.lastHealth = null;
 		await this.setFilter(false);
 		this.filter = null;
 		try {
@@ -134,6 +143,7 @@ export class MailBridge {
 				this.options.log('info', 'Started yoal-mail (this node is the mail node)');
 			}
 			const health = await this.health();
+			this.lastHealth = health;
 			if (!health) return; // Still starting; the next tick tries again.
 			if (health.generation === null || health.generation < this.desired.generation) await this.pushState();
 			await this.refreshTls(health);

@@ -79,6 +79,7 @@ export * from './ai-providers.ts';
 export * from './ai-products.ts';
 export * from './kubernetes.ts';
 export * from './email.ts';
+export * from './email-diagnosis.ts';
 export * from './event-notification.ts';
 export * from './log-drain.ts';
 export * from './platform-log-units.ts';
