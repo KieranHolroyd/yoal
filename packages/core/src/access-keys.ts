@@ -435,6 +435,23 @@ export class AccessKeyService {
 		return raw.startsWith(ACCESS_KEY_PREFIX) && this.#findByRaw(raw) !== undefined;
 	}
 
+	/**
+	 * When a verified key was made and the ceiling it carries, for a surface that builds its own
+	 * principal from it (MCP, D540). Also answers for a Better Auth key no migration has copied yet.
+	 */
+	grant(keyId: string): { createdAt: number | null; permissions?: Permission[]; resources?: string[] } | undefined {
+		const row = this.#sqlite
+			.query<{ created_at: number; restriction_json: string }, [string]>('SELECT created_at, restriction_json FROM access_keys WHERE id = ?')
+			.get(keyId);
+		if (row) return { createdAt: row.created_at, ...parseRestriction(row.restriction_json) };
+		try {
+			const legacy = this.#sqlite.query<{ createdAt: string | number | null }, [string]>('SELECT createdAt FROM apikey WHERE id = ?').get(keyId);
+			return legacy ? { createdAt: epochFrom(legacy.createdAt) } : undefined;
+		} catch {
+			return undefined;
+		}
+	}
+
 	// ---------------------------------------------------------------- Better Auth migration
 
 	/**

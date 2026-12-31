@@ -50,6 +50,14 @@ export const CONFIRM_TOOLS: ReadonlySet<string> = new Set([
 	'send_email',
 	// A sandbox recipient gets a verification email from Yoal: a third party, so a click first.
 	'add_email_address',
+	// Received mail (D540): a click before a stranger's text, or a sign-in code, goes to the model.
+	'list_received_emails',
+	'get_received_email',
+	'get_received_email_attachment',
+	// Taking over a domain's mail, or sending somebody's mail elsewhere.
+	'set_email_receiving',
+	'create_email_route',
+	'update_email_route',
 	// Node tasks (D124) run production code: a consumer handles the message, the function the request.
 	'send_queue_message',
 	'redrive_queue',

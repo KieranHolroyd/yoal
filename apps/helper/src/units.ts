@@ -97,7 +97,7 @@ export const DATABASE_POOLER_IMAGE =
  * `apparmor=unconfined` is the documented per-container workaround; every other confinement
  * (no capabilities, no-new-privileges, read-only root) stays in place.
  */
-function apparmorPodmanArgs(profile: string | null | undefined): string | null {
+export function apparmorPodmanArgs(profile: string | null | undefined): string | null {
 	if (!profile) return null;
 	if (!/^[A-Za-z0-9_.-]+$/.test(profile))
 		throw new ValidationError(`Unsafe AppArmor profile name: ${profile}`);

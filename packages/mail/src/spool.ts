@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { emailEventSchema, type EmailEvent, type EmailEventInput } from '@yoal/contracts';
+import { emailEventSchema, mailInboundSchema, type EmailEvent, type EmailEventInput, type MailInbound } from '@yoal/contracts';
 
 /**
  * The durable spool (EMAIL.md §3.2). One SQLite database in WAL mode holds message and
@@ -39,6 +39,22 @@ export interface SpoolRecipient {
 }
 
 export type EventInput = Omit<EmailEventInput, 'seq'>;
+
+/** A received message waiting for the control plane; `body` is null when it is only logged. */
+export interface ReceivedMessage {
+	meta: MailInbound;
+	body: Buffer | null;
+}
+
+/** A received message to pass on. */
+export interface ReceivedForward {
+	id: string;
+	orgId: string;
+	from: string;
+	subject: string;
+	recipients: string[];
+	body: Buffer;
+}
 
 export interface HistoryEntry {
 	messageId: string;
@@ -96,6 +112,14 @@ CREATE TABLE IF NOT EXISTS history (
 	PRIMARY KEY (message_id, idx)
 );
 CREATE INDEX IF NOT EXISTS history_created ON history (created_at);
+-- Received messages (EMAIL.md §6.3) until the control plane has them.
+CREATE TABLE IF NOT EXISTS received (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	id TEXT NOT NULL UNIQUE,
+	meta_json TEXT NOT NULL,
+	body_bytes INTEGER NOT NULL,
+	created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS events (
 	seq INTEGER PRIMARY KEY AUTOINCREMENT,
 	body TEXT NOT NULL
@@ -354,6 +378,59 @@ export class Spool {
 			)
 			.get() as { queued: number | null; deferred: number | null; oldest: number | null };
 		return { queued: row.queued ?? 0, deferred: row.deferred ?? 0, oldestQueuedAt: row.oldest };
+	}
+
+	// --- received mail (EMAIL.md §6.3) ---------------------------------------------------------
+
+	/**
+	 * Take responsibility for a received message: every kept body is on disk before the rows, and
+	 * the entries and their forwards commit together, so a crash never leaves half of it.
+	 */
+	receive(received: ReceivedMessage[], forwards: ReceivedForward[], now = Date.now()): void {
+		const written = [...received.filter((entry) => entry.body).map((entry) => entry.meta.id), ...forwards.map((entry) => entry.id)];
+		try {
+			for (const entry of received) if (entry.body) writeDurable(this.bodyPath(entry.meta.id), entry.body);
+			const insert = this.db.query('INSERT INTO received (id, meta_json, body_bytes, created_at) VALUES (?, ?, ?, ?)');
+			this.db.transaction(() => {
+				for (const entry of received) insert.run(entry.meta.id, JSON.stringify(entry.meta), entry.body?.byteLength ?? 0, now);
+				for (const forward of forwards)
+					this.accept(
+						{ id: forward.id, orgId: forward.orgId, projectId: null, from: forward.from, subject: forward.subject, source: 'inbound', tags: { yoal: 'forward' } },
+						forward.body,
+						forward.recipients,
+						[],
+						now,
+					);
+			})();
+		} catch (error) {
+			for (const id of written) rmSync(this.bodyPath(id), { force: true });
+			throw error;
+		}
+	}
+
+	receivedMessages(limit = 50): MailInbound[] {
+		const rows = this.db.query('SELECT meta_json FROM received ORDER BY seq LIMIT ?').all(limit) as Array<{ meta_json: string }>;
+		return rows.map((row) => mailInboundSchema.parse(JSON.parse(row.meta_json)));
+	}
+
+	receivedBody(id: string): Buffer | null {
+		const row = this.db.query('SELECT body_bytes FROM received WHERE id = ?').get(id) as { body_bytes: number } | null;
+		return row && row.body_bytes > 0 ? readFileSync(this.bodyPath(id)) : null;
+	}
+
+	/** The control plane has these: forget them. */
+	ackReceived(ids: string[]): number {
+		let removed = 0;
+		for (const id of ids) {
+			if (this.db.query('DELETE FROM received WHERE id = ?').run(id).changes === 0) continue;
+			rmSync(this.bodyPath(id), { force: true });
+			removed += 1;
+		}
+		return removed;
+	}
+
+	receivedCounts(): { messages: number; bytes: number } {
+		return this.db.query('SELECT COUNT(*) AS messages, COALESCE(SUM(body_bytes), 0) AS bytes FROM received').get() as { messages: number; bytes: number };
 	}
 
 	// --- events ------------------------------------------------------------------------------

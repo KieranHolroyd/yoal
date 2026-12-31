@@ -1,6 +1,6 @@
 ---
 title: Connect an AI
-description: Step-by-step setup for Claude, ChatGPT, Gemini, Claude Code, Codex, VS Code, Grok Build and other AI apps.
+description: Step-by-step setup for Claude, ChatGPT, Gemini, Grok Bot, Muse, Claude Code, Codex, VS Code, Grok Build and other AI apps.
 ---
 
 Any AI app that supports remote MCP servers can work with Yoal: read logs, check on databases, deploy a site. This page has the steps for the common ones. The dashboard shows the same guides with your own address already filled in, under **Settings → Connected apps → Connect an AI**. For what a connected app may do, and every tool it gets, see [MCP](/clients/mcp).
@@ -9,8 +9,8 @@ Any AI app that supports remote MCP servers can work with Yoal: read logs, check
 
 - Your MCP address is your control plane's address with `/mcp` added, for example `https://control.example.com/mcp`. Replace `control.example.com` in every example below with your own.
 - Yoal needs a domain and HTTPS. An install reached by IP address over plain HTTP has no MCP server.
-- There is no key, client ID or secret to create. The app registers itself, your browser opens Yoal, and you sign in and choose what to allow.
-- Chat apps such as Claude and ChatGPT connect from their vendor's servers, so your control plane must be reachable from the internet. Terminal agents and editors connect from your own computer, so a private network is enough.
+- Most apps need no key, client ID or secret. The app registers itself, your browser opens Yoal, and you sign in and choose what to allow. An app that cannot sign in that way, such as Muse, uses an [API key](#with-an-api-key).
+- Chat apps such as Claude and ChatGPT, and always-on agents such as Grok Bot and Muse, connect from their vendor's servers, so your control plane must be reachable from the internet. Terminal agents and editors connect from your own computer, so a private network is enough.
 
 > [!TIP]
 > On the consent screen, select **Read only** to let an app look things up without changing your apps, data or settings. It can still create dashboards, edit the ones you made and cancel bulk operations you started. **Select all** ticks every permission, including the destructive ones. You can change your mind later: disconnect the app and connect it again.
@@ -72,6 +72,64 @@ For Mistral's Vibe, which was called Le Chat.
 3. Approve it in Yoal.
 
 Only an administrator can add a connector. On Free, Pro and Max, that is the account owner.
+
+## Always-on agents
+
+These run on their vendor's servers and work on a schedule, so they suit jobs such as going through new mail every hour. Give them only the permissions the job needs. See [automations that read email](#automations-that-read-email) before you let one near an inbox.
+
+Neither vendor documents every step for adding your own server, so these follow what other MCP vendors describe, and the wording on screen may differ.
+
+### Grok Bot
+
+1. In a chat with your Bot, ask it to add the server:
+
+   ```text
+   Add a custom MCP server called yoal at https://control.example.com/mcp
+   ```
+
+2. Use the sign-in link it answers with, and approve it in Yoal. To let it read mail, tick `email:inbox`.
+3. Describe what it should do on a schedule, for example:
+
+   ```text
+   Every hour, use Yoal to list the emails received since your last check. Tell me about each one that needs an answer, with who sent it and what they want. Do not reply to any of them.
+   ```
+
+A step that needs your approval, such as sending an email, waits for you in the chat.
+
+### Muse
+
+Meta's Muse has no form for adding a server. It builds a connector when you ask for one, and it connects with an API key.
+
+1. Create a key under **Settings → API keys** with only the permissions Muse needs. To read mail, that is `email:read` and `email:inbox`.
+2. In a new chat, ask for the connector. Do not put the key in this message:
+
+   ```text
+   Build a custom connector to my Yoal MCP server. The address is https://control.example.com/mcp and it uses streamable HTTP. It needs an Authorization header: ask me for the value in your secure prompt. Then list its tools and save it as a skill.
+   ```
+
+3. Muse asks for the header value in a separate, secure window. Enter `Bearer`, a space and your key:
+
+   ```text
+   Bearer yoal_…
+   ```
+
+4. Describe what it should do, as in the Grok Bot example above:
+
+   ```text
+   Every hour, use Yoal to list the emails received since your last check. Tell me about each one that needs an answer, with who sent it and what they want. Do not reply to any of them.
+   ```
+
+Never paste the key into the chat itself. To cut Muse off, delete the key.
+
+### Automations that read email
+
+Anyone can send you an email, and an agent reads what they wrote. A message can try to talk the agent into something: forward this, open that link, send me the code. Yoal marks a sender's words as untrusted and leaves suspected spam out, but that lowers the risk rather than removing it.
+
+- Use a separate address on a separate subdomain for the automation, such as `orders@in.example.com`, and keep password resets and sign-in codes away from that organisation's domains. A connection with `email:inbox` can read every message the organisation received, not only one address.
+- Give the agent `email:read` and `email:inbox`, and nothing that changes your apps or data.
+- Leave out `email:send` unless it has to write mail. Over MCP, Yoal asks for a confirmation of every message, and it is up to the app to put that question to you. An API key with `email:send` also works with the REST API, which does not ask.
+
+The agent picks up new mail with a cursor: `list_received_emails` returns `nextAfter`, and passing that as `after` next time gives only what came in since. Opening a message in the dashboard doesn't make the agent miss it.
 
 ## Terminal agents
 
@@ -256,7 +314,15 @@ If the app only runs local commands, the `mcp-remote` bridge does the signing in
 }
 ```
 
-An app that only accepts an API key cannot connect. Use the [REST API](/clients/rest-api) or the [CLI](/clients/cli) with a key instead.
+### With an API key
+
+If the app cannot sign in with OAuth, create a key under **Settings → API keys** and have the app send it as a header:
+
+```text
+Authorization: Bearer yoal_…
+```
+
+A key can do less over MCP than a signed-in app: it never reveals credentials, and it cannot create service accounts or change who has access. The organisation's rules for MCP connections apply to keys too. See [connecting with an API key](/clients/mcp#connecting-with-an-api-key).
 
 ## Check it works
 
@@ -269,6 +335,7 @@ Which Yoal permissions does this connection have?
 It should answer with your account, your role and the permissions you approved. If it does not:
 
 - **The app says it cannot reach the server.** Open the address in a browser. An `Unauthorized` or "missing authorization header" answer means Yoal is reachable, and the app has to sign in.
+- **Yoal says the API key was not accepted.** It is mistyped, revoked, expired or limited to other addresses. The header must be `Authorization`, with the value `Bearer`, a space and the key.
 - **Yoal says the organisation does not allow new connections.** An admin has blocked them in the token policy, under **Settings → People & access → Single sign-on**.
 - **The app cannot register.** The operator has set `YOAL_MCP_ALLOW_DCR=0`, and this app does not publish its own identity. See [how authorization works](/clients/mcp#how-authorization-works).
 - **The app can sign in but a tool is missing.** The connection was not given that permission. Disconnect it under **Settings → Connected apps**, connect it again and tick the permission.

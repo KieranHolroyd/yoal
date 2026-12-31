@@ -2,8 +2,9 @@
 
 Status: **E1 (outbound) built 2026-11-07**, not yet exercised on the prod node (the PTR still has
 to be set, §2). Decisions **D114–D120** in [DECISIONS.md](./DECISIONS.md); D114 amends D22.
-Execution plan and what's left: [plan 24](./build-plan/plans/24-email.md). Inbound routes, the
-function binding and tenant webhooks (E2) are designed here but not built.
+Execution plan and what's left: [plan 24](./build-plan/plans/24-email.md). Receiving
+(addresses, forwarding, the inbox, the spam filter, MCP tools; §6, D538–D540) was built 2026-12-31. Function and webhook actions for
+inbound mail, the function binding and tenant webhooks (the rest of E2) are designed here but not built.
 
 Yoal Email lets apps send and receive mail on their own domains: verified sending domains with
 DKIM, a REST send API, SMTP submission, a `send_email` binding and an `email()` handler for
@@ -24,14 +25,16 @@ dashboard (**Email** in the sidebar) stay thin surfaces, as with brokers (D111).
   Yahoo, through one HTTP call, plain SMTP or a function binding.
 - Never deliver to an address that hard-bounced or complained. Pause a sender before it burns the
   shared IP, not after.
-- Receive mail on verified domains and route it to a function, a webhook or a bucket.
+- Receive mail on verified domains: keep it to read in the dashboard, forward it to somebody's own
+  mailbox, and later (§11, E2) route it to a function, a webhook or a bucket.
 - One event stream (accepted → delivered / deferred / bounced / complained …) in the dashboard,
   ClickHouse and tenant webhooks.
 - Optional and opt-in, like the telemetry store: an install that doesn't enable Email pays nothing.
 
 **Non-goals (v1)**
 
-- Mailboxes, IMAP/POP or webmail. Yoal routes inbound mail; it does not store it for humans.
+- Real mailboxes: IMAP/POP, replying, folders, or keeping mail for good. The inbox (§6.4) is a place
+  to look at what arrived, for 30 days. People who live in their mail forward it to their own.
 - Marketing features: contact lists, campaigns, a template designer, open/click tracking (tracking
   is phase 3, §11).
 - Dedicated IPs per org, IP warm-up automation across many IPs, or multi-region sending.
@@ -159,7 +162,7 @@ host name: the PTR, the platform records and each org's SPF include and MX must 
 The page is **Email → Mail server** (`/email/server`); the overview's setup checklist embeds its
 node picker, live reverse DNS check and platform records for a first install. Direct delivery is
 refused until 1, 3 and 4 pass. Inbound is refused until 2 passes. The page also
-holds org sandbox/limits (§7.3), the smarthost relay (§3.4), the global pause switch and the
+holds org sandbox/limits (§7.3), the smarthost relay (§3.4), the global pause switch, the spam filter switch (§6.2) and the
 reputation summary (§7.2).
 
 ### 3.4 Smarthost relay (optional)
@@ -270,7 +273,8 @@ owner's call. Columns `dmarc_ramp_stage`, `dmarc_ramp_stage_at`, `dmarc_ramp_day
 An **email address identity** (`email_addresses`), shown to users as a *sandbox recipient*, is
 verified by a link sent to it. It does not let an org send *from* the address (that needs the
 domain). It exists for the sandbox: an org in sandbox may only send to addresses at its own verified
-domains or to verified addresses (§7.3).
+domains or to verified addresses (§7.3). Verified addresses are also the only ones received mail can be
+forwarded to (§6.3), in or out of the sandbox.
 
 - **Adding** one (`email:update`) stores the lowercased address with the SHA-256 of a single-use
   32-byte token and mails `<platform origin>/verify-email-address?token=…` (D170). With a mail node
@@ -389,50 +393,126 @@ enabled or the project's org has no verified sending domain.
 
 ---
 
-## 6. Receiving (D118)
+## 6. Receiving (D118, D538, D539)
 
 ### 6.1 Turning it on
 
-Receiving is per domain and opt-in: `receiving: true` adds the MX record (or shows it). If the domain
-already has MX records (Google Workspace, Microsoft 365), Yoal refuses unless the request says
-`replaceMx: true`. The dashboard suggests a subdomain (`in.example.com`) instead. `yoal-mail` accepts mail
-on port 25 only for recipient domains that are verified, receiving-enabled and have at least one
-route; everything else gets `550 5.1.1` at `RCPT`, so the mail node is never an open relay.
+Receiving is per domain and opt-in: `PATCH /email/domains/:name { receiving: true }` on a verified
+domain, with a mail node set. It adds the MX record (`10 mx.<mailDomain>`) through Cloudflare, or
+shows it when the zone is elsewhere. If the domain already has MX records (Google Workspace,
+Microsoft 365), Yoal answers `409 mx_exists` and suggests a subdomain (`in.example.com`) unless the
+request says `replaceMx: true`, because taking the MX moves every mailbox on the domain. When DNS
+can't be read, turning it on is refused (`503 dns_unavailable`) rather than guessed at. The mail node
+hears of the domain before DNS points at it. Turning receiving off removes the MX record first.
+
+A receiving domain that loses its DKIM record keeps receiving: only sending stops.
+
+`yoal-mail` accepts mail on port 25 only for addresses that are set up on receiving domains, so the
+mail node is never an open relay. Everything that is only wrong *for now* gets a 4xx, so the sender's
+server keeps the message and tries again:
+
+| Case | Answer at `RCPT` |
+|---|---|
+| Address not set up, and no catch-all | `550 5.1.1` |
+| Address turned off | `550 5.2.1` |
+| Domain receives, but has no addresses yet | `451` |
+| The org's inbox is full, and the address keeps mail | `452` |
+| Forward-only, and no target can take mail now (not confirmed, suppressed, org paused) | `450` |
 
 ### 6.2 Inbound checks
 
-At `RCPT`/`DATA` time, before anything is routed:
+- SPF, DKIM and DMARC are evaluated once the message is in, and written as an
+  `Authentication-Results` header. A DMARC failure under a `reject` policy is refused
+  (`550 5.7.1`). Under `quarantine` the message is kept, marked *Suspicious*, and never forwarded,
+  on a forward-only address too. If DNS fails while a policy would have been enforced, `451`. If the
+  checks themselves fail or time out, the message is accepted with the results left as they are.
+- 25 MB a message, 20 recipients a transaction, 300 messages a minute per IP, 20 refused recipients a
+  session, and 2 GiB waiting on the node.
 
-- Connecting IP against Spamhaus ZEN (DQS key) → `554` on a listing.
-- SPF, DKIM and DMARC evaluated and written as an `Authentication-Results` header. A DMARC `reject`
-  policy failure is rejected; `quarantine` is marked (`X-Yoal-Spam: dmarc-quarantine`).
-- Size ≤ 25 MB; per-IP connection and message rate limits.
-- rspamd is an optional add-on in phase 3, because it costs roughly 150 MB of RSS.
+**The spam filter (D539)** is [rspamd](https://rspamd.com), the official image pinned by digest
+(`apps/helper/src/mail-filter.ts`). `yoal-mail` asks it once per message, after the checks above, with
+the connecting IP, the greeting, the envelope and the raw message (`POST /checkv2`):
 
-### 6.3 Routes
+| rspamd's score | What happens |
+|---|---|
+| Below 6 | Taken as usual, with the score |
+| 6 and up | Kept and marked *Suspicious* with the reasons, never forwarded, on a forward-only address too |
+| 15 and up | Refused (`550 5.7.1`) while the sender is connected, so nothing bounces to a forged address |
+| No answer in 15 s, an error, not running | Taken without a score. A filter that is down must not lose mail |
 
-An **inbound route** (`email_routes`) matches a recipient: an exact address, `*@domain`, or a
-plus-tag pattern. The most specific match wins, and every receiving domain may have a catch-all.
-Actions:
+- **When it runs.** On the mail node, while the setting is on (Email → Mail server, or `PATCH
+  /email/settings { spamFilter }`; on by default) and some verified domain receives. The agent starts and
+  stops it through the helper (`POST /v1/mail/filter/start|stop`, no input) and starts it again if it stays
+  silent for 5 minutes. The first start pulls about 95 MB. It uses about 130 MB of memory, capped at 384 MB.
+- **Isolation.** `yoal-mail-filter.service` is a container with its own user namespace and network, a
+  read-only root, no capabilities, no volume and no secrets. `yoal-mail` reaches it over
+  `/run/yoal/mail-filter/scan.sock`. It publishes no port: a loopback port would be open to every app on the
+  node, and one could take it during a restart and be handed the mail.
+- **What leaves the node.** Lookups of the sender's IP and of the domains and links in a message at public DNS
+  blocklists, and downloads of rspamd's lists. rspamd's fuzzy check, which sends hashes of the content to
+  rspamd.com, is off.
+- **Blocklists have terms.** Spamhaus and some others refuse queries that come through a public resolver
+  (1.1.1.1, 8.8.8.8), and are free only for low-volume, non-commercial use. A refused list counts for
+  nothing, so the filter is weaker until the node resolves through a resolver of its own.
+- **Not used:** Bayes learning, greylisting and rate limits, which need Redis. It is not a virus scanner.
+
+### 6.3 Addresses
+
+An **address** (`email_routes`) is one local part on a domain, or `*` for the catch-all. Mail matches
+the exact address, then the address without its `+tag`, then the catch-all. An address that is turned
+off still matches, so it can shut one name under a catch-all. A domain holds up to 200.
+
+Each address does one or both of:
 
 | Action | Delivery | Failure behaviour |
 |---|---|---|
-| `function` | **Synchronous, during SMTP `DATA`.** The agent POSTs the raw message and envelope to the function shim's `/__yoal/email` and waits ≤ 30 s. `message.setReject(reason)` → `550 <reason>`. A crash or timeout → `451` and the sender retries. Same semantics as Cloudflare Email Workers. | Sender's retry queue |
-| `webhook` | Accepted (`250`), then spooled by `yoal-mail` and POSTed by the agent as JSON (envelope, parsed headers, text/html, attachment metadata, and the raw message as base64 or a presigned URL above 1 MB), signed (§8.2) | Retried for 24 h, then `dropped` event |
-| `bucket` | Accepted, then the raw `.eml` is written to a storage bucket attached to the org (`<prefix>/<yyyy>/<mm>/<dd>/<messageId>.eml`) with a scoped key | Retried for 24 h |
-| `drop` | Accepted and discarded (for routes that only silence a catch-all) | — |
+| `keep` | Accepted (`250`) into the node's spool, then pulled by the agent and stored by the control plane (§6.4) | Stays in the spool and is retried until the control plane has it |
+| `forwardTo` (up to 5) | Accepted, then queued on `yoal-mail` like any other message | Retried and bounced like a send; the sender hears nothing |
 
-Function and bucket routes need their target on the **mail node** until cross-node service endpoints
-(C2) exist; creating one that points elsewhere is refused and names the node. Webhook routes work
-from any node.
+**Who can be a target.** Only an address whose owner confirmed it (§4.3, the same list as sandbox
+recipients), so Yoal can't be used to flood a stranger. Naming a new one mails it the link and
+forwarding starts when it is confirmed. A target on the suppression list is skipped, and one that
+gets suppressed raises a notice. An address in use as a target can't be removed from the list.
 
-**The `email()` handler.** The shim builds a `ForwardableEmailMessage`: `from`, `to`, `headers`,
-`raw` (stream), `rawSize`, `setReject()`, `forward(rcpt, headers?)` and `reply(EmailMessage)`.
-`forward` and `reply` go back through `authorizeSend`. `forward` may only target verified addresses
-(§4.3), as on Cloudflare; it rewrites the envelope sender to our bounce domain and keeps the
-original DKIM signature. `reply` must come from the receiving domain.
+**What is sent.** The original message with its `From:` and DKIM signature untouched, ARC-sealed by
+Yoal, from a VERP envelope sender on `bounces.<mailDomain>`. When only SPF vouched for a sender whose
+domain enforces DMARC, forwarding would break it, so `From:` becomes the receiving address
+(`"a at sender.test via example.com"`), `Reply-To` the sender, and Yoal signs it. Forwards are in the
+message log as `forward`, with the subject `Forwarded from <address>` and never the sender's own.
+They don't count towards the org's daily limit or its bounce and complaint rates.
 
-### 6.4 Bounces and complaints arriving on port 25
+**Planned (E2).** More actions on the same table: `function` (synchronous during `DATA`, so
+`message.setReject(reason)` is a real `550`; a crash or a 30 s timeout is `451`; the `email()` handler
+and `ForwardableEmailMessage` of Cloudflare Email Workers), `webhook` (JSON, signed as in §8.2,
+retried for 24 h) and `bucket` (the raw `.eml`). Function and bucket targets must be on the mail node
+until C2.
+
+### 6.4 The inbox
+
+Kept mail is in `email_inbound` (sender, recipient, subject, a snippet, check results, read or not)
+with the original `.eml` sealed by the org's key in the platform's object store
+(`email-inbound/<org>/<id>.eml`). It is deleted after **30 days**; an org holds up to **1 GiB**, and
+new mail then waits with its sender (`452`) until there is room. Mail to a forward-only address leaves
+a line in the inbox (who, when, where it went) and no content. Deleting an address keeps its mail;
+deleting the domain or the org deletes it.
+
+Everything in it needs **`email:inbox`**, the list too, because a subject line is often the sign-in
+code itself. Owners and admins have it by role, and it can be granted on one domain. An agent gets it
+only when a person ticks it (§9, D540).
+Adding a forward needs it as well as `email:update`, since that is a way to read the mail. The first
+opening of a message and each download of an original are audited.
+
+**Picking up new mail.** `GET /email/inbox` returns `nextAfter`; passed back as `after` it lists what
+was stored since, oldest first. It orders by when the control plane stored a message, not by
+`receivedAt`, so mail the node handed over late is not skipped, and it holds back the current
+millisecond so two messages stored in it cannot be split. Read marks play no part.
+
+**Showing a stranger's HTML.** The dashboard puts it in a frame with no scripts and no origin, under
+`default-src 'none'`: nothing is loaded from the network, so opening a message tells its sender
+nothing. Links open in a new tab. Attachments and originals are only ever downloads. The CLI strips
+control characters before printing.
+
+### 6.5 Bounces and complaints arriving on port 25
 
 `bounces.<mailDomain>` is handled before routing: DSNs for `b-<messageId>@…` become `bounced`
 events (RFC 3464 DSN parsing in `yoal-mail`). ARF complaint reports (Yahoo CFL, Microsoft JMRP and other
@@ -513,7 +593,8 @@ attempt number, remote MX and response, bounce class, TLS, tags, and timestamps.
   over 90 days, with the standard rollups.
 - **SQLite** `email_messages`: one row per message with its latest status per recipient, kept 30
   days (configurable), so the dashboard's message log and `get_email_message` work without
-  ClickHouse. Bodies are never kept after injection, except inbound mail a `bucket` route wrote.
+  ClickHouse. Bodies of sent mail are never kept after injection; received mail is
+  kept as in §6.4.
 - Rates for §7.2 come from counters in `email_messages`, not ClickHouse, so pausing works without
   telemetry.
 
@@ -531,7 +612,8 @@ signer.
 
 **Permissions** (`packages/contracts/src/permissions.ts`): `email:read` (domains, events,
 suppressions), `email:send`, `email:update` (domains, routes, webhooks, suppressions),
-`email:delete` and `email:credentials` (create/reveal credentials; not granted to API keys by
+`email:delete`, `email:inbox` (read and delete received mail, forward it; owners and admins, never
+pre-ticked for an agent and not part of "Read only", D540) and `email:credentials` (create/reveal credentials; not granted to API keys by
 default, never on MCP, D58). Platform-level controls (mail node, sandbox, pause, relay) are platform
 admin only.
 
@@ -539,22 +621,27 @@ admin only.
 (sandbox recipients: list, add or re-send, `DELETE :address`), `access-request` (the org's latest
 request, `POST` to ask), `access-requests` (platform admin queue, `?status`, `POST :id` to decide),
 `send`, `send-batch`, `messages` (list/search, `:id` with events), `suppressions`, `credentials`,
-`routes`, `webhooks`, and `projects/:slug/email` for attach/detach. Documented in API.md when built.
+`routes` (receiving addresses), `inbox` (received mail: list, `:id`, `:id/raw`,
+`:id/attachments/:index`), and `projects/:slug/email` for attach/detach. Documented in API.md when built.
 
 **MCP:** `list_email_domains`, `get_email_domain` (records + check results, so an agent can tell the
 user exactly what to paste), `create_email_domain`, `check_email_domain`, `send_email` (requires
 human confirmation by elicitation and is refused while the org is in sandbox to non-verified
 recipients), `list_email_messages`, `get_email_message`, `list_email_suppressions`,
 `remove_email_suppression` (confirmed), `list_email_addresses`, `add_email_address` and
-`remove_email_address` (both confirmed: adding mails a third party), and
-`list/create/delete_email_route`. There are no credential tools, and none to request or decide
-production access; `get_email_status` points a sandboxed org at the request.
+`remove_email_address` (both confirmed: adding mails a third party). Receiving (D540):
+`set_email_receiving`, `list_email_routes`, `create_email_route`, `update_email_route`,
+`delete_email_route`, and with `email:inbox` `list_received_emails`, `get_received_email`,
+`get_received_email_attachment` and `mark_received_emails`. A sender's words are returned under
+`untrusted`, apart from what Yoal checked, and suspected spam only on request. There is no tool that
+deletes received mail, no credential tool, and none to request or decide production access; `get_email_status` points a sandboxed org at the request.
 
 **CLI:** `yoal email domains add|list|check|rotate|rm`, `yoal email send --from … --to … --subject …
 [--html file] [--text file]`, `yoal email log [--follow]`, `yoal email suppressions
 list|add|rm`, `yoal email addresses list|add|rm`, `yoal email request-access --use-case …
 --volume … [--website …]` (no flags: show the latest request), `yoal email credentials
-create|list|revoke`, `yoal email attach|detach`, `yoal email routes …`, `yoal email webhooks …`.
+create|list|revoke`, `yoal email attach|detach`, `yoal email domains update --receiving`, `yoal email routes
+list|add|update|rm`, `yoal email inbox list|show|rm`. Planned: `yoal email webhooks …`.
 
 **Dashboard: Email.** Every email surface lives in the Email area (D179); Platform keeps only an
 entry that opens Mail server, and System → Notification channels keeps the platform SMTP relay (§10).
@@ -588,8 +675,12 @@ entry that opens Mail server, and System → Notification channels keeps the pla
   the chosen sender, else the D22 relay, else the journal; §10), sandbox verification links (the
   mail node, D170) and org mail go out, with a link to the sender and relay settings. It was Settings → Email, which now redirects here.
 - **Suppressions.**
-- **Routes.**
-- **Webhooks.**
+- **Addresses** (`/email/addresses`): the receiving addresses and catch-alls, where each one's mail
+  goes, targets that still have to confirm (with resend), and domains whose receiving is off.
+- **Inbox** (`/email/inbox`): received mail with search, unread and paging; a message with its sender
+  checks, text or HTML (§6.4), attachments and the original. It is marked read by the page once shown,
+  not by loading it, because links are preloaded on hover.
+- **Webhooks** (planned).
 - **Sending:** credentials, attachments, the org's state, limits and bounce/complaint gauges.
 - **Send a test:** compose one message (from a verified sending domain, to, subject, text or
   HTML) through `EmailService.send`, so limits, suppressions and the sandbox apply; it is tagged
@@ -640,8 +731,8 @@ built in `apps/control-plane/src/lib/server/platform-mail.ts` and the core's `co
 |---|---|
 | **E0 spike** | Done 2026-11-07 (SPIKES.md): `smtp-server` STARTTLS/465/AUTH, `mailauth` DKIM sign + verify and `mailparser` under Bun 1.4; port 25 egress from the prod IP works. Still open: set the PTR, then a DKIM/SPF/DMARC pass at Gmail and Outlook. |
 | **E1 outbound** | `mail` role + capability, helper install/remove, preflight, platform DNS, domains + DKIM + Cloudflare TXT/MX, outbox + REST send, SMTP submission, `authorizeSend`, credentials + attach, events → SQLite (+ ClickHouse), suppression from bounces/complaints, sandbox/limits/auto-pause, alerts, the dashboard pages, MCP, CLI. |
-| **E2 inbound + functions** | Port-25 inbound for receiving domains, inbound checks, routes (function/webhook/bucket/drop), the `email()` handler, the `send_email` binding, tenant webhooks, address identities. |
-| **E3 polish** | Custom MAIL FROM, ed25519 dual-signing, MTA-STS/TLS-RPT, DMARC aggregate report ingestion and a per-domain report view, smarthost relay with SES BYODKIM, optional rspamd, templates (`{{var}}` stored per org), open/click tracking (opt-in, `<slug>--t.<contentDomain>`), a platform-hosted unsubscribe page. |
+| **E2 inbound + functions** | Done (D538): port-25 inbound for receiving domains, SPF/DKIM/DMARC checks, addresses that keep or forward, the inbox. The spam filter (D539). Left: function/webhook/bucket actions, the `email()` handler, the `send_email` binding, tenant webhooks, address identities. |
+| **E3 polish** | Custom MAIL FROM, ed25519 dual-signing, MTA-STS/TLS-RPT, DMARC aggregate report ingestion and a per-domain report view, smarthost relay with SES BYODKIM, rspamd learning from what people mark (needs Redis), templates (`{{var}}` stored per org), open/click tracking (opt-in, `<slug>--t.<contentDomain>`), a platform-hosted unsubscribe page. |
 | **E4 HA** | Several mail nodes: weighted MX, outbox fan-out, spool on replicated volumes or drained on handover, SPF covering every node ([CLUSTERING.md](./CLUSTERING.md) C4/C5). |
 
 ---
@@ -688,6 +779,15 @@ These are summaries; the rows in [DECISIONS.md](./DECISIONS.md) are authoritativ
   SQLite outbox that the mail node's agent pulls and injects; SMTP submission enters `yoal-mail`
   directly and is authorised there against the pushed state. *Rejected:* the control plane pushing to the MTA (breaks the pull model);
   everything through SMTP (the binding and REST would need credentials).
+- **D540.** Agents can read received mail and manage receiving addresses over MCP, once a person ticks
+  `email:inbox`, and `/mcp` takes API keys for agents that cannot sign in. *Rejected:* keeping the
+  inbox off MCP; deleting mail over MCP; letting a key confirm IAM changes.
+- **D538 (amends D118).** Received mail can be kept to read in Yoal for 30 days, forwarded to confirmed
+  addresses, or both. `email:inbox` guards it. *Rejected:* IMAP mailboxes;
+  forwarding to any address; storing mail in a tenant bucket.
+- **D539.** Received mail is scored by rspamd, run beside `yoal-mail` while a domain receives. 6 marks a
+  message, 15 refuses it, and no answer lets it through. *Rejected:* our own filter; SpamAssassin;
+  rspamd on a loopback port; its fuzzy check, which sends hashes of the mail to a third party.
 - **D118.** Inbound is opt-in per domain and refused over existing MX records unless confirmed. Mail
   is accepted only for routed recipients. Function routes run synchronously during `DATA`, so
   `setReject` is a real SMTP rejection; webhook and bucket routes are accept-then-deliver. Function

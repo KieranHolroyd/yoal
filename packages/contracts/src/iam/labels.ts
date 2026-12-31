@@ -142,6 +142,7 @@ export const permissionLabels: Record<Permission, string> = {
 	'email:update': 'change email settings',
 	'email:delete': 'delete email domains',
 	'email:credentials': 'reveal SMTP credentials',
+	'email:inbox': 'read and delete received email',
 
 	'shareLink:create': 'create share links',
 	'shareLink:read': 'view share links',

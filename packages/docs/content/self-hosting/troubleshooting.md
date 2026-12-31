@@ -317,9 +317,10 @@ postmaster tools. For the full set of steps, see [Email](/data/email).
 
 ## An MCP client can't connect or authorise
 
-The MCP endpoint is `https://<platform origin>/mcp`. It accepts only OAuth access tokens. An API key
-(`yoal_…`) works with the REST API and the CLI, not with `/mcp`. The token's audience is the platform
-origin plus `/mcp`, so a token issued before you changed the dashboard address is rejected.
+The MCP endpoint is `https://<platform origin>/mcp`. It accepts OAuth access tokens and, for
+apps that cannot sign in, an [API key](/clients/mcp#connecting-with-an-api-key). The token's audience
+is the platform origin plus `/mcp`, so a token issued before you changed the dashboard address is
+rejected; keys keep working.
 
 Check the endpoint from outside:
 
@@ -370,7 +371,7 @@ lines. Raw Caddy access logs stay on the node that served them; errors and a sam
 Explorer with `source:access`.
 
 The units you are most likely to need are `yoal-control-plane`, `yoal-agent`, `caddy`,
-`yoal-litestream`, `yoal-restore-drill`, `yoal-mail` and `yoal-studio`. `yoal-helper` runs on
+`yoal-litestream`, `yoal-restore-drill`, `yoal-mail`, `yoal-mail-filter` and `yoal-studio`. `yoal-helper` runs on
 each node, and `yoal-update-self` runs upgrades.
 
 ## Collecting diagnostics

@@ -8,11 +8,13 @@
 	import MailIcon from '@lucide/svelte/icons/mail';
 	import PauseIcon from '@lucide/svelte/icons/pause';
 	import ServerIcon from '@lucide/svelte/icons/server';
+	import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
 	import SignpostIcon from '@lucide/svelte/icons/signpost';
 	import UndoIcon from '@lucide/svelte/icons/undo-2';
 	import {
 		EMAIL_ACTIVE_DEFAULT_LIMITS,
 		EMAIL_SANDBOX_LIMITS,
+		EMAIL_SPAM_SCORES,
 		emailOrgStates
 	} from '@yoal/contracts';
 	import { notify, runAction } from '#lib/actions.js';
@@ -52,10 +54,12 @@
 
 	let domainInput = $state('');
 	let paused = $state(false);
+	let filterOn = $state(true);
 	let orgState = $state('sandbox');
 	$effect.pre(() => {
 		domainInput = data.settings.mailDomainSource === 'custom' ? data.settings.mailDomain : '';
 		paused = data.settings.paused;
+		filterOn = data.settings.spamFilter;
 		orgState = data.emailOrg?.state ?? 'sandbox';
 	});
 
@@ -68,6 +72,14 @@
 		const result = await runAction('?/pause', { paused: next ? 'true' : '' });
 		if (result.type !== 'success') paused = !next;
 	}
+
+	async function toggleFilter(next: boolean) {
+		filterOn = next;
+		const result = await runAction('?/spamFilter', { spamFilter: next ? 'true' : '' });
+		if (result.type !== 'success') filterOn = !next;
+	}
+
+	const filterDay = $derived(data.spamFilter.day);
 
 	const limitsHint = $derived(
 		orgState === 'sandbox'
@@ -202,6 +214,43 @@
 					disabled={!enabled}
 				/>
 			</Field.Field>
+		</Panel>
+
+		<Panel title="Spam filter" icon={ShieldAlertIcon}>
+			<Field.Field orientation="horizontal">
+				<Field.Content>
+					<Field.Label for="email-spam-filter">Score received mail with rspamd</Field.Label>
+					<Field.Description>
+						Mail that scores {EMAIL_SPAM_SCORES.mark} or more is marked Suspicious and not forwarded;
+						from {EMAIL_SPAM_SCORES.refuse} it is refused. It looks senders and links up on public blocklists
+						and needs about 130 MB of memory on {mailNode?.name ?? 'the mail node'}. If it stops, mail
+						still arrives, without a score.
+					</Field.Description>
+				</Field.Content>
+				<Switch
+					id="email-spam-filter"
+					checked={filterOn}
+					onCheckedChange={toggleFilter}
+					disabled={!enabled}
+				/>
+			</Field.Field>
+			{#if filterOn}
+				<p class="mt-3 text-xs text-muted-foreground">
+					{#if !data.spamFilter.wanted}
+						Waiting: it starts once a domain receives mail.
+					{:else if filterDay.received === 0}
+						No mail came in during the last 24 hours.
+					{:else}
+						Last 24 hours: checked {filterDay.checked.toLocaleString('en')} of {filterDay.received.toLocaleString(
+							'en'
+						)} accepted messages, {filterDay.marked.toLocaleString('en')} marked Suspicious.
+						{#if filterDay.checked === 0}
+							It may still be downloading. If this stays at 0, look at
+							<code class="font-mono">journalctl -u yoal-mail-filter</code> on the node.
+						{/if}
+					{/if}
+				</p>
+			{/if}
 		</Panel>
 
 		<Panel

@@ -1,12 +1,9 @@
 ---
 title: Email
-description: Send transactional email from your own domains through Yoal's built-in mail service, with DNS setup, SMTP and HTTP sending, suppressions and delivery logs.
+description: Send and receive email on your own domains through Yoal's built-in mail service, with DNS setup, SMTP and HTTP sending, an inbox, forwarding, suppressions and delivery logs.
 ---
 
-Yoal Email sends transactional mail, such as sign-up confirmations, receipts and alerts, from addresses on domains you own. The mail comes from Yoal's own server, yoal-mail, which delivers straight to each recipient's mail servers rather than handing it to a third-party relay. Apps send over an HTTP API or plain SMTP, and the dashboard and `yoal email` show what happened to each message. This page covers the operator setup, adding a sending domain, sending, credentials, suppressions and delivery logs.
-
-> [!IMPORTANT]
-> Receiving mail is not available yet. You can add a domain for sending only: a receiving flag is refused, and nothing accepts mail on your apps' behalf. The mail server's inbound port 25 takes only bounce and complaint reports, never mail for your apps.
+Yoal Email sends transactional mail, such as sign-up confirmations, receipts and alerts, from addresses on domains you own. The mail comes from Yoal's own server, yoal-mail, which delivers straight to each recipient's mail servers rather than handing it to a third-party relay. Apps send over an HTTP API or plain SMTP, and the dashboard and `yoal email` show what happened to each message. Your domains can [receive mail](#receive-mail) too: read it in the dashboard, forward it, or both. This page covers the operator setup, adding a domain, sending, receiving, credentials, suppressions and delivery logs.
 
 ## Set up the mail server
 
@@ -36,11 +33,13 @@ The node listens on these ports:
 
 | Port | Use |
 | --- | --- |
-| 25 | Inbound. Bounce and complaint reports only; it is never a relay. |
+| 25 | Inbound. Bounce and complaint reports, and mail for the [addresses you set up](#receive-mail). It is never a relay. |
 | 587 | Submission with STARTTLS. |
 | 465 | Submission with implicit TLS. |
 
 **Email → Mail server** also has a **Delivery** switch. While it is on, sends are accepted and queued, but nothing is attempted. Use it while you fix a DNS mistake or a blocklisting.
+
+The **Spam filter** switch on the same page is on by default. The filter runs on the mail node while at least one domain [receives mail](#receive-mail), and needs about 130 MB of memory there. It looks up senders and links on public blocklists, but doesn't send the content of messages anywhere. Some blocklists, Spamhaus among them, refuse servers that use a public DNS resolver such as 1.1.1.1 or 8.8.8.8, and ask for a paid plan for commercial use. The filter catches less without them.
 
 ## Add a sending domain
 
@@ -80,7 +79,7 @@ stateDiagram-v2
     failed --> verified: DKIM record is back
 ```
 
-Removing a domain with `yoal email domains rm example.com` refuses mail from it immediately, deletes its DKIM key, and deletes the records Yoal created. Records you added by hand stay until you remove them.
+Removing a domain with `yoal email domains rm example.com` refuses mail from it immediately, deletes its DKIM key, its addresses and all the mail it received, and deletes the records Yoal created. Records you added by hand stay until you remove them.
 
 ## Sandbox and limits
 
@@ -252,6 +251,74 @@ yoal email attach --project api
 
 Pass `--prefix MAIL` to use a different prefix. `yoal email detach --project api` revokes the credential and restarts the app without the variables.
 
+## Receive mail
+
+A verified domain can receive mail. You choose which addresses exist, and for each one whether its mail is kept in the **Inbox**, forwarded to other mailboxes, or both.
+
+### Turn receiving on
+
+Open the domain in **Email → Domains** and turn on **Receive mail**. From the CLI:
+
+```sh
+yoal email domains update example.com --receiving
+```
+
+This adds an MX record pointing at your mail node. If Yoal doesn't manage the domain's DNS, it shows the record for you to publish, and no mail arrives until you do. Inbound port 25 on the mail node must be reachable from the internet.
+
+> [!WARNING]
+> An MX record decides where *all* of a domain's mail goes. If the domain already gets mail through Google Workspace, Microsoft 365 or another provider, Yoal refuses at first. Use a subdomain such as `in.example.com`, or confirm the change (`--replace-mx`) once every address you need is set up in Yoal. Mailboxes at the old provider stop getting mail.
+
+### Add addresses
+
+In **Email → Addresses**, choose **Add address**. From the CLI:
+
+```sh
+yoal email routes add sales@example.com                          # keep in the inbox
+yoal email routes add support@example.com --forward me@gmail.com  # keep and forward
+yoal email routes add ceo@example.com --forward me@gmail.com --no-keep
+yoal email routes add "*@example.com"                             # everything else
+yoal email routes list
+```
+
+- Mail to `sales+anything@example.com` goes to `sales@example.com`.
+- The **catch-all**, `*@example.com`, takes mail for every address that isn't set up. Without one, that mail is refused. Expect more spam with it.
+- Turn an address off to refuse its mail while keeping its settings.
+- A domain can have 200 addresses.
+
+### Forwarding
+
+An address can forward to up to 5 others. The owner of each one must confirm it first: Yoal emails a link, and forwarding starts once they open it and confirm. These are the same confirmed addresses as your [sandbox recipients](#sandbox-recipients), so one that is already confirmed works straight away.
+
+Forwarded mail normally arrives with its original sender, so you can reply as usual. For some senders, forwarding would make their mail fail the recipient's checks. Yoal then sends it from your address, shown as "ann at sender.com via example.com", and replies still go to the original sender.
+
+Mail that was only forwarded isn't kept. If a forwarding address bounces for good, Yoal stops forwarding to it and tells you.
+
+### Read mail
+
+**Email → Inbox** lists received mail, newest first, with search and an unread filter. Open a message to read it, download its attachments or get the original `.eml`. Pictures from the internet are blocked, so the sender can't tell you opened it. From the CLI:
+
+```sh
+yoal email inbox list --unread
+yoal email inbox show ei_…
+yoal email inbox show ei_… --raw > message.eml
+```
+
+Reading needs the `email:inbox` permission, which only owners and admins have by default. An AI agent can read received mail only if you tick that permission when you connect it; see [Using MCP](#using-mcp).
+
+Each message shows whether SPF, DKIM and DMARC passed. If a sender's domain asks for unproven mail to be rejected, Yoal rejects it. If it asks for quarantine, the message is marked **Suspicious** and isn't forwarded.
+
+A spam filter, [rspamd](https://rspamd.com), then gives each message a score:
+
+| Score | What happens |
+| --- | --- |
+| Below 6 | The message is kept or forwarded as you set up. |
+| 6 or more | It is kept in the inbox, marked **Suspicious** with the reasons, and not forwarded. |
+| 15 or more | It is refused, and the sender's server is told so. |
+
+The filter can be wrong, so look in the inbox if something you expected wasn't forwarded. It doesn't scan attachments for viruses. If it isn't running, mail still arrives, without a score.
+
+Yoal deletes received mail after 30 days, and stores up to 1 GiB per organisation. When that is full, new mail waits with its sender, whose server keeps trying for a few days, until you delete something. A message can be up to 25 MB. To keep mail for longer, forward it. You can't reply from the inbox, and there is no IMAP or POP.
+
 ## Suppressions, bounces and complaints
 
 Each organisation has a suppression list. Mail to a suppressed address is dropped from the message and listed in the response as `suppressed`. It is not an error, unless every recipient is suppressed, which returns `all_suppressed`.
@@ -303,14 +370,16 @@ yoal email log --follow                     # print new messages as they arrive
 The **Email** section has these pages:
 
 - **Overview**: until email is fully set up, a checklist from choosing the mail node to leaving the sandbox. Each step does its work on the page: pick the node, check reverse DNS, add a domain, publish its records, request production access. Once every step is done the checklist folds away, and the page shows the organisation's sending state, daily quota, reputation, domains and recent activity.
-- **Domains**: add domains, see their records and check them again.
-- **Activity**: the message log.
+- **Domains**: add domains, see their records, check them again, and turn sending and receiving on or off.
+- **Addresses**: the addresses that receive mail, and where it goes.
+- **Inbox**: received mail.
+- **Activity**: the log of sent and forwarded messages.
 - **Send a test**: send one message from a verified domain.
 - **Sandbox**: sandbox recipients and the production access request.
 - **Suppressions**: add and remove addresses.
 - **SMTP credentials**: create and revoke credentials.
 
-Platform admins also get **Access requests**, to approve or deny production access, and **Mail server** for the mail node, the mail domain, the Delivery switch, a live reverse DNS check, the platform DNS records, sending limits and how Yoal's own mail (sign-in links, alerts) goes out. **System → Mail server** opens the same page.
+Platform admins also get **Access requests**, to approve or deny production access, and **Mail server** for the mail node, the mail domain, the Delivery switch, the spam filter, a live reverse DNS check, the platform DNS records, sending limits and how Yoal's own mail (sign-in links, alerts) goes out. **System → Mail server** opens the same page.
 
 ## CLI reference
 
@@ -321,7 +390,10 @@ Platform admins also get **Access requests**, to approve or deny production acce
 | `yoal email domains add <domain>` | Add a domain and print its records. |
 | `yoal email domains info <domain>` | A domain's records, with what public DNS returns. |
 | `yoal email domains check <domain>` | Re-check the records now. |
+| `yoal email domains update <domain>` | Turn sending or receiving on or off. |
 | `yoal email domains rm <domain>` | Remove a domain. Asks first unless `--yes`. |
+| `yoal email routes list\|add\|update\|rm` | Manage the addresses that receive mail. |
+| `yoal email inbox list\|show\|rm` | Read and delete received mail. |
 | `yoal email send` | Send one message: `--from`, `--to`, `--cc`, `--bcc`, `--subject`, `--text` or `--text-file`, `--html-file`, `--tag`. |
 | `yoal email log [<messageId>]` | The message log, or one message. |
 | `yoal email suppressions list\|add\|rm` | Manage the suppression list. |
@@ -338,21 +410,27 @@ Platform admins also get **Access requests**, to approve or deny production acce
 | --- | --- |
 | `email:read` | Viewing domains, messages, suppressions and credentials. |
 | `email:send` | Sending mail. |
-| `email:update` | Adding and checking domains, managing suppressions and sandbox recipients, requesting production access (owners and admins only), and attaching credentials to projects. |
+| `email:inbox` | Reading and deleting received mail, and forwarding it somewhere new. |
+| `email:update` | Adding and checking domains, turning receiving on, managing receiving addresses, managing suppressions and sandbox recipients, requesting production access (owners and admins only), and attaching credentials to projects. |
 | `email:delete` | Removing a domain. |
 | `email:credentials` | Creating and revoking SMTP credentials. |
 
-Owners and admins have every permission. Deployers have all of them except `email:delete`. Viewers can only read.
+Owners and admins have every permission. Deployers have all of them except `email:delete` and `email:inbox`. Viewers can only read.
 
 ## Using MCP
 
-The MCP server exposes `get_email_status`, `list_email_domains`, `get_email_domain`, `create_email_domain`, `check_email_domain`, `list_email_messages`, `get_email_message`, `list_email_suppressions`, `remove_email_suppression`, `list_email_addresses`, `add_email_address`, `remove_email_address` and `send_email`. Each `send_email` needs the user's confirmation, and a sent message cannot be recalled. Adding or removing a sandbox recipient needs confirmation too, because adding one emails a real person. While you are in the sandbox, `get_email_status` tells the agent how to request production access. Requesting and approving access are done in the dashboard or the CLI. Attachments and raw messages are available through the API and SMTP only. The MCP server does not manage SMTP credentials, the mail server or an organisation's sending state. See [MCP](/clients/mcp) for connecting a client.
+The MCP server exposes `get_email_status`, `list_email_domains`, `get_email_domain`, `create_email_domain`, `check_email_domain`, `list_email_messages`, `get_email_message`, `list_email_suppressions`, `remove_email_suppression`, `list_email_addresses`, `add_email_address`, `remove_email_address` and `send_email`. Each `send_email` needs the user's confirmation, and a sent message cannot be recalled. Adding or removing a sandbox recipient needs confirmation too, because adding one emails a real person. While you are in the sandbox, `get_email_status` tells the agent how to request production access. Requesting and approving access are done in the dashboard or the CLI. Sending attachments and raw messages is available through the API and SMTP only. The MCP server does not manage SMTP credentials, the mail server or an organisation's sending state. See [MCP](/clients/mcp) for connecting a client.
+
+For receiving, an agent can turn it on for a domain (`set_email_receiving`), manage addresses (`list_email_routes`, `create_email_route`, `update_email_route`, `delete_email_route`) and work through the inbox (`list_received_emails`, `get_received_email`, `get_received_email_attachment`, `mark_received_emails`). Taking a domain over from another provider, forwarding mail somewhere new, deleting an address and switching anything off need your confirmation. An agent can't delete received mail.
+
+The inbox tools need `email:inbox`. It is not ticked by default when you connect an agent, because received mail holds sign-in codes and reset links, and because anyone can write to the agent by sending an email. Read [automations that read email](/clients/connect-an-ai#automations-that-read-email) first; the same page has guides for Grok Bot and Muse.
 
 ## Not available yet
 
 These are not built in this release:
 
-- receiving mail on your domains, and routing it to functions, webhooks or storage;
+- sending received mail to functions, webhooks or storage;
+- replying from the inbox, and IMAP or POP access;
 - webhooks for delivery events;
 - a `send_email` binding for functions;
 - open and click tracking.

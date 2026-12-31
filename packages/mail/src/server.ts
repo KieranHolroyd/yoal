@@ -10,11 +10,13 @@ import {
 	type MailState,
 } from '@yoal/contracts';
 import { SystemResolver, type MailResolver } from './dns.ts';
+import { systemAuthResolver, type AuthDnsResolver } from './inbound.ts';
 import { prepareHeaders, signMessage } from './message.ts';
 import { MailPolicy } from './policy.ts';
 import { DeliveryQueue } from './queue.ts';
 import { Shaper } from './shaping.ts';
 import { createInboundServer, createSubmissionServer, type SmtpTls } from './smtp.ts';
+import { RspamdFilter } from './spam.ts';
 import { Spool, type EventInput } from './spool.ts';
 
 /**
@@ -42,6 +44,12 @@ export interface MailServerConfig {
 	deliveryPort?: number;
 	ipv6?: boolean;
 	resolver?: MailResolver;
+	/** SPF, DKIM and DMARC lookups for received mail. */
+	authResolver?: AuthDnsResolver;
+	/** rspamd's scan worker as `unix:/path` or an http URL; null never asks one. */
+	spamFilterUrl?: string | null;
+	/** Received bytes that may wait for the control plane before new mail is deferred. */
+	maxPendingInboundBytes?: number;
 	now?: () => number;
 	log?: (message: string) => void;
 	/** Scheduler tick; 0 leaves the timer off (tests tick by hand). */
@@ -55,6 +63,7 @@ export class MailServer {
 	readonly policy: MailPolicy;
 	readonly shaper: Shaper;
 	readonly queue: DeliveryQueue;
+	private readonly spamFilter: RspamdFilter | null;
 	private tls: SmtpTls | null;
 	private readonly servers = new Map<string, { server: SMTPServer; port: number; ok: boolean }>();
 	private control: ReturnType<typeof Bun.serve> | null = null;
@@ -68,6 +77,7 @@ export class MailServer {
 		this.spool = new Spool(config.dataDir);
 		this.policy = new MailPolicy(this.now);
 		this.shaper = new Shaper(this.now);
+		this.spamFilter = config.spamFilterUrl ? new RspamdFilter({ url: config.spamFilterUrl, now: this.now, log: this.log }) : null;
 		this.tls = config.tls ?? this.readTls();
 		this.queue = new DeliveryQueue({
 			spool: this.spool,
@@ -130,7 +140,18 @@ export class MailServer {
 			now: this.now,
 			log: this.log,
 		};
-		if (name === 'inbound') return createInboundServer({ ...deps, hostnames: () => this.policy.state?.hostnames ?? null }, this.tls);
+		if (name === 'inbound')
+			return createInboundServer(
+				{
+					...deps,
+					hostnames: () => this.policy.state?.hostnames ?? null,
+					resolver: this.config.authResolver ?? systemAuthResolver(),
+					spamFilter: () => (this.policy.state?.spamFilter ? this.spamFilter : null),
+					onAccepted: () => this.queue.kick(),
+					...(this.config.maxPendingInboundBytes !== undefined ? { maxPendingBytes: this.config.maxPendingInboundBytes } : {}),
+				},
+				this.tls,
+			);
 		return createSubmissionServer(
 			{ ...deps, hostname: () => this.policy.state?.hostnames.submission ?? 'localhost', onAccepted: () => this.queue.kick() },
 			this.tls,
@@ -195,6 +216,7 @@ export class MailServer {
 	}
 
 	health(): MailHealth {
+		const filter = this.policy.state?.spamFilter ? this.spamFilter : null;
 		const counts = this.spool.counts();
 		const listeners = (['inbound', 'submission', 'submissions'] as const)
 			.filter((name) => this.config.listen[name] !== null)
@@ -206,8 +228,10 @@ export class MailServer {
 			deferred: counts.deferred,
 			oldestQueuedAt: counts.oldestQueuedAt === null ? null : new Date(counts.oldestQueuedAt).toISOString(),
 			pendingEvents: this.spool.pendingEvents(),
+			pendingInbound: this.spool.receivedCounts().messages,
 			listeners,
 			tls: this.tls !== null,
+			spamFilter: filter ? filter.status() : 'off',
 		};
 	}
 
@@ -243,6 +267,18 @@ export class MailServer {
 				const body = (await request.json()) as { upTo?: unknown };
 				if (typeof body.upTo !== 'number') return json({ error: 'upTo must be a number' }, 422);
 				return json({ deleted: this.spool.ack(body.upTo) });
+			}
+			if (request.method === 'GET' && url.pathname === '/inbound') return json({ messages: this.spool.receivedMessages() });
+			const body = /^\/inbound\/(ei_[a-z0-9]+)\/raw$/.exec(url.pathname);
+			if (request.method === 'GET' && body) {
+				const raw = this.spool.receivedBody(body[1]!);
+				if (!raw) return json({ error: 'not found' }, 404);
+				return new Response(new Uint8Array(raw), { headers: { 'content-type': 'message/rfc822' } });
+			}
+			if (request.method === 'POST' && url.pathname === '/inbound/ack') {
+				const input = (await request.json()) as { ids?: unknown };
+				if (!Array.isArray(input.ids)) return json({ error: 'ids must be a list' }, 422);
+				return json({ deleted: this.spool.ackReceived(input.ids.filter((id): id is string => typeof id === 'string')) });
 			}
 			if (request.method === 'POST' && url.pathname === '/tls/reload') {
 				await this.reloadTls();

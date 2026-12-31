@@ -522,13 +522,14 @@ export class PlatformIamService {
 	/**
 	 * Evaluate one platform permission through the engine. The condition on the binding is
 	 * evaluated with the principal's credential, so a seeded `platform-admin` binding denies an API
-	 * key or MCP token (D129).
+	 * key or MCP token (D129). A credential limited to named permissions or resources stays limited
+	 * here too: an agent's inbox key must not read the platform because its owner runs it (D540).
 	 */
 	can(principal: Principal, permission: PlatformPermission | string): boolean {
 		const bindings = this.bindingsFor(principal);
 		if (bindings.length === 0) return false;
 		const decision = authorize(
-			compileGrants({ orgId: principal.orgId, bindings }),
+			compileGrants({ orgId: principal.orgId, bindings, restriction: principal.restriction }),
 			{
 				permission: permission as Permission,
 				resource: { type: 'platform' },

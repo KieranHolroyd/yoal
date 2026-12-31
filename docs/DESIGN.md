@@ -329,7 +329,8 @@ create_upload → presigned PUT ─┼─► Upload session ─► finalize ─�
   - Root `/.well-known/oauth-protected-resource[/mcp]` and `/.well-known/oauth-authorization-server[/api/auth]`
     are forwarded to Better Auth.
   The default is **deployer-level**, with `project:delete` and `deployment:delete` unticked.
-- **API keys** as the headless fallback (CI, scripts, CLI).
+- **API keys** as the headless fallback: CI, scripts and the CLI over REST, and agents that cannot sign in with
+  OAuth over `/mcp`, where a key is narrowed further (D540).
 - Destructive tools ask the human to confirm through **multi-round-trip input** (`inputRequired` elicitation,
   MCP 2026-07-28). The confirmation is bound to the target (e.g. the slug), and if the user declines, the tool cancels.
   2025-era clients (stateless legacy path) can't receive input requests, so they get an error telling the

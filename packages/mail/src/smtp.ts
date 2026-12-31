@@ -1,29 +1,30 @@
-import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import { SMTPServer, type SMTPServerOptions, type SMTPServerSession } from 'smtp-server';
 import {
 	EMAIL_MAX_INBOUND_BYTES,
 	EMAIL_MAX_MESSAGE_BYTES,
 	EMAIL_MAX_RECIPIENTS,
-	EMAIL_MESSAGE_ID_PREFIX,
 	HARD_BOUNCE_CLASSES,
 	parseAddress,
 	parseVerp,
 	type EmailRejectCode,
 	type MailHostnames,
 } from '@yoal/contracts';
-import { headerFromAddress, prepareHeaders, signMessage, splitHeaders } from './message.ts';
+import { isRefusal, processInbound, resolveRecipient, type AcceptedRecipient, type AuthDnsResolver } from './inbound.ts';
+import { headerFromAddress, newMessageId, prepareHeaders, signMessage, splitHeaders } from './message.ts';
 import type { MailPolicy } from './policy.ts';
 import { dsnOutcome, parseReport, textBounceOutcome } from './reports.ts';
+import type { SpamChecker } from './spam.ts';
 import type { EventInput, Spool } from './spool.ts';
 
 /**
  * The three listeners (EMAIL.md §3.2):
  * - submission (587 STARTTLS, 465 implicit TLS): AUTH required, TLS before AUTH, policy in-process;
- * - inbound (25): only our VERP bounce addresses and the report mailboxes; never a relay.
+ * - inbound (25): our VERP bounce addresses, the report mailboxes, and the addresses set up on
+ *   receiving domains (EMAIL.md §6); never a relay.
  */
 
-export const newMessageId = (): string => `${EMAIL_MESSAGE_ID_PREFIX}${randomUUID().replace(/-/g, '')}`;
+export { newMessageId } from './message.ts';
 
 export interface SmtpTls {
 	key: Buffer;
@@ -173,16 +174,32 @@ export interface InboundDeps {
 	policy: MailPolicy;
 	spool: Spool;
 	hostnames: () => MailHostnames | null;
+	/** SPF, DKIM and DMARC lookups. */
+	resolver: AuthDnsResolver;
+	/** The spam filter, or null while it is off. */
+	spamFilter?: () => SpamChecker | null;
+	/** Forwards were queued. */
+	onAccepted: () => void;
+	/** Received bytes waiting for the control plane before new mail is deferred. */
+	maxPendingBytes?: number;
 	now?: () => number;
 	log?: (message: string) => void;
 }
 
+/** Recipients of one inbound transaction; the sender retries the rest in another. */
+const MAX_INBOUND_RECIPIENTS = 20;
+/** Unknown addresses one connection may try, so nobody can list a domain's addresses cheaply. */
+const MAX_REFUSED_RECIPIENTS = 20;
+/** Messages one IP may send a minute; past it, senders are told to come back. */
+const MAX_MESSAGES_PER_IP_MINUTE = 300;
+const MAX_PENDING_INBOUND_BYTES = 2 * 1024 * 1024 * 1024;
+
 const REPORT_MAILBOXES = new Set(['fbl', 'abuse', 'postmaster', 'dmarc']);
 
 /**
- * Port 25. Accepts mail only for VERP bounce addresses and the report mailboxes on our own
- * hostnames; everything else is refused at RCPT, so the node is never a relay (EMAIL.md §12).
- * Receiving domains and routes join in phase E2.
+ * Port 25. Accepts mail only for VERP bounce addresses, the report mailboxes on our own
+ * hostnames, and addresses set up on receiving domains (D538); everything else is refused at
+ * RCPT, so the node is never a relay (EMAIL.md §12).
  */
 export function createInboundServer(deps: InboundDeps, tls: SmtpTls | null): SMTPServer {
 	const now = deps.now ?? Date.now;
@@ -190,6 +207,27 @@ export function createInboundServer(deps: InboundDeps, tls: SmtpTls | null): SMT
 		const names = deps.hostnames();
 		return names ? new Set([names.bounce, names.mx, names.helo].map((name) => name.toLowerCase())) : new Set<string>();
 	};
+	const isReport = (address: string): boolean => {
+		const parsed = parseAddress(address);
+		const names = deps.hostnames();
+		if (!parsed || !names) return false;
+		if (parsed.domain === names.bounce.toLowerCase() && parseVerp(parsed.address, names.bounce)) return true;
+		return ourHosts().has(parsed.domain) && REPORT_MAILBOXES.has(parsed.local.toLowerCase());
+	};
+	const refusedPerSession = new WeakMap<SMTPServerSession, number>();
+	let perIp = new Map<string, number>();
+	let perIpMinute = 0;
+	const overRate = (ip: string): boolean => {
+		const minute = Math.floor(now() / 60_000);
+		if (minute !== perIpMinute) {
+			perIp = new Map();
+			perIpMinute = minute;
+		}
+		const count = (perIp.get(ip) ?? 0) + 1;
+		perIp.set(ip, count);
+		return count > MAX_MESSAGES_PER_IP_MINUTE;
+	};
+
 	return new SMTPServer({
 		name: deps.hostnames()?.mx ?? 'localhost',
 		banner: 'Yoal mail',
@@ -200,29 +238,81 @@ export function createInboundServer(deps: InboundDeps, tls: SmtpTls | null): SMT
 		maxClients: 200,
 		socketTimeout: 120_000,
 		logger: false,
-		onRcptTo(address, _session, callback) {
-			const parsed = parseAddress(address.address);
-			const names = deps.hostnames();
-			if (!parsed || !names) return callback(smtpError(550, '5.1.1 No such user here'));
-			if (parsed.domain === names.bounce.toLowerCase() && parseVerp(parsed.address, names.bounce)) return callback();
-			if (ourHosts().has(parsed.domain) && REPORT_MAILBOXES.has(parsed.local.toLowerCase())) return callback();
-			callback(smtpError(550, '5.1.1 No such user here'));
+		onMailFrom(_address, session, callback) {
+			if (overRate(session.remoteAddress)) return callback(smtpError(451, '4.7.0 Too many messages from this address, try again in a minute'));
+			callback();
+		},
+		onRcptTo(address, session, callback) {
+			if (isReport(address.address)) return callback();
+			const refused = refusedPerSession.get(session) ?? 0;
+			if (refused >= MAX_REFUSED_RECIPIENTS) return callback(smtpError(421, '4.7.0 Too many unknown recipients'));
+			const recipient = resolveRecipient(deps.policy, address.address);
+			if (!recipient) {
+				refusedPerSession.set(session, refused + 1);
+				return callback(smtpError(550, '5.1.1 No such user here'));
+			}
+			if (isRefusal(recipient)) {
+				if (recipient.code >= 500) refusedPerSession.set(session, refused + 1);
+				return callback(smtpError(recipient.code, recipient.message));
+			}
+			if (session.envelope.rcptTo.length >= MAX_INBOUND_RECIPIENTS)
+				return callback(smtpError(452, `4.5.3 At most ${MAX_INBOUND_RECIPIENTS} recipients per message`));
+			if (deps.spool.receivedCounts().bytes >= (deps.maxPendingBytes ?? MAX_PENDING_INBOUND_BYTES))
+				return callback(smtpError(452, '4.3.1 Out of storage, try again later'));
+			callback();
 		},
 		onData(stream, session, callback) {
 			void readStream(stream)
 				.then(async (raw) => {
 					if ((stream as { sizeExceeded?: boolean }).sizeExceeded) throw smtpError(552, '5.3.4 Message too large');
-					await handleReport(raw, session.envelope.rcptTo.map((entry) => entry.address));
+					const addresses = session.envelope.rcptTo.map((entry) => entry.address);
+					const reports = addresses.filter(isReport);
+					const mail = addresses.filter((address) => !isReport(address));
+					// Mail first: a refusal must reach the sender before anything is counted.
+					if (mail.length > 0) await handleMail(raw, mail, session);
+					// Never bounce a bounce: log and accept rather than generate backscatter.
+					if (reports.length > 0)
+						await handleReport(raw, reports).catch((error: Error) => deps.log?.(`inbound report not understood: ${error.message}`));
 					callback(null, '2.0.0 Thanks');
 				})
 				.catch((error: SmtpError) => {
 					if (error.responseCode) return callback(error);
-					// Never bounce a bounce: log and accept rather than generate backscatter.
-					deps.log?.(`inbound report not understood: ${error.message}`);
-					callback(null, '2.0.0 Thanks');
+					deps.log?.(`receiving failed: ${error.message}`);
+					callback(smtpError(451, '4.3.0 Temporary failure, try again'));
 				});
 		},
 	});
+
+	/** Mail for addresses on receiving domains (EMAIL.md §6): checked, then stored before the `250`. */
+	async function handleMail(raw: Buffer, addresses: string[], session: SMTPServerSession): Promise<void> {
+		const hostnames = deps.hostnames();
+		if (!hostnames) throw smtpError(451, '4.3.0 Mail service is starting, try again shortly');
+		const recipients: AcceptedRecipient[] = [];
+		const seen = new Set<string>();
+		for (const address of addresses) {
+			if (seen.has(address.toLowerCase())) continue;
+			seen.add(address.toLowerCase());
+			// The state may have moved since RCPT.
+			const recipient = resolveRecipient(deps.policy, address);
+			if (!recipient) throw smtpError(451, '4.3.0 Temporary failure, try again');
+			if (isRefusal(recipient)) throw smtpError(recipient.code, recipient.message);
+			recipients.push(recipient);
+		}
+		const outcome = await processInbound(
+			raw,
+			{
+				from: session.envelope.mailFrom ? session.envelope.mailFrom.address : '',
+				remoteIp: session.remoteAddress.replace(/^::ffff:/i, ''),
+				helo: session.hostNameAppearsAs || '',
+				protocol: session.transmissionType || 'SMTP',
+			},
+			recipients,
+			{ hostnames, resolver: deps.resolver, spamFilter: deps.spamFilter?.() ?? null, now, ...(deps.log ? { log: deps.log } : {}) },
+		);
+		if (!outcome.ok) throw smtpError(outcome.refusal.code, outcome.refusal.message);
+		deps.spool.receive(outcome.received, outcome.forwards, now());
+		if (outcome.forwards.length > 0) deps.onAccepted();
+	}
 
 	async function handleReport(raw: Buffer, rcpts: string[]): Promise<void> {
 		const names = deps.hostnames();

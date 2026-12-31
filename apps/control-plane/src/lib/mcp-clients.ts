@@ -5,10 +5,12 @@
  * and `mcp-clients.test.ts` fails when a snippet here is missing there.
  *
  * Every step was checked against the vendor's own documentation (`docsUrl`) on 2026-12-29. These
- * products rename menus often: when one changes, change it here and on the docs page.
+ * products rename menus often: when one changes, change it here and on the docs page. Muse and Grok
+ * Bot (2026-12-31) are set up by asking them in a chat, which their vendors do not spell out: those
+ * steps follow what other MCP vendors document for them, and both guides say so.
  */
 
-export type McpClientKind = 'terminal' | 'editor' | 'chat' | 'other';
+export type McpClientKind = 'terminal' | 'editor' | 'chat' | 'agent' | 'other';
 
 export interface McpStep {
 	/** Plain text; `**bold**` marks a label on screen and backticks mark code. */
@@ -32,11 +34,14 @@ export interface McpClient {
 	 * reachable from the internet.
 	 */
 	hosted?: boolean;
+	/** It cannot sign in with OAuth, so the person makes an API key for it first (D540). */
+	needsKey?: boolean;
 	docsUrl?: string;
 }
 
 export const MCP_CLIENT_KINDS: Array<{ kind: McpClientKind; label: string }> = [
 	{ kind: 'chat', label: 'Chat apps' },
+	{ kind: 'agent', label: 'Always-on agents' },
 	{ kind: 'terminal', label: 'Terminal agents' },
 	{ kind: 'editor', label: 'Editors' },
 	{ kind: 'other', label: 'Anything else' }
@@ -47,6 +52,10 @@ export const MCP_SERVER_NAME = 'yoal';
 
 /** Something harmless to ask first: it answers with the account, role and permissions. */
 export const MCP_TEST_PROMPT = 'Which Yoal permissions does this connection have?';
+
+/** A first automation for an always-on agent: it works from a cursor, so nothing is handled twice. */
+export const MCP_AUTOMATION_PROMPT =
+	'Every hour, use Yoal to list the emails received since your last check. Tell me about each one that needs an answer, with who sent it and what they want. Do not reply to any of them.';
 
 const json = (value: unknown) => JSON.stringify(value, null, 2);
 
@@ -179,6 +188,60 @@ export function mcpClients(url: string): McpClient[] {
 			],
 			note: 'Only an administrator can add a connector. On Free, Pro and Max, that is the account owner.',
 			docsUrl: 'https://docs.mistral.ai/le-chat/knowledge-integrations/connectors/mcp-connectors'
+		},
+		{
+			id: 'grok-bot',
+			name: 'Grok Bot',
+			detail: 'xAI’s always-on agent',
+			kind: 'agent',
+			hosted: true,
+			steps: [
+				{
+					text: 'In a chat with your Bot, ask it to add the server.',
+					code: {
+						label: 'message',
+						lang: 'text',
+						value: `Add a custom MCP server called ${name} at ${url}`
+					}
+				},
+				{ text: `Use the sign-in link it answers with. ${APPROVE}` },
+				{
+					text: 'Then describe what it should do on a schedule. For mail, allow `email:inbox` when you approve it, and ask for something like this:',
+					code: { label: 'message', lang: 'text', value: MCP_AUTOMATION_PROMPT }
+				}
+			],
+			note: 'xAI documents what Grok Bot supports, but not each step, so the wording on screen may differ. A step that needs your approval, such as sending an email, waits for you in the chat.',
+			docsUrl: 'https://docs.grok.com/grok-bot/mcp'
+		},
+		{
+			id: 'muse',
+			name: 'Muse',
+			detail: 'Meta’s personal agent',
+			kind: 'agent',
+			hosted: true,
+			needsKey: true,
+			steps: [
+				{
+					text: 'Create an API key under **Settings → API keys**, with only the permissions Muse needs. To read mail, that is `email:read` and `email:inbox`.'
+				},
+				{
+					text: 'In a new chat, ask Muse to build the connector. Do not put the key in this message.',
+					code: {
+						label: 'message',
+						lang: 'text',
+						value: `Build a custom connector to my Yoal MCP server. The address is ${url} and it uses streamable HTTP. It needs an Authorization header: ask me for the value in your secure prompt. Then list its tools and save it as a skill.`
+					}
+				},
+				{
+					text: 'Muse asks for the header value in a separate, secure window. Enter `Bearer`, a space and your key.',
+					code: { label: 'Authorization', lang: 'text', value: 'Bearer yoal_…' }
+				},
+				{
+					text: 'Then describe what it should do, for example:',
+					code: { label: 'message', lang: 'text', value: MCP_AUTOMATION_PROMPT }
+				}
+			],
+			note: 'Meta has not published steps for adding your own server, so the wording on screen may differ. Never paste the key into the chat itself. To cut Muse off, delete the key.'
 		},
 		{
 			id: 'claude-code',
@@ -413,7 +476,7 @@ export function mcpClients(url: string): McpClient[] {
 				},
 				{ text: APPROVE }
 			],
-			note: 'An app that only accepts an API key cannot connect: MCP here takes OAuth sign-in only. Use the REST API or the `yoal` command line with a key instead.'
+			note: 'If the app cannot sign in with OAuth, create an API key under **Settings → API keys** and have the app send it as the header `Authorization: Bearer yoal_…`.'
 		}
 	];
 }

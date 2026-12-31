@@ -251,7 +251,7 @@ The Logs Explorer ([LOGS.md](./LOGS.md)) needs nothing beyond the flags above, b
 something is missing:
 
 - **Platform logs.** Each agent asks the helper for the journald output of a fixed list of units (`yoal-agent`,
-  `yoal-helper`, `yoal-control-plane`, `yoal-control-plane-standby`, `yoal-builder`, `caddy`, `yoal-mail`,
+  `yoal-helper`, `yoal-control-plane`, `yoal-control-plane-standby`, `yoal-builder`, `caddy`, `yoal-mail`, `yoal-mail-filter`,
   `yoal-clickhouse`, `yoal-registry`, `yoal-litestream`) every 5 s and keeps a cursor per unit in its data dir, so a
   restart does not re-ship. Platform admins read them in **Logs** with a `platform:<node>` scope, or from the node's
   page; every read is audited as `logs.read_platform`. The helper owns the unit list and refuses any other name.
@@ -391,6 +391,7 @@ mail node (the unit sets the paths). None of them is secret: DKIM keys and crede
 | `YOAL_MAIL_PORT_INBOUND` / `_SUBMISSION` / `_SUBMISSIONS` | `mail.env` | `25` / `587` / `465` | Ports; `off` disables one. Submission stays off until a certificate exists. |
 | `YOAL_MAIL_IPV6` | `mail.env` | unset | `1` delivers over IPv6 too. Only with a working IPv6 PTR. |
 | `YOAL_MAIL_DELIVERY_PORT` | `mail.env` | `25` | Remote MX port (tests and lab setups only). |
+| `YOAL_MAIL_FILTER` | `mail.env` | `unix:/run/yoal/mail-filter/scan.sock` | Where `yoal-mail` asks rspamd: `unix:/path` or an `http://` address of another scan worker. Used while the spam filter is on (EMAIL.md §6.2). |
 | `YOAL_CADDY_DATA_DIR`, `YOAL_MAIL_TLS_DIR` | helper env | unset (searches `/var/lib/caddy/.local/share/caddy` for `caddy.service` and `/var/lib/yoal/caddy/data/caddy` for `yoal-caddy.service`), `/run/yoal/mail-tls` | Where the helper copies the `smtp.` and `*.db.` certificates from (set it to pin one Caddy data dir), and where the `smtp.` copy goes. |
 | `YOAL_PUBLIC_DB_TLS_DIR` | helper env | `/run/yoal/public-db-tls` | Where the helper copies `*.db.` certificates for public database access (D241). |
 | `YOAL_FEATURE_DB_PUBLIC_ACCESS`, `YOAL_FEATURE_DB_PUBLIC_ANYWHERE` | control-plane env | `1`, `0` | Public database access kill switch, and whether a database may admit any address (DATABASES.md §19). |
@@ -893,6 +894,10 @@ Cloudflare (or lists them to copy), and Caddy obtains the `smtp.` certificate, a
 submission on 587/465 comes up. `journalctl -u yoal-mail` shows the MTA; the spool is
 `/var/lib/yoal/mail` and survives restarts. New orgs start in the sandbox (D119); move an org out
 in Email → Mail server.
+
+Once a domain receives mail, the agent also starts the spam filter, `yoal-mail-filter.service` (rspamd,
+EMAIL.md §6.2). The first start pulls its image from Docker Hub. `journalctl -u yoal-mail-filter` shows
+it, and `yoal-mail`'s journal says when it stops or starts answering; mail arrives either way.
 
 ### 3.9 HA profile and movable platform dependencies
 

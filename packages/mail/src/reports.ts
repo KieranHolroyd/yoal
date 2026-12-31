@@ -2,7 +2,7 @@ import { simpleParser, type Attachment } from 'mailparser';
 import { classifyReply, type ReplyOutcome } from './classify.ts';
 
 /**
- * Parsing what comes back on port 25 (EMAIL.md §6.4): delivery status notifications (RFC 3464)
+ * Parsing what comes back on port 25 (EMAIL.md §6.5): delivery status notifications (RFC 3464)
  * to our VERP return paths, and ARF complaint reports (RFC 5965) from feedback loops.
  */
 

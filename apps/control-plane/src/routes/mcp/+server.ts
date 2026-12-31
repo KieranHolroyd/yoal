@@ -6,7 +6,7 @@ import { core } from '#lib/server/core.js';
 import { mcpHandler } from '#lib/server/mcp.js';
 import { grantRevokedResponse } from '#lib/server/mcp-grant.js';
 import { MCP_TOOLSET_SUMMARY, parseToolsets } from '#lib/server/mcp/toolsets.js';
-import { principalFromYoalBearer } from '#lib/server/principal.js';
+import { principalFromMcpKey, principalFromYoalBearer } from '#lib/server/principal.js';
 import type { RequestHandler } from './$types';
 
 /**
@@ -71,6 +71,39 @@ async function handleWithYoalToken(request: Request): Promise<Response> {
 	});
 }
 
+/**
+ * An API key instead of OAuth (D540). A refused key gets no OAuth challenge: the client was
+ * told to use a key, and a sign-in window would not explain what is wrong with it.
+ */
+async function handleWithApiKey(request: Request, key: string): Promise<Response> {
+	const result = await principalFromMcpKey(request);
+	if ('refused' in result) {
+		const [status, message] =
+			result.refused === 'policy'
+				? [403, 'This organisation does not allow new MCP connections. An admin can change that in the token policy, under Settings → People & access → Single sign-on.']
+				: [401, 'This API key was not accepted. It may be mistyped, revoked, expired or not allowed from this address. Make a new one under Settings → API keys.'];
+		return Response.json(
+			{ jsonrpc: '2.0', error: { code: -32000, message }, id: null },
+			{ status: Number(status), headers: { 'WWW-Authenticate': 'Bearer error="invalid_token"' } },
+		);
+	}
+	const { principal } = result;
+	return mcpHandler.fetch(request, {
+		authInfo: {
+			token: key,
+			clientId: `api-key:${principal.keyId}`,
+			// The ceiling, not the role's set: a guest's permissions live in project bindings.
+			scopes: [...(principal.restriction?.permissions ?? principal.permissions)],
+			extra: { principal },
+		},
+	});
+}
+
+function authenticate(request: Request): Promise<Response> {
+	const token = /^Bearer\s+(\S+)\s*$/i.exec(request.headers.get('authorization') ?? '')?.[1];
+	return token?.startsWith('yoal_') ? handleWithApiKey(request, token) : handleWithYoalToken(request);
+}
+
 /** An install without HTTPS has no MCP (config.ts `mcpAvailable`): say why instead of a challenge. */
 function unavailable(): Response {
 	return Response.json(
@@ -94,7 +127,7 @@ function invalidToolsets(request: Request): Response | undefined {
 }
 
 const serve = (request: Request) =>
-	mcpAvailable ? (invalidToolsets(request) ?? handleWithYoalToken(request)) : unavailable();
+	mcpAvailable ? (invalidToolsets(request) ?? authenticate(request)) : unavailable();
 
 export const POST: RequestHandler = ({ request }) => serve(request);
 export const GET: RequestHandler = ({ request }) => serve(request);

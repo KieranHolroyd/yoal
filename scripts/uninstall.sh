@@ -68,6 +68,7 @@ yoal-storage.path
 yoal-storage.service
 yoal-studio.service
 yoal-mail.service
+yoal-mail-filter.service
 yoal-ai-gateway.service
 yoal-dataplane.service
 yoal-control-follow.service

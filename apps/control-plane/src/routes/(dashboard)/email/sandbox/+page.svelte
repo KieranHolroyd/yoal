@@ -71,7 +71,7 @@
 		askConfirm({
 			title: `Remove ${address}?`,
 			description:
-				'While the organisation is in the sandbox, sends to this address are refused again. Adding it back needs a new confirmation from its owner.',
+				'While the organisation is in the sandbox, sends to this address are refused again, and mail can no longer be forwarded to it. Adding it back needs a new confirmation from its owner.',
 			confirmLabel: 'Remove',
 			tone: 'danger',
 			action: '?/remove',
@@ -191,8 +191,8 @@
 			icon={MailCheckIcon}
 			count={data.addresses.length}
 			description={org.state === 'sandbox'
-				? 'Besides your own verified domains, these are the only addresses the sandbox lets you send to.'
-				: 'Not needed outside the sandbox; the list is kept in case the organisation returns to it.'}
+				? 'Besides your own verified domains, these are the only addresses the sandbox lets you send to. Received mail can be forwarded to them too.'
+				: 'The addresses received mail can be forwarded to. Sending outside the sandbox does not need them.'}
 			flush
 		>
 			{#if data.addresses.length === 0}

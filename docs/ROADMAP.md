@@ -180,8 +180,11 @@
 - [x] E1 control plane: migration 0050, `EmailService` (domains + DKIM + Cloudflare TXT/MX, platform records, outbox, send, credentials + `SMTP_*` attach env, suppression incl. platform list, sandbox/limits/auto-pause, message log, sweeps), agent routes, agent bridge, Caddy certificates for `smtp.`/`mx.`
 - [x] E1 surfaces: REST, MCP, CLI (`yoal email`), dashboard Email pages and Email → Mail server
 - [ ] E1 remaining: automated preflight (port 25, FCrDNS, blocklists), ClickHouse `email_events`, built-in alert kinds in Settings → Alerts, an admin list of org email states
-- [ ] E2: inbound routes (function `email()` handler synchronous in `DATA`, webhook, bucket), `send_email` binding, tenant webhooks, address identities
-- [ ] E3: custom MAIL FROM, ed25519, MTA-STS/TLS-RPT, DMARC reports, smarthost relay (SES BYODKIM), rspamd, templates, tracking, hosted unsubscribe
+- [x] E2 receiving: MX per domain, addresses and catch-alls that keep or forward mail, SPF/DKIM/DMARC checks, the inbox (migration 0178, D538)
+- [x] E2 spam filter: rspamd beside `yoal-mail`, on while a domain receives (migration 0179, D539)
+- [x] E2 MCP: receiving addresses and the inbox, a cursor for automations, API keys on `/mcp`, guides for Grok Bot and Muse (D540)
+- [ ] E2 remaining: function (`email()` handler synchronous in `DATA`), webhook and bucket actions, `send_email` binding, tenant webhooks, address identities
+- [ ] E3: custom MAIL FROM, ed25519, MTA-STS/TLS-RPT, DMARC reports, smarthost relay (SES BYODKIM), templates, tracking, hosted unsubscribe
 - [ ] E4: several mail nodes, weighted MX, spool handover
 
 ## Observability & dashboards (D101, [OPS.md §3.6](./OPS.md))

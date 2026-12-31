@@ -1,11 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import { dkimSign } from 'mailauth';
-import { parseAddress } from '@yoal/contracts';
+import { EMAIL_MESSAGE_ID_PREFIX, parseAddress } from '@yoal/contracts';
 import type { MailDomain } from './policy.ts';
 
 /**
  * Message preparation before spooling: read the header block, make sure the headers Yoal relies
  * on exist, and DKIM-sign with the From: domain's keys (EMAIL.md §3.2, D116).
  */
+
+export const newMessageId = (): string => `${EMAIL_MESSAGE_ID_PREFIX}${randomUUID().replace(/-/g, '')}`;
 
 export interface HeaderBlock {
 	/** Raw header lines (with folding preserved), without the blank separator line. */
@@ -36,6 +39,17 @@ export function splitHeaders(raw: Buffer): HeaderBlock {
 	return { head, body, values };
 }
 
+/** The header block as whole fields, each with its folded continuation lines (CRLF kept between them). */
+export function headerFields(head: string): string[] {
+	const fields: string[][] = [];
+	for (const line of head.split(/\r?\n/)) {
+		if (line.length === 0) continue;
+		if (/^[ \t]/.test(line) && fields.length > 0) fields.at(-1)!.push(line);
+		else fields.push([line]);
+	}
+	return fields.map((field) => field.join('\r\n'));
+}
+
 /** The address in a From: header (`"Name" <a@b.c>` or `a@b.c`). Exactly one mailbox is allowed. */
 export function headerFromAddress(value: string | undefined): string | null {
 	if (!value) return null;
@@ -59,14 +73,7 @@ function domainOf(address: string): string {
  */
 export function prepareHeaders(raw: Buffer, messageId: string, fromAddress: string, now: Date): Buffer {
 	const { head, body, values } = splitHeaders(raw);
-	// Group physical lines into logical headers (continuations start with whitespace).
-	const fields: string[][] = [];
-	for (const line of head.split(/\r?\n/)) {
-		if (line.length === 0) continue;
-		if (/^[ \t]/.test(line) && fields.length > 0) fields.at(-1)!.push(line);
-		else fields.push([line]);
-	}
-	const kept = fields.filter((field) => !/^x-yoal-/i.test(field[0]!)).map((field) => field.join('\r\n'));
+	const kept = headerFields(head).filter((field) => !/^x-yoal-/i.test(field));
 	const added: string[] = [];
 	if (!values.has('message-id')) added.push(`Message-ID: <${messageId}@${domainOf(fromAddress)}>`);
 	if (!values.has('date')) added.push(`Date: ${now.toUTCString().replace('GMT', '+0000')}`);

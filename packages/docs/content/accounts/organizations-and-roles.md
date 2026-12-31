@@ -85,6 +85,7 @@ Each role is a set of permissions written as `resource:action`, for example `dep
 | `email:send` | Send email. | Yes | No |
 | `email:update` | Change email configuration. | Yes | No |
 | `email:delete` | Delete email configuration. | No | No |
+| `email:inbox` | Read and delete received email, and forward it. AI agents get it only when someone ticks it for them. | No | No |
 | `email:credentials` | Reveal email sending credentials. | Yes | No |
 | `shareLink:create` | Create a share link. | Yes | No |
 | `shareLink:read` | See share links. | Yes | Yes |

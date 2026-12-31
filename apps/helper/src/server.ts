@@ -153,6 +153,10 @@ export interface HelperRuntime {
 	startMail?(): Promise<void>;
 	/** `systemctl stop yoal-mail.service`. */
 	stopMail?(): Promise<void>;
+	/** Write and start `yoal-mail-filter.service`, rspamd (docs/EMAIL.md §6.2). */
+	startMailFilter?(): Promise<void>;
+	/** Stop it and remove its unit. */
+	stopMailFilter?(): Promise<void>;
 	/** Write and `systemctl start yoal-ai-gateway.service` on ingress nodes (docs/AI.md §7.1). */
 	startAiGateway?(): Promise<void>;
 	/** `systemctl stop yoal-ai-gateway.service`. */
@@ -516,11 +520,17 @@ export function createHandler(
 				return json({ ok: true });
 			}
 
-			// --- email (docs/EMAIL.md §3.2): one fixed unit, and its certificate -----------------
-			if (path === '/v1/mail/start' || path === '/v1/mail/stop') {
+			// --- email (docs/EMAIL.md §3.2): fixed units, and their certificate -----------------
+			const mailVerbs: Record<string, (() => Promise<void>) | undefined> = {
+				'/v1/mail/start': runtime.startMail,
+				'/v1/mail/stop': runtime.stopMail,
+				'/v1/mail/filter/start': runtime.startMailFilter,
+				'/v1/mail/filter/stop': runtime.stopMailFilter,
+			};
+			if (Object.hasOwn(mailVerbs, path)) {
 				if (method !== 'POST') return methodNotAllowed('POST');
 				assertNoVerbInput({ search: url.search, body: await readText(request, maxBodyBytes) });
-				const verb = path === '/v1/mail/start' ? runtime.startMail : runtime.stopMail;
+				const verb = mailVerbs[path];
 				if (!verb) return json({ error: 'not_supported' }, 501);
 				await verb.call(runtime);
 				return json({ ok: true });

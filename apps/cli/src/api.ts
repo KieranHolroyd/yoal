@@ -147,10 +147,15 @@ import {
 	type EmailCredentialSecret,
 	type EmailCredentialView,
 	type EmailDomainCreateInput,
+	type EmailDomainUpdateInput,
 	type EmailDomainView,
+	type EmailInboundDetailView,
+	type EmailInboxView,
 	type EmailMessageEvent,
 	type EmailMessageView,
 	type EmailOrgView,
+	type EmailRouteInput,
+	type EmailRouteView,
 	type EmailSendInput,
 	type EmailSendResult,
 	type EmailSandboxAddressView,
@@ -2416,6 +2421,64 @@ export class ApiClient {
 		return { domain: emailDomainFrom(raw), raw };
 	}
 
+	async updateEmailDomain(name: string, input: EmailDomainUpdateInput): Promise<{ domain: EmailDomainView; raw: unknown }> {
+		const raw = await this.request('PATCH', `/api/v1/email/domains/${encodeURIComponent(name)}`, { body: input });
+		return { domain: emailDomainFrom(raw), raw };
+	}
+
+	/** Addresses that receive mail (EMAIL.md §6). */
+	async listEmailRoutes(domain?: string): Promise<{ routes: EmailRouteView[]; raw: unknown }> {
+		const raw = await this.request('GET', `/api/v1/email/routes${domain ? `?domain=${encodeURIComponent(domain)}` : ''}`);
+		return { routes: listFrom<EmailRouteView>(raw, 'routes'), raw };
+	}
+
+	async createEmailRoute(input: EmailRouteInput & { address: string }): Promise<{ route: EmailRouteView; warning: string | null; raw: unknown }> {
+		return emailRouteFrom(await this.request('POST', '/api/v1/email/routes', { body: input }));
+	}
+
+	async updateEmailRoute(id: string, input: EmailRouteInput): Promise<{ route: EmailRouteView; warning: string | null; raw: unknown }> {
+		return emailRouteFrom(await this.request('PATCH', `/api/v1/email/routes/${encodeURIComponent(id)}`, { body: input }));
+	}
+
+	async deleteEmailRoute(id: string): Promise<unknown> {
+		return this.request('DELETE', `/api/v1/email/routes/${encodeURIComponent(id)}`);
+	}
+
+	/** Received mail (EMAIL.md §6.4), newest first. */
+	async listEmailInbox(
+		options: { domain?: string; recipient?: string; search?: string; unread?: boolean; limit?: number; before?: string } = {},
+	): Promise<{ inbox: EmailInboxView; raw: unknown }> {
+		const params = new URLSearchParams();
+		for (const key of ['domain', 'recipient', 'search', 'before'] as const) if (options[key]) params.set(key, options[key]);
+		if (options.unread) params.set('unread', 'true');
+		if (options.limit !== undefined) params.set('limit', String(options.limit));
+		const raw = await this.request('GET', `/api/v1/email/inbox${params.size > 0 ? `?${params}` : ''}`);
+		const inbox = viewFrom<EmailInboxView>(raw, 'inbox', 'messages');
+		if (!inbox) throw new CliError('The platform returned an unexpected inbox response.', { code: 'protocol', details: raw });
+		return { inbox, raw };
+	}
+
+	async getEmailInbound(id: string): Promise<{ message: EmailInboundDetailView; raw: unknown }> {
+		const raw = await this.request('GET', `/api/v1/email/inbox/${encodeURIComponent(id)}`);
+		const message = viewFrom<EmailInboundDetailView>(raw, 'message', 'recipient');
+		if (!message) throw new CliError('The platform returned an unexpected message response.', { code: 'protocol', details: raw });
+		return { message, raw };
+	}
+
+	/** The message as it arrived (`.eml`). */
+	async getEmailInboundRaw(id: string): Promise<Uint8Array> {
+		const response = await this.raw('GET', `/api/v1/email/inbox/${encodeURIComponent(id)}/raw`);
+		return new Uint8Array(await response.arrayBuffer());
+	}
+
+	async markEmailInbound(id: string, read: boolean): Promise<unknown> {
+		return this.request('PATCH', `/api/v1/email/inbox/${encodeURIComponent(id)}`, { body: { read } });
+	}
+
+	async deleteEmailInbound(id: string): Promise<unknown> {
+		return this.request('DELETE', `/api/v1/email/inbox/${encodeURIComponent(id)}`);
+	}
+
 	async deleteEmailDomain(name: string): Promise<unknown> {
 		return this.request('DELETE', `/api/v1/email/domains/${encodeURIComponent(name)}`);
 	}
@@ -3956,6 +4019,12 @@ function environmentFrom(raw: unknown): EnvironmentView {
 			details: raw,
 		});
 	return view as unknown as EnvironmentView;
+}
+
+function emailRouteFrom(raw: unknown): { route: EmailRouteView; warning: string | null; raw: unknown } {
+	const route = viewFrom<EmailRouteView>(raw, 'route', 'forwardTo');
+	if (!route) throw new CliError('The platform returned an unexpected address response.', { code: 'protocol', details: raw });
+	return { route, warning: stringValue(asRecord(raw)?.warning) ?? null, raw };
 }
 
 function emailDomainFrom(raw: unknown): EmailDomainView {

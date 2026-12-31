@@ -31,11 +31,13 @@ function state(patch: Partial<MailState> = {}, org: Partial<MailState['orgs'][nu
 		generation: 1,
 		hostnames: HOSTS,
 		paused: false,
+		spamFilter: false,
 		domains: [
 			{ id: 'ed_1', orgId: 'org_a', name: 'example.com', sending: true, receiving: false, dkim: [{ selector: 'skf202611', algorithm: 'rsa-sha256', privateKey: PRIVATE_PEM }] },
 		],
 		credentials: [{ id: 'ec_1', orgId: 'org_a', projectId: 'prj_1', username: 'skf_test', hash: hash('s3cret-password'), allowedFromDomains: [] }],
-		orgs: [{ orgId: 'org_a', state: 'active', perSecond: 100, perDay: 1000, sentToday: 0, verifiedAddresses: [], suppressed: [], ...org }],
+		orgs: [{ orgId: 'org_a', state: 'active', perSecond: 100, perDay: 1000, sentToday: 0, verifiedAddresses: [], suppressed: [], inboxFull: false, ...org }],
+		routes: [],
 		platformSuppressed: [],
 		...patch,
 	};

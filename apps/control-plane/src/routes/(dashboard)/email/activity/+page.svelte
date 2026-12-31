@@ -86,7 +86,12 @@
 			class: 'pr-4 text-xs text-muted-foreground'
 		}
 	];
-	const SOURCE: Record<string, string> = { api: 'API', smtp: 'SMTP', binding: 'Function' };
+	const SOURCE: Record<string, string> = {
+		api: 'API',
+		smtp: 'SMTP',
+		binding: 'Function',
+		forward: 'Forwarded'
+	};
 </script>
 
 <svelte:head>

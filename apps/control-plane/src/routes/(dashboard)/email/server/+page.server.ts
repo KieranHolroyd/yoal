@@ -11,7 +11,7 @@ import type { Actions, PageServerLoad } from './$types';
 
 /**
  * Email → Mail server (docs/EMAIL.md §3.3, §10), platform admin only: the mail node, the mail
- * domain, the global pause, reverse DNS (checked live), the platform DNS records, the host names,
+ * domain, the global pause, the spam filter, reverse DNS (checked live), the platform DNS records, the host names,
  * this organisation's sandbox state and limits, and how the platform's own mail goes out.
  */
 export const load: PageServerLoad = ({ locals }) => {

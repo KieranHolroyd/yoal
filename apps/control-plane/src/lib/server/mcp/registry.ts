@@ -110,6 +110,11 @@ export const TOOL_PERMISSIONS: Record<string, Permission> = {
 	remove_email_suppression: 'email:update',
 	add_email_address: 'email:update',
 	remove_email_address: 'email:update',
+	set_email_receiving: 'email:update',
+	create_email_route: 'email:update',
+	update_email_route: 'email:update',
+	delete_email_route: 'email:update',
+	mark_received_emails: 'email:inbox',
 	// Queue and function tools (D124); peek is a read but needs broker:update (bodies are data).
 	create_queue: 'broker:update',
 	send_queue_message: 'broker:update',
@@ -325,6 +330,9 @@ export function confirmationMac(payload: string): string {
 	return createHmac('sha256', authSecret).update(`yoal-mcp-confirm:${payload}`).digest('base64url');
 }
 
+/** The client a confirmation belongs to: an OAuth client, or the API key it connected with. */
+const confirmationClient = (principal: Principal) => principal.clientId ?? principal.keyId ?? '';
+
 /**
  * Server-minted `requestState` for a confirmation prompt (MCP multi-round-trip). It binds the
  * answer to this user, client, tool and target, so a client can't skip the prompt by pre-filling
@@ -332,7 +340,7 @@ export function confirmationMac(payload: string): string {
  */
 export function mintConfirmation(principal: Principal, tool: string, target: string): string {
 	const payload = Buffer.from(
-		JSON.stringify({ t: tool, r: target, u: principal.userId, c: principal.clientId ?? '', e: Date.now() + CONFIRM_TTL_MS }),
+		JSON.stringify({ t: tool, r: target, u: principal.userId, c: confirmationClient(principal), e: Date.now() + CONFIRM_TTL_MS }),
 	).toString('base64url');
 	return `${payload}.${confirmationMac(payload)}`;
 }
@@ -350,7 +358,7 @@ export function verifyConfirmation(state: unknown, principal: Principal, tool: s
 			claims.t === tool &&
 			claims.r === target &&
 			claims.u === principal.userId &&
-			claims.c === (principal.clientId ?? '') &&
+			claims.c === confirmationClient(principal) &&
 			typeof claims.e === 'number' &&
 			claims.e > Date.now()
 		);

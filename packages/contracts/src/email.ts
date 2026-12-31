@@ -17,6 +17,8 @@ export const EMAIL_CREDENTIAL_ID_PREFIX = 'ec_';
 export const EMAIL_ADDRESS_ID_PREFIX = 'ea_';
 export const EMAIL_WEBHOOK_ID_PREFIX = 'ew_';
 export const EMAIL_ROUTE_ID_PREFIX = 'er_';
+/** Received messages (EMAIL.md §6.4). */
+export const EMAIL_INBOUND_ID_PREFIX = 'ei_';
 export const EMAIL_ACCESS_REQUEST_ID_PREFIX = 'ear_';
 
 /** SMTP usernames are `skf_<credential id hex>`; the prefix makes them easy to spot in logs. */
@@ -51,6 +53,17 @@ export const EMAIL_SANDBOX_ADDRESS_LIMITS = {
 	maxSends: 5,
 	maxAddresses: 50,
 	maxPending: 10,
+} as const;
+
+/**
+ * Receiving (EMAIL.md §6, D538). An org's inbox holds at most `inboxBytes`; past it, addresses that
+ * keep mail answer "mailbox full" (a temporary refusal) so senders retry instead of losing mail.
+ */
+export const EMAIL_INBOUND_LIMITS = {
+	routesPerDomain: 200,
+	forwardsPerRoute: 5,
+	inboxBytes: 1024 * 1024 * 1024,
+	retentionDays: 30,
 } as const;
 
 /** Auto-pause thresholds (EMAIL.md §7.2, D119). Rates are fractions, not percentages. */
@@ -684,6 +697,8 @@ export type MailHostnames = z.infer<typeof mailHostnamesSchema>;
 export const mailDesiredSchema = z.object({
 	generation: z.number().int().nonnegative(),
 	hostnames: mailHostnamesSchema,
+	/** Run the spam filter (rspamd) beside `yoal-mail`: on, and some domain receives (D539). */
+	spamFilter: z.boolean().default(false),
 });
 export type MailDesired = z.infer<typeof mailDesiredSchema>;
 
@@ -692,6 +707,7 @@ export const mailStateDomainSchema = z.object({
 	orgId: z.string(),
 	name: z.string(),
 	sending: z.boolean(),
+	/** Accept mail for this domain's routes on port 25 (EMAIL.md §6). */
 	receiving: z.boolean(),
 	dkim: z.array(
 		z.object({
@@ -702,6 +718,19 @@ export const mailStateDomainSchema = z.object({
 		}),
 	),
 });
+
+/** One receiving address as the mail node sees it: only confirmed forward targets are pushed. */
+export const mailStateRouteSchema = z.object({
+	id: z.string(),
+	orgId: z.string(),
+	domain: z.string(),
+	/** Lowercased local part, or `*` for the catch-all. */
+	localPart: z.string(),
+	enabled: z.boolean(),
+	keep: z.boolean(),
+	forwardTo: z.array(z.string()).default([]),
+});
+export type MailStateRoute = z.infer<typeof mailStateRouteSchema>;
 
 export const mailStateCredentialSchema = z.object({
 	id: z.string(),
@@ -723,6 +752,8 @@ export const mailStateOrgSchema = z.object({
 	verifiedAddresses: z.array(z.string()).default([]),
 	/** Lowercased suppressed addresses for this org (EMAIL.md §7.1). */
 	suppressed: z.array(z.string()).default([]),
+	/** The org's inbox is at its size limit: addresses that keep mail defer it (EMAIL.md §6.4). */
+	inboxFull: z.boolean().default(false),
 });
 
 export const mailStateSchema = z.object({
@@ -730,7 +761,10 @@ export const mailStateSchema = z.object({
 	hostnames: mailHostnamesSchema,
 	/** Delivery globally paused by a platform admin: spool, but do not attempt. */
 	paused: z.boolean().default(false),
+	/** Score received mail with the spam filter before taking it (EMAIL.md §6.2). */
+	spamFilter: z.boolean().default(false),
 	domains: z.array(mailStateDomainSchema).default([]),
+	routes: z.array(mailStateRouteSchema).default([]),
 	credentials: z.array(mailStateCredentialSchema).default([]),
 	orgs: z.array(mailStateOrgSchema).default([]),
 	/** Platform suppression list (cross-org hard bounces), lowercased. */
@@ -847,10 +881,202 @@ export const mailHealthSchema = z.object({
 	deferred: z.number().int().nonnegative(),
 	oldestQueuedAt: z.string().nullable(),
 	pendingEvents: z.number().int().nonnegative(),
+	/** Received messages the control plane has not taken yet. */
+	pendingInbound: z.number().int().nonnegative().default(0),
 	listeners: z.array(z.object({ name: z.string(), port: z.number().int(), ok: z.boolean() })),
 	tls: z.boolean(),
+	/** `down`: mail is taken without a spam score until the filter answers again. */
+	spamFilter: z.enum(['off', 'ok', 'down']).default('off'),
 });
 export type MailHealth = z.infer<typeof mailHealthSchema>;
+
+// --- receiving (EMAIL.md §6, D538) -----------------------------------------------------------
+
+/** The spam filter's limits (rspamd's defaults, set in `apps/helper/src/mail-filter.ts`): from `mark` a message is kept as suspicious, from `refuse` it is refused. */
+export const EMAIL_SPAM_SCORES = { mark: 6, refuse: 15 } as const;
+/** How much of a spam verdict is kept with the message. */
+export const EMAIL_SPAM_REASONS = 6;
+export const EMAIL_SPAM_REASON_LENGTH = 200;
+
+/** The catch-all's local part. */
+export const EMAIL_CATCH_ALL = '*';
+
+export const emailRouteLocalPartSchema = z
+	.string()
+	.trim()
+	.toLowerCase()
+	.min(1, 'Give the part before the @, or * for every other address.')
+	.max(64)
+	.refine(
+		(value) => value === EMAIL_CATCH_ALL || (parseAddress(`${value}@example.com`) !== null && !value.includes('*')),
+		'Use letters, digits and . _ - +, or * for every other address.',
+	);
+
+const routeForwardSchema = z
+	.array(emailAddressSchema.transform(normalizeAddress))
+	.max(EMAIL_INBOUND_LIMITS.forwardsPerRoute, `Forward to at most ${EMAIL_INBOUND_LIMITS.forwardsPerRoute} addresses.`)
+	.transform((value) => [...new Set(value)]);
+
+export const emailRouteCreateSchema = z
+	.object({
+		/** A full address (`sales@example.com`, `*@example.com`) on one of the org's domains. */
+		address: z.string().trim().toLowerCase().min(3).max(320),
+		/** Keep messages in the inbox so people can read them. */
+		keep: z.boolean().default(true),
+		forwardTo: routeForwardSchema.default([]),
+		enabled: z.boolean().default(true),
+		description: z.string().trim().max(200).default(''),
+	})
+	.strict();
+export type EmailRouteCreate = z.input<typeof emailRouteCreateSchema>;
+
+export const emailRouteUpdateSchema = z
+	.object({
+		keep: z.boolean().optional(),
+		forwardTo: routeForwardSchema.optional(),
+		enabled: z.boolean().optional(),
+		description: z.string().trim().max(200).optional(),
+	})
+	.strict();
+export type EmailRouteUpdate = z.input<typeof emailRouteUpdateSchema>;
+
+/** `pending` waits for its owner to open the confirmation link; `suppressed` bounced or complained. */
+export type EmailForwardTargetStatus = 'verified' | 'pending' | 'suppressed';
+
+export interface EmailRouteView {
+	id: string;
+	/** `sales@example.com`, or `*@example.com` for the catch-all. */
+	address: string;
+	domain: string;
+	catchAll: boolean;
+	enabled: boolean;
+	keep: boolean;
+	forwardTo: Array<{ address: string; status: EmailForwardTargetStatus }>;
+	description: string;
+	/** The domain accepts mail now: verified, with receiving on. */
+	receiving: boolean;
+	lastReceivedAt: string | null;
+	createdAt: string;
+	updatedAt: string;
+}
+
+/**
+ * The route a recipient address matches: the exact address, then the address without its
+ * `+tag`, then the catch-all. A disabled route still matches, so it can switch one address off
+ * under a catch-all.
+ */
+export function matchEmailRoute<T extends { localPart: string }>(routes: readonly T[], localPart: string): T | null {
+	const local = localPart.toLowerCase();
+	const find = (value: string) => routes.find((route) => route.localPart === value);
+	const plus = local.indexOf('+');
+	return find(local) ?? (plus > 0 ? find(local.slice(0, plus)) : undefined) ?? find(EMAIL_CATCH_ALL) ?? null;
+}
+
+const authResults = ['pass', 'fail', 'softfail', 'neutral', 'none', 'policy', 'temperror', 'permerror'] as const;
+export type EmailAuthResult = (typeof authResults)[number];
+const authResultSchema = z.enum(authResults).catch('none');
+
+/** One received message as `yoal-mail` hands it over: one entry per receiving address. */
+export const mailInboundSchema = z.object({
+	id: z.string().regex(/^ei_[a-z0-9]{8,64}$/),
+	orgId: z.string(),
+	domain: z.string(),
+	routeId: z.string(),
+	/** The address it was sent to (envelope), which a catch-all or `+tag` makes differ from the route's. */
+	recipient: z.string().max(400),
+	envelopeFrom: z.string().max(400).default(''),
+	from: z.string().max(400).default(''),
+	fromName: z.string().max(400).default(''),
+	subject: z.string().max(998).default(''),
+	snippet: z.string().max(400).default(''),
+	attachments: z.number().int().nonnegative().default(0),
+	sizeBytes: z.number().int().nonnegative(),
+	receivedAt: z.string(),
+	spf: authResultSchema,
+	dkim: authResultSchema,
+	dmarc: authResultSchema,
+	/** Marked by the spam filter, or failed DMARC under a `quarantine` policy: always kept, never forwarded. */
+	spam: z.boolean().default(false),
+	/** The spam filter's score; null when it did not check the message. */
+	spamScore: z.number().finite().nullable().default(null),
+	/** Why it is marked, most telling first. Empty unless `spam`. */
+	spamReasons: z.array(z.string().max(EMAIL_SPAM_REASON_LENGTH)).max(EMAIL_SPAM_REASONS).default([]),
+	/** Whether a body comes with it: the route keeps mail, or it was held as spam. */
+	keep: z.boolean(),
+	forwardedTo: z.array(z.string()).default([]),
+});
+export type MailInbound = z.infer<typeof mailInboundSchema>;
+
+/** Agent → control plane: one received message, with its body (base64) when it is kept. */
+export const mailInboundDeliverSchema = z.object({
+	message: mailInboundSchema,
+	raw: z.string().max(Math.ceil((EMAIL_MAX_INBOUND_BYTES + 256 * 1024) / 3) * 4).nullable(),
+});
+export type MailInboundDeliver = z.infer<typeof mailInboundDeliverSchema>;
+
+export interface EmailInboundView {
+	id: string;
+	recipient: string;
+	from: string;
+	fromName: string;
+	subject: string;
+	snippet: string;
+	sizeBytes: number;
+	attachments: number;
+	spf: EmailAuthResult;
+	dkim: EmailAuthResult;
+	dmarc: EmailAuthResult;
+	spam: boolean;
+	/** The spam filter's score, null when it did not check the message (`EMAIL_SPAM_SCORES`). */
+	spamScore: number | null;
+	/** Why it is marked as suspicious. */
+	spamReasons: string[];
+	read: boolean;
+	/** False for forward-only mail: Yoal kept the log line, not the message. */
+	stored: boolean;
+	forwardedTo: string[];
+	receivedAt: string;
+	/** When Yoal deletes it. */
+	expiresAt: string;
+}
+
+export interface EmailInboundAttachmentView {
+	index: number;
+	filename: string;
+	contentType: string;
+	sizeBytes: number;
+}
+
+export interface EmailInboundDetailView extends EmailInboundView {
+	envelopeFrom: string;
+	/** Its `Message-ID`, which a reply names in `In-Reply-To` so mail apps keep the thread together. */
+	messageId: string | null;
+	to: string[];
+	cc: string[];
+	replyTo: string[];
+	date: string | null;
+	text: string | null;
+	/** The sender's HTML, unsanitised: only ever render it in a sandboxed frame. */
+	html: string | null;
+	attachmentList: EmailInboundAttachmentView[];
+}
+
+export interface EmailInboxView {
+	messages: EmailInboundView[];
+	/** Pass as `before` for the next page; null on the last, and when the list was asked for with `after`. */
+	nextBefore: string | null;
+	/**
+	 * Pass as `after` to get only what is stored from here on, oldest first: how an automation picks
+	 * up new mail without relying on read marks. With `after`, repeat until `messages` is empty.
+	 */
+	nextAfter: string;
+	unread: number;
+	usedBytes: number;
+	limitBytes: number;
+	retentionDays: number;
+}
+
+export const emailInboundUpdateSchema = z.object({ read: z.boolean() }).strict();
 
 // --- domain views (surfaces) ------------------------------------------------------------------
 
@@ -860,7 +1086,7 @@ export type EmailDomainStatus = (typeof emailDomainStatuses)[number];
 export const emailDomainCreateSchema = z.object({
 	name: emailDomainNameSchema,
 	sending: z.boolean().default(true),
-	/** Receiving lands in phase E2; accepted now so clients don't change shape later. */
+	/** Receiving needs a verified domain, so it is turned on by an update after creation. */
 	receiving: z.boolean().default(false),
 	/** Create records through Cloudflare when the zone is reachable (default true). */
 	autoDns: z.boolean().default(true),
@@ -869,7 +1095,9 @@ export type EmailDomainCreate = z.input<typeof emailDomainCreateSchema>;
 
 export const emailDomainUpdateSchema = z.object({
 	sending: z.boolean().optional(),
+	/** Accept mail for the domain's addresses (EMAIL.md §6.1). */
 	receiving: z.boolean().optional(),
+	/** Confirm taking over a domain whose MX records point at another mail provider. */
 	replaceMx: z.boolean().optional(),
 });
 
@@ -934,7 +1162,8 @@ export interface EmailMessageView {
 	from: string;
 	subject: string;
 	projectId: string | null;
-	source: 'api' | 'smtp' | 'binding';
+	/** `forward`: received mail passed on to a forwarding address (EMAIL.md §6.3). */
+	source: 'api' | 'smtp' | 'binding' | 'forward';
 	tags: Record<string, string>;
 	status: EmailEventKind;
 	recipients: EmailMessageRecipientView[];

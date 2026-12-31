@@ -1,5 +1,6 @@
 import { resolve } from '$app/paths';
 import ActivityIcon from '@lucide/svelte/icons/activity';
+import AtSignIcon from '@lucide/svelte/icons/at-sign';
 import BanIcon from '@lucide/svelte/icons/ban';
 import FlaskConicalIcon from '@lucide/svelte/icons/flask-conical';
 import GlobeIcon from '@lucide/svelte/icons/globe';
@@ -7,6 +8,7 @@ import InboxIcon from '@lucide/svelte/icons/inbox';
 import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
 import MailIcon from '@lucide/svelte/icons/mail';
+import MailOpenIcon from '@lucide/svelte/icons/mail-open';
 import SendIcon from '@lucide/svelte/icons/send';
 import ServerIcon from '@lucide/svelte/icons/server';
 import type { Subnav, RouteUrl } from '#lib/nav/subnav.js';
@@ -16,6 +18,8 @@ export const EMAIL_SUBNAV_KEY = 'email';
 const SECTIONS = [
 	'overview',
 	'domains',
+	'addresses',
+	'inbox',
 	'activity',
 	'send',
 	'sandbox',
@@ -63,6 +67,18 @@ export function emailSubnav(
 						label: 'Domains',
 						icon: GlobeIcon,
 						href: resolve('/(dashboard)/email/domains')
+					},
+					{
+						id: 'addresses',
+						label: 'Addresses',
+						icon: AtSignIcon,
+						href: resolve('/(dashboard)/email/addresses')
+					},
+					{
+						id: 'inbox',
+						label: 'Inbox',
+						icon: MailOpenIcon,
+						href: resolve('/(dashboard)/email/inbox')
 					},
 					{
 						id: 'activity',

@@ -117,6 +117,7 @@ Other lists still take their own parameters:
 
 - Email messages take `limit` (up to 200) and `before`, an ISO timestamp.
 - Email suppressions take `limit` (up to 1,000).
+- Received email takes `limit` (up to 200) and `before`, the `nextBefore` of the page before. To pick up only new mail, pass the last `nextAfter` as `after`; messages then come oldest first.
 - Object listings take `prefix`, `delimiter=/` for folders, and a `token` from the previous page's `nextToken`.
 - Operation items take `after` and `limit`.
 - Event deliveries take `limit` (up to 200).
@@ -394,10 +395,10 @@ Each table has one row per path. Where a path takes several methods, they share 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/email` | Your org's sending state and quotas. Platform admins also see mail node settings. |
-| PATCH | `/email/settings` | Pick the mail node and pause or resume sending. Platform admin, session only. |
+| PATCH | `/email/settings` | Pick the mail node, pause or resume sending, and turn the spam filter on or off. Platform admin, session only. |
 | PATCH | `/email/orgs/{orgId}` | Set an org's sending state and limits. Platform admin, session only. |
 | GET, POST | `/email/domains` | List sending domains, or add one. Yoal creates DNS records where it can. |
-| GET, PATCH, DELETE | `/email/domains/{name}` | Read, turn sending on or off, or remove a domain. |
+| GET, PATCH, DELETE | `/email/domains/{name}` | Read, turn sending or receiving on or off, or remove a domain. |
 | POST | `/email/domains/{name}/check` | Look up the domain's DNS records now. |
 | POST | `/email/send` | Send one message. Returns `202` with the message id. |
 | POST | `/email/send-batch` | Send up to 100 messages in one call. |
@@ -407,6 +408,12 @@ Each table has one row per path. Where a path takes several methods, they share 
 | DELETE | `/email/suppressions/{address}` | Remove an address from the suppression list. |
 | GET, POST | `/email/addresses` | List sandbox recipients, or add one: Yoal emails it a confirmation link. `201` for a new link, `200` if it is already verified. |
 | DELETE | `/email/addresses/{address}` | Remove a sandbox recipient. |
+| GET, POST | `/email/routes` | List the addresses that receive mail, or add one with `address`, `keep` and `forwardTo`. |
+| GET, PATCH, DELETE | `/email/routes/{id}` | Read, change or remove a receiving address. |
+| GET | `/email/inbox` | Received mail, filtered by `domain`, `recipient`, `search` and `unread`, or only what is new with `after`. |
+| GET, PATCH, DELETE | `/email/inbox/{id}` | Read a message, mark it read or unread, or delete it. |
+| GET | `/email/inbox/{id}/raw` | Download the original message. |
+| GET | `/email/inbox/{id}/attachments/{index}` | Download one attachment. |
 | GET, POST | `/email/access-request` | Your org's latest production access request (`null` if none), or send one with `useCase`, `expectedDailyVolume` and optional `website`. Owners and admins. |
 | GET | `/email/access-requests` | Every org's requests, pending first, filtered by `status` and `limit`. Platform admin. |
 | POST | `/email/access-requests/{id}` | Approve (`decision`, optional `perDay`, `perSecond`, `note`) or deny (`note` required) a request. Platform admin, session only. |

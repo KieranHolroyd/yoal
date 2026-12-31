@@ -7,6 +7,7 @@ import {
 	certificateUploadSchema,
 	heartbeatSchema,
 	mailEventsBatchSchema,
+	mailInboundDeliverSchema,
 	mailOutboxAckSchema,
 	nodeJoinSchema,
 	CONTAINER_CONSOLE_TOKEN_HEADER,
@@ -231,6 +232,14 @@ const handler: RequestHandler = async (event) => {
 			const input = await readJson(request, mailOutboxAckSchema);
 			const node = core.nodes.authenticate(token);
 			return { acked: core.email.ackOutbox(node.id, input.messageIds) };
+		}
+
+		// One received message (docs/EMAIL.md §6.3), with its body when the address keeps mail.
+		if (action === 'email/inbound') {
+			if (method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+			const node = core.nodes.authenticate(token);
+			const input = await readJson(request, mailInboundDeliverSchema);
+			return core.email.inbound.receive(node.id, input);
 		}
 
 		if (action === 'email/events') {

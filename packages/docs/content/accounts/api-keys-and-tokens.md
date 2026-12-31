@@ -9,7 +9,7 @@ Yoal issues four kinds of credential: personal **API keys** for scripts and CI, 
 
 | Credential | Who it acts as | How you get it | Used for |
 | --- | --- | --- | --- |
-| API key (`yoal_…`) | You, limited to the scopes you choose | **Settings → API keys** | CI, scripts, the REST API |
+| API key (`yoal_…`) | You, limited to the scopes you choose | **Settings → API keys** | CI, scripts, the REST API, and [AI agents that can't sign in](/clients/mcp#connecting-with-an-api-key) |
 | CLI login key | You, with your whole role | `yoal login` | Your own terminal |
 | OAuth access token | You, limited to the scopes you approve | An MCP client's consent screen | MCP clients and agents |
 | Service credentials | The database, bucket or mailbox | Attach it to a project, or run `yoal db credentials` and similar | Your app's own connections |

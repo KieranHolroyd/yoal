@@ -16,7 +16,7 @@ import {
 
 /**
  * The platform half of Email (docs/EMAIL.md §3.3): the mail node, the mail domain, the global
- * pause, the platform DNS and an organisation's limits. Email → Mail server shows all of it, and the
+ * pause, the spam filter, the platform DNS and an organisation's limits. Email → Mail server shows all of it, and the
  * overview's setup checklist embeds the node picker, so both pages share these loaders and actions.
  * `core.email` re-checks that the caller is a platform admin on every change.
  */
@@ -72,6 +72,13 @@ export function loadMailServer(principal: Principal) {
 		nodes,
 		mailNode: nodes.find((node) => node.id === settings.nodeId) ?? null,
 		platformRecords: core.email.platformRecords(),
+		spamFilter: {
+			/** On, and a domain receives mail: otherwise there is nothing to run it for. */
+			wanted: settings.nodeId
+				? (core.email.desiredForNode(settings.nodeId)?.spamFilter ?? false)
+				: false,
+			day: core.email.inbound.filterDay()
+		},
 		emailOrg
 	};
 }
@@ -128,6 +135,21 @@ const pause: Action = async ({ request, locals }) => {
 	};
 };
 
+const spamFilter: Action = async ({ request, locals }) => {
+	const principal = requirePlatformAdmin(locals);
+	const on = formBoolean(await request.formData(), 'spamFilter');
+	try {
+		await core.email.configure(principal, { spamFilter: on });
+	} catch (caught) {
+		return fail(failStatus(caught), toFormFailure(caught));
+	}
+	return {
+		success: on
+			? 'Spam filter on. The mail node runs it while a domain receives mail.'
+			: 'Spam filter off. Only the sender checks (SPF, DKIM, DMARC) are left.'
+	};
+};
+
 const org: Action = async ({ request, locals }) => {
 	const principal = requirePlatformAdmin(locals);
 	const data = await request.formData();
@@ -155,4 +177,4 @@ const org: Action = async ({ request, locals }) => {
 };
 
 /** The mail server's form actions. The overview spreads in `node` for its first setup step. */
-export const mailServerActions = { node, mailDomain, pause, org };
+export const mailServerActions = { node, mailDomain, pause, spamFilter, org };

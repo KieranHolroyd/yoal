@@ -109,7 +109,8 @@ export const statements = {
 	// admin certificate (`credentials`, K10).
 	kubernetes: ['create', 'read', 'update', 'delete', 'view', 'edit', 'admin', 'credentials'],
 	// Email (docs/EMAIL.md): domains, sending, suppressions, routes, credentials.
-	email: ['read', 'send', 'update', 'delete', 'credentials'],
+	// `inbox` reads and deletes received mail, which can hold sign-in codes and reset links (D538).
+	email: ['read', 'send', 'update', 'delete', 'credentials', 'inbox'],
 	shareLink: ['create', 'read', 'revoke'],
 	// Logs Explorer (docs/LOGS.md §10.5): `read` covers records in readable scopes; `query` adds pipe
 	// stages and Why? (a cost control for API keys); `configure` changes retention, quotas, the
@@ -253,6 +254,9 @@ const RISK_OVERRIDE: Partial<Record<Permission, Risk>> = {
 	'database:expose': 'secret',
 	// Opening an AI model server to public direct access (AI26): step-up, session-only, never MCP.
 	'aiServer:expose': 'secret',
+	// Reads, marks and deletes received mail. Everyday work, so no step-up; the permission is the gate
+	// (D538). Not `read`: mail holds sign-in codes, so "Read only" must never hand it to an agent (D540).
+	'email:inbox': 'write',
 	// Deleting a saved log query loses nothing but a bookmark (docs/LOGS.md §7.2).
 	'logQuery:delete': 'write',
 	// Pipe stages and Why? read logs; the separate permission only lets a key be narrowed (§10.5).

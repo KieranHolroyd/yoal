@@ -251,6 +251,9 @@ export const SECTIONS: Section[] = [
 			'codex',
 			'cursor',
 			'grok',
+			'grok bot',
+			'muse',
+			'automation',
 			'copilot',
 			'gemini',
 			'agents'

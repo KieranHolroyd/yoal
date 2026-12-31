@@ -3186,6 +3186,8 @@ export const emailMessages = sqliteTable(
 		tagsJson: text('tags_json').notNull().default('{}'),
 		status: text('status').notNull().default('accepted'),
 		idempotencyKey: text('idempotency_key'),
+		/** Received mail passed on by a route (0178, D538): outside quotas and reputation. */
+		forwarded: integer('forwarded', { mode: 'boolean' }).notNull().default(false),
 		createdAt: integer('created_at').notNull().$defaultFn(now),
 		updatedAt: integer('updated_at').notNull().$defaultFn(now),
 	},
@@ -3204,6 +3206,7 @@ export const emailRecipients = sqliteTable(
 		lastResponse: text('last_response'),
 		hardBounced: integer('hard_bounced', { mode: 'boolean' }).notNull().default(false),
 		complained: integer('complained', { mode: 'boolean' }).notNull().default(false),
+		forwarded: integer('forwarded', { mode: 'boolean' }).notNull().default(false),
 		createdAt: integer('created_at').notNull().$defaultFn(now),
 		updatedAt: integer('updated_at').notNull().$defaultFn(now),
 	},
@@ -3227,6 +3230,63 @@ export const emailSuppressions = sqliteTable(
 		expiresAt: integer('expires_at'),
 	},
 	(t) => [primaryKey({ columns: [t.orgId, t.address] })],
+);
+
+/** Receiving addresses (0178, D538): `localPart` is `*` for the domain's catch-all. */
+export const emailRoutes = sqliteTable(
+	'email_routes',
+	{
+		id: text('id').primaryKey(),
+		orgId: text('org_id').notNull(),
+		domainId: text('domain_id').notNull(),
+		localPart: text('local_part').notNull(),
+		keep: integer('keep', { mode: 'boolean' }).notNull().default(true),
+		/** string[] of forward targets; only confirmed ones (`email_addresses`) receive mail. */
+		forwardJson: text('forward_json').notNull().default('[]'),
+		enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+		description: text('description').notNull().default(''),
+		lastReceivedAt: integer('last_received_at'),
+		createdBy: text('created_by').notNull(),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+		updatedAt: integer('updated_at').notNull().$defaultFn(now),
+	},
+	(t) => [uniqueIndex('email_routes_domain_local_idx').on(t.domainId, t.localPart), index('email_routes_org_idx').on(t.orgId)],
+);
+
+/** Received messages (0178, D538); the sealed message is `objectKey` in the platform object store. */
+export const emailInbound = sqliteTable(
+	'email_inbound',
+	{
+		id: text('id').primaryKey(),
+		orgId: text('org_id').notNull(),
+		domainId: text('domain_id').notNull(),
+		routeId: text('route_id').notNull(),
+		recipient: text('recipient').notNull(),
+		envelopeFrom: text('envelope_from').notNull().default(''),
+		fromAddress: text('from_address').notNull().default(''),
+		fromName: text('from_name').notNull().default(''),
+		subject: text('subject').notNull().default(''),
+		snippet: text('snippet').notNull().default(''),
+		sizeBytes: integer('size_bytes').notNull(),
+		attachments: integer('attachments').notNull().default(0),
+		spf: text('spf').notNull().default('none'),
+		dkim: text('dkim').notNull().default('none'),
+		dmarc: text('dmarc').notNull().default('none'),
+		spam: integer('spam', { mode: 'boolean' }).notNull().default(false),
+		/** The spam filter's score, and why the message is marked (0179, D539). */
+		spamScore: real('spam_score'),
+		spamReasonsJson: text('spam_reasons_json').notNull().default('[]'),
+		forwardedJson: text('forwarded_json').notNull().default('[]'),
+		objectKey: text('object_key'),
+		readAt: integer('read_at'),
+		receivedAt: integer('received_at').notNull(),
+		createdAt: integer('created_at').notNull().$defaultFn(now),
+	},
+	(t) => [
+		index('email_inbound_org_received_idx').on(t.orgId, t.receivedAt, t.id),
+		index('email_inbound_domain_idx').on(t.domainId),
+		index('email_inbound_created_idx').on(t.createdAt),
+	],
 );
 
 /** Every table worth exporting, for tooling and tests. */

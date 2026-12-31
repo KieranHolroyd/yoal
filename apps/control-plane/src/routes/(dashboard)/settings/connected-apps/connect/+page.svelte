@@ -78,7 +78,7 @@
 	<Panel
 		title="Your MCP address"
 		icon={LinkIcon}
-		description="Every app below needs this one address. There is no key to create: you sign in when the app connects."
+		description="Every app below needs this one address. Most of them sign you in when they connect, so there is no key to create."
 	>
 		<div class="flex items-center gap-2 rounded-md border bg-muted/50 py-1.5 pr-1.5 pl-3">
 			<code class="min-w-0 flex-1 truncate font-mono text-sm" title={data.mcp.url}
@@ -139,6 +139,11 @@
 		<div class="min-w-0 space-y-6">
 			<Panel title="Connect {client.name}" icon={BotIcon} description={client.detail}>
 				{#snippet actions()}
+					{#if client.needsKey}
+						<Button size="sm" variant="outline" href={resolve('/(dashboard)/settings/api-keys')}
+							>Create an API key</Button
+						>
+					{/if}
 					{#if client.install}
 						<!-- eslint-disable svelte/no-navigation-without-resolve -- opens the app through its own link scheme -->
 						<Button size="sm" href={client.install.href}>{client.install.label}</Button>
@@ -152,7 +157,7 @@
 							Use a terminal agent or an editor on this network instead.
 						</Notice>
 					{/if}
-					{#if !data.mcp.registration}
+					{#if !data.mcp.registration && !client.needsKey}
 						<Notice title="Automatic registration is off on this install">
 							Apps that do not publish their own identity cannot connect. If sign-in fails, ask
 							whoever runs this install to turn on <code class="font-mono">YOAL_MCP_ALLOW_DCR</code

@@ -302,7 +302,7 @@ logs; metrics and traces can follow on the same listener.
 
 **Platform logs (D247).** The helper reads journald for a fixed allow-list of units (`GET /v1/platform-logs/<unit>`):
 `yoal-agent`, `yoal-helper`, `yoal-control-plane`, `yoal-control-plane-standby`, `yoal-builder`, `caddy`,
-`yoal-mail`, `yoal-clickhouse`, `yoal-registry`, `yoal-litestream` and `yoal-ai-gateway`. The agent polls every 5 s, keeps a cursor per
+`yoal-mail`, `yoal-mail-filter`, `yoal-clickhouse`, `yoal-registry`, `yoal-litestream` and `yoal-ai-gateway`. The agent polls every 5 s, keeps a cursor per
 unit in its data dir, and posts to `/api/agent/log-records`. Each record is scoped `platform:<node id>` under the
 sentinel org, with stream `unit:<name>`. Only platform admins see them, and each read is audited. Platform logs are
 the first place to look when a 5xx appears in the agent journal, which used to mean SSH.

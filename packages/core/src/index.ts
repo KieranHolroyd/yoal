@@ -175,6 +175,7 @@ export { ORG_DEFAULT_QUOTAS_KEY } from './quota.ts';
 export * from './iam/service.ts';
 export * from './iam/governance.ts';
 export * from './iam/auth-policy.ts';
+export { mcpKeyPrincipal } from './iam/mcp-gate.ts';
 export * from './iam/sso.ts';
 export * from './iam/federation.ts';
 export * from './iam/keys.ts';

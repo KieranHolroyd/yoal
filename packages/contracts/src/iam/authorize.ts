@@ -281,7 +281,8 @@ function evaluate(grant: CompiledGrant, outcome: GrantEvaluation['outcome']): Gr
 	};
 }
 
-function permissionMatches(
+/** Whether a permission list, wildcards included, covers one permission. */
+export function permissionMatches(
 	permissions: readonly string[],
 	permission: Permission,
 ): boolean {

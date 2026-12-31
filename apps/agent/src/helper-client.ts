@@ -501,6 +501,15 @@ export class HelperClient
 		await this.request('POST', '/v1/mail/stop', undefined, STUDIO_TIMEOUT_MS);
 	}
 
+	/** Start the spam filter beside yoal-mail (docs/EMAIL.md §6.2). A helper without it answers 404. */
+	async mailFilterStart(): Promise<void> {
+		await this.request('POST', '/v1/mail/filter/start', undefined, STUDIO_TIMEOUT_MS);
+	}
+
+	async mailFilterStop(): Promise<void> {
+		await this.request('POST', '/v1/mail/filter/stop', undefined, STUDIO_TIMEOUT_MS);
+	}
+
 	/** Copy the submission certificate out of Caddy's storage into yoal-mail's TLS dir. */
 	async mailTls(host: string): Promise<{ found: boolean; changed: boolean }> {
 		const result = (await this.request('POST', '/v1/mail/tls', { host }, STUDIO_TIMEOUT_MS)) as { found?: unknown; changed?: unknown };

@@ -1128,19 +1128,20 @@ yoal events deliveries evr_123 --status failed
 
 Aliases: `mail`
 
-Sends email from your own domains through Yoal's mail service, and manages domains, suppressions, sandbox recipients and SMTP credentials. See [email](/data/email).
+Sends and receives email on your own domains through Yoal's mail service, and manages domains, receiving addresses, received mail, suppressions, sandbox recipients and SMTP credentials. See [email](/data/email).
 
 ```sh
 yoal email <command> [options]
 ```
 
-`yoal email` with no subcommand runs `email status`. Each group (`domains`, `suppressions`, `addresses`, `credentials`) runs its `list` subcommand when given no subcommand.
+`yoal email` with no subcommand runs `email status`. Each group (`domains`, `routes`, `inbox`, `suppressions`, `addresses`, `credentials`) runs its `list` subcommand when given no subcommand.
 
 | Permission | Needed for |
 | --- | --- |
 | `email:read` | Viewing the status, domains, messages, suppressions and credentials. |
 | `email:send` | `send`. |
-| `email:update` | Adding and checking domains, suppressions, sandbox recipients, `request-access` (owners and admins only), `attach` and `detach` (with `project:update` on the project). |
+| `email:inbox` | `inbox` commands, and `routes` with a new `--forward` address. |
+| `email:update` | Adding, updating and checking domains, `routes`, suppressions, sandbox recipients, `request-access` (owners and admins only), `attach` and `detach` (with `project:update` on the project). |
 | `email:delete` | `domains rm`. |
 | `email:credentials` | `credentials create` and `credentials revoke`. |
 
@@ -1212,13 +1213,32 @@ Re-checks the domain's DNS records now and lists the ones that don't match yet. 
 yoal email domains check example.com
 ```
 
+### email domains update
+
+```sh
+yoal email domains update <domain> [options]
+```
+
+Turns sending or receiving on or off. Turning receiving on adds an MX record, or prints it for you to create. See [receive mail](/data/email#receive-mail).
+
+| Flag | Description |
+| --- | --- |
+| `--receiving`, `--no-receiving` | Accept mail for the domain's addresses, or stop. |
+| `--sending`, `--no-sending` | Allow or refuse sends from the domain. |
+| `--replace-mx` | With `--receiving`: take over from the mail provider the domain uses now. Asks `[y/N]`. |
+| `-y`, `--yes` | Don't ask for confirmation. |
+
+```sh
+yoal email domains update example.com --receiving
+```
+
 ### email domains rm
 
 ```sh
 yoal email domains rm <domain> [--yes]
 ```
 
-Removes a sending domain. Mail from it is refused at once, its DKIM key is deleted, and records Yoal created through Cloudflare are deleted; remove any you added by hand. Asks `[y/N]`. Also available as `domains delete`.
+Removes a domain. Mail from it is refused at once, its DKIM key, its receiving addresses and the mail it received are deleted, and records Yoal created through Cloudflare are deleted; remove any you added by hand. Asks `[y/N]`. Also available as `domains delete`.
 
 | Flag | Description |
 | --- | --- |
@@ -1226,6 +1246,118 @@ Removes a sending domain. Mail from it is refused at once, its DKIM key is delet
 
 ```sh
 yoal email domains rm example.org --yes
+```
+
+### email routes list
+
+```sh
+yoal email routes [list] [--domain <domain>]
+```
+
+Lists the addresses that receive mail, where their mail goes, and forwarding addresses that haven't confirmed yet.
+
+```sh
+yoal email routes
+```
+
+### email routes add
+
+```sh
+yoal email routes add <address> [options]
+```
+
+Receives mail at an address on one of your domains. `"*@example.com"` is the catch-all, for every address that isn't set up. Quote it, so your shell doesn't expand it.
+
+| Flag | Description |
+| --- | --- |
+| `--forward <address>[,…]` | Also send the mail here. Repeat for more, up to 5. A new address gets a link to confirm first. |
+| `--no-keep` | Only forward; don't keep the mail in the inbox. |
+| `--note <text>` | A note for your team. |
+
+```sh
+yoal email routes add sales@example.com --forward me@example.net
+```
+
+### email routes update
+
+```sh
+yoal email routes update <address> [options]
+```
+
+Changes a receiving address. `--forward` replaces the whole list of forwarding addresses.
+
+| Flag | Description |
+| --- | --- |
+| `--forward <address>[,…]` | Forward to these addresses. |
+| `--no-forward` | Stop forwarding. |
+| `--keep`, `--no-keep` | Keep the mail in the inbox, or not. |
+| `--note <text>` | A note for your team. |
+| `--on`, `--off` | Accept or refuse mail to the address. |
+
+```sh
+yoal email routes update sales@example.com --off
+```
+
+### email routes rm
+
+```sh
+yoal email routes rm <address>
+```
+
+Stops receiving at an address. Mail it already received stays in the inbox until it expires. Doesn't ask. Also available as `routes remove` and `routes delete`.
+
+```sh
+yoal email routes rm sales@example.com
+```
+
+### email inbox list
+
+```sh
+yoal email inbox [list] [options]
+```
+
+Lists received mail, newest first.
+
+| Flag | Description |
+| --- | --- |
+| `--to <address>` | Only mail to this address. |
+| `--domain <domain>` | Only mail to this domain. |
+| `--search <text>` | Match the sender, subject or address. |
+| `--unread` | Only unread mail. |
+| `--limit <n>` | How many messages, up to 200. Default 50. |
+| `--before <cursor>` | The next page, as printed under a list. |
+
+```sh
+yoal email inbox --unread
+```
+
+### email inbox show
+
+```sh
+yoal email inbox show <id> [--raw]
+```
+
+Prints a received message and marks it read. `--raw` writes the original message instead, to a file or a pipe.
+
+```sh
+yoal email inbox show ei_123
+yoal email inbox show ei_123 --raw > message.eml
+```
+
+### email inbox rm
+
+```sh
+yoal email inbox rm <id> [--yes]
+```
+
+Deletes a received message for everyone in the organisation. Asks `[y/N]`. Also available as `inbox remove` and `inbox delete`.
+
+| Flag | Description |
+| --- | --- |
+| `-y`, `--yes` | Don't ask for confirmation. |
+
+```sh
+yoal email inbox rm ei_123 --yes
 ```
 
 ### email send

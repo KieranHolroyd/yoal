@@ -127,6 +127,8 @@ export class ConfigExportService {
 			email: read('email', () => ({
 				settings: core.email.orgView(principal),
 				domains: read('email.domains', () => core.email.listDomains(principal)),
+				// Where received mail goes; the mail itself is never exported.
+				routes: read('email.routes', () => core.email.inbound.listRoutes(principal)),
 			})),
 			pipelines: each('pipelines', repositories, (repo) => ({
 				...repo,

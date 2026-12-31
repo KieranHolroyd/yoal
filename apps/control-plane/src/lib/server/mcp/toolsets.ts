@@ -35,7 +35,7 @@ export const MCP_TOOLSET_SUMMARY: Record<McpToolset, string> = {
 	iam: 'roles, access explanations, service accounts, bindings, access requests and the audit log',
 	fleet: 'nodes, fleet, HA status and checks, node capacity and the organisation list (platform reads)',
 	kubernetes: 'managed Kubernetes clusters and configs from plain language',
-	email: 'sending domains, messages, suppressions and sandbox recipients',
+	email: 'email domains, sending and delivery, suppressions, sandbox recipients, receiving addresses and received mail',
 	pipelines: 'pipeline runs, dispatch, re-run and cancel',
 	ai: 'AI models, dedicated model servers, aliases and usage',
 };

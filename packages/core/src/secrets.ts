@@ -315,6 +315,18 @@ export class SecretService {
 		return new TextDecoder().decode(decrypt(this.orgKey(orgId), ciphertext, nonce));
 	}
 
+	/** `seal` for whole files (received email, D538): nonce, then ciphertext with its tag, as raw bytes. */
+	sealBytes(orgId: string, value: Uint8Array): Uint8Array {
+		const encrypted = encrypt(this.orgKey(orgId), value);
+		return Buffer.concat([Buffer.from(encrypted.nonce, 'base64'), Buffer.from(encrypted.ciphertext, 'base64')]);
+	}
+
+	openBytes(orgId: string, sealed: Uint8Array): Uint8Array {
+		const bytes = Buffer.from(sealed.buffer, sealed.byteOffset, sealed.byteLength);
+		if (bytes.byteLength < 28) throw new ValidationError('Sealed value is malformed.');
+		return decrypt(this.orgKey(orgId), bytes.subarray(12).toString('base64'), bytes.subarray(0, 12).toString('base64'));
+	}
+
 	/**
 	 * Resolve a secret reference for a project's workload: the project's own secret wins over an
 	 * organisation-wide one with the same name; another project's secrets are never visible.

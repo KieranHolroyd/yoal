@@ -580,13 +580,13 @@ return 403 `feature_disabled`, and the MCP tools are not offered.
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | GET | `/email` | `email:read` | `{ org: EmailOrgView (state sandbox\|active\|paused, perSecond, perDay, sentToday, bounceRate, complaintRate, windowMessages, pausedReason), settings }`; `settings` is `{ nodeId, paused, generation, mailDomain, hostnames, platformRecords }` for platform admins, else `null` |
-| PATCH | `/email/settings` | platform admin **session** | `{ nodeId?: string\|null, paused?: boolean }` picks (or clears) the mail node, which must advertise the `mail` capability and have a public address, and pauses all sending → `{ settings }` |
+| PATCH | `/email/settings` | platform admin **session** | `{ nodeId?: string\|null, paused?: boolean, spamFilter?: boolean }` picks (or clears) the mail node, which must advertise the `mail` capability and have a public address, pauses all sending, and turns the spam filter for received mail on or off (EMAIL.md §6.2) → `{ settings }` |
 | PATCH | `/email/orgs/:orgId` | platform admin **session** | `{ state? (sandbox\|active\|paused), perSecond? (1–1000), perDay? (1–10,000,000) }`; leaving the sandbox applies the active defaults → `{ org }` |
 | GET | `/email/domains` | `email:read` | `{ domains: EmailDomainView[] }`, each with its records and last check results |
-| POST | `/email/domains` | `email:update` | `{ name, sending? (default true), autoDns? (default true) }`; generates the DKIM key, creates the records through Cloudflare when the zone is the platform's, then checks DNS → `201 { domain }`. 409 when the name is taken; `receiving` is refused until inbound ships |
+| POST | `/email/domains` | `email:update` | `{ name, sending? (default true), autoDns? (default true) }`; generates the DKIM key, creates the records through Cloudflare when the zone is the platform's, then checks DNS → `201 { domain }`. 409 when the name is taken; receiving is turned on afterwards, by `PATCH` |
 | GET | `/email/domains/:name` | `email:read` | `{ domain }` |
-| PATCH | `/email/domains/:name` | `email:update` | `{ sending? }` → `{ domain }` |
-| DELETE | `/email/domains/:name` | `email:delete` | removes the domain and the records Yoal created → `204` |
+| PATCH | `/email/domains/:name` | `email:update` | `{ sending?, receiving?, replaceMx? }` → `{ domain }`. Turning `receiving` on adds the MX record: 400 while the domain is unverified, 409 `mail_node_missing`, 409 `mx_exists` when another provider receives for the domain (confirm with `replaceMx: true`), 503 `dns_unavailable`, 502 `dns_update_failed` |
+| DELETE | `/email/domains/:name` | `email:delete` | removes the domain, its addresses, the mail it received and the records Yoal created → `204` |
 | POST | `/email/domains/:name/check` | `email:read` | looks the records up in public DNS now; verified once DKIM is found → `{ domain }` |
 | POST | `/email/send` | `email:send` | `EmailSendInput` (`from`, `to/cc/bcc` ≤ 50 in total, `replyTo`, `subject`, `text`/`html`/`raw`, `attachments`, `headers`, `tags`, `unsubscribe`, `idempotencyKey`) → `202 { id, accepted, suppressed }`. Suppressed recipients are dropped; 403 `email_paused`, 429 `rate_limited`/`daily_quota`, 422 for the other policy codes (`from_not_verified`, `sandbox_recipient`, `all_suppressed`, …) |
 | POST | `/email/send-batch` | `email:send` | `{ messages: EmailSendInput[] }` (≤ 100) → `{ results }`, where `results[i]` is `{ id, accepted, suppressed }` or `{ error: { code, message } }` for `messages[i]` |
@@ -602,6 +602,17 @@ return 403 `feature_disabled`, and the MCP tools are not offered.
 | POST | `/email/access-request` | `email:update`, org owner/admin | `{ useCase (20–2000), expectedDailyVolume (1–10,000,000), website? (http/https URL) }` → `201 { request }`; 409 when active, paused or a request is pending; notifies platform admins |
 | GET | `/email/access-requests` | platform admin | `?status (pending\|approved\|denied)&limit (≤500, default 100)`, pending first → `{ requests }` |
 | POST | `/email/access-requests/:id` | platform admin **session** | `{ decision: 'approve', perDay?, perSecond?, note? }` moves the org to active (defaults 10,000/day, 10/s); `{ decision: 'deny', note }` keeps it in sandbox → `{ request }`; the requester is emailed. 409 when already decided |
+| GET | `/email/routes` | `email:read` | receiving addresses (EMAIL.md §6.3), `?domain=<name>` → `{ routes: EmailRouteView[] }` |
+| POST | `/email/routes` | `email:update` (+ `email:inbox` with `forwardTo`) | `{ address, keep? (default true), forwardTo? (≤ 5), enabled? (default true), description? }`; `*@example.com` is the catch-all. A target nobody confirmed yet is mailed a link → `201 { route, warning }`, where `warning` names links that could not be sent. 409 when the address is set up or the domain holds 200 |
+| GET | `/email/routes/:id` | `email:read` | `{ route }` |
+| PATCH | `/email/routes/:id` | `email:update` (+ `email:inbox` for a new target) | `{ keep?, forwardTo?, enabled?, description? }` → `{ route, warning }` |
+| DELETE | `/email/routes/:id` | `email:update` | → `204`; mail it received stays until it expires |
+| GET | `/email/inbox` | `email:inbox` | received mail, newest first: `?domain&recipient&search&unread=true&limit (≤200, default 50)&before=<nextBefore>`, or `&after=<nextAfter>` for only what was stored since that cursor, oldest first (not both) → `{ messages: EmailInboundView[], nextBefore, nextAfter, unread, usedBytes, limitBytes, retentionDays }`. A message has `spam`, `spamScore` (null when it was not checked) and `spamReasons`. Somebody allowed on one domain passes `domain` |
+| GET | `/email/inbox/:id` | `email:inbox` | `{ message: EmailInboundDetailView }` with `messageId`, `text`, `html` (the sender's own, unsanitised) and `attachmentList`; does not mark it read |
+| PATCH | `/email/inbox/:id` | `email:inbox` | `{ read }` → `{ message }` |
+| DELETE | `/email/inbox/:id` | `email:inbox`, no MCP tool | → `204` |
+| GET | `/email/inbox/:id/raw` | `email:inbox`, no MCP tool | the message as it arrived, a `.eml` download. 404 when it was only forwarded |
+| GET | `/email/inbox/:id/attachments/:index` | `email:inbox` | one attachment, always a download |
 | GET | `/email/credentials` | `email:read` | `{ credentials: EmailCredentialView[] }` (never the password) |
 | POST | `/email/credentials` | `email:credentials`, not MCP | `{ name, project?, allowedFromDomains? }` → `201 { credential }` with `password` and `smtp` **once**; `cache-control: no-store`; audited |
 | DELETE | `/email/credentials/:id` | `email:credentials` | revoke → `204` |
@@ -612,8 +623,11 @@ return 403 `feature_disabled`, and the MCP tools are not offered.
 MCP has `get_email_status`, `list_email_domains`, `get_email_domain`, `create_email_domain`,
 `check_email_domain`, `send_email` (confirmed per message), `list_email_messages`,
 `get_email_message`, `list_email_suppressions`, `remove_email_suppression` (confirmed),
-`list_email_addresses`, `add_email_address` and `remove_email_address` (both confirmed). It has no
-credential, settings, org-state or access-request tools.
+`list_email_addresses`, `add_email_address` and `remove_email_address` (both confirmed). For receiving
+(D540): `set_email_receiving`, `list_email_routes`, `create_email_route`, `update_email_route`,
+`delete_email_route`, `list_received_emails`, `get_received_email`, `get_received_email_attachment`
+and `mark_received_emails`. It has no credential, settings, org-state or access-request tools, and
+none that deletes received mail.
 
 ## Docs (`/api/v1/docs`)
 

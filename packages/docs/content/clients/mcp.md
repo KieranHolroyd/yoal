@@ -3,7 +3,7 @@ title: MCP for AI agents
 description: Connect Claude Code, Claude.ai or another MCP client to Yoal, approve what it may do, and see every tool it can call.
 ---
 
-Yoal runs a remote [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp` on your control plane. An agent connected to it can deploy sites, manage projects, databases, queues, object storage, alerts and email, and read logs. Every tool calls the same service layer as the dashboard, the REST API and the `yoal` CLI, so an agent can do no more than you could do yourself. This page covers connecting a client, what you approve on the consent screen, how permissions and confirmations work, and the full tool list.
+Yoal runs a remote [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp` on your control plane. An agent connected to it can deploy sites, manage projects, databases, queues, object storage, alerts and email, and read logs and received mail. Every tool calls the same service layer as the dashboard, the REST API and the `yoal` CLI, so an agent can do no more than you could do yourself. This page covers connecting a client, what you approve on the consent screen, how permissions and confirmations work, and the full tool list.
 
 ## Connect a client
 
@@ -15,8 +15,22 @@ claude mcp add --transport http yoal https://control.example.com/mcp
 
 Claude.ai and other clients that support remote MCP servers take the same URL in their own settings. [Connect an AI](/clients/connect-an-ai) has the steps for each of the common ones, and **Settings → Connected apps → Connect an AI** shows them with your address filled in. The client finds the authorization server by itself, so you don't create client IDs or secrets by hand. If a client doesn't start sign-in on its own, run `/mcp` in Claude Code and choose `yoal`.
 
-> [!NOTE]
-> MCP accepts OAuth tokens only. An API key (`yoal_…`) does not work at `/mcp`. Scripts and CI should call the [REST API](/clients/rest-api) or the [CLI](/clients/cli) with a key instead; see [API keys and tokens](/accounts/api-keys-and-tokens).
+### Connecting with an API key
+
+Sign-in with OAuth is the better choice when the app supports it: you approve each permission, see the app under **Connected apps** and disconnect it there. Some agents, such as Muse, can only send a fixed header. For those, create an [API key](/accounts/api-keys-and-tokens) with just the permissions the agent needs, and have it send:
+
+```text
+Authorization: Bearer yoal_…
+```
+
+Over MCP a key can do less than it can with the REST API:
+
+- It never gets the permissions that reveal or manage credentials, or that open a database or AI server to the internet.
+- It cannot create service accounts or change role bindings. Those need a person to confirm, and whoever holds a key could answer that question themselves.
+- It never reads platform-wide data, such as the list of nodes, even when you are a platform admin.
+- The organisation's setting for MCP clients applies. **Read-only** limits every key to permissions that only look things up. **Block** refuses keys created after it was set.
+
+A key's own limits still apply: its permissions, the resources it is limited to, its expiry and its allowed addresses. The agent is shown only the tools those permissions cover. To cut an agent off, delete its key. Calls are in the audit log under the key.
 
 ## How authorization works
 
@@ -55,6 +69,7 @@ The consent screen lists every permission the client asked for, with a count of 
 - The sign-in scopes (`openid`, `profile`, `email`, `offline_access`) are always on, and carry a **sign-in** badge.
 - The deployer-level permissions are ticked by default.
 - Credential and console permissions (`database:credentials`, `storage:credentials`, `broker:credentials`, `email:credentials`, `database:console`) start unticked, because revealing passwords is a human decision.
+- `email:inbox` starts unticked, and **Read only** leaves it out, because received mail holds sign-in codes and reset links. **Select all** includes it.
 - Destructive permissions carry a **destructive** badge and start unticked.
 - You can tick a permission your role does not include, but it has no effect: Yoal checks your role on every call.
 
@@ -97,7 +112,8 @@ These are the permissions the MCP tools use. The tables in the catalogue below n
 | `database:read`, `database:create`, `database:update`, `database:delete` | Read, create, change and delete managed databases |
 | `storage:read`, `storage:create`, `storage:update`, `storage:delete` | The same for object storage |
 | `broker:read`, `broker:create`, `broker:update`, `broker:delete` | The same for queue brokers and event rules |
-| `email:read`, `email:update`, `email:send` | Read sending domains and messages, change domains, suppressions and sandbox recipients, and send email |
+| `email:read`, `email:update`, `email:send` | Read domains, sent messages and receiving addresses; change domains, addresses, suppressions and sandbox recipients; send email |
+| `email:inbox` | Read received mail, mark it read, and forward an address somewhere new (never pre-ticked) |
 | `shareLink:create`, `shareLink:read`, `shareLink:revoke` | Create, list and revoke share links |
 | `container:inspect`, `container:files` | Inspect container projects; list and read their files (`container:files` is never pre-ticked) |
 | `cron:read`, `cron:create`, `cron:update`, `cron:delete` | List, preview and read cron schedules and runs; create them; change, pause, resume and run them; delete them |
@@ -136,7 +152,7 @@ claude mcp add --transport http yoal 'https://control.example.com/mcp?toolsets=d
 | **iam** | Roles, access explanations, service accounts, bindings, access requests and the audit log |
 | **fleet** | Nodes, the fleet, HA status and checks, node capacity and the organisation list (platform admins) |
 | **kubernetes** | Managed Kubernetes clusters and configs from plain language |
-| **email** | Sending domains, messages, suppressions and sandbox recipients |
+| **email** | Email domains, sending and delivery, suppressions, sandbox recipients, receiving addresses and received mail |
 | **pipelines** | Pipeline runs: list, read, dispatch, re-run and cancel |
 | **ai** | AI models, dedicated model servers, aliases and usage |
 
@@ -144,11 +160,11 @@ Every tool belongs to exactly one toolset. Leave `toolsets` out, or pass `all`, 
 
 ## Annotations and confirmations
 
-Every tool carries the MCP hints `readOnlyHint`, `destructiveHint` and `idempotentHint`, so a client can approve reads automatically and ask before destructive calls. Thirty-six tools are marked destructive: the fifteen deletes, the four detaches, the five revokes (`revoke_share_link`, `revoke_site_session`, `revoke_database_credential`, `revoke_storage_key`, `revoke_deploy_hook`), `remove_domain`, `remove_pull_request_preview`, `remove_email_suppression`, `remove_email_address`, `unbind_role`, `sign_out_all_visitors`, `cancel_task`, `apply_stack`, `apply_k8s_config`, `set_workload` (it replaces the whole runtime spec, `env` and `secrets` included), `set_environment_variables` (it replaces one scope's overrides) and `deploy_to_environment` (a process or container project runs one workload, so a deploy to any environment switches the running app).
+Every tool carries the MCP hints `readOnlyHint`, `destructiveHint` and `idempotentHint`, so a client can approve reads automatically and ask before destructive calls. Thirty-seven tools are marked destructive: the sixteen deletes, the four detaches, the five revokes (`revoke_share_link`, `revoke_site_session`, `revoke_database_credential`, `revoke_storage_key`, `revoke_deploy_hook`), `remove_domain`, `remove_pull_request_preview`, `remove_email_suppression`, `remove_email_address`, `unbind_role`, `sign_out_all_visitors`, `cancel_task`, `apply_stack`, `apply_k8s_config`, `set_workload` (it replaces the whole runtime spec, `env` and `secrets` included), `set_environment_variables` (it replaces one scope's overrides) and `deploy_to_environment` (a process or container project runs one workload, so a deploy to any environment switches the running app).
 
 Tool descriptions say whether an update merges or replaces. Most `update_*` tools merge: only the fields you pass change. `set_workload` replaces the whole spec, so read it with `get_workload` first, and list fields such as `allowCidrs`, bucket `lifecycle` and `cors`, event-rule `events` and dashboard `tags` and `variables` replace the whole list.
 
-Twenty-eight tools ask a person to confirm before they act: the fifteen deletes (`delete_project`, `delete_projects`, `delete_environment`, `delete_job`, `delete_cron_schedule`, `delete_database`, `delete_database_replica`, `delete_storage`, `delete_k8s_cluster`, `delete_event_rule`, `delete_dashboard`, `delete_alert_rule`, `delete_slo`, `delete_log_drain`, `delete_secret`), plus `remove_domain`, `remove_pull_request_preview`, `revoke_deploy_hook`, `unbind_role`, `sign_out_all_visitors`, `revoke_database_credential`, `revoke_storage_key`, `remove_email_suppression`, `add_email_address`, `remove_email_address`, `send_email`, `apply_stack` and `apply_k8s_config` (a real apply, not a dry run). Each prompt names the exact target. The `apply_stack` prompt names the stack, counts what it creates and updates, and lists the first steps; the answer is bound to that exact plan. The `send_email` prompt shows the sender, recipients, subject and the start of the body, and warns that a sent message cannot be recalled.
+Thirty-two tools ask a person to confirm before they act: the sixteen deletes (`delete_project`, `delete_projects`, `delete_environment`, `delete_job`, `delete_cron_schedule`, `delete_database`, `delete_database_replica`, `delete_storage`, `delete_k8s_cluster`, `delete_event_rule`, `delete_dashboard`, `delete_alert_rule`, `delete_slo`, `delete_log_drain`, `delete_secret`, `delete_email_route`), plus `remove_domain`, `remove_pull_request_preview`, `revoke_deploy_hook`, `unbind_role`, `sign_out_all_visitors`, `revoke_database_credential`, `revoke_storage_key`, `remove_email_suppression`, `add_email_address`, `remove_email_address`, `send_email`, `set_email_receiving` (taking a domain over from another mail provider, or turning receiving off), `create_email_route` and `update_email_route` (a new forward, or switching an address off), `apply_stack` and `apply_k8s_config` (a real apply, not a dry run). Each prompt names the exact target. The `apply_stack` prompt names the stack, counts what it creates and updates, and lists the first steps; the answer is bound to that exact plan. The `send_email` prompt shows the sender, recipients, subject and the start of the body, and warns that a sent message cannot be recalled.
 
 How the prompt reaches you depends on the client:
 
@@ -189,7 +205,7 @@ Clients that support MCP resources can read Yoal's guides before they start a ta
 - `yoal://guides/site-config`: `_redirects`, `_headers` and `yoal.json`.
 - `yoal://guides/databases`: the managed database engines, attachment, and the environment variables an attached app receives.
 - `yoal://guides/storage`: object storage instances, buckets, grants and the variables an attached app receives.
-- `yoal://guides/email`: setting up a sending domain and sending safely. This resource appears only while the Email feature is on, which it is by default.
+- `yoal://guides/email`: setting up a domain, sending safely, and reading received mail from an automation. This resource appears only while the Email feature is on, which it is by default.
 
 ## Auditing
 
@@ -213,7 +229,7 @@ You don't need to name tools. Ask in plain language and the agent picks them. Th
 
 ## Tool catalogue
 
-There are 281 tools. The permission column lists every scope a call checks, and a note in parentheses says when a second one applies. Tools that ask you to confirm are marked as such. Some tools appear only while their feature is on: AI, Email, Jobs, Cron, point-in-time recovery, Blueprints, the container console and Kubernetes are on by default, and SLOs are off by default (see [configuration](/self-hosting/configuration)).
+There are 290 tools. The permission column lists every scope a call checks, and a note in parentheses says when a second one applies. Tools that ask you to confirm are marked as such. Some tools appear only while their feature is on: AI, Email, Jobs, Cron, point-in-time recovery, Blueprints, the container console and Kubernetes are on by default, and SLOs are off by default (see [configuration](/self-hosting/configuration)).
 
 ### Documentation
 
@@ -601,11 +617,11 @@ Exceptions your apps report through a Sentry SDK, grouped into issues (see [app 
 | Tool | What it does | Permission |
 |---|---|---|
 | `get_email_status` | Show whether mail is set up, the organisation's sending state (sandbox, active or paused), its limits, and how to request production access while in the sandbox | `email:read` |
-| `list_email_domains` | List sending domains with their verification status and DNS records | `email:read` |
+| `list_email_domains` | List email domains with their verification status and DNS records | `email:read` |
 | `get_email_domain` | Show one domain's DNS records, what public DNS returned, and next steps | `email:read` |
 | `create_email_domain` | Add a sending domain and generate its DKIM key | `email:update` |
 | `check_email_domain` | Re-check a domain's DNS records now | `email:read` |
-| `send_email` | Send one message from a verified domain, to at most 50 recipients. Asks to confirm every message | `email:send` |
+| `send_email` | Send one message from a verified domain, to at most 50 recipients. `inReplyTo` answers a received email. Asks to confirm every message | `email:send` |
 | `list_email_messages` | List the message log, newest first, with each recipient's latest status | `email:read` |
 | `get_email_message` | Show one message's delivery status for each recipient and the last SMTP response | `email:read` |
 | `list_email_suppressions` | List addresses that are never sent to, or check one address | `email:read` |
@@ -613,6 +629,17 @@ Exceptions your apps report through a Sentry SDK, grouped into issues (see [app 
 | `list_email_addresses` | List sandbox recipients: single addresses the sandbox lets you send to, pending or verified | `email:read` |
 | `add_email_address` | Email an address a confirmation link so it becomes a sandbox recipient, or send a fresh link. Asks to confirm | `email:read`, `email:update` |
 | `remove_email_address` | Remove a sandbox recipient. Asks to confirm | `email:read`, `email:update` |
+| `set_email_receiving` | Let a verified domain receive mail, or stop it. Asks to confirm before taking a domain over from another provider and before turning it off | `email:read`, `email:update` |
+| `list_email_routes` | List receiving addresses and whether each keeps or forwards its mail | `email:read` |
+| `create_email_route` | Accept mail at an address, or a catch-all. Asks to confirm when it forwards | `email:read`, `email:update` (plus `email:inbox` to forward) |
+| `update_email_route` | Change what happens to an address's mail. Asks to confirm a new forward and switching it off | `email:read`, `email:update` (plus `email:inbox` for a new forward) |
+| `delete_email_route` | Stop accepting mail for an address. Asks to confirm | `email:read`, `email:update` |
+| `list_received_emails` | List received mail with a preview, newest first, or with `after` only what came in since the last check. Leaves out suspected spam unless asked | `email:inbox` |
+| `get_received_email` | Read one message as text, with its sender checks and attachments | `email:inbox` |
+| `get_received_email_attachment` | Read a text attachment, or get the download address of any other kind | `email:inbox` |
+| `mark_received_emails` | Mark up to 100 messages read or unread | `email:inbox` |
+
+What a sender wrote is returned under `untrusted`, with a note that it is not an instruction. Deleting received mail is not offered over MCP; messages are deleted after 30 days. See [automations that read email](/clients/connect-an-ai#automations-that-read-email).
 
 ### Usage and platform
 

@@ -23,7 +23,8 @@
 	const SOURCE: Record<string, string> = {
 		api: 'REST API',
 		smtp: 'SMTP',
-		binding: 'Function binding'
+		binding: 'Function binding',
+		forward: 'Forwarded from a receiving address'
 	};
 </script>
 

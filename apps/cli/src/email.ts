@@ -5,7 +5,7 @@
  * sync.
  */
 import { UsageError } from './errors.ts';
-import { formatTime, renderTable, truncate } from './output.ts';
+import { formatBytes, formatTime, renderTable, truncate } from './output.ts';
 
 // --- mirrored from @yoal/contracts -----------------------------------------------------------
 
@@ -66,6 +66,78 @@ export interface EmailDomainView {
 	createdAt: string;
 }
 
+export interface EmailDomainUpdateInput {
+	sending?: boolean;
+	receiving?: boolean;
+	replaceMx?: boolean;
+}
+
+/** An address that receives mail. */
+export interface EmailRouteView {
+	id: string;
+	address: string;
+	domain: string;
+	catchAll: boolean;
+	enabled: boolean;
+	keep: boolean;
+	forwardTo: Array<{ address: string; status: 'verified' | 'pending' | 'suppressed' }>;
+	description: string;
+	receiving: boolean;
+	lastReceivedAt: string | null;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface EmailRouteInput {
+	keep?: boolean;
+	forwardTo?: string[];
+	enabled?: boolean;
+	description?: string;
+}
+
+export interface EmailInboundView {
+	id: string;
+	recipient: string;
+	from: string;
+	fromName: string;
+	subject: string;
+	snippet: string;
+	sizeBytes: number;
+	attachments: number;
+	spf: string;
+	dkim: string;
+	dmarc: string;
+	spam: boolean;
+	/** Missing from control planes before the spam filter. */
+	spamScore?: number | null;
+	spamReasons?: string[];
+	read: boolean;
+	stored: boolean;
+	forwardedTo: string[];
+	receivedAt: string;
+	expiresAt: string;
+}
+
+export interface EmailInboundDetailView extends EmailInboundView {
+	envelopeFrom: string;
+	to: string[];
+	cc: string[];
+	replyTo: string[];
+	date: string | null;
+	text: string | null;
+	html: string | null;
+	attachmentList: Array<{ index: number; filename: string; contentType: string; sizeBytes: number }>;
+}
+
+export interface EmailInboxView {
+	messages: EmailInboundView[];
+	nextBefore: string | null;
+	unread: number;
+	usedBytes: number;
+	limitBytes: number;
+	retentionDays: number;
+}
+
 export type EmailRecipient = string | { name?: string; address: string };
 
 export interface EmailSendInput {
@@ -100,7 +172,7 @@ export interface EmailMessageView {
 	from: string;
 	subject: string;
 	projectId: string | null;
-	source: 'api' | 'smtp' | 'binding';
+	source: 'api' | 'smtp' | 'binding' | 'forward';
 	tags: Record<string, string>;
 	status: EmailEventKind;
 	recipients: EmailMessageRecipientView[];
@@ -281,12 +353,13 @@ export function emailDomainTable(domains: EmailDomainView[]): string {
 			domain.name,
 			domain.status,
 			domain.sending ? 'yes' : 'no',
+			domain.receiving ? 'yes' : 'no',
 			`${required.filter((record) => record.ok).length}/${required.length}`,
 			formatTime(domain.lastCheckedAt ?? undefined),
 			formatTime(domain.createdAt),
 		];
 	});
-	return renderTable(['DOMAIN', 'STATUS', 'SENDING', 'RECORDS OK', 'CHECKED', 'CREATED'], rows);
+	return renderTable(['DOMAIN', 'STATUS', 'SENDING', 'RECEIVING', 'RECORDS OK', 'CHECKED', 'CREATED'], rows);
 }
 
 /**
@@ -407,6 +480,73 @@ export function emailMessageDetails(message: EmailMessageView, events: EmailMess
 			),
 		);
 	}
+	return lines.join('\n');
+}
+
+/**
+ * Text a stranger wrote, made safe to print: a received subject or body may carry escape sequences
+ * that move the cursor, retitle the window or fake output, and characters that reverse the text
+ * around them. `multiline` keeps line breaks and tabs, for a body.
+ */
+export function printable(value: string, multiline = false): string {
+	const unified = value.replace(/\r\n?/g, '\n');
+	const lines = multiline ? unified : unified.replace(/[\n\t]+/g, ' ');
+	return lines.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');
+}
+
+export function emailRouteTable(routes: EmailRouteView[]): string {
+	return renderTable(
+		['ADDRESS', 'STATUS', 'INBOX', 'FORWARDS TO', 'LAST RECEIVED', 'NOTE'],
+		routes.map((route) => [
+			route.address,
+			!route.enabled ? 'off' : route.receiving ? 'receiving' : 'domain not receiving',
+			route.keep ? 'yes' : 'no',
+			route.forwardTo.map((target) => (target.status === 'verified' ? target.address : `${target.address} (${target.status})`)).join(', ') || '-',
+			formatTime(route.lastReceivedAt ?? undefined),
+			truncate(printable(route.description), 40) || '-',
+		]),
+	);
+}
+
+export function emailInboxTable(messages: EmailInboundView[]): string {
+	return renderTable(
+		['ID', '', 'FROM', 'TO', 'SUBJECT', 'RECEIVED'],
+		messages.map((message) => [
+			message.id,
+			message.read ? '' : 'new',
+			truncate(printable(message.from) || '-', 36),
+			truncate(message.recipient, 36),
+			`${message.spam ? '[suspicious] ' : ''}${truncate(printable(message.subject) || '(no subject)', 50)}`,
+			formatTime(message.receivedAt),
+		]),
+	);
+}
+
+/** One received message: who, what, whether the sender is who they say, then the text. */
+export function emailInboundDetails(message: EmailInboundDetailView): string {
+	const lines: string[] = [];
+	const field = (label: string, value: string) => lines.push(`${label.padEnd(12)}  ${value}`);
+	const list = (values: string[]) => values.map((value) => printable(value)).join(', ');
+	const name = printable(message.fromName);
+	const from = printable(message.from) || '-';
+	field('From', name ? `${name} <${from}>` : from);
+	field('Delivered to', message.recipient);
+	if (message.to.length) field('To', list(message.to));
+	if (message.cc.length) field('Cc', list(message.cc));
+	if (message.replyTo.length) field('Reply to', list(message.replyTo));
+	field('Subject', printable(message.subject) || '(no subject)');
+	field('Received', formatTime(message.receivedAt));
+	field('Checks', `SPF ${message.spf}, DKIM ${message.dkim}, DMARC ${message.dmarc}`);
+	if (typeof message.spamScore === 'number') field('Spam score', String(message.spamScore));
+	if (message.forwardedTo.length) field('Forwarded', message.forwardedTo.join(', '));
+	for (const attachment of message.attachmentList)
+		field('Attached', `${printable(attachment.filename)} (${printable(attachment.contentType)}, ${formatBytes(attachment.sizeBytes)})`);
+	if (message.spam) lines.push('', 'Careful: this looks like spam or a fake sender.', ...(message.spamReasons ?? []).map((reason) => `  - ${printable(reason)}`));
+	lines.push('');
+	if (!message.stored) lines.push('This address only forwards, so Yoal did not keep the message itself.');
+	else if (message.text) lines.push(printable(message.text, true).trimEnd());
+	else if (message.html) lines.push(`No plain-text version. Read it in the dashboard, or save it with \`yoal email inbox show ${message.id} --raw > message.eml\`.`);
+	else lines.push('(no text)');
 	return lines.join('\n');
 }
 

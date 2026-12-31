@@ -85,6 +85,8 @@ export interface CloudflareRecordInput {
 
 export interface CloudflareClient {
 	findRecord(name: string): Promise<CloudflareRecord | null>;
+	/** Every record of one type at a name (a domain's MX set). Optional so older fakes keep working. */
+	listRecords?(name: string, type: CloudflareRecordInput['type']): Promise<CloudflareRecord[]>;
 	createRecord(input: CloudflareRecordInput): Promise<CloudflareRecord>;
 	updateRecord(id: string, input: CloudflareRecordInput): Promise<CloudflareRecord>;
 	deleteRecord(id: string): Promise<void>;
@@ -140,6 +142,16 @@ export class HttpCloudflareClient implements CloudflareClient {
 		);
 		const normalized = normalizeDnsName(name);
 		return records.find((record) => normalizeDnsName(record.name) === normalized) ?? null;
+	}
+
+	async listRecords(name: string, type: CloudflareRecordInput['type']): Promise<CloudflareRecord[]> {
+		const zoneId = await this.zoneId();
+		const records = await this.request<CloudflareRecord[]>(
+			`/zones/${encodeURIComponent(zoneId)}/dns_records?type=${type}&name=${encodeURIComponent(name)}&per_page=100`,
+			'GET',
+		);
+		const normalized = normalizeDnsName(name);
+		return records.filter((record) => record.type === type && normalizeDnsName(record.name) === normalized);
 	}
 
 	async createRecord(input: CloudflareRecordInput): Promise<CloudflareRecord> {

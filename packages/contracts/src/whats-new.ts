@@ -163,6 +163,17 @@ export const WHATS_NEW_ITEMS: readonly WhatsNewItem[] = [
 		attention: 'info',
 		href: '/settings/usage-analytics',
 		learnMore: 'https://github.com/yoal-dev/yoal/blob/main/docs/USAGE-ANALYTICS.md'
+	},
+	{
+		id: 'email-receiving',
+		since: '0.25.0',
+		title: 'Receive mail on your own domains',
+		summary:
+			'A verified email domain can now receive. Set up addresses such as sales@ or a catch-all, and read their mail in Email → Inbox, forward it, or both.',
+		body: 'Off for every domain until somebody turns it on, which adds an MX record. If the domain already gets mail elsewhere, Yoal asks before taking it over, and a subdomain works too. Forwarding goes only to addresses whose owners confirmed a link. Received mail is stored encrypted for 30 days, up to 1 GiB per organisation; reading it needs the new email:inbox permission, which owners and admins have. An AI agent you connect over MCP can read it only if you tick that permission, for automations such as sorting new mail every hour; Connect an AI has guides for Grok Bot and Muse. The mail node needs this release, and its port 25 must be reachable from the internet. Yoal checks SPF, DKIM and DMARC and scores each message with rspamd, a spam filter that starts on the mail node with the first receiving domain (about 130 MB of memory; Email → Mail server turns it off). It does not scan for viruses.',
+		attention: 'info',
+		href: '/email/addresses',
+		learnMore: 'https://github.com/yoal-dev/yoal/blob/main/docs/EMAIL.md'
 	}
 ];
 

@@ -654,7 +654,7 @@ social login, SAML encrypted assertions, named Yoal Access machine tokens and pe
 pipeline service accounts are built.
 
 Workload and STS tokens are accepted as `Bearer` by the REST API, MCP and the registry realm, and
-as the registry's Basic password.
+as the registry's Basic password. Access keys work on MCP too, narrowed by `mcpKeyPrincipal` (D540).
 
 ---
 

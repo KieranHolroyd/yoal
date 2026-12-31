@@ -19,6 +19,7 @@ import {
 	type RegistrySecrets,
 } from './registry.ts';
 import { copyMailTls, MAIL_UNIT } from './mail.ts';
+import { MAIL_FILTER_CONFIG, MAIL_FILTER_NAME, MAIL_FILTER_NETWORK, MAIL_FILTER_QUADLET, MAIL_FILTER_SOCKET_DIR, MAIL_FILTER_UNIT, renderMailFilterUnit } from './mail-filter.ts';
 import { caddyDataDirs } from './caddy-storage.ts';
 import { IDENTITY_LITESTREAM_UNIT, IDENTITY_UNIT } from './identity.ts';
 import { AI_GATEWAY_UNIT, aiGatewayUnit } from '../../../scripts/systemd/ai-gateway.ts';
@@ -2155,6 +2156,36 @@ export class SystemdDriver {
 
 	async stopMail(): Promise<void> {
 		await this.systemctl(['stop', MAIL_UNIT]);
+	}
+
+	/**
+	 * Write and start the spam filter beside `yoal-mail` (docs/EMAIL.md §6.2). Queued with
+	 * `--no-block`: the first start pulls the image, and mail is taken without a score until it runs.
+	 */
+	async startMailFilter(): Promise<void> {
+		const configDir = join(this.runtimeDir, MAIL_FILTER_NAME);
+		await fs.mkdir(configDir, { recursive: true, mode: 0o755 });
+		await fs.chmod(configDir, 0o755);
+		const socketDir = process.env.YOAL_MAIL_FILTER_DIR ?? MAIL_FILTER_SOCKET_DIR;
+		await fs.mkdir(socketDir, { recursive: true, mode: 0o755 });
+		await fs.chmod(socketDir, 0o755);
+		let changed = false;
+		for (const [name, content] of Object.entries(MAIL_FILTER_CONFIG)) changed = (await this.writeIfChanged(join(configDir, name), content, 0o644)) || changed;
+		const network = await this.ensureNetworkUnit(MAIL_FILTER_NETWORK);
+		const unit = await this.writeIfChanged(
+			join(this.quadletDir, MAIL_FILTER_QUADLET),
+			renderMailFilterUnit({ configDir, socketDir, apparmorProfile: this.apparmorProfile }),
+			0o644,
+		);
+		if (this.containerSubids) await ensureContainerSubids(this.containerSubids);
+		if (network || unit) await this.daemonReload();
+		await this.systemctl([changed || unit ? 'restart' : 'start', '--no-block', MAIL_FILTER_UNIT]);
+	}
+
+	/** Stop the spam filter and remove its unit, so image cleanup can drop the image. */
+	async stopMailFilter(): Promise<void> {
+		await this.systemctl(['stop', MAIL_FILTER_UNIT], { allowFailure: true });
+		if (await this.removeIfExists(join(this.quadletDir, MAIL_FILTER_QUADLET))) await this.daemonReload();
 	}
 
 	/**

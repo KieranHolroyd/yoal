@@ -27,6 +27,7 @@ export async function runMailProcess(): Promise<void> {
 		},
 		deliveryPort: port('YOAL_MAIL_DELIVERY_PORT', 25) ?? 25,
 		ipv6: process.env.YOAL_MAIL_IPV6 === '1',
+		spamFilterUrl: process.env.YOAL_MAIL_FILTER ?? 'unix:/run/yoal/mail-filter/scan.sock',
 	});
 	await server.start();
 	console.log(`[yoal-mail] listening; spool ${process.env.YOAL_MAIL_DATA_DIR ?? '/var/lib/yoal/mail'}`);

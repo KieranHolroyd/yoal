@@ -1986,6 +1986,8 @@ const ACTION_PERMISSION: Readonly<Record<string, Permission>> = {
 	'storage.root-key.cancel': 'storage:credentials',
 	'email.credential.create': 'email:credentials',
 	'email.credential.revoke': 'email:credentials',
+	'email.inbox.read': 'email:inbox',
+	'email.inbox.delete': 'email:inbox',
 	'org.rename': 'org:update',
 	'project.set_access': 'project:update',
 	'environment.set_access': 'environment:update',

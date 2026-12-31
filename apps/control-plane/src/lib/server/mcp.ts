@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { McpServer, createMcpHandler } from '@modelcontextprotocol/server';
-import { FEATURE_FLAG_NAMES, effectivePermissions, type Permission, type Principal, type Role } from '@yoal/contracts';
+import { FEATURE_FLAG_NAMES, effectivePermissions, permissionMatches, type Permission, type Principal, type Restriction, type Role } from '@yoal/contracts';
 import { core } from './core';
 import { featureEnabled } from '@yoal/core';
 import { pipelineTools } from './mcp-pipelines';
@@ -46,6 +46,7 @@ import { registerImageTools } from './mcp/images';
 import { registerLogDrainTools } from './mcp/log-drains';
 import { registerFleetTools } from './mcp/fleet';
 import { registerEmailTools } from './mcp/email';
+import { registerReceivedEmailTools } from './mcp/email-received';
 import { registerGuideResources } from './mcp/resources';
 import { registerSecretTools } from './mcp/secrets';
 import { registerDeployRuntimeTools } from './mcp/deploy-runtime';
@@ -120,6 +121,7 @@ function buildServer(
 		['logs', registerLogDrainTools],
 		['fleet', registerFleetTools],
 		['email', registerEmailTools],
+		['email', registerReceivedEmailTools],
 	];
 	for (const [toolset, register] of domains) register({ tool: toolFor(toolset), principal, era, server });
 	registerGuideResources({ tool, principal, era, server });
@@ -154,14 +156,19 @@ export function yoalToolDefinitions(principal: Principal): YoalToolDefinition[] 
 /**
  * Permissions compiled for the principal (IAM.md §5.2). `principal.permissions` is the fallback
  * for a surface built before the engine is attached (and for the lightweight test doubles).
+ *
+ * A key or token shows only the tools inside its own limit. An OAuth client also sees the ones its
+ * consent left out, because calling one asks the person for more access, which a key cannot do.
  */
 function compiledPermissions(principal: Principal): ReadonlySet<Permission> {
 	const iam = core.iam as unknown as
-		| { compiledFor?: (value: Principal) => { index: ReadonlyMap<Permission, unknown> } }
+		| { compiledFor?: (value: Principal) => { index: ReadonlyMap<Permission, unknown>; restriction?: Restriction } }
 		| undefined;
 	if (iam && typeof iam.compiledFor === 'function') {
 		try {
-			return new Set(iam.compiledFor(principal).index.keys());
+			const { index, restriction } = iam.compiledFor(principal);
+			const limit = principal.clientId ? undefined : restriction?.permissions;
+			return new Set([...index.keys()].filter((permission) => !limit || permissionMatches(limit, permission)));
 		} catch {
 			// Fall through to the credential's effective set rather than hiding every tool.
 		}
@@ -238,7 +245,7 @@ function visibilityCacheKey(principal: Principal): string {
 		.update([...principal.permissions].sort().join(','))
 		.digest('hex')
 		.slice(0, 16);
-	return `${principal.orgId}|${principal.kind}|${principal.userId}|${principal.clientId ?? ''}|${version}|${fingerprint}`;
+	return `${principal.orgId}|${principal.kind}|${principal.userId}|${principal.clientId ?? principal.keyId ?? ''}|${version}|${fingerprint}`;
 }
 
 export function visibleToolNames(principal: Principal): ReadonlySet<string> {

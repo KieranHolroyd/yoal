@@ -19,6 +19,7 @@ export const PLATFORM_LOG_UNITS: Readonly<Record<string, readonly string[]>> = O
 	'yoal-builder': ['yoal-builder.service'],
 	caddy: ['yoal-caddy.service', 'caddy.service'],
 	'yoal-mail': ['yoal-mail.service'],
+	'yoal-mail-filter': ['yoal-mail-filter.service'],
 	'yoal-clickhouse': ['yoal-clickhouse.service'],
 	'yoal-registry': ['yoal-workload-reg_*.service'],
 	'yoal-litestream': ['yoal-litestream.service'],

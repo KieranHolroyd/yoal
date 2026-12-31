@@ -17,6 +17,7 @@ export const PLATFORM_LOG_UNIT_NAMES = [
 	'yoal-builder',
 	'caddy',
 	'yoal-mail',
+	'yoal-mail-filter',
 	'yoal-clickhouse',
 	'yoal-registry',
 	'yoal-litestream',

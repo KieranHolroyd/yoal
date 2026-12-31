@@ -38,7 +38,7 @@ export const actions: Actions = {
 	sending: async ({ request, locals, params }) => {
 		const sending = formBoolean(await request.formData(), 'sending');
 		try {
-			core.email.updateDomain(locals.principal!, params.name, { sending });
+			await core.email.updateDomain(locals.principal!, params.name, { sending });
 		} catch (caught) {
 			return fail(failStatus(caught), toFormFailure(caught));
 		}
@@ -46,6 +46,30 @@ export const actions: Actions = {
 			success: sending
 				? `Sending from ${params.name} is on.`
 				: `Sending from ${params.name} is off; sends from it are refused with from_not_verified.`
+		};
+	},
+
+	receiving: async ({ request, locals, params }) => {
+		const form = await request.formData();
+		const receiving = formBoolean(form, 'receiving');
+		const replaceMx = formBoolean(form, 'replaceMx');
+		let domain: EmailDomainView;
+		try {
+			domain = await core.email.updateDomain(locals.principal!, params.name, {
+				receiving,
+				...(replaceMx ? { replaceMx } : {})
+			});
+		} catch (caught) {
+			return fail(failStatus(caught), toFormFailure(caught));
+		}
+		if (!receiving)
+			return { success: `${params.name} no longer receives mail. Its addresses are kept.` };
+		const mx = domain.records.find((record) => record.purpose === 'mx');
+		return {
+			success: `Receiving for ${params.name} is on.`,
+			...(mx && !mx.ok && !mx.managed
+				? { warning: 'Publish the MX record listed under DNS records; no mail arrives until then.' }
+				: {})
 		};
 	},
 

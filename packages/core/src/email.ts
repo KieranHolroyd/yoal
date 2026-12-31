@@ -92,6 +92,7 @@ import { featureEnabled } from './config.ts';
 import type { CoreContext } from './context.ts';
 import { resolveTxtRecords } from './dns-txt.ts';
 import type { CloudflareClient, CloudflareRecordInput } from './domains.ts';
+import { EmailInboundService } from './email-inbound.ts';
 import { ConflictError, CoreError, NotFoundError, QuotaError, RateLimitError, ValidationError } from './errors.ts';
 import { buildSystemPrincipal } from './iam/system.ts';
 import type { ProjectRow } from './projects.ts';
@@ -152,6 +153,8 @@ const SETTINGS = {
 	ip: 'email.ipv4',
 	paused: 'email.paused',
 	generation: 'email.generation',
+	/** `0` turns the spam filter off; it is on unless a platform admin did (D539). */
+	spamFilter: 'email.spam_filter',
 	domain: 'email.mail_domain',
 	platformDkim: 'email.platform_dkim',
 	platformSender: 'email.platform_sender',
@@ -268,6 +271,8 @@ export class EmailService {
 	private readonly zoneName: string | null;
 	private readonly envMailDomain: string | null;
 	private readonly outboxWaiters = new SignalWaiter();
+	/** Receiving addresses and the inbox (EMAIL.md §6.3, D538). */
+	readonly inbound: EmailInboundService;
 
 	constructor(
 		private readonly ctx: CoreContext,
@@ -277,6 +282,14 @@ export class EmailService {
 		this.cloudflare = options.cloudflare ?? null;
 		this.zoneName = options.cloudflareZoneName?.toLowerCase() ?? null;
 		this.envMailDomain = options.mailDomain?.trim().toLowerCase() || null;
+		this.inbound = new EmailInboundService(ctx, {
+			requireFeature: () => this.requireFeature(),
+			requireMailNode: (nodeId) => this.requireMailNode(nodeId),
+			bumpMail: () => this.bumpMail(),
+			domainRow: (principal, name) => this.domainRow(principal, name),
+			isSuppressed: (orgId, address) => this.isSuppressed(orgId, address),
+			addSandboxAddress: (principal, raw) => this.addSandboxAddress(principal, raw),
+		});
 	}
 
 	// ------------------------------------------------------------------ platform settings
@@ -317,6 +330,8 @@ export class EmailService {
 		/** The mail node's public IPv4: what the A, SPF and PTR records name. */
 		ip: string | null;
 		paused: boolean;
+		/** Score received mail with rspamd on the mail node (EMAIL.md §6.2). */
+		spamFilter: boolean;
 		generation: number;
 		mailDomain: string;
 		/** `content` when the mail domain follows the content domain, else where the custom one is set. */
@@ -330,6 +345,7 @@ export class EmailService {
 			nodeId: this.setting(SETTINGS.node),
 			ip: this.setting(SETTINGS.ip),
 			paused: this.setting(SETTINGS.paused) === '1',
+			spamFilter: this.setting(SETTINGS.spamFilter) !== '0',
 			generation: Number(this.setting(SETTINGS.generation) ?? 0),
 			mailDomain: mail.domain,
 			mailDomainSource: mail.source,
@@ -350,7 +366,7 @@ export class EmailService {
 	}
 
 	/**
-	 * Choose (or clear) the mail node, its sending IPv4, the mail domain and the global pause.
+	 * Choose (or clear) the mail node, its sending IPv4, the mail domain, the global pause and the spam filter.
 	 * Platform admins only. `mailDomain: null` puts the mail hostnames back on the content domain.
 	 * `nodes.public_address` is the WireGuard upstream the edge proxies to, so the edge never has
 	 * one; the sending IP is its own setting. Left out, it is kept for the same node or found as
@@ -358,7 +374,7 @@ export class EmailService {
 	 */
 	async configure(
 		principal: Principal,
-		input: { nodeId?: string | null; ip?: string | null; paused?: boolean; mailDomain?: string | null },
+		input: { nodeId?: string | null; ip?: string | null; paused?: boolean; spamFilter?: boolean; mailDomain?: string | null },
 	): Promise<ReturnType<EmailService['settings']>> {
 		if (!this.ctx.platformIam.canAdminister(principal)) throw new CoreError('forbidden', 'Only a platform admin role can configure email.', 403);
 		this.requireFeature();
@@ -401,6 +417,7 @@ export class EmailService {
 			this.setSetting(SETTINGS.ip, ip);
 		}
 		if (input.paused !== undefined) this.setSetting(SETTINGS.paused, input.paused ? '1' : null);
+		if (input.spamFilter !== undefined) this.setSetting(SETTINGS.spamFilter, input.spamFilter ? null : '0');
 		if (domainChanged) this.setSetting(SETTINGS.domain, mailDomain ?? null);
 		this.bumpMail();
 		this.ctx.audit.record({
@@ -697,14 +714,14 @@ export class EmailService {
 		const start = new Date(this.ctx.now());
 		start.setUTCHours(0, 0, 0, 0);
 		const row = this.ctx.sqlite
-			.query<{ n: number }, [string, number]>("SELECT COUNT(*) AS n FROM email_messages WHERE org_id = ? AND created_at >= ? AND status != 'rejected'")
+			.query<{ n: number }, [string, number]>("SELECT COUNT(*) AS n FROM email_messages WHERE org_id = ? AND created_at >= ? AND status != 'rejected' AND forwarded = 0")
 			.get(orgId, start.getTime());
 		return row?.n ?? 0;
 	}
 
 	private sentLastSecond(orgId: string): number {
 		const row = this.ctx.sqlite
-			.query<{ n: number }, [string, number]>('SELECT COUNT(*) AS n FROM email_messages WHERE org_id = ? AND created_at > ?')
+			.query<{ n: number }, [string, number]>('SELECT COUNT(*) AS n FROM email_messages WHERE org_id = ? AND created_at > ? AND forwarded = 0')
 			.get(orgId, this.ctx.now() - 1000);
 		return row?.n ?? 0;
 	}
@@ -715,7 +732,7 @@ export class EmailService {
 			.query<{ n: number; bounced: number | null; complained: number | null }, [string, number, number]>(
 				`SELECT COUNT(*) AS n, SUM(hard_bounced) AS bounced, SUM(complained) AS complained FROM (
 					SELECT hard_bounced, complained FROM email_recipients
-					WHERE org_id = ? AND created_at >= ? AND status != 'suppressed'
+					WHERE org_id = ? AND created_at >= ? AND status != 'suppressed' AND forwarded = 0
 					ORDER BY created_at DESC LIMIT ?
 				)`,
 			)
@@ -985,7 +1002,7 @@ export class EmailService {
 		const input = emailDomainCreateSchema.parse(raw);
 		if (input.name === this.mailDomain() || input.name.endsWith(`.${this.hostnames().bounce}`) || input.name === this.hostnames().bounce)
 			throw new ValidationError(`${input.name} is used by the platform's own mail hostnames.`);
-		if (input.receiving) throw new ValidationError('Receiving mail arrives in a later release; create the domain for sending first.');
+		if (input.receiving) throw new ValidationError('Add the domain and verify it first, then turn receiving on.');
 		const taken = this.ctx.db.select({ orgId: emailDomains.orgId }).from(emailDomains).where(eq(emailDomains.name, input.name)).get();
 		if (taken)
 			throw new ConflictError(
@@ -1053,6 +1070,14 @@ export class EmailService {
 				written.push('dmarc');
 			}
 		}
+		if (row.receiving && !managed.mx) {
+			// Only where there is no MX at all; one that points elsewhere is replaced by turning receiving on.
+			const exchanges = await this.mxExchanges(row.name).catch(() => null);
+			if (exchanges?.length === 0) {
+				managed.mx = await this.createMx(row.name);
+				written.push('mx');
+			}
+		}
 		this.ctx.db.update(emailDomains).set({ managedJson: JSON.stringify(managed) }).where(eq(emailDomains.id, row.id)).run();
 		return written;
 	}
@@ -1074,6 +1099,89 @@ export class EmailService {
 		const written = await this.publishDomainRecords(row);
 		this.ctx.audit.record({ principal, action: 'email.domain.publish', resource: 'email', resourceId: row.id, args: { name: row.name, written }, result: 'ok' });
 		return { domain: this.toDomainView(await this.runCheck(this.domainRow(principal, name))), written };
+	}
+
+	/** Mail servers public DNS and (for our zone) Cloudflare list for a name; Yoal's own is included. */
+	private async mxExchanges(name: string): Promise<string[]> {
+		const found: string[] = [];
+		try {
+			found.push(...(await this.dns.resolveMx(name)).map((entry) => entry.exchange));
+		} catch (error) {
+			const code = (error as { code?: string }).code ?? '';
+			// Taking over a domain's mail without knowing who has it now could lose that mail.
+			if (!['ENOTFOUND', 'ENODATA', 'NXDOMAIN'].includes(code))
+				throw new CoreError('dns_unavailable', `Could not look up the MX records of ${name}${code ? ` (${code})` : ''}. Try again in a moment.`, 503);
+		}
+		if (this.cloudflare?.listRecords && this.inZone(name)) found.push(...(await this.cloudflare.listRecords(name, 'MX')).map((record) => record.content));
+		return [...new Set(found.map((value) => value.trim().replace(/\.$/, '').toLowerCase()).filter((value) => value !== ''))];
+	}
+
+	private async createMx(name: string): Promise<string> {
+		const record = await this.cloudflare!.createRecord({ type: 'MX', name, content: this.hostnames().mx, priority: 10, proxied: false, ttl: 1, comment: RECORD_COMMENT });
+		return record.id;
+	}
+
+	private setManaged(row: EmailDomainRow, purpose: string, id: string | null): void {
+		const managed = parseJson<Record<string, string>>(
+			this.ctx.db.select({ json: emailDomains.managedJson }).from(emailDomains).where(eq(emailDomains.id, row.id)).get()?.json ?? '{}',
+			{},
+		);
+		if (id === null) delete managed[purpose];
+		else managed[purpose] = id;
+		this.ctx.db.update(emailDomains).set({ managedJson: JSON.stringify(managed) }).where(eq(emailDomains.id, row.id)).run();
+	}
+
+	/**
+	 * Accept mail for a domain (EMAIL.md §6.1). A domain whose mail goes elsewhere is refused unless
+	 * `replaceMx` confirms it, because taking the MX moves every mailbox on it. The mail node learns
+	 * of the domain before DNS points at it, so nothing arrives at a server that would refuse it.
+	 */
+	private async startReceiving(row: EmailDomainRow, replaceMx: boolean): Promise<void> {
+		this.requireFeature();
+		if (row.status !== 'verified') throw new ValidationError(`${row.name} isn't verified yet. Publish its DKIM record first, then turn receiving on.`);
+		if (!this.settings().nodeId)
+			throw new CoreError('mail_node_missing', 'No mail node is set up on this platform, so there is nothing to receive mail. A platform admin chooses one in Email → Mail server.', 409);
+		const ours = this.hostnames().mx;
+		const others = (await this.mxExchanges(row.name)).filter((exchange) => exchange !== ours);
+		if (others.length > 0 && !replaceMx)
+			throw new CoreError(
+				'mx_exists',
+				`Mail for ${row.name} already goes to ${others.join(', ')}. Receiving here would take it over for every mailbox on the domain. Use a subdomain such as in.${row.name}, or confirm that Yoal should replace it.`,
+				409,
+			);
+		const setReceiving = (receiving: boolean) => {
+			this.ctx.db.update(emailDomains).set({ receiving, updatedAt: this.ctx.now() }).where(eq(emailDomains.id, row.id)).run();
+			this.bumpMail();
+		};
+		setReceiving(true);
+		if (!this.cloudflare?.listRecords || !this.inZone(row.name)) return;
+		let created: string | null = null;
+		try {
+			const records = await this.cloudflare.listRecords(row.name, 'MX');
+			const isOurs = (content: string) => content.trim().replace(/\.$/, '').toLowerCase() === ours;
+			const existing = records.find((record) => isOurs(record.content));
+			if (!existing) created = await this.createMx(row.name);
+			for (const record of records) if (!isOurs(record.content)) await this.cloudflare.deleteRecord(record.id);
+			this.setManaged(row, 'mx', created ?? existing!.id);
+		} catch (error) {
+			if (created) await this.cloudflare.deleteRecord(created).catch(() => undefined);
+			setReceiving(false);
+			throw new CoreError('dns_update_failed', `Could not change the MX records of ${row.name} in Cloudflare, so receiving stays off: ${error instanceof Error ? error.message : String(error)}`, 502);
+		}
+	}
+
+	/** Stop accepting mail for a domain and remove the MX record Yoal made. Its addresses and inbox stay. */
+	private async stopReceiving(row: EmailDomainRow): Promise<void> {
+		const mx = parseJson<Record<string, string>>(row.managedJson, {}).mx;
+		if (mx && this.cloudflare) {
+			// DNS first: once the node stops accepting, a sender that still finds the MX gets a bounce.
+			await this.cloudflare.deleteRecord(mx).catch((error: unknown) => {
+				throw new CoreError('dns_update_failed', `Could not remove the MX record of ${row.name} in Cloudflare, so receiving stays on: ${error instanceof Error ? error.message : String(error)}`, 502);
+			});
+			this.setManaged(row, 'mx', null);
+		}
+		this.ctx.db.update(emailDomains).set({ receiving: false, updatedAt: this.ctx.now() }).where(eq(emailDomains.id, row.id)).run();
+		this.bumpMail();
 	}
 
 	private async txtValues(name: string): Promise<string[]> {
@@ -1113,9 +1221,14 @@ export class EmailService {
 				try {
 					const mx = await this.dns.resolveMx(record.name);
 					found = mx.map((entry) => `${entry.priority} ${entry.exchange}`);
-					ok = mx.some((entry) => entry.exchange.replace(/\.$/, '').toLowerCase() === record.value);
+					const names = mx.map((entry) => entry.exchange.replace(/\.$/, '').toLowerCase());
+					ok = names.includes(record.value);
+					const others = names.filter((exchange) => exchange !== record.value);
+					if (!ok) note = others.length ? `Mail still goes to ${others.join(', ')}. Replace those MX records with this one.` : 'Not found yet. DNS changes can take a few minutes.';
+					else if (others.length) note = `${others.join(', ')} ${others.length === 1 ? 'is' : 'are'} listed too, so some mail may go there instead.`;
 				} catch {
 					found = [];
+					note = 'Not found yet. DNS changes can take a few minutes.';
 				}
 			}
 			checks.push({ ...record, ok, found, managed: !!managed[record.purpose], note });
@@ -1162,28 +1275,32 @@ export class EmailService {
 		return this.toDomainView(await this.runCheck(this.domainRow(principal, name)));
 	}
 
-	updateDomain(principal: Principal, name: string, raw: unknown): EmailDomainView {
+	async updateDomain(principal: Principal, name: string, raw: unknown): Promise<EmailDomainView> {
 		const row = this.domainRow(principal, name);
 		this.ctx.iam.require(principal, 'email:update', { type: 'emailDomain', id: row.id });
 		const input = emailDomainUpdateSchema.parse(raw);
-		if (input.receiving) throw new ValidationError('Receiving mail arrives in a later release.');
-		this.ctx.db
-			.update(emailDomains)
-			.set({ sending: input.sending ?? row.sending, updatedAt: this.ctx.now() })
-			.where(eq(emailDomains.id, row.id))
-			.run();
-		this.bumpMail();
+		const switchReceiving = input.receiving !== undefined && input.receiving !== row.receiving;
+		if (switchReceiving) await (input.receiving ? this.startReceiving(row, input.replaceMx ?? false) : this.stopReceiving(row));
+		if (input.sending !== undefined && input.sending !== row.sending) {
+			this.ctx.db.update(emailDomains).set({ sending: input.sending, updatedAt: this.ctx.now() }).where(eq(emailDomains.id, row.id)).run();
+			this.bumpMail();
+		}
 		this.ctx.audit.record({ principal, action: 'email.domain.update', resource: 'email', resourceId: row.id, args: input, result: 'ok' });
-		return this.toDomainView(this.domainRow(principal, name));
+		const updated = this.domainRow(principal, name);
+		return this.toDomainView(switchReceiving ? await this.runCheck(updated) : updated);
 	}
 
+	/** Remove a domain, its DNS records, its addresses and every message it received. */
 	async deleteDomain(principal: Principal, name: string): Promise<void> {
 		const row = this.domainRow(principal, name);
 		this.ctx.iam.require(principal, 'email:delete', { type: 'emailDomain', id: row.id });
+		await this.inbound.purgeDomain(row.id);
 		const managed = parseJson<Record<string, string>>(row.managedJson, {});
 		if (this.cloudflare) for (const id of Object.values(managed)) await this.cloudflare.deleteRecord(id).catch(() => undefined);
 		this.ctx.db.delete(emailDomains).where(eq(emailDomains.id, row.id)).run();
 		this.bumpMail();
+		// A message that was stored while the records were being removed.
+		await this.inbound.purgeDomain(row.id);
 		this.ctx.audit.record({ principal, action: 'email.domain.delete', resource: 'email', resourceId: row.id, args: { name }, result: 'ok' });
 	}
 
@@ -1627,7 +1744,7 @@ export class EmailService {
 			from: row.fromAddress,
 			subject: row.subject,
 			projectId: row.projectId,
-			source: row.source,
+			source: row.forwarded ? 'forward' : row.source,
 			tags: parseJson<Record<string, string>>(row.tagsJson, {}),
 			status: row.status as EmailEventKind,
 			recipients,
@@ -1859,7 +1976,7 @@ export class EmailService {
 				.where(eq(emailAddresses.orgId, principal.orgId))
 				.all();
 			if (rows.length >= limits.maxAddresses)
-				throw new QuotaError(`An organisation can hold at most ${limits.maxAddresses} sandbox recipients. Remove one first, or request production access.`);
+				throw new QuotaError(`An organisation can hold at most ${limits.maxAddresses} confirmed addresses (sandbox recipients and forwarding targets). Remove one first.`);
 			if (rows.filter((row) => row.verifiedAt === null).length >= limits.maxPending)
 				throw new QuotaError(`${limits.maxPending} addresses are already waiting for verification. Remove one that won't be confirmed first.`);
 		}
@@ -1880,10 +1997,10 @@ export class EmailService {
 		try {
 			await send({
 				to: address,
-				subject: `Confirm ${address} to receive test email from ${orgName}`,
+				subject: `Confirm ${address} to receive email from ${orgName}`,
 				text: [
-					`${orgName}${requester ? ` (${requester})` : ''} is setting up email on Yoal and wants to send test messages to ${address}.`,
-					'While an organisation is in the sandbox it can only reach addresses whose owners confirmed them.',
+					`${orgName}${requester ? ` (${requester})` : ''} is setting up email on Yoal and wants to send test messages or forward mail to ${address}.`,
+					'Yoal only does that for addresses whose owners confirmed them.',
 					'',
 					`To allow it, open this link and confirm:`,
 					url,
@@ -1953,6 +2070,8 @@ export class EmailService {
 		this.ctx.iam.require(principal, 'email:update', { type: 'org' });
 		const row = this.addressRow(principal.orgId, address);
 		if (!row) throw new NotFoundError(`Sandbox recipient ${address}`);
+		const forwarding = this.inbound.routesForwardingTo(principal.orgId, row.address);
+		if (forwarding.length > 0) throw new ConflictError(`${forwarding.join(', ')} ${forwarding.length === 1 ? 'forwards' : 'forward'} to ${row.address}. Take it off there first.`);
 		this.ctx.db.delete(emailAddresses).where(eq(emailAddresses.id, row.id)).run();
 		if (row.verifiedAt !== null) this.bumpMail();
 		this.ctx.audit.record({ principal, action: 'email.address.remove', resource: 'email', resourceId: row.address, args: {}, result: 'ok' });
@@ -2201,7 +2320,20 @@ export class EmailService {
 		if (!featureEnabled(this.ctx.config, 'EMAIL')) return null;
 		const settings = this.settings();
 		if (settings.nodeId !== nodeId) return null;
-		return { generation: settings.generation, hostnames: settings.hostnames };
+		return { generation: settings.generation, hostnames: settings.hostnames, spamFilter: this.runsSpamFilter(settings) };
+	}
+
+	/** The filter needs about 130 MB on the mail node, so it only runs while some domain receives. */
+	private runsSpamFilter(settings: { spamFilter: boolean }): boolean {
+		return (
+			settings.spamFilter &&
+			this.ctx.db
+				.select({ id: emailDomains.id })
+				.from(emailDomains)
+				.where(and(eq(emailDomains.receiving, true), isNotNull(emailDomains.verifiedAt)))
+				.limit(1)
+				.get() !== undefined
+		);
 	}
 
 	isMailNode(nodeId: string): boolean {
@@ -2217,7 +2349,12 @@ export class EmailService {
 		this.requireMailNode(nodeId);
 		const platformDomain = this.platformMailDomain();
 		const settings = this.settings();
-		const domains = this.ctx.db.select().from(emailDomains).where(eq(emailDomains.status, 'verified')).all();
+		// A domain that lost its DKIM record stops sending, but the mail people send to it still arrives.
+		const domains = this.ctx.db
+			.select()
+			.from(emailDomains)
+			.where(or(eq(emailDomains.status, 'verified'), and(eq(emailDomains.receiving, true), isNotNull(emailDomains.verifiedAt))))
+			.all();
 		const credentials = this.ctx.db.select().from(emailCredentials).where(isNull(emailCredentials.revokedAt)).all();
 		const orgIds = [...new Set([...domains.map((row) => row.orgId), ...credentials.map((row) => row.orgId)])];
 		const now = this.ctx.now();
@@ -2236,17 +2373,19 @@ export class EmailService {
 			generation: settings.generation,
 			hostnames: settings.hostnames,
 			paused: settings.paused,
+			spamFilter: this.runsSpamFilter(settings),
 			domains: [
 				platformDomain,
 				...domains.map((row) => ({
 					id: row.id,
 					orgId: row.orgId,
 					name: row.name,
-					sending: row.sending,
+					sending: row.sending && row.status === 'verified',
 					receiving: row.receiving,
 					dkim: [{ selector: row.dkimSelector, algorithm: 'rsa-sha256' as const, privateKey: this.ctx.secrets.open(row.orgId, row.dkimPrivateSealed) }],
 				})),
 			],
+			routes: this.inbound.routesForState(domains.filter((row) => row.receiving)),
 			credentials: credentials.map((row) => ({
 				id: row.id,
 				orgId: row.orgId,
@@ -2265,6 +2404,7 @@ export class EmailService {
 					sentToday: this.sentToday(orgId),
 					verifiedAddresses: [...policy.verifiedAddresses],
 					suppressed: suppressedByOrg.get(orgId) ?? [],
+					inboxFull: this.inbound.inboxFull(orgId),
 				};
 			}),
 			platformSuppressed: suppressedByOrg.get('*') ?? [],
@@ -2369,6 +2509,8 @@ export class EmailService {
 						tagsJson: JSON.stringify(event.tags ?? {}),
 						status: 'accepted',
 						idempotencyKey: null,
+						// The mail node accepts from port 25 only what an address forwards (EMAIL.md §6.3).
+						forwarded: event.source === 'inbound',
 						createdAt: at,
 						updatedAt: now,
 					})
@@ -2393,6 +2535,7 @@ export class EmailService {
 								.where(and(eq(emailRecipients.messageId, message.id), eq(emailRecipients.address, event.recipient)))
 								.get();
 				const hard = event.kind === 'bounced' && event.severity === 'hard';
+				const wasSuppressed = message.forwarded && this.isSuppressed(message.orgId, event.recipient);
 				if (!existing) {
 					const idx =
 						event.recipientIndex ??
@@ -2409,6 +2552,7 @@ export class EmailService {
 							lastResponse: event.response,
 							hardBounced: hard,
 							complained: event.kind === 'complained',
+							forwarded: message.forwarded,
 							createdAt: at,
 							updatedAt: now,
 						})
@@ -2441,12 +2585,27 @@ export class EmailService {
 					if (this.suppress(message.orgId, event.recipient, 'complaint', message.id)) suppressionsChanged = true;
 					touchedOrgs.add(message.orgId);
 				}
+				if (message.forwarded && !wasSuppressed && this.isSuppressed(message.orgId, event.recipient)) this.forwardingStopped(message, event.recipient);
 			}
 		}
 		for (const id of touchedMessages) this.refreshMessageStatus(id);
 		if (suppressionsChanged) this.bumpMail();
 		for (const orgId of touchedOrgs) await this.checkReputation(orgId);
 		return { applied: events.length };
+	}
+
+	/** A forward's target bounced or complained, so mail stops going there: say so, or nobody would notice. */
+	private forwardingStopped(message: typeof emailMessages.$inferSelect, target: string): void {
+		this.ctx.inbox?.notifications.publish({
+			topic: 'system',
+			severity: 'warning',
+			title: `Forwarding to ${target} stopped`,
+			body: `A message forwarded from ${message.fromAddress} bounced or was reported as spam, so ${target} is on the suppression list. Check the address, then remove it from the list to forward again.`,
+			audience: { type: 'org', orgId: message.orgId, permission: 'email:update' },
+			orgId: message.orgId,
+			href: '/email/suppressions',
+			groupKey: `email-forward-stopped:${message.orgId}:${normalizeAddress(target)}`,
+		});
 	}
 
 	/** Another org hard-bounced the same address in the last 30 days (EMAIL.md §7.1). */
@@ -2498,6 +2657,7 @@ export class EmailService {
 	/** Maintenance: expire the outbox, trim the message log, re-check stale domains. */
 	async sweep(): Promise<{ expired: number; trimmed: number; checked: number }> {
 		const expired = this.expireOutbox();
+		await this.inbound.expire().catch((error: unknown) => console.error('[email] expired mail not deleted', error));
 		const cutoff = this.ctx.now() - RETENTION_DAYS * DAY_MS;
 		const old = this.ctx.db.select({ id: emailMessages.id }).from(emailMessages).where(lt(emailMessages.createdAt, cutoff)).all();
 		if (old.length) {

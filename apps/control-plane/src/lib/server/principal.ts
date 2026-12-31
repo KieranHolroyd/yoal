@@ -1,6 +1,6 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import type { AuthInfo } from '@modelcontextprotocol/server';
-import { buildPrincipal, capMcpScopes, isPlatformAdminUser, mcpGrantOrg, mcpGrantRefused, membershipIn, resolveMembership } from '@yoal/core';
+import { buildPrincipal, capMcpScopes, isPlatformAdminUser, mcpGrantOrg, mcpGrantRefused, mcpKeyPrincipal, membershipIn, resolveMembership } from '@yoal/core';
 import type { AccessKeyVerification, Membership, YoalTokenAudiences } from '@yoal/core';
 import { serviceAccountPrincipalFromYoalToken, verifyYoalToken } from '@yoal/core';
 import type { Permission, Principal, Role } from '@yoal/contracts';
@@ -272,6 +272,19 @@ export function principalFromMcp(authInfo: AuthInfo | undefined, request: Reques
 	});
 }
 
+/**
+ * An API key (`Authorization: Bearer yoal_…`) on `/mcp` (D540), for agents that cannot sign in with
+ * OAuth. The same key checks as REST, then narrowed to what a key may do over MCP. `refused` names
+ * which of the two said no, because the person can fix one by making a new key and the other not.
+ */
+export async function principalFromMcpKey(request: Request): Promise<{ principal: Principal } | { refused: 'key' | 'policy' }> {
+	const principal = await principalFromRequest(request);
+	const grant = principal?.keyId ? core.ctx.accessKeys.grant(principal.keyId) : undefined;
+	if (!principal || !grant) return { refused: 'key' };
+	const narrowed = mcpKeyPrincipal(principal, core.authPolicy.forOrg(principal.orgId), grant);
+	return narrowed ? { principal: narrowed } : { refused: 'policy' };
+}
+
 /** When this user consented to the client, in ms; null when unknown (D487). */
 function mcpConsentCreatedAt(userId: string, clientId: string): number | null {
 	try {
@@ -288,7 +301,7 @@ function mcpConsentCreatedAt(userId: string, clientId: string): number | null {
 	}
 }
 
-/** A principal the MCP route already built from a verified workload/STS token. */
+/** A principal the MCP route already built from an API key or a verified workload/STS token. */
 function injectedPrincipal(authInfo: AuthInfo): Principal | undefined {
 	const value = authInfo.extra?.principal;
 	if (!value || typeof value !== 'object') return undefined;

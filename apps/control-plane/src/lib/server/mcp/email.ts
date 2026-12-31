@@ -97,7 +97,7 @@ export function registerEmailTools({ tool, principal, era }: McpToolContext): vo
 			run(() => {
 				const org = core.email.orgView(principal);
 				const settings = core.email.settings();
-				const domains = core.email.listDomains(principal).map((view) => ({ name: view.name, status: view.status, sending: view.sending }));
+				const domains = core.email.listDomains(principal).map((view) => ({ name: view.name, status: view.status, sending: view.sending, receiving: view.receiving }));
 				const nextSteps: string[] = [];
 				if (!settings.nodeId)
 					nextSteps.push('Email is not set up yet: a platform admin chooses a mail node in the Yoal dashboard (Email → Mail server). Until then nothing is delivered.');
@@ -216,6 +216,7 @@ export function registerEmailTools({ tool, principal, era }: McpToolContext): vo
 		bcc: recipientsInputSchema,
 		replyTo: z.array(recipientInputSchema).max(10).default([]),
 		subject: z.string().max(998).describe('One line'),
+		inReplyTo: z.string().max(998).regex(/^<[^<>\s]+>$/).optional().describe('`messageId` of the received email this answers (get_received_email), so mail apps keep the thread together'),
 		text: z.string().optional().describe('Plain-text body; give text, html or both'),
 		html: z.string().optional().describe('HTML body'),
 		tags: z.record(z.string(), z.string()).default({}).describe('Up to 10 key/value tags, echoed in the message log'),
@@ -237,7 +238,8 @@ export function registerEmailTools({ tool, principal, era }: McpToolContext): vo
 			scopeChallenge: requires('email:send'),
 			feature: 'EMAIL',
 		},
-		async (input, ctx) => {
+		async ({ inReplyTo, ...fields }, ctx) => {
+			const input = { ...fields, ...(inReplyTo ? { headers: { 'In-Reply-To': inReplyTo, References: inReplyTo } } : {}) };
 			const send = (idempotencyKey?: string) =>
 				run(async () => {
 					const result = await core.email.send(principal, { ...input, ...(idempotencyKey && !input.idempotencyKey ? { idempotencyKey } : {}) });
@@ -289,6 +291,7 @@ export function registerEmailTools({ tool, principal, era }: McpToolContext): vo
 					...(input.to.length ? [`To: ${input.to.map(recipientLabel).join(', ')}`] : []),
 					...(input.cc.length ? [`Cc: ${input.cc.map(recipientLabel).join(', ')}`] : []),
 					...(input.bcc.length ? [`Bcc: ${input.bcc.map(recipientLabel).join(', ')}`] : []),
+					...(input.replyTo.length ? [`Replies go to: ${input.replyTo.map(recipientLabel).join(', ')}`] : []),
 					`Subject: ${input.subject}`,
 					'',
 					body.length > 500 ? `${body.slice(0, 500)}…` : body,

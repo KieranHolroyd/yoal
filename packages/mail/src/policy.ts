@@ -5,6 +5,7 @@ import {
 	policyOrgFromState,
 	type EmailAuthorization,
 	type MailState,
+	type MailStateRoute,
 } from '@yoal/contracts';
 
 /**
@@ -16,6 +17,7 @@ import {
 
 export type MailCredential = MailState['credentials'][number];
 export type MailDomain = MailState['domains'][number];
+export type MailOrg = MailState['orgs'][number];
 
 /** `scrypt$<salt>$<hash>`, as packages/core `hashPassword` writes it. */
 export function verifyScrypt(password: string, stored: string): boolean {
@@ -31,6 +33,8 @@ const AUTH_CACHE_MS = 10 * 60_000;
 export class MailPolicy {
 	private current: MailState | null = null;
 	private domains = new Map<string, MailDomain>();
+	private inboundRoutes = new Map<string, MailStateRoute[]>();
+	private orgs = new Map<string, MailOrg>();
 	private credentials = new Map<string, MailCredential>();
 	private suppressed = new Map<string, Set<string>>();
 	private platformSuppressed = new Set<string>();
@@ -52,6 +56,16 @@ export class MailPolicy {
 	load(state: MailState): void {
 		this.current = state;
 		this.domains = new Map(state.domains.map((domain) => [domain.name.toLowerCase(), domain]));
+		this.inboundRoutes = new Map();
+		for (const route of state.routes) {
+			const name = route.domain.toLowerCase();
+			// A route only ever counts for a domain of its own org.
+			if (this.domains.get(name)?.orgId !== route.orgId) continue;
+			const list = this.inboundRoutes.get(name);
+			if (list) list.push(route);
+			else this.inboundRoutes.set(name, [route]);
+		}
+		this.orgs = new Map(state.orgs.map((org) => [org.orgId, org]));
 		this.credentials = new Map(state.credentials.map((credential) => [credential.username, credential]));
 		this.suppressed = new Map(state.orgs.map((org) => [org.orgId, new Set(org.suppressed.map(normalizeAddress))]));
 		this.platformSuppressed = new Set(state.platformSuppressed.map(normalizeAddress));
@@ -67,6 +81,15 @@ export class MailPolicy {
 
 	domain(name: string): MailDomain | null {
 		return this.domains.get(name.toLowerCase()) ?? null;
+	}
+
+	/** The receiving addresses of a domain (EMAIL.md §6.3). */
+	routes(name: string): readonly MailStateRoute[] {
+		return this.inboundRoutes.get(name.toLowerCase()) ?? [];
+	}
+
+	org(orgId: string): MailOrg | null {
+		return this.orgs.get(orgId) ?? null;
 	}
 
 	authenticate(username: string, password: string): MailCredential | null {
